@@ -12,10 +12,12 @@ depends on the grids, not on how a composite was read.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 from ghsci.imagery.ee_emulation import Layer, Points
 from ghsci.imagery.grid import Grid
@@ -105,25 +107,29 @@ def grid_of(points: Points) -> Grid:
     return points.grid
 
 
+def band_names(keys: Iterable[str]) -> list[str]:
+    """A grid file's bands for ``keys``: each key's values, then its mask."""
+    return [band for key in keys for band in (key, f"{key}_mask")]
+
+
+def write_grid(path: Path, grid: Grid, stack: npt.NDArray[np.float64]) -> None:
+    """``stack`` (bands in :func:`band_names` order) on ``grid`` as float64 GeoTIFF."""
+    import rasterio
+
+    with rasterio.open(path, "w", **grid.profile(len(stack), "float64", None)) as out:
+        out.write(stack)
+
+
 def write_grids(
     layers: dict[str, dict[str, Layer]], grids: dict[str, Points], dest: Path
 ) -> list[str]:
     """``layers`` as one GeoTIFF per grid in ``dest`` (``cells.tif``,
-    ``lattice.tif``): each layer's values, NaN where there is none, then its mask, as
-    float64 bands. Returns the bands' names, in file order."""
-    import rasterio
-
-    bands = [band for key in layers for band in (key, f"{key}_mask")]
+    ``lattice.tif``): each layer's values, NaN where there is none, then its mask.
+    Returns the bands' names, in file order."""
     for name, points in grids.items():
-        grid = grid_of(points)
-        with rasterio.open(
-            dest / f"{name}.tif", "w", **grid.profile(len(bands), "float64", None)
-        ) as out:
-            for index, key in enumerate(layers):
-                values, mask = layers[key][name]
-                out.write(values, 2 * index + 1)
-                out.write(mask, 2 * index + 2)
-    return bands
+        stack = [band for key in layers for band in layers[key][name]]
+        write_grid(dest / f"{name}.tif", grid_of(points), np.stack(stack))
+    return band_names(layers)
 
 
 def read_grids(
@@ -137,15 +143,15 @@ def read_files(bands: list[str], files: dict[str, Path]) -> dict[str, dict[str, 
     """What :func:`write_grids` wrote as ``bands``, from each grid's file."""
     import rasterio
 
-    keys = [band for band in bands if not band.endswith("_mask")]
+    keys = bands[::2]
+    if bands != band_names(keys):
+        raise ValueError(f"not a grid file's bands: {bands}")
     found: dict[str, dict[str, Layer]] = {key: {} for key in keys}
     for name, path in files.items():
         with rasterio.open(path) as src:
-            for key in keys:
-                found[key][name] = (
-                    src.read(bands.index(key) + 1).astype(np.float64),
-                    src.read(bands.index(f"{key}_mask") + 1).astype(np.float64),
-                )
+            read = src.read().astype(np.float64)
+        for index, key in enumerate(keys):
+            found[key][name] = (read[2 * index], read[2 * index + 1])
     return found
 
 
@@ -155,11 +161,13 @@ __all__ = [
     "MIN_AREA_KM2",
     "NORTHERNMOST_DEG",
     "STUDY_BUFFER_M",
+    "band_names",
     "grid_of",
     "grids",
     "read_files",
     "read_grids",
     "scale_m",
     "unmeasured",
+    "write_grid",
     "write_grids",
 ]

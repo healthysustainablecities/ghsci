@@ -29,8 +29,6 @@ from pathlib import Path
 from typing import Any, Literal
 
 import ee
-import numpy as np
-import rasterio
 from shapely.geometry import mapping
 from shapely.geometry.base import BaseGeometry
 
@@ -74,7 +72,6 @@ SIMPLIFY_M = 100
 #: ``legacy`` Sentinel-2 search: ``CLOUDY_PIXEL_PERCENTAGE`` under 90.
 MAX_CLOUD_PCT = 90
 _ID = "system:index"
-_NO_DATA = -9999.0
 
 
 @dataclass(frozen=True)
@@ -263,32 +260,23 @@ def build(
 
 
 def _export(images: dict[str, Any], grids: dict[str, Grid], dest: Path) -> list[str]:
-    """Each of ``images`` (unclipped) on each grid as ``dest/<grid>.tif``: its value,
-    NaN where Earth Engine has none, then its mask, float64."""
+    """Each of ``images`` (unclipped) on each grid as ``dest/<grid>.tif`` in
+    ``legacy_grid``'s layout: its value, NaN where Earth Engine has none, then its
+    mask."""
+    from ghsci.imagery import legacy_grid
+
     stack = []
     for name, image in images.items():
         value = image.rename(name)
         stack += [
-            value.unmask(_NO_DATA).toDouble(),
+            value.unmask(earth_engine_client.NO_DATA).toDouble(),
             value.mask().rename(f"{name}_mask").unmask(0).toDouble(),
         ]
     image = ee.Image.cat(stack)
-    bands = [band for name in images for band in (name, f"{name}_mask")]
     for grid_name, grid in grids.items():
-        out = dest / f"{grid_name}.tif"
-        earth_engine_client.geotiff(
-            image, grid.crs, tuple(grid.transform)[:6], grid.width, grid.height, out
-        )
-        with rasterio.open(out) as src:
-            read = src.read().astype(np.float64)
-        values = read[0::2]
-        values[values == _NO_DATA] = np.nan
-        read[0::2] = values
-        with rasterio.open(
-            out, "w", **grid.profile(len(bands), "float64", None)
-        ) as dst:
-            dst.write(read)
-    return bands
+        read = earth_engine_client.pixels(image, grid, values=range(0, len(stack), 2))
+        legacy_grid.write_grid(dest / f"{grid_name}.tif", grid, read)
+    return legacy_grid.band_names(images)
 
 
 def asset_versions() -> dict[str, str]:

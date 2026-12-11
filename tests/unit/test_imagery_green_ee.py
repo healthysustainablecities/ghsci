@@ -12,8 +12,10 @@ import rasterio
 import shapely
 
 from ghsci.imagery import earth_engine_client, green_ee
+from ghsci.imagery.grid import Grid
 from ghsci.roi._geometry import resolve_metric_crs
 from ghsci.spatial.geo import reproject
+from tests._support.geotiff import geotiff_bytes
 
 pytestmark = pytest.mark.unit
 
@@ -37,33 +39,14 @@ def _fake_geotiff(
     hole: tuple[int, int] | None = None,
     count_hole: tuple[int, int] | None = None,
 ) -> Any:
-    def fake(
-        image: Any,
-        crs: str,
-        transform: tuple[float, ...],
-        width: int,
-        height: int,
-        dest: Path,
-    ) -> None:
-        band = np.full((height, width), ndvi, "float32")
-        counts = np.full((height, width), count, "float32")
+    def fake(image: Any, grid: Grid) -> bytes:
+        band = np.full(grid.shape, ndvi, "float32")
+        counts = np.full(grid.shape, count, "float32")
         if hole:
             band[hole] = -9999
         if count_hole:
             counts[count_hole] = -9999
-        with rasterio.open(
-            dest,
-            "w",
-            driver="GTiff",
-            width=width,
-            height=height,
-            count=2,
-            dtype="float32",
-            crs=crs,
-            transform=rasterio.Affine(*transform),
-        ) as dst:
-            dst.write(band, 1)
-            dst.write(counts, 2)
+        return geotiff_bytes(np.stack([band, counts]), grid)
 
     return fake
 
@@ -77,7 +60,7 @@ def test_search_bounds_buffer_the_region_by_1600_m() -> None:
 def test_build_keeps_the_region_and_both_bands(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(earth_engine_client, "geotiff", _fake_geotiff(0.5, 7))
+    monkeypatch.setattr(earth_engine_client, "computed", _fake_geotiff(0.5, 7))
     g = green_ee.grid(REGION_METRIC, CRS)
     green_ee.build(2025, BOUNDS, ["a"], REGION_METRIC, g, "qa60", tmp_path / "n.tif")
     with rasterio.open(tmp_path / "n.tif") as src:
@@ -90,7 +73,7 @@ def test_build_keeps_the_region_and_both_bands(
 def _built(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **holes: tuple[int, int]
 ) -> tuple[Any, Any, Any]:
-    monkeypatch.setattr(earth_engine_client, "geotiff", _fake_geotiff(0.5, 3, **holes))
+    monkeypatch.setattr(earth_engine_client, "computed", _fake_geotiff(0.5, 3, **holes))
     g = green_ee.grid(REGION_METRIC, CRS)
     green_ee.build(2025, BOUNDS, ["a"], REGION_METRIC, g, "scl", tmp_path / "n.tif")
     with rasterio.open(tmp_path / "n.tif") as src:
@@ -157,7 +140,7 @@ def test_the_id_lookup_is_narrowed_to_the_year_and_bounds(
 def test_the_build_is_narrowed_to_the_year_and_bounds(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(earth_engine_client, "geotiff", _fake_geotiff(0.5, 7))
+    monkeypatch.setattr(earth_engine_client, "computed", _fake_geotiff(0.5, 7))
     g = green_ee.grid(REGION_METRIC, CRS)
     green_ee.build(2025, BOUNDS, ["a"], REGION_METRIC, g, "qa60", tmp_path / "n.tif")
     _narrowed_before_the_id_filter()

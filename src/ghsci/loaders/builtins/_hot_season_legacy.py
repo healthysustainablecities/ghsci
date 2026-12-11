@@ -235,7 +235,7 @@ def derive(
             "grid": {name: dict(g.__dict__) for name, g in grids.items()},
         }
     )
-    bands = [b for k in heat_ee.BANDS[_LAYER[cls.SENSOR]] for b in (k, f"{k}_mask")]
+    bands = legacy_grid.band_names(heat_ee.BANDS[_LAYER[cls.SENSOR]])
 
     def build(staging: Path) -> dict[str, Any]:
         if earth_engine:

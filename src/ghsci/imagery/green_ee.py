@@ -42,7 +42,6 @@ SEARCH_BUFFER_M = 1600.0
 #: Changes whenever the expression does, so a stored raster is not reused across it.
 RECIPE_VERSION = "ee-1"
 
-_NO_DATA = -9999.0
 
 Mask = Literal["qa60", "scl"]
 MASK_OF_METHOD: dict[str, Mask] = {"legacy_ee": "qa60", "legacy_ee_scl": "scl"}
@@ -144,18 +143,17 @@ def build(
     earth_engine_client.connect()  # an expression cannot be built before it
     scenes = _named(year, bounds, scene_ids).map(ndvi)
     image = (
-        ee.Image.cat([scenes.mean().unmask(_NO_DATA), scenes.count().unmask(0)])
+        ee.Image.cat(
+            [
+                scenes.mean().unmask(earth_engine_client.NO_DATA),
+                scenes.count().unmask(0),
+            ]
+        )
         .rename(["ndvi", "count"])
         .toFloat()
     )
-    earth_engine_client.geotiff(
-        image, g.crs, tuple(g.transform)[:6], g.width, g.height, dest
-    )
-    with rasterio.open(dest) as src:
-        values, count = src.read(1), src.read(2)
-    values = np.where(
-        (values == _NO_DATA) | ~inside(region_metric, g), np.nan, values
-    ).astype("float32")
+    values, count = earth_engine_client.pixels(image, g, values=[0])
+    values = np.where(inside(region_metric, g), values, np.nan).astype("float32")
     with rasterio.open(dest, "w", **g.profile(2, "float32", None)) as out:
         out.write(values, 1)
         out.write(np.maximum(count, 0).astype("float32"), 2)

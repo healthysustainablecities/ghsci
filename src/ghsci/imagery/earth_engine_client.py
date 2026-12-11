@@ -1,6 +1,7 @@
 """The one Earth Engine client: credentials from the server settings, retried requests.
 
-Earth Engine is reached only through ``info`` and ``geotiff``. Both start the session
+Earth Engine is reached only through ``info``, ``asset`` and ``computed`` (read by
+``pixels``). Each starts the session
 on first use from ``DeploymentConfig().earth_engine``; without it they raise
 ``EarthEngineUnavailable`` naming the settings to fill in. The key file is read by
 Earth Engine's own library, and nothing here puts its contents, or the text of an
@@ -11,18 +12,24 @@ from __future__ import annotations
 
 import re
 import threading
-from collections.abc import Callable
-from pathlib import Path
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import ee
 import httplib2
+import numpy as np
+import numpy.typing as npt
+from rasterio.io import MemoryFile
 
+from ghsci.imagery.grid import Grid
 from ghsci.retrying import RetryPolicy, retry_transient
 from ghsci.settings.deployment import DeploymentConfig
 
 #: Whole requests are retried: a quota blip or a dropped connection would otherwise
 #: fail a city-year that the next attempt serves.
+#: What an image holds where it has no value, once unmasked for export.
+NO_DATA = -9999.0
+
 EE_RETRY = RetryPolicy(max_attempts=5, initial_delay_seconds=5.0)
 
 _TRANSIENT = re.compile(
@@ -122,22 +129,17 @@ def asset(asset_id: str) -> dict[str, Any]:
     return dict(_request(lambda: ee.data.getAsset(asset_id)))
 
 
-def geotiff(
-    image: Any,
-    crs: str,
-    transform: tuple[float, float, float, float, float, float],
-    width: int,
-    height: int,
-    dest: Path,
-) -> None:
-    """Write ``image`` on the given grid (rasterio's affine order) to ``dest`` as GeoTIFF."""
+def computed(image: Any, grid: Grid) -> bytes:
+    """``image`` computed on ``grid``, as GeoTIFF bytes."""
     connect()
-    scale_x, shear_x, translate_x, shear_y, scale_y, translate_y = transform
+    scale_x, shear_x, translate_x, shear_y, scale_y, translate_y = tuple(
+        grid.transform
+    )[:6]
     request = {
         "expression": image,
         "fileFormat": "GEO_TIFF",
         "grid": {
-            "dimensions": {"width": width, "height": height},
+            "dimensions": {"width": grid.width, "height": grid.height},
             "affineTransform": {
                 "scaleX": scale_x,
                 "shearX": shear_x,
@@ -146,7 +148,18 @@ def geotiff(
                 "scaleY": scale_y,
                 "translateY": translate_y,
             },
-            "crsCode": crs,
+            "crsCode": grid.crs,
         },
     }
-    dest.write_bytes(_request(lambda: ee.data.computePixels(request)))
+    return bytes(_request(lambda: ee.data.computePixels(request)))
+
+
+def pixels(image: Any, grid: Grid, *, values: Sequence[int]) -> npt.NDArray[np.float64]:
+    """``image``'s bands on ``grid``, float64, (bands, rows, columns): the bands at
+    ``values`` (0-based) are NaN where they hold ``NO_DATA``; the others, masks and
+    counts, are as Earth Engine wrote them."""
+    with MemoryFile(computed(image, grid)) as memory, memory.open() as src:
+        read: npt.NDArray[np.float64] = src.read().astype(np.float64)
+    for band in values:
+        read[band][read[band] == NO_DATA] = np.nan
+    return read

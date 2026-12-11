@@ -749,3 +749,12 @@ def test_grids_round_trip(tmp_path: Path) -> None:
         for name, (values, mask) in by_grid.items():
             np.testing.assert_array_equal(back[key][name][0], values)
             np.testing.assert_array_equal(back[key][name][1], mask)
+
+
+def test_band_names_pair_each_key_with_its_mask() -> None:
+    assert legacy_grid.band_names(["lst", "albedo"]) == [
+        "lst",
+        "lst_mask",
+        "albedo",
+        "albedo_mask",
+    ]

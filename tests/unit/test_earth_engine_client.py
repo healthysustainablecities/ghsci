@@ -12,11 +12,12 @@ import pytest
 
 from ghsci.imagery import earth_engine_client
 from ghsci.imagery.earth_engine_client import EE_RETRY, EarthEngineUnavailable
+from ghsci.imagery.grid import Grid
 from ghsci.settings.deployment import DeploymentConfig
 
 _PROJECT = "GHSCI_EARTH_ENGINE__PROJECT"
 _KEY = "GHSCI_EARTH_ENGINE__SERVICE_ACCOUNT_KEY_FILE"
-_GRID: Any = ("EPSG:32628", (50, 0, 0, 0, -50, 0), 10, 10)
+_GRID = Grid("EPSG:32628", 0.0, 0.0, 50.0, 10, 10)
 
 
 @pytest.fixture(autouse=True)
@@ -182,7 +183,7 @@ def test_a_refused_request_is_named_not_retried(
         monkeypatch, "Total request size must be less than or equal to 50331648 bytes"
     )
     with pytest.raises(EarthEngineUnavailable, match="request size"):
-        earth_engine_client.geotiff(object(), *_GRID, tmp_path / "x.tif")
+        earth_engine_client.computed(object(), _GRID)
     assert attempts() <= EE_RETRY.max_attempts
 
 
@@ -193,7 +194,7 @@ def test_a_busy_service_is_retried_then_named(
     _settings(monkeypatch, project="p", key=_key_file(tmp_path))
     attempts = _fake_pixels(monkeypatch, "429 Too many requests")
     with pytest.raises(EarthEngineUnavailable, match="429"):
-        earth_engine_client.geotiff(object(), *_GRID, tmp_path / "x.tif")
+        earth_engine_client.computed(object(), _GRID)
     assert attempts() == EE_RETRY.max_attempts
 
 
@@ -210,5 +211,24 @@ def test_a_dropped_connection_is_retried_then_named(
 
     monkeypatch.setattr(ee.data, "computePixels", compute_pixels)
     with pytest.raises(EarthEngineUnavailable, match="ConnectionResetError"):
-        earth_engine_client.geotiff(object(), *_GRID, tmp_path / "x.tif")
+        earth_engine_client.computed(object(), _GRID)
     assert count["n"] == EE_RETRY.max_attempts
+
+
+def test_only_value_bands_lose_no_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    import numpy as np
+
+    from ghsci.imagery.grid import Grid
+    from tests._support.geotiff import geotiff_bytes
+
+    grid = Grid("EPSG:32628", 0.0, 100.0, 50.0, 2, 2)
+    stack = np.full((4, 2, 2), 1.0)
+    stack[:, 0, 0] = earth_engine_client.NO_DATA
+    monkeypatch.setattr(
+        earth_engine_client, "computed", lambda image, g: geotiff_bytes(stack, g)
+    )
+    read = earth_engine_client.pixels(object(), grid, values=[0, 2])
+    assert read.dtype == np.float64 and read.shape == (4, 2, 2)
+    assert np.isnan(read[[0, 2], 0, 0]).all()
+    assert (read[[1, 3], 0, 0] == earth_engine_client.NO_DATA).all()
+    assert (read[:, 1, 1] == 1.0).all()

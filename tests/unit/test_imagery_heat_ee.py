@@ -17,6 +17,8 @@ import rasterio
 import shapely
 
 from ghsci.imagery import earth_engine_client, heat_ee, legacy_grid
+from ghsci.imagery.grid import Grid
+from tests._support.geotiff import geotiff_bytes
 
 pytestmark = pytest.mark.unit
 
@@ -105,25 +107,12 @@ def _grids() -> dict[str, Any]:
 
 
 def _fake_geotiff(hole: tuple[int, int]) -> Any:
-    def fake(
-        image: Any, crs: str, transform: Any, width: int, height: int, dest: Path
-    ) -> None:
-        values = np.full((4, height, width), 0.5)
+    def fake(image: Any, grid: Grid) -> bytes:
+        values = np.full((4, *grid.shape), 0.5)
         values[1::2] = 1.0  # masks
         values[0][hole] = -9999.0
         values[1][hole] = 0.0
-        with rasterio.open(
-            dest,
-            "w",
-            driver="GTiff",
-            width=width,
-            height=height,
-            count=4,
-            dtype="float64",
-            crs=crs,
-            transform=rasterio.Affine(*transform),
-        ) as dst:
-            dst.write(values)
+        return geotiff_bytes(values, grid)
 
     return fake
 
@@ -134,13 +123,11 @@ def test_build_writes_both_grids_with_mask_bands(
     calls: list[tuple[str, int, int]] = []
     fake = _fake_geotiff((0, 0))
 
-    def geotiff(
-        image: Any, crs: str, transform: Any, w: int, h: int, dest: Path
-    ) -> None:
-        calls.append((crs, w, h))
-        fake(image, crs, transform, w, h, dest)
+    def computed(image: Any, grid: Grid) -> bytes:
+        calls.append((grid.crs, grid.width, grid.height))
+        return bytes(fake(image, grid))
 
-    monkeypatch.setattr(earth_engine_client, "geotiff", geotiff)
+    monkeypatch.setattr(earth_engine_client, "computed", computed)
     grids = _grids()
     g = heat_ee.geometries(REGION, BUFFERED)
     ids = {"landsat_lst": ["a"], "landsat_toa": ["b"]}
@@ -158,7 +145,7 @@ def test_build_writes_both_grids_with_mask_bands(
 def test_export_marks_no_value_as_nan(
     ee: MagicMock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(earth_engine_client, "geotiff", _fake_geotiff((0, 1)))
+    monkeypatch.setattr(earth_engine_client, "computed", _fake_geotiff((0, 1)))
     grids = _grids()
     heat_ee.build(
         "sentinel2",
@@ -184,26 +171,12 @@ IDS = {
 }
 
 
-def _fake_inputs_geotiff(
-    image: Any, crs: str, transform: Any, width: int, height: int, dest: Path
-) -> None:
-    values = np.ones((10, height, width))
-    with rasterio.open(
-        dest,
-        "w",
-        driver="GTiff",
-        width=width,
-        height=height,
-        count=10,
-        dtype="float64",
-        crs=crs,
-        transform=rasterio.Affine(*transform),
-    ) as dst:
-        dst.write(values)
+def _fake_inputs_geotiff(image: Any, grid: Grid) -> bytes:
+    return geotiff_bytes(np.ones((10, *grid.shape)), grid)
 
 
 def _inputs(ee: MagicMock, monkeypatch: pytest.MonkeyPatch, dest: Path) -> list[str]:
-    monkeypatch.setattr(earth_engine_client, "geotiff", _fake_inputs_geotiff)
+    monkeypatch.setattr(earth_engine_client, "computed", _fake_inputs_geotiff)
     ee.reset_mock()
     return heat_ee.inputs(IDS, _grids(), dest)
 
