@@ -19,7 +19,6 @@ import shapely
 from ghsci.imagery import earth_engine_client, heat_ee, legacy_grid
 from ghsci.imagery.grid import Grid
 from ghsci.spatial.geo import reproject
-from tests._support.geotiff import geotiff_bytes
 
 pytestmark = pytest.mark.unit
 
@@ -107,13 +106,13 @@ def _grids() -> dict[str, Any]:
     return {name: legacy_grid.grid_of(p) for name, p in points.items()}
 
 
-def _fake_geotiff(hole: tuple[int, int]) -> Any:
-    def fake(image: Any, grid: Grid) -> bytes:
+def _fake_cells(hole: tuple[int, int]) -> Any:
+    def fake(image: Any, grid: Grid, bands: list[str]) -> np.ndarray:
         values = np.full((4, *grid.shape), 0.5)
         values[1::2] = 1.0  # masks
-        values[0][hole] = -9999.0
+        values[0][hole] = np.nan
         values[1][hole] = 0.0
-        return geotiff_bytes(values, grid)
+        return values
 
     return fake
 
@@ -122,13 +121,13 @@ def test_build_writes_both_grids_with_mask_bands(
     ee: MagicMock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     calls: list[tuple[str, int, int]] = []
-    fake = _fake_geotiff((0, 0))
+    fake = _fake_cells((0, 0))
 
-    def computed(image: Any, grid: Grid) -> bytes:
+    def cells(image: Any, grid: Grid, bands: list[str]) -> np.ndarray:
         calls.append((grid.crs, grid.width, grid.height))
-        return bytes(fake(image, grid))
+        return np.asarray(fake(image, grid, bands))
 
-    monkeypatch.setattr(earth_engine_client, "computed", computed)
+    monkeypatch.setattr(earth_engine_client, "cells", cells)
     grids = _grids()
     g = heat_ee.geometries(REGION, BUFFERED)
     ids = {"landsat_lst": ["a"], "landsat_toa": ["b"]}
@@ -146,7 +145,7 @@ def test_build_writes_both_grids_with_mask_bands(
 def test_export_marks_no_value_as_nan(
     ee: MagicMock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(earth_engine_client, "computed", _fake_geotiff((0, 1)))
+    monkeypatch.setattr(earth_engine_client, "cells", _fake_cells((0, 1)))
     grids = _grids()
     heat_ee.build(
         "sentinel2",
@@ -172,12 +171,12 @@ IDS = {
 }
 
 
-def _fake_inputs_geotiff(image: Any, grid: Grid) -> bytes:
-    return geotiff_bytes(np.ones((10, *grid.shape)), grid)
+def _fake_inputs_cells(image: Any, grid: Grid, bands: list[str]) -> np.ndarray:
+    return np.ones((len(bands), *grid.shape))
 
 
 def _inputs(ee: MagicMock, monkeypatch: pytest.MonkeyPatch, dest: Path) -> list[str]:
-    monkeypatch.setattr(earth_engine_client, "computed", _fake_inputs_geotiff)
+    monkeypatch.setattr(earth_engine_client, "cells", _fake_inputs_cells)
     ee.reset_mock()
     return heat_ee.inputs(IDS, _grids(), dest)
 

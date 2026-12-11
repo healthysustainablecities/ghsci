@@ -68,7 +68,7 @@ BANDS: dict[SensorLayer, tuple[str, ...]] = {
     "sentinel2": ("ndvi", "ndbi"),
 }
 #: Changes whenever an expression does, so a stored layer is not reused across it.
-RECIPE_VERSION = "heat-ee-1"
+RECIPE_VERSION = "heat-ee-2"
 #: ``legacy:858-859``.
 SIMPLIFY_M = 100
 #: ``legacy`` Sentinel-2 search: ``CLOUDY_PIXEL_PERCENTAGE`` under 90.
@@ -278,21 +278,21 @@ def _footprint(grid: Grid) -> Any:
 
 def _export(images: dict[str, Any], grids: dict[str, Grid], dest: Path) -> list[str]:
     """Each of ``images`` (unclipped but for the grid's footprint) on each grid as
-    ``dest/<grid>.tif`` in ``legacy_grid``'s layout: its value, NaN where Earth
-    Engine has none, then its mask."""
+    ``dest/<grid>.tif`` in ``legacy_grid``'s layout, read as legacy reads its cells
+    (``earth_engine_client.cells``): its value, NaN where Earth Engine has none,
+    then its mask."""
+    names = legacy_grid.band_names(images)
     for grid_name, grid in grids.items():
         box, stack = _footprint(grid), []
         for name, image in images.items():
             value = image.clip(box).rename(name)
             stack += [
-                value.unmask(earth_engine_client.NO_DATA).toDouble(),
+                value.toDouble(),
                 value.mask().rename(f"{name}_mask").unmask(0).toDouble(),
             ]
-        read = earth_engine_client.pixels(
-            ee.Image.cat(stack), grid, values=range(0, len(stack), 2)
-        )
+        read = earth_engine_client.cells(ee.Image.cat(stack), grid, names)
         legacy_grid.write_grid(dest / f"{grid_name}.tif", grid, read)
-    return legacy_grid.band_names(images)
+    return names
 
 
 def asset_versions() -> dict[str, str]:
