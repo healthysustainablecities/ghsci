@@ -137,16 +137,8 @@ def _cell_shares(
     pixel (``population_share_basis == "area"``), holds no people (stored, or on its
     pixels), or lies wholly inside the area takes its area share for people too, as
     does every cell when no piece reaches the raster."""
-    cells = [
-        feature
-        for feature in grid_result.applied.get("features", [])
-        if feature.type_slug == "grid_cell"
-    ]
-    people: dict[Any, float] = {
-        obs.feature_id: float(obs.value_numeric)
-        for obs in grid_result.applied.get("observations", [])
-        if obs.attribute_key == "population_total" and obs.value_numeric is not None
-    }
+    cells = _upstreams.grid_cells(grid_result)
+    people = _upstreams.population_by_cell(grid_result)
     footprints = [_upstreams.decode_wkb_hex(cell.geometry_wkb_hex) for cell in cells]
     tree = shapely.STRtree(footprints)
 

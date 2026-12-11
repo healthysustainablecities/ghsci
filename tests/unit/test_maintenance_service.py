@@ -410,12 +410,12 @@ def test_pinned_projects_lists_replaced_in_place_sources_only(tmp_path: Path) ->
 def test_dataset_names_match_the_ones_loaders_report() -> None:
     """The dialog names a source as the loader's ``SourcePinUnavailable`` does,
     from the one map in ``ghsci.loaders.pins``."""
-    from ghsci.loaders.builtins import osm, urban_heat
-    from ghsci.loaders.pins import dataset_name
+    from ghsci.loaders.builtins import osm
+    from ghsci.loaders.pins import URBAN_HEAT_DATASETS, dataset_name
 
     assert svc.dataset_name is dataset_name
     assert dataset_name("osm", "") == osm._OSM_DATASET  # noqa: SLF001
-    for part, name in urban_heat._DATASETS.items():  # noqa: SLF001
+    for part, name in URBAN_HEAT_DATASETS.items():
         assert dataset_name("urban_heat", part) == name
         assert dataset_name("urban_heat", f"{part}/ESP") == name
     # Written in the loaders' messages as literals.

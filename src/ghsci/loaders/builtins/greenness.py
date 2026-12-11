@@ -158,11 +158,7 @@ class GreennessLoader:
             for f in upstreams["open_space"].applied.get("features", [])
             if f.type_slug == "open_space"
         ]
-        cells = [
-            f
-            for f in upstreams["raster_grid"].applied.get("features", [])
-            if f.type_slug == "grid_cell"
-        ]
+        cells = _upstreams.grid_cells(upstreams["raster_grid"])
         areas = (
             [
                 f

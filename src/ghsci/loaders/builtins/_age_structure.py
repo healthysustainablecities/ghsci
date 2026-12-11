@@ -7,7 +7,10 @@ once per deployment; a region then reads its window of them.
 
 from __future__ import annotations
 
+import logging
 import tempfile
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,18 +18,25 @@ import httpx
 import numpy as np
 import numpy.typing as npt
 
+from ghsci._hashing import sha256_file, tagged_digest
 from ghsci.loaders._download import DownloadHTTPError
 from ghsci.loaders.builtins._population_fetch import (
     _download_worldpop_member,
     _valid,
     _window_clip_to_4326,
 )
+from ghsci.loaders.pins import URBAN_HEAT_DATASETS, SourcePinUnavailable
+from ghsci.loaders.types import LoaderContext, ResolvedSource
 from ghsci.retrying import RetryPolicy, retry_transient
+
+_LOG = logging.getLogger(__name__)
 
 RELEASE = "R2025A"
 #: The shared download store's folder the files are kept in.
 NAMESPACE = "worldpop_age_structure"
 LAST_YEAR = 2030
+#: The source part each country is pinned, kept and moved under.
+_PART = "age_structure"
 
 URL = (
     "https://data.worldpop.org/GIS/AgeSex_structures/Global_2015_2030/R2025A/"
@@ -184,3 +194,161 @@ def rates(
         per_100(under_5 + old, under_5 + school + working + old),
         per_100(under_5 + school, working),
     )
+
+
+def age_year(year: int) -> int:
+    """The year WorldPop's age structure is read for: ``year``, or the last it
+    publishes."""
+    return min(year, LAST_YEAR)
+
+
+def part(iso3: str) -> str:
+    """A country's source part: each is pinned, kept and moved on its own."""
+    return f"{_PART}/{iso3}"
+
+
+def identity(bands: dict[int | str, Path] | None) -> tuple[str, str | None]:
+    """A country's identity, the SHA-256 of each age band's file (or that WorldPop
+    publishes none), and the first band's SHA-256: one member of the country's
+    cached artifact, which is how a pin keeps the whole artifact out of the cache
+    budget (``cache_retained_artifacts``)."""
+    if bands is None:
+        return tagged_digest("worldpop_age_structure_none"), None
+    digests = {str(member): sha256_file(path) for member, path in bands.items()}
+    return tagged_digest("worldpop_age_structure", digests), digests["0"]
+
+
+def country_files(
+    countries: Sequence[str] | None,
+    year: int,
+    base: Path,
+    *,
+    cache_catalog_path: Path | None,
+    cache_enabled: bool,
+    force: bool,
+    pinned: Mapping[str, ResolvedSource] | None = None,
+) -> dict[str, dict[int | str, Path] | None]:
+    """Each country's WorldPop files, ``None`` for one WorldPop publishes none of.
+    A pinned country's files are read from the copy kept of them, which another
+    project's update check never replaces; any files read are kept so."""
+    from ghsci.loaders import _artifact_cache as ac
+
+    if countries is None:
+        raise ValueError("WorldPop's countries are not resolved")
+    files: dict[str, dict[int | str, Path] | None] = {}
+    for iso3 in countries:
+        key, landing, names = slot(iso3, age_year(year), base)
+        pin = (pinned or {}).get(part(iso3))
+        root = (
+            None
+            if pin is None or force
+            else ac.kept_copy(
+                cache_enabled=cache_enabled,
+                cache_catalog_path=cache_catalog_path,
+                landing_dir=landing,
+                artifact_key=key,
+                content_id=pin.identity_sha256,
+            )
+        )
+        if root is not None:
+            files[iso3] = {age: root / name for age, name in names.items()}
+            continue
+        bands = files[iso3] = national_files(
+            iso3,
+            age_year(year),
+            base=base,
+            cache_catalog_path=cache_catalog_path,
+            cache_enabled=cache_enabled,
+            force=force,
+        )
+        if bands is not None:
+            ac.keep_copy(
+                cache_enabled=cache_enabled,
+                cache_catalog_path=cache_catalog_path,
+                landing_dir=landing,
+                artifact_key=key,
+                content_id=identity(bands)[0],
+                root=next(iter(bands.values())).parent,
+                members=list(names.values()),
+                artifact_kind=NAMESPACE,
+                producer="ghsci.loaders.urban_heat",
+            )
+    return files
+
+
+def source(
+    selector: str,
+    year: int,
+    iso3: str,
+    pin: ResolvedSource | None,
+    bands: dict[int | str, Path] | None,
+) -> ResolvedSource:
+    """A country's WorldPop files, by their SHA-256. A pinned country that WorldPop
+    now serves other bytes of fails by name."""
+    digest, content = identity(bands)
+    if pin is not None:
+        if pin.identity_sha256 != digest:
+            raise SourcePinUnavailable(
+                URBAN_HEAT_DATASETS[_PART],
+                f"{iso3}: the files this project was prepared from are no longer "
+                "served as they were",
+            )
+        return pin
+    return ResolvedSource(
+        source_key=selector,
+        provider="worldpop",
+        source_uri=URL,
+        identity_sha256=digest,
+        content_sha256=content,
+        resolved_at=datetime.now(UTC),
+        metadata={
+            "release": RELEASE,
+            "year": age_year(year),
+            "iso3": iso3,
+            "published": bands is not None,
+            # WorldPop republishes a file at the same address
+            "replaced_in_place": True,
+        },
+    )
+
+
+def read(
+    ctx: LoaderContext,
+    countries: Sequence[str] | None,
+    year: int,
+    sources: Mapping[str, ResolvedSource],
+    acquisition: Any,
+) -> tuple[tuple[npt.NDArray[np.float32], dict[str, Any]] | None, dict[str, Any]]:
+    """WorldPop's four age groups over ``acquisition`` from the files ``sources``
+    resolved, and their profile (None without a country WorldPop publishes), and
+    what was read: the release, year and countries."""
+    from ghsci.loaders import _artifact_cache as ac
+
+    # the files resolved, as kept: a cache hit, or (cache off, or no store to
+    # resolve them in) downloaded once more, and checked to be the same
+    files = country_files(
+        countries,
+        year,
+        ac.durable_base(ctx, NAMESPACE, tier=1),
+        cache_catalog_path=ctx.cache_catalog_path,
+        cache_enabled=ctx.cache_enabled,
+        force=False,
+        pinned=sources,
+    )
+    for iso3, country in files.items():
+        if identity(country)[0] != sources[part(iso3)].identity_sha256:
+            raise SourcePinUnavailable(
+                URBAN_HEAT_DATASETS[_PART],
+                f"{iso3}: the files read are not the ones this run resolved",
+            )
+    published = {iso3: found for iso3, found in files.items() if found is not None}
+    read_from = {
+        "release": RELEASE,
+        "year": age_year(year),
+        "countries": list(published),
+        "countries_without_product": [i for i in files if i not in published],
+    }
+    if not published:
+        _LOG.warning("no WorldPop age structure reaches the region")
+        return None, read_from
+    return age_groups(list(published.values()), acquisition.bounds), read_from

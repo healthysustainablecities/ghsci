@@ -22,6 +22,13 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from ghsci.loaders.builtins import _legacy_study
+from ghsci.loaders.builtins._heat_keys import (
+    DENSITY_KEY,
+    DEPENDENCY_KEY,
+    LAND_SHARE_KEY,
+    LCZ_KEY,
+    VULNERABLE_KEY,
+)
 from ghsci.loaders.builtins._layer_roles import LANDSAT_HOT_SEASON, S2_HOT_SEASON
 from ghsci.loaders.pins import URBAN_HEAT_DATASETS, SourcePinUnavailable, require_held
 
@@ -48,6 +55,22 @@ _RESULT_UNITS = {"guhvi_class": "index"}
 #: Taken to a project cell as the value covering most of it, not as a mean.
 _BY_MAJORITY = ("lcz", "guhvi_class")
 _OWNER = "UrbanHeatLoader"
+#: Legacy's inputs (``legacy_heat_index.INPUTS`` keys, and the land share) and the
+#: observation and unit each is written as on the project's cells: the reviewed
+#: method's keys.
+INPUT_COLUMNS = {
+    "lst": ("lst_c", "degC"),
+    "lsa": ("albedo", "fraction"),
+    "ndvi": ("ndvi_hot", "NDVI"),
+    "ndbi": ("ndbi", "NDBI"),
+    "lcz": (LCZ_KEY, "rank"),
+    "popd": (DENSITY_KEY, "people/km2"),
+    "popv": (VULNERABLE_KEY, "percent_0_100"),
+    "cdr": (DEPENDENCY_KEY, "percent"),
+    "shdi": ("shdi", "score_0_100"),
+    "imr": ("imr", "score_0_100"),
+    "land": (LAND_SHARE_KEY, "fraction"),
+}
 _COMPOSITES = (LANDSAT_HOT_SEASON, S2_HOT_SEASON)
 _NO_INDEX = (
     "no {missing} for the region: legacy writes no adaptive capability, index or "
@@ -273,11 +296,13 @@ def _open(
     details: dict[str, Any],
 ) -> Inputs:
     from ghsci.imagery import heat_inputs
-    from ghsci.loaders.builtins import _grdi, urban_heat
+    from ghsci.loaders.builtins import _age_structure, _grdi
     from ghsci.loaders.builtins._legacy_heat_files import water_identity
 
     region, buffered = _legacy_study.regions(p, owner=_OWNER)
-    ages = urban_heat._age_bands(ctx, p, sources, buffered, details)  # noqa: SLF001
+    ages, details["worldpop"] = _age_structure.read(
+        ctx, p.age_countries, p.year, sources, buffered
+    )
     missing = sources["grdi"].metadata["missing_files"]
     details["grdi"] = {"version": _grdi.VERSION, "missing_files": missing}
     grdi = (
@@ -441,11 +466,14 @@ def derive(
     climate zone the one covering most of it."""
     from ghsci.imagery import legacy_grid
     from ghsci.imagery.zonal import squares_to_cells
-    from ghsci.loaders.builtins import urban_heat
+    from ghsci.loaders.builtins import _upstreams
 
     run = legacy_run(ctx, p, upstreams, sources, details)
-    _, geometries = urban_heat._people(upstreams["raster_grid"])  # noqa: SLF001
-    units = urban_heat._LEGACY_INPUTS | {  # noqa: SLF001
+    geometries = [
+        _upstreams.decode_wkb_hex(f.geometry_wkb_hex)
+        for f in _upstreams.grid_cells(upstreams["raster_grid"])
+    ]
+    units = INPUT_COLUMNS | {
         key: (name, _RESULT_UNITS.get(key, "score_0_100"))
         for key, name in LEGACY_RESULT_KEYS.items()
     }
@@ -467,4 +495,11 @@ def derive(
     return columns
 
 
-__all__ = ["LEGACY_RESULT_KEYS", "LegacyRun", "derive", "gather", "legacy_run"]
+__all__ = [
+    "INPUT_COLUMNS",
+    "LEGACY_RESULT_KEYS",
+    "LegacyRun",
+    "derive",
+    "gather",
+    "legacy_run",
+]

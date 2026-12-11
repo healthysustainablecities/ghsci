@@ -9,3 +9,10 @@ from __future__ import annotations
 #: What marks a satellite layer measured on a cell's own pixels, beside the same key
 #: on the squares of the index.
 OWN_PIXELS = "_cell"
+
+#: Heat's population and land inputs, as observations on the project's cells.
+DENSITY_KEY = "pop_density"
+LAND_SHARE_KEY = "heat_land_share"
+LCZ_KEY = "lcz_rank"
+VULNERABLE_KEY = "popv_pct"
+DEPENDENCY_KEY = "cdr"

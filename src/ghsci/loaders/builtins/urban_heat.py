@@ -75,11 +75,18 @@ from typing import Any
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from ghsci._hashing import canonical_digest, sha256_file, tagged_digest
+from ghsci._hashing import canonical_digest, tagged_digest
 from ghsci.domain import SourceUpdateMode
 from ghsci.imagery.layers import Layer
 from ghsci.loaders.builtins import _age_structure, _grdi, _upstreams, _urban_heat_legacy
-from ghsci.loaders.builtins._heat_keys import OWN_PIXELS
+from ghsci.loaders.builtins._heat_keys import (
+    DENSITY_KEY,
+    DEPENDENCY_KEY,
+    LAND_SHARE_KEY,
+    LCZ_KEY,
+    OWN_PIXELS,
+    VULNERABLE_KEY,
+)
 from ghsci.loaders.builtins._layer_roles import (
     HEAT_SEASON,
     HOT_SEASON_RECIPE_VERSION,
@@ -105,10 +112,6 @@ _LOG = logging.getLogger(__name__)
 #: The layers of each composite, and their units.
 _LANDSAT_LAYERS = {"lst_c": "degC", "albedo": "fraction"}
 _SENTINEL2_LAYERS = {"ndvi_hot": "NDVI", "ndbi": "NDBI"}
-_DENSITY_KEY = "pop_density"
-_LAND_SHARE_KEY = "heat_land_share"
-_LCZ_KEY = "lcz_rank"
-_VULNERABLE_KEY, _DEPENDENCY_KEY = "popv_pct", "cdr"
 _SEASON_KEYS = ("hot_season_start", "hot_season_end")
 
 
@@ -121,31 +124,15 @@ _CELL_KEYS = (
     *_SENTINEL2_LAYERS,
     *_own(_LANDSAT_LAYERS),
     *_own(_SENTINEL2_LAYERS),
-    _DENSITY_KEY,
-    _LAND_SHARE_KEY,
-    _LCZ_KEY,
-    _VULNERABLE_KEY,
-    _DEPENDENCY_KEY,
+    DENSITY_KEY,
+    LAND_SHARE_KEY,
+    LCZ_KEY,
+    VULNERABLE_KEY,
+    DEPENDENCY_KEY,
     *_grdi.LAYERS,
 )
 _RESULT_KEYS = tuple(LEGACY_RESULT_KEYS.values())
 OBSERVATION_KEYS = (*_CELL_KEYS, *_RESULT_KEYS, *_SEASON_KEYS)
-#: Legacy's inputs (``legacy_heat_index.INPUTS`` keys, and the land share) and the
-#: observation and unit each is written as: the reviewed method's keys.
-_LEGACY_INPUTS = {
-    "lst": ("lst_c", "degC"),
-    "lsa": ("albedo", "fraction"),
-    "ndvi": ("ndvi_hot", "NDVI"),
-    "ndbi": ("ndbi", "NDBI"),
-    "lcz": (_LCZ_KEY, "rank"),
-    "popd": (_DENSITY_KEY, "people/km2"),
-    "popv": (_VULNERABLE_KEY, "percent_0_100"),
-    "cdr": (_DEPENDENCY_KEY, "percent"),
-    "shdi": ("shdi", "score_0_100"),
-    "imr": ("imr", "score_0_100"),
-    "land": (_LAND_SHARE_KEY, "fraction"),
-}
-
 #: Land is seen at least this share of how often the region's most-seen pixels are, the
 #: top 5 % of them, a pass counting once: at most 1.5 times a typical pixel. Over seven
 #: cities 0.25 moves a temperature range under 0.1 °C but takes mostly land squares out
@@ -154,8 +141,7 @@ _LAND_SEEN_SHARE = 0.1
 _MOST_SEEN_PERCENTILE = 95
 
 #: The source parts, and the names the Data page credits them by.
-_GRDI, _LCZ, _AGE = "grdi", "lcz", "age_structure"
-_DATASETS = URBAN_HEAT_DATASETS
+_GRDI, _LCZ = "grdi", "lcz"
 
 
 class UrbanHeatLoaderParams(BaseModel):
@@ -217,29 +203,6 @@ class UrbanHeatExpectations(ExpectationSet):
     """``0``: a season with no clear scene and no population writes none."""
 
 
-def _cells(grid_result: LoaderRunResult) -> list[Any]:
-    return [
-        f for f in grid_result.applied.get("features", []) if f.type_slug == "grid_cell"
-    ]
-
-
-def _population(grid_result: LoaderRunResult, cells: list[Any]) -> np.ndarray:
-    """Each cell's ``population_total``, 0 without one."""
-    population = {
-        o.feature_id: float(o.value_numeric)
-        for o in grid_result.applied.get("observations", [])
-        if o.attribute_key == "population_total" and o.value_numeric is not None
-    }
-    return np.array([population.get(cell.id, 0.0) for cell in cells])
-
-
-def _people(grid_result: LoaderRunResult) -> tuple[np.ndarray, list[Any]]:
-    """The project's cells' people and geometries (EPSG:4326), in the grid's order."""
-    cells = _cells(grid_result)
-    geometries = [_upstreams.decode_wkb_hex(f.geometry_wkb_hex) for f in cells]
-    return _population(grid_result, cells), geometries
-
-
 def _density(
     grid_result: LoaderRunResult, cells: list[Any], geometries: list[Any], lattice: Any
 ) -> np.ndarray:
@@ -262,7 +225,8 @@ def _density(
             / shapely.area(metric[cell_at]),
             1.0,
         )
-        people = _population(grid_result, cells)
+        by_cell = _upstreams.population_by_cell(grid_result)
+        people = np.array([by_cell.get(cell.id, 0.0) for cell in cells])
         np.add.at(density, square_at, people[cell_at] * share)
     return np.asarray(density.reshape(lattice.shape) / (lattice.res / 1000) ** 2)
 
@@ -330,124 +294,6 @@ def _measured(
     return squares, [cells[:, column] for column in range(len(pixels))]
 
 
-def _age_year(year: int) -> int:
-    return min(year, _age_structure.LAST_YEAR)
-
-
-def _age_files(
-    p: UrbanHeatLoaderParams,
-    base: Path,
-    *,
-    cache_catalog_path: Path | None,
-    cache_enabled: bool,
-    force: bool,
-    pinned: Mapping[str, ResolvedSource] | None = None,
-) -> dict[str, dict[int | str, Path] | None]:
-    """Each country's WorldPop files, ``None`` for one WorldPop publishes none of.
-    A pinned country's files are read from the copy kept of them, which another
-    project's update check never replaces; any files read are kept so."""
-    from ghsci.loaders import _artifact_cache as ac
-
-    if p.age_countries is None:
-        raise ValueError("UrbanHeatLoader: resolve_runtime_params must run first")
-    files: dict[str, dict[int | str, Path] | None] = {}
-    for iso3 in p.age_countries:
-        key, landing, names = _age_structure.slot(iso3, _age_year(p.year), base)
-        pin = (pinned or {}).get(_age_part(iso3))
-        root = (
-            None
-            if pin is None or force
-            else ac.kept_copy(
-                cache_enabled=cache_enabled,
-                cache_catalog_path=cache_catalog_path,
-                landing_dir=landing,
-                artifact_key=key,
-                content_id=pin.identity_sha256,
-            )
-        )
-        if root is not None:
-            files[iso3] = {age: root / name for age, name in names.items()}
-            continue
-        bands = files[iso3] = _age_structure.national_files(
-            iso3,
-            _age_year(p.year),
-            base=base,
-            cache_catalog_path=cache_catalog_path,
-            cache_enabled=cache_enabled,
-            force=force,
-        )
-        if bands is not None:
-            ac.keep_copy(
-                cache_enabled=cache_enabled,
-                cache_catalog_path=cache_catalog_path,
-                landing_dir=landing,
-                artifact_key=key,
-                content_id=_age_identity(bands)[0],
-                root=next(iter(bands.values())).parent,
-                members=list(names.values()),
-                artifact_kind=_age_structure.NAMESPACE,
-                producer="ghsci.loaders.urban_heat",
-            )
-    return files
-
-
-def _age_part(iso3: str) -> str:
-    """A country's source part: each is pinned, kept and moved on its own."""
-    return f"{_AGE}/{iso3}"
-
-
-def _age_identity(bands: dict[int | str, Path] | None) -> tuple[str, str | None]:
-    """A country's identity, the SHA-256 of each age band's file (or that WorldPop
-    publishes none), and the first band's SHA-256: one member of the country's
-    cached artifact, which is how a pin keeps the whole artifact out of the cache
-    budget (``cache_retained_artifacts``)."""
-    if bands is None:
-        return tagged_digest("worldpop_age_structure_none"), None
-    digests = {str(member): sha256_file(path) for member, path in bands.items()}
-    return tagged_digest("worldpop_age_structure", digests), digests["0"]
-
-
-def _age_bands(
-    ctx: LoaderContext,
-    p: UrbanHeatLoaderParams,
-    sources: Mapping[str, ResolvedSource],
-    acquisition: Any,
-    details: dict[str, Any],
-) -> tuple[np.ndarray, dict[str, Any]] | None:
-    """WorldPop's four age groups over ``acquisition`` from the files ``sources``
-    resolved, and their profile; in ``details`` the countries they read. None
-    without a country WorldPop publishes."""
-    from ghsci.loaders import _artifact_cache as ac
-
-    # the files resolved, as kept: a cache hit, or (cache off, or no store to
-    # resolve them in) downloaded once more, and checked to be the same
-    files = _age_files(
-        p,
-        ac.durable_base(ctx, _age_structure.NAMESPACE, tier=1),
-        cache_catalog_path=ctx.cache_catalog_path,
-        cache_enabled=ctx.cache_enabled,
-        force=False,
-        pinned=sources,
-    )
-    for iso3, country in files.items():
-        if _age_identity(country)[0] != sources[_age_part(iso3)].identity_sha256:
-            raise SourcePinUnavailable(
-                _DATASETS[_AGE],
-                f"{iso3}: the files read are not the ones this run resolved",
-            )
-    published = {iso3: found for iso3, found in files.items() if found is not None}
-    details["worldpop"] = {
-        "release": _age_structure.RELEASE,
-        "year": _age_year(p.year),
-        "countries": list(published),
-        "countries_without_product": [i for i in files if i not in published],
-    }
-    if not published:
-        _LOG.warning("urban_heat: no WorldPop age structure reaches the region")
-        return None
-    return _age_structure.age_groups(list(published.values()), acquisition.bounds)
-
-
 def _demography(
     ctx: LoaderContext,
     p: UrbanHeatLoaderParams,
@@ -461,7 +307,9 @@ def _demography(
     publishes."""
     from ghsci.imagery.zonal import band_means
 
-    ages = _age_bands(ctx, p, sources, acquisition, details)
+    ages, details["worldpop"] = _age_structure.read(
+        ctx, p.age_countries, p.year, sources, acquisition
+    )
     if ages is None:
         return {}
     bands, profile = ages
@@ -469,8 +317,8 @@ def _demography(
         band_means(bands[:4], profile | {"count": 4}, geometries)
     )
     return {
-        _VULNERABLE_KEY: ("percent_0_100", vulnerable),
-        _DEPENDENCY_KEY: ("percent", dependency),
+        VULNERABLE_KEY: ("percent_0_100", vulnerable),
+        DEPENDENCY_KEY: ("percent", dependency),
     }
 
 
@@ -512,7 +360,7 @@ def _grdi_source(
     if pin is not None:
         if pin.identity_sha256 not in (absent, current):
             raise SourcePinUnavailable(
-                _DATASETS[_GRDI],
+                URBAN_HEAT_DATASETS[_GRDI],
                 "the copy this project was prepared from is no longer on this "
                 f"deployment (missing: {', '.join(missing) or 'none, but it differs'})",
             )
@@ -539,42 +387,6 @@ def _lcz_source(selector: str) -> ResolvedSource:
         identity_sha256=tagged_digest("lcz_map", lcz.URL, lcz.VERSION),
         resolved_at=datetime.now(UTC),
         metadata={"version": lcz.VERSION},
-    )
-
-
-def _age_source(
-    selector: str,
-    p: UrbanHeatLoaderParams,
-    iso3: str,
-    pin: ResolvedSource | None,
-    bands: dict[int | str, Path] | None,
-) -> ResolvedSource:
-    """A country's WorldPop files, by their SHA-256. A pinned country that WorldPop
-    now serves other bytes of fails by name."""
-    identity, content = _age_identity(bands)
-    if pin is not None:
-        if pin.identity_sha256 != identity:
-            raise SourcePinUnavailable(
-                _DATASETS[_AGE],
-                f"{iso3}: the files this project was prepared from are no longer "
-                "served as they were",
-            )
-        return pin
-    return ResolvedSource(
-        source_key=selector,
-        provider="worldpop",
-        source_uri=_age_structure.URL,
-        identity_sha256=identity,
-        content_sha256=content,
-        resolved_at=datetime.now(UTC),
-        metadata={
-            "release": _age_structure.RELEASE,
-            "year": _age_year(p.year),
-            "iso3": iso3,
-            "published": bands is not None,
-            # WorldPop republishes a file at the same address
-            "replaced_in_place": True,
-        },
     )
 
 
@@ -632,12 +444,12 @@ class UrbanHeatLoader:
             _GRDI: tagged_digest("urban_heat_grdi_v1", _grdi.VERSION, p.year),
             _LCZ: tagged_digest("urban_heat_lcz_v1", lcz.URL, lcz.VERSION),
             **{
-                _age_part(iso3): tagged_digest(
+                _age_structure.part(iso3): tagged_digest(
                     "urban_heat_age_structure_v1",
                     _age_structure.URL,
                     _age_structure.TOTAL_URL,
                     _age_structure.RELEASE,
-                    _age_year(p.year),
+                    _age_structure.age_year(p.year),
                     iso3,
                 )
                 for iso3 in p.age_countries
@@ -663,8 +475,9 @@ class UrbanHeatLoader:
         selectors = cls.source_selector(params)
 
         def ages(base: Path, catalog: Path | None) -> dict[str, ResolvedSource]:
-            files = _age_files(
-                p,
+            files = _age_structure.country_files(
+                p.age_countries,
+                p.year,
                 base,
                 cache_catalog_path=catalog,
                 cache_enabled=cache_enabled,
@@ -672,11 +485,11 @@ class UrbanHeatLoader:
                 pinned=pinned,
             )
             return {
-                _age_part(iso3): _age_source(
-                    selectors[_age_part(iso3)],
-                    p,
+                _age_structure.part(iso3): _age_structure.source(
+                    selectors[_age_structure.part(iso3)],
+                    p.year,
                     iso3,
-                    pinned.get(_age_part(iso3)),
+                    pinned.get(_age_structure.part(iso3)),
                     bands,
                 )
                 for iso3, bands in files.items()
@@ -786,7 +599,7 @@ class UrbanHeatLoader:
             "sentinel2_resolution_m": HOT_SEASON_SENTINEL2_RES_M,
         }
 
-        cells = _cells(upstreams["raster_grid"])
+        cells = _upstreams.grid_cells(upstreams["raster_grid"])
         geometries = [_upstreams.decode_wkb_hex(f.geometry_wkb_hex) for f in cells]
         density = _density(upstreams["raster_grid"], cells, geometries, lattice)
         empty = np.full(lattice.shape, np.nan)
@@ -821,8 +634,8 @@ class UrbanHeatLoader:
         keys = {
             **_LANDSAT_LAYERS,
             **_SENTINEL2_LAYERS,
-            _DENSITY_KEY: "people/km2",
-            _LAND_SHARE_KEY: "fraction",
+            DENSITY_KEY: "people/km2",
+            LAND_SHARE_KEY: "fraction",
         }
         stats = squares_to_cells(
             np.stack([*thermal, *indices, density, land_share]), lattice, geometries
@@ -866,7 +679,7 @@ class UrbanHeatLoader:
         )
         details |= {"lcz_version": lcz.VERSION, "lcz_cache": zones.outcome}
         ranks = lcz.heat_rank(zones.root_path / "lcz.tif", lattice)
-        columns[_LCZ_KEY] = ("rank", lcz.cell_rank(ranks, lattice, geometries))
+        columns[LCZ_KEY] = ("rank", lcz.cell_rank(ranks, lattice, geometries))
 
         columns |= _demography(ctx, p, sources, acquisition, geometries, details)
         columns |= _deprivation(
@@ -888,7 +701,7 @@ def _batch(
 ) -> CuratedWriteBatch:
     """The season on the region and each column (its unit and per-cell values, in
     the raster grid's order) on the cells; every cell key not written retired."""
-    cells = _cells(upstreams["raster_grid"])
+    cells = _upstreams.grid_cells(upstreams["raster_grid"])
 
     def obs(feature: Any, attribute: str, **value: Any) -> ObservationWrite:
         return ObservationWrite(

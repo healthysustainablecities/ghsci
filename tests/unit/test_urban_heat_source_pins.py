@@ -184,7 +184,6 @@ def test_another_projects_update_check_keeps_the_pinned_worldpop_files(
     """WorldPop republishes; project B's update check downloads the new files
     into the shared slot. Project A's pin still finds the files it was prepared
     from, at resolve and when its run reads them."""
-    from ghsci.loaders.builtins import urban_heat
     from ghsci.loaders.builtins.urban_heat import UrbanHeatLoaderParams
 
     catalog_path = tmp_path / "global.sqlite"
@@ -215,24 +214,26 @@ def test_another_projects_update_check_keeps_the_pinned_worldpop_files(
     assert moved[part].identity_sha256 != first[part].identity_sha256
     assert resolve(first, "use_available") == first
     # the run reads the pinned files too
-    files = urban_heat._age_files(
-        UrbanHeatLoaderParams.model_validate(params),
+    resolved = UrbanHeatLoaderParams.model_validate(params)
+    files = _age_structure.country_files(
+        resolved.age_countries,
+        resolved.year,
         tmp_path / "cache" / _age_structure.NAMESPACE,
         cache_catalog_path=catalog_path,
         cache_enabled=True,
         force=False,
         pinned=first,
     )
-    assert urban_heat._age_identity(files["ITA"])[0] == first[part].identity_sha256
+    assert _age_structure.identity(files["ITA"])[0] == first[part].identity_sha256
 
 
 def test_heat_pins_are_named_as_the_data_page_names_them() -> None:
-    from ghsci.loaders.builtins import urban_heat
+    from ghsci.loaders.pins import URBAN_HEAT_DATASETS
     from ghsci.orchestration.resolver.apply_provisioning import HEAT_DATASETS
 
     # the legacy methods' own parts reach the Data page at the release
     reviewed = ("grdi", "lcz", "age_structure")
-    assert {k: urban_heat._DATASETS[k] for k in reviewed} == {
+    assert {k: URBAN_HEAT_DATASETS[k] for k in reviewed} == {
         "grdi": HEAT_DATASETS["grdi"].title,
         "lcz": HEAT_DATASETS["lcz"].title,
         "age_structure": HEAT_DATASETS["worldpop_age"].title,

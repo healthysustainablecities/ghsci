@@ -94,3 +94,26 @@ def test_grid_raster_is_the_grids_params() -> None:
     )
     params = _upstreams.grid_raster(grid, owner="X")
     assert (params.source_path, params.band) == ("/p.tif", 2)
+
+
+def _grid(features: list[object], observations: list[object]) -> SimpleNamespace:
+    return SimpleNamespace(applied={"features": features, "observations": observations})
+
+
+def test_grid_cells_are_the_grid_cell_features() -> None:
+    cell = SimpleNamespace(type_slug="grid_cell", id="a")
+    other = SimpleNamespace(type_slug="region", id="r")
+    assert _upstreams.grid_cells(_grid([other, cell], [])) == [cell]  # type: ignore[arg-type]
+
+
+def test_population_by_cell_leaves_out_missing() -> None:
+    def obs(cell: str, value: float | None) -> SimpleNamespace:
+        return SimpleNamespace(
+            feature_id=cell, attribute_key="population_total", value_numeric=value
+        )
+
+    other = SimpleNamespace(feature_id="a", attribute_key="x", value_numeric=9.0)
+    found = _upstreams.population_by_cell(
+        _grid([], [obs("a", 800.0), obs("b", None), other])  # type: ignore[arg-type]
+    )
+    assert found == {"a": 800.0}
