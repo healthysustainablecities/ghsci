@@ -90,9 +90,9 @@ BASIS_NOTES: dict[str, str] = {
     # population density, and citywide area or intersection counts), so it must not
     # name either one.
     "direct": "Measured directly for this area, not averaged from smaller ones.",
-    # Urban heat's maps. Its step averages every input over 1 km squares, the scale
-    # of the method it follows, so about a hundred map squares share a value.
-    "per_km_square": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value.",
+    # Urban heat's maps. Its step works on legacy's grid, 1 km squares (100 m for a
+    # region under 25 km²), so about a hundred map squares share a value.
+    "per_km_square": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value.",
 }
 """How a figure was formed, keyed by the basis derived from a slug's declared inputs
 (see ``metrics._basis``). A few sentences behind a closed enum — it does not grow

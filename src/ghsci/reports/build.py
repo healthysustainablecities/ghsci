@@ -107,13 +107,14 @@ _GREEN_CITATION = (
 )
 _HEAT_CITATION = (
     "Turner R, Higgs C, Sun C, et al. Urban Climate 2025;64:102716. "
-    "https://doi.org/10.1016/j.uclim.2025.102716; Landsat 8-9 courtesy of the U.S. "
-    "Geological Survey, through Microsoft Planetary Computer; contains modified "
-    "Copernicus Sentinel data, through Earth Search (Element 84); CHELSA V2.1 (Karger "
-    "et al. 2017); global local climate zone map v3 (Demuzere et al. 2022); WorldPop "
-    "R2025A age structure; GRDI v1 (CIESIN, Columbia University, "
-    "https://doi.org/10.7927/3xxe-ap97), whose SHDI layer derives from Global Data "
-    "Lab's SHDI v4.0 (https://globaldatalab.org)"
+    "https://doi.org/10.1016/j.uclim.2025.102716; MODIS MOD11A1 v6.1 (NASA LP DAAC); "
+    "Landsat 8 courtesy of the U.S. Geological Survey, through Google Earth Engine, "
+    "USGS or Microsoft Planetary Computer; contains modified Copernicus Sentinel "
+    "data, through Google Earth Engine or Earth Search (Element 84); global local "
+    "climate zone map v3 (Demuzere et al. 2022); WorldPop age structure; GRDI v1 "
+    "(CIESIN, Columbia University, https://doi.org/10.7927/3xxe-ap97), whose SHDI "
+    "layer derives from Global Data Lab's SHDI v4.0 (https://globaldatalab.org); "
+    "GUHVI assets (Turner et al. 2025)"
 )
 _SHARES = (
     "pop_pct_all_cities_walkability_above_median",

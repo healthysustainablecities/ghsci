@@ -18,9 +18,21 @@ import numpy.typing as npt
 import shapely
 
 from ghsci.imagery import planetary, stac
-from ghsci.imagery.chelsa import SEASON_MONTHS, hottest_start_month
 from ghsci.imagery.grid import Grid
 from ghsci.imagery.read import read_onto
+
+#: Legacy's hot season: the four hottest months.
+SEASON_MONTHS = 4
+
+
+def hottest_start_month(monthly: list[float]) -> int:
+    """The first month (1-12) of the hottest season, which may run into January."""
+    seasons = [
+        np.mean([monthly[(start + i) % 12] for i in range(SEASON_MONTHS)])
+        for start in range(12)
+    ]
+    return int(np.argmax(seasons)) + 1
+
 
 COLLECTION = "modis-11A1-061"
 YEARS_BEFORE = 5

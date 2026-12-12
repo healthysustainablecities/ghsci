@@ -281,18 +281,18 @@ test('a dataset that is not read by scene shows the release it was read at', asy
 });
 
 test('a dataset with no release to show leaves no empty line', async () => {
-	const climate = {
-		...read('landsat_hot_season', 'CHELSA', 0, '2025-05-01'),
+	const zones = {
+		...read('urban_heat', 'Zone map', 0, '2025-05-01'),
 		period_from: null,
 		period_to: null,
 		scenes_found: null
 	};
-	get.mockResolvedValue({ data: { items: [], reads: [climate] }, error: undefined });
+	get.mockResolvedValue({ data: { items: [], reads: [zones] }, error: undefined });
 	const screen = await render(Harness, { client: new QueryClient() });
-	const card = screen.getByRole('button', { name: /CHELSA/ });
+	const card = screen.getByRole('button', { name: /Zone map/ });
 	await expect.element(card).toBeInTheDocument();
 	// its name and how many steps read it; nothing between
-	expect(card.element().textContent?.replace(/\s+/g, ' ').trim()).toBe('CHELSA 1 use');
+	expect(card.element().textContent?.replace(/\s+/g, ' ').trim()).toBe('Zone map 1 use');
 });
 
 test('formatBytes humanizes sizes', () => {

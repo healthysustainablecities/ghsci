@@ -1,7 +1,6 @@
 """The hot-season composites under heat's legacy methods (``legacy_open``, ``legacy_ee``).
 
-``hot_season``'s loaders delegate here when ``method`` is not ``reviewed``. The season is
-``heat_season``'s (an optional upstream, required under these methods), never CHELSA's.
+``hot_season``'s loaders delegate here. The season is ``heat_season``'s.
 The scenes are legacy's: Landsat 8 alone, Level-2 temperature and top-of-atmosphere
 albedo (from USGS with an account, else surface reflectance), and Sentinel-2 under 90 %
 cloud with the QA60 mask. The layer is written on legacy's two grids, ``cells.tif`` and

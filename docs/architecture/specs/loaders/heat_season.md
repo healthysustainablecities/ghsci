@@ -88,8 +88,8 @@ pinned season is returned without any read.
 
 | Capability | Status |
 | ---------- | ------ |
-| Legacy's season, open and Earth Engine | Built, not selectable |
-| Selectable through heat's method | Planned (slice 5 of the design) |
+| Legacy's season, open and Earth Engine | Built |
+| Selectable through heat's method (`urban_heat.method`) | Built |
 
 ## 8. References
 

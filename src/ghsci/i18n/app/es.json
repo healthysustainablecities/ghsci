@@ -155,7 +155,7 @@
 	"basis.per_cell": "Media de los puntos de muestreo de cada celda del mapa.",
 	"basis.per_square": "Media de las celdas del mapa de la ciudad, cada una contada una vez, viva en ella mucha o poca gente.",
 	"basis.direct": "Medido directamente para esta zona, no promediado a partir de zonas más pequeñas.",
-	"basis.per_km_square": "Medido a la escala del método de calor, 1 km salvo que el proyecto fije otra, por lo que celdas vecinas del mapa pueden compartir un valor.",
+	"basis.per_km_square": "Medido en la cuadrícula del método de calor: cuadrados de 1 km, 100 m por debajo de 25 km², por lo que celdas vecinas del mapa pueden compartir un valor.",
 	"layer.region": "Región",
 	"layer.grid_cell": "Población",
 	"layer.open_space": "Espacios abiertos",

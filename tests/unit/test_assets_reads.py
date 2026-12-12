@@ -231,34 +231,8 @@ def test_the_run_that_settled_last_is_the_one_read_from() -> None:
         assert reads[HEAT_DATASETS["lcz"].title].release == "v3.0.0"
 
 
-def test_the_climate_is_a_read_of_each_layer_that_found_its_season_in_it() -> None:
-    climate = {"rule": "chelsa_tasmax", "start_month": 5, "monthly_tasmax": [1.0] * 12}
-    fixed = {"rule": "fixed", "start_month": 6, "monthly_tasmax": None}
-    backend = _HeatBackend(
-        {
-            "landsat_hot_season": _built(HOT, 54, 50) | {"season": climate},
-            "s2_hot_season": _built(HOT, 120, 118) | {"season": climate},
-            "ndvi_year": YEAR,
-        },
-        [],
-    )
-    title = HEAT_DATASETS["chelsa"].title
-    reads = [read for read in asset_reads(backend) if read.dataset == title]
-    assert sorted(read.layer for read in reads) == [
-        "landsat_hot_season",
-        "s2_hot_season",
-    ]
-    assert {read.license for read in reads} == {"CC0"}
-    assert all(read.scenes_found is None for read in reads)
-    # months set by hand read no climate
-    by_hand = _HeatBackend(
-        {"landsat_hot_season": _built(HOT, 54, 50) | {"season": fixed}}, []
-    )
-    assert all(read.dataset != title for read in asset_reads(by_hand))
-
-
 def test_every_heat_dataset_says_where_it_comes_from() -> None:
-    assert set(HEAT_DATASETS) == {"chelsa", "lcz", "worldpop_age", "grdi"}
+    assert set(HEAT_DATASETS) == {"lcz", "worldpop_age", "grdi"}
     for dataset in HEAT_DATASETS.values():
         assert dataset.url.startswith("https://")
         assert dataset.provider and dataset.attribution and dataset.licence

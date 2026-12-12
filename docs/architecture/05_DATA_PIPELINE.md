@@ -177,10 +177,9 @@ Data page groups the reads by dataset, one card each. The composite a layer
 builds from the scenes is a processed product and is not listed.
 
 The other data urban heat uses is listed the same way, since it is fetched
-inside the steps, where the file recorder does not see it: CHELSA as a read of
-each hot-season layer that found its season in it, and the map of local climate
-zones, WorldPop's age structure and GRDI as reads of `urban_heat`, each only
-when the observations its run wrote say it was used (`keys_written`).
+inside the steps, where the file recorder does not see it: the map of local
+climate zones, WorldPop's age structure and GRDI as reads of `urban_heat`, each
+only when the observations its run wrote say it was used (`keys_written`).
 
 Raw-zone rows also carry the STAC-aligned footprint keys (`crs`, `bbox`,
 `gsd`, `resolution`) on `metadata_json` where the loader can read them —

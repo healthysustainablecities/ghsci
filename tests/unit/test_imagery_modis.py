@@ -179,3 +179,11 @@ def test_a_month_is_read_at_the_given_scale(tmp_path: Path) -> None:
     at_100m = modis.monthly_day_max(items, REGION, narrow, CRS, scale_m=100.0)
     assert at_1km[4] == pytest.approx(np.mean([300 - 273.15, 320 - 273.15]))
     assert at_100m[4] == pytest.approx(300 - 273.15)
+
+
+def test_the_hottest_four_months_start_the_season() -> None:
+    north = [5.0, 6, 9, 12, 16, 19, 25, 27, 26, 24, 10, 6]
+    assert modis.hottest_start_month(north) == 7
+    # the austral summer runs through the new year
+    south = [25.0, 24, 18, 14, 10, 8, 7, 8, 10, 14, 20, 24]
+    assert modis.hottest_start_month(south) == 11

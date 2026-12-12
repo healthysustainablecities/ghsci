@@ -565,8 +565,7 @@ def test_the_about_page_states_the_imagery_runs_inputs() -> None:
     ]
     assert body.splitlines() == [
         "Sentinel-2 L2A 2025: 98 scenes",
-        "2025-07-01 to 2025-10-31: Landsat 8 and 9, 30 scenes; "
-        "Sentinel-2 L2A, 36 scenes",
+        "2025-07-01 to 2025-10-31: Landsat 8, 30 scenes; Sentinel-2 L2A, 36 scenes",
         "Local climate zones: v3.0.0; WorldPop age structure: R2025A, 2025; "
         "GRDI: Not recorded",
     ]

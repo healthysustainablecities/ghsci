@@ -1,66 +1,28 @@
-"""UrbanHeatLoader: the satellite and population inputs of the heat vulnerability index.
+"""UrbanHeatLoader: the heat vulnerability index by legacy's method (ADR 0019, 0025).
 
-ADR 0019, reviewed profile. The loader measures two stored layers, each built by a
-loader of its own for the region's hot season (``ghsci.loaders.builtins.hot_season``):
+Legacy's index (branch ``earth-engine``) on legacy's grids, by one of two methods
+(``_urban_heat_legacy``):
 
-- ``landsat_hot_season``: land surface temperature and albedo, on 30 m pixels;
-- ``s2_hot_season``: NDVI and NDBI, on 40 m pixels, water masked as well as cloud.
+- ``legacy_ee``: legacy's expressions on Earth Engine, the default;
+- ``legacy_open``: the same method on open data (Planetary Computer's Landsat 8, Earth
+  Search's Sentinel-2, WorldPop, the deployment's GRDI copy, Demuzere et al.'s zone map).
 
-It searches no scene and builds no composite. The season is the one the two layers were
-built for. Each layer pins its own, so they can differ (a Green space setting moved one
-layer's, or an update check reached one layer only); the loader then fails as
-``SourcePinUnavailable``, whose remedy, the update check, moves both to one season.
-
-Scene masks miss water: under thin cloud a sea pixel can pass as clear land, and with
-every other scene of it masked as water, that one reading is its whole season. So a pixel
-counts as land only if Sentinel-2 saw it as land regularly (``_land``), and only land
-pixels enter a layer. Landsat's own count cannot say this: its temperature has fixed gaps
-over dry land.
-
-Each layer is then averaged over the squares of a ``scale_m`` lattice on multiples of
-``scale_m`` in the region's own UTM zone (``metric_crs`` overrides it), which is the
-published 1 km scale, each pixel counting by the share of it in the square
-(``ghsci.imagery.zonal``). Population density is the project's own ``population_total``
-over the same squares, each cell split over them by the share of it in each. A project
-grid cell takes the coverage-weighted mean of the squares it touches, so the published
-scale holds on any project grid.
-
-Three inputs do not depend on the season:
-
-- ``lcz_rank``: the local climate zone covering most of each square, ranked by the heat
-  it keeps (``ghsci.imagery.lcz``). A rank has no mean, so a cell takes the rank covering
-  most of it;
-- ``popv_pct`` and ``cdr``: WorldPop's age structure of the year, on WorldPop's own 1 km
-  pixels, as a ratio of coverage-weighted people, so that a pixel counts by how many
-  people live in it;
-- ``shdi`` and ``imr``: GRDI's components, from the copy the deployment keeps
-  (``_grdi``), as a coverage-weighted mean of GRDI's own pixels.
-
-Observations:
-
-- ``grid_cell``: ``lst_c``, ``albedo``, ``ndvi_hot``, ``ndbi``, ``pop_density``,
-  ``heat_land_share`` (the share of the squares' pixels that are land),
-  ``lcz_rank``, ``popv_pct``, ``cdr``, ``shdi``, ``imr``;
-- the unbuffered region: ``hot_season_start`` and ``hot_season_end``, ISO dates, the end
-  being the day after the season.
-
-A layer with no scene or no clear pixel, a region WorldPop does not cover, or a
-deployment without its GRDI copy writes none of those keys, retires what an earlier run
-wrote for them, and records why in the run's details, and the indicators that need them
-are not scheduled.
+The season is ``heat_season``'s; the two hot-season layers (``hot_season``) are its
+composites. The loader writes on the project's grid cells legacy's ten inputs (``lst_c``,
+``albedo``, ``ndvi_hot``, ``ndbi``, ``lcz_rank``, ``pop_density``, ``popv_pct``,
+``cdr``, ``shdi``, ``imr``), the land share and legacy's five results
+(``LEGACY_RESULT_KEYS``), and on the unbuffered region ``hot_season_start`` and
+``hot_season_end``. A key not written retires what an earlier run wrote for it.
 
 The loader's own inputs are its sources (``resolve_source_with_context``), one part
-each, and the project's pins: the GRDI copy (its files' SHA-256, or that the deployment
-has none), the zone map (a published Zenodo file, which never changes) and WorldPop's
-files, a part per country the region reaches (their SHA-256). An ordinary run reads what
-is pinned, and fails with ``SourcePinUnavailable`` if that is gone: a GRDI copy put
-there later, or a file WorldPop replaced, reaches the project only through "Check for
-source updates". The season and its scenes are the layers' pins; heat reads no climate.
+each, and the project's pins. An ordinary run reads what is pinned and fails with
+``SourcePinUnavailable`` if that is gone; a newer input reaches the project only through
+"Check for source updates".
 
 The loader is optional, because a run of every project reads public services. If a
-layer loader failed, this step is skipped; if the zone map or the age structure cannot
-be reached, it fails. Either way the phase succeeds with a warning, what an earlier run
-wrote stays current, and the next run tries again.
+layer loader failed, this step is skipped; if an input cannot be reached, it fails.
+Either way the phase succeeds with a warning, what an earlier run wrote stays current,
+and the next run tries again.
 """
 
 from __future__ import annotations
@@ -75,9 +37,8 @@ from typing import Any
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from ghsci._hashing import canonical_digest, tagged_digest
+from ghsci._hashing import tagged_digest
 from ghsci.domain import SourceUpdateMode
-from ghsci.imagery.layers import Layer
 from ghsci.loaders.builtins import (
     _age_structure,
     _grdi,
@@ -85,18 +46,9 @@ from ghsci.loaders.builtins import (
     _upstreams,
     _urban_heat_legacy,
 )
-from ghsci.loaders.builtins._heat_keys import (
-    DENSITY_KEY,
-    DEPENDENCY_KEY,
-    LAND_SHARE_KEY,
-    LCZ_KEY,
-    LEGACY_RESULT_KEYS,
-    VULNERABLE_KEY,
-)
+from ghsci.loaders.builtins._heat_keys import INPUT_COLUMNS, LEGACY_RESULT_KEYS
 from ghsci.loaders.builtins._layer_roles import (
     HEAT_SEASON,
-    HOT_SEASON_RECIPE_VERSION,
-    HOT_SEASON_SENTINEL2_RES_M,
     LANDSAT_HOT_SEASON,
     S2_HOT_SEASON,
     HeatMethod,
@@ -114,30 +66,10 @@ from ghsci.storage.interfaces.observation import ObservationWrite
 
 _LOG = logging.getLogger(__name__)
 
-#: The layers of each composite, and their units.
-_LANDSAT_LAYERS = {"lst_c": "degC", "albedo": "fraction"}
-_SENTINEL2_LAYERS = {"ndvi_hot": "NDVI", "ndbi": "NDBI"}
 _SEASON_KEYS = ("hot_season_start", "hot_season_end")
-
-
-_CELL_KEYS = (
-    *_LANDSAT_LAYERS,
-    *_SENTINEL2_LAYERS,
-    DENSITY_KEY,
-    LAND_SHARE_KEY,
-    LCZ_KEY,
-    VULNERABLE_KEY,
-    DEPENDENCY_KEY,
-    *_grdi.LAYERS,
-)
+_CELL_KEYS = tuple(key for key, _ in INPUT_COLUMNS.values())
 _RESULT_KEYS = tuple(LEGACY_RESULT_KEYS.values())
 OBSERVATION_KEYS = (*_CELL_KEYS, *_RESULT_KEYS, *_SEASON_KEYS)
-#: Land is seen at least this share of how often the region's most-seen pixels are, the
-#: top 5 % of them, a pass counting once: at most 1.5 times a typical pixel. Over seven
-#: cities 0.25 moves a temperature range under 0.1 °C but takes mostly land squares out
-#: of the range in cities 0.1 leaves alone (METHODOLOGY_DECISIONS.md, the heat scale).
-_LAND_SEEN_SHARE = 0.1
-_MOST_SEEN_PERCENTILE = 95
 
 #: The source parts, and the names the Data page credits them by.
 _GRDI, _LCZ = "grdi", "lcz"
@@ -146,15 +78,14 @@ _GRDI, _LCZ = "grdi", "lcz"
 class UrbanHeatLoaderParams(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    year: int | None = Field(default=None, ge=2017, le=2100)
-    """The year of the age structure. Legacy methods: injected from ``heat_season``,
-    the season's year."""
+    method: HeatMethod
+    """``legacy_ee`` (Earth Engine) or ``legacy_open`` (open data)."""
 
-    scale_m: float = Field(default=1000.0, gt=0)
-    """Side of the squares each layer is averaged over (published 1000)."""
+    year: int | None = Field(default=None, ge=2017, le=2100)
+    """Injected from ``heat_season``: the season's year, the age structure's."""
 
     metric_crs: str | None = None
-    """The CRS of those squares. Legacy methods: injected from ``heat_season``."""
+    """Injected from ``heat_season``: legacy's grids' CRS."""
 
     region_record_ref: str = "project_region"
     """The unbuffered region: the hot season's observations are written on it."""
@@ -172,27 +103,23 @@ class UrbanHeatLoaderParams(BaseModel):
     files are kept (how they are read, not what: out of the reuse key). Without it
     the source is checked in a temporary folder and ``derive`` downloads again."""
 
-    method: HeatMethod = "reviewed"
-    """``reviewed`` (the published profile), or legacy's index on legacy's grids:
-    ``legacy_open`` (open data) or ``legacy_ee`` (Earth Engine). Not a setting yet."""
-
     window: tuple[str, str] | None = None
-    """Injected under a legacy method: ``heat_season``'s window."""
+    """Injected: ``heat_season``'s window."""
 
     legacy_scale_m: float | None = None
-    """Injected under a legacy method: legacy's grid side, ``heat_season``'s."""
+    """Injected: legacy's grid side, ``heat_season``'s."""
 
     region_wkt: str | None = None
-    """Injected under a legacy method: the unbuffered region (EPSG:4326)."""
+    """Injected: the unbuffered region (EPSG:4326)."""
 
     buffered_wkt: str | None = None
-    """Injected under a legacy method: the acquisition region (EPSG:4326)."""
+    """Injected: the acquisition region (EPSG:4326)."""
 
     buffer_m: float | None = None
-    """Injected under a legacy method: the region's buffer (metres), 0 without one."""
+    """Injected: the region's buffer (metres), 0 without one."""
 
     population_sha256: str | None = None
-    """Injected under a legacy method: the digest of the population raster the grid
+    """Injected: the digest of the population raster the grid
     read in this apply. Legacy reads population density from a raster; heat reads the
     grid's, so a raster whose bytes changed under identical grid rows re-keys heat."""
 
@@ -200,151 +127,6 @@ class UrbanHeatLoaderParams(BaseModel):
 class UrbanHeatExpectations(ExpectationSet):
     expected_min_observations: int = 0
     """``0``: a season with no clear scene and no population writes none."""
-
-
-def _density(
-    grid_result: LoaderRunResult, cells: list[Any], geometries: list[Any], lattice: Any
-) -> np.ndarray:
-    """People per km² in each square of ``lattice``: the project's ``population_total``,
-    each cell split over the squares by the share of its area in each. A cell with no
-    such observation counts 0."""
-    import shapely
-
-    from ghsci.spatial.geo import reproject_many
-
-    density = np.zeros(lattice.width * lattice.height)
-    if cells:
-        metric = reproject_many(geometries, src_crs="EPSG:4326", dst_crs=lattice.crs)
-        squares = np.array(lattice.squares(), dtype=object)
-        square_at, cell_at = shapely.STRtree(metric).query(
-            squares, predicate="intersects"
-        )
-        share = np.minimum(
-            shapely.area(shapely.intersection(squares[square_at], metric[cell_at]))
-            / shapely.area(metric[cell_at]),
-            1.0,
-        )
-        by_cell = _upstreams.population_by_cell(grid_result)
-        people = np.array([by_cell.get(cell.id, 0.0) for cell in cells])
-        np.add.at(density, square_at, people[cell_at] * share)
-    return np.asarray(density.reshape(lattice.shape) / (lattice.res / 1000) ** 2)
-
-
-def _block_mean(
-    pixels: np.ndarray, profile: dict[str, Any], lattice: Any
-) -> np.ndarray:
-    """``pixels``, NaN where empty, averaged over the squares of ``lattice``, each pixel
-    counting by the share of it in the square."""
-    from ghsci.imagery.zonal import band_means
-
-    means = band_means(
-        pixels[np.newaxis], profile, lattice.squares(), geometry_crs=lattice.crs
-    )
-    return means[:, 0].reshape(lattice.shape)
-
-
-def _land(sentinel2: Layer) -> tuple[np.ndarray, dict[str, Any]]:
-    """The pixels of the Sentinel-2 layer that are land, 1 or 0, and their profile."""
-    readings = sentinel2.count("ndvi")
-    seen = readings[readings > 0]
-    usual = np.percentile(seen, _MOST_SEEN_PERCENTILE) if seen.size else np.inf
-    land = (readings >= _LAND_SEEN_SHARE * usual).astype(np.float32)
-    return land, sentinel2.profile
-
-
-def _land_pixels(
-    layer: Layer,
-    names: tuple[str, str],
-    land: tuple[np.ndarray, dict[str, Any]],
-) -> list[np.ndarray]:
-    """The two bands of a layer on its own pixels, NaN off the land."""
-    from rasterio.enums import Resampling
-    from rasterio.warp import reproject
-
-    mask, mask_profile = land
-    profile = layer.profile
-    on_pixels = np.zeros((profile["height"], profile["width"]), np.float32)
-    reproject(
-        mask,
-        on_pixels,
-        src_transform=mask_profile["transform"],
-        src_crs=mask_profile["crs"],
-        dst_transform=profile["transform"],
-        dst_crs=profile["crs"],
-        resampling=Resampling.average,
-    )
-    return [np.where(on_pixels >= 0.5, layer.band(name), np.nan) for name in names]
-
-
-def _measured(
-    pixels: list[np.ndarray],
-    profile: dict[str, Any],
-    lattice: Any,
-    geometries: list[Any],
-) -> tuple[list[np.ndarray], list[np.ndarray]]:
-    """Two bands of a layer, measured twice from the same pixels: over the squares of
-    the lattice, which is what the index reads, and over each cell itself, which is
-    what the satellite saw there. One has the method's scale; the other keeps the
-    layer's detail, for a map of the input."""
-    from ghsci.imagery.zonal import band_means
-
-    squares = [_block_mean(band, profile, lattice) for band in pixels]
-    cells = band_means(np.stack(pixels).astype(np.float32), profile, geometries)
-    return squares, [cells[:, column] for column in range(len(pixels))]
-
-
-def _demography(
-    ctx: LoaderContext,
-    p: UrbanHeatLoaderParams,
-    sources: Mapping[str, ResolvedSource],
-    acquisition: Any,
-    geometries: list[Any],
-    details: dict[str, Any],
-) -> dict[str, tuple[str, np.ndarray]]:
-    """``popv_pct`` and ``cdr`` per cell from the files ``sources`` resolved, and in
-    ``details`` the countries they read. None without a country WorldPop
-    publishes."""
-    from ghsci.imagery.zonal import band_means
-
-    ages, details["worldpop"] = _age_structure.read(
-        ctx,
-        p.age_countries,
-        _legacy_study.year_of(p, owner="UrbanHeatLoader"),
-        sources,
-        acquisition,
-    )
-    if ages is None:
-        return {}
-    bands, profile = ages
-    vulnerable, dependency = _age_structure.rates(
-        band_means(bands[:4], profile | {"count": 4}, geometries)
-    )
-    return {
-        VULNERABLE_KEY: ("percent_0_100", vulnerable),
-        DEPENDENCY_KEY: ("percent", dependency),
-    }
-
-
-def _deprivation(
-    missing: list[str],
-    acquisition: Any,
-    geometries: list[Any],
-    details: dict[str, Any],
-) -> dict[str, tuple[str, np.ndarray]]:
-    """``shdi`` and ``imr`` per cell, and in ``details`` what kept them from being
-    written. None without the deployment's copy, or outside GRDI's extent."""
-    from ghsci.imagery.zonal import band_means
-
-    details["grdi"] = {"version": _grdi.VERSION, "missing_files": missing}
-    layers = None if missing else _grdi.read(_grdi.directory(), acquisition.bounds)
-    if layers is None:
-        _LOG.warning("urban_heat: no GRDI for the region: missing %s", missing)
-        return {}
-    means = band_means(*layers, geometries)
-    return {
-        key: ("score_0_100", means[:, column])
-        for column, key in enumerate(_grdi.LAYERS)
-    }
 
 
 def _grdi_source(
@@ -433,38 +215,15 @@ class UrbanHeatLoader:
             loader_name="UrbanHeatLoader",
         )
         params = params | {"age_countries": countries_reaching(acquisition)}
-        if p.method == "reviewed":
-            return params
         return _urban_heat_legacy.runtime(p, params, upstreams)
 
     @classmethod
     def source_selector(cls, params: dict[str, Any]) -> dict[str, str]:
         """What chooses each input's files, with the revision of how they are
         fetched."""
-        from ghsci.imagery import lcz
-
-        p = UrbanHeatLoaderParams.model_validate(params)
-        if p.method != "reviewed":
-            return _urban_heat_legacy.selectors(p)
-        if p.age_countries is None:
-            raise ValueError("UrbanHeatLoader: resolve_runtime_params must run first")
-        return {
-            _GRDI: tagged_digest("urban_heat_grdi_v1", _grdi.VERSION, p.year),
-            _LCZ: tagged_digest("urban_heat_lcz_v1", lcz.URL, lcz.VERSION),
-            **{
-                _age_structure.part(iso3): tagged_digest(
-                    "urban_heat_age_structure_v1",
-                    _age_structure.URL,
-                    _age_structure.TOTAL_URL,
-                    _age_structure.RELEASE,
-                    _age_structure.age_year(
-                        _legacy_study.year_of(p, owner="UrbanHeatLoader")
-                    ),
-                    iso3,
-                )
-                for iso3 in p.age_countries
-            },
-        }
+        return _urban_heat_legacy.selectors(
+            UrbanHeatLoaderParams.model_validate(params)
+        )
 
     @classmethod
     def resolve_source_with_context(
@@ -536,13 +295,8 @@ class UrbanHeatLoader:
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
-        from rasterio.warp import transform_bounds
 
-        from ghsci.imagery import lcz
-        from ghsci.imagery.grid import Grid
-        from ghsci.imagery.zonal import squares_to_cells
         from ghsci.loaders import _artifact_cache as ac
-        from ghsci.roi._geometry import resolve_metric_crs
 
         params, sources = ctx.params, ctx.resolved_sources
         if not sources:
@@ -568,132 +322,9 @@ class UrbanHeatLoader:
         region = _upstreams.region_feature(
             region_result, p.region_record_ref, loader_name="UrbanHeatLoader"
         )
-        acquisition = _upstreams.region_polygon(
-            region_result,
-            p.acquisition_region_record_ref,
-            loader_name="UrbanHeatLoader",
-        )
-        if p.method != "reviewed":
-            details: dict[str, Any] = {}
-            columns = _urban_heat_legacy.derive(ctx, p, upstreams, sources, details)
-            window = details["hot_season"]
-            return _batch(ctx, region, upstreams, columns, details, window)
-        landsat = Layer.from_upstream(upstreams[LANDSAT_HOT_SEASON], LANDSAT_HOT_SEASON)
-        sentinel2 = Layer.from_upstream(upstreams[S2_HOT_SEASON], S2_HOT_SEASON)
-        if landsat.period != sentinel2.period:
-            # Each layer pins its own season: a setting that chooses one layer's
-            # (Green space's cloud limit), or an update check that reached one
-            # layer only, leaves them apart, and every rerun reads the same two
-            # pins. The update check resolves both from one day, legacy's rule.
-            raise SourcePinUnavailable(
-                "hot season",
-                "the two hot-season layers were built for different seasons "
-                f"({landsat.period} and {sentinel2.period}); check for source "
-                "updates to bring both to the latest season",
-            )
-        start, end = sentinel2.period
-        details = {
-            "recipe_version": HOT_SEASON_RECIPE_VERSION,
-            "season": sentinel2.meta["season"]["rule"],
-            "hot_season": [start, end],
-            "monthly_tasmax": sentinel2.meta["season"]["monthly_tasmax"],
-        }
-        for name, layer in (("landsat", landsat), ("sentinel2", sentinel2)):
-            details[f"{name}_scene_ids"] = layer.meta["scene_ids"]
-            details[f"{name}_scenes_with_clear_pixels"] = layer.meta[
-                "scenes_with_clear_pixels"
-            ]
-        # the squares: fixed by the region, so a change in the scene mix cannot move them
-        metric_crs = resolve_metric_crs(acquisition, p.metric_crs)
-        bounds = transform_bounds("EPSG:4326", metric_crs, *acquisition.bounds)
-        lattice = Grid.covering(metric_crs, bounds, p.scale_m)
-        details |= {
-            "metric_crs": metric_crs,
-            "scale_m": p.scale_m,
-            "sentinel2_resolution_m": HOT_SEASON_SENTINEL2_RES_M,
-        }
-
-        cells = _upstreams.grid_cells(upstreams["raster_grid"])
-        geometries = [_upstreams.decode_wkb_hex(f.geometry_wkb_hex) for f in cells]
-        density = _density(upstreams["raster_grid"], cells, geometries, lattice)
-        empty = np.full(lattice.shape, np.nan)
-        none = np.full(len(cells), np.nan)
-        thermal, indices, land_share = [empty, empty], [empty, empty], empty
-        own_thermal, own_indices = [none, none], [none, none]
-        if sentinel2.path is None:
-            if landsat.path is not None:
-                # no land mask to apply: every pixel of the layer's two means
-                thermal, own_thermal = _measured(
-                    [landsat.band("lst_c"), landsat.band("albedo")],
-                    landsat.profile,
-                    lattice,
-                    geometries,
-                )
-        else:
-            land = _land(sentinel2)
-            land_share = _block_mean(*land, lattice)
-            indices, own_indices = _measured(
-                _land_pixels(sentinel2, ("ndvi", "ndbi"), land),
-                sentinel2.profile,
-                lattice,
-                geometries,
-            )
-            if landsat.path is not None:
-                thermal, own_thermal = _measured(
-                    _land_pixels(landsat, ("lst_c", "albedo"), land),
-                    landsat.profile,
-                    lattice,
-                    geometries,
-                )
-        keys = {
-            **_LANDSAT_LAYERS,
-            **_SENTINEL2_LAYERS,
-            DENSITY_KEY: "people/km2",
-            LAND_SHARE_KEY: "fraction",
-        }
-        stats = squares_to_cells(
-            np.stack([*thermal, *indices, density, land_share]), lattice, geometries
-        )
-        columns = {
-            key: (unit, stats[:, column])
-            for column, (key, unit) in enumerate(keys.items())
-        }
-
-        # the zone map clipped to the squares: a source, as an image block is, so only
-        # fresh sources read the map again
-        zone_inputs = {"source": lcz.URL, "pixels": "native"}
-        zone_key = canonical_digest(
-            {
-                "recipe": HOT_SEASON_RECIPE_VERSION,
-                "sensor": "lcz",
-                "grid": lattice.__dict__,
-                **zone_inputs,
-            }
-        )
-        zones = ac.get_or_build_cached(
-            ctx,
-            ac.durable_base(ctx, "urban_heat", tier=2) / zone_key[:16],
-            ["lcz.tif"],
-            lambda staging: lcz.clip(lattice, staging / "lcz.tif"),
-            artifact_key=zone_key,
-            artifact_kind="lcz_zones",
-            producer="ghsci.loaders.urban_heat",
-            producer_version=HOT_SEASON_RECIPE_VERSION,
-            input_manifest=zone_inputs | {"grid": lattice.__dict__},
-            force=ctx.source_update_mode == "force_redownload",
-        )
-        details |= {"lcz_version": lcz.VERSION, "lcz_cache": zones.outcome}
-        ranks = lcz.heat_rank(zones.root_path / "lcz.tif", lattice)
-        columns[LCZ_KEY] = ("rank", lcz.cell_rank(ranks, lattice, geometries))
-
-        columns |= _demography(ctx, p, sources, acquisition, geometries, details)
-        columns |= _deprivation(
-            sources[_GRDI].metadata["missing_files"], acquisition, geometries, details
-        )
-        batch = _batch(ctx, region, upstreams, columns, details, [start, end])
-        # a reused run never opens it: declared, it survives the run's pruning
-        batch.required_artifacts.append(ac.required_artifact(zones, ["lcz.tif"]))
-        return batch
+        details: dict[str, Any] = {}
+        columns = _urban_heat_legacy.derive(ctx, p, upstreams, sources, details)
+        return _batch(ctx, region, upstreams, columns, details, details["hot_season"])
 
 
 def _batch(

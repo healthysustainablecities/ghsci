@@ -17,7 +17,9 @@ from typing import Any
 
 from ghsci.catalog.attribution import osm_replication_timestamp, read_credits, run_of
 from ghsci.catalog.resolution import resolve_source_selection
+from ghsci.imagery import lcz
 from ghsci.indicators.methodology import recorded_methodology, resolve_methodology
+from ghsci.loaders.builtins._layer_roles import LANDSAT_HOT_SEASON, S2_HOT_SEASON
 from ghsci.reports.context import (
     ReportAbout,
     ReportImagery,
@@ -25,6 +27,9 @@ from ghsci.reports.context import (
     ReportTimetables,
 )
 from ghsci.settings import ProjectConfig
+
+#: Where ``legacy_ee`` reads the zones, the ages and GRDI.
+_EARTH_ENGINE = "Earth Engine"
 
 
 def about_figures(
@@ -84,6 +89,9 @@ def _imagery(project_backend: Any, data_generation: str) -> ReportImagery | None
     season = heat.get("hot_season")
     worldpop = heat.get("worldpop") or {}
     grdi = heat.get("grdi") or {}
+    scenes = heat.get("scene_ids") or {}
+    # ``legacy_ee`` reads the zones, the ages and GRDI on Earth Engine
+    on_ee = heat.get("method") == "legacy_ee"
     return ReportImagery(
         green_year=green.get("year"),
         green_scenes=green.get("scenes_found"),
@@ -95,16 +103,35 @@ def _imagery(project_backend: Any, data_generation: str) -> ReportImagery | None
             if season
             else None
         ),
-        landsat_scenes=len(heat.get("landsat_scene_ids") or ()),
-        sentinel2_scenes=len(heat.get("sentinel2_scene_ids") or ()),
-        climate_zones=heat.get("lcz_version"),
+        landsat_scenes=_count(scenes.get(LANDSAT_HOT_SEASON)),
+        sentinel2_scenes=_count(scenes.get(S2_HOT_SEASON)),
+        climate_zones=(
+            _EARTH_ENGINE
+            if on_ee
+            else lcz.VERSION
+            if (heat.get("inputs") or {}).get("lcz")
+            else None
+        ),
         age_structure=(
-            f"{worldpop['release']}, {worldpop['year']}" if worldpop else None
+            _EARTH_ENGINE
+            if on_ee
+            else f"{worldpop['release']}, {worldpop['year']}"
+            if worldpop
+            else None
         ),
         deprivation=(
-            grdi.get("version") if grdi and not grdi.get("missing_files") else None
+            _EARTH_ENGINE
+            if on_ee
+            else grdi.get("version")
+            if grdi and not grdi.get("missing_files")
+            else None
         ),
     )
+
+
+def _count(by_collection: dict[str, list[str]] | None) -> int:
+    """Scenes across a layer's collections."""
+    return sum(len(ids) for ids in (by_collection or {}).values())
 
 
 def _replication(project_backend: Any, run: Any) -> datetime | None:

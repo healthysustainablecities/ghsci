@@ -19,7 +19,6 @@ from ghsci.loaders.builtins import _legacy_heat_files, _urban_heat_legacy
 from ghsci.loaders.builtins.urban_heat import (
     _CELL_KEYS,
     LEGACY_RESULT_KEYS,
-    OBSERVATION_KEYS,
     UrbanHeatLoader,
 )
 from ghsci.loaders.types import CuratedWriteBatch, ResolvedSource
@@ -34,21 +33,6 @@ SCALE = 1000.0
 REGION_M = box(s2.WEST, s2.NORTH - 2000, s2.WEST + 2000, s2.NORTH)
 BUFFER_M = REGION_M.buffer(1600, join_style="mitre")
 INPUT_KEYS = ("lcz", "popv", "cdr", "shdi", "imr")
-
-
-def test_reviewed_selectors_are_unchanged() -> None:
-    """Computed before the legacy methods existed, then once more when a country's
-    files gained WorldPop's total population (slice 4): a reviewed project keeps its
-    pins otherwise."""
-    assert UrbanHeatLoader.source_selector(
-        {"year": 2025, "age_countries": ["ESP"]}
-    ) == {
-        "grdi": "657b8e1b73c76c113de106db8b410775d49ce98bddf8f2018d0c3b737b81ed4a",
-        "lcz": "0d06246a312568dc4a753f9203609500e343cf9b3852b58837964e74e16cc875",
-        "age_structure/ESP": (
-            "b246ab094f463ab1633d6af6e5c4cb697bb9bf8300e839fa14a09acc8b7fb196"
-        ),
-    }
 
 
 def _4326(shape: Any) -> Any:
@@ -276,8 +260,6 @@ def test_legacy_selectors_hold_method_and_scale(tmp_path: Path) -> None:
     )
     assert set(ee) == {"heat_assets", "lcz", "age_structure"}
     assert ee["lcz"] != first["lcz"]
-    reviewed = UrbanHeatLoader.source_selector(resolved | {"method": "reviewed"})
-    assert reviewed["lcz"] != first["lcz"]
 
 
 @pytest.mark.usefixtures("stub_inputs")
@@ -367,24 +349,8 @@ def test_layers_of_another_method_are_refused(tmp_path: Path) -> None:
         _derive(tmp_path, _upstreams(tmp_path), method="legacy_ee")
 
 
-def test_reviewed_retires_legacy_results(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    assert set(LEGACY_RESULT_KEYS.values()) <= set(OBSERVATION_KEYS)
-    setup = s2.heat_setup(tmp_path, monkeypatch)
-    batch = s2.run_heat(
-        tmp_path,
-        setup["upstreams"],
-        metric_crs=s2.CRS,
-        season="fixed",
-        season_start_month=6,
-        scale_m=200.0,
-    )
-    assert set(LEGACY_RESULT_KEYS.values()) <= _retired(batch)
-
-
 @pytest.mark.usefixtures("stub_inputs")
-def test_legacy_retires_reviewed_only_keys(tmp_path: Path) -> None:
+def test_legacy_retires_the_keys_it_does_not_write(tmp_path: Path) -> None:
     batch = _derive(tmp_path, _upstreams(tmp_path))
     written = set(_written(batch))
     assert _retired(batch) == {

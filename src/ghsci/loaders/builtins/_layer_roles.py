@@ -21,16 +21,9 @@ LANDSAT_HOT_SEASON = "landsat_hot_season"
 S2_HOT_SEASON = "s2_hot_season"
 #: Legacy's hot season, which the composites read under heat's legacy methods.
 HEAT_SEASON = "heat_season"
-#: Heat's methods: ``reviewed`` is the published profile; the others are legacy's
-#: (ADR 0025). The composites and the index loader share it.
-HeatMethod = Literal["reviewed", "legacy_open", "legacy_ee"]
-
-#: Moves every cached hot-season composite when the way one is built changes, and the
-#: climate-zone clip ``UrbanHeatLoader`` keeps beside them.
-HOT_SEASON_RECIPE_VERSION = "3"
-#: The pixels Sentinel-2 is read at for the hot season: the average each file keeps,
-#: the green index's (ADR 0019). Not a setting.
-HOT_SEASON_SENTINEL2_RES_M = 40.0
+#: Heat's methods, both legacy's (ADR 0025): on open data, or on Earth Engine. The
+#: composites and the index loader share it.
+HeatMethod = Literal["legacy_open", "legacy_ee"]
 
 
 class LayerParams(BaseModel):

@@ -12,7 +12,7 @@ produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: HotSeasonParams
 parameters_fields:
-  [acquisition_bounds, acquisition_region_record_ref, albedo_source, buffered_wkt, feature_type_id, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, legacy_scale_m, method, metric_crs, monthly_tasmax, region_record_ref, region_wkt, season, season_start_month, window, year]
+  [acquisition_bounds, acquisition_region_record_ref, albedo_source, buffered_wkt, feature_type_id, legacy_scale_m, method, metric_crs, region_record_ref, region_wkt, window, year]
 expectation_set: HotSeasonExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -22,26 +22,27 @@ expectation_fields:
 
 ## 1. Purpose
 
-`LandsatHotSeasonLoader` is a layer loader: it builds the hot season's Landsat composite
-of land surface temperature and albedo, keeps it as a file of the project, and emits one
-feature that points to it. It writes no observation.
-[`UrbanHeatLoader`](urban_heat.md) names it as an upstream and measures the file, with
-[`S2HotSeasonLoader`](s2_hot_season.md)'s. The two hot-season loaders share one module,
-`ghsci.loaders.builtins.hot_season`, and everything but the sensor: the season, the
-climate kept in the download store, the source, the cache and the sentinel are specified
-in [`s2_hot_season.md`](s2_hot_season.md) and hold here unchanged.
+`LandsatHotSeasonLoader` is a layer loader: it builds legacy's hot-season Landsat 8
+composite of land surface temperature and albedo over [`heat_season`](heat_season.md)'s
+window, keeps it as files of the project, and emits one feature that points to them. It
+writes no observation. [`UrbanHeatLoader`](urban_heat.md) names it as an upstream and
+reads the files, with [`S2HotSeasonLoader`](s2_hot_season.md)'s. The two hot-season
+loaders share one module, `ghsci.loaders.builtins.hot_season`, and everything but the
+sensor: the season, the methods, the files, the pin and the sentinel are specified in
+[`s2_hot_season.md`](s2_hot_season.md) and hold here unchanged.
 
 ## 2. Identity
 
 - **Integration role** — `landsat_hot_season`
-- **Provider** — `derived` (reads CHELSA and the scene catalogue over HTTP before the
-  reuse key, and Landsat scenes during `derive`; no download task)
+- **Provider** — `derived` (searches the scene catalogue or Earth Engine before the reuse
+  key, and reads the scenes during `derive`; no download task)
 - **Standardized contract** — `raster_v1`
-- **Required upstreams** — `region`
+- **Required upstreams** — `region`, `heat_season`
 - **Produces** — exactly one feature of type `landsat_hot_season` (`source_record_ref`
   `landsat_hot_season`), the layer's sentinel; no relationships, no observations
-- **Runs when** — always; the data source is registered with the `custom` role and is not
-  credited (the credit for the imagery is on the `urban_heat` source)
+- **Runs when** — every project, under the project's heat method; the data source is
+  registered with the `custom` role and is not credited (the credit for the imagery is on
+  the `urban_heat` source)
 - **Fails how** — optional (`required=False`), as `s2_hot_season`
 
 ## 3. Configuration parameters
@@ -49,55 +50,36 @@ in [`s2_hot_season.md`](s2_hot_season.md) and hold here unchanged.
 `HotSeasonParams` (Pydantic v2, `extra="forbid"`, frozen), which the two hot-season
 loaders share: every field of [`s2_hot_season.md`](s2_hot_season.md) section 3 but its
 last three (`stac_url`, `collection`, `max_scene_cloud_pct`), with the same semantics.
-`feature_type_id` is the `landsat_hot_season` type. The catalogue is Microsoft Planetary
-Computer's and the collection `landsat-c2-l2`, neither a parameter
-(`ghsci.imagery.landsat`).
+The catalogue is Microsoft Planetary Computer's and the collection `landsat-c2-l2`,
+neither a parameter (`ghsci.imagery.landsat`).
 
 | Field | Type | Default | Required when | Semantics |
 | ----- | ---- | ------- | ------------- | --------- |
 | `feature_type_id` | `UUID` | — | always | The `landsat_hot_season` feature type. |
-| `year` | `int` (2017-2100) \| `None` | `None` | — | As `s2_hot_season`. |
-| `season` | `chelsa_tasmax` \| `fixed` | `chelsa_tasmax` | — | As `s2_hot_season`. |
-| `season_start_month` | `int` (1-12) | `6` | — | As `s2_hot_season`. |
+| `method` | `legacy_open` \| `legacy_ee` | — | always | As `s2_hot_season`. |
 | `region_record_ref` | `str` | `project_region` | — | As `s2_hot_season`. |
 | `acquisition_region_record_ref` | `str` | `project_region` | — | As `s2_hot_season`. |
-| `acquisition_bounds` | 4 `float`s \| `None` | `None` | — | Injected. Not a setting. |
-| `monthly_tasmax` | 12 `float`s \| `None` | `None` | — | Injected. Not a setting. |
-| `fetch_cache_dir` | `str` \| `None` | `None` | — | Injected by the resolver. Not in the reuse key. |
-| `fetch_cache_catalog_path` | `str` \| `None` | `None` | — | Injected by the resolver. Not in the reuse key. |
-| `fetch_cache_enabled` | `bool` | `True` | — | Injected by the resolver. Not in the reuse key. |
-| `method` | `reviewed` \| `legacy_open` \| `legacy_ee` | `reviewed` | — | `reviewed`: the composite below. A legacy method: legacy's layer, built in `_hot_season_legacy` (section 4, "Legacy methods"). Not yet a setting. |
-| `metric_crs` | `str` \| `None` | `None` | — | Legacy methods: injected from `heat_season`, legacy's grid's CRS. |
-| `window`, `legacy_scale_m` | | `None` | — | Injected under a legacy method from `heat_season`. Not settings. |
-| `albedo_source` | `toa` \| `sr` \| `None` | `None` | — | Injected under a legacy method, Landsat only: `toa` under `legacy_ee` or with a USGS account, else `sr`. |
-| `region_wkt`, `buffered_wkt` | `str` \| `None` | `None` | — | Injected under a legacy method. Not settings. |
+| `year`, `window`, `metric_crs`, `legacy_scale_m` | | `None` | — | Injected from `heat_season`. Not settings. |
+| `acquisition_bounds`, `region_wkt`, `buffered_wkt` | | `None` | — | Injected. Not settings. |
+| `albedo_source` | `toa` \| `sr` \| `None` | `None` | — | Injected: `toa` (top-of-atmosphere) under `legacy_ee` or with a USGS account, else `sr` (surface reflectance). |
 
 ## 4. Behavior
 
-As `s2_hot_season`, with the sensor's own search, grid and reader:
+As `s2_hot_season`, with Landsat 8 alone (legacy's) and its albedo:
 
-- **Read.** Every Tier 1 `L2SP` Landsat 8 and 9 scene of the season over the acquisition polygon's
-  bounds, from Planetary Computer's `landsat-c2-l2` with an anonymous token per storage account.
-  The grid is 30 m, in the CRS most scenes carry, on the pixels most of them have
-  (`ghsci.imagery.landsat.covering_grid`). Each scene is read on its own pixels, a block at a
-  time through the shared image block store (`CACHING.md`), the quality band first: a block with
-  no clear pixel is not downloaded. A scene of the next UTM zone is moved onto the grid in
-  memory, each grid pixel taking the scene pixel that holds its centre. Nothing is warped
-  remotely. A pixel counts where `QA_PIXEL` bits 0-4
-  and 7 (fill, dilated cloud, cirrus, cloud, shadow, water) and `QA_RADSAT` are clear and the
-  thermal band has a value. Land surface temperature is the thermal band in °C. Albedo is
-  `(0.356 blue + 0.130 red + 0.373 nir + 0.085 swir1 + 0.072 swir2 - 0.0018) / 1.016` on surface
-  reflectance. Each layer is the mean over the season.
-  The file's four bands are `["lst_c", "albedo", "lst_c_count", "albedo_count"]`: the two
-  means, then the clear readings behind each.
-- **File.** `landsat.tif`, kept under a key of the recipe version, the sensor, the grid
-  and the scene-id list.
+- `legacy_open`: every Landsat 8 scene of the window over the acquisition bounds from
+  Planetary Computer's `landsat-c2-l2`, read as Earth Engine reads them
+  (`ghsci.imagery.legacy_heat`). Temperature is Level-2. Under `albedo_source = "toa"`
+  the albedo is top-of-atmosphere from USGS (`ghsci.imagery.usgs`), which also serves the
+  Landsat 8 scenes of the window Planetary Computer lacks; under `sr` it is surface
+  reflectance and the scenes Planetary Computer lacks are named in the feature
+  (`not_read_without_usgs`).
+- `legacy_ee`: legacy's expressions on Earth Engine (`ghsci.imagery.heat_ee`), Level-2
+  temperature (`landsat_lst`) and top-of-atmosphere albedo (`landsat_toa`).
 
-The two loaders find the season each for itself, through the same function and the same
-kept climate, so they agree unless a run crosses midnight UTC on the day after a season
-ends, between the two; `UrbanHeatLoader` then stops, and the next run agrees.
-
-Under a legacy method, as `s2_hot_season`'s "Legacy methods".
+The bands are `lst`, `lst_mask`, `albedo`, `albedo_mask`. The pin also holds, when the
+albedo is read from USGS, the scenes USGS lists and those Planetary Computer lacks, so a
+scene USGS adds or withdraws moves the pin and the file.
 
 ## 5. Validation & expectations
 
@@ -105,18 +87,18 @@ Under a legacy method, as `s2_hot_season`'s "Legacy methods".
 
 ## 6. Error conditions
 
-As `s2_hot_season`, without the file-copy condition; a signed-URL request to Planetary
-Computer that fails raises `httpx.HTTPError`.
+As `s2_hot_season`, and:
 
-Source pin: as `s2_hot_season` ([ADR 0024](../../../adr/0024-source-pins.md)): one part
-(`""`), the season window and the scene ids, held by the project until "Check for source
-updates"; a missing scene is `source_pin_unavailable`.
+- A pin that reads albedo from USGS with no USGS account set (`ValueError` naming
+  `GHSCI_USGS__USERNAME`, `GHSCI_USGS__M2M_TOKEN`).
+- A signed-URL request to Planetary Computer that fails (`httpx.HTTPError`).
 
 ## 7. Status & roadmap
 
 | Capability | Status |
 | ---------- | ------ |
-| Hot-season surface temperature and albedo at 30 m | Shipped |
+| Legacy's temperature and albedo, open and Earth Engine, on legacy's grids | Built |
+| USGS for top-of-atmosphere albedo and the scenes Planetary Computer lacks | Built |
 | The layer on the map and on the Data page | Planned (stages 3 and 4 of the design) |
 
 ## 8. References

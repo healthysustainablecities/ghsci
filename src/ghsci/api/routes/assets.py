@@ -63,8 +63,6 @@ router = APIRouter(prefix="/api/v1/projects", tags=["assets"])
 
 #: The urban heat step's source slot and role.
 URBAN_HEAT = "urban_heat"
-#: The season rule under which a hot-season layer reads the climate.
-CLIMATE_SEASON = "chelsa_tasmax"
 
 
 AssetFreshness = Literal["current", "due", "upstream_changed", "unknown"]
@@ -472,7 +470,6 @@ def asset_reads(project_backend: ProjectBackend) -> list[AssetRead]:
         )
     }
     reads: list[AssetRead] = []
-    climate: list[AssetRead] = []
     for feature in features:
         facts = feature.attributes_json
         dataset = (
@@ -492,9 +489,7 @@ def asset_reads(project_backend: ProjectBackend) -> list[AssetRead]:
                 scenes_found=facts.get("scenes_found", 0),
             )
         )
-        if (facts.get("season") or {}).get("rule") == CLIMATE_SEASON:
-            climate.append(_read(HEAT_DATASETS["chelsa"], feature.type_slug, run))
-    return reads + climate + _heat_reads(project_backend)
+    return reads + _heat_reads(project_backend)
 
 
 @router.get(

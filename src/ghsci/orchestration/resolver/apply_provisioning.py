@@ -81,18 +81,11 @@ _LAYERS = {
     "s2_hot_season": ("Vegetation and built-up, hot season", _SENTINEL2),
 }
 #: What urban heat reads besides the satellite images, for the Data page. Credit,
-#: licence and DOI are the ones each dataset's reader states (``imagery/chelsa``,
-#: ``imagery/lcz``, ``_age_structure``, ``_grdi``) and the ``urban_heat`` source row
-#: below credits; the publisher and CHELSA's address are added here. Credits are
-#: not read from this table: they stay the source row's.
+#: licence and DOI are the ones each dataset's reader states (``imagery/lcz``,
+#: ``_age_structure``, ``_grdi``) and the ``urban_heat`` source row below credits;
+#: the publisher is added here. Credits are not read from this table: they stay the
+#: source row's.
 HEAT_DATASETS: dict[str, Dataset] = {
-    "chelsa": Dataset(
-        title="CHELSA V2.1 monthly maximum temperature, 1981-2010",
-        attribution="CHELSA V2.1 (Karger et al.)",
-        licence="CC0",
-        provider="Swiss Federal Institute for Forest, Snow and Landscape Research WSL",
-        url="https://chelsa-climate.org/",
-    ),
     "lcz": Dataset(
         title="Global map of local climate zones",
         attribution="Global LCZ map v3 (Demuzere et al., 2022)",
@@ -552,13 +545,12 @@ def provision_apply(
             "title": "Landsat and Sentinel-2 hot-season composites",
             "attribution": "Landsat 8-9 courtesy of the U.S. Geological Survey, "
             "through Microsoft Planetary Computer. Contains modified Copernicus "
-            "Sentinel data, through Earth Search (Element 84). CHELSA V2.1 "
-            "(Karger et al.). Global LCZ map v3 (Demuzere et al.). WorldPop "
+            "Sentinel data, through Earth Search (Element 84). Global LCZ map v3 (Demuzere et al.). WorldPop "
             "R2025A age structure (WorldPop, University of Southampton). GRDI v1 "
             "(CIESIN, Columbia University; NASA SEDAC, "
             "https://doi.org/10.7927/3xxe-ap97), whose SHDI layer derives from "
             "Global Data Lab's SHDI v4.0 (https://globaldatalab.org)",
-            "license": "USGS public domain; Copernicus Sentinel data terms; CC0; "
+            "license": "USGS public domain; Copernicus Sentinel data terms; "
             "CC BY 4.0; Global Data Lab terms (non-commercial use)",
             "citations": [],
         },

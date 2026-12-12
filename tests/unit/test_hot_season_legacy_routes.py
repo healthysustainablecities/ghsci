@@ -23,27 +23,6 @@ LOADERS = {
     "landsat_hot_season": LandsatHotSeasonLoader,
     "s2_hot_season": S2HotSeasonLoader,
 }
-FIXED = {
-    "feature_type_id": "00000000-0000-0000-0000-000000000007",
-    "year": 2025,
-    "season": "fixed",
-    "season_start_month": 6,
-    "acquisition_bounds": (7.6, 45.0, 7.7, 45.1),
-}
-
-
-def test_reviewed_selector_digest_is_unchanged() -> None:
-    """Computed before the legacy routes existed: a reviewed project keeps its pins."""
-    assert LandsatHotSeasonLoader.source_selector(FIXED)[""] == (
-        "58e9247dc095f6fd43a3ad9b9769cff4649ab247314672bcc34df5706d175810"
-    )
-    assert S2HotSeasonLoader.source_selector(FIXED)[""] == (
-        "ec1932915d2af10fbf81f0d1a55cecd8d68295a8f0c52c48827609878e305b65"
-    )
-    climate = FIXED | {"season": "chelsa_tasmax", "monthly_tasmax": list(range(12))}
-    assert LandsatHotSeasonLoader.source_selector(climate)[""] == (
-        "5ab50d8de09bbca5a856458bd50d87a5087735b44f3c6801547c42451165890d"
-    )
 
 
 # --- legacy -----------------------------------------------------------------------------
@@ -116,17 +95,9 @@ def test_legacy_route_without_season_is_refused(role: str) -> None:
 
 
 @pytest.mark.parametrize("role", list(LOADERS))
-def test_legacy_route_reads_no_climate(
-    role: str, monkeypatch: pytest.MonkeyPatch, no_usgs: None
-) -> None:
-    from ghsci.imagery import chelsa
-
-    def refuse(*args: Any, **kwargs: Any) -> Any:
-        raise AssertionError("the legacy routes take heat_season's window")
-
-    monkeypatch.setattr(chelsa, "kept_monthly_tasmax", refuse)
+def test_legacy_route_takes_the_seasons_window(role: str, no_usgs: None) -> None:
     resolved = _resolved(role)
-    assert resolved["window"] == tuple(WINDOW) or list(resolved["window"]) == WINDOW
+    assert list(resolved["window"]) == WINDOW
     assert resolved["legacy_scale_m"] == 100.0
 
 
@@ -142,7 +113,6 @@ def test_selector_moves_with_method_crs_scale_window_albedo(no_usgs: None) -> No
         _resolved(role, season=_season(scale_m=1000.0)),
         _resolved(role, season=_season(["2025-06-01", "2025-10-01"])),
         base | {"albedo_source": "toa"},
-        base | {"method": "reviewed"},
     ]
     selectors = {loader.source_selector(v)[""] for v in variants}
     assert loader.source_selector(base)[""] not in selectors
