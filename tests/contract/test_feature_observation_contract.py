@@ -1819,3 +1819,87 @@ def test_long_table_exports_write_a_file_even_when_empty(
                 [str(path)],
             ).fetchall()
             assert rows == []
+
+
+@pytest.mark.contract
+def test_bulk_upsert_retires_by_feature_and_key_across_many_rows(
+    project_backend: Any,
+) -> None:
+    """A rewrite of one key past the old 1,000-id chunks: unchanged values keep
+    their rows, changed ones are replaced, and the cells' other key stays."""
+    ftype, src, run = _seed(project_backend)
+    feats = project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref=f"c{i}")
+            for i in range(1500)
+        ]
+    )
+    obs = project_backend.observation
+
+    def writes(key: str, value: Any) -> list[ObservationWrite]:
+        return [
+            _obs_write(
+                feature_id=f.id,
+                src_id=src,
+                run_id=run,
+                attribute_key=key,
+                value_numeric=value(i),
+            )
+            for i, f in enumerate(feats)
+        ]
+
+    first_a = obs.bulk_upsert_current_observations(writes("a", float))
+    first_b = obs.bulk_upsert_current_observations(writes("b", float))
+    second = obs.bulk_upsert_current_observations(
+        writes("a", lambda i: float(i) + (1000.0 if i < 700 else 0.0))
+    )
+
+    assert [(r.feature_id, r.attribute_key) for r in second] == [
+        (f.id, "a") for f in feats
+    ]
+    current_a = {
+        r.feature_id: r
+        for r in obs.list_current_observations(
+            attribute_key="a", feature_type_slug="grid_cell"
+        )
+    }
+    assert len(current_a) == 1500
+    for i, (f, old) in enumerate(zip(feats, first_a, strict=True)):
+        row = current_a[f.id]
+        if i < 700:
+            assert row.id != old.id and row.value_numeric == i + 1000.0
+        else:
+            assert row.id == old.id and row.value_numeric == float(i)
+    current_b = obs.list_current_observations(
+        attribute_key="b", feature_type_slug="grid_cell"
+    )
+    assert {r.id for r in current_b} == {r.id for r in first_b}
+
+
+@pytest.mark.contract
+def test_observations_read_by_id_after_retire(project_backend: Any) -> None:
+    """Rows a step wrote stay readable by id after a later step retired them."""
+    ftype, src, run = _seed(project_backend)
+    feats = project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref=f"c{i}")
+            for i in range(3)
+        ]
+    )
+    obs = project_backend.observation
+    old_ids = obs.write_current_observations(
+        [
+            _obs_write(feature_id=f.id, src_id=src, run_id=run, value_numeric=1.0)
+            for f in feats
+        ]
+    )
+    obs.write_current_observations(
+        [
+            _obs_write(feature_id=f.id, src_id=src, run_id=run, value_numeric=2.0)
+            for f in feats
+        ]
+    )
+    rows = obs.list_observations_by_ids(old_ids)
+    assert [str(r.id) for r in rows] == old_ids
+    assert [r.feature_id for r in rows] == [f.id for f in feats]
+    assert all(r.is_current is False and r.value_numeric == 1.0 for r in rows)

@@ -172,3 +172,65 @@ def test_apply_features_names_the_rows_it_retired(backend: Any) -> None:
 
     assert rows[0].id == a.id, "unchanged: kept, not retired"
     assert sorted(retired) == sorted([str(b.id), str(c.id)])
+
+
+@pytest.mark.contract
+def test_applied_observations_are_read_when_asked(
+    backend: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row batch's saved observations are read back only when a downstream loader
+    asks for them, once."""
+    ftype = backend.feature_type.upsert_feature_type(
+        type_slug="cell", name="Cell", geometry_family="polygon"
+    ).id
+    src = backend.source_catalog.register_or_get_source(
+        slot_name="cells",
+        provider="x",
+        storage_type="vector",
+        integration_role="custom",
+        loader="cells",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "x",
+            "attribution": "x",
+            "license": "CC0-1.0",
+            "citations": [],
+        },
+    ).id
+    run = ingestion_run(backend)
+    feats = backend.feature.bulk_insert_features(
+        [_feature(ftype, src, run, ref, _SQUARE) for ref in "abc"]
+    )
+    observations = [
+        ObservationWrite(
+            feature_id=f.id,
+            source_id=src,
+            ingestion_run_id=run,
+            attribute_key=key,
+            value_type="numeric",
+            value_numeric=float(i),
+            valid_from=datetime.now(UTC),
+        )
+        for i, (f, key) in enumerate((f, k) for f in feats for k in ("x", "y"))
+    ]
+    calls: list[int] = []
+    read = backend.observation.list_observations_by_ids
+
+    def spy(ids: Any) -> Any:
+        calls.append(1)
+        return read(ids)
+
+    monkeypatch.setattr(backend.observation, "list_observations_by_ids", spy)
+    applied = backend.apply_curated_write_batch(
+        CuratedWriteBatch(observations=observations)
+    )
+    assert calls == []
+    rows = applied["observations"]
+    assert [(r.feature_id, r.attribute_key, r.value_numeric) for r in rows] == [
+        (w.feature_id, w.attribute_key, w.value_numeric) for w in observations
+    ]
+    assert all(r.is_current for r in rows)
+    assert len(calls) == 1
+    assert applied["observations"] is rows
+    assert len(calls) == 1

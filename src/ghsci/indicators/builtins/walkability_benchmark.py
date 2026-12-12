@@ -292,7 +292,7 @@ def bootstrap_walkability_benchmark(
         component: {"mean": float(stats["mean"]), "sd": float(stats["sd"])}
         for component, stats in components.items()
     }
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=benchmark_feature.id,

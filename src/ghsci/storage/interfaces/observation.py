@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -100,8 +100,23 @@ class ObservationRepository(Protocol):
 
         The only legal path to flip ``is_current``. Direct UPDATEs are
         forbidden; the contract tier (parameterized over every registered
-        backend) enforces the invariant.
+        backend) enforces the invariant. The rows written, in write order:
+        ``list_observations_by_ids(write_current_observations(...))``.
         """
+
+    def write_current_observations(
+        self,
+        observations: Iterable[ObservationWrite],
+    ) -> list[str]:
+        """``bulk_upsert_current_observations`` without reading the rows back: the
+        ids, in write order. An identical current observation is kept, under its
+        stored id."""
+        ...
+
+    def list_observations_by_ids(self, ids: Sequence[str]) -> list[ObservationRow]:
+        """The observations of ``ids``, in that order, current or not (a step's
+        rows stay readable after a later step retired them)."""
+        ...
 
     def retire_current_for_retired_features(self) -> int:
         """Retire current observations whose feature is no longer current;

@@ -13,7 +13,8 @@ Consolidates two things every adapter previously hand-copied:
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -160,11 +161,22 @@ def bulk_insert_arrow(
     value-vector per column, not one per row — 5-10x faster than per-row VALUES
     at scale.
     """
+    with registered(con, relation, columns):
+        con.execute(insert_sql)
+
+
+@contextmanager
+def registered(
+    con: duckdb.DuckDBPyConnection, relation: str, columns: dict[str, Any]
+) -> Iterator[None]:
+    """``columns`` (a pyarrow column→values dict) as the temp relation ``relation``
+    while the block runs; always unregistered (a leaked relation collides with the
+    next same-named register)."""
     import pyarrow as pa
 
     con.register(relation, pa.table(columns))
     try:
-        con.execute(insert_sql)
+        yield
     finally:
         con.unregister(relation)
 

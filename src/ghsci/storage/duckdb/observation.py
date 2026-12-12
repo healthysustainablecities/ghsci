@@ -10,7 +10,7 @@ with no current row.
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -23,9 +23,8 @@ from ghsci.storage.duckdb._shared import (
     fetch_all_dicts,
     fetch_one_row,
     json_field,
-    placeholders,
     quote_literal,
-    retire_current_by_ids,
+    registered,
     validate_feature_ids_current,
 )
 from ghsci.storage.duckdb.geoparquet import PARQUET_COPY_OPTIONS
@@ -92,12 +91,18 @@ class DuckdbObservationRepository:
     def bulk_upsert_current_observations(
         self, observations: Iterable[ObservationWrite]
     ) -> list[ObservationRow]:
+        return self.list_observations_by_ids(
+            self.write_current_observations(observations)
+        )
+
+    def write_current_observations(
+        self, observations: Iterable[ObservationWrite]
+    ) -> list[str]:
         writes = list(observations)
         if not writes:
             return []
 
         now = datetime.now(UTC)
-        new_ids: list[str] = []
 
         with atomic(self._con):
             # App-layer FK validation: feature_id must exist in
@@ -122,27 +127,27 @@ class DuckdbObservationRepository:
             writes_in = writes
             writes = [writes_in[i] for i in new_id_of]
 
-            # Batched retire: one UPDATE per unique attribute_key
-            # filtering by feature_id IN (...). Per-row UPDATEs were
-            # 50% of the previous cost (per-indicator benchmark on
-            # 1176 rows: ~310ms retire+insert; batching the same write
-            # collapses to ~50ms).
-            from collections import defaultdict
-
-            by_attr: dict[str, list[str]] = defaultdict(list)
-            for w in writes:
-                by_attr[w.attribute_key].append(str(w.feature_id))
-            for attribute_key, feature_ids in by_attr.items():
-                retire_current_by_ids(
+            # Retire in ONE statement over the changed (feature, key) pairs, as
+            # Postgres does: the per-key loop of 1,000-id IN lists was 384
+            # UPDATEs, 2.1 s, on Turin's 376k heat values (0.2 s joined).
+            pairs = dict.fromkeys((str(w.feature_id), w.attribute_key) for w in writes)
+            if pairs:
+                with registered(
                     self._con,
-                    table="curated.observation",
-                    id_column="feature_id",
-                    ids=feature_ids,
-                    now=now,
-                    extra_predicate="AND attribute_key = ?",
-                    extra_params=[attribute_key],
-                    chunk_size=1000,
-                )
+                    "_obs_retire",
+                    {
+                        "feature_id": [f for f, _ in pairs],
+                        "attribute_key": [k for _, k in pairs],
+                    },
+                ):
+                    self._con.execute(
+                        "UPDATE curated.observation SET valid_to = ?, is_current = FALSE "
+                        "FROM _obs_retire t "
+                        "WHERE curated.observation.is_current "
+                        "AND curated.observation.feature_id = CAST(t.feature_id AS UUID) "
+                        "AND curated.observation.attribute_key = t.attribute_key",
+                        [now],
+                    )
 
             # Bulk INSERT via DuckDB's vectorized DataFrame ingestion.
             # The prior parameterized ``INSERT INTO ... VALUES (?,...),(?,...)``
@@ -154,7 +159,6 @@ class DuckdbObservationRepository:
             # row-tuple — 5-10x faster on Las Palmas-scale bulk loads.
             n = len(writes)
             chunk_ids = list(new_id_of.values())
-            new_ids.extend(chunk_ids)
             if n:
                 bulk_insert_arrow(
                     self._con,
@@ -224,18 +228,22 @@ class DuckdbObservationRepository:
                 ),
             )
 
+        return ids
+
+    def list_observations_by_ids(self, ids: Sequence[str]) -> list[ObservationRow]:
         if not ids:
             return []
-        ph = placeholders(len(ids))
-        dicts = fetch_all_dicts(
-            self._con.execute(
-                f"SELECT {_COLUMNS} FROM curated.observation o "
-                f"{_LINEAGE_JOIN} WHERE o.id IN ({ph})",
-                ids,
+        with registered(
+            self._con, "_obs_by_id", {"id": list(ids), "ord": list(range(len(ids)))}
+        ):
+            dicts = fetch_all_dicts(
+                self._con.execute(
+                    f"SELECT {_COLUMNS} FROM _obs_by_id t "
+                    "JOIN curated.observation o ON o.id = CAST(t.id AS UUID) "
+                    f"{_LINEAGE_JOIN} ORDER BY t.ord"
+                )
             )
-        )
-        by_id = {str(d["id"]): d for d in dicts}
-        return [_row_from_dict(by_id[i]) for i in ids]
+        return [_row_from_dict(d) for d in dicts]
 
     def retire_current_for_retired_features(self) -> int:
         """Retire current observations whose feature row is no longer current;

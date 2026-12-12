@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from importlib import resources
 from pathlib import Path
@@ -345,7 +345,7 @@ class DuckdbProjectBackend:
         )
         self.serving: ServingRepository = DuckdbServingRepository(connection)
 
-    def apply_curated_write_batch(self, batch: Any) -> dict[str, list[Any]]:
+    def apply_curated_write_batch(self, batch: Any) -> Mapping[str, list[Any]]:
         """Apply a ``CuratedWriteBatch`` (row or columnar form) atomically.
 
         Per ``05_DATA_PIPELINE.md`` "CuratedWriteBatch with
