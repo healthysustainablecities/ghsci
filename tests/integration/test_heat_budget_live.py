@@ -26,7 +26,7 @@ _EE = pytest.mark.skipif(
     reason="runs on Earth Engine; set GHSCI_EE_TESTS=1 (owner's word only)",
 )
 #: Seconds for a first run on empty caches (spec §6.8); a rerun gets 60.
-FIRST_RUN_S = {"legacy_open": 600.0, "legacy_ee": 120.0}
+FIRST_RUN_S = {"legacy_open": 900.0, "legacy_ee": 240.0}
 RERUN_S = 60.0
 
 

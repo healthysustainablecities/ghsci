@@ -20,7 +20,7 @@
 - Every raster reaches legacy's cells through `ee_emulation.raster_at` / `file_at` only (reuse; no per-input sampling).
 - Ages (`legacy:1503-1650`): popv = Σ(0,1,65..80+ bands) / total × 100; cdr = (Σ children / total) / (Σ working / total) × 100; each band read at its pyramid level first, then the formula; NaN where total ≤ 0; a result of exactly 0 masked.
 - Population density (`legacy:1491`): the project's `raster_grid` raster (`upstreams["raster_grid"].params["source_path"]`) read at the cell, divided by its native pixel area in km² (geodesic for a geographic raster).
-- Budget, Turin, empty caches: `legacy_open` ≤ 600 s, rerun ≤ 60 s; `legacy_ee` ≤ 120 s, rerun ≤ 60 s.
+- Budget, Turin, empty caches: `legacy_open` ≤ 900 s, rerun ≤ 60 s; `legacy_ee` ≤ 240 s (raised by the owner 2026-12-12 from 600 s and 120 s), rerun ≤ 60 s.
 - Earth Engine only on the owner's word (`GHSCI_EE_TESTS=1`); network tests `GHSCI_NET_TESTS=1`.
 - Credentials through the environment only. One PR after all slices; adversarial review until no critical finding.
 

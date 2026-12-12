@@ -241,8 +241,11 @@ review).
 
   | Case | First run | Rerun, same pins |
   |---|---|---|
-  | `legacy_open` (with or without USGS) | ≤ 10 min | ≤ 1 min |
-  | `legacy_ee` | ≤ 2 min | ≤ 1 min |
+  | `legacy_open` (with or without USGS) | ≤ 15 min | ≤ 1 min |
+  | `legacy_ee` | ≤ 4 min | ≤ 1 min |
+
+  Raised by the owner on 2026-12-12 from 10 min and 2 min. Cold runs measured 607–671 s
+  (`legacy_open`) and 163 s (`legacy_ee`), mostly in downloads.
 
   Far over budget in slice 1: stop and report options.
 - Save: the row path already bulk-inserts and keeps unchanged rows (`observation.py:92-123`), so the 16 s on Turin
@@ -348,7 +351,7 @@ population density read legacy's way from the project's raster (2026-12-11, opti
 ## 10. Risks
 
 - Earth Engine credential required for the default.
-- `legacy_open` over the Turin budget (670 s against 600 s, slice 4).
+- Cold downloads (USGS Landsat, MODIS, GHS-POP tiles) vary several-fold; the Turin budgets leave room for it.
 - Third-party assets unreadable or changing (checked first; pinned).
 - No reference under 25 km² or outside the measured range.
 - #976's own-pixel maps lost (method review).

@@ -177,7 +177,5 @@ Adversarial review of `fb2b2106^..ca66ce7a`:
 ## Recommendation
 
 1. `aci` edge cells (cph 3, lp 1): recorded as a known difference, no class changes.
-2. The `legacy_open` budget: 607 s on empty caches is network-bound (Landsat on USGS
-   265 s, MODIS 59 s, GHS-POP tiles 71 s). Either raise the budget to the measured
-   range or accept it; no code change makes a cold USGS read faster. Same choice for
-   `legacy_ee`: 163 s against 120 s, 105 s of it the GHS-POP tile download.
+2. Budgets raised by the owner (2026-12-12): `legacy_open` 600 → 900 s, `legacy_ee`
+   120 → 240 s. Both measured runs fit.
