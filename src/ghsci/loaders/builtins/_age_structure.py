@@ -137,6 +137,17 @@ def national_files(
     return {member: cached.root_path / name for member, name in names.items()}
 
 
+def product(tags: dict[str, str]) -> dict[str, Any]:
+    """The national product a clip was cut from, as its tags name it
+    (``ee_emulation.product_tags``): ``product_size`` and ``product_origin``."""
+    from ghsci.imagery.ee_emulation import product_of
+
+    found = product_of(tags)
+    if found is None:
+        return {}
+    return {"product_size": found[0], "product_origin": found[1]}
+
+
 def age_groups(
     countries: list[dict[int | str, Path]], bbox: tuple[float, float, float, float]
 ) -> tuple[npt.NDArray[np.float32], dict[str, Any]]:
@@ -166,6 +177,7 @@ def age_groups(
                         "height": src.height,
                         "crs": src.crs,
                         "transform": src.transform,
+                        **product(src.tags()),
                     }
                 people = count if people is None else people + count
             bands.append(np.asarray(people))

@@ -148,7 +148,11 @@ def ages(
     total_band = bands[4]
     lacking = ~(np.isfinite(total_band))
     read = [np.where(lacking, np.nan, band).astype(np.float64) for band in bands]
-    size = max(int(profile["width"]), int(profile["height"]))
+    # the product the bands were cut from (``product_*``), else the bands themselves
+    size = profile.get("product_size") or max(
+        int(profile["width"]), int(profile["height"])
+    )
+    origin = profile.get("product_origin")
     crs = str(profile["crs"])
 
     def at(points: Points) -> list[npt.NDArray[np.float64]]:
@@ -160,6 +164,7 @@ def ages(
                 size,
                 {"g": points},
                 valid=np.isfinite,
+                origin=origin,
             )["g"][0]
             for band in read
         ]

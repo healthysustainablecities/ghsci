@@ -94,6 +94,25 @@ def test_a_zero_rate_is_masked() -> None:
         assert mask[0, 0] == 0.0
 
 
+def test_ages_are_read_on_their_products_pyramid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A clip of the national age files reads as Earth Engine reads the country's
+    image: the product's size caps the level and its corner places the blocks."""
+    seen: list[tuple[int, Any]] = []
+    real = inputs.raster_at
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append((args[3], kwargs.get("origin")))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(inputs, "raster_at", spy)
+    bands, profile = _age_bands((1, 2, 6, 1, 20))
+    profile |= {"product_size": 43_200, "product_origin": (20.0, 60.5)}
+    inputs.ages(bands, profile, {"cells": _one(WEST + 1500, SOUTH + 1500)})
+    assert set(seen) == {(43_200, (20.0, 60.5))}
+
+
 def _raster(
     tmp_path: Path,
     value: float | tuple[float, ...],

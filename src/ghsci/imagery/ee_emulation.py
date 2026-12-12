@@ -254,6 +254,14 @@ def product_tags(size: int, origin: tuple[float, float]) -> dict[str, str]:
     return {_PRODUCT_SIZE: str(size), _PRODUCT_ORIGIN: f"{origin[0]!r} {origin[1]!r}"}
 
 
+def product_of(tags: dict[str, str]) -> tuple[int, tuple[float, float]] | None:
+    """The product size and corner ``product_tags`` wrote, ``None`` without them."""
+    if _PRODUCT_SIZE not in tags:
+        return None
+    west, north = map(float, tags[_PRODUCT_ORIGIN].split())
+    return int(tags[_PRODUCT_SIZE]), (west, north)
+
+
 def raster_at(
     read: Callable[[Window], npt.NDArray[Any]],
     transform: Any,
@@ -314,9 +322,7 @@ def file_at(
     import rasterio
 
     with rasterio.open(path) as src:
-        tags = src.tags()
-        corner = tags.get(_PRODUCT_ORIGIN)
-        origin = tuple(map(float, corner.split())) if corner else None
+        product = product_of(src.tags())
 
         def read(window: Window) -> npt.NDArray[np.float64]:
             pixels = src.read(band, window=window, boundless=True, masked=True)
@@ -326,11 +332,11 @@ def file_at(
             read,
             src.transform,
             src.crs.to_string(),
-            size or int(tags.get(_PRODUCT_SIZE, max(src.width, src.height))),
+            size or (product[0] if product else max(src.width, src.height)),
             grids,
             how=how,
             valid=np.isfinite,
-            origin=origin,  # type: ignore[arg-type]
+            origin=product[1] if product else None,
         )
 
 
