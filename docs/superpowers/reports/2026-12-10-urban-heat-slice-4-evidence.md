@@ -11,9 +11,9 @@ Turin against the time budget (§6.8).
   (`tests/unit/test_legacy_heat_method.py`, 42 tests); Earth Engine's own reads (one
   pixel export, `reduceRegions` at the cells, its clip mask at region edges); the Turin
   budget test; this evidence. Pass values were removed (owner, 2026-12-11).
-- Not built: none of the slice's code. Not run on the owner's word yet: the Earth
-  Engine tests (`test_heat_layers_live.py` `legacy_ee`, `test_heat_budget_live.py[legacy_ee]`,
-  `test_percentile_against_earth_engine`).
+- Not built: none of the slice's code. The Earth Engine tests ran on the owner's word
+  (2026-12-12, below): 34 of 36 pass; `aci` misses 1e-4 in cph (3 cells) and lp (1
+  cell); Turin on `legacy_ee` takes 163 s against 120 s.
 
 ## `legacy_ee` (scratch driver, 2026-12-11, before the review fix)
 
@@ -23,6 +23,26 @@ olo, sdq, tll, wlg; lp 1 cell (2.1e-4); cph 3 adjacent edge cells (Earth Engine'
 clip mask there is 144/255 where ours reads 146/255 — every input score matches;
 likely a sliver of the region's shape, not chased). `guhvi_class` and
 `class5_membership` agree in all seven. 44–114 s a city.
+
+## Earth Engine tests (2026-12-12, `7dc96325`, owner's word)
+
+`test_heat_layers_live.py -k "legacy_ee or percentile_against_earth_engine"`: 34
+passed, 2 failed, 17 min 26 s. The season, layers, protocol, rerun and percentile
+tests pass in all seven cities. `test_index_matches_legacy` fails in two cities, both
+on `aci` only. Every input, `popv` and `cdr` included, is 0 cells off:
+
+| City | `aci` cells off / n | max abs |
+|---|---|---|
+| cph | 3 / 138 | 0.060 |
+| lp | 1 / 58 | 1.7e-4 |
+
+These are the cells the scratch run showed before the review fix (cph's three
+adjacent edge cells, lp's one); the population fixes moved none of them.
+
+`test_heat_budget_live.py[legacy_ee]` fails: 163.3 s against 120 s on empty caches —
+region 0.5, heat_season 6.0, landsat 5.5, s2 6.0, **raster_grid 104.7**, urban_heat
+40.7. `raster_grid` is the GHS-POP 100 m tile download, the same step that took
+71 s on the open route and 16 s in slice 3: network-bound.
 
 ## Turin budget (spec §6.8), `legacy_open`, empty caches — 607 s, over by 7 s
 
@@ -147,10 +167,9 @@ Adversarial review of `fb2b2106^..ca66ce7a`:
 
 ## Recommendation
 
-1. Earth Engine runs on the owner's word: `test_heat_layers_live.py` `legacy_ee`,
-   `test_heat_budget_live.py[legacy_ee]`, `test_percentile_against_earth_engine` —
-   the seven-city scratch run above passed before the review fix, which changes no
-   Earth Engine read but the population clip's.
+1. `aci` edge cells (cph 3, lp 1): chase the region-shape sliver at Earth Engine's
+   clip mask, or record it as a known difference — owner's call.
 2. The `legacy_open` budget: 607 s on empty caches is network-bound (Landsat on USGS
    265 s, MODIS 59 s, GHS-POP tiles 71 s). Either raise the budget to the measured
-   range or accept it; no code change makes a cold USGS read faster.
+   range or accept it; no code change makes a cold USGS read faster. Same choice for
+   `legacy_ee`: 163 s against 120 s, 105 s of it the GHS-POP tile download.
