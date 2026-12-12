@@ -46,7 +46,7 @@ of the earlier runs: `heat_season` 0.4–1.9 s in every city. `raster_grid` vari
 the GHS-POP tile download (16 s, then 71 s on 2026-12-12, after the fetch revision moved).
 Landsat on USGS is the larger part either way.
 
-## Seven cities, `legacy_open` (2026-12-12, `19c4c88c`)
+## Seven cities, `legacy_open` (2026-12-12, `19c4c88c`; same figures on `acf207b0`)
 
 Fresh project folders, shared download store. First-run seconds (jib's first run
 failed on a USGS disconnect; its rerun reused the satellite steps):
@@ -133,6 +133,14 @@ Adversarial review of `fb2b2106^..ca66ce7a`:
   (EPSG:3857) is off by 1/cos²(lat); `density_range` loops per native pixel in Python
   for rasters in degrees (slow, correct); age clips are read at the clip's size, which
   is harmless while the age bands are 1 km.
+- Second review (of the fixes): no critical. Important, fixed (`acf207b0`): the
+  WorldPop age clips were still read on their own pyramid; they now carry the national
+  file's size and corner too. No change in any of the seven cities (rerun on
+  `acf207b0`, every figure identical): at 1 km on the 1 km age product the level is one
+  pixel even at Tallinn; it matters for a finer age product or a coarser grid. Minor,
+  deferred: a tagged file off its product's lattice would be read rounded to it (no
+  writer does that); the GHSL clip's audit manifest lacks the fetch revision (its key
+  has it).
 - Harness fix found by this run (`19c4c88c`): `legacy_runs.legacy_cells` read
   `<folder>/cache` instead of the run's cache, downloaded the water polygons again and
   failed the pin check.
