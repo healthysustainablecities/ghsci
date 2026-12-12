@@ -241,6 +241,7 @@ typed sections (`extra="forbid"`), so no key-stripping is needed.
 | `sample_points` | `SamplePointLoaderParams` | `interval_m`, `clip_to_grid_cells` |
 | `poi` | `PoiLoaderParams` | `layer2_overlay_path` (additive destination overlay), `who_destinations_path`, `id_presets_dir` |
 | `open_space` | `OpenSpaceLoaderParams` | `metric_crs` (resolver-wired; rest are defaults) |
+| `urban_heat` | `HeatSeasonParams`, the two hot-season layers' params, `UrbanHeatLoaderParams` | `method` (`legacy_ee`, the default: legacy's method on Earth Engine; `legacy_open`: the same method on open copies of its data), `year` (the season's; empty = the latest hot season that has ended, up to `target_year`). `heat_season` decides the window, the year and the metric CRS (the region's UTM zone) once; the composites and `urban_heat` take them from it |
 
 Accessibility/density parameters (`accessibility_distance_m`,
 `density_buffer_m`, `intersection_count_tolerance_m`, …) are **not** loader knobs —

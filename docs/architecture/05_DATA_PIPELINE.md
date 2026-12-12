@@ -176,10 +176,14 @@ and the table that names each layer's dataset; nothing is stored for it. The
 Data page groups the reads by dataset, one card each. The composite a layer
 builds from the scenes is a processed product and is not listed.
 
-The other data urban heat uses is listed the same way, since it is fetched
-inside the steps, where the file recorder does not see it: the map of local
-climate zones, WorldPop's age structure and GRDI as reads of `urban_heat`, each
-only when the observations its run wrote say it was used (`keys_written`).
+Urban heat's chain is `heat_season` (MODIS: the hot season's window, year and
+metric CRS, decided once), then the two hot-season composites on that window, then
+`urban_heat`, under the project's `urban_heat.method` (`legacy_ee` or
+`legacy_open`). The other data it uses is listed the same way, since it is fetched
+inside the steps, where the file recorder does not see it: MODIS as the read of
+`heat_season`, and the map of local climate zones, WorldPop's age structure, GRDI
+or the GUHVI assets, and the water polygons as reads of `urban_heat`, each when
+the run's `inputs` say it was read.
 
 Raw-zone rows also carry the STAC-aligned footprint keys (`crs`, `bbox`,
 `gsd`, `resolution`) on `metadata_json` where the loader can read them —
