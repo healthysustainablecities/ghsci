@@ -31,7 +31,7 @@
 
 ## Review Focus
 
-1. Project with no `metric_crs` (`ProjectConfig.metric_crs` None, `project_config.py:114`): heat skipped with a named reason, other layers run — Task 1 test.
+1. Project with no `metric_crs` set — the default, most projects (`project_config.py:114`: unset means the local UTM zone): heat runs in the region's UTM zone, as `urban_heat.py:593` and `open_space.py:691` already do via `resolve_metric_crs` — Task 1 test.
 2. Stored draft holding `season`/`scale_m`/… or `method: reviewed`: loads, heals to `legacy_ee` — Task 1 test.
 3. Method A → B where B's `heat_season` fails: no heat value from A stays current — Task 2 test.
 4. Data page under `legacy_ee`: Landsat credited to Landsat on Earth Engine, not Sentinel-2 (`assets.py:476-481` uses green's map today) — Task 5 test.
@@ -63,10 +63,14 @@ def test_heat_chain_runs_the_chosen_method():
 def test_default_method_is_earth_engine():
     assert UrbanHeatConfig().method == "legacy_ee"
 
-def test_heat_without_metric_crs_is_left_out_with_a_reason():
-    args = resolve(config(metric_crs=None))
-    assert "UrbanHeatLoader" not in [c.__name__ for c in args.loader_classes]
-    # the reason surfaces where green's skipped layers surface theirs (as found)
+def test_heat_runs_without_a_metric_crs():
+    args = resolve(config(metric_crs=None))   # the default
+    assert "UrbanHeatLoader" in [c.__name__ for c in args.loader_classes]
+    assert args.params_by_role["heat_season"].get("metric_crs") is None
+
+def test_unset_crs_is_the_regions_utm_zone():
+    p = HeatSeasonLoaderParams(method="legacy_open", year=2024, region_wkt=TURIN_WKT)
+    assert crs_of(p) == "EPSG:32632"          # heat_season, both composites, urban_heat alike
 
 def test_heat_season_is_required_upstream():
     for loader in (LandsatHotSeasonLoader, S2HotSeasonLoader, UrbanHeatLoader):
@@ -80,7 +84,7 @@ def test_old_heat_draft_heals():
 ```
 
 - [ ] **Step 2: Run** `pytest tests/unit/test_urban_heat_resolution.py tests/unit/test_settings_draft.py -q` → FAIL (no `method` field, no `heat_season` in the chain).
-- [ ] **Step 3: Implement.** Settings field with `x-ui.enumNames` `{"legacy_ee": "Legacy method on Earth Engine", "legacy_open": "Legacy method on open data"}`, not `advanced`. Draft healing: add the five keys to `_OBSOLETE_URBAN_HEAT_KEYS` and drop `method` when it is not one of the two values. Resolver: copy the harness's wiring (`legacy_runs.py:208-241`) into the heat branch; `heat_season` gets `fetch_cache_dir = download_cache_dir / "modis"`; drop the `season`/`season_start_month`/`scale_m` params. With `metric_crs` None leave the heat chain out and record the reason as green does for its Earth Engine methods (as found in `apply_resolution.py:753-783`). Provisioning registers the `heat_season` source. Move `HEAT_SEASON` from `optional_upstream_loaders` to `upstream_loaders`; `heat_season` loader spec `required=True` only if the other heat layers are (match them). Harness: delete its own registration and param wiring; set `urban_heat.method` in the config instead.
+- [ ] **Step 3: Implement.** Settings field with `x-ui.enumNames` `{"legacy_ee": "Legacy method on Earth Engine", "legacy_open": "Legacy method on open data"}`, not `advanced`. Draft healing: add the five keys to `_OBSOLETE_URBAN_HEAT_KEYS` and drop `method` when it is not one of the two values. Resolver: copy the harness's wiring (`legacy_runs.py:208-241`) into the heat branch; `heat_season` gets `fetch_cache_dir = download_cache_dir / "modis"`; drop the `season`/`season_start_month`/`scale_m` params. Pass `metric_crs` only when the project sets one (as green does, `apply_resolution.py:721-722`). In `heat_season`, the legacy composites and the legacy `urban_heat` path, `metric_crs: str | None = None`, resolved once per loader with `resolve_metric_crs(region_4326, p.metric_crs)` (`roi/_geometry.py:806`): the same region gives the same zone in all four. Provisioning registers the `heat_season` source. Move `HEAT_SEASON` from `optional_upstream_loaders` to `upstream_loaders`; `heat_season` loader spec `required=True` only if the other heat layers are (match them). Harness: delete its own registration and param wiring; set `urban_heat.method` in the config instead.
 - [ ] **Step 4: Run** the tests above, then `pytest tests/unit -q -k "heat or resolution or provisioning or draft"` → PASS.
 - [ ] **Step 5: Commit** `feat(heat): method setting; heat_season required and wired in production`.
 
