@@ -12,7 +12,7 @@ produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: HeatSeasonParams
 parameters_fields:
-  [acquisition_region_record_ref, buffered_wkt, feature_type_id, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, method, metric_crs, region_record_ref, region_wkt, scale_m, year]
+  [acquisition_region_record_ref, buffered_wkt, default_year, feature_type_id, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, method, metric_crs, region_record_ref, region_wkt, scale_m, year]
 expectation_set: HeatSeasonExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -22,11 +22,11 @@ expectation_fields:
 
 ## 1. Purpose
 
-`HeatSeasonLoader` finds legacy's hot season for heat's legacy routes (`legacy_open`,
-`legacy_ee`) and pins it. The two hot-season composites
+`HeatSeasonLoader` finds legacy's hot season, its year and the metric CRS for heat
+(`legacy_open`, `legacy_ee`) and pins them. The two hot-season composites
 ([`landsat_hot_season`](landsat_hot_season.md), [`s2_hot_season`](s2_hot_season.md))
-name it as an optional upstream and average over its window, so both use the same
-months and a rerun reads no MODIS. It writes no file and no observation.
+and [`urban_heat`](urban_heat.md) name it as an upstream and read all three from it, so
+the four agree and a rerun reads no MODIS. It writes no file and no observation.
 
 ## 2. Identity
 
@@ -35,13 +35,11 @@ months and a rerun reads no MODIS. It writes no file and no observation.
 - **Standardized contract** — `raster_v1`
 - **Required upstreams** — `region`
 - **Produces** — exactly one feature of type `heat_season` (`source_record_ref`
-  `heat_season`): the region, with the window, the twelve monthly means, the scale and
-  the method as attributes
-- **Runs when** — only under a legacy heat method. Until that method can be chosen
-  (slice 5 of the design) no project runs it; its feature type is provisioned for every
-  project.
-- **Fails how** — optional (`required=False`): a composite under a legacy method then
-  stops naming `heat_season`.
+  `heat_season`): the region, with the window, the twelve monthly means, the scale, the
+  method, the metric CRS and the year as attributes
+- **Runs when** — every project, under the project's heat method.
+- **Fails how** — optional (`required=False`): its dependants are skipped and the run
+  ends partial.
 
 ## 3. Configuration parameters
 
@@ -50,9 +48,10 @@ months and a rerun reads no MODIS. It writes no file and no observation.
 | Field | Type | Default | Required when | Semantics |
 | ----- | ---- | ------- | ------------- | --------- |
 | `feature_type_id` | `UUID` | — | always | The `heat_season` feature type. |
-| `year` | `int` (2017-2100) | — | always | The study year; the season is ranked on the five years before it. |
+| `year` | `int` (2017-2100) \| `None` | `None` | one of `year`, `default_year` | The study year the project sets; the season is ranked on the five years before it. Refused while its season runs. |
+| `default_year` | `int` (2017-2100) \| `None` | `None` | one of `year`, `default_year` | The project's target year: the latest ended season up to it is used (at most two years back; a year whose season cannot have ended is not read). The year found is kept in the pin. |
 | `method` | `legacy_open` \| `legacy_ee` | — | always | Where MODIS is read. |
-| `metric_crs` | `str` | — | always | The project's metric CRS, where legacy measures the region's area. |
+| `metric_crs` | `str` \| `None` | `None` | — | The project's metric CRS, where legacy measures the region's area; unset, the region's UTM zone (resolved before the reuse key). |
 | `region_record_ref` | `str` | `project_region` | — | The unbuffered region. |
 | `acquisition_region_record_ref` | `str` | `project_region` | — | The buffered region. |
 | `region_wkt`, `buffered_wkt` | `str` \| `None` | `None` | — | Injected. Not settings. |

@@ -13,8 +13,14 @@ both average the same months, and a rerun reads no MODIS at all.
   (``ghsci.imagery.heat_ee.monthly_day_max``), one request.
 
 It writes no file: one feature, the region, whose attributes are the window, the twelve
-monthly means, the scale and the method. A season that has not ended is refused: its
-composites would average part of it.
+monthly means, the scale, the method, the metric CRS and the year. Its dependants take
+all of these from it (``_legacy_study.season_params``), so the four heat loaders agree.
+
+The year: one the project sets, refused while its season runs (its composites would
+average part of it); else the latest season that has ended, up to ``default_year``
+(the project's target year). The year found is kept in the pin, so a later run keeps it
+until the sources are checked for updates. The metric CRS: the project's, else the
+region's UTM zone.
 """
 
 from __future__ import annotations
@@ -24,7 +30,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ghsci._hashing import canonical_digest, tagged_digest
 from ghsci.domain import SourceUpdateMode
@@ -53,14 +59,19 @@ class HeatSeasonParams(BaseModel):
     feature_type_id: FeatureTypeId
     """The season's feature type, which provisioning creates."""
 
-    year: int = Field(ge=2017, le=2100)
-    """The study year: the season is ranked on the five years before it."""
+    year: int | None = Field(default=None, ge=2017, le=2100)
+    """The study year the project sets: the season is ranked on the five years
+    before it. Exactly one of ``year`` and ``default_year``."""
+
+    default_year: int | None = Field(default=None, ge=2017, le=2100)
+    """Without ``year``: the latest ended season up to this year is used."""
 
     method: Literal["legacy_open", "legacy_ee"]
     """Where MODIS is read: open data, or legacy's Earth Engine expression."""
 
-    metric_crs: str
-    """The project's metric CRS, where legacy measures the region's area."""
+    metric_crs: str | None = None
+    """The project's metric CRS, where legacy measures the region's area; unset, the
+    region's UTM zone (filled by ``resolve_runtime_params``)."""
 
     region_record_ref: str = "project_region"
     """The unbuffered region: MODIS is averaged over it."""
@@ -85,6 +96,12 @@ class HeatSeasonParams(BaseModel):
 
     fetch_cache_enabled: bool = True
     """``DeploymentConfig.cache.enabled`` (how, not what: out of the key)."""
+
+    @model_validator(mode="after")
+    def _one_year(self) -> HeatSeasonParams:
+        if (self.year is None) == (self.default_year is None):
+            raise ValueError("set exactly one of year and default_year")
+        return self
 
 
 class HeatSeasonExpectations(ExpectationSet):
@@ -116,8 +133,10 @@ class HeatSeasonLoader:
         *,
         force_refresh: bool = False,
     ) -> dict[str, Any]:
-        """The region, its buffer and legacy's scale, which the selector needs."""
+        """The region, its buffer, the metric CRS and legacy's scale, which the
+        selector needs."""
         from ghsci.imagery import legacy_grid
+        from ghsci.roi._geometry import resolve_metric_crs
         from ghsci.spatial.geo import reproject
 
         p = cls.PARAMS.model_validate(params)
@@ -127,8 +146,10 @@ class HeatSeasonLoader:
             buffered_ref=p.acquisition_region_record_ref,
             owner=cls.__name__,
         )
-        metric = reproject(region, src_crs="EPSG:4326", dst_crs=p.metric_crs)
+        crs = resolve_metric_crs(region, p.metric_crs)
+        metric = reproject(region, src_crs="EPSG:4326", dst_crs=crs)
         return params | {
+            "metric_crs": crs,
             "region_wkt": region.wkt,
             "buffered_wkt": buffered.wkt,
             "scale_m": legacy_grid.scale_m(metric),
@@ -136,10 +157,16 @@ class HeatSeasonLoader:
 
     @classmethod
     def _selector(cls, p: HeatSeasonParams) -> str:
-        if p.region_wkt is None or p.scale_m is None:
+        if p.region_wkt is None or p.scale_m is None or p.metric_crs is None:
             raise ValueError(f"{HEAT_SEASON}: the runtime parameters are not resolved")
         return tagged_digest(
-            "heat_season_v1", p.method, p.year, p.metric_crs, p.scale_m, p.region_wkt
+            "heat_season_v2",
+            p.method,
+            p.year,
+            p.default_year,
+            p.metric_crs,
+            p.scale_m,
+            p.region_wkt,
         )
 
     @classmethod
@@ -147,30 +174,32 @@ class HeatSeasonLoader:
         return {"": cls._selector(cls.PARAMS.model_validate(params))}
 
     @classmethod
-    def _monthly(cls, p: HeatSeasonParams) -> list[float]:
+    def _monthly(cls, p: HeatSeasonParams, year: int) -> list[float]:
+        """The twelve monthly means that rank ``year``'s season."""
         assert p.region_wkt is not None and p.buffered_wkt is not None
-        assert p.scale_m is not None
+        assert p.scale_m is not None and p.metric_crs is not None
         region, buffered = _legacy_study.regions(p, owner=cls.__name__)
         if p.method == "legacy_ee":
             from ghsci.imagery import heat_ee
 
             g = heat_ee.geometries(region, buffered)
-            return heat_ee.monthly_day_max(g, p.year, p.scale_m)
+            return heat_ee.monthly_day_max(g, year, p.scale_m)
         from ghsci.imagery import modis
         from ghsci.imagery.ee_emulation import simplified
         from ghsci.loaders import _artifact_cache as ac
         from ghsci.spatial.geo import reproject
 
-        metric = reproject(region, src_crs="EPSG:4326", dst_crs=p.metric_crs)
+        crs = p.metric_crs
+        metric = reproject(region, src_crs="EPSG:4326", dst_crs=crs)
         scale_m = p.scale_m
 
         def read() -> list[float]:
-            bbox = reproject(metric, src_crs=p.metric_crs, dst_crs="EPSG:4326").bounds
+            bbox = reproject(metric, src_crs=crs, dst_crs="EPSG:4326").bounds
             return modis.monthly_day_max(
-                modis.search(bbox, p.year),
+                modis.search(bbox, year),
                 metric,
                 simplified(metric),
-                p.metric_crs,
+                crs,
                 scale_m=scale_m,
             )
 
@@ -185,9 +214,9 @@ class HeatSeasonLoader:
             key=canonical_digest(
                 {
                     "modis": modis.COLLECTION,
-                    "year": p.year,
+                    "year": year,
                     "region": metric.wkb_hex,
-                    "crs": p.metric_crs,
+                    "crs": crs,
                     "scale_m": scale_m,
                 }
             ),
@@ -195,7 +224,7 @@ class HeatSeasonLoader:
             member="monthly.json",
             producer="ghsci.loaders.heat_season",
             version=_MODIS_SEASON_VERSION,
-            input_manifest={"collection": modis.COLLECTION, "year": p.year},
+            input_manifest={"collection": modis.COLLECTION, "year": year},
             read=read,
             count=12,
         )
@@ -204,17 +233,33 @@ class HeatSeasonLoader:
     def _source(
         cls, p: HeatSeasonParams, today: date, pin: ResolvedSource | None
     ) -> ResolvedSource:
-        """The pinned season, or the season of fresh monthly means."""
+        """The pinned season, or the season of fresh monthly means: of ``year``, or
+        the latest ended one up to ``default_year`` (at most two steps back; a year
+        whose season cannot have ended by ``today`` is not read)."""
         from ghsci.imagery import modis
 
         if pin is not None:
             return pin
-        monthly = cls._monthly(p)
-        start, end = modis.season(monthly, p.year)
-        if end > today.isoformat():
+        if p.year is not None:
+            years = [p.year]
+        else:
+            assert p.default_year is not None
+            first = min(p.default_year, today.year)
+            # no season of Y ends before Y-05-01 (four months from January at best)
+            years = [y for y in range(first, first - 3, -1) if today >= date(y, 5, 1)]
+        for year in years:
+            monthly = cls._monthly(p, year)
+            start, end = modis.season(monthly, year)
+            if end <= today.isoformat():
+                break
+            if p.year is not None:
+                raise ValueError(
+                    f"legacy's hot season of {year} runs {start} to the day before "
+                    f"{end}; it has not ended"
+                )
+        else:
             raise ValueError(
-                f"legacy's hot season of {p.year} runs {start} to the day before "
-                f"{end}; it has not ended"
+                f"no hot season up to {p.default_year} has ended by {today.isoformat()}"
             )
         earth_engine = p.method == "legacy_ee"
         return ResolvedSource(
@@ -227,7 +272,13 @@ class HeatSeasonLoader:
             ),
             identity_sha256=tagged_digest("heat_season", start, end, monthly),
             resolved_at=datetime.now(UTC),
-            metadata={"window": [start, end], "monthly": monthly, "scale_m": p.scale_m},
+            metadata={
+                "window": [start, end],
+                "monthly": monthly,
+                "scale_m": p.scale_m,
+                "metric_crs": p.metric_crs,
+                "year": year,
+            },
         )
 
     @classmethod
@@ -275,6 +326,8 @@ class HeatSeasonLoader:
                 "window": list(source.metadata["window"]),
                 "monthly": list(source.metadata["monthly"]),
                 "scale_m": source.metadata["scale_m"],
+                "metric_crs": source.metadata["metric_crs"],
+                "year": source.metadata["year"],
                 "method": p.method,
             },
             valid_from=ctx.started_at,

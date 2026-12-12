@@ -84,9 +84,7 @@ def runtime(
     """``heat_season``'s window and scale, the region and its buffer: refused without
     ``heat_season`` or a metric CRS, as the composites refuse."""
 
-    season = _legacy_study.season_params(
-        upstreams, method=p.method, metric_crs=p.metric_crs, owner="urban_heat"
-    )
+    season = _legacy_study.season_params(upstreams, method=p.method, owner="urban_heat")
     region, buffered, buffer_m = _legacy_study.study(
         upstreams,
         region_ref=p.region_record_ref,
@@ -130,9 +128,12 @@ def selectors(p: UrbanHeatLoaderParams) -> dict[str, str]:
         }
     if p.age_countries is None:
         raise ValueError("UrbanHeatLoader: resolve_runtime_params must run first")
-    year = min(p.year, _age_structure.LAST_YEAR)
+    season_year = _legacy_study.year_of(p, owner=_OWNER)
+    year = min(season_year, _age_structure.LAST_YEAR)
     return {
-        "grdi": tagged_digest("urban_heat_grdi_legacy_v1", _grdi.VERSION, p.year, *how),
+        "grdi": tagged_digest(
+            "urban_heat_grdi_legacy_v1", _grdi.VERSION, season_year, *how
+        ),
         "lcz": tagged_digest("urban_heat_lcz_legacy_v1", lcz.URL, lcz.VERSION, *how),
         **{
             f"age_structure/{iso3}": tagged_digest(
@@ -297,7 +298,11 @@ def _open(
 
     region, buffered = _legacy_study.regions(p, owner=_OWNER)
     ages, details["worldpop"] = _age_structure.read(
-        ctx, p.age_countries, p.year, sources, buffered
+        ctx,
+        p.age_countries,
+        _legacy_study.year_of(p, owner=_OWNER),
+        sources,
+        buffered,
     )
     missing = sources["grdi"].metadata["missing_files"]
     details["grdi"] = {"version": _grdi.VERSION, "missing_files": missing}

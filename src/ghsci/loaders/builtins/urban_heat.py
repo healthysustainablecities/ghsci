@@ -78,7 +78,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from ghsci._hashing import canonical_digest, tagged_digest
 from ghsci.domain import SourceUpdateMode
 from ghsci.imagery.layers import Layer
-from ghsci.loaders.builtins import _age_structure, _grdi, _upstreams, _urban_heat_legacy
+from ghsci.loaders.builtins import (
+    _age_structure,
+    _grdi,
+    _legacy_study,
+    _upstreams,
+    _urban_heat_legacy,
+)
 from ghsci.loaders.builtins._heat_keys import (
     DENSITY_KEY,
     DEPENDENCY_KEY,
@@ -147,15 +153,15 @@ _GRDI, _LCZ = "grdi", "lcz"
 class UrbanHeatLoaderParams(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    year: int = Field(ge=2017, le=2100)
-    """The year of the age structure. The season is the layers', and can be an earlier
-    year's."""
+    year: int | None = Field(default=None, ge=2017, le=2100)
+    """The year of the age structure. Legacy methods: injected from ``heat_season``,
+    the season's year."""
 
     scale_m: float = Field(default=1000.0, gt=0)
     """Side of the squares each layer is averaged over (published 1000)."""
 
     metric_crs: str | None = None
-    """The CRS of those squares (empty: the local UTM zone)."""
+    """The CRS of those squares. Legacy methods: injected from ``heat_season``."""
 
     region_record_ref: str = "project_region"
     """The unbuffered region: the hot season's observations are written on it."""
@@ -308,7 +314,11 @@ def _demography(
     from ghsci.imagery.zonal import band_means
 
     ages, details["worldpop"] = _age_structure.read(
-        ctx, p.age_countries, p.year, sources, acquisition
+        ctx,
+        p.age_countries,
+        _legacy_study.year_of(p, owner="UrbanHeatLoader"),
+        sources,
+        acquisition,
     )
     if ages is None:
         return {}
@@ -393,8 +403,13 @@ def _lcz_source(selector: str) -> ResolvedSource:
 @source_loader(
     provider="derived",
     integration_role="urban_heat",
-    upstream_loaders=["region", "raster_grid", LANDSAT_HOT_SEASON, S2_HOT_SEASON],
-    optional_upstream_loaders=[HEAT_SEASON],
+    upstream_loaders=[
+        "region",
+        "raster_grid",
+        HEAT_SEASON,
+        LANDSAT_HOT_SEASON,
+        S2_HOT_SEASON,
+    ],
     transformation_steps=["derive"],
     standardized_contract="raster_v1",
     produces_observation_keys=list(OBSERVATION_KEYS),
@@ -449,7 +464,9 @@ class UrbanHeatLoader:
                     _age_structure.URL,
                     _age_structure.TOTAL_URL,
                     _age_structure.RELEASE,
-                    _age_structure.age_year(p.year),
+                    _age_structure.age_year(
+                        _legacy_study.year_of(p, owner="UrbanHeatLoader")
+                    ),
                     iso3,
                 )
                 for iso3 in p.age_countries
@@ -477,7 +494,7 @@ class UrbanHeatLoader:
         def ages(base: Path, catalog: Path | None) -> dict[str, ResolvedSource]:
             files = _age_structure.country_files(
                 p.age_countries,
-                p.year,
+                _legacy_study.year_of(p, owner="UrbanHeatLoader"),
                 base,
                 cache_catalog_path=catalog,
                 cache_enabled=cache_enabled,
@@ -487,7 +504,7 @@ class UrbanHeatLoader:
             return {
                 _age_structure.part(iso3): _age_structure.source(
                     selectors[_age_structure.part(iso3)],
-                    p.year,
+                    _legacy_study.year_of(p, owner="UrbanHeatLoader"),
                     iso3,
                     pinned.get(_age_structure.part(iso3)),
                     bands,
@@ -505,7 +522,11 @@ class UrbanHeatLoader:
                 Path(p.fetch_cache_dir) / _age_structure.NAMESPACE, cache_catalog_path
             )
         found = {
-            _GRDI: _grdi_source(selectors[_GRDI], p.year, pinned.get(_GRDI)),
+            _GRDI: _grdi_source(
+                selectors[_GRDI],
+                _legacy_study.year_of(p, owner="UrbanHeatLoader"),
+                pinned.get(_GRDI),
+            ),
             _LCZ: pinned.get(_LCZ) or _lcz_source(selectors[_LCZ]),
             **age_sources,
         }

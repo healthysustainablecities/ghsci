@@ -63,10 +63,22 @@ def _region(buffer_m: float = 1600) -> Any:
     )
 
 
-def _season(window: list[str] = WINDOW, scale_m: float = 100.0) -> Any:
+def _season(
+    window: list[str] = WINDOW,
+    scale_m: float = 100.0,
+    metric_crs: str = s2.CRS,
+    year: int = 2025,
+) -> Any:
     sentinel = s2.feature("heat_season", "heat_season", s2.utm_box(0, 400))
     sentinel = sentinel.model_copy(
-        update={"attributes_json": {"window": window, "scale_m": scale_m}}
+        update={
+            "attributes_json": {
+                "window": window,
+                "scale_m": scale_m,
+                "metric_crs": metric_crs,
+                "year": year,
+            }
+        }
     )
     return s2.upstream("heat_season", [sentinel])
 
@@ -74,9 +86,7 @@ def _season(window: list[str] = WINDOW, scale_m: float = 100.0) -> Any:
 def _params(role: str, method: str = "legacy_open", **extra: Any) -> dict[str, Any]:
     return {
         "feature_type_id": str(s2.HOT_SEASON_TYPE_IDS[role]),
-        "year": 2025,
         "method": method,
-        "metric_crs": s2.CRS,
         "acquisition_region_record_ref": "project_region_buffered",
     } | extra
 
@@ -103,11 +113,6 @@ def no_usgs(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_legacy_route_without_season_is_refused(role: str) -> None:
     with pytest.raises(ValueError, match=f"{role} under legacy_open needs heat_season"):
         LOADERS[role].resolve_runtime_params(_params(role), {"region": _region()})
-    with pytest.raises(ValueError, match="metric_crs"):
-        LOADERS[role].resolve_runtime_params(
-            _params(role) | {"metric_crs": None},
-            {"region": _region(), "heat_season": _season()},
-        )
 
 
 @pytest.mark.parametrize("role", list(LOADERS))
@@ -132,7 +137,8 @@ def test_selector_moves_with_method_crs_scale_window_albedo(no_usgs: None) -> No
     assert base["albedo_source"] == "sr"
     variants = [
         _resolved(role, "legacy_ee"),
-        _resolved(role, metric_crs="EPSG:5635"),
+        _resolved(role, season=_season(metric_crs="EPSG:5635")),
+        _resolved(role, season=_season(year=2024)),
         _resolved(role, season=_season(scale_m=1000.0)),
         _resolved(role, season=_season(["2025-06-01", "2025-10-01"])),
         base | {"albedo_source": "toa"},

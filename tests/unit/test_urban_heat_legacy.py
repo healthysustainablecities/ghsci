@@ -66,7 +66,14 @@ def _region() -> Any:
 def _season(window: list[str] = WINDOW) -> Any:
     sentinel = s2.feature("heat_season", "heat_season", _4326(REGION_M))
     sentinel = sentinel.model_copy(
-        update={"attributes_json": {"window": window, "scale_m": SCALE}}
+        update={
+            "attributes_json": {
+                "window": window,
+                "scale_m": SCALE,
+                "metric_crs": s2.CRS,
+                "year": 2025,
+            }
+        }
     )
     return s2.upstream("heat_season", [sentinel])
 

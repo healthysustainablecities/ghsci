@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from ghsci.imagery import heat_ee, modis
-from ghsci.loaders.builtins._layer_roles import scale_of, window_of
+from ghsci.loaders.builtins._layer_roles import season_of
 from ghsci.loaders.builtins.heat_season import HeatSeasonLoader
 from ghsci.loaders.types import ResolvedSource
 from tests._support import sentinel2 as s2
@@ -152,7 +152,7 @@ def test_selector_moves_with_method_year_crs_scale_region() -> None:
     moved = [
         _resolved("legacy_ee"),
         _resolved(year=2024),
-        _resolved(metric_crs="EPSG:3857"),
+        _resolved(metric_crs="EPSG:3003"),
         _resolved() | {"scale_m": 1000.0},
         HeatSeasonLoader.resolve_runtime_params(_params(), {"region": _region(600.0)}),
     ]
@@ -172,13 +172,13 @@ def test_sentinel_carries_the_window(
     (feature,) = batch.features
     assert feature.type_slug == "heat_season" and batch.required_artifacts == []
     result = s2.upstream("heat_season", list(batch.features))
-    assert window_of(result) == WINDOW
-    assert scale_of(result) == 100.0
+    assert tuple(season_of(result)["window"]) == WINDOW
+    assert season_of(result)["scale_m"] == 100.0
 
 
 def test_no_season_feature_is_named() -> None:
     with pytest.raises(ValueError, match="heat_season"):
-        window_of(s2.upstream("heat_season", []))
+        season_of(s2.upstream("heat_season", []))
 
 
 def test_the_season_is_kept_once_per_region_year_and_scale(
@@ -192,14 +192,14 @@ def test_the_season_is_kept_once_per_region_year_and_scale(
 
     def monthly(**extra: Any) -> list[float]:
         p = HeatSeasonLoader.PARAMS.model_validate(_resolved(**store, **extra))
-        return HeatSeasonLoader._monthly(p)
+        return HeatSeasonLoader._monthly(p, p.year or 0)
 
     assert monthly() == monthly() == MONTHLY
     monthly(year=2024)
     wider = HeatSeasonLoader.resolve_runtime_params(
         _params(**store), {"region": _region(800.0)}
     )
-    HeatSeasonLoader._monthly(HeatSeasonLoader.PARAMS.model_validate(wider))
+    HeatSeasonLoader._monthly(HeatSeasonLoader.PARAMS.model_validate(wider), 2025)
     assert [c["year"] for c in kept] == [2025, 2024, 2025]
     assert list((tmp_path / "cache" / "modis_season").iterdir())
 
@@ -208,6 +208,92 @@ def test_without_a_store_the_season_is_read_each_time(
     kept: list[dict[str, Any]],
 ) -> None:
     p = HeatSeasonLoader.PARAMS.model_validate(_resolved())
-    HeatSeasonLoader._monthly(p)
-    HeatSeasonLoader._monthly(p)
+    HeatSeasonLoader._monthly(p, 2025)
+    HeatSeasonLoader._monthly(p, 2025)
     assert len(kept) == 2
+
+
+# ---- The season's year when the project sets none, and the CRS when it sets none --
+
+#: Hottest from December: the season is December to the end of March.
+SOUTH = [33.0, 32, 31, 5, 4, 3, 2, 1, 0, 6, 7, 30]
+
+
+def _default(default_year: int, **extra: Any) -> dict[str, Any]:
+    params = {k: v for k, v in _params(**extra).items() if k != "year"}
+    return HeatSeasonLoader.resolve_runtime_params(
+        params | {"default_year": default_year}, {"region": _region()}
+    )
+
+
+def _year(source: ResolvedSource) -> int:
+    return int(source.metadata["year"])
+
+
+@pytest.fixture
+def south(
+    kept: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> list[dict[str, Any]]:
+    def fake(items: list[dict[str, Any]], *a: Any, **kw: Any) -> list[float]:
+        kept.append({"year": items[0]["year"]})
+        return SOUTH
+
+    monkeypatch.setattr(modis, "monthly_day_max", fake)
+    return kept
+
+
+def test_a_year_not_yet_begun_is_not_read(kept: list[dict[str, Any]]) -> None:
+    assert _year(_source(_default(2026), date(2026, 2, 1))) == 2025
+    assert [c["year"] for c in kept] == [2025]
+
+
+def test_default_year_steps_back_while_its_season_runs(
+    kept: list[dict[str, Any]],
+) -> None:
+    assert _year(_source(_default(2026), date(2026, 7, 1))) == 2025
+
+
+def test_default_year_steps_back_twice_across_december(
+    south: list[dict[str, Any]],
+) -> None:
+    source = _source(_default(2026), date(2026, 2, 1))
+    assert _year(source) == 2024
+    assert source.metadata["window"] == ["2024-12-01", "2025-04-01"]
+
+
+def test_a_future_target_year_starts_this_year(kept: list[dict[str, Any]]) -> None:
+    assert _year(_source(_default(2030), date(2026, 12, 12))) == 2026
+
+
+def test_a_set_year_never_moves(kept: list[dict[str, Any]]) -> None:
+    with pytest.raises(ValueError, match="has not ended"):
+        _source(_resolved(year=2026), date(2026, 7, 1))
+
+
+def test_exactly_one_of_year_and_default_year() -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        HeatSeasonLoader.PARAMS.model_validate(_params(default_year=2026))
+    no_year = {k: v for k, v in _params().items() if k != "year"}
+    with pytest.raises(ValidationError):
+        HeatSeasonLoader.PARAMS.model_validate(no_year)
+
+
+def test_unset_crs_is_the_regions_utm_zone() -> None:
+    params = {k: v for k, v in _params().items() if k != "metric_crs"}
+    resolved = HeatSeasonLoader.resolve_runtime_params(params, {"region": _region()})
+    assert resolved["metric_crs"] == "EPSG:32632"
+
+
+def test_the_sentinel_holds_year_and_crs(
+    tmp_path: Path, kept: list[dict[str, Any]]
+) -> None:
+    resolved = _default(2026)
+    ctx = s2.context(tmp_path, **resolved)
+    ctx = ctx.model_copy(update={"params": resolved})
+    source = _source(resolved, date(2026, 7, 1))
+    ctx = ctx.model_copy(update={"resolved_sources": {"": source}})
+    batch = HeatSeasonLoader().derive(ctx, {"region": _region()})
+    season = season_of(s2.upstream("heat_season", list(batch.features)))
+    assert season["year"] == 2025 and season["metric_crs"] == "EPSG:32632"

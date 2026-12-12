@@ -143,7 +143,7 @@ def _resolve_worker_apply_args(
         static_config=static_config,
         population_cache_dir=deployment.cache.dir_for("population"),
         gtfs_cache_dir=deployment.cache.dir_for("gtfs"),
-        climate_cache_dir=deployment.cache.dir_for("climate"),
+        cache_root=deployment.cache.dir,
         cache_catalog_path=(
             Path(job.cache_catalog_path) if job.cache_catalog_path else None
         ),

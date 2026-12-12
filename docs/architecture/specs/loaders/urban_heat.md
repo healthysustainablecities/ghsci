@@ -5,8 +5,8 @@ integration_role: urban_heat
 provider: derived
 standardized_contract: raster_v1
 transformation_steps: [derive]
-upstream_loaders: [landsat_hot_season, raster_grid, region, s2_hot_season]
-optional_upstream_loaders: [heat_season]
+upstream_loaders: [heat_season, landsat_hot_season, raster_grid, region, s2_hot_season]
+optional_upstream_loaders: []
 produces_feature_types: []
 produces_relationship_kinds: []
 produces_observation_keys: [albedo, albedo_cell, cdr, heat_land_share, hot_season_end, hot_season_start, imr, lcz_rank, legacy_adaptive_capability_index, legacy_exposure_index, legacy_guhvi, legacy_guhvi_class, legacy_sensitivity_index, lst_c, lst_c_cell, ndbi, ndbi_cell, ndvi_hot, ndvi_hot_cell, pop_density, popv_pct, shdi]
@@ -77,9 +77,9 @@ through `ghsci.imagery.layers.Layer`. The season is theirs too.
 
 | Field | Type | Default | Required when | Semantics |
 | ----- | ---- | ------- | ------------- | --------- |
-| `year` | `int` (2017-2100) | — | always | The year of the age structure. Resolver: `urban_heat.year`, else the project's target year. The season is the layers', and can be an earlier year's. |
+| `year` | `int` (2017-2100) \| `None` | `None` | — | The year of the age structure. Legacy methods: injected from `heat_season`, the season's year. |
 | `scale_m` | `float` > 0 | `1000` | — | Side of the squares each layer is averaged over (published 1 km). |
-| `metric_crs` | `str` \| `None` | `None` | — | The CRS of those squares, or the region's own UTM zone. The resolver does not set it: in the region's UTM zone the squares are in the scenes' CRS and do not move with the project's. |
+| `metric_crs` | `str` \| `None` | `None` | — | Legacy methods: injected from `heat_season` (the project's metric CRS, else the region's UTM zone). |
 | `region_record_ref` | `str` | `project_region` | — | The unbuffered region: where the season is written. |
 | `acquisition_region_record_ref` | `str` | `project_region` | — | The region the layers cover, over which the squares, the age structure and the deprivation index are read; the resolver passes the buffered region when a buffer is set. |
 | `age_countries` | `list[str]` \| `None` | `None` | — | Injected by `resolve_runtime_params`: the countries the acquisition region reaches, which choose WorldPop's files. |

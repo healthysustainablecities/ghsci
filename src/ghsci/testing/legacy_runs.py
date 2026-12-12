@@ -75,9 +75,10 @@ class LayerRun:
 
 def window(run: LayerRun) -> tuple[str, str]:
     """The season ``heat_season`` found."""
-    from ghsci.loaders.builtins._layer_roles import window_of
+    from ghsci.loaders.builtins._layer_roles import season_of
 
-    return window_of(run.results["heat_season"])
+    start, end = season_of(run.results["heat_season"])["window"]
+    return (str(start), str(end))
 
 
 def run_layers(
@@ -137,6 +138,7 @@ def _run(
     from ghsci.settings.deployment import DeploymentConfig
     from ghsci.settings.project_config import CRSReference
     from ghsci.settings.region import RegionFromWKT
+    from ghsci.settings.urban_heat import UrbanHeatConfig
     from ghsci.storage.duckdb import DuckdbBackend
     from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
     from ghsci.storage.sqlite.backend import SqliteControlPlane
@@ -189,6 +191,7 @@ def _run(
             ),
             osm=make_osm_source(),
             metric_crs=CRSReference(id=where.metric_crs),
+            urban_heat=UrbanHeatConfig(method=method, year=where.year),
         )
         # the control-plane row the source pins refer to: the app's apply writes it
         plane = SqliteControlPlane(catalog)
@@ -201,38 +204,12 @@ def _run(
             config,
             pb,
             population_cache_dir=cache / "population",
-            climate_cache_dir=cache / "climate",
+            cache_root=cache,
             cache_catalog_path=catalog,
             cache_enabled=True,
         )
-        season_type = pb.feature_type.upsert_feature_type(
-            type_slug="heat_season", name="Heat season", geometry_family="polygon"
-        )
         sources = dict(args.sources)
-        sources["heat_season"] = pb.source_catalog.register_or_get_source(
-            slot_name="heat_season",
-            provider="derived",
-            storage_type="raster",
-            integration_role="custom",
-            loader="heat_season",
-            upstream_version=None,
-            citation={
-                "title": "MODIS MOD11A1 v6.1",
-                "attribution": "NASA LP DAAC",
-                "license": "public domain",
-            },
-        ).id
-        legacy = {"method": method, "metric_crs": where.metric_crs}
         params = dict(args.params_by_role)
-        params["heat_season"] = legacy | {
-            "feature_type_id": str(season_type.id),
-            "year": where.year,
-            "fetch_cache_dir": str(cache / "modis"),
-            "fetch_cache_catalog_path": str(catalog),
-            "fetch_cache_enabled": True,
-        }
-        for role in ("landsat_hot_season", "s2_hot_season", "urban_heat"):
-            params[role] = params[role] | legacy
         runner = LoaderRunner(
             project_backend=pb,
             project_id=pid,

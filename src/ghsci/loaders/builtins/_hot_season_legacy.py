@@ -46,9 +46,7 @@ def runtime(
     from ghsci.settings.deployment import DeploymentConfig
 
     p = cls.PARAMS.model_validate(params)
-    season = _legacy_study.season_params(
-        upstreams, method=p.method, metric_crs=p.metric_crs, owner=cls.TYPE
-    )
+    season = _legacy_study.season_params(upstreams, method=p.method, owner=cls.TYPE)
     region, acquisition, _ = _legacy_study.study(
         upstreams,
         region_ref=p.region_record_ref,

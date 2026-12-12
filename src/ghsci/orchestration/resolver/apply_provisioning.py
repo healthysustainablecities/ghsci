@@ -231,6 +231,47 @@ class Provisioned(BaseModel):
     sources: dict[str, DataSourceId]
 
 
+#: The reviewed method's own-pixel keys: no method writes them now, so a method change
+#: retires them with the rest.
+RETIRED_HEAT_KEYS = ("lst_c_cell", "albedo_cell", "ndvi_hot_cell", "ndbi_cell")
+#: The heat loaders' features: the season and the two hot-season layers.
+HEAT_FEATURE_TYPES = ("heat_season", "landsat_hot_season", "s2_hot_season")
+
+
+def _retire_heat_of_other_method(backend: ProjectBackend, method: str) -> bool:
+    """Retire every current heat value and layer when one was made by another method
+    (spec §6.2): whether the new method's run succeeds or not, no value of the old
+    one stays current beside it. The method is read from the current season's
+    sentinel and from the run that wrote the first current heat observation; a
+    missing one (values from before the legacy methods) counts as another. Returns
+    whether anything was retired."""
+    from ghsci.loaders.builtins.urban_heat import OBSERVATION_KEYS
+
+    keys = tuple(dict.fromkeys((*OBSERVATION_KEYS, *RETIRED_HEAT_KEYS)))
+    layers = {
+        slug: backend.feature.list_current_features(feature_type_slug=slug, limit=1)
+        for slug in HEAT_FEATURE_TYPES
+    }
+    found = [
+        (f.attributes_json or {}).get("method") for f in layers["heat_season"]
+    ] or ([None] if any(layers.values()) else [])
+    for key in keys:
+        rows = backend.observation.list_current_observations(
+            attribute_key=key, feature_type_slug="grid_cell", limit=1
+        )
+        if rows:
+            run = backend.ingestion_run.get(rows[0].ingestion_run_id)
+            found.append((run.details_json or {}).get("method"))
+            break
+    if all(m == method for m in found):
+        return False
+    for key in keys:
+        backend.observation.retire_current_observations_of_key(key)
+    for slug in HEAT_FEATURE_TYPES:
+        backend.feature.retire_current_features_of_type(slug)
+    return True
+
+
 def provision_apply(
     project_config: ProjectConfig,
     project_backend: ProjectBackend,
@@ -352,8 +393,7 @@ def provision_apply(
         ft[slug] = backend.feature_type.upsert_feature_type(
             type_slug=slug, name=name, geometry_family="polygon"
         ).id
-    # Heat's hot season (legacy routes): one feature, no file. Not a layer of the Data
-    # page: its loader runs only when heat's method is a legacy one.
+    # Heat's hot season: one feature, no file, so not a layer of the map.
     ft["heat_season"] = backend.feature_type.upsert_feature_type(
         type_slug="heat_season", name="Heat season", geometry_family="polygon"
     ).id
@@ -481,6 +521,24 @@ def provision_apply(
         # would below.
         backend.feature.retire_current_features_of_type("custom_area")
 
+    # Heat's hot season, which every heat loader reads. Not credited, as the layers
+    # above are not: the credit stays on ``urban_heat``.
+    src["heat_season"] = backend.source_catalog.register_or_get_source(
+        slot_name="heat_season",
+        provider="derived",
+        storage_type="raster",
+        integration_role="custom",
+        loader="heat_season",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "MODIS MOD11A1 v6.1",
+            "attribution": "NASA LP DAAC",
+            "license": "public domain",
+            "citations": [],
+        },
+    ).id
+
     # ---- Urban heat imagery (every project; ADR 0019) -----------------
     src["urban_heat"] = backend.source_catalog.register_or_get_source(
         slot_name="urban_heat",
@@ -534,6 +592,10 @@ def provision_apply(
         produced = GtfsLoader.__loader_spec__.produces_feature_types  # type: ignore[attr-defined]
         for type_slug in produced:
             backend.feature.retire_current_features_of_type(type_slug)
+
+    # A method change: the other method's heat goes now, so a failed run of the new
+    # one leaves none of it current.
+    _retire_heat_of_other_method(backend, project_config.urban_heat.method)
 
     return Provisioned(feature_type_ids=ft, sources=src)
 

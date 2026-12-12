@@ -77,12 +77,7 @@ def _season_feature(result: LoaderRunResult) -> Any:
     return found[0]
 
 
-def window_of(result: LoaderRunResult) -> tuple[str, str]:
-    """The season ``heat_season`` found: its first day and the day after its last."""
-    start, end = _season_feature(result).attributes_json["window"]
-    return (str(start), str(end))
-
-
-def scale_of(result: LoaderRunResult) -> float:
-    """Legacy's grid side ``heat_season`` found for the region."""
-    return float(_season_feature(result).attributes_json["scale_m"])
+def season_of(result: LoaderRunResult) -> dict[str, Any]:
+    """What ``heat_season`` found: its ``window`` (first day, day after the last),
+    ``scale_m`` (legacy's grid side), ``metric_crs`` and ``year``."""
+    return dict(_season_feature(result).attributes_json)

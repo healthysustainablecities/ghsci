@@ -51,19 +51,34 @@ def test_season_params_refuse_without_season() -> None:
     with pytest.raises(
         ValueError, match="^X under legacy_open needs heat_season's window; "
     ):
-        _legacy_study.season_params(
-            _upstreams(), method="legacy_open", metric_crs=s2.CRS, owner="X"
-        )
+        _legacy_study.season_params(_upstreams(), method="legacy_open", owner="X")
 
 
-def test_season_params_refuse_without_metric_crs() -> None:
-    with pytest.raises(ValueError, match="^X under legacy_ee needs metric_crs$"):
-        _legacy_study.season_params(
-            _upstreams(heat_season=object()),
-            method="legacy_ee",
-            metric_crs=None,
-            owner="X",
-        )
+def test_season_params_carry_the_seasons_year_and_crs() -> None:
+    season = s2.upstream(
+        "heat_season",
+        [
+            s2.feature("heat_season", "heat_season", _4326(REGION)).model_copy(
+                update={
+                    "attributes_json": {
+                        "window": ["2025-07-01", "2025-11-01"],
+                        "scale_m": 1000.0,
+                        "metric_crs": "EPSG:32632",
+                        "year": 2025,
+                    }
+                }
+            )
+        ],
+    )
+    got = _legacy_study.season_params(
+        _upstreams(heat_season=season), method="legacy_open", owner="X"
+    )
+    assert got == {
+        "window": ("2025-07-01", "2025-11-01"),
+        "legacy_scale_m": 1000.0,
+        "metric_crs": "EPSG:32632",
+        "year": 2025,
+    }
 
 
 def test_regions_refuse_before_runtime() -> None:

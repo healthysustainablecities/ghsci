@@ -61,7 +61,7 @@ test('Restore default settings puts every option back and keeps what describes t
 		population: { round_value: true },
 		open_space: { threshold: { enabled: true, value: 5 } },
 		green_space: { ndvi_threshold: 0.3 },
-		urban_heat: { scale_m: 500 },
+		urban_heat: { year: 2024 },
 		access_scores: { scoring: 'soft_threshold' }
 	});
 	const timetable = {

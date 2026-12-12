@@ -85,8 +85,8 @@ _SCL_WATER = 6
 
 
 class HotSeasonParams(LayerParams):
-    year: int = Field(ge=2017, le=2100)
-    """The hot season's year; the last season that has ended is used."""
+    year: int | None = Field(default=None, ge=2017, le=2100)
+    """The hot season's year. Legacy methods: injected from ``heat_season``."""
 
     season: Literal["chelsa_tasmax", "fixed"] = "chelsa_tasmax"
     """How the hot season is found."""
@@ -118,7 +118,7 @@ class HotSeasonParams(LayerParams):
     legacy's, on its two grids (``_hot_season_legacy``)."""
 
     metric_crs: str | None = None
-    """Legacy methods: the project's metric CRS, legacy's grid's."""
+    """Legacy methods: injected from ``heat_season``, legacy's grid's CRS."""
 
     window: tuple[str, str] | None = None
     """Injected under a legacy method: ``heat_season``'s window."""
@@ -410,8 +410,7 @@ class _HotSeasonLayer:
 @source_loader(
     provider="derived",
     integration_role=LANDSAT_HOT_SEASON,
-    upstream_loaders=["region"],
-    optional_upstream_loaders=[HEAT_SEASON],
+    upstream_loaders=["region", HEAT_SEASON],
     transformation_steps=["derive"],
     standardized_contract="raster_v1",
     produces_feature_types=[LANDSAT_HOT_SEASON],
@@ -469,8 +468,7 @@ class LandsatHotSeasonLoader(_HotSeasonLayer):
 @source_loader(
     provider="derived",
     integration_role=S2_HOT_SEASON,
-    upstream_loaders=["region"],
-    optional_upstream_loaders=[HEAT_SEASON],
+    upstream_loaders=["region", HEAT_SEASON],
     transformation_steps=["derive"],
     standardized_contract="raster_v1",
     produces_feature_types=[S2_HOT_SEASON],

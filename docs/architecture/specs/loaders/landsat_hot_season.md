@@ -5,8 +5,8 @@ integration_role: landsat_hot_season
 provider: derived
 standardized_contract: raster_v1
 transformation_steps: [derive]
-upstream_loaders: [region]
-optional_upstream_loaders: [heat_season]
+upstream_loaders: [heat_season, region]
+optional_upstream_loaders: []
 produces_feature_types: [landsat_hot_season]
 produces_relationship_kinds: []
 produces_observation_keys: []
@@ -56,7 +56,7 @@ Computer's and the collection `landsat-c2-l2`, neither a parameter
 | Field | Type | Default | Required when | Semantics |
 | ----- | ---- | ------- | ------------- | --------- |
 | `feature_type_id` | `UUID` | — | always | The `landsat_hot_season` feature type. |
-| `year` | `int` (2017-2100) | — | always | As `s2_hot_season`. |
+| `year` | `int` (2017-2100) \| `None` | `None` | — | As `s2_hot_season`. |
 | `season` | `chelsa_tasmax` \| `fixed` | `chelsa_tasmax` | — | As `s2_hot_season`. |
 | `season_start_month` | `int` (1-12) | `6` | — | As `s2_hot_season`. |
 | `region_record_ref` | `str` | `project_region` | — | As `s2_hot_season`. |
@@ -67,7 +67,7 @@ Computer's and the collection `landsat-c2-l2`, neither a parameter
 | `fetch_cache_catalog_path` | `str` \| `None` | `None` | — | Injected by the resolver. Not in the reuse key. |
 | `fetch_cache_enabled` | `bool` | `True` | — | Injected by the resolver. Not in the reuse key. |
 | `method` | `reviewed` \| `legacy_open` \| `legacy_ee` | `reviewed` | — | `reviewed`: the composite below. A legacy method: legacy's layer, built in `_hot_season_legacy` (section 4, "Legacy methods"). Not yet a setting. |
-| `metric_crs` | `str` \| `None` | `None` | a legacy method | The project's metric CRS: legacy's grid. |
+| `metric_crs` | `str` \| `None` | `None` | — | Legacy methods: injected from `heat_season`, legacy's grid's CRS. |
 | `window`, `legacy_scale_m` | | `None` | — | Injected under a legacy method from `heat_season`. Not settings. |
 | `albedo_source` | `toa` \| `sr` \| `None` | `None` | — | Injected under a legacy method, Landsat only: `toa` under `legacy_ee` or with a USGS account, else `sr`. |
 | `region_wkt`, `buffered_wkt` | `str` \| `None` | `None` | — | Injected under a legacy method. Not settings. |

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
@@ -12,7 +11,6 @@ import httpx
 import numpy as np
 import pytest
 import rasterio
-from pydantic import ValidationError
 from rasterio.warp import transform_bounds
 from shapely.geometry import box
 
@@ -34,13 +32,8 @@ from ghsci.loaders.builtins.urban_heat import (
 )
 from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.orchestration.resolver.apply_resolution import (
-    _settings_only_args,
-    loader_settings_identities,
     planned_loader_classes,
 )
-from ghsci.settings.draft import project_config_from_stored_json
-from ghsci.settings.project_config import CRSReference, ProjectConfig
-from ghsci.settings.urban_heat import UrbanHeatConfig
 from ghsci.testing import make_project_config
 from tests._support import sentinel2 as s2
 
@@ -840,97 +833,6 @@ def test_every_project_plans_the_loader() -> None:
 
 def test_a_failed_heat_step_does_not_stop_the_run() -> None:
     assert UrbanHeatLoader.__loader_spec__.required is False  # type: ignore[attr-defined]
-
-
-def test_a_stored_switch_is_dropped_on_read_and_refused_in_an_import() -> None:
-    stored = make_project_config().model_dump(mode="json", by_alias=True)
-    stored["urban_heat"] = {"enabled": False, "scale_m": 500}
-
-    config = project_config_from_stored_json(json.dumps(stored))
-
-    assert config.urban_heat == UrbanHeatConfig(scale_m=500)
-    assert UrbanHeatLoader in planned_loader_classes(config)
-    with pytest.raises(ValidationError, match="enabled"):
-        ProjectConfig.model_validate(stored)
-
-
-def test_the_loader_is_planned_after_the_grid() -> None:
-    config = make_project_config().model_copy(
-        update={
-            "urban_heat": UrbanHeatConfig(scale_m=500),
-            "metric_crs": CRSReference(id="EPSG:32633"),
-        }
-    )
-    config.region.buffer_m = 1600
-    plan = planned_loader_classes(config)
-    roles = [c.__loader_spec__.integration_role for c in plan]  # type: ignore[attr-defined]
-    assert roles.index("urban_heat") > roles.index("raster_grid")
-    params = loader_settings_identities(config)["urban_heat"]
-    assert params["year"] == config.target_year
-    assert params["scale_m"] == 500
-    # the squares sit in the region's own UTM zone, whatever the project's metric CRS
-    assert "metric_crs" not in params
-    assert params["region_record_ref"] == "project_region"
-    assert params["acquisition_region_record_ref"] != "project_region"
-
-
-def test_each_setting_goes_to_the_loader_that_uses_it() -> None:
-    config = make_project_config().model_copy(
-        update={
-            "urban_heat": UrbanHeatConfig(
-                season="fixed", season_start_month=7, scale_m=500
-            )
-        }
-    )
-    config.region.buffer_m = 1600
-    roles = [
-        c.__loader_spec__.integration_role  # type: ignore[attr-defined]
-        for c in planned_loader_classes(config)
-    ]
-    identities = loader_settings_identities(config)
-    for layer in ("landsat_hot_season", "s2_hot_season"):
-        assert roles.index("urban_heat") > roles.index(layer) > roles.index("region")
-        params = identities[layer]
-        assert (params["season"], params["season_start_month"]) == ("fixed", 7)
-        assert params["year"] == config.target_year
-        assert "scale_m" not in params
-        # the climate over the region itself, the scenes over the buffered one
-        assert params["region_record_ref"] == "project_region"
-        assert params["acquisition_region_record_ref"] != "project_region"
-    # the season is the layers': heat reads it from their features
-    assert not {"season", "season_start_month"} & set(identities["urban_heat"])
-
-
-def test_under_the_climates_season_the_fixed_months_move_no_layer() -> None:
-    climate = make_project_config()
-    other = climate.model_copy(
-        update={"urban_heat": UrbanHeatConfig(season_start_month=11)}
-    )
-    assert climate.urban_heat.season == "chelsa_tasmax"
-    assert loader_settings_identities(other) == loader_settings_identities(climate)
-
-
-def test_the_climate_store_reaches_the_layers_and_is_not_a_setting() -> None:
-    config = make_project_config()
-    params = _settings_only_args(config).params_by_role
-    for layer in ("landsat_hot_season", "s2_hot_season"):
-        assert params[layer]["fetch_cache_dir"] == "<cache>"
-        # where the means are kept is not what is built: out of the identity
-        assert not {
-            k for k in loader_settings_identities(config)[layer] if "cache" in k
-        }
-    # heat keeps WorldPop's files at the store's root, also out of the identity
-    assert "fetch_cache_dir" in params["urban_heat"]
-    assert not {
-        k for k in loader_settings_identities(config)["urban_heat"] if "cache" in k
-    }
-
-
-def test_an_explicit_year_is_used_as_given() -> None:
-    config = make_project_config().model_copy(
-        update={"urban_heat": UrbanHeatConfig(year=2019)}
-    )
-    assert loader_settings_identities(config)["urban_heat"]["year"] == 2019
 
 
 def test_a_parameter_no_loader_takes_is_refused(

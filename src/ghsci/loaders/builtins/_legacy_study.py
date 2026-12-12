@@ -14,7 +14,7 @@ from typing import Any
 from shapely import wkt
 
 from ghsci.loaders.builtins import _upstreams
-from ghsci.loaders.builtins._layer_roles import HEAT_SEASON, scale_of, window_of
+from ghsci.loaders.builtins._layer_roles import HEAT_SEASON, season_of
 from ghsci.spatial.geo import reproject
 
 
@@ -33,19 +33,30 @@ def study(
 
 
 def season_params(
-    upstreams: dict[str, Any], *, method: str, metric_crs: str | None, owner: str
+    upstreams: dict[str, Any], *, method: str, owner: str
 ) -> dict[str, Any]:
-    """``heat_season``'s window and legacy's scale: refused without ``heat_season``
-    or a metric CRS."""
+    """What ``heat_season`` decided, for its dependants: the window, legacy's scale,
+    the metric CRS and the season's year. Refused without ``heat_season``."""
     if HEAT_SEASON not in upstreams:
         raise ValueError(
             f"{owner} under {method} needs {HEAT_SEASON}'s window; "
             f"{HEAT_SEASON} did not run"
         )
-    if metric_crs is None:
-        raise ValueError(f"{owner} under {method} needs metric_crs")
-    season = upstreams[HEAT_SEASON]
-    return {"window": window_of(season), "legacy_scale_m": scale_of(season)}
+    season = season_of(upstreams[HEAT_SEASON])
+    start, end = season["window"]
+    return {
+        "window": (str(start), str(end)),
+        "legacy_scale_m": float(season["scale_m"]),
+        "metric_crs": str(season["metric_crs"]),
+        "year": int(season["year"]),
+    }
+
+
+def year_of(p: Any, *, owner: str) -> int:
+    """``p``'s year, which ``heat_season`` injects under a legacy method."""
+    if p.year is None:
+        raise ValueError(f"{owner}: resolve_runtime_params must run first")
+    return int(p.year)
 
 
 def regions(p: Any, *, owner: str) -> tuple[Any, Any]:
@@ -63,4 +74,4 @@ def in_metric(crs: str, region: Any, buffered: Any) -> tuple[Any, Any]:
     )
 
 
-__all__ = ["in_metric", "regions", "season_params", "study"]
+__all__ = ["in_metric", "regions", "season_params", "study", "year_of"]

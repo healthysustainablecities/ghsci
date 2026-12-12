@@ -27,7 +27,7 @@ def network(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
     """Every network hook of the three heat loaders, counted."""
     calls = {"monthly": 0, "landsat": 0, "sentinel2": 0, "read": 0}
 
-    def monthly(cls: Any, p: Any) -> list[float]:
+    def monthly(cls: Any, p: Any, year: int) -> list[float]:
         calls["monthly"] += 1
         return MONTHLY
 

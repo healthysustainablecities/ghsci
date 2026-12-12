@@ -45,8 +45,18 @@ _OBSOLETE_STREET_NETWORK_KEYS: frozenset[str] = frozenset(
 # stored ``false`` is the intent of the change.
 _OBSOLETE_GREEN_SPACE_KEYS: frozenset[str] = frozenset({"enabled"})
 
-# Urban heat's switch went the same way: every project measures it.
-_OBSOLETE_URBAN_HEAT_KEYS: frozenset[str] = frozenset({"enabled"})
+# Urban heat's switch went the same way: every project measures it. The reviewed
+# method's settings went with it: heat runs legacy's method, which has none of them.
+_OBSOLETE_URBAN_HEAT_KEYS: frozenset[str] = frozenset(
+    {
+        "enabled",
+        "season",
+        "season_start_month",
+        "scale_m",
+        "normalisation",
+        "min_land_share",
+    }
+)
 
 # The analysis-grid knobs moved from ``population`` to the top-level
 # ``aggregation`` discriminated union (the lattice is a project-level choice,

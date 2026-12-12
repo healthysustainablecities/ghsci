@@ -5,8 +5,8 @@ integration_role: s2_hot_season
 provider: derived
 standardized_contract: raster_v1
 transformation_steps: [derive]
-upstream_loaders: [region]
-optional_upstream_loaders: [heat_season]
+upstream_loaders: [heat_season, region]
+optional_upstream_loaders: []
 produces_feature_types: [s2_hot_season]
 produces_relationship_kinds: []
 produces_observation_keys: []
@@ -56,7 +56,7 @@ the two hot-season loaders share, and three of its own. The resolver sets them f
 | Field | Type | Default | Required when | Semantics |
 | ----- | ---- | ------- | ------------- | --------- |
 | `feature_type_id` | `UUID` | — | always | The `s2_hot_season` feature type, created by provisioning. |
-| `year` | `int` (2017-2100) | — | always | The hot season's year; the last season that has ended is used. Resolver: `urban_heat.year`, else the project's target year. |
+| `year` | `int` (2017-2100) \| `None` | `None` | — | The hot season's year. Legacy methods: injected from `heat_season`. |
 | `season` | `chelsa_tasmax` \| `fixed` | `chelsa_tasmax` | — | How the season is found. Resolver: `urban_heat.season`. |
 | `season_start_month` | `int` (1-12) | `6` | — | `fixed`: the first of the four months. Resolver: `urban_heat.season_start_month`, passed only under `fixed`, so a change of it under the climate's season moves no layer. |
 | `region_record_ref` | `str` | `project_region` | — | The unbuffered region: the climate is read over it. |
@@ -67,7 +67,7 @@ the two hot-season loaders share, and three of its own. The resolver sets them f
 | `fetch_cache_catalog_path` | `str` \| `None` | `None` | — | The shared artifact catalog, for the same store. Not in the reuse key. |
 | `fetch_cache_enabled` | `bool` | `True` | — | `DeploymentConfig.cache.enabled`. Not in the reuse key. With the cache off the means are read on every run and nothing is kept. |
 | `method` | `reviewed` \| `legacy_open` \| `legacy_ee` | `reviewed` | — | `reviewed`: the composite below. A legacy method: legacy's layer, built in `_hot_season_legacy` (section 4, "Legacy methods"). Not yet a setting. |
-| `metric_crs` | `str` \| `None` | `None` | a legacy method | The project's metric CRS: legacy's grid. |
+| `metric_crs` | `str` \| `None` | `None` | — | Legacy methods: injected from `heat_season`, legacy's grid's CRS. |
 | `window`, `legacy_scale_m` | | `None` | — | Injected under a legacy method from `heat_season`. Not settings. |
 | `albedo_source` | `toa` \| `sr` \| `None` | `None` | — | Injected under a legacy method, Landsat only: `toa` under `legacy_ee` or with a USGS account, else `sr`. |
 | `region_wkt`, `buffered_wkt` | `str` \| `None` | `None` | — | Injected under a legacy method. Not settings. |

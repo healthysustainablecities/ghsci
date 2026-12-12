@@ -15,13 +15,11 @@ import ghsci.indicators.builtins  # noqa: F401  (registers the catalog)
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.builtins import urban_heat as heat
 from ghsci.indicators.builtins._params import HeatIndexParams
-from ghsci.indicators.config import indicator_params_by_slug
 from ghsci.indicators.idl import IndicatorResultInput, ObservationInput
 from ghsci.indicators.metrics import published_metrics
 from ghsci.loaders.builtins._heat_keys import OWN_PIXELS
 from ghsci.orchestration.resolver import _resolve_schedulable_indicator_slugs
 from ghsci.orchestration.resolver.apply_resolution import planned_loader_classes
-from ghsci.settings.urban_heat import UrbanHeatConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
@@ -201,21 +199,6 @@ def test_the_share_of_people_with_an_index_reaches_the_city() -> None:
 def test_a_raw_input_passes_its_observation_through() -> None:
     batch = heat.urban_heat_land_surface_temp_c(CTX, {"value": {"a": 39.5}}, None)
     assert _result(batch) == {"a": 39.5}
-
-
-def test_the_settings_reach_the_scored_indices_only() -> None:
-    config = make_project_config().model_copy(
-        update={
-            "urban_heat": UrbanHeatConfig(normalisation="robust", min_land_share=0.25)
-        }
-    )
-    slugs = [i.slug for i in heat.HEAT_SUB_INDICES]
-    params = indicator_params_by_slug(config, slugs)
-    expected = {"heat_normalisation": "robust", "heat_min_land_share": 0.25}
-    assert params == {
-        "urban_heat_exposure_index": expected,
-        "urban_heat_sensitivity_index": expected,
-    }
 
 
 @pytest.fixture
