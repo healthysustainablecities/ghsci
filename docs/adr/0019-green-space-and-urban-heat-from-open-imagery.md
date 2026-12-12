@@ -3,7 +3,8 @@
 - **Status:** Accepted — 2026-11-03. Decisions taken 2026-10-17 and 2026-11-02. Nothing is built yet; the delivery
   order is at the end.
 - **Superseded in part:** for green space, by [ADR 0023](0023-green-index-from-earth-engine.md) (decision 1, and the
-  "An Earth Engine path, even optional" and "The replica as the default" rejections). Urban heat is unchanged.
+  "An Earth Engine path, even optional" and "The replica as the default" rejections); for urban heat, by
+  [ADR 0025](0025-urban-heat-legacy-methods.md) (decision 1 and the same two rejections).
 - **Deciders:** Rossano (owner)
 - **Related:** legacy GHSCI `global-indicators`, branch `earth-engine` @ `9bdbad12`
   (`process/subprocesses/_earth_engine_indicators.py`, `process/configuration/indicators-ee.yml`);

@@ -8,6 +8,7 @@
   (2026-12-07) draws one band of each composite on the Analysis map from its values, and
   groups the layer panel by theme
   (`docs/superpowers/specs/2026-12-07-map-raster-layers-design.md`).
+  Amended by [ADR 0025](0025-urban-heat-legacy-methods.md) (2026-12-12): decision 4.
 - **Deciders:** Rossano (owner)
 - **Related:** [ADR 0019](0019-green-space-and-urban-heat-from-open-imagery.md) (green space
   and urban heat from open imagery), which this revises in one point;
@@ -47,6 +48,7 @@ of a threshold was keyed with a change of scenes.
    Each hot-season layer finds it for itself; CHELSA's monthly means are kept in the
    shared download store, read once per region. `UrbanHeatLoader` reads the season from
    the two layers and stops if they differ.
+   *Reversed by [ADR 0025](0025-urban-heat-legacy-methods.md): the season is the `heat_season` loader.*
 5. **A loader skipped because a required upstream failed fails the run only if it is
    itself required.** An imagery outage then gives: the layer failed, the index skipped,
    the run partial, earlier values kept. The index never runs without its layer, so "no

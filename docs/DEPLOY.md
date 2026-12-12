@@ -173,7 +173,7 @@ registry, so a new administrative route outside them fails the build.
 
 - **Earth Engine for green space and urban heat.** The default green method
   (`legacy_ee`, ADR 0023) asks Google Earth Engine for the year's NDVI, and the
-  default heat method (`legacy_ee`) for the hot season, both composites and heat's
+  default heat method (`legacy_ee`, ADR 0025) for the hot season, both composites and heat's
   inputs. Set `GHSCI_EARTH_ENGINE__PROJECT` and
   `GHSCI_EARTH_ENGINE__SERVICE_ACCOUNT_KEY_FILE` before deploying it, or every
   project's "NDVI, year" and hot-season steps fail and say which setting is missing
@@ -807,7 +807,9 @@ restart or re-import, and a file with the wrong sha256 fails that run. Without t
 skips SHDI and IMR and names the missing files in its details. Keep this copy on the server:
 the Global Data Lab's terms for the SHDI layer allow non-commercial use, and publishing a copy
 needs its own decision (ADR 0019). The default `legacy_ee` reads legacy's own copies of
-SHDI and IMR on Earth Engine and needs none of this.
+SHDI and IMR on Earth Engine and needs none of this. `legacy_open` also keeps the
+OpenStreetMap water polygons (864 MB) in the download store, so it needs the cache on
+(`GHSCI_CACHE__ENABLED`, the default).
 
 ### The drain barrier
 
