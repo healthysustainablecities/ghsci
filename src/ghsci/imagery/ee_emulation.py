@@ -243,6 +243,17 @@ def in_memory(pixels: npt.NDArray[Any]) -> Callable[[Window], npt.NDArray[Any]]:
     return read
 
 
+#: GeoTIFF tags a cut of a product carries: the product's longer side in pixels and
+#: its west and north edges, which Earth Engine's pyramid is built from.
+_PRODUCT_SIZE, _PRODUCT_ORIGIN = "GHSCI_PRODUCT_SIZE", "GHSCI_PRODUCT_ORIGIN"
+
+
+def product_tags(size: int, origin: tuple[float, float]) -> dict[str, str]:
+    """The tags that say a file is a cut of a product ``size`` pixels along its longer
+    side whose west and north edges are ``origin`` (``file_at`` reads them)."""
+    return {_PRODUCT_SIZE: str(size), _PRODUCT_ORIGIN: f"{origin[0]!r} {origin[1]!r}"}
+
+
 def raster_at(
     read: Callable[[Window], npt.NDArray[Any]],
     transform: Any,
@@ -252,19 +263,31 @@ def raster_at(
     *,
     how: Literal["mean", "sample"] = "mean",
     valid: Callable[[npt.NDArray[Any]], npt.NDArray[np.bool_]],
+    origin: tuple[float, float] | None = None,
 ) -> dict[str, Layer]:
     """A raster at each grid's points as Earth Engine reads it: the level a request
     for the grid picks, then the block holding each point (``block_reduce``).
     ``transform`` is the raster's (north-up), ``crs`` its CRS, and ``size`` the longer
     side, in pixels, of the whole product Earth Engine would hold, which caps the
     pyramid: a cut of a national or global product passes the product's size, not the
-    cut's."""
+    cut's. ``origin``, the product's west and north edges, places its blocks; it
+    defaults to the raster's own (``transform`` must then be on the product's grid)."""
     pixel = abs(float(transform.a))
-    origin = (float(transform.c), float(transform.f))
+    west, north = origin or (float(transform.c), float(transform.f))
+    # the product's corner in the raster's pixels: a window of the product's is read
+    # that far over in the raster
+    col, row = (
+        round((west - float(transform.c)) / pixel),
+        round((float(transform.f) - north) / pixel),
+    )
+
+    def shifted(w: Window) -> npt.NDArray[Any]:
+        return read(Window(w.col_off + col, w.row_off + row, w.width, w.height))
+
     return {
         name: block_reduce(
-            read,
-            origin,
+            shifted,
+            (west, north),
             pixel,
             crs,
             pyramid_factor(pixel, size, crs, points),
@@ -286,10 +309,14 @@ def file_at(
 ) -> dict[str, Layer]:
     """``raster_at`` on band ``band`` of the file ``path``. A pixel counts where the
     file has a value (its mask and nodata); past the file's edges nothing counts.
-    ``size`` defaults to the file's own longer side."""
+    ``size`` and the product's corner default to the file's ``product_tags``, else
+    the file's own longer side and corner."""
     import rasterio
 
     with rasterio.open(path) as src:
+        tags = src.tags()
+        corner = tags.get(_PRODUCT_ORIGIN)
+        origin = tuple(map(float, corner.split())) if corner else None
 
         def read(window: Window) -> npt.NDArray[np.float64]:
             pixels = src.read(band, window=window, boundless=True, masked=True)
@@ -299,10 +326,11 @@ def file_at(
             read,
             src.transform,
             src.crs.to_string(),
-            size or max(src.width, src.height),
+            size or int(tags.get(_PRODUCT_SIZE, max(src.width, src.height))),
             grids,
             how=how,
             valid=np.isfinite,
+            origin=origin,  # type: ignore[arg-type]
         )
 
 

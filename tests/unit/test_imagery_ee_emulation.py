@@ -19,6 +19,7 @@ from ghsci.imagery.ee_emulation import (
     file_at,
     in_memory,
     mode_pyramid,
+    product_tags,
     pyramid_factor,
     qa60,
     raster_at,
@@ -338,6 +339,30 @@ def test_a_whole_products_pyramid_is_not_capped_by_a_small_cut() -> None:
     pixels = np.arange(256.0).reshape(16, 16)
     cut = raster_at(in_memory(pixels), FINE, UTM, 16, {"g": CENTRE}, valid=np.isfinite)
     assert cut["g"][0][0] == pixels[4, 4]
+
+
+def test_a_cut_of_a_product_is_read_on_the_products_pyramid(tmp_path: Path) -> None:
+    """A clip whose tags name its product reads that product's level and blocks: here
+    the cut starts one pixel in from the product's corner, so the block at CENTRE
+    holds 7 x 7 of the cut's pixels, not its first 8 x 8."""
+    pixels = np.arange(256.0, dtype=np.float32).reshape(16, 16)
+    path = tmp_path / "cut.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=16,
+        height=16,
+        count=1,
+        dtype="float32",
+        crs=UTM,
+        transform=from_origin(500_100.0, 5_000_900.0, 100.0, 100.0),
+    ) as dst:
+        dst.write(pixels, 1)
+        dst.update_tags(**product_tags(1 << 20, (500_000.0, 5_001_000.0)))
+    value, mask = file_at(path, {"g": CENTRE})["g"]
+    assert value[0] == pytest.approx(pixels[:7, :7].mean())
+    assert mask[0] == 49 / 64
 
 
 def test_a_file_is_read_with_nothing_past_its_edges(tmp_path: Path) -> None:
