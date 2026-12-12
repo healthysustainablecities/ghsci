@@ -105,7 +105,7 @@ def test_each_layer_with_a_feature_is_one_read_of_its_dataset() -> None:
     assert year.scenes_found == 279
     assert year.ingest is not None and year.ingest.status == "succeeded"
     landsat = reads["landsat_hot_season"]
-    assert landsat.dataset == "Landsat Collection 2 Level-2"
+    assert landsat.dataset == LAYER_DATASETS["landsat_hot_season"].title
     assert landsat.scenes_found == 54
 
 
@@ -178,61 +178,122 @@ def _heat_run(
     )
 
 
-FULL = {
-    "lcz_version": "v3.0.0",
+#: What a legacy run's details say it read (``_urban_heat_legacy.legacy_run``,
+#: ``heat_inputs.open_inputs`` / ``ee_inputs``).
+OPEN = {
+    "method": "legacy_open",
+    "inputs": {
+        "lcz": "zenodo",
+        "ages": "worldpop_r2025a",
+        "grdi": True,
+        "land_share": "osm_water_polygons",
+    },
     "worldpop": {"release": "R2025A", "year": 2025, "countries": ["CZE"]},
     "grdi": {"version": "v1", "missing_files": []},
-    "keys_written": ["lst_c", "lcz_rank", "popv_pct", "cdr", "shdi", "imr"],
 }
+EE = {
+    "method": "legacy_ee",
+    "inputs": {
+        "lcz": "earth_engine",
+        "ages": "worldpop_gp_100m",
+        "grdi": True,
+        "land_share": "guhvi_coastlines",
+    },
+}
+SEASON = {"window": HOT, "year": 2025, "scale_m": 100.0, "metric_crs": "EPSG:32628"}
 
 
 def _datasets(reads: list[AssetRead]) -> dict[str, AssetRead]:
     return {read.dataset: read for read in reads if read.layer == "urban_heat"}
 
 
-def test_urban_heat_lists_the_three_datasets_it_read() -> None:
-    reads = _datasets(asset_reads(_HeatBackend({}, [_heat_run(FULL)])))
-    assert sorted(reads) == sorted(
-        HEAT_DATASETS[key].title for key in ("lcz", "worldpop_age", "grdi")
+@pytest.mark.parametrize("details", [OPEN, EE])
+def test_heat_inputs_are_listed_under_each_method(details: dict[str, Any]) -> None:
+    from ghsci.loaders.pins import URBAN_HEAT_DATASETS
+
+    reads = _datasets(asset_reads(_HeatBackend({}, [_heat_run(details)])))
+    parts = (
+        ("lcz", "age_structure", "grdi", "water")
+        if details is OPEN
+        else ("lcz", "age_structure", "heat_assets")
     )
-    zones = reads[HEAT_DATASETS["lcz"].title]
-    assert (zones.release, zones.license) == ("v3.0.0", "CC BY 4.0")
-    assert zones.scenes_found is None and zones.period_from is None
-    assert zones.ingest is not None and zones.ingest.status == "succeeded"
-    # the year whose files were read, said as one
-    assert reads[HEAT_DATASETS["worldpop_age"].title].release == "R2025A, year 2025"
-    assert reads[HEAT_DATASETS["grdi"].title].release == "v1"
+    # named as the pins name them
+    assert sorted(reads) == sorted(URBAN_HEAT_DATASETS[part] for part in parts)
+    for read in reads.values():
+        assert read.scenes_found is None and read.period_from is None
+        assert read.ingest is not None and read.ingest.status == "succeeded"
+    on_ee = {read.provider for read in reads.values()} - {""}
+    assert all(("Earth Engine" in p) == (details is EE) for p in on_ee)
 
 
-def test_a_dataset_is_listed_for_what_the_run_wrote_from_it() -> None:
-    """Not for what it tried: with every GRDI file on the server and a city outside
-    GRDI's extent, the run reads the files and writes nothing, and the page must
-    not credit it. The same for a country file with no value over the city."""
-    tried = FULL | {"keys_written": ["lst_c", "lcz_rank"]}
-    reads = _datasets(asset_reads(_HeatBackend({}, [_heat_run(tried)])))
-    assert list(reads) == [HEAT_DATASETS["lcz"].title]
-    nothing = FULL | {"keys_written": ["lst_c"]}
-    assert _datasets(asset_reads(_HeatBackend({}, [_heat_run(nothing)]))) == {}
+def test_open_heat_says_the_release_it_read() -> None:
+    reads = _datasets(asset_reads(_HeatBackend({}, [_heat_run(OPEN)])))
+    assert reads["Global map of local climate zones"].release == "v3.0.0"
+    assert reads["WorldPop age structure"].release == "R2025A, year 2025"
+    assert reads["Global Gridded Relative Deprivation Index (GRDI)"].release == "v1"
+
+
+def test_a_dataset_the_run_could_not_read_is_not_listed() -> None:
+    """No country WorldPop publishes, no copy of GRDI on the server."""
+    inputs = OPEN["inputs"] | {"ages": None, "grdi": False}
+    reads = _datasets(
+        asset_reads(_HeatBackend({}, [_heat_run(OPEN | {"inputs": inputs})]))
+    )
+    assert sorted(reads) == [
+        "Global map of local climate zones",
+        "OpenStreetMap water polygons",
+    ]
     assert asset_reads(_HeatBackend({}, [])) == []
 
 
 def test_a_run_that_did_not_succeed_says_nothing_of_what_was_read() -> None:
-    good = _heat_run(FULL | {"lcz_version": "v2"}, minutes=1)
-    failed = _heat_run(FULL, minutes=9, status="failed")
+    good = _heat_run(OPEN, minutes=1)
+    failed = _heat_run(EE, minutes=9, status="failed")
     reads = _datasets(asset_reads(_HeatBackend({}, [good, failed])))
-    assert reads[HEAT_DATASETS["lcz"].title].release == "v2"
+    assert "OpenStreetMap water polygons" in reads
 
 
 def test_the_run_that_settled_last_is_the_one_read_from() -> None:
-    old = _heat_run(FULL | {"lcz_version": "v2"}, minutes=1)
-    new = _heat_run(FULL, minutes=9)
+    old = _heat_run(OPEN, minutes=1)
+    new = _heat_run(EE, minutes=9)
     for runs in ([old, new], [new, old]):
         reads = _datasets(asset_reads(_HeatBackend({}, runs)))
-        assert reads[HEAT_DATASETS["lcz"].title].release == "v3.0.0"
+        assert "OpenStreetMap water polygons" not in reads
+
+
+@pytest.mark.parametrize("method", ["legacy_ee", "legacy_open"])
+def test_heat_layers_are_credited_per_sensor_and_method(method: str) -> None:
+    from ghsci.orchestration.resolver.apply_provisioning import (
+        EARTH_ENGINE_LANDSAT,
+        EARTH_ENGINE_SENTINEL2,
+    )
+
+    layers = {
+        slug: _built(HOT, 3, 3) | {"method": method}
+        for slug in ("landsat_hot_season", "s2_hot_season")
+    }
+    reads = _by_layer(asset_reads(_Backend(layers)))
+    landsat, s2 = reads["landsat_hot_season"], reads["s2_hot_season"]
+    if method == "legacy_ee":
+        assert landsat.dataset == EARTH_ENGINE_LANDSAT.title
+        assert s2.dataset == EARTH_ENGINE_SENTINEL2.title
+    else:
+        assert landsat.dataset == LAYER_DATASETS["landsat_hot_season"].title
+        assert s2.dataset == LAYER_DATASETS["s2_hot_season"].title
+        assert "Earth Engine" not in landsat.provider + s2.provider
+
+
+@pytest.mark.parametrize("method", ["legacy_ee", "legacy_open"])
+def test_the_season_is_a_read_of_modis_over_the_five_years_before(
+    method: str,
+) -> None:
+    (read,) = asset_reads(_Backend({"heat_season": SEASON | {"method": method}}))
+    assert read.layer == "heat_season" and "MOD11A1" in read.dataset
+    assert (read.period_from, read.period_to) == (date(2020, 1, 1), date(2024, 12, 31))
+    assert ("Earth Engine" in read.provider) == (method == "legacy_ee")
 
 
 def test_every_heat_dataset_says_where_it_comes_from() -> None:
-    assert set(HEAT_DATASETS) == {"lcz", "worldpop_age", "grdi"}
     for dataset in HEAT_DATASETS.values():
         assert dataset.url.startswith("https://")
         assert dataset.provider and dataset.attribution and dataset.licence

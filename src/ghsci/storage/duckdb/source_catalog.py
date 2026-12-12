@@ -70,7 +70,29 @@ class DuckdbSourceCatalogRepository:
             )
         )
         if existing is not None:
-            return _row_from_dict(existing)
+            # the credit is the latest apply's: a method's datasets change with it
+            self._con.execute(
+                "UPDATE catalog.data_source SET title = ?, short_name = ?, "
+                "citations_json = ?, attribution = ?, license = ?, "
+                "methodology_url = ? WHERE id = ?",
+                [
+                    citation["title"],
+                    citation.get("short_name"),
+                    json.dumps(list(citation.get("citations", []))),
+                    citation["attribution"],
+                    citation["license"],
+                    citation.get("methodology_url"),
+                    existing["id"],
+                ],
+            )
+            refreshed = fetch_one_dict(
+                self._con.execute(
+                    f"SELECT {_COLUMNS} FROM catalog.data_source WHERE id = ?",
+                    [existing["id"]],
+                )
+            )
+            assert refreshed is not None
+            return _row_from_dict(refreshed)
 
         coverage = coverage or {}
         provenance = provenance or {}

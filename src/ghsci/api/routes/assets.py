@@ -43,12 +43,11 @@ from ghsci.loaders.builtins._population_dataset_registry import (
     population_certification,
 )
 from ghsci.orchestration.resolver.apply_provisioning import (
-    EARTH_ENGINE_SENTINEL2,
     HEAT_DATASETS,
     LAYER_DATASETS,
     Dataset,
+    layer_dataset,
 )
-from ghsci.settings.green_space import EARTH_ENGINE_METHODS
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.file_asset import FileAssetRow, FileAssetZone
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRow, IngestionStatus
@@ -63,6 +62,7 @@ router = APIRouter(prefix="/api/v1/projects", tags=["assets"])
 
 #: The urban heat step's source slot and role.
 URBAN_HEAT = "urban_heat"
+HEAT_SEASON = "heat_season"
 
 
 AssetFreshness = Literal["current", "due", "upstream_changed", "unknown"]
@@ -412,10 +412,27 @@ def _read(
     )
 
 
+#: What a legacy run's ``inputs`` say it read, by ``HEAT_DATASETS`` key
+#: (``imagery.heat_inputs``): GRDI is legacy's own copies of SHDI and IMR on Earth
+#: Engine, which are among the GUHVI assets with the coastlines.
+_HEAT_INPUTS: dict[tuple[str, object], str] = {
+    ("lcz", "zenodo"): "lcz",
+    ("lcz", "earth_engine"): "lcz_ee",
+    ("ages", "worldpop_r2025a"): "worldpop_age",
+    ("ages", "worldpop_gp_100m"): "worldpop_ee",
+    ("grdi", "legacy_open"): "grdi",
+    ("grdi", "legacy_ee"): "guhvi",
+    ("land_share", "osm_water_polygons"): "water",
+    ("land_share", "guhvi_coastlines"): "guhvi",
+}
+
+
 def _heat_reads(project_backend: ProjectBackend) -> list[AssetRead]:
-    """What the urban heat step read besides the satellite images, by what its run
-    that settled last says it read: a dataset it could not reach (no country WorldPop
-    publishes, no copy of GRDI on the server) is not listed."""
+    """What the urban heat step read besides the satellite images and the season, by
+    what its run that settled last says it read: a dataset it could not reach (no
+    country WorldPop publishes, no copy of GRDI on the server) is not listed."""
+    from ghsci.imagery import lcz
+
     source = next(
         (s for s in project_backend.source_catalog.list() if s.slot_name == URBAN_HEAT),
         None,
@@ -427,38 +444,47 @@ def _heat_reads(project_backend: ProjectBackend) -> list[AssetRead]:
         return []
     run = max(runs, key=_recency)
     said = run.details_json
-    written = set(said.get("keys_written") or [])
+    inputs = said.get("inputs") or {}
     people = said.get("worldpop") or {}
-    # A dataset is listed for what the run wrote from it, not for what it tried:
-    # a city outside GRDI's extent, or a country file with no value over it, reads
-    # the dataset and writes nothing.
     releases = {
-        "lcz": said.get("lcz_version") if "lcz_rank" in written else None,
-        "worldpop_age": (
-            f"{people.get('release')}, year {people.get('year')}"
-            if written & {"popv_pct", "cdr"}
-            else None
-        ),
-        "grdi": (
-            (said.get("grdi") or {}).get("version")
-            if written & {"shdi", "imr"}
-            else None
-        ),
+        "lcz": lcz.VERSION,
+        "worldpop_age": f"{people.get('release')}, year {people.get('year')}",
+        "grdi": (said.get("grdi") or {}).get("version"),
     }
-    return [
-        _read(HEAT_DATASETS[key], URBAN_HEAT, run, release=str(release))
-        for key, release in releases.items()
-        if release
+    keys = [
+        _HEAT_INPUTS.get((name, said.get("method") if value is True else value))
+        for name, value in inputs.items()
     ]
+    return [
+        _read(HEAT_DATASETS[key], URBAN_HEAT, run, release=releases.get(key))
+        for key in dict.fromkeys(keys)
+        if key is not None
+    ]
+
+
+def _season_read(feature: Any, run: IngestionRunRow | None) -> AssetRead:
+    """``heat_season``'s read: MODIS over the five calendar years before its year."""
+    from ghsci.imagery.modis import YEARS_BEFORE
+
+    facts = feature.attributes_json
+    year = int(facts["year"])
+    key = "modis_ee" if facts.get("method") == "legacy_ee" else "modis"
+    return _read(
+        HEAT_DATASETS[key],
+        feature.type_slug,
+        run,
+        period_from=date(year - YEARS_BEFORE, 1, 1),
+        period_to=date(year - 1, 12, 31),
+    )
 
 
 def asset_reads(project_backend: ProjectBackend) -> list[AssetRead]:
     """What the project read and kept no file of: the satellite scenes, one read
-    per layer that has a current feature; the climate a hot-season layer found its
-    season in; and what urban heat read besides."""
+    per layer that has a current feature; MODIS, which the hot season was found in;
+    and what urban heat read besides."""
     features = [
         feature
-        for slug in LAYER_DATASETS
+        for slug in (*LAYER_DATASETS, HEAT_SEASON)
         for feature in project_backend.feature.list_current_features(
             feature_type_slug=slug
         )
@@ -472,16 +498,14 @@ def asset_reads(project_backend: ProjectBackend) -> list[AssetRead]:
     reads: list[AssetRead] = []
     for feature in features:
         facts = feature.attributes_json
-        dataset = (
-            EARTH_ENGINE_SENTINEL2
-            if facts.get("method") in EARTH_ENGINE_METHODS
-            else LAYER_DATASETS[feature.type_slug]
-        )
-        start, end = facts.get("period") or (None, None)
         run = runs.get(feature.ingestion_run_id)
+        if feature.type_slug == HEAT_SEASON:
+            reads.append(_season_read(feature, run))
+            continue
+        start, end = facts.get("period") or (None, None)
         reads.append(
             _read(
-                dataset,
+                layer_dataset(feature.type_slug, facts.get("method")),
                 feature.type_slug,
                 run,
                 period_from=start,

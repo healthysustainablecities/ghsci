@@ -271,6 +271,7 @@ describe('raster layers', () => {
 		expect(loaderStepName('derived.s2_hot_season.derive')).toBe('Sentinel-2 images, hot season');
 		expect(loaderStepName('derived.greenness.derive')).toBe('Greenness per grid cell');
 		expect(loaderStepName('derived.urban_heat.derive')).toBe('Heat data per grid cell');
+		expect(loaderStepName('derived.heat_season.derive')).toBe('MODIS temperature, hot season');
 		// a download and the step that reads it are told apart by their names
 		expect(loaderStepName('external_fetch.gtfs.download')).toBe('Transit timetable');
 		expect(loaderStepName('derived.gtfs.derive')).toBe('Transit stops');
@@ -278,15 +279,30 @@ describe('raster layers', () => {
 
 	it('fetches the boundary, the custom areas and the satellite images; builds the rest', () => {
 		expect([...FETCHED_ROLES].sort()).toEqual(
-			['custom_areas', 'landsat_hot_season', 'ndvi_year', 'region', 's2_hot_season'].sort()
+			[
+				'custom_areas',
+				'heat_season',
+				'landsat_hot_season',
+				'ndvi_year',
+				'region',
+				's2_hot_season'
+			].sort()
 		);
 		for (const role of FETCHED_ROLES) expect(LOADER_ORDER).toContain(role);
 	});
 
 	it('lists the satellite images before what is made from them', () => {
 		expect(LOADER_ORDER.indexOf('ndvi_year')).toBeLessThan(LOADER_ORDER.indexOf('greenness'));
-		for (const role of ['s2_hot_season', 'landsat_hot_season'])
+		for (const role of ['s2_hot_season', 'landsat_hot_season']) {
 			expect(LOADER_ORDER.indexOf(role)).toBeLessThan(LOADER_ORDER.indexOf('urban_heat'));
+			// the season decides the composites' window
+			expect(LOADER_ORDER.indexOf('heat_season')).toBeLessThan(LOADER_ORDER.indexOf(role));
+		}
+		expect(
+			affectedLine([
+				{ node: 'loader:heat_season', kind: 'loader', status: 'will_update', reason_codes: [] }
+			])
+		).toContain('Hot season');
 		const line = affectedLine([
 			{ node: 'loader:s2_hot_season', kind: 'loader', status: 'will_update', reason_codes: [] },
 			{ node: 'loader:landsat_hot_season', kind: 'loader', status: 'will_update', reason_codes: [] }
