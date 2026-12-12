@@ -69,6 +69,8 @@ class LayerRun:
     reused: dict[str, bool]
     #: The project the run is kept under in its folder.
     project_id: str = ""
+    #: The downloads the run kept (its ``cache_dir``), which ``legacy_cells`` reads.
+    cache_dir: Path | None = None
 
 
 def window(run: LayerRun) -> tuple[str, str]:
@@ -266,6 +268,7 @@ def _run(
         seconds=seconds,
         reused=_reused(folder, results),
         project_id=str(pid),
+        cache_dir=cache,
     )
 
 
@@ -338,7 +341,7 @@ def legacy_cells(run: LayerRun, folder: Path) -> LegacyRun:
         raw_dir=scratch / "raw",
         standardized_dir=scratch / "standardized",
         work_dir=scratch / "work",
-        cache_dir=folder / "cache",
+        cache_dir=run.cache_dir or folder / "cache",
         cache_catalog_path=catalog,
         resolved_sources=sources,
         params=dict(result.params),
