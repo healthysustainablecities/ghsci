@@ -119,10 +119,11 @@ def _imagery(project_backend: Any, data_generation: str) -> ReportImagery | None
             if worldpop
             else None
         ),
+        # SHDI and IMR: legacy's GUHVI assets under ``legacy_ee``, else GRDI
         deprivation=(
-            _EARTH_ENGINE
+            f"GUHVI assets, {_EARTH_ENGINE}"
             if on_ee
-            else grdi.get("version")
+            else f"GRDI {grdi['version']}"
             if grdi and not grdi.get("missing_files")
             else None
         ),
@@ -130,8 +131,9 @@ def _imagery(project_backend: Any, data_generation: str) -> ReportImagery | None
 
 
 def _count(by_collection: dict[str, list[str]] | None) -> int:
-    """Scenes across a layer's collections."""
-    return sum(len(ids) for ids in (by_collection or {}).values())
+    """Scenes across a layer's collections, each once: ``legacy_ee`` reads a Landsat
+    scene from two collections under one id."""
+    return len({i for ids in (by_collection or {}).values() for i in ids})
 
 
 def _replication(project_backend: Any, run: Any) -> datetime | None:

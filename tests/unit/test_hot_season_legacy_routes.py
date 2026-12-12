@@ -289,6 +289,28 @@ def test_ee_route_builds_from_pinned_ids(
     }
 
 
+def test_a_scene_read_from_two_collections_is_found_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_usgs: None
+) -> None:
+    """Earth Engine names a Landsat scene by its ``system:index`` in both legacy
+    collections (surface temperature, top of atmosphere): one scene, not two."""
+    monkeypatch.setattr(heat_ee, "geometries", lambda region, buffered: "g")
+    monkeypatch.setattr(heat_ee, "scene_ids", lambda sensor, window, g: ["LC08_1"])
+    monkeypatch.setattr(heat_ee, "held", lambda sensor, window, g, ids: ids)
+
+    def build(layer: str, window: Any, g: Any, ids: Any, grids: Any, dest: Path) -> Any:
+        points = {n: legacy_grid.grids(*_metric(), s2.CRS, 100.0)[n] for n in grids}
+        return legacy_grid.write_grids(
+            _layers(heat_ee.BANDS[layer], points), points, dest
+        )
+
+    monkeypatch.setattr(heat_ee, "build", build)
+    batch, _ = _run(
+        tmp_path, "landsat_hot_season", _resolved("landsat_hot_season", "legacy_ee")
+    )
+    assert batch.features[0].attributes_json["scenes_found"] == 1
+
+
 def test_layer_names_its_collections(
     tmp_path: Path, open_data: dict[str, list[Any]]
 ) -> None:

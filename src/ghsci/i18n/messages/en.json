@@ -204,7 +204,7 @@
 	"about_imagery": "Green space and urban heat inputs",
 	"about_imagery_green": "Sentinel-2 L2A {year}: {scenes} scenes",
 	"about_imagery_heat": "{start} to {end}: Landsat 8, {landsat} scenes; Sentinel-2 L2A, {sentinel2} scenes",
-	"about_imagery_inputs": "Local climate zones: {zones}; WorldPop age structure: {ages}; GRDI: {deprivation}",
+	"about_imagery_inputs": "Local climate zones: {zones}; WorldPop age structure: {ages}; SHDI and IMR: {deprivation}",
 	"about_coverage_gate_on": "On: a stop counts as frequent only with service on at least {share} of the analysed days",
 	"about_coverage_gate_off": "Off: a stop served on only some of the analysed days can count as frequent",
 	"about_areas": "Areas",

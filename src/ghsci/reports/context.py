@@ -231,8 +231,9 @@ class ReportImagery(BaseModel):
     age_structure: str | None = None
     """WorldPop's release and year, or "Earth Engine"."""
     deprivation: str | None = None
-    """GRDI's version, or "Earth Engine" under ``legacy_ee`` (which reads GRDI there);
-    None where ``legacy_open``'s deployment has no copy."""
+    """Where SHDI and IMR were read: "GRDI <version>" under ``legacy_open``, legacy's
+    GUHVI assets on Earth Engine under ``legacy_ee``; None where ``legacy_open``'s
+    deployment has no GRDI copy."""
 
 
 class ReportAbout(BaseModel):

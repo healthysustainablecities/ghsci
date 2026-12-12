@@ -218,7 +218,8 @@ def derive(
     )
     grids = {name: legacy_grid.grid_of(pts) for name, pts in points.items()}
     ids: dict[str, list[str]] = src.metadata["scene_ids"]
-    scene_ids = sorted(i for sensor in ids.values() for i in sensor)
+    # a scene is named once per collection it is read from (``legacy_ee``'s two)
+    scene_ids = sorted({i for sensor in ids.values() for i in sensor})
     earth_engine = p.method == "legacy_ee"
     key = canonical_digest(
         {
