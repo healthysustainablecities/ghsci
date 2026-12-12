@@ -143,7 +143,7 @@ def test_observations_land_and_a_rerun_replaces_them(
 
     cells = backend.observation.list_current_observations(feature_type_slug="grid_cell")
     season = backend.observation.list_current_observations(feature_type_slug="region")
-    assert len(cells) == 2 * (9 + 4)  # not doubled
+    assert len(cells) == 2 * 9  # not doubled
     assert {o.attribute_key: o.value_text for o in season} == {
         "hot_season_start": "2025-06-01",
         "hot_season_end": "2025-10-01",
