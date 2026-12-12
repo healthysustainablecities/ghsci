@@ -9,7 +9,7 @@ upstream_loaders: [heat_season, landsat_hot_season, raster_grid, region, s2_hot_
 optional_upstream_loaders: []
 produces_feature_types: []
 produces_relationship_kinds: []
-produces_observation_keys: [albedo, albedo_cell, cdr, heat_land_share, hot_season_end, hot_season_start, imr, lcz_rank, legacy_adaptive_capability_index, legacy_exposure_index, legacy_guhvi, legacy_guhvi_class, legacy_sensitivity_index, lst_c, lst_c_cell, ndbi, ndbi_cell, ndvi_hot, ndvi_hot_cell, pop_density, popv_pct, shdi]
+produces_observation_keys: [albedo, cdr, heat_land_share, hot_season_end, hot_season_start, imr, lcz_rank, legacy_adaptive_capability_index, legacy_exposure_index, legacy_guhvi, legacy_guhvi_class, legacy_sensitivity_index, lst_c, ndbi, ndvi_hot, pop_density, popv_pct, shdi]
 parameters_model: UrbanHeatLoaderParams
 parameters_fields:
   [
@@ -197,7 +197,7 @@ The single `derive` step:
     WorldPop's release, year and countries, GRDI's version and missing files, and `keys_written`.
 
 Each method retires the keys it does not write, the other method's included: `reviewed`
-retires legacy's five results, a legacy method the own-pixel keys.
+retires legacy's five results.
 
 ### Legacy methods
 

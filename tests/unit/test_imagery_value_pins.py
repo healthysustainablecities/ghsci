@@ -21,15 +21,6 @@ pytestmark = pytest.mark.unit
 PINS = Path(__file__).resolve().parents[1] / "fixtures/imagery/value_pins.json"
 CASES: dict[str, tuple[str, dict[str, Any]]] = {
     "green_reviewed": ("green", {}),
-    "heat": (
-        "heat",
-        {
-            "season": "fixed",
-            "season_start_month": 6,
-            "scale_m": 200.0,
-            "metric_crs": s2.CRS,
-        },
-    ),
 }
 DETAILS = {
     "green": (

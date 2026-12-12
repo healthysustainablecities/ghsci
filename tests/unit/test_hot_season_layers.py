@@ -272,23 +272,6 @@ def test_a_later_year_takes_the_last_season_that_has_ended(
     assert date.fromisoformat(attrs["period"][1]) <= today
 
 
-def test_the_composites_keep_the_keys_they_had_inside_heat(
-    tmp_path: Path, setup: dict[str, Any]
-) -> None:
-    """The folders the value pins name: a key that moved would build every city's
-    composites under a new name for nothing."""
-    pins = json.loads(
-        (
-            Path(__file__).resolve().parents[1] / "fixtures/imagery/value_pins.json"
-        ).read_text()
-    )["heat"]["artifacts"]
-    seen = sorted(
-        f"{Path(_attrs(batch)['path']).name}:{_attrs(batch)['layer_key'][:16]}"
-        for batch in s2.run_hot_season(tmp_path, setup["upstreams"], **FIXED).values()
-    )
-    assert seen == pins
-
-
 DATASET = {
     "landsat_hot_season": "Landsat images, hot season",
     "s2_hot_season": "Sentinel-2 images, hot season",

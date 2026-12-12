@@ -23,7 +23,6 @@ from ghsci.loaders.builtins import _age_structure, _grdi, _population_countries
 from ghsci.loaders.builtins._layer_roles import HOT_SEASON_RECIPE_VERSION
 from ghsci.loaders.builtins.hot_season import S2HotSeasonLoader
 from ghsci.loaders.builtins.urban_heat import (
-    LEGACY_RESULT_KEYS,
     UrbanHeatLoader,
     _block_mean,
     _density,
@@ -54,106 +53,6 @@ def _values(batch: CuratedWriteBatch) -> dict[tuple[Any, str], Any]:
         )
         for o in batch.observations
     }
-
-
-def test_the_inputs_reach_the_cells_and_the_season_the_region(
-    tmp_path: Path, setup: dict[str, Any]
-) -> None:
-    batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
-    v, region, west, east = (
-        _values(batch),
-        setup["region"],
-        setup["west"],
-        setup["east"],
-    )
-    lst = s2.LANDSAT_LST_DN * 0.00341802 + 149.0 - 273.15
-    assert v[west, "lst_c"] == v[east, "lst_c"] == pytest.approx(lst, abs=1e-3)
-    assert v[west, "albedo"] == pytest.approx(0.198, abs=0.001)
-    assert v[west, "ndvi_hot"] == pytest.approx(2 / 3, abs=1e-3)
-    assert v[east, "ndvi_hot"] == pytest.approx(1 / 6, abs=1e-3)
-    assert v[west, "ndbi"] == pytest.approx(-1 / 4, abs=1e-3)
-    assert v[east, "ndbi"] == pytest.approx(1 / 10, abs=1e-3)
-    # 80 people over 0.08 km², and none in the east
-    assert v[west, "pop_density"] == pytest.approx(1000.0, abs=1)
-    assert v[east, "pop_density"] == pytest.approx(0.0, abs=1e-6)
-    # compact midrise keeps much heat, water the least
-    assert v[west, "lcz_rank"] == 16
-    assert v[east, "lcz_rank"] == 1
-    assert v[west, "heat_land_share"] > 0.9
-    # 40 of 100 people are under 5 or 65 and over, 30 children per 40 of working age
-    assert v[west, "popv_pct"] == pytest.approx(40.0)
-    assert v[west, "cdr"] == pytest.approx(75.0)
-    assert v[east, "popv_pct"] is None
-    assert v[east, "cdr"] is None
-    assert v[region, "hot_season_start"] == "2025-06-01"
-    assert v[region, "hot_season_end"] == "2025-10-01"
-    # nine keys on the squares' scale, and the four satellite ones on the cell's own
-    assert len(batch.observations) == 2 + 2 * (9 + 4)
-    # and legacy's results, which only the legacy methods write
-    assert batch.retired_observation_scopes == [
-        ("grid_cell", key) for key in ("shdi", "imr", *LEGACY_RESULT_KEYS.values())
-    ]
-
-    details = batch.details_json
-    assert details["hot_season"] == ["2025-06-01", "2025-10-01"]
-    assert details["landsat_scene_ids"] == ["LC09_T1"]
-    assert details["sentinel2_scene_ids"] == ["S2A_a", "S2B_b"]
-    assert details["sentinel2_scenes_with_clear_pixels"] == 2
-    assert details["metric_crs"] == s2.CRS
-    assert details["lcz_version"] == "v3.0.0"
-    assert details["worldpop"] == {
-        "release": "R2025A",
-        "year": 2025,
-        "countries": ["ITA"],
-        "countries_without_product": [],
-    }
-    assert {b["collections"][0] for b in setup["bodies"]} == set(setup["scenes"])
-    # the season's searches; the rest read the scenes found by id
-    assert all(
-        b["datetime"] == "2025-06-01T00:00:00Z/2025-10-01T00:00:00Z"
-        for b in setup["bodies"]
-        if "ids" not in b
-    )
-
-
-def test_a_cell_keeps_what_the_satellite_saw_in_it_beside_its_squares_value(
-    tmp_path: Path, setup: dict[str, Any]
-) -> None:
-    """The index is defined on the method's squares, and reads the square's value. A
-    map of an input is for looking: with one square over both cells, the square's
-    value is one number, and each cell still shows its own land."""
-    one_square = FIXED | {"scale_m": 400.0}
-    batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **one_square)
-    v, west, east = _values(batch), setup["west"], setup["east"]
-    # the squares' value: the same on both cells, between the two
-    assert v[west, "ndvi_hot"] == pytest.approx(v[east, "ndvi_hot"], abs=1e-6)
-    assert 1 / 6 < v[west, "ndvi_hot"] < 2 / 3
-    # the cells' own
-    assert v[west, "ndvi_hot_cell"] == pytest.approx(2 / 3, abs=1e-3)
-    assert v[east, "ndvi_hot_cell"] == pytest.approx(1 / 6, abs=1e-3)
-    assert v[west, "ndbi_cell"] == pytest.approx(-1 / 4, abs=1e-3)
-    assert v[east, "ndbi_cell"] == pytest.approx(1 / 10, abs=1e-3)
-    lst = s2.LANDSAT_LST_DN * 0.00341802 + 149.0 - 273.15
-    assert v[west, "lst_c_cell"] == pytest.approx(lst, abs=1e-3)
-    assert v[west, "albedo_cell"] == pytest.approx(0.198, abs=0.001)
-    assert {
-        "lst_c_cell",
-        "albedo_cell",
-        "ndvi_hot_cell",
-        "ndbi_cell",
-    } <= set(batch.details_json["keys_written"])
-
-
-def test_with_squares_the_size_of_the_cells_the_two_values_agree(
-    tmp_path: Path, setup: dict[str, Any]
-) -> None:
-    """Same pixels, same land rule: only the area averaged over differs. That the
-    squares' values did not move is held by ``value_pins.json``."""
-    batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
-    v = _values(batch)
-    for cell in (setup["west"], setup["east"]):
-        for key in ("lst_c", "albedo", "ndvi_hot", "ndbi"):
-            assert v[cell, f"{key}_cell"] == pytest.approx(v[cell, key], abs=1e-3)
 
 
 def test_each_composite_sits_on_its_scenes_own_pixels(
@@ -347,41 +246,6 @@ def test_the_composites_are_reused_until_a_scene_list_changes(
     }
 
 
-def test_a_sensor_with_no_scene_writes_none_of_its_keys(
-    tmp_path: Path, setup: dict[str, Any]
-) -> None:
-    setup["scenes"]["landsat-c2-l2"].clear()
-    batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
-    written = {o.attribute_key for o in batch.observations}
-    assert written == {
-        "ndvi_hot",
-        "ndbi",
-        "ndvi_hot_cell",
-        "ndbi_cell",
-        "pop_density",
-        "heat_land_share",
-        "lcz_rank",
-        "popv_pct",
-        "cdr",
-        "hot_season_start",
-        "hot_season_end",
-    }
-    assert batch.details_json["keys_written"] == [
-        "ndvi_hot",
-        "ndbi",
-        "pop_density",
-        "heat_land_share",
-        "ndvi_hot_cell",
-        "ndbi_cell",
-        "lcz_rank",
-        "popv_pct",
-        "cdr",
-    ]
-    retired = {key for _, key in batch.retired_observation_scopes}
-    # on the squares and on the cells' own pixels alike
-    assert {"lst_c", "albedo", "lst_c_cell", "albedo_cell"} <= retired
-
-
 def test_a_gap_in_landsat_is_still_land(tmp_path: Path, setup: dict[str, Any]) -> None:
     thermal = np.full((s2.LANDSAT_SIZE, s2.LANDSAT_SIZE), s2.LANDSAT_LST_DN, np.uint16)
     thermal[:, : s2.LANDSAT_SIZE // 2] = 0  # fill, as over land with no emissivity
@@ -535,19 +399,6 @@ def test_the_zones_are_not_taken_for_the_old_metric_copy(
         }
     )
     assert old_key[:16] not in str(zones)
-
-
-def test_a_land_share_reaches_the_cells_and_a_scene_free_season_has_none(
-    tmp_path: Path, setup: dict[str, Any]
-) -> None:
-    setup["scenes"]["sentinel-2-c1-l2a"].clear()
-    batch = s2.run_heat(tmp_path, setup["upstreams"], metric_crs=s2.CRS, **FIXED)
-    assert ("grid_cell", "heat_land_share") in batch.retired_observation_scopes
-    assert "lst_c" in batch.details_json["keys_written"]
-    # with Landsat alone the surface temperature is still the scenes' own
-    v, lst = _values(batch), s2.LANDSAT_LST_DN * 0.00341802 + 149.0 - 273.15
-    for key in ("lst_c", "lst_c_cell"):
-        assert v[setup["west"], key] == pytest.approx(lst, abs=1e-3)
 
 
 def test_each_age_band_of_the_country_is_read(

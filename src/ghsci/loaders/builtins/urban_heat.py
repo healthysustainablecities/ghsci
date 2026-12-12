@@ -90,7 +90,7 @@ from ghsci.loaders.builtins._heat_keys import (
     DEPENDENCY_KEY,
     LAND_SHARE_KEY,
     LCZ_KEY,
-    OWN_PIXELS,
+    LEGACY_RESULT_KEYS,
     VULNERABLE_KEY,
 )
 from ghsci.loaders.builtins._layer_roles import (
@@ -101,7 +101,6 @@ from ghsci.loaders.builtins._layer_roles import (
     S2_HOT_SEASON,
     HeatMethod,
 )
-from ghsci.loaders.builtins._urban_heat_legacy import LEGACY_RESULT_KEYS
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.pins import URBAN_HEAT_DATASETS, SourcePinUnavailable
 from ghsci.loaders.result import LoaderRunResult
@@ -121,15 +120,9 @@ _SENTINEL2_LAYERS = {"ndvi_hot": "NDVI", "ndbi": "NDBI"}
 _SEASON_KEYS = ("hot_season_start", "hot_season_end")
 
 
-def _own(layers: dict[str, str]) -> dict[str, str]:
-    return {f"{key}{OWN_PIXELS}": unit for key, unit in layers.items()}
-
-
 _CELL_KEYS = (
     *_LANDSAT_LAYERS,
     *_SENTINEL2_LAYERS,
-    *_own(_LANDSAT_LAYERS),
-    *_own(_SENTINEL2_LAYERS),
     DENSITY_KEY,
     LAND_SHARE_KEY,
     LCZ_KEY,
@@ -664,15 +657,6 @@ class UrbanHeatLoader:
         columns = {
             key: (unit, stats[:, column])
             for column, (key, unit) in enumerate(keys.items())
-        }
-        # the satellite layers on each cell's own pixels, for the maps of the inputs
-        columns |= {
-            key: (unit, values)
-            for (key, unit), values in zip(
-                (_own(_LANDSAT_LAYERS) | _own(_SENTINEL2_LAYERS)).items(),
-                [*own_thermal, *own_indices],
-                strict=True,
-            )
         }
 
         # the zone map clipped to the squares: a source, as an image block is, so only

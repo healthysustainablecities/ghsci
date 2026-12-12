@@ -23,11 +23,8 @@ import numpy as np
 
 from ghsci.loaders.builtins import _legacy_study
 from ghsci.loaders.builtins._heat_keys import (
-    DENSITY_KEY,
-    DEPENDENCY_KEY,
-    LAND_SHARE_KEY,
-    LCZ_KEY,
-    VULNERABLE_KEY,
+    INPUT_COLUMNS,
+    LEGACY_RESULT_KEYS,
 )
 from ghsci.loaders.builtins._layer_roles import LANDSAT_HOT_SEASON, S2_HOT_SEASON
 from ghsci.loaders.pins import URBAN_HEAT_DATASETS, SourcePinUnavailable, require_held
@@ -42,35 +39,10 @@ if TYPE_CHECKING:
     from ghsci.loaders.builtins.urban_heat import UrbanHeatLoaderParams
     from ghsci.loaders.types import LoaderContext, ResolvedSource
 
-#: Legacy's own results, by its name for them: the observation the loader writes. The
-#: index kernels publish these at the release.
-LEGACY_RESULT_KEYS = {
-    "hei": "legacy_exposure_index",
-    "hsi": "legacy_sensitivity_index",
-    "aci": "legacy_adaptive_capability_index",
-    "guhvi": "legacy_guhvi",
-    "guhvi_class": "legacy_guhvi_class",
-}
 _RESULT_UNITS = {"guhvi_class": "index"}
 #: Taken to a project cell as the value covering most of it, not as a mean.
 _BY_MAJORITY = ("lcz", "guhvi_class")
 _OWNER = "UrbanHeatLoader"
-#: Legacy's inputs (``legacy_heat_index.INPUTS`` keys, and the land share) and the
-#: observation and unit each is written as on the project's cells: the reviewed
-#: method's keys.
-INPUT_COLUMNS = {
-    "lst": ("lst_c", "degC"),
-    "lsa": ("albedo", "fraction"),
-    "ndvi": ("ndvi_hot", "NDVI"),
-    "ndbi": ("ndbi", "NDBI"),
-    "lcz": (LCZ_KEY, "rank"),
-    "popd": (DENSITY_KEY, "people/km2"),
-    "popv": (VULNERABLE_KEY, "percent_0_100"),
-    "cdr": (DEPENDENCY_KEY, "percent"),
-    "shdi": ("shdi", "score_0_100"),
-    "imr": ("imr", "score_0_100"),
-    "land": (LAND_SHARE_KEY, "fraction"),
-}
 _COMPOSITES = (LANDSAT_HOT_SEASON, S2_HOT_SEASON)
 _NO_INDEX = (
     "no {missing} for the region: legacy writes no adaptive capability, index or "

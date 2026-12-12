@@ -4941,7 +4941,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The mean of the 0 to 100 scores of: cdr, shdi, imr. Higher is more vulnerable.",
+      "description": "The 'legacy_adaptive_capability_index' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -4954,14 +4954,14 @@
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "urban_heat_child_dependency_ratio": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'cdr' observation of ``UrbanHeatLoader`` on each grid cell, one input of the urban heat vulnerability index.",
+      "description": "The 'cdr' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -4974,57 +4974,34 @@
       "valid_max": null,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "urban_heat_exposure_index": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The mean of the 0 to 100 scores of: lst_c. Higher is more vulnerable.",
+      "description": "The 'legacy_exposure_index' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
       "name": "Grid cell heat exposure index",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "How the heat index scores an input over the city's range (``urban_heat``).\n\n``heat_normalisation`` is ``\"min_max\"`` (the published method) or ``\"robust\"``\n(the 5th to 95th percentile). Only cells at least ``heat_min_land_share`` land\nset the range; every cell still scores, clamped to it.",
-        "properties": {
-          "heat_min_land_share": {
-            "default": 0.5,
-            "maximum": 1.0,
-            "minimum": 0.0,
-            "title": "Heat Min Land Share",
-            "type": "number"
-          },
-          "heat_normalisation": {
-            "default": "min_max",
-            "enum": [
-              "min_max",
-              "robust"
-            ],
-            "title": "Heat Normalisation",
-            "type": "string"
-          }
-        },
-        "title": "HeatIndexParams",
-        "type": "object"
-      },
+      "parameters_json": {},
       "result_grain": "grid_cell",
       "status": "active",
       "unit": "score_0_100",
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "urban_heat_guhvi": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
       "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "The mean of the exposure, sensitivity and limited adaptive capability sub-indices. A cell without all three has no index.",
+      "computation_kind": "direct",
+      "description": "The 'legacy_guhvi' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5037,14 +5014,14 @@
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "urban_heat_guhvi_class": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
       "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "The cell's quintile of the index among the cells inside the region, computed exactly; 5 is the most vulnerable.",
+      "computation_kind": "direct",
+      "description": "The 'legacy_guhvi_class' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5057,14 +5034,14 @@
       "valid_max": 5.0,
       "valid_min": 1.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "urban_heat_infant_mortality_rate": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'imr' observation of ``UrbanHeatLoader`` on each grid cell, one input of the urban heat vulnerability index.",
+      "description": "The 'imr' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5077,14 +5054,14 @@
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "urban_heat_land_surface_albedo": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'albedo' observation of ``UrbanHeatLoader`` on each grid cell, one input of the urban heat vulnerability index, on the squares of the index.",
+      "description": "The 'albedo' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5097,34 +5074,14 @@
       "valid_max": null,
       "valid_min": null,
       "value_type": "numeric",
-      "version": "1"
-    },
-    "urban_heat_land_surface_albedo_cell": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "direct",
-      "description": "The 'albedo_cell' observation of ``UrbanHeatLoader``: the layer's land pixels averaged over each grid cell itself. For looking at the input; the index reads 'urban_heat_land_surface_albedo', on its squares.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Grid cell land surface albedo, on the cell's own pixels",
-      "parameters_json": {},
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "fraction",
-      "valid_max": null,
-      "valid_min": null,
-      "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "urban_heat_land_surface_temp_c": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'lst_c' observation of ``UrbanHeatLoader`` on each grid cell, one input of the urban heat vulnerability index, on the squares of the index.",
+      "description": "The 'lst_c' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5137,34 +5094,14 @@
       "valid_max": null,
       "valid_min": null,
       "value_type": "numeric",
-      "version": "1"
-    },
-    "urban_heat_land_surface_temp_c_cell": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "direct",
-      "description": "The 'lst_c_cell' observation of ``UrbanHeatLoader``: the layer's land pixels averaged over each grid cell itself. For looking at the input; the index reads 'urban_heat_land_surface_temp_c', on its squares.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Grid cell land surface temperature, on the cell's own pixels",
-      "parameters_json": {},
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "celsius",
-      "valid_max": null,
-      "valid_min": null,
-      "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "urban_heat_local_climate_zone_ordered": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'lcz_rank' observation of ``UrbanHeatLoader`` on each grid cell, one input of the urban heat vulnerability index.",
+      "description": "The 'lcz_rank' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5177,14 +5114,14 @@
       "valid_max": 17.0,
       "valid_min": 1.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "urban_heat_ndbi": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'ndbi' observation of ``UrbanHeatLoader`` on each grid cell, one input of the urban heat vulnerability index, on the squares of the index.",
+      "description": "The 'ndbi' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5197,34 +5134,14 @@
       "valid_max": 1.0,
       "valid_min": -1.0,
       "value_type": "numeric",
-      "version": "1"
-    },
-    "urban_heat_ndbi_cell": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "direct",
-      "description": "The 'ndbi_cell' observation of ``UrbanHeatLoader``: the layer's land pixels averaged over each grid cell itself. For looking at the input; the index reads 'urban_heat_ndbi', on its squares.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Grid cell hot-season NDBI, on the cell's own pixels",
-      "parameters_json": {},
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "index",
-      "valid_max": 1.0,
-      "valid_min": -1.0,
-      "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "urban_heat_ndvi": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'ndvi_hot' observation of ``UrbanHeatLoader`` on each grid cell, one input of the urban heat vulnerability index, on the squares of the index.",
+      "description": "The 'ndvi_hot' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5237,34 +5154,14 @@
       "valid_max": 1.0,
       "valid_min": -1.0,
       "value_type": "numeric",
-      "version": "1"
-    },
-    "urban_heat_ndvi_cell": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "direct",
-      "description": "The 'ndvi_hot_cell' observation of ``UrbanHeatLoader``: the layer's land pixels averaged over each grid cell itself. For looking at the input; the index reads 'urban_heat_ndvi', on its squares.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Grid cell hot-season NDVI, on the cell's own pixels",
-      "parameters_json": {},
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "index",
-      "valid_max": 1.0,
-      "valid_min": -1.0,
-      "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "urban_heat_population_density_per_sqkm": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'pop_density' observation of ``UrbanHeatLoader`` on each grid cell, one input of the urban heat vulnerability index.",
+      "description": "The 'pop_density' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5277,57 +5174,34 @@
       "valid_max": null,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "urban_heat_sensitivity_index": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The mean of the 0 to 100 scores of: albedo, ndvi_hot, ndbi, lcz_rank, pop_density, popv_pct. Higher is more vulnerable.",
+      "description": "The 'legacy_sensitivity_index' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
       "name": "Grid cell heat sensitivity index",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "How the heat index scores an input over the city's range (``urban_heat``).\n\n``heat_normalisation`` is ``\"min_max\"`` (the published method) or ``\"robust\"``\n(the 5th to 95th percentile). Only cells at least ``heat_min_land_share`` land\nset the range; every cell still scores, clamped to it.",
-        "properties": {
-          "heat_min_land_share": {
-            "default": 0.5,
-            "maximum": 1.0,
-            "minimum": 0.0,
-            "title": "Heat Min Land Share",
-            "type": "number"
-          },
-          "heat_normalisation": {
-            "default": "min_max",
-            "enum": [
-              "min_max",
-              "robust"
-            ],
-            "title": "Heat Normalisation",
-            "type": "string"
-          }
-        },
-        "title": "HeatIndexParams",
-        "type": "object"
-      },
+      "parameters_json": {},
       "result_grain": "grid_cell",
       "status": "active",
       "unit": "score_0_100",
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "urban_heat_subnational_hdi": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'shdi' observation of ``UrbanHeatLoader`` on each grid cell, one input of the urban heat vulnerability index.",
+      "description": "The 'shdi' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5340,14 +5214,14 @@
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "urban_heat_vulnerable_pop_pct": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'popv_pct' observation of ``UrbanHeatLoader`` on each grid cell, one input of the urban heat vulnerability index.",
+      "description": "The 'popv_pct' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5360,7 +5234,7 @@
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "urban_sample_point_count": {
       "aggregation_method": "sum",
@@ -6748,34 +6622,6 @@
       {
         "dependency_role": "pop_density",
         "depends_on_slug": "sp_local_nh_avg_pop_density",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "urban_heat_guhvi": [
-      {
-        "dependency_role": "adaptive_capability",
-        "depends_on_slug": "urban_heat_adaptive_capability_index",
-        "metadata_json": {},
-        "weight": null
-      },
-      {
-        "dependency_role": "exposure",
-        "depends_on_slug": "urban_heat_exposure_index",
-        "metadata_json": {},
-        "weight": null
-      },
-      {
-        "dependency_role": "sensitivity",
-        "depends_on_slug": "urban_heat_sensitivity_index",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "urban_heat_guhvi_class": [
-      {
-        "dependency_role": "index",
-        "depends_on_slug": "urban_heat_guhvi",
         "metadata_json": {},
         "weight": null
       }
@@ -15015,34 +14861,10 @@
         "dependency_indicator_slug": null,
         "feature_type_slug": "grid_cell",
         "filters_json": {},
-        "input_alias": "cdr",
+        "input_alias": "value",
         "input_kind": "observation",
         "metadata_json": {},
-        "observation_attribute_key": "cdr",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "imr",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "imr",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "shdi",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "shdi",
+        "observation_attribute_key": "legacy_adaptive_capability_index",
         "required": true
       }
     ],
@@ -15067,34 +14889,10 @@
         "dependency_indicator_slug": null,
         "feature_type_slug": "grid_cell",
         "filters_json": {},
-        "input_alias": "heat_land_share",
+        "input_alias": "value",
         "input_kind": "observation",
         "metadata_json": {},
-        "observation_attribute_key": "heat_land_share",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "inside",
-        "input_kind": "feature_attribute",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "lst_c",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "lst_c",
+        "observation_attribute_key": "legacy_exposure_index",
         "required": true
       }
     ],
@@ -15102,37 +14900,13 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_adaptive_capability_index",
-        "feature_type_slug": null,
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
         "filters_json": {},
-        "input_alias": "adaptive_capability",
-        "input_kind": "indicator_result",
+        "input_alias": "value",
+        "input_kind": "observation",
         "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_exposure_index",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "exposure",
-        "input_kind": "indicator_result",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_sensitivity_index",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "sensitivity",
-        "input_kind": "indicator_result",
-        "metadata_json": {},
-        "observation_attribute_key": null,
+        "observation_attribute_key": "legacy_guhvi",
         "required": true
       }
     ],
@@ -15140,25 +14914,13 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_guhvi",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "index",
-        "input_kind": "indicator_result",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
         "dependency_indicator_slug": null,
         "feature_type_slug": "grid_cell",
         "filters_json": {},
-        "input_alias": "inside",
-        "input_kind": "feature_attribute",
+        "input_alias": "value",
+        "input_kind": "observation",
         "metadata_json": {},
-        "observation_attribute_key": null,
+        "observation_attribute_key": "legacy_guhvi_class",
         "required": true
       }
     ],
@@ -15190,20 +14952,6 @@
         "required": true
       }
     ],
-    "urban_heat_land_surface_albedo_cell": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "albedo_cell",
-        "required": true
-      }
-    ],
     "urban_heat_land_surface_temp_c": [
       {
         "asset_role": null,
@@ -15215,20 +14963,6 @@
         "input_kind": "observation",
         "metadata_json": {},
         "observation_attribute_key": "lst_c",
-        "required": true
-      }
-    ],
-    "urban_heat_land_surface_temp_c_cell": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "lst_c_cell",
         "required": true
       }
     ],
@@ -15260,20 +14994,6 @@
         "required": true
       }
     ],
-    "urban_heat_ndbi_cell": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "ndbi_cell",
-        "required": true
-      }
-    ],
     "urban_heat_ndvi": [
       {
         "asset_role": null,
@@ -15285,20 +15005,6 @@
         "input_kind": "observation",
         "metadata_json": {},
         "observation_attribute_key": "ndvi_hot",
-        "required": true
-      }
-    ],
-    "urban_heat_ndvi_cell": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "ndvi_hot_cell",
         "required": true
       }
     ],
@@ -15323,94 +15029,10 @@
         "dependency_indicator_slug": null,
         "feature_type_slug": "grid_cell",
         "filters_json": {},
-        "input_alias": "albedo",
+        "input_alias": "value",
         "input_kind": "observation",
         "metadata_json": {},
-        "observation_attribute_key": "albedo",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "heat_land_share",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "heat_land_share",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "inside",
-        "input_kind": "feature_attribute",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "lcz_rank",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "lcz_rank",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "ndbi",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "ndbi",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "ndvi_hot",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "ndvi_hot",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "pop_density",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "pop_density",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "popv_pct",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "popv_pct",
+        "observation_attribute_key": "legacy_sensitivity_index",
         "required": true
       }
     ],

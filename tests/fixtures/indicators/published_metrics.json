@@ -1284,10 +1284,10 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "urban_heat_ndbi_cell",
+        "slug": "urban_heat_ndbi",
         "label": "Map grid",
         "unit_label": "NDBI (-1 to 1)",
-        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+        "basis_note": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1445,10 +1445,10 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "urban_heat_ndvi_cell",
+        "slug": "urban_heat_ndvi",
         "label": "Map grid",
         "unit_label": "NDVI (-1 to 1)",
-        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+        "basis_note": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1469,10 +1469,10 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "urban_heat_land_surface_temp_c_cell",
+        "slug": "urban_heat_land_surface_temp_c",
         "label": "Map grid",
         "unit_label": "\u00b0C",
-        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+        "basis_note": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1613,10 +1613,10 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "urban_heat_land_surface_albedo_cell",
+        "slug": "urban_heat_land_surface_albedo",
         "label": "Map grid",
         "unit_label": "albedo (0 to 1)",
-        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+        "basis_note": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
