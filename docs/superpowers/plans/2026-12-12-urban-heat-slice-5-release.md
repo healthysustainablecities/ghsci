@@ -25,7 +25,7 @@
 
 ## Decisions in this plan (my calls; the first three change what users see)
 
-- **Season year when the project sets none** (spec §5; today's setting promises it, `settings/urban_heat.py:28`): the latest season that has ended. `heat_season` starts at `min(default_year, today.year)` (`default_year` = the project's `target_year`, which may be up to 2100, `project_config.py:126`) and steps back while that season has not ended — at most two steps, one MODIS read each (a December–March season seen in February has two unfinished seasons, `imagery/modis.py:110-118`). A year the user sets never moves (refused as today). The found year is kept in the pin, so a project prepared before its target season ends keeps the earlier season until "Check for source updates".
+- **Season year when the project sets none** (spec §5; today's setting promises it, `settings/urban_heat.py:28`): the latest season that has ended. `heat_season` starts at `min(default_year, today.year)` (`default_year` = the project's `target_year`, which may be up to 2100, `project_config.py:126`) and steps back while that season has not ended — at most two steps, one MODIS read each; a year Y is skipped unread while today < Y-05-01 (no season of Y can have ended, and `modis.search` needs all twelve months of Y-1, `modis.py:46-64`) (a December–March season seen in February has two unfinished seasons, `imagery/modis.py:110-118`). A year the user sets never moves (refused as today). The found year is kept in the pin, so a project prepared before its target season ends keeps the earlier season until "Check for source updates".
 - **Unset `metric_crs` (the default) = the region's UTM zone**, `resolve_metric_crs(region_4326, p.metric_crs)` (`roi/_geometry.py:806`), as `open_space.py:691` does. The reviewed path took the zone from the buffered region (`urban_heat.py:593`); the region gives the same zone except near a zone edge.
 - **Reset without a reset.** Stored drafts lose the five removed keys through `settings.draft.normalize_draft` (`_OBSOLETE_URBAN_HEAT_KEYS`, `draft.py:49,94`); `method` needs no healing (it never existed; `extra="forbid"`). Stored heat values from `reviewed` are retired by §6.2's check: a reviewed run's details hold no `method` (`urban_heat.py:582-587`; runner adds only `loader_code_version`, `runner.py:520-524`), and missing counts as different. Every project's data phase shows "settings changed" once after deploy.
 - **The method field is `advanced`**, like green's; `year` already is (`settings/urban_heat.py:26`), so the heat section has only advanced fields and shows both directly, with no Advanced fold (`settings-forms.spec.ts:31-34`).
@@ -47,21 +47,21 @@
 
 **Files:**
 - Modify:
-  - `src/ghsci/settings/urban_heat.py` (`method`; the five fields out), `settings/draft.py:49`
+  - `src/ghsci/settings/urban_heat.py` (`method`; the five fields out; `year`'s description, `:28`: "Empty: the latest hot season that has ended, up to the target year"), `settings/draft.py:49`
   - `orchestration/resolver/apply_resolution.py`: heat branch `:803-861` (adds `HeatSeasonLoader`; passes `method` to all four; `year` only if set, else `default_year = target_year`, both to `heat_season` only; `metric_crs` only if set, to `heat_season` only; `fetch_cache_dir = cache_root / "modis"`); `_SETTINGS_ONLY_IDS` `:185-201` gains `heat_season`; `climate_cache_dir` parameter → `cache_root`
   - `apply_provisioning.py`: registers the `heat_season` source (the harness's row, `legacy_runs.py:211-224`)
   - `launch/run_launcher.py`, `workflow/phase_thunks.py:663`, `orchestration/worker.py:146`: pass `cache_root`
   - `indicators/config.py:116-117`: drop the two seeds
-  - `loaders/builtins/heat_season.py`: `year: int | None = None`, `default_year: int | None = None` (validator: exactly one), `metric_crs: str | None = None`. `resolve_runtime_params` resolves the CRS (it needs only the region). The selector holds `year` or `default_year` as given, plus the resolved CRS; tag `heat_season_v2`, so gate-era pins (no year or CRS in their metadata) are not reused. `_source` finds the year as decided above and stores it in the pin's metadata; `derive` copies it and the CRS onto the sentinel.
+  - `loaders/builtins/heat_season.py`: `year: int | None = None`, `default_year: int | None = None` (validator: exactly one), `metric_crs: str | None = None`. `resolve_runtime_params` resolves the CRS (it needs only the region). The selector holds `year` or `default_year` as given, plus the resolved CRS, and `_source`'s `source_key` is that same selector of the params as given (the runner requires it, `runner.py:896-904`), never of the year found; tag `heat_season_v2`, so gate-era pins (no year or CRS in their metadata) are not reused. `_source` finds the year as decided above and stores it in the pin's metadata; `derive` copies it and the CRS onto the sentinel.
   - `loaders/builtins/_layer_roles.py`: `season_of(result) -> dict[str, Any]` (the sentinel's attributes) replaces `window_of` and `scale_of`
   - `loaders/builtins/_legacy_study.py:38-50`: `season_params(upstreams, *, method, owner)` returns `{"window", "legacy_scale_m", "metric_crs", "year"}`; the `metric_crs` argument and its refusal go (callers `_hot_season_legacy.py:49-50`, `_urban_heat_legacy.py:87-88`)
   - `hot_season.py`, `urban_heat.py`: `HEAT_SEASON` from `optional_upstream_loaders` to `upstream_loaders`; `HotSeasonParams.year` (`hot_season.py:88`), `UrbanHeatLoaderParams.year` (`urban_heat.py:152`) and both `metric_crs` become `None`-defaulted, filled by `season_params` (validated before the merge today, `_hot_season_legacy.py:48`, `urban_heat.py:421`)
-  - `testing/legacy_runs.py:200-241`: its own registration and wiring deleted; the config sets `urban_heat.method` and `urban_heat.year`
-  - `src/ghsci/i18n/app/{es,es.review}.json:212-238`: the five fields' `schema.UrbanHeatConfig.*` keys out; `method.title`, `method.description`, `method.option.legacy_ee`, `method.option.legacy_open` in
+  - `testing/legacy_runs.py:78-80` (`window_of`/`scale_of` → `season_of`) and `:200-241`: its own registration and wiring deleted; the config sets `urban_heat.method` and `urban_heat.year`
+  - `src/ghsci/i18n/app/{es,es.review}.json:212-238`: the five fields' `schema.UrbanHeatConfig.*` keys out; `method.title`, `method.description`, `method.option.legacy_ee`, `method.option.legacy_open` in; `year.description` reworded to match
   - `docs/architecture/specs/loaders/{heat_season,landsat_hot_season,s2_hot_season,urban_heat}.md` front matter (spec §6.6: with the code that changes each); `docs/architecture/CONFIGURATION_REFERENCE.md:107`
 - Regenerate: schema baseline (command in `tests/unit/config/test_schema_baseline_parity.py:30-33`), `make generate-api`
-- Tests this task breaks, fixed here: `test_hot_season_layers.py:420`, `tests/unit/assets/test_impact.py:236-256`, `tests/unit/assets/test_asset_graph.py:81-98` (loader set gains `heat_season`), `test_urban_heat_indicators.py:209`, `test_urban_heat_loader.py:851-931`, `test_legacy_study.py:50-66`, the season fixtures of `test_urban_heat_legacy.py:69` and `test_hot_season_legacy_routes.py:69` (+ `metric_crs`, `year`), `test_hot_season_legacy_routes.py:102-106` (unset CRS now runs), `test_heat_season_loader.py:150-163` (selector; EPSG:3857 now refused by the coverage check — use a UTM code), `test_worker_ipc.py:320`, `test_resolver_uses_raster_grid_chain.py:178,1532-1542`, `test_gtfs_coverage_basis.py:100`, `test_custom_areas_add_up.py:394-400` (online set gains `heat_season`), `tests/integration/test_urban_heat_reapply.py` (ported to `legacy_open` with `HeatSeasonLoader` and stubbed reads; it runs the composites without a season today), `tests/e2e/test_reference_project_layout_parity.py:70-82,131` (runs heat under `legacy_open` with open stubs — no Earth Engine; stubs for `modis`, the Landsat/Sentinel-2 reads and `heat_inputs`), `svelte/tests/e2e/deterministic/settings-forms.spec.ts:23-43`
-- New tests: `tests/unit/test_urban_heat_resolution.py` (helpers `make_project_config` and `resolve_apply_args` as `test_green_space_resolution.py` uses them), additions to `tests/unit/test_heat_season_loader.py` (its seams `_source(params, today, pin)`, `_resolved`, `_region`, `:37-75`), `tests/unit/config/` (draft)
+- Tests this task breaks, fixed here: `test_hot_season_layers.py:420`, `tests/unit/assets/test_impact.py:236-256`, `tests/unit/assets/test_asset_graph.py:81-98` (loader set gains `heat_season`), `test_urban_heat_indicators.py:209`, `test_urban_heat_loader.py:851-931`, `test_legacy_study.py:50-66`, the season fixtures of `test_urban_heat_legacy.py:69` and `test_hot_season_legacy_routes.py:69` (+ `metric_crs`, `year`), `test_hot_season_legacy_routes.py:102-106` (unset CRS now runs), `test_heat_season_loader.py:12,150-163,175-181` (`season_of`; selector; EPSG:3857 now refused by the coverage check — use EPSG:3003, which covers the test region in zone 32, `tests/_support/sentinel2.py:42`), `test_worker_ipc.py:320`, `test_resolver_uses_raster_grid_chain.py:178,1532-1542`, `test_gtfs_coverage_basis.py:100`, `test_custom_areas_add_up.py:394-400` (online set gains `heat_season`), `tests/integration/test_urban_heat_reapply.py` (ported to `legacy_open` with `HeatSeasonLoader` and stubbed reads; it runs the composites without a season today), `tests/e2e/test_reference_project_layout_parity.py:70-82,131` (runs heat under `legacy_open` with open stubs — no Earth Engine; stubs for `modis`, the Landsat/Sentinel-2 reads and `heat_inputs`), `svelte/tests/e2e/deterministic/settings-forms.spec.ts:23-43`
+- New tests: `tests/unit/test_urban_heat_resolution.py` (`make_project_config` from `tests/_support/factories.py`; `resolve_apply_args` on a real backend, `_db.open_project_backend`, as `test_resolver_population_source.py:53-65` does; CRS as `CRSReference(id=...)`, `factories.py:123`), additions to `tests/unit/test_heat_season_loader.py` (its seams `_source(params, today, pin)`, `_resolved`, `_region`, `:37-75`), `tests/unit/config/` (draft)
 
 **Interfaces:**
 - Produces: `UrbanHeatConfig.method: Literal["legacy_ee", "legacy_open"] = "legacy_ee"`, `json_schema_extra={"x-ui": {"advanced": True, "enumNames": ["Legacy method on Earth Engine", "Legacy method on open data"]}}` (a list in `enum` order: `api/vocabulary.py:126-132` zips strictly). `season_of(result) -> dict[str, Any]` with keys `window`, `scale_m`, `metric_crs`, `year`. `season_params(upstreams, *, method, owner) -> dict[str, Any]`.
@@ -105,11 +105,12 @@ def test_heat_season_is_an_upstream_of_every_heat_loader():
         assert loader.spec.required is False
 
 # test_heat_season_loader.py (stubbed monthly means: NORTH peaks Jun-Sep, SOUTH Dec-Mar)
+def test_a_year_not_yet_begun_is_not_read(): ...                   # default 2026, today 2026-02-01: no MODIS read for 2026
 def test_unset_crs_is_the_regions_utm_zone(): ...                 # Turin region → EPSG:32632 in the selector
 def test_default_year_steps_back_while_its_season_runs():          # NORTH, default 2026, today 2026-07-01
     assert pin_year(_source(params(default_year=2026), date(2026, 7, 1), None)) == 2025
 def test_default_year_steps_back_twice_across_december():          # SOUTH, default 2026, today 2026-02-01
-    assert pin_year(_source(params(default_year=2026, months=SOUTH), date(2026, 2, 1), None)) == 2024
+    assert pin_year(_source(params(default_year=2026), date(2026, 2, 1), None)) == 2024   # months=SOUTH fixture
 def test_a_future_target_year_starts_this_year():                  # NORTH, default 2030, today 2026-12-12
     assert pin_year(_source(params(default_year=2030), date(2026, 12, 12), None)) == 2026
 def test_a_set_year_never_moves():
@@ -133,7 +134,7 @@ def test_old_heat_draft_heals():
     assert draft["urban_heat"] == {"year": 2024}
 ```
 
-(`params`, `pin_year`, `season_result` = small helpers added beside the existing seams.)
+(`params`, `pin_year`, `season_result` = small helpers added beside the existing seams; the NORTH/SOUTH monthly means are a fixture patching the MODIS read, not a params field — `extra="forbid"`.)
 - [ ] **Step 2: Run** `pytest tests/unit/test_urban_heat_resolution.py tests/unit/test_heat_season_loader.py tests/unit/test_legacy_study.py tests/unit/config -q` → FAIL.
 - [ ] **Step 3: Implement** as in Files and Interfaces.
 - [ ] **Step 4: Run** the tests; regenerate the baseline and API files; `make lint type-check test-fast test-pre-merge`, `pytest tests/e2e/test_reference_project_layout_parity.py`, `npm --prefix svelte run check`, the settings e2e spec → all green.
@@ -142,7 +143,7 @@ def test_old_heat_draft_heals():
 ### Task 2: Retire heat on a method change (§6.2)
 
 **Files:**
-- Modify: `apply_provisioning.py` (`provision_apply` `:234`, beside the GTFS retire `:525-536`), called only when the run's loader list holds `UrbanHeatLoader` (so an indicator-only build never retires)
+- Modify: `apply_provisioning.py` (`provision_apply` `:234`, beside the GTFS retire `:525-536`)
 - Test: `tests/unit/test_heat_method_change.py` (new)
 
 **Interfaces:**
@@ -170,7 +171,6 @@ def test_values_from_before_the_release_are_retired(pb):
 def test_no_heat_retires_nothing(pb):
     assert _retire_heat_of_other_method(pb, "legacy_ee") is False
 
-def test_an_indicator_only_build_retires_nothing(pb): ...   # provision_apply without UrbanHeatLoader in the list
 ```
 
 (`write_heat`, `current_heat`, `no_current*` = helpers over the storage calls above, in the test file.)
@@ -208,7 +208,7 @@ def test_every_input_slug_has_a_map(): ...                 # the ten input slugs
 ### Task 4: Delete `reviewed` (§6.5)
 
 **Files:**
-- Modify: `loaders/builtins/_layer_roles.py:26` (`HeatMethod = Literal["legacy_open", "legacy_ee"]`; no default on `HotSeasonParams.method` `hot_season.py:115-116` and `UrbanHeatLoaderParams.method` `urban_heat.py:176`), `hot_season.py` (CHELSA season, `season`/`season_start_month`/`monthly_tasmax`/fetch-cache params `:91-112`, reviewed selector/source/runtime/derive, per-sensor helpers legacy does not call), `urban_heat.py` (reviewed returns and derive path `:428-692`, period check, `_LAND_SEEN_SHARE`, docstring), `imagery/lcz.py` (`clip`, `heat_rank`, `cell_rank`: only the reviewed path uses them), `imagery/modis.py` (receives `SEASON_MONTHS`, `hottest_start_month`), `apply_provisioning.py` (`HEAT_DATASETS["chelsa"]` `:89-95`; CHELSA in the `urban_heat` citation `:493-504`), `api/routes/assets.py:67,495-496` (`CLIMATE_SEASON`), `reports/build.py:108-117` (`_HEAT_CITATION`: MODIS, Landsat on USGS/Planetary Computer, Sentinel-2, RUB LCZ, WorldPop, GUHVI assets, Earth Engine), `reports/about.py:83-100` (read the legacy details: `scene_ids`, `method`, `inputs`), `indicators/_metric_labels.py:93-95` (basis: "legacy's grid: 1 km, 100 m under 25 km²"), `src/ghsci/i18n/messages/{en,es,es.review}.json` (`about_imagery_heat`), loader spec front matter `docs/architecture/specs/loaders/{landsat_hot_season,s2_hot_season,urban_heat}.md` (`season`, `season_start_month`, `monthly_tasmax` out)
+- Modify: `loaders/builtins/_layer_roles.py:26` (`HeatMethod = Literal["legacy_open", "legacy_ee"]`; no default on `HotSeasonParams.method` `hot_season.py:115-116` and `UrbanHeatLoaderParams.method` `urban_heat.py:176`), `hot_season.py` (CHELSA season, `season`/`season_start_month`/`monthly_tasmax`/fetch-cache params `:91-112`, reviewed selector/source/runtime/derive, per-sensor helpers legacy does not call), `urban_heat.py` (reviewed returns and derive path `:428-692`, period check, `_LAND_SEEN_SHARE`, docstring), `_hot_season_legacy.py:4` (docstring names CHELSA), `imagery/lcz.py` (`clip`, `heat_rank`, `cell_rank`: only the reviewed path uses them), `imagery/modis.py` (receives `SEASON_MONTHS`, `hottest_start_month`), `apply_provisioning.py` (`HEAT_DATASETS["chelsa"]` `:89-95`; CHELSA in the `urban_heat` citation `:493-504`), `api/routes/assets.py:67,495-496` (`CLIMATE_SEASON`), `reports/build.py:108-117` (`_HEAT_CITATION`: MODIS, Landsat on USGS/Planetary Computer, Sentinel-2, RUB LCZ, WorldPop, GUHVI assets, Earth Engine), `reports/about.py:83-100` (read the legacy details: `scene_ids`, `method`, `inputs`), `indicators/_metric_labels.py:93-95` (basis: "legacy's grid: 1 km, 100 m under 25 km²"), `src/ghsci/i18n/messages/{en,es,es.review}.json` (`about_imagery_heat`), loader spec front matter `docs/architecture/specs/loaders/{landsat_hot_season,s2_hot_season,urban_heat}.md` (`season`, `season_start_month`, `monthly_tasmax` out)
 - Delete: `imagery/chelsa.py`; reviewed-only tests `tests/unit/test_hot_season_layers.py`, `test_urban_heat_loader.py`, the CHELSA parts of `test_imagery_heat_inputs.py` (the `hottest_start_month` tests `:38-41` move to the modis tests), `test_hot_season_legacy_routes.py:35-46,117-122`, `test_imagery_value_pins.py:22-30`, `test_urban_heat_legacy.py:362-375` (`test_reviewed_retires_legacy_results`), `tests/contract/test_urban_heat_loader_contract.py:107`, `tests/_support/sentinel2.py` (`chelsa_months`, `run_heat`, `run_hot_season`), `tests/integration/test_urban_heat_live.py`, `test_urban_heat_40m_live.py`, CHELSA rows in `tests/unit/test_assets_reads.py`, tests of the deleted `lcz` helpers; `tests/e2e/test_reference_project_layout_parity.py`'s `chelsa`/`lcz.clip` monkeypatches
 - Port, not delete: `tests/unit/test_urban_heat_source_pins.py` (ages, `_grdi_source`, `_lcz_source` under `legacy_open`)
 - Test: `tests/unit/test_heat_reviewed_removed.py` (new)
@@ -232,8 +232,8 @@ def test_reviewed_heat_is_gone():
 ### Task 5: Interface (§6.6)
 
 **Files:**
-- Modify: `api/routes/assets.py` (`_heat_reads` `:416-450` rewritten from the legacy details per method: `inputs` holds `earth_engine`/`worldpop_gp_100m`/`guhvi_coastlines`…, `heat_inputs.py:76-81,115-120`; Earth Engine credit per layer `:476-481`: `landsat_hot_season` under `legacy_ee` → `EARTH_ENGINE_LANDSAT`, `s2_hot_season` → `EARTH_ENGINE_SENTINEL2`, heat no longer through green's `EARTH_ENGINE_METHODS`; `heat_season` listed as a MODIS read), `apply_provisioning.py:61-68,89-95` (`EARTH_ENGINE_LANDSAT`; `HEAT_DATASETS` for MODIS, RUB LCZ, WorldPop GP 100 m, GUHVI SHDI/IMR/coastlines, OSM water), `loaders/pins.py:17-28` (as needed), `svelte/src/lib/workflow/vocabulary.ts` (`heat_season` in `STEPS` `:57-72`, `FETCHED_ROLES` `:84-90`, `LOADER_ORDER` before the composites `:94-109`, `LOADER_NOUNS` `:280-292`), `svelte/messages/{en,es,es.review}.json` (the step noun), run details: `not_checked_against_legacy` with its reason where run details render (as found)
-- Test: `tests/unit/test_assets_reads.py`, `tests/unit/assets/test_impact.py`, `tests/e2e/test_assets_endpoint.py`
+- Modify: `api/routes/assets.py` (`_heat_reads` `:416-450` rewritten from the legacy details per method: `inputs` holds `earth_engine`/`worldpop_gp_100m`/`guhvi_coastlines`…, `heat_inputs.py:76-81,115-120`; Earth Engine credit per layer `:476-481`: `landsat_hot_season` under `legacy_ee` → `EARTH_ENGINE_LANDSAT`, `s2_hot_season` → `EARTH_ENGINE_SENTINEL2`, heat no longer through green's `EARTH_ENGINE_METHODS`; `heat_season` listed as a MODIS read), `apply_provisioning.py:61-68,89-95` (`EARTH_ENGINE_LANDSAT`; `HEAT_DATASETS` for MODIS, RUB LCZ, WorldPop GP 100 m, GUHVI SHDI/IMR/coastlines, OSM water), `loaders/pins.py:17-28` (as needed), `svelte/src/lib/workflow/vocabulary.ts` (`heat_season` in `STEPS` `:57-72`, `FETCHED_ROLES` `:84-90`, `LOADER_ORDER` before the composites `:94-109`, `LOADER_NOUNS` `:280-292`), `svelte/messages/{en,es,es.review}.json` (the step noun), run details: `not_checked_against_legacy` with its reason where run details render (as found); the `urban_heat` source row is per method (`upstream_version=method`, citation per method: `legacy_ee` names MODIS, Landsat and Sentinel-2 on Earth Engine, RUB LCZ, WorldPop GP 100 m, the GUHVI assets; `legacy_open` names the open copies), because `register_or_get_source` never updates a stored row (`storage/duckdb/source_catalog.py:64-73`) and credits read the rows (`catalog/attribution.py:77-80,252`); `project_credits` credits only the row of the project's current method
+- Test: `tests/unit/test_assets_reads.py`, `tests/unit/assets/test_impact.py`, `tests/e2e/test_assets_endpoint.py`, the credits tests (as found beside `catalog/attribution.py`)
 
 - [ ] **Step 1: Failing tests**
 
@@ -251,6 +251,12 @@ def test_heat_inputs_are_listed_under_each_method():
     for method in ("legacy_ee", "legacy_open"):
         names = {r.dataset for r in heat_reads(legacy_details(method))}
         assert {"MODIS", "LCZ", "WorldPop", "GUHVI", "water"} <= names   # names as registered
+
+def test_credits_follow_the_current_method(pb):
+    register_old_reviewed_urban_heat_row(pb)          # the CHELSA citation of today
+    provision_apply(make_project_config(urban_heat={"method": "legacy_ee"}), pb)
+    text = credits_text(project_credits(pb, ...))
+    assert "CHELSA" not in text and "Earth Engine" in text and "MODIS" in text
 ```
 
 (`heat_layers`, `legacy_details` = fixtures in `test_assets_reads.py`, built from real legacy details.)
