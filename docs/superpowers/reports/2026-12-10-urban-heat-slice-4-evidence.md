@@ -1,70 +1,87 @@
-# Urban heat slice 4 — evidence for the owner's pass values
+# Urban heat slice 4 — evidence
 
-**Goal.** Measure `legacy_open` against legacy's seven reference runs and the Turin
-budget, so the owner can set pass values per output (spec §6.9). `legacy_ee` has not
-run: it waits for the owner's word.
-
-**Run.** 2026-12-11, branch `feat/heat-legacy-open-port` at `baa71c13`, each city on an
-empty folder through `legacy_runs.run_heat` (open route), shared download cache across
-cities. Outcomes are `legacy_reference.compare_heat` (point [95 % block-bootstrap
-interval]); parity is `legacy_reference.parity` (cells off by more than 1e-4 on
-legacy's grid).
+**Goal.** Check both routes against legacy by method (spec §6.9, revised 2026-12-11):
+`legacy_ee` must reproduce legacy's cells within 1e-4; `legacy_open` uses legacy's
+method on open data, so its figures against legacy are evidence, not a gate. Also
+Turin against the time budget (§6.8).
 
 ## Built vs not built
 
-- Built: the parity rule, the pass-value gate (skips while `heat_pass_values.json` is
-  `{}`), the Turin budget test, this evidence.
-- Not built: the gates themselves (need the owner's values), every `legacy_ee` run.
+- Built: the parity rule; the method tests on legacy's own inputs
+  (`tests/unit/test_legacy_heat_method.py`, 42 tests); Earth Engine's own reads (one
+  pixel export, `reduceRegions` at the cells, its clip mask at region edges); the Turin
+  budget test; this evidence. Pass values were removed (owner, 2026-12-11).
+- Not built: none of the slice's code. Not run on the owner's word yet: the Earth
+  Engine tests (`test_heat_layers_live.py` `legacy_ee`, `test_heat_budget_live.py[legacy_ee]`,
+  `test_percentile_against_earth_engine`).
 
-## Turin budget (spec §6.8) — FAILS for `legacy_open`
+## `legacy_ee` (scratch driver, 2026-12-11, before the review fix)
 
-| Step | First run (s) |
-|---|---|
-| region | 0.5 |
-| heat_season | 47.1 |
-| landsat_hot_season | 271.0 |
-| s2_hot_season | 59.3 |
-| raster_grid | 15.9 |
-| urban_heat | 276.9 |
-| **total** | **670.6** (budget 600) |
+Seven cities with the 1 km GHS-POP 2025 raster legacy read, cells off by more than
+1e-4 on legacy's grid: 0 in every input in every city; `hsi`/`aci`/`guhvi` 0 in jib,
+olo, sdq, tll, wlg; lp 1 cell (2.1e-4); cph 3 adjacent edge cells (Earth Engine's
+clip mask there is 144/255 where ours reads 146/255 — every input score matches;
+likely a sliver of the region's shape, not chased). `guhvi_class` and
+`class5_membership` agree in all seven. 44–114 s a city.
+
+## Turin budget (spec §6.8), `legacy_open`, empty caches — 607 s, over by 7 s
+
+| Step | Slice 3 (s) | 2026-12-11 (s) | 2026-12-12 (s) |
+|---|---|---|---|
+| region | 0.5 | 0.5 | 0.5 |
+| heat_season | 0.3 | 47.1 | 59.3 |
+| landsat_hot_season | 302.8 | 271.0 | 265.4 |
+| s2_hot_season | 96.9 | 59.3 | 57.2 |
+| raster_grid | 8.7 | 15.9 | 70.8 |
+| urban_heat | 219.4 | 276.9 | 153.5 |
+| **total** | 629 | 670.6 | **606.7** (budget 600) |
 
 Rerun: 3.9 s, every step reused (budget 60 s): passes.
-Slice 3 measured 629 s with `heat_season` at 0.3 s; here it is 39–51 s in every city.
-Not yet explained.
 
-## Seven cities, `legacy_open`
+**`heat_season`'s 40–60 s, explained.** It is MODIS read cold from Planetary Computer
+(five years of monthly means), kept afterwards per region, year and scale. Slice 3's
+profile ran with the default deployment cache, which already held Turin's means: its
+0.3 s was a read of the kept copy. The seven cities below ran with the download store
+of the earlier runs: `heat_season` 0.4–1.9 s in every city. `raster_grid` varies with
+the GHS-POP tile download (16 s, then 71 s on 2026-12-12, after the fetch revision moved).
+Landsat on USGS is the larger part either way.
 
-Wall time (s): cph 1186, jib 1195, lp 1161, olo 682, sdq 299, tll 676, wlg 631
-(`urban_heat` 42–605 s of it).
+## Seven cities, `legacy_open` (2026-12-12, `19c4c88c`)
 
-### Inputs — read from the same sources as legacy
+Fresh project folders, shared download store. First-run seconds (jib's first run
+failed on a USGS disconnect; its rerun reused the satellite steps):
 
-| Output | Cities | CCC (point) | |bias| |
-|---|---|---|---|
-| lst | 7/7 PASS | 1.000 | ≤ 0.002 K |
-| lsa | 7/7 PASS | 1.000 | 0.000 |
-| ndvi, ndbi | all | 0.994–1.000 | ≤ 0.003 |
-| lcz, shdi, imr | all | 1.000, 0 cells off | 0 |
-| hei | 7/7 PASS | 1.000 | ≤ 0.11 |
+| City | landsat | s2 | raster_grid | urban_heat | total |
+|---|---|---|---|---|---|
+| cph | 99.3 | 8.1 | 35.8 | 29.1 | 173 |
+| lp | 113.5 | 8.1 | 3.2 | 18.5 | 146 |
+| olo | 167.2 | 11.4 | 43.5 | 29.4 | 253 |
+| sdq | 53.0 | 8.6 | 8.6 | 26.1 | 99 |
+| tll | 179.9 | 18.0 | 28.1 | 44.9 | 273 |
+| wlg | 145.1 | 12.9 | 7.9 | 58.2 | 228 |
 
-Parity (1e-4): `lsa`, `lcz`, `shdi`, `imr` 0 cells off everywhere; `lst` off by ≤ 0.0055 K
-in up to 188/353 cells (wlg); `ndvi`/`ndbi` off by ≤ 0.17 (tll).
+Inputs read from legacy's own sources agree: `lst`, `lsa`, `lcz`, `shdi`, `imr` CCC
+1.000 in all seven (`lsa`, `lcz`, `shdi`, `imr` 0 cells off; `lst` ≤ 0.0055 K);
+`ndvi`/`ndbi` 0.994–1.000; `hei` 1.000.
 
-### Population inputs and what they feed
+Population inputs come from other data (GHS-POP R2023A 100 m, WorldPop R2025A ages):
 
-| City | popd CCC | popv CCC | cdr CCC | hsi CCC | aci CCC | guhvi CCC / bias | class κw | class-5 κ |
+| City | popd | popv | cdr | hsi | aci | guhvi CCC / bias | class κw | class-5 κ |
 |---|---|---|---|---|---|---|---|---|
-| cph | 0.900 | 0.152 | 0.000 | 0.843 | 0.850 | 0.952 / −1.7 | 0.963 | 0.931 |
-| jib | 0.951 | 0.000 | 0.000 | 0.909 | 0.696 | 0.909 / +5.7 | 0.837 | 0.759 |
-| lp | 0.878 | 0.000 | 0.000 | 0.835 | 0.835 | 0.976 / −1.1 | 0.923 | 0.769 |
-| olo | 0.941 | 0.004 | 0.000 | 0.650 | −0.132 | 0.714 / +5.1 | 0.742 | 0.764 |
-| sdq | 0.857 | 0.019 | 0.402 | 0.651 | 0.869 | 0.883 / −1.3 | 0.757 | 0.782 |
-| tll | 0.906 | 0.038 | 0.000 | 0.783 | 0.381 | 0.933 / +2.0 | 0.905 | 0.805 |
-| wlg | 0.818 | −0.073 | 0.274 | 0.752 | 0.116 | 0.849 / +3.6 | 0.816 | 0.843 |
+| cph | 0.859 | 0.150 | 0.000 | 0.834 | 0.837 | 0.956 / −2.2 | 0.947 | 0.909 |
+| jib | 0.903 | 0.007 | 0.000 | 0.794 | 0.874 | 0.934 / +4.8 | 0.878 | 0.646 |
+| lp | 0.691 | 0.000 | 0.000 | 0.753 | 0.836 | 0.966 / −1.8 | 0.924 | 0.791 |
+| olo | 0.913 | 0.012 | 0.000 | 0.540 | 0.221 | 0.712 / +5.6 | 0.732 | 0.794 |
+| sdq | 0.785 | 0.011 | 0.338 | 0.600 | 0.853 | 0.875 / −2.0 | 0.776 | 0.800 |
+| tll | 0.882 | 0.055 | 0.000 | 0.832 | 0.491 | 0.953 / +0.2 | 0.924 | 0.747 |
+| wlg | 0.795 | −0.056 | 0.206 | 0.728 | 0.404 | 0.897 / +1.9 | 0.857 | 0.882 |
 
-Study decisions on guhvi: 0 PASS, 3 INCONCLUSIVE, 4 FAIL.
+`popd` now reads the 100 m clip on the product's own pyramid (an 8 × 8 block mean at
+1 km, as Earth Engine reads GHS-POP); before the review fix a small city's clip was
+read one pixel a cell. The differences against legacy are those of the data: the
+method on legacy's own inputs is checked by the method tests.
 
-## Finding before any pass value: `popv` and `cdr` do not have legacy's shape
+## Why `popv` and `cdr` do not have legacy's shape on the open route
 
 Checked on lp, jib and cph (values on legacy's cells):
 
@@ -97,20 +114,35 @@ boundary:
 - cph varies on our side because R2025A splits Copenhagen into several units.
 
 So `popv` and `cdr` on `legacy_open` differ from legacy by source, as expected, and
-the flat values are faithful to R2025A. No code change. The `hsi`, `aci`, `guhvi` and
-class numbers above are therefore the open route's real agreement, and are evidence
-for pass values. The `popv` recipe difference (sum of ages vs a separate total) goes to
-`METHOD_REVIEW_URBAN_HEAT.md`.
+the flat values are faithful to R2025A. No code change. The `popv` recipe difference
+(sum of ages vs a separate total) is in `METHOD_REVIEW_URBAN_HEAT.md`.
+
+## Slice review (2026-12-12)
+
+Adversarial review of `fb2b2106^..ca66ce7a`:
+
+- Critical, fixed (`ca66ce7a`): a population clip was read on its own pyramid, not its
+  product's, so a 100 m clip under ~1,200 px read one pixel (or a 2×2/4×4 block) per
+  1 km cell, with blocks counted from the clip's corner; both routes. Clips now carry
+  the product's size and corner as GeoTIFF tags; fetch revisions moved (ghsl 3,
+  worldpop 4).
+- Important, declined: re-hashing `source_path` in heat. The grid's step identity is
+  the file's SHA-256, re-resolved every apply before reuse, so a changed or missing
+  file fails at `raster_grid` by name.
+- Minor, deferred: density of an upload in a projection that does not keep area
+  (EPSG:3857) is off by 1/cos²(lat); `density_range` loops per native pixel in Python
+  for rasters in degrees (slow, correct); age clips are read at the clip's size, which
+  is harmless while the age bands are 1 km.
+- Harness fix found by this run (`19c4c88c`): `legacy_runs.legacy_cells` read
+  `<folder>/cache` instead of the run's cache, downloaded the water polygons again and
+  failed the pin check.
 
 ## Recommendation
 
-1. Set `legacy_open` pass values from the tables above. The population inputs differ by
-   source, so the index can only meet values below the study's (guhvi CCC 0.71–0.98
-   across cities, class κw 0.74–0.96).
-2. Explain the `heat_season` 40–50 s, then decide on the budget (670 s vs 600 s).
-3. `legacy_ee` runs (seven cities + Turin) on the owner's word, independent of 1–2.
-
-Also found: in a fresh process, `legacy_runs.legacy_cells` on a run that `run_heat`
-reused entirely can fail with "the database was closed while this statement ran"
-(it reads the population layer lazily through the closed runner). It is a harness
-fault, not the loader's; it is tracked for the slice's review.
+1. Earth Engine runs on the owner's word: `test_heat_layers_live.py` `legacy_ee`,
+   `test_heat_budget_live.py[legacy_ee]`, `test_percentile_against_earth_engine` —
+   the seven-city scratch run above passed before the review fix, which changes no
+   Earth Engine read but the population clip's.
+2. The `legacy_open` budget: 607 s on empty caches is network-bound (Landsat on USGS
+   265 s, MODIS 59 s, GHS-POP tiles 71 s). Either raise the budget to the measured
+   range or accept it; no code change makes a cold USGS read faster.
