@@ -267,3 +267,15 @@ def test_heat_pins_are_named_as_the_data_page_names_them() -> None:
         "lcz": HEAT_DATASETS["lcz"].title,
         "age_structure": HEAT_DATASETS["worldpop_age"].title,
     }
+
+
+def test_without_the_download_store_the_error_says_how_to_fix(tmp_path: Path) -> None:
+    """``legacy_open`` keeps the water polygons in the download store: with the cache
+    off the run stops and names the setting that turns it on."""
+    from ghsci.loaders.builtins.urban_heat import UrbanHeatLoaderParams
+
+    p = UrbanHeatLoaderParams.model_validate(_params(tmp_path, {}))
+    with pytest.raises(ValueError, match="GHSCI_CACHE__ENABLED"):
+        _urban_heat_legacy.water_source(
+            p, None, cache_catalog_path=None, cache_enabled=False, force=False
+        )

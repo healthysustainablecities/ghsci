@@ -297,3 +297,19 @@ def test_the_sentinel_holds_year_and_crs(
     batch = HeatSeasonLoader().derive(ctx, {"region": _region()})
     season = season_of(s2.upstream("heat_season", list(batch.features)))
     assert season["year"] == 2025 and season["metric_crs"] == "EPSG:32632"
+
+
+@pytest.mark.parametrize("method", ["legacy_ee", "legacy_open"])
+def test_a_season_year_whose_modis_has_not_ended_is_refused_by_name(
+    monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """legacy ranks a season of Y on MODIS through the end of Y-1: a later year is
+    refused by name before any catalogue or Earth Engine call."""
+
+    def unreachable(cls: Any, p: Any, year: int) -> list[float]:
+        raise AssertionError("MODIS was read")
+
+    monkeypatch.setattr(HeatSeasonLoader, "_monthly", classmethod(unreachable))
+    with pytest.raises(ValueError, match="2027") as err:
+        _source(_resolved(method, year=2027), today=date(2026, 12, 12))
+    assert "2026-12-31" in str(err.value)

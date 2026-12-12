@@ -16,7 +16,7 @@ from __future__ import annotations
 import ast
 import json
 import math
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -107,14 +107,7 @@ _GREEN_CITATION = (
 )
 _HEAT_CITATION = (
     "Turner R, Higgs C, Sun C, et al. Urban Climate 2025;64:102716. "
-    "https://doi.org/10.1016/j.uclim.2025.102716; MODIS MOD11A1 v6.1 (NASA LP DAAC); "
-    "Landsat 8 courtesy of the U.S. Geological Survey, through Google Earth Engine, "
-    "USGS or Microsoft Planetary Computer; contains modified Copernicus Sentinel "
-    "data, through Google Earth Engine or Earth Search (Element 84); global local "
-    "climate zone map v3 (Demuzere et al. 2022); WorldPop age structure; GRDI v1 "
-    "(CIESIN, Columbia University, https://doi.org/10.7927/3xxe-ap97), whose SHDI "
-    "layer derives from Global Data Lab's SHDI v4.0 (https://globaldatalab.org); "
-    "GUHVI assets (Turner et al. 2025)"
+    "https://doi.org/10.1016/j.uclim.2025.102716"
 )
 _SHARES = (
     "pop_pct_all_cities_walkability_above_median",
@@ -142,6 +135,24 @@ REPORT_SLUGS: frozenset[str] = frozenset(
 _GRID_SLUGS = REPORT_SLUGS - _AREA_SLUGS
 
 
+def imagery_credits(maps: Collection[str], heat_method: str | None) -> list[str]:
+    """The imagery maps' credits: green's, then heat's (the paper, and the data the
+    run's ``heat_method`` read)."""
+    from ghsci.orchestration.resolver.apply_provisioning import heat_citation
+
+    heat = _HEAT_CITATION
+    if heat_method is not None:
+        heat += "; " + heat_citation(heat_method)["attribution"]
+    return [
+        citation
+        for present, citation in (
+            ("green_cover" in maps or "green_space_access" in maps, _GREEN_CITATION),
+            ("land_surface_temperature" in maps, heat),
+        )
+        if present
+    ]
+
+
 def build_context(
     snapshot: GenerationSnapshot,
     project: ProjectConfig,
@@ -150,6 +161,7 @@ def build_context(
     local_path: Callable[[str, str], str] | None = None,
     green_spaces: Sequence[Any] = (),
     methodology: str | None = None,
+    heat_method: str | None = None,
 ) -> ReportContext:
     """The report context of ``project``'s published ``snapshot``.
 
@@ -264,14 +276,7 @@ def build_context(
     ]
     thresholds = reference.thresholds
     season = _hot_season(snapshot) if "land_surface_temperature" in maps else ("", "")
-    imagery_citations = [
-        citation
-        for present, citation in (
-            ("green_cover" in maps or "green_space_access" in maps, _GREEN_CITATION),
-            ("land_surface_temperature" in maps, _HEAT_CITATION),
-        )
-        if present
-    ]
+    imagery_citations = imagery_credits(maps, heat_method)
     areas = None
     if by_areas:
         people = results.get(AREA_POPULATION_SLUG, {})

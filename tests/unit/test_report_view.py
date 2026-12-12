@@ -882,3 +882,26 @@ def test_the_about_page_counts_each_scene_once_and_names_the_deprivation_layers(
         if item["label"] == "Green space and urban heat inputs"
     ]
     assert f"SHDI and IMR: {deprivation}" in body
+
+
+def test_the_heat_run_method_is_what_the_run_recorded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from ghsci.reports import about
+
+    heat = SimpleNamespace(slot_name="urban_heat")
+    green = SimpleNamespace(slot_name="greenness")
+    backend = SimpleNamespace(
+        source_catalog=SimpleNamespace(list=lambda: [green, heat])
+    )
+    details = {"urban_heat": {"method": "legacy_open"}, "greenness": {"year": 2025}}
+    monkeypatch.setattr(
+        about,
+        "run_of",
+        lambda b, r, g: SimpleNamespace(details_json=details[r.slot_name]),
+    )
+    assert about.heat_run_method(backend, "gen") == "legacy_open"
+    monkeypatch.setattr(about, "run_of", lambda b, r, g: None)
+    assert about.heat_run_method(backend, "gen") is None

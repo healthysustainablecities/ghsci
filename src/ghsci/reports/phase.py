@@ -259,7 +259,7 @@ class ReportPhase:
     def _context(self) -> tuple[ReportContext, list[str]]:
         from ghsci.analytics.snapshots import open_generation_snapshot
         from ghsci.catalog.attribution import credits_metadata, read_credits
-        from ghsci.reports.about import about_figures
+        from ghsci.reports.about import about_figures, heat_run_method
         from ghsci.reports.build import (
             build_context,
             large_green_spaces,
@@ -300,6 +300,7 @@ class ReportPhase:
                 local_path=local_path,
                 green_spaces=large_green_spaces(self._project_backend),
                 methodology=methodology,
+                heat_method=heat_run_method(self._project_backend, self._generation),
             )
         result_sets = result_set_ids(snapshot, mode, by_areas=context.areas is not None)
         # dated by its results, not by the snapshot rewritten above: the date

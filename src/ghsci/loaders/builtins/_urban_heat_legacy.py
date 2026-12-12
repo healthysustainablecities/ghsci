@@ -192,7 +192,8 @@ def water_source(
     if p.fetch_cache_dir is None or not cache_enabled:
         raise ValueError(
             "urban_heat under legacy_open keeps the water polygons (864 MB) in the "
-            "shared download store, and this run has none"
+            "shared download store, and this run has none; turn the deployment's "
+            "download store on (cache.enabled, GHSCI_CACHE__ENABLED)"
         )
     path, day = files.water_polygons_at(
         Path(p.fetch_cache_dir) / files.KIND,

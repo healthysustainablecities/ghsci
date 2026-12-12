@@ -240,6 +240,11 @@ class HeatSeasonLoader:
 
         if pin is not None:
             return pin
+        if p.year is not None and today < date(p.year, 1, 1):
+            raise ValueError(
+                f"legacy's hot season of {p.year} is ranked on MODIS through "
+                f"{p.year - 1}-12-31, which has not ended by {today.isoformat()}"
+            )
         if p.year is not None:
             years = [p.year]
         else:

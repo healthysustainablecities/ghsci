@@ -75,14 +75,28 @@ def about_figures(
     )
 
 
-def _imagery(project_backend: Any, data_generation: str) -> ReportImagery | None:
-    """What the green space and urban heat runs read, as they recorded it."""
-    details = {
+def _run_details(project_backend: Any, data_generation: str) -> dict[str, Any]:
+    """The green space and urban heat runs' details, by slot, as they recorded them."""
+    return {
         row.slot_name: run.details_json
         for row in project_backend.source_catalog.list()
         if row.slot_name in ("greenness", "urban_heat")
         and (run := run_of(project_backend, row, data_generation)) is not None
     }
+
+
+def heat_run_method(project_backend: Any, data_generation: str) -> str | None:
+    """The method of the urban heat run behind ``data_generation``; None without
+    one."""
+    method = (
+        _run_details(project_backend, data_generation).get("urban_heat") or {}
+    ).get("method")
+    return str(method) if method is not None else None
+
+
+def _imagery(project_backend: Any, data_generation: str) -> ReportImagery | None:
+    """What the green space and urban heat runs read, as they recorded it."""
+    details = _run_details(project_backend, data_generation)
     if not details:
         return None
     green, heat = details.get("greenness") or {}, details.get("urban_heat") or {}

@@ -846,3 +846,17 @@ def test_a_result_sets_methodology_is_the_one_it_records() -> None:
     assert result_set_methodology(uuid4(), lambda _: stamped) == "legacy_v4_16"
     assert result_set_methodology(str(uuid4()), lambda _: old) == "legacy_v0"
     assert result_set_methodology(None, lambda _: stamped) is None
+
+
+@pytest.mark.parametrize("method", ["legacy_ee", "legacy_open"])
+def test_the_report_credits_heat_by_the_run_s_method(method: str) -> None:
+    """The heat map's caption credits the copies the run read, not both methods'."""
+    from ghsci.orchestration.resolver.apply_provisioning import heat_citation
+    from ghsci.reports.build import imagery_credits
+
+    (heat,) = imagery_credits({"land_surface_temperature"}, method)
+    assert heat_citation(method)["attribution"] in heat
+    assert "Urban Climate 2025" in heat
+    assert ("GRDI v1" in heat) == (method == "legacy_open")
+    assert ("GUHVI assets" in heat) == (method == "legacy_ee")
+    assert imagery_credits(set(), method) == []

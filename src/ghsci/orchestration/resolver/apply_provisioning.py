@@ -198,6 +198,16 @@ def layer_dataset(slug: str, method: object) -> Dataset:
     return _EARTH_ENGINE_LAYERS[slug] if on_ee else LAYER_DATASETS[slug]
 
 
+def _dataset_citation(d: Dataset) -> dict[str, Any]:
+    """A source row's citation, as ``d`` credits its data."""
+    return {
+        "title": d.title,
+        "attribution": d.attribution,
+        "license": d.licence,
+        "citations": [],
+    }
+
+
 def heat_citation(method: str) -> dict[str, Any]:
     """The ``urban_heat`` credit under ``method``: the composites' scenes and every
     other dataset the method reads."""
@@ -571,12 +581,7 @@ def provision_apply(
             loader=slug,
             upstream_version="v1",
             preset_id=None,
-            citation={
-                "title": dataset.title,
-                "attribution": dataset.attribution,
-                "license": dataset.licence,
-                "citations": [],
-            },
+            citation=_dataset_citation(dataset),
         ).id
 
     # ---- Green space imagery (ADR 0019) -------------------------------
@@ -630,12 +635,9 @@ def provision_apply(
         loader="heat_season",
         upstream_version="v1",
         preset_id=None,
-        citation={
-            "title": "MODIS MOD11A1 v6.1",
-            "attribution": "NASA LP DAAC",
-            "license": "public domain",
-            "citations": [],
-        },
+        citation=_dataset_citation(
+            HEAT_DATASETS[HEAT_METHOD_DATASETS[project_config.urban_heat.method][0]]
+        ),
     ).id
 
     # ---- Urban heat imagery (every project; ADR 0019) -----------------
