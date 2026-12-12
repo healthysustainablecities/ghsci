@@ -39,6 +39,15 @@ on `aci` only. Every input, `popv` and `cdr` included, is 0 cells off:
 These are the cells the scratch run showed before the review fix (cph's three
 adjacent edge cells, lp's one); the population fixes moved none of them.
 
+Impact, checked 2026-12-12 and not chased further (owner: a few cells with no effect
+on the result are not worth the time). `aci` is built from `cdr`, `shdi` and `imr`
+only, and all three are 0 cells off in both cities, so the gap is in how the three
+are put together at edge cells, where Earth Engine's clip mask differs (cph 144/255
+against our 146/255). Under the study's protocol in the same run, `aci`, `guhvi` and
+`guhvi_class` PASS in both cities; lp's `class5_membership` is INCONCLUSIVE and
+`popd_norm` FAILs in both, as for every city whose population raster is not legacy's.
+Known difference: cph 3 of 138 cells, lp 1 of 58; no class changes.
+
 `test_heat_budget_live.py[legacy_ee]` fails: 163.3 s against 120 s on empty caches —
 region 0.5, heat_season 6.0, landsat 5.5, s2 6.0, **raster_grid 104.7**, urban_heat
 40.7. `raster_grid` is the GHS-POP 100 m tile download, the same step that took
@@ -167,8 +176,7 @@ Adversarial review of `fb2b2106^..ca66ce7a`:
 
 ## Recommendation
 
-1. `aci` edge cells (cph 3, lp 1): chase the region-shape sliver at Earth Engine's
-   clip mask, or record it as a known difference — owner's call.
+1. `aci` edge cells (cph 3, lp 1): recorded as a known difference, no class changes.
 2. The `legacy_open` budget: 607 s on empty caches is network-bound (Landsat on USGS
    265 s, MODIS 59 s, GHS-POP tiles 71 s). Either raise the budget to the measured
    range or accept it; no code change makes a cold USGS read faster. Same choice for
