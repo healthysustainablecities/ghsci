@@ -75,15 +75,15 @@ method is computed the right way. Improvements to the method go to the method re
   - `legacy_open` on open data (seven cities): inputs read from legacy's own sources agree (`lst`, `lsa`, `lcz`,
     `shdi`, `imr` concordance 1.000) (evidence report, "Seven cities").
   - The release's live run (`legacy_open`, Las Palmas and Tallinn): 6 passed.
-- **Saving is faster:** the observation save no longer reads back the rows it wrote. Rewriting 376,000 heat values
-  (Turin) takes 3.5 s instead of 11.6 s.
+- **Saving is faster:** the observation save reads back the rows it wrote only when a later step asks. Rewriting
+  376,000 values of Turin's size (31,351 cells × 12 keys, a synthetic probe on DuckDB) takes 3.5 s instead of 11.6 s.
 - **The server depends on Google Earth Engine** for the default, as green does (ADR 0023): without the credential the
   heat steps fail and name the missing setting. `legacy_open` needs none of it, but needs the download store on: it
   keeps the water polygons (864 MB) there.
 - **Known limits:**
   - An Earth Engine asset id does not change when its data is reprocessed, so a pin cannot see it.
-  - The catalogues lag a season's end by a few days, so a season that ended days ago is refused until they catch
-    up (METHOD_REVIEW_URBAN_HEAT.md, point 20).
+  - The catalogues lag a season's end by a few days, so a season run days after it ended can be composited short
+    of its last scenes, and pinned that way (METHOD_REVIEW_URBAN_HEAT.md, point 20).
   - "Not checked against legacy" shows only in the run's details (METHOD_REVIEW_URBAN_HEAT.md, point 21).
 - **Legacy's defects come with both methods**, as with green (ADR 0023). Each is listed with a suggestion in the
   method review; none is fixed here.

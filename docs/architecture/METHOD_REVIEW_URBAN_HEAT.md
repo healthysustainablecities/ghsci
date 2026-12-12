@@ -26,7 +26,7 @@ Evidence is marked *measured* (with date and cities), *from legacy's code* (with
 | 2 | Age profiles are one per administrative unit, so the vulnerable share and child dependency are flat across a city | say so in the output; consider dropping them where flat | method decision |
 | 3 | A rate of exactly 0 is treated as no data | keep 0 as a value | low |
 | 4 | Population density is one raster pixel read at the cell centre | the people in the cell over the area populated, from the project's cells | low |
-| 5 | Ranges come from single edge pixels (min-max over the region) | robust ranges (percentiles) | method decision |
+| 5 | Seven inputs' ranges come from single edge pixels (min-max over the region) | robust ranges (percentiles) for those seven | method decision |
 | 6 | The season comes from five years of MODIS day temperature | a climatological season (e.g. CHELSA) | method decision |
 | 7 | A square on the region's edge weighs its inputs by Earth Engine's approximate share of it inside the region | the exact share | low |
 | 8 | A season that has not ended is composited from the scenes so far | keep refusing it; state the season's year where the index is shown | low |
@@ -41,7 +41,7 @@ Evidence is marked *measured* (with date and cities), *from legacy's code* (with
 | 17 | SHDI and IMR from copies of unstated version and year | current, dated releases on both routes | method decision |
 | 18 | WorldPop ages from a mosaic of no stated year | filter by the season's year | low |
 | 19 | Two NDVI pictures, green's and heat's | one monthly NDVI layer | method decision |
-| 20 | A season that ended days ago is refused or short of scenes | accept it some days after its end | low |
+| 20 | A season that ended days ago can be composited short of its last scenes | accept it some days after its end | low |
 | 21 | "Not checked against legacy" is only in the run's details | show it on the Data page and in the report | low |
 | 22 | Density on a projected raster that is not equal-area uses the map's pixel area | the geodesic pixel area | low |
 
@@ -98,10 +98,13 @@ in slice 4; in git history).
 
 ## 5. Ranges set by single pixels
 
-**Legacy** (`legacy:1676-1923`): each input is scored on its minimum and maximum over the
-region. One edge pixel moves every cell's score.
+**Legacy** (`legacy:1676-1923`): seven inputs (LST, albedo, NDVI, NDBI, climate zone,
+population density, vulnerable share) are scored on their minimum and maximum over the
+region; child dependency, SHDI and IMR on a fixed 0-100 (`legacy:1977-1978`, `1995-1996`,
+`2013-2014`). One edge pixel moves every cell's score of the seven.
 
-**Suggestion.** Percentile ranges (e.g. 2nd-98th). Method decision.
+**Suggestion.** Percentile ranges (e.g. 2nd-98th) for the seven min-max inputs. Method
+decision.
 
 ## 6. The season from five years of MODIS, not a climate
 
@@ -259,7 +262,8 @@ heat score down even where its land is hot.
 
 **Suggestion.** Leave water out of each input (point 13) and score the land that remains,
 instead of scaling the score; if a land share is kept, take it from current imagery (e.g.
-a water class) for all water. Lives in `heat_inputs` and `urban_heat`. Method decision.
+a water class) for all water. Lives in `imagery/legacy_heat_inputs.py` (`land_share`),
+`imagery/heat_ee.py` and `urban_heat`. Method decision.
 
 ## 17. SHDI and IMR from copies of unstated provenance
 
@@ -277,9 +281,10 @@ mortality from a dated, documented source, the same on both routes. Lives in
 
 ## 18. WorldPop ages from a mosaic with no year
 
-**Legacy** (`legacy:1499-1546`, `1560-1610`): the age shares are computed on
+**Legacy** (`legacy:1499-1546`, `1560-1639`): the age shares are computed on
 `WorldPop/GP/100m/pop_age_sex_cons_unadj` mosaicked with no year filter, so the mosaic
-takes whichever year's image lies on top. `legacy_open` reads WorldPop R2025A for the
+takes whichever year's image lies on top (`.mosaic()` at `legacy:1546`, `1637-1639`).
+`legacy_open` reads WorldPop R2025A for the
 season's year.
 
 **Weak point** (*from legacy's code*): the year the ages stand for is not stated and need
@@ -301,17 +306,18 @@ vegetation.
 season (`METHOD_REVIEW_SATELLITE_LAYERS.md` §1, §5). Lives in the layer loaders (ADR 0022).
 Method decision.
 
-## 20. A season that ended days ago is refused
+## 20. A season that ended days ago can be short of its last scenes
 
 **Product** (*not measured*): the catalogues (Planetary Computer, Earth Engine) publish
 MODIS and Landsat days after acquisition; a season is accepted once its end date has
 passed, and a scene search right after that finds the last days missing.
 
-**Weak point.** A run a few days after a season ends fails, or composites a season short
-of its last scenes, until the catalogues catch up.
+**Weak point.** A run a few days after a season ends composites it short of its last
+scenes, and pins those scenes; an explicit year on 1-10 January passes the MODIS check
+before December's days are published. *Not measured* how often.
 
-**Suggestion.** Accept a season only some days after its end (e.g. 16 days, a Landsat
-revisit and processing), and say so when it is refused. Lives in `heat_season`. Low.
+**Suggestion.** Accept a season (and a MODIS year) only some days after its end (e.g. 16
+days, a Landsat revisit and processing), and say so when it is refused. Lives in `heat_season`. Low.
 
 ## 21. "Not checked against legacy" is only in the run's details
 
