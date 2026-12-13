@@ -58,8 +58,8 @@ def _apply(
     config = make_project_config(
         name="lineage", codename="lineage", region=RegionFromBounds(bbox=(0, 0, 1, 1))
     )
-    global_backend.project_config.save_intent(project_id, config)
-    snapshot = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, config)
+    snapshot = plane.project_config.create_snapshot(
         project_id, config, source="api", code_version="test"
     )
     raster = tmp_path / "pop.tif"

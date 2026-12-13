@@ -28,14 +28,13 @@ from tests._support.workflow_plane import attach_workflow_plane, make_control_pl
 @contextmanager
 def _seeded(tmp_path: Path) -> Iterator[tuple[TestClient, Any, ProjectId]]:
     with duckdb_backend(tmp_path) as backend:
+        plane = make_control_plane(tmp_path)
         client = TestClient(
-            attach_workflow_plane(
-                create_app(backend, control_plane=make_control_plane(tmp_path))
-            )
+            attach_workflow_plane(create_app(backend, control_plane=plane))
         )
         pid = ProjectId(uuid4())
         cfg = make_project_config()
-        backend.project_config.save_intent(pid, cfg)
+        plane.project_config.save_intent(pid, cfg)
         yield client, backend, pid
 
 

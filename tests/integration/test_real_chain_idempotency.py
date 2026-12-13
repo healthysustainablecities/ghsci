@@ -52,7 +52,7 @@ def backends(tmp_path: Path) -> Iterator[tuple[Any, Any, ProjectId]]:
 
 
 def _make_snapshot(
-    global_backend: Any,
+    plane: SqliteControlPlane,
     project_id: ProjectId,
     *,
     bbox: tuple[float, float, float, float],
@@ -67,8 +67,8 @@ def _make_snapshot(
             params={"source_path": str(raster_path), "validate_as_cog": False}
         ),
     )
-    global_backend.project_config.save_intent(project_id, cfg)
-    return global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, cfg)
+    return plane.project_config.create_snapshot(
         project_id, cfg, source="api", code_version="test"
     )
 
@@ -96,9 +96,7 @@ def _run_variation(
 ) -> Any:
     """Build + run one apply variation of the real chain; return the
     final run row."""
-    snap = _make_snapshot(
-        global_backend, project_id, bbox=bbox, raster_path=raster_path
-    )
+    snap = _make_snapshot(plane, project_id, bbox=bbox, raster_path=raster_path)
     orch = build_real_orchestrator(
         global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,

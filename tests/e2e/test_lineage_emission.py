@@ -206,8 +206,8 @@ def test_cancelled_run_emits_abort_event(
     project_pid = ProjectId(uuid4().__class__(pid))
     cfg = make_project_config()
     # Seed the project row + snapshot directly via the repository.
-    backend.project_config.save_intent(project_pid, cfg)
-    snap = backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_pid, cfg)
+    snap = plane.project_config.create_snapshot(
         project_pid, cfg, source="api", code_version="t"
     )
     project_backend = backend.open_project_backend(project_pid)

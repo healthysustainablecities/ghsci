@@ -71,8 +71,8 @@ def _apply(
     season: dict[str, Any] | None = None,
 ) -> None:
     global_backend, project_backend, project_id, plane = backends
-    global_backend.project_config.save_intent(project_id, _ON)
-    snapshot = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _ON)
+    snapshot = plane.project_config.create_snapshot(
         project_id, _ON, source="api", code_version="test"
     )
     with project_backend.unit_of_work():

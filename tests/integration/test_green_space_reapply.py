@@ -108,8 +108,8 @@ def _apply(
     """A data preparation of ``config``: provision, then run the plan's loaders."""
     global_backend, project_backend, project_id, plane = backends
     extra_roles = [c.__loader_spec__.integration_role for c in extra_loaders]  # type: ignore[attr-defined]
-    global_backend.project_config.save_intent(project_id, config)
-    snapshot = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, config)
+    snapshot = plane.project_config.create_snapshot(
         project_id, config, source="api", code_version="test"
     )
     with project_backend.unit_of_work():

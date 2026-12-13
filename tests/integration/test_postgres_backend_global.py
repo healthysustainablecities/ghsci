@@ -1,14 +1,5 @@
-"""The Postgres adapter's global repositories, against a real server.
-
-These live here rather than in the contract tier for a reason worth stating: the
-contract suite reaches every repository through a project, and `project_config`
-is the slice the adapter has not built yet — so `tests/contract` currently skips
-past `project_layers_manifest` without exercising it at all. This file drives them directly so the slice that exists is actually
-covered, and it becomes redundant (and should be deleted) once the contract leg
-runs green against Postgres.
-
-Behaviour is asserted against what the DuckDB adapter does, because ADR 0007
-invariant 1 says the editions differ in HOW, not in WHAT.
+"""The Postgres adapter's global tier, against a real server: bootstrap, the
+layers manifest and the session guards.
 """
 
 from __future__ import annotations
@@ -23,11 +14,10 @@ import pytest
 pytest.importorskip("psycopg", reason="the server extra is not installed")
 
 from ghsci.storage.ids import (  # noqa: E402
-    ConfigSnapshotId,
     ProjectId,
     new_row_id,
 )
-from ghsci.testing import make_project_config  # noqa: E402
+from ghsci.storage.interfaces.project_config import ProjectRecord  # noqa: E402
 from tests._support.backends import (  # noqa: E402
     POSTGRES_DSN_ENV,
 )
@@ -52,24 +42,24 @@ def backend(tmp_path: Any) -> Iterator[Any]:
         handle.close()
 
 
-def _project(backend: Any) -> tuple[ProjectId, ConfigSnapshotId]:
-    """A project and its first snapshot, through the port.
-
-    This used to insert both rows with raw SQL because `project_config` did not
-    exist. It does now, so the helper goes through it — a test still writing its
-    own SQL once there is a port for it pins a shape the adapter no longer has.
+def _project(backend: Any) -> ProjectId:
+    """A project anchored on the backend: the ``projects`` row the manifest's
+    foreign key needs (the control plane owns the project itself).
 
     The codename comes from the TAIL of the id, not the head. Row ids are UUIDv7,
     whose leading 48 bits are a millisecond timestamp, so two projects made in one
     test share that prefix and collide on ux_projects_owner_codename.
     """
     pid = ProjectId(new_row_id())
-    config = make_project_config(codename=f"atlas-{str(pid)[-12:]}")
-    backend.project_config.save_intent(pid, config)
-    snapshot = backend.project_config.create_snapshot(
-        pid, config, source="api", code_version="ghsci/0.1.0"
+    backend.project_anchor.ensure(
+        ProjectRecord(
+            id=pid,
+            codename=f"atlas-{str(pid)[-12:]}",
+            name="Atlas",
+            created_at=datetime.now(UTC),
+        )
     )
-    return pid, snapshot.id
+    return pid
 
 
 # ---- bootstrap ------------------------------------------------------
@@ -130,7 +120,7 @@ def test_unqualified_names_resolve_across_every_schema(backend: Any) -> None:
 
 
 def test_the_manifest_upserts_per_version_and_reads_the_newest(backend: Any) -> None:
-    pid, _ = _project(backend)
+    pid = _project(backend)
     assert backend.project_layers_manifest.get(pid) is None
 
     backend.project_layers_manifest.put(

@@ -63,8 +63,8 @@ def _orchestrator(
             preset="ghs_pop_2023a", params={"year": 2020}
         ),
     )
-    global_backend.project_config.save_intent(project_id, config)
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, config)
+    snap = plane.project_config.create_snapshot(
         project_id, config, source="api", code_version="test"
     )
     seeded = seed_real_chain_backend(project_backend)

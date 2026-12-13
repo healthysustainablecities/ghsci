@@ -80,8 +80,10 @@ def _apply(
             preset="ghs_pop_2023a", params={"year": 2020}
         ),
     )
-    global_backend.project_config.save_intent(project_id, config)
-    snapshot = global_backend.project_config.create_snapshot(
+    global_backend.project_anchor.ensure(
+        plane.project_config.save_intent(project_id, config)
+    )
+    snapshot = plane.project_config.create_snapshot(
         project_id, config, source="api", code_version="test"
     )
     final = build_real_orchestrator(

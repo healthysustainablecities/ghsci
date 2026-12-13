@@ -5,8 +5,9 @@ Exercises the DuckDB backend — the single v1 persistence implementation
 The v1 repository ports split into two tiers per
 ``02_DATABASE_ARCHITECTURE.md``:
 
-- **Global tier** (1 port): ``project_config`` — projects +
-  project_config_snapshot live in the global DB.
+- **Global tier**: ``project_layers_manifest`` and ``project_anchor``.
+  Projects and snapshots live in the SQLite control plane, whose
+  repository has its own contract (``test_project_config_repository_contract``).
 - **Per-project tier**: ``catalog.*`` / ``curated.*`` /
   ``serving.*`` — one DB per project; the storage manager hands out
   a project-scoped handle.
@@ -35,15 +36,17 @@ from ghsci.storage.interfaces import (
     IndicatorResultRepository,
     IngestionRunRepository,
     ObservationRepository,
-    ProjectConfigRepository,
+    ProjectLayersManifestRepository,
     ScenarioRepository,
     ServingRepository,
     SourceCatalogRepository,
 )
+from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from tests._support.backends import open_backend, open_project
 
 GLOBAL_PORT_PROTOCOLS: dict[str, type] = {
-    "project_config": ProjectConfigRepository,
+    "project_layers_manifest": ProjectLayersManifestRepository,
+    "project_anchor": ProjectAnchor,
 }
 
 PROJECT_PORT_PROTOCOLS: dict[str, type] = {

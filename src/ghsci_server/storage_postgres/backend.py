@@ -29,7 +29,6 @@ from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
     EXPORT_PROJECT_COLUMNS,
     ConfigSnapshot,
-    ProjectConfigRepository,
     ProjectExport,
     project_export,
 )
@@ -41,9 +40,6 @@ from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._rows import dict_cursor
 from ghsci_server.storage_postgres.project_anchor import PostgresProjectAnchor
 from ghsci_server.storage_postgres.project_backend import PostgresProjectBackend
-from ghsci_server.storage_postgres.project_config import (
-    PostgresProjectConfigRepository,
-)
 from ghsci_server.storage_postgres.project_layers_manifest import (
     PostgresProjectLayersManifestRepository,
 )
@@ -141,9 +137,6 @@ class PostgresBackend:
             # all there is to delete when nothing has written an artifact.
             self.project_lifecycle = (
                 ProjectLifecycle(deployment) if deployment is not None else None
-            )
-            self.project_config: ProjectConfigRepository = (
-                PostgresProjectConfigRepository(self._connections)
             )
             self.project_layers_manifest: ProjectLayersManifestRepository = (
                 PostgresProjectLayersManifestRepository(self._connections)

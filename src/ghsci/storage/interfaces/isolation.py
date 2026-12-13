@@ -95,11 +95,9 @@ class IsolationRepository(Protocol):
         """Project delete cleanup: mappings AND transfer operations.
 
         Called only after the project delete succeeds, so a failed delete
-        cannot orphan the catalog. The ``ON DELETE CASCADE`` on these tables
-        keys off the control plane's *mirror* ``projects`` row, and project
-        deletion removes the authoritative DuckDB row — never the mirror — so
-        the cascade does not fire on the real path. Explicit, therefore, rather
-        than trusted."""
+        cannot orphan the catalog. Explicit rather than left to the
+        ``ON DELETE CASCADE`` on these tables, so the cleanup does not depend
+        on the order in which the deletion stages remove rows."""
         ...
 
     def reassign_legacy_mappings(

@@ -68,11 +68,11 @@ def _reconciler(
     )
 
 
-def _seed_project(backend: DuckdbBackend):
+def _seed_project(backend: DuckdbBackend, control: SqliteControlPlane):
     pid = uuid4()
     cfg = make_project_config()
-    backend.project_config.save_intent(pid, cfg)
-    backend.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
+    control.project_config.save_intent(pid, cfg)
+    control.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
     backend.open_project_backend(pid)
     return pid
 
@@ -85,7 +85,7 @@ def test_reconciler_advances_one_stage_per_pass_to_completion(
     shutdown — the recorded stage is one that actually completed."""
 
     service, reconciler = _reconciler(backend, control)
-    pid = _seed_project(backend)
+    pid = _seed_project(backend, control)
     project_dir = tmp_path / "projects" / str(pid)
     operation = service.request_deletion(str(pid))
 
@@ -116,7 +116,7 @@ def test_startup_releases_claims_left_by_a_dead_boot(
     operation forever — nothing else ever clears it."""
 
     service, _ = _reconciler(backend, control)
-    operation = service.request_deletion(str(_seed_project(backend)))
+    operation = service.request_deletion(str(_seed_project(backend, control)))
     assert control.project_deletion.claim(
         operation.id, token="dead", boot_id="boot-gone", now=datetime.now(UTC)
     )
@@ -135,7 +135,7 @@ def test_the_ledger_outlives_the_project_it_deletes(
     to stay readable after the project is gone."""
 
     service, reconciler = _reconciler(backend, control)
-    pid = _seed_project(backend)
+    pid = _seed_project(backend, control)
     operation = service.request_deletion(str(pid))
     while reconciler.run_once():
         pass

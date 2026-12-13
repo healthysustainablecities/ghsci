@@ -67,15 +67,17 @@ def service(
     )
 
 
-def _seed_project(backend: DuckdbBackend, *, open_backend: bool = True):
+def _seed_project(
+    backend: DuckdbBackend, control: SqliteControlPlane, *, open_backend: bool = True
+):
     """``open_backend=False`` leaves the project's lease free, so a test can
     hold it itself — ``flock`` conflicts per open file description, so this
     process opening the project is indistinguishable from a worker doing it."""
 
     pid = uuid4()
     cfg = make_project_config()
-    backend.project_config.save_intent(pid, cfg)
-    backend.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
+    control.project_config.save_intent(pid, cfg)
+    control.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
     if open_backend:
         backend.open_project_backend(pid)  # materialises the on-disk project dir
     return pid
@@ -83,11 +85,14 @@ def _seed_project(backend: DuckdbBackend, *, open_backend: bool = True):
 
 @pytest.mark.integration
 def test_run_to_completion_deletes_everything_offline(
-    service: ProjectDeletionService, backend: DuckdbBackend, tmp_path: Path
+    service: ProjectDeletionService,
+    backend: DuckdbBackend,
+    control: SqliteControlPlane,
+    tmp_path: Path,
 ) -> None:
     """The offline front door: no API, no reconciler, one synchronous loop."""
 
-    pid = _seed_project(backend)
+    pid = _seed_project(backend, control)
     project_dir = tmp_path / "projects" / str(pid)
     assert project_dir.exists()
 
@@ -101,12 +106,12 @@ def test_run_to_completion_deletes_everything_offline(
 
 @pytest.mark.integration
 def test_repeated_requests_reuse_one_operation(
-    service: ProjectDeletionService, backend: DuckdbBackend
+    service: ProjectDeletionService, backend: DuckdbBackend, control: SqliteControlPlane
 ) -> None:
     """A second DELETE while one is active returns the SAME operation. Two
     ledgers over one project would each believe they owned it."""
 
-    pid = _seed_project(backend)
+    pid = _seed_project(backend, control)
 
     first = service.request_deletion(str(pid))
     second = service.request_deletion(str(pid))
@@ -128,7 +133,7 @@ def test_resumes_after_a_crash_past_the_authoritative_row(
     work from — only the ledger knows where to resume.
     """
 
-    pid = _seed_project(backend)
+    pid = _seed_project(backend, control)
     project_dir = tmp_path / "projects" / str(pid)
 
     operation = service.request_deletion(str(pid))
@@ -160,7 +165,7 @@ def test_resumes_after_a_crash_past_the_authoritative_row(
 def test_two_runners_cannot_advance_one_operation(
     service: ProjectDeletionService, backend: DuckdbBackend, control: SqliteControlPlane
 ) -> None:
-    pid = _seed_project(backend)
+    pid = _seed_project(backend, control)
     operation = service.request_deletion(str(pid))
     now = datetime.now(UTC)
 
@@ -187,7 +192,7 @@ def test_a_busy_project_parks_without_spending_its_retry_budget(
     """An apply worker owns the project database. Waiting for it is not a
     failure, and must not walk a healthy operation into the terminal cap."""
 
-    pid = _seed_project(backend, open_backend=False)
+    pid = _seed_project(backend, control, open_backend=False)
     operation = service.request_deletion(str(pid))
 
     held = ProjectDbLease(_resolve_project_path(deployment, pid), role="worker")
@@ -224,7 +229,7 @@ def test_a_terminal_error_stops_retrying(
 ) -> None:
     """A permanent EACCES must not retry every two seconds forever."""
 
-    pid = _seed_project(backend)
+    pid = _seed_project(backend, control)
     operation = service.request_deletion(str(pid))
 
     def _refuse(*_args: object, **_kwargs: object) -> None:
@@ -267,7 +272,7 @@ def test_deletion_parks_while_the_plane_has_a_running_workflow(
 
     from tests._support.workflow_plane import open_running_phase
 
-    pid = _seed_project(backend)
+    pid = _seed_project(backend, control)
     phase = open_running_phase(control, pid, "data_preparation")
 
     operation = service.run_to_completion(str(pid))

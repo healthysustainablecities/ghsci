@@ -89,13 +89,12 @@ class SqliteControlPlane:
     def delete_project_records(self, project_id: str) -> bool:
         """Remove everything this control plane holds for one project.
 
-        The mirror row plus its whole cascade, the isolation records and the
-        project's sealed secrets — one call, idempotent, absent-is-success.
+        The ``projects`` row plus its whole cascade, the isolation records and
+        the project's sealed secrets — one call, idempotent, absent-is-success.
         Callers get a single seam instead of remembering several repositories in
-        the right order, which is how the isolation records ended up being
-        deleted on the project route while the mirror row was not.
+        the right order.
 
-        Returns whether a mirror row was actually removed.
+        Returns whether a project row was actually removed.
         """
 
         from uuid import UUID
@@ -114,7 +113,7 @@ class SqliteControlPlane:
 
         The control plane is deliberately retained by an online factory reset,
         so clearing only PostgreSQL/DuckDB and the filesystem is not a reset: a
-        mirrored project or deletion operation left here can still block a new
+        project or deletion operation left here can still block a new
         template instantiation. Direct table deletes are intentional. Iterating
         only projects would miss the standalone deletion, cache-lease, and usage
         ledgers whose entire purpose is to outlive another row or process.

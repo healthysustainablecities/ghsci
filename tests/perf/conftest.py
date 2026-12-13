@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import uuid4
 
@@ -14,8 +15,8 @@ from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.indicators._ephemeral import RunScopedEphemeralResults
 from ghsci.indicators._input_cache import RunScopedInputCache
 from ghsci.indicators.worker import IndicatorWorker
-from ghsci.storage.ids import ProjectId
-from ghsci.testing import make_project_config
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId
+from ghsci.storage.interfaces.project_config import ProjectRecord
 from ghsci.testing.synthetic import Scale, seed_synthetic_city
 from tests._support.backends import POSTGRES_DSN_ENV, open_backend
 
@@ -41,14 +42,19 @@ def benchmark_backend() -> str:
 def seed_backend(backend: Any, scale: Scale, kind: str) -> tuple[Any, ...]:
     """Create real config lineage and the seeded synthetic workload."""
     project_id = ProjectId(uuid4())
-    config = make_project_config()
-    backend.project_config.save_intent(project_id, config)
-    snapshot = backend.project_config.create_snapshot(
-        project_id, config, source="api", code_version="benchmark"
+    backend.project_anchor.ensure(
+        ProjectRecord(
+            id=project_id,
+            codename=f"bench-{str(project_id)[-12:]}",
+            name="Benchmark",
+            created_at=datetime.now(UTC),
+        )
     )
+    # A lineage token: the project tier's snapshot columns carry no foreign key.
+    snapshot_id = ConfigSnapshotId(uuid4())
     pb = backend.open_project_backend(project_id)
     pb.indicator_catalog.sync(indicator_registry.to_manifest())
-    counts = seed_synthetic_city(pb, scale=scale, config_snapshot_id=snapshot.id)
+    counts = seed_synthetic_city(pb, scale=scale, config_snapshot_id=snapshot_id)
     if kind == "postgres":
         # Match a prepared analytical fixture, not a race with autovacuum.
         # Explicit owned schemas: never ANALYZE unrelated tables in the test DB.
@@ -64,7 +70,7 @@ def seed_backend(backend: Any, scale: Scale, kind: str) -> tuple[Any, ...]:
                 conn.execute(
                     sql.SQL("ANALYZE {}").format(sql.Identifier(schema, table))
                 )
-    return backend, pb, project_id, snapshot.id, counts
+    return backend, pb, project_id, snapshot_id, counts
 
 
 @pytest.fixture(scope="session")

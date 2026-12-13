@@ -10,7 +10,6 @@ pytest.importorskip("psycopg")
 import psycopg
 
 from ghsci.principal import acting_as
-from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci_server.storage_postgres import PostgresBackend
 from tests._support.backends import open_backend, open_project
 from tests._support.workflow_plane import make_control_plane
@@ -49,14 +48,27 @@ def seed_owned(owner, user):
     return project.project_id
 
 
+def _project_ids(backend):
+    """The anchors this backend's login can see under the bound principal."""
+    with backend._connections.connection() as conn:
+        return [row[0] for row in conn.execute("SELECT id FROM projects").fetchall()]
+
+
+def _owner(backend, project_id):
+    with backend._connections.connection() as conn:
+        return conn.execute(
+            "SELECT owner_id FROM projects WHERE id=%s", (project_id,)
+        ).fetchone()[0]
+
+
 def test_nonowner_runtime_startup_needs_no_migration_credential(roles):
     owner, app, maintenance = roles
     alice = str(uuid4())
     pid = seed_owned(owner, alice)
-    assert app.project_config.list_projects() == []
-    assert [p.id for p in maintenance.project_config.list_projects()] == [pid]
+    assert _project_ids(app) == []
+    assert _project_ids(maintenance) == [pid]
     with acting_as(alice):
-        assert app.project_config.get_project(pid).id == pid
+        assert _project_ids(app) == [pid]
     for backend in (app, maintenance):
         with backend._connections.connection() as conn:
             assert conn.execute(
@@ -169,7 +181,9 @@ def test_project_reset_and_delete_are_scoped_and_transactional(roles):
     alice, bob = str(uuid4()), str(uuid4())
     first, second = seed_owned(owner, alice), seed_owned(owner, bob)
     with acting_as(bob):
-        with pytest.raises(UnknownProjectError):
+        # Existence is the caller's check (the plane); the database function
+        # still refuses another tenant's project.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
             app.reset_project(first)
         with app._connections.connection() as conn:
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -177,7 +191,7 @@ def test_project_reset_and_delete_are_scoped_and_transactional(roles):
                     conn.execute("SELECT delete_project_data(%s,false,true)", (first,))
     with acting_as(alice):
         app.reset_project(first)
-        assert app.project_config.get_project(first).owner_id == alice
+        assert _owner(app, first) == alice
         assert (
             app.open_project_backend(first).feature.count_current_features_by_type()
             == []
@@ -185,7 +199,7 @@ def test_project_reset_and_delete_are_scoped_and_transactional(roles):
     assert maintenance.delete_project_records_if_present(first)
     assert not maintenance.delete_project_records_if_present(first)
     assert maintenance.verify_project_absent(first) == []
-    assert maintenance.project_config.get_project(second).owner_id == bob
+    assert _owner(maintenance, second) == bob
     assert (
         sum(
             row.count
@@ -217,9 +231,9 @@ def test_app_cannot_purge_but_maintenance_can(roles):
     pid = seed_owned(owner, str(uuid4()))
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         app.purge_global_state()
-    assert owner.project_config.get_project(pid)
+    assert pid in _project_ids(owner)
     maintenance.purge_global_state()
-    assert owner.project_config.list_projects() == []
+    assert _project_ids(owner) == []
 
 
 def test_privileged_or_maintenance_application_substitutes_are_refused(roles):
@@ -348,10 +362,11 @@ def test_restricted_api_factory_uses_explicit_maintenance_dependency(roles, tmp_
         assert app.state.backend is not app.state.maintenance_backend
         assert app.state.maintenance_backend._connections.pool_stats()["ceiling"] <= 3
         assert client.get("/api/v1/health").status_code == 200
-        # An anonymous application connection cannot see the fixtures created
-        # by trusted startup reconciliation. No owner credential was supplied.
-        assert client.get("/api/v1/projects").json() == []
-        assert app.state.maintenance_backend.project_config.list_projects()
+        # Startup anchored the built-in fixtures through the maintenance
+        # login; an anonymous application connection cannot see those anchors.
+        # (The project list itself is the control plane's.)
+        assert _project_ids(app.state.backend) == []
+        assert _project_ids(app.state.maintenance_backend)
 
 
 def test_lifecycle_rollback_preserves_other_data_and_foreign_keys(roles):

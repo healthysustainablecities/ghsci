@@ -383,8 +383,9 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
         methodology=methodology,
         street_network=StreetNetworkConfig(intersection_count_tolerance_m=None),
     )
-    backend.project_config.save_intent(project_id, config)
-    snapshot = backend.project_config.create_snapshot(
+    plane = SqliteControlPlane(tmp / "control.sqlite")
+    backend.project_anchor.ensure(plane.project_config.save_intent(project_id, config))
+    snapshot = plane.project_config.create_snapshot(
         project_id, config, source="api", code_version="test"
     )
     project = backend.open_project_backend(project_id)
@@ -413,7 +414,6 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
     params["poi"] = {"feature_type_id": params["poi"]["feature_type_id"]}
     slugs = _closure(*SLUGS)
     overrides = indicator_params_by_slug(config, slugs)
-    plane = SqliteControlPlane(tmp / "control.sqlite")
     try:
         run = Orchestrator(
             global_backend=plane_progress(plane, project_id),

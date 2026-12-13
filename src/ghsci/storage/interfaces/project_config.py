@@ -1,9 +1,9 @@
 """``ProjectConfigRepository`` port.
 
-Implemented by the DuckDB global-tier backend.
-Owns the global ``projects`` and ``project_config_snapshot`` tables —
-this is a *global*-tier port; the per-project tier returns separate
-backends via ``StorageManager.open_project_backend``.
+Implemented by the SQLite control plane, the only store of projects, drafts
+and snapshots in both editions (``projects`` and ``project_config_snapshot``).
+The per-project tier returns separate backends via
+``StorageManager.open_project_backend``.
 """
 
 from __future__ import annotations
@@ -376,7 +376,7 @@ class ProjectConfigRepository(Protocol):
         """Newest-first list of snapshots for ``project_id``."""
 
     def delete_project(self, project_id: ProjectId) -> None:
-        """Delete the project's rows in the global tier — the ``projects``
+        """Delete the project's rows in the control plane — the ``projects``
         identity row and all its ``project_config_snapshot`` rows. Raises
         ``UnknownProjectError`` if the project does not exist. Does **not**
         touch the per-project DB/filesystem (the ``Backend`` orchestrates

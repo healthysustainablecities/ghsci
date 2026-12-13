@@ -278,8 +278,8 @@ def project(tmp_path: Path, plane: SqliteControlPlane) -> Iterator[_Project]:
     with duckdb_backend(tmp_path) as global_backend:
         backend = global_backend.open_project_backend(project_id)
         config = make_project_config()
-        global_backend.project_config.save_intent(project_id, config)
-        snapshot = global_backend.project_config.create_snapshot(
+        plane.project_config.save_intent(project_id, config)
+        snapshot = plane.project_config.create_snapshot(
             project_id, config, source="api", code_version="test"
         )
         _grid_type, _sp_type, grids, sps, src_id, run_id = _seed_minimal_project(
@@ -519,8 +519,8 @@ def real_chain(tmp_path: Path, plane: SqliteControlPlane) -> Iterator[_RealChain
                 preset="ghs_pop_2023a", params={"year": 2020}
             ),
         )
-        global_backend.project_config.save_intent(project_id, config)
-        snap = global_backend.project_config.create_snapshot(
+        plane.project_config.save_intent(project_id, config)
+        snap = plane.project_config.create_snapshot(
             project_id, config, source="api", code_version="test"
         )
         seeded = seed_real_chain_backend(project_backend)

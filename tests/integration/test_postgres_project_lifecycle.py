@@ -24,7 +24,6 @@ import pytest
 pytest.importorskip("psycopg", reason="the server extra is not installed")
 
 from ghsci.settings.deployment import DeploymentConfig  # noqa: E402
-from ghsci.testing import make_project_config  # noqa: E402
 from ghsci_server.storage_postgres._partitions import (  # noqa: E402
     PARTITIONED_TABLES,
 )
@@ -99,21 +98,32 @@ def _row_counts(conn: Any, project_id: str) -> dict[str, int]:
 
 
 def _create_project(backend: Any) -> Any:
-    """A project through the ports, as the other Postgres suites make one.
+    """A project anchored on the backend, as production anchors one.
 
     The codename comes from the TAIL of the id: row ids are UUIDv7 and two made
     in one test share their millisecond prefix, which collides on
     `ux_projects_owner_codename`.
     """
+    from datetime import UTC, datetime
+
     from ghsci.storage.ids import ProjectId, new_row_id
+    from ghsci.storage.interfaces.project_config import ProjectRecord
 
     pid = ProjectId(new_row_id())
-    config = make_project_config(codename=f"atlas-{str(pid)[-12:]}")
-    backend.project_config.save_intent(pid, config)
-    backend.project_config.create_snapshot(
-        pid, config, source="api", code_version="ghsci/0.1.0"
+    backend.project_anchor.ensure(
+        ProjectRecord(
+            id=pid,
+            codename=f"atlas-{str(pid)[-12:]}",
+            name="Atlas",
+            created_at=datetime.now(UTC),
+        )
     )
     return pid
+
+
+def _anchors(conn: Any) -> int:
+    (count,) = conn.execute("SELECT count(*) FROM projects").fetchone()
+    return int(count)
 
 
 def _seed_every_table(backend: Any, conn: Any, project_id: Any) -> None:
@@ -186,8 +196,7 @@ def test_the_delete_order_covers_every_project_scoped_table(backend: Any) -> Non
 
 def test_reset_project_keeps_identity_and_history(backend: Any) -> None:
     """Reset is the recovery action for the failures the incidents explain, so
-    it keeps the project row, its config snapshots and its incidents, and drops
-    everything that is data."""
+    it keeps the project's anchor row and drops everything that is data."""
     project = _create_project(backend)
     with backend._connections.connection() as conn:
         _seed_every_table(backend, conn, project)
@@ -195,18 +204,16 @@ def test_reset_project_keeps_identity_and_history(backend: Any) -> None:
 
     backend.reset_project(project)
 
-    # Identity survives — the project is still openable.
-    assert backend.project_config.get_project(project).id == project
+    # The anchor survives — the project's data tables can still hang off it.
     with backend._connections.connection() as conn:
-        (snapshots,) = conn.execute(
-            "SELECT count(*) FROM project_config_snapshot WHERE project_id = %s",
-            (str(project),),
+        (anchors,) = conn.execute(
+            "SELECT count(*) FROM projects WHERE id = %s", (str(project),)
         ).fetchone()
         (sources,) = conn.execute(
             "SELECT count(*) FROM data_source WHERE project_id = %s",
             (str(project),),
         ).fetchone()
-    assert snapshots >= 1, "reset must keep config snapshots"
+    assert anchors == 1, "reset must keep the project's anchor"
     assert sources == 0, "reset must drop the project's data"
 
 
@@ -222,8 +229,8 @@ def test_purge_global_state_clears_every_project(backend: Any) -> None:
 
     backend.purge_global_state()
 
-    assert backend.project_config.list_projects() == []
     with backend._connections.connection() as conn:
+        assert _anchors(conn) == 0
         for project in (first, second):
             assert _row_counts(conn, str(project)) == {}
         # The schema and its migration ledger survive a logical wipe.

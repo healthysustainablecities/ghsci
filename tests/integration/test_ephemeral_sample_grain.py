@@ -297,8 +297,10 @@ def test_the_override_rows_survive_the_post_publish_prune(
         project_id = ProjectId(uuid4())
         backend = global_backend.open_project_backend(project_id)
         config = make_project_config()
-        global_backend.project_config.save_intent(project_id, config)
-        snapshot = global_backend.project_config.create_snapshot(
+        global_backend.project_anchor.ensure(
+            plane.project_config.save_intent(project_id, config)
+        )
+        snapshot = plane.project_config.create_snapshot(
             project_id, config, source="api", code_version="test"
         )
         _seed(backend)

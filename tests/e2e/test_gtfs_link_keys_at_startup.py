@@ -74,16 +74,14 @@ def test_a_link_key_saved_before_is_moved_out_at_the_first_start_with_a_ring(
     pid = ProjectId(uuid4())
     app = _app(tmp_path, ring=None)
     with TestClient(app):
-        # Written as the release before this one wrote it: the key in the link,
-        # in the project and in the control plane's copy a workflow made of it.
-        for repo in (app.state.backend, app.state.control_plane):
-            repo.project_config.save_draft(
-                pid,
-                name="Bay",
-                codename="bay",
-                config=_draft("bay"),
-                create_if_absent=True,
-            )
+        # Written as the release before this one wrote it: the key in the link.
+        app.state.control_plane.project_config.save_draft(
+            pid,
+            name="Bay",
+            codename="bay",
+            config=_draft("bay"),
+            create_if_absent=True,
+        )
     capsys.readouterr()
     with TestClient(_app(tmp_path, None)) as client:
         # No ring: the project is left as it was, and named (the app's own log

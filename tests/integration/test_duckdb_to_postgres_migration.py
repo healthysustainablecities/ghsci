@@ -61,11 +61,20 @@ def duckdb_city(tmp_path_factory: pytest.TempPathFactory) -> Any:
     )
     # The global tier needs the project row itself for the copy to have a
     # parent; the seeder works purely on the project tier.
-    from ghsci.testing import make_project_config
-
-    backend.project_config.save_intent(project_id, make_project_config())
+    _seed_global_project(backend, project_id)
     backend.close_all_project_backends()
     return deployment, project_id, counts
+
+
+def _seed_global_project(backend: Any, project_id: ProjectId) -> None:
+    """The global ``projects`` row the migration copies. Written with SQL: the
+    table is frozen (nothing in the app writes it since the control plane owns
+    projects) and the command still reads it."""
+    backend._global_con.execute(  # noqa: SLF001 - seeding a frozen table
+        "INSERT INTO projects (id, codename, name, created_at) "
+        "VALUES (?, ?, 'Migrated', now())",
+        [str(project_id), f"migrated-{str(project_id)[-12:]}"],
+    )
 
 
 @pytest.fixture
@@ -233,7 +242,6 @@ def test_a_retired_indicator_slug_does_not_break_the_generation_copy(
 
     import ghsci.indicators.builtins  # noqa: F401 - registers the catalog
     from ghsci.storage.duckdb.backend import _resolve_project_path
-    from ghsci.testing import make_project_config
 
     deployment = DeploymentConfig.model_validate(
         {
@@ -248,7 +256,7 @@ def test_a_retired_indicator_slug_does_not_break_the_generation_copy(
     project_id = ProjectId(uuid4())
     project = backend.open_project_backend(project_id)
     project.indicator_catalog.sync(indicator_registry.to_manifest())
-    backend.project_config.save_intent(project_id, make_project_config())
+    _seed_global_project(backend, project_id)
     backend.close_all_project_backends()
 
     retired = "a_slug_this_build_no_longer_defines"

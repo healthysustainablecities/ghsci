@@ -247,7 +247,7 @@ def test_failed_optional_upstream_does_not_block(
     backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     A, B, seen = _toy_loaders(a_fails=True)
-    global_backend, project_backend, project_id = backends
+    _, project_backend, project_id = backends
     config = make_project_config(
         name="optional upstream",
         codename="optional-upstream",
@@ -256,8 +256,8 @@ def test_failed_optional_upstream_does_not_block(
             preset="ghs_pop_2023a", params={"year": 2020}
         ),
     )
-    global_backend.project_config.save_intent(project_id, config)
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, config)
+    snap = plane.project_config.create_snapshot(
         project_id, config, source="api", code_version="test"
     )
 

@@ -72,8 +72,8 @@ def test_orchestrator_runs_apply_end_to_end(
     everything succeeded."""
     global_backend, project_backend, project_id = backends
 
-    snapshot = global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    snapshot = plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     assert snapshot.id == project_id
@@ -154,8 +154,8 @@ def test_orchestrator_loader_failure_marks_run_failed_and_skips_descendants(
     referencing the failing task."""
     global_backend, project_backend, project_id = backends
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     seeded = seed_real_chain_backend(project_backend)
@@ -212,8 +212,8 @@ def test_staged_copies_are_gone_before_the_run_turns_terminal(
     is written, not just after it. The dispatch-crash exit included."""
     global_backend, project_backend, project_id = backends
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     seeded = seed_real_chain_backend(project_backend)
@@ -282,8 +282,8 @@ def test_orchestrator_independent_loader_failure_does_not_skip_ready_sibling(
     from ghsci.loaders.builtins.region import RegionLoader
     from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     seeded = seed_real_chain_backend(project_backend)
@@ -474,8 +474,8 @@ def test_orchestrator_plumbs_artifact_dir_to_loader_runner(
 
     try:
         seeded = seed_real_chain_backend(project_backend)
-        global_backend.project_config.save_intent(project_id, _project_config())
-        snap = global_backend.project_config.create_snapshot(
+        plane.project_config.save_intent(project_id, _project_config())
+        snap = plane.project_config.create_snapshot(
             project_id, _project_config(), source="api", code_version="test"
         )
 
@@ -549,8 +549,8 @@ def test_indicator_computation_run_computes_against_prior_ingest(
     density depends only on the two results it divides), result rows landed."""
     global_backend, project_backend, project_id = backends
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     seeded = seed_real_chain_backend(project_backend)
@@ -620,8 +620,8 @@ def test_publish_auto_prunes_superseded_result_history(
 
     global_backend, project_backend, project_id = backends
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     seeded = seed_real_chain_backend(project_backend)
@@ -712,8 +712,8 @@ def test_a_loader_only_run_leaves_the_published_results_current(
 
     global_backend, project_backend, project_id = backends
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
@@ -795,8 +795,8 @@ def test_successful_loader_run_prunes_stale_tier2_artifacts(
 
     # the runner pins every source it reads; a pin belongs to a registered project
     register_project(catalog_path, project_id)
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     seeded = seed_real_chain_backend(project_backend)
@@ -848,8 +848,8 @@ def test_indicator_computation_run_with_all_indicators_failed_is_failed(
 
     global_backend, project_backend, project_id = backends
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     project_backend.feature_type.upsert_feature_type(
@@ -926,8 +926,8 @@ def test_parallel_dispatch_runs_independent_producers_concurrently_then_composit
     from ghsci.storage.interfaces.feature import FeatureWrite
 
     global_backend, project_backend, project_id = backends
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
 
@@ -1091,8 +1091,8 @@ def test_failed_producer_skips_dependent_composite(
 
     global_backend, project_backend, project_id = backends
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     project_backend.feature_type.upsert_feature_type(
@@ -1235,8 +1235,8 @@ def test_failed_optional_producer_skips_dependent_consumer(
 
     global_backend, project_backend, project_id = backends
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     project_backend.feature_type.upsert_feature_type(
@@ -1359,8 +1359,8 @@ def test_orchestrator_fatal_db_invalidation_stops_the_loader_chain(
     from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
     from ghsci.storage.errors import DatabaseInvalidatedError
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     seeded = seed_real_chain_backend(project_backend)
@@ -1474,8 +1474,8 @@ def test_complete_refuses_a_failed_task_without_a_failure_envelope(
     global_backend, project_backend, project_id = backends
     from ghsci.storage.errors import OrchestrationInvariantError
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     orch = Orchestrator(

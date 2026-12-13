@@ -1,11 +1,9 @@
 """Per-account usage for the administration console, assembled from three
 places that cannot be joined.
 
-Users live in ``data/auth.sqlite``. The AUTHORITATIVE project set lives in the
-DuckDB global tier — not the lazy control-plane mirror, because a project that
-never ran a workflow has no mirror row. Workflow runs live in control-plane
-SQLite. Three database files, no cross-file SQL, so the merge happens here in
-Python keyed by owner id.
+Users live in ``data/auth.sqlite``. Projects and workflow runs live in the
+control-plane SQLite, and storage sizes on the filesystem. No cross-file SQL,
+so the merge happens here in Python keyed by owner id.
 
 **Nothing here is a quota.** There is no limit, no ceiling and no refusal path:
 these numbers are read by a human deciding what to do about an account, and

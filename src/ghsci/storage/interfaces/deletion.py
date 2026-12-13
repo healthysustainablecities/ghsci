@@ -29,7 +29,7 @@ DeletionStage = Literal[
 
 #: Advancement order. ``directory`` runs with the project claim RELEASED (the
 #: lock sidecars survive ``storage`` precisely because the caller holds them),
-#: and the mirror goes last so a project reads as busy for as long as its files
+#: and the control-plane rows go last so a project reads as busy for as long as its files
 #: exist.
 DELETION_STAGES: tuple[DeletionStage, ...] = (
     "pending",

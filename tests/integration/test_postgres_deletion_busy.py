@@ -55,9 +55,10 @@ def test_deletion_parks_while_the_plane_has_a_running_workflow(
     backend: Any, control: SqliteControlPlane
 ) -> None:
     pid = ProjectId(new_row_id())
-    backend.project_config.save_intent(
+    record = control.project_config.save_intent(
         pid, make_project_config(codename=f"busy-{str(pid)[-12:]}")
     )
+    backend.project_anchor.ensure(record)
     phase = open_running_phase(control, pid, "data_preparation")
     service = ProjectDeletionService(
         backend=backend, control_plane=control, boot_id="boot-a"
@@ -68,4 +69,4 @@ def test_deletion_parks_while_the_plane_has_a_running_workflow(
     assert operation.error_category == "blocked"
     assert operation.stage == "pending"
     assert phase.workflow_run_id in (operation.error_message or "")
-    assert backend.project_config.get_project(pid).id == pid
+    assert control.project_config.exists_unfiltered(pid)

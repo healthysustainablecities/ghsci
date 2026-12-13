@@ -1,20 +1,12 @@
-"""SQLite-backed ``ProjectConfigRepository``.
+"""SQLite-backed ``ProjectConfigRepository``: the one project store.
 
-Semantics are identical to the DuckDB adapter — the contract tier runs the same
-suite against both — with the differences that follow from the control plane
-being a real transactional store:
+The control plane owns ``projects``, drafts and ``project_config_snapshot`` in
+both editions. Two notes:
 
-* ``save_intent`` still skips a no-op UPDATE, but for a different reason. The
-  DuckDB adapter *had* to skip it (DuckDB v1.x rejects UPDATE on a row any
-  foreign key references, which ``project_config_snapshot`` does as soon as one
-  snapshot exists). SQLite has no such restriction; the skip is kept because
-  codename and name are immutable post-creation in v1, so writing them again is
-  pointless work. (That semantic reason stands alone: the contract tier
-  asserts observable semantics, never statement counts, so an adapter is free
-  to differ here.)
+* ``save_intent`` skips a no-op UPDATE: codename and name are immutable
+  post-creation in v1, so writing them again is pointless work.
 * ``delete_project`` does not depend on the caller having deleted child rows in
-  a *prior committed* transaction. Real foreign keys with ``ON DELETE CASCADE``
-  make the whole deletion one unit (ADR 0003 D2, D19).
+  a *prior committed* transaction; the deletion is one unit (ADR 0003 D2, D19).
 """
 
 from __future__ import annotations
@@ -97,7 +89,6 @@ class SqliteProjectConfigRepository:
         ``owner_id IS ?`` rather than ``=``: SQLite's ``IS`` is the NULL-safe
         comparison, and unowned legacy rows have a NULL owner — an equality
         test would find no collision among them and let two share a codename.
-        The DuckDB adapter spells the same thing ``IS NOT DISTINCT FROM``.
         """
 
         return (
@@ -255,9 +246,7 @@ class SqliteProjectConfigRepository:
     def find_project_from_template(
         self, owner_id: str, template_id: str
     ) -> ProjectRecord | None:
-        # Mirrors the DuckDB tier, including the deterministic ordering. The
-        # authoritative check runs against DuckDB; this exists so the two
-        # repositories still satisfy the same protocol.
+        # Deterministic ordering: the oldest instantiation wins.
         row = fetch_one(
             self._con,
             "SELECT id, codename, name, created_at, owner_id FROM projects "
@@ -280,9 +269,8 @@ class SqliteProjectConfigRepository:
         canonical_json, config_hash = hash_project_config(config)
 
         # The read-max-then-insert of ``_next_version`` is only safe inside a
-        # transaction; the DuckDB adapter relied on its caller
-        # (``open_apply_atomic``) to provide one. Here the repository owns it,
-        # so a direct call is as safe as one nested in a larger unit.
+        # transaction. The repository owns it, so a direct call is as safe as
+        # one nested in a larger unit.
         with atomic(self._con):
             if self._project_record(project_id) is None:
                 raise UnknownProjectError(str(project_id))
@@ -329,60 +317,6 @@ class SqliteProjectConfigRepository:
                 created_by=created_by,
                 created_at=now,
             )
-
-    def mirror_snapshot(self, snapshot: ConfigSnapshot) -> ConfigSnapshot:
-        """Copy an immutable snapshot from the legacy global tier verbatim.
-
-        Workflow execution still resolves analytical configuration through the
-        DuckDB global backend, while SQLite owns the workflow foreign key. Both
-        stores must therefore name the same immutable snapshot with the same
-        id. The copy is harmless if workflow creation later rolls back and is
-        idempotent for retried requests.
-        """
-
-        with atomic(self._con):
-            if self._project_record(snapshot.project_id) is None:
-                raise UnknownProjectError(str(snapshot.project_id))
-            by_id = fetch_one(
-                self._con,
-                f"SELECT {_SNAPSHOT_COLUMNS} FROM project_config_snapshot WHERE id = ?",
-                (to_uuid_text(snapshot.id),),
-            )
-            if by_id is not None:
-                stored = _to_snapshot(by_id)
-                if stored.config_hash != snapshot.config_hash:
-                    raise ValueError(
-                        f"snapshot id {snapshot.id} has conflicting content"
-                    )
-                return stored
-            by_hash = fetch_one(
-                self._con,
-                "SELECT id FROM project_config_snapshot "
-                "WHERE project_id = ? AND config_hash = ?",
-                (to_uuid_text(snapshot.project_id), snapshot.config_hash),
-            )
-            if by_hash is not None:
-                raise ValueError(
-                    "the control plane already holds this configuration under "
-                    f"a different snapshot id ({by_hash['id']})"
-                )
-            self._con.execute(
-                f"INSERT INTO project_config_snapshot ({_SNAPSHOT_COLUMNS}) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    to_uuid_text(snapshot.id),
-                    to_uuid_text(snapshot.project_id),
-                    snapshot.config_version,
-                    snapshot.config_hash,
-                    snapshot.config_json,
-                    snapshot.resolved_sources_json,
-                    snapshot.source,
-                    snapshot.code_version,
-                    snapshot.created_by,
-                    to_timestamp_text(snapshot.created_at),
-                ),
-            )
-            return snapshot
 
     def get_project(self, project_id: ProjectId) -> ProjectRecord:
         record = self._project_record(project_id, visible=True)
@@ -607,7 +541,7 @@ class SqliteProjectConfigRepository:
         """The same deletion, but an absent project is success, not an error.
 
         Every stage of a resumable deletion must be safe to re-run: a crash
-        between tiers leaves the mirror row already gone, and a retry that
+        between stages leaves the row already gone, and a retry that
         raised ``UnknownProjectError`` there would strand the operation with
         real rows still behind it. ``delete_project`` keeps raising because the
         port contract and its contract test say so; resumable callers use this.

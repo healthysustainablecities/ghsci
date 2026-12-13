@@ -378,7 +378,7 @@ def create_workflow_run(
     asked for exists, and what exists is the intention to produce it.
     """
 
-    # Before anything is read, mirrored or frozen: a malformed key is the
+    # Before anything is read or frozen: a malformed key is the
     # client's mistake, and it should cost nothing to tell them so.
     validate_uuid_idempotency_key(idempotency_key)
 

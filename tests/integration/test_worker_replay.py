@@ -63,17 +63,13 @@ def test_worker_events_replay_mirrors_in_process_dispatch(
     pid = ProjectId(uuid4())
     cfg = _config()
 
-    # Two coexisting global backends -> SEPARATE temp-file roots (DuckDB is
-    # single-writer-per-file). ``api`` holds the snapshot, the plane's phase run
-    # receives the worker's events, ``worker`` hosts the real Orchestrator + project backend.
-    with (
-        duckdb_backend(tmp_path / "api") as replay,
-        duckdb_backend(tmp_path / "worker") as worker_backend,
-    ):
-        # API-side backend: holds the snapshot; the phase run below
-        # receives the worker's events.
-        replay.project_config.save_intent(pid, cfg)
-        snap = replay.project_config.create_snapshot(
+    # The plane holds the snapshot and its phase run receives the worker's
+    # events; ``worker`` hosts the real Orchestrator + project backend.
+    with duckdb_backend(tmp_path / "worker") as worker_backend:
+        # The plane holds the snapshot; its phase run below receives the
+        # worker's events.
+        plane.project_config.save_intent(pid, cfg)
+        snap = plane.project_config.create_snapshot(
             pid, cfg, source="api", code_version="test"
         )
         # The phase run the worker's events land in.

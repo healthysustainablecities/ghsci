@@ -47,7 +47,6 @@ from ghsci.storage.interfaces.phase_output_marker import (
 )
 from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
-    ProjectConfigRepository,
     ProjectExport,
 )
 from ghsci.storage.interfaces.project_layers_manifest import (
@@ -204,7 +203,6 @@ class GlobalBackend(Protocol):
     single-writer-per-file).
     """
 
-    project_config: ProjectConfigRepository
     project_layers_manifest: ProjectLayersManifestRepository
     project_anchor: ProjectAnchor
 

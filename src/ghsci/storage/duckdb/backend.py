@@ -2,8 +2,9 @@
 
 Per ``docs/architecture/02_DATABASE_ARCHITECTURE.md``:
 
-- One global DuckDB file (``data/global.duckdb`` by default) holds
-  ``projects``, ``project_config_snapshot``, ``runs``, ``tasks``.
+- One global DuckDB file (``data/global.duckdb`` by default) holds the layers
+  manifest, plus the frozen ``projects``/``project_config_snapshot``/``runs``/
+  ``tasks`` tables the one-time import reads (the control plane owns projects).
 - One DuckDB file per project (``data/projects/<project_id>/project.duckdb``)
   holds every ``catalog.*`` / ``curated.*`` / ``serving.*`` table.
 
@@ -34,7 +35,6 @@ from ghsci.storage.duckdb.connection import (
 )
 from ghsci.storage.duckdb.migrations import MigrationRunner
 from ghsci.storage.duckdb.project_anchor import DuckdbProjectAnchor
-from ghsci.storage.duckdb.project_config import DuckdbProjectConfigRepository
 from ghsci.storage.duckdb.project_layers_manifest import (
     DuckdbProjectLayersManifestRepository,
 )
@@ -73,7 +73,6 @@ if TYPE_CHECKING:
         IndicatorResultRepository,
         IngestionRunRepository,
         ObservationRepository,
-        ProjectConfigRepository,
         ProjectLayersManifestRepository,
         ScenarioRepository,
         ServingRepository,
@@ -473,9 +472,6 @@ class DuckdbBackend:
                 "duckdb.DuckDBPyConnection", ThreadSafeConnection(_global_raw)
             )
 
-            self.project_config: ProjectConfigRepository = (
-                DuckdbProjectConfigRepository(self._global_con)
-            )
             self.project_layers_manifest: ProjectLayersManifestRepository = (
                 DuckdbProjectLayersManifestRepository(self._global_con)
             )
