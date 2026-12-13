@@ -803,6 +803,8 @@ def materialize_pmtiles(
     in one optional layer is logged and leaves the dynamic MVT fallback
     available; successfully published siblings remain usable.
     """
+    from ghsci.catalog.attribution import generation_sources
+
     try:
         attributions = sorted(
             {
@@ -811,7 +813,7 @@ def materialize_pmtiles(
                     or getattr(row, "title", None)
                     or ""
                 ).strip()
-                for row in project_backend.source_catalog.list()
+                for row in generation_sources(project_backend, data_generation)
             }
             - {""}
         )

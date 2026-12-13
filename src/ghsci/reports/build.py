@@ -138,7 +138,7 @@ _GRID_SLUGS = REPORT_SLUGS - _AREA_SLUGS
 def imagery_credits(maps: Collection[str], heat_method: str | None) -> list[str]:
     """The imagery maps' credits: green's, then heat's (the paper, and the data the
     run's ``heat_method`` read)."""
-    from ghsci.orchestration.resolver.apply_provisioning import heat_citation
+    from ghsci.catalog.imagery_datasets import heat_citation
 
     heat = _HEAT_CITATION
     if heat_method is not None:

@@ -258,8 +258,8 @@ def test_another_projects_update_check_keeps_the_pinned_worldpop_files(
 
 
 def test_heat_pins_are_named_as_the_data_page_names_them() -> None:
+    from ghsci.catalog.imagery_datasets import HEAT_DATASETS
     from ghsci.loaders.pins import URBAN_HEAT_DATASETS
-    from ghsci.orchestration.resolver.apply_provisioning import HEAT_DATASETS
 
     parts = ("grdi", "lcz", "age_structure")
     assert {k: URBAN_HEAT_DATASETS[k] for k in parts} == {

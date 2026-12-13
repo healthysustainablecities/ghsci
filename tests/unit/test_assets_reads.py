@@ -14,7 +14,7 @@ from uuid import uuid4
 import pytest
 
 from ghsci.api.routes.assets import AssetRead, asset_reads
-from ghsci.orchestration.resolver.apply_provisioning import (
+from ghsci.catalog.imagery_datasets import (
     HEAT_DATASETS,
     LAYER_DATASETS,
 )
@@ -263,7 +263,7 @@ def test_the_run_that_settled_last_is_the_one_read_from() -> None:
 
 @pytest.mark.parametrize("method", ["legacy_ee", "legacy_open"])
 def test_heat_layers_are_credited_per_sensor_and_method(method: str) -> None:
-    from ghsci.orchestration.resolver.apply_provisioning import (
+    from ghsci.catalog.imagery_datasets import (
         EARTH_ENGINE_LANDSAT,
         EARTH_ENGINE_SENTINEL2,
     )

@@ -74,11 +74,8 @@ def test_the_season_row_credits_modis_from_the_dataset_table(
 ) -> None:
     """The hot season's row names MODIS as the shared dataset table does, the
     method's own copy."""
-    from ghsci.orchestration.resolver.apply_provisioning import (
-        HEAT_DATASETS,
-        HEAT_METHOD_DATASETS,
-        provision_apply,
-    )
+    from ghsci.catalog.imagery_datasets import HEAT_DATASETS, HEAT_METHOD_DATASETS
+    from ghsci.orchestration.resolver.apply_provisioning import provision_apply
     from ghsci.settings.urban_heat import UrbanHeatConfig
     from ghsci.testing import make_project_config
 

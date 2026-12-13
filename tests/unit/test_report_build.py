@@ -851,7 +851,7 @@ def test_a_result_sets_methodology_is_the_one_it_records() -> None:
 @pytest.mark.parametrize("method", ["legacy_ee", "legacy_open"])
 def test_the_report_credits_heat_by_the_run_s_method(method: str) -> None:
     """The heat map's caption credits the copies the run read, not both methods'."""
-    from ghsci.orchestration.resolver.apply_provisioning import heat_citation
+    from ghsci.catalog.imagery_datasets import heat_citation
     from ghsci.reports.build import imagery_credits
 
     (heat,) = imagery_credits({"land_surface_temperature"}, method)

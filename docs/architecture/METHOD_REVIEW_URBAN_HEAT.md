@@ -57,7 +57,8 @@ Las Palmas share ranges 0.6-20.3 %, mean 12.7 %, while Spain's age structure giv
 comes from the denominator is inferred from the recipe, *not measured* on Earth Engine).
 
 **Suggestion.** Divide by the sum of the age bands, so the share is a share of the
-people the bands count. Lives in the ages step of both routes (`heat_inputs`).
+people the bands count. Lives in `imagery/legacy_heat_inputs.ages` (`legacy_open`) and
+`imagery/heat_ee._popv` (`legacy_ee`).
 
 ## 2. Age profiles are per administrative unit
 
@@ -277,7 +278,7 @@ and year, and neither need be the current release (Global Data Lab updates SHDI 
 
 **Suggestion.** Read SHDI from Global Data Lab's current release with its year, and infant
 mortality from a dated, documented source, the same on both routes. Lives in
-`heat_inputs`. Method decision (and a licence decision).
+`imagery/legacy_heat_inputs.deprivation` and `imagery/heat_ee.ASSETS`. Method decision (and a licence decision).
 
 ## 18. WorldPop ages from a mosaic with no year
 
@@ -291,7 +292,7 @@ season's year.
 not be the season's.
 
 **Suggestion.** Filter by the season's year (or the nearest one held). Lives in
-`heat_inputs` (`legacy_ee`). Low.
+`imagery/heat_ee._ages` (`legacy_ee`). Low.
 
 ## 19. Two NDVI pictures for green and heat
 

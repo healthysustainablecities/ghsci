@@ -39,14 +39,14 @@ from pydantic import (
 from ghsci._time import as_utc
 from ghsci.api.dependencies import ReadableProjectBackendDep, get_db_gate
 from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
-from ghsci.loaders.builtins._population_dataset_registry import (
-    population_certification,
-)
-from ghsci.orchestration.resolver.apply_provisioning import (
+from ghsci.catalog.imagery_datasets import (
     HEAT_DATASETS,
     LAYER_DATASETS,
     Dataset,
     layer_dataset,
+)
+from ghsci.loaders.builtins._population_dataset_registry import (
+    population_certification,
 )
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.file_asset import FileAssetRow, FileAssetZone
