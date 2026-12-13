@@ -479,8 +479,7 @@ def install_workflow(
     # interrupted phase whose attempts remain is requeued, not failed — the
     # blanket sweep this replaces destroyed in-flight work on every restart.
     #
-    # Gated by the same flag as the legacy sweep above, and for the same
-    # reason (ADR D20): startup recovery assumes everything non-terminal
+    # Gated by `reconcile_orphaned_at_startup` (ADR D20): startup recovery assumes everything non-terminal
     # belongs to a dead process, which is only true with one API process.
     # A second worker booting would reset a phase the first is executing and
     # spawn a second writer against the same project database.

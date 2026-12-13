@@ -27,7 +27,6 @@ from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
     UnknownProjectError,
 )
-from ghsci.storage.interfaces.task import TaskWrite
 from ghsci.storage.project_lease import ProjectDbLease
 from ghsci.testing import make_project_config
 from tests._support.workflow_plane import (
@@ -65,28 +64,13 @@ def backend(deployment: DeploymentConfig) -> Iterator[DuckdbBackend]:
 def _seed_applied_project(
     backend: DuckdbBackend, data_dir: Path, *, codename: str = "test"
 ) -> ProjectId:
-    """A project with a snapshot, a finished run + task, an opened (on-disk)
-    per-project DB, and a derived-artifact file. ``codename`` must be unique per
+    """A project with a snapshot, an opened (on-disk) per-project DB, and a
+    derived-artifact file. ``codename`` must be unique per
     project (``save_intent`` enforces codename uniqueness)."""
     pid = ProjectId(uuid4())
     cfg = make_project_config(codename=codename)
     backend.project_config.save_intent(pid, cfg)
-    snap = backend.project_config.create_snapshot(
-        pid, cfg, source="api", code_version="t"
-    )
-    run = backend.run.open_run(
-        project_id=pid,
-        config_snapshot_id=snap.id,
-        kind="data_preparation",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
-    )
-    backend.run.complete_run(run.id, status="succeeded", completed_at=datetime.now(UTC))
-    backend.task.bulk_insert_tasks(
-        [TaskWrite(id=TaskId(uuid4()), run_id=run.id, kind="loader_step", node_ref="x")]
-    )
+    backend.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
     backend.open_project_backend(pid)  # materialises the per-project DB file
     # Materialized Explore manifest row in the GLOBAL DB (cleared on teardown).
     backend.project_layers_manifest.put(
@@ -115,8 +99,7 @@ def test_reset_project_wipes_data_but_keeps_config(
     # Identity KEPT: project row, draft/snapshots survive.
     assert backend.project_config.get_project(pid).id == pid
     assert [s.id for s in backend.project_config.list_snapshots(pid)] == [snap_id]
-    # Data GONE: runs/tasks cleared, per-project DB + artifacts removed, cache evicted.
-    assert backend.run.list_for_project(pid) == []
+    # Data GONE: per-project DB + artifacts removed, cache evicted.
     assert pid not in backend._project_backends  # noqa: SLF001
     assert not (project_dir / "project.duckdb").exists()
     # The directory itself survives, holding only the ownership lock sidecars.
@@ -253,7 +236,7 @@ def test_factory_reset_blocked_by_live_workflow(
     dl.parent.mkdir(parents=True, exist_ok=True)
     dl.write_bytes(b"osm")
 
-    app = create_app(backend, reconcile_at_startup=False)
+    app = create_app(backend)
     app.state.deployment = deployment
     attach_workflow_plane(app, tmp_path)
     open_running_data_preparation(app.state.control_plane, pid)
@@ -397,24 +380,6 @@ def _seed_succeeded_result(
     pb.indicator_result.complete_result_set(
         rs.id, status="succeeded", completed_at=datetime.now(UTC)
     )
-
-
-def _seed_succeeded_indicator_run(
-    backend: DuckdbBackend, pid: ProjectId, cfg: Any
-) -> None:
-    snap = backend.project_config.create_snapshot(
-        pid, cfg, source="api", code_version="t"
-    )
-    ir = backend.run.open_run(
-        project_id=pid,
-        config_snapshot_id=snap.id,
-        kind="indicator_computation",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
-    )
-    backend.run.complete_run(ir.id, status="succeeded", completed_at=datetime.now(UTC))
 
 
 @pytest.mark.integration
@@ -600,7 +565,7 @@ def test_delete_all_indicator_results_blocked_by_live_workflow(
     backend.project_config.save_intent(other, cfg)
     backend.project_config.create_snapshot(other, cfg, source="api", code_version="t")
 
-    app = create_app(backend, reconcile_at_startup=False)
+    app = create_app(backend)
     app.state.deployment = deployment
     attach_workflow_plane(app, tmp_path)
     open_running_data_preparation(app.state.control_plane, other)

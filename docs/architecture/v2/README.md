@@ -42,7 +42,7 @@ external database server**. Two changes:
 1. **Keep embedded DuckDB for the community/self-hosted edition; add a Postgres/PostGIS adapter for the cloud
    edition — both behind the same ports.** The app depends on **19 repository Protocol ports**
    (`src/ghsci/storage/interfaces/`) — plus **5 more Protocols** a full backend must satisfy
-   (`GlobalBackend`/`ProjectBackend`/`RunTaskBackend` + `TaskProgressWriter`/`RunProgressWriter`), **24 in
+   (`GlobalBackend`/`ProjectBackend`/`OrchestrationProgressBackend` + `TaskProgressWriter`/`RunProgressWriter`), **24 in
    total** — never the DB directly (TID251 lint bans `import duckdb` outside `storage/duckdb/**`), with
    geometry crossing ports as WKB-hex. So adding a **second** adapter behind those Protocols is a bounded job,
    not a rewrite. The DuckDB-specific machinery (single-writer `_GLOBAL_LOCK` at
@@ -142,7 +142,7 @@ external database server**. Two changes:
 
 **Decision.** Keep the **DuckDB adapter** (`core/storage/duckdb/`, unchanged — the community/single-machine
 backend) and **add a second `cloud/storage_postgres/` adapter** implementing the same **24 backend Protocols**
-(19 `*Repository` + `GlobalBackend`/`ProjectBackend`/`RunTaskBackend` + `TaskProgressWriter`/
+(19 `*Repository` + `GlobalBackend`/`ProjectBackend`/`OrchestrationProgressBackend` + `TaskProgressWriter`/
 `RunProgressWriter`). Driver for the new adapter: **psycopg3 (sync)** + `psycopg_pool.ConnectionPool` — the
 ports are synchronous; keep them so (an async rewrite is a separate, large migration that buys nothing for a
 per-city analytics workload; heavy work runs in the worker pool). *(The auth stack uses async SQLAlchemy
@@ -187,7 +187,7 @@ status IN ('pending','running')` — keyed on **`(project_id, scenario_id)`** (n
 forbid concurrent scenarios), with the `COALESCE` sentinel so two base-project applies can't co-exist;
 `pending`/`running` are the non-terminal statuses (complement of `succeeded`/`partial_success`/`failed`/`cancelled`; see §11-C). The
 existing app-level guard — `find_in_flight(project_id, scenario_id)` +
-`open_run_if_none_in_flight` (`storage/duckdb/run.py`, ported to Postgres) — stays as the **fast-path** 409
+`open_run_if_none_in_flight` (the run repository at the time, since removed) — stays as the **fast-path** 409
 (common case, no constraint hit), but the index is the source of truth: a unique-violation maps to 409. No
 advisory locks, no lock tables. (`find_any_in_flight` is the separate *global* maintenance/factory-reset guard
 — unchanged.) `transactions.atomic()` is today a per-thread **depth counter** (no SQL savepoints); mapping it

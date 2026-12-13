@@ -26,21 +26,17 @@ from typing import TYPE_CHECKING, Any, cast
 import duckdb
 
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.storage._incident_completion import IncidentCompletionMixin
 from ghsci.storage.duckdb._shared import quote_identifier, quote_literal
 from ghsci.storage.duckdb.connection import (
     open_connection,
     open_project_connection,
     preinstall_spatial,
 )
-from ghsci.storage.duckdb.incident import DuckdbIncidentRepository
 from ghsci.storage.duckdb.migrations import MigrationRunner
 from ghsci.storage.duckdb.project_config import DuckdbProjectConfigRepository
 from ghsci.storage.duckdb.project_layers_manifest import (
     DuckdbProjectLayersManifestRepository,
 )
-from ghsci.storage.duckdb.run import DuckdbRunRepository
-from ghsci.storage.duckdb.task import DuckdbTaskRepository
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import ProjectId
@@ -78,13 +74,10 @@ if TYPE_CHECKING:
         ServingRepository,
         SourceCatalogRepository,
     )
-    from ghsci.storage.interfaces.incident import IncidentRepository
     from ghsci.storage.interfaces.phase_output_marker import (
         PhaseOutputMarkerRepository,
     )
     from ghsci.storage.interfaces.report_run import ReportRunRepository
-    from ghsci.storage.interfaces.run import RunRepository
-    from ghsci.storage.interfaces.task import TaskRepository
 
 # Migrations ship as package data (per pyproject's
 # tool.setuptools.package-data). Resolve via importlib.resources so the
@@ -405,7 +398,7 @@ class DuckdbProjectBackend:
                 lease.release()
 
 
-class DuckdbBackend(IncidentCompletionMixin):
+class DuckdbBackend:
     """Global-tier DuckDB handle.
 
     Owns the global DuckDB file + a per-project handle cache. M2
@@ -478,13 +471,8 @@ class DuckdbBackend(IncidentCompletionMixin):
             self.project_config: ProjectConfigRepository = (
                 DuckdbProjectConfigRepository(self._global_con)
             )
-            self.run: RunRepository = DuckdbRunRepository(self._global_con)
-            self.task: TaskRepository = DuckdbTaskRepository(self._global_con)
             self.project_layers_manifest: ProjectLayersManifestRepository = (
                 DuckdbProjectLayersManifestRepository(self._global_con)
-            )
-            self.incident: IncidentRepository = DuckdbIncidentRepository(
-                self._global_con
             )
         except BaseException:
             self._lifecycle_lock.release()
@@ -651,7 +639,7 @@ class DuckdbBackend(IncidentCompletionMixin):
 
     def delete_project(self, project_id: ProjectId) -> None:
         """Delete a project across BOTH tiers and the filesystem:
-        global rows (tasks → runs → snapshots → project, in FK order), the
+        global rows (manifest → snapshots → project, in FK order), the
         cached per-project connection, and the per-project DB + artifacts dirs.
 
         Raises ``UnknownProjectError`` (→ 404) if the project does not exist, and
@@ -666,22 +654,11 @@ class DuckdbBackend(IncidentCompletionMixin):
         as a 404 on the retry. Refusing before touching anything is the only
         version of this that is safe to retry."""
         self.project_config.get_project(project_id)  # → UnknownProjectError if absent
-        from ghsci.storage.duckdb.transactions import atomic
 
         with self._exclusive_project_files(project_id):
-            # Global rows, child-first, in TWO transactions — deliberately not
-            # one: ``runs.config_snapshot_id`` is a real SQL FK, and DuckDB v1.x
-            # rejects the parent (snapshot) DELETE even when the child ``runs``
-            # rows were deleted in the same transaction (verified empirically on
-            # 1.5.2). So the runs delete must COMMIT before the snapshot delete.
-            # A crash between the two leaves a project whose runs/tasks are gone
-            # but whose snapshots remain — a re-delete cleans that up.
-            with atomic(self._global_con):
-                self.task.delete_for_project(project_id)
-                self.run.delete_for_project(project_id)
-                # Drop the materialized Explore manifest (all build versions) so
-                # the global DB keeps no orphaned serving rows for the project.
-                self.project_layers_manifest.delete(project_id)
+            # Drop the materialized Explore manifest (all build versions) so
+            # the global DB keeps no orphaned serving rows for the project.
+            self.project_layers_manifest.delete(project_id)
             self.project_config.delete_project(project_id)  # internally atomic
             # Full wipe, diagnostics included: the project itself is being
             # deleted, so nothing is left for its incident records to explain.
@@ -771,21 +748,14 @@ class DuckdbBackend(IncidentCompletionMixin):
     def delete_project_records_if_present(self, project_id: ProjectId) -> bool:
         """Global-tier rows for one project. Returns whether anything existed.
 
-        Two transactions, not one, for the reason `delete_project` documents:
-        `runs.config_snapshot_id` is a real FK and DuckDB v1.x rejects the
-        parent DELETE even when the child rows went in the same transaction.
-        A crash between them leaves snapshots behind, and re-running finishes
-        the job — which is exactly what this variant exists to allow.
+        Two writes: a crash between them leaves the project row behind, and
+        re-running finishes the job — which is exactly what this variant
+        exists to allow.
 
         Caller holds the claim.
         """
 
-        from ghsci.storage.duckdb.transactions import atomic
-
-        with atomic(self._global_con):
-            self.task.delete_for_project(project_id)
-            self.run.delete_for_project(project_id)
-            self.project_layers_manifest.delete(project_id)
+        self.project_layers_manifest.delete(project_id)
         return self.project_config.delete_project_if_present(project_id)
 
     def remove_project_storage_if_present(self, project_id: ProjectId) -> None:
@@ -824,11 +794,6 @@ class DuckdbBackend(IncidentCompletionMixin):
             pass
         else:
             remaining.append("projects row")
-        row = self._global_con.execute(
-            "SELECT count(*) FROM runs WHERE project_id = ?", [str(project_id)]
-        ).fetchone()
-        if row is not None and int(row[0]):
-            remaining.append(f"{int(row[0])} runs")
         if self.project_lifecycle.project_dir(project_id).exists():
             remaining.append("project directory")
         if self.project_lifecycle.artifacts_dir(project_id).exists():
@@ -837,7 +802,7 @@ class DuckdbBackend(IncidentCompletionMixin):
 
     def reset_project(self, project_id: ProjectId) -> None:
         """Wipe a project's DATA but KEEP its identity. Deletes the project's
-        runs+tasks (global tier) and its per-project spatial DB + durable
+        layers manifest (global tier) and its per-project spatial DB + durable
         artifacts (filesystem), while leaving the ``projects`` row, draft, and
         config snapshots intact — so a subsequent apply re-ingests from scratch
         (``_open_project_backend_locked`` re-creates + re-migrates the dropped
@@ -848,20 +813,15 @@ class DuckdbBackend(IncidentCompletionMixin):
         ``ProjectInUseError`` (→ 409) if another process owns the project's
         database (see ``delete_project``)."""
         self.project_config.get_project(project_id)  # → UnknownProjectError if absent
-        from ghsci.storage.duckdb.transactions import atomic
 
         # Claim first, for the same reason ``delete_project`` does: a reset that
         # wiped the global rows and *then* discovered the project was busy left
         # a project pointing at data it no longer had.
         with self._exclusive_project_files(project_id):
-            # Runs+tasks only — snapshots and the project row are deliberately
-            # kept. tasks before runs (FK order, ``tasks.run_id``).
-            with atomic(self._global_con):
-                self.task.delete_for_project(project_id)
-                self.run.delete_for_project(project_id)
-                # Drop the materialized Explore manifest so a wiped-then-not-yet-
-                # re-applied project carries no stale serving rows globally.
-                self.project_layers_manifest.delete(project_id)
+            # Snapshots and the project row are deliberately kept. Drop the
+            # materialized Explore manifest so a wiped-then-not-yet-re-applied
+            # project carries no stale serving rows globally.
+            self.project_layers_manifest.delete(project_id)
             # Artifacts are wiped EXCEPT ``runs/``: reset is the recovery action
             # for exactly the failures those logs explain, and the incident rows
             # that survive a reset point at these files by URI.
@@ -917,20 +877,14 @@ class DuckdbBackend(IncidentCompletionMixin):
         second guard here, because the ledger this used to re-check inside the
         transaction has had no writer since the workflow cutover.
 
-        Two transactions because ``runs.config_snapshot_id`` is a real FK: DuckDB rejects
-        the parent (snapshot) DELETE in the same transaction that deletes the child
-        ``runs`` rows, so runs must COMMIT first (verified for ``delete_project``). A
-        failure between the two leaves a valid, retryable partial purge. ``CHECKPOINT`` is
-        best-effort (a warning, not a reset failure): the logical contents are gone even
-        if the file is not compacted."""
+        One transaction. ``CHECKPOINT`` is best-effort (a warning, not a reset
+        failure): the logical contents are gone even if the file is not
+        compacted."""
         from ghsci.storage.duckdb.transactions import atomic
 
         self.close_all_project_backends()
         with atomic(self._global_con):
-            self._global_con.execute("DELETE FROM tasks")
-            self._global_con.execute("DELETE FROM runs")
             self._global_con.execute("DELETE FROM project_layers_manifest")
-        with atomic(self._global_con):
             self._global_con.execute("DELETE FROM project_config_snapshot")
             self._global_con.execute("DELETE FROM projects")
         try:

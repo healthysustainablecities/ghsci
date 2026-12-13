@@ -175,9 +175,12 @@ def test_the_delete_order_covers_every_project_scoped_table(backend: Any) -> Non
     with backend._connections.connection() as conn:
         catalog = _project_tables(conn)
 
-    # `projects` is the identity row, deleted by the project_config repository;
-    # `tasks` carries no project_id and is reached through its run.
-    missing = catalog - set(_PROJECT_TABLES_CHILD_FIRST) - {"projects"}
+    # `projects` is the identity row, deleted by the project_config repository.
+    # `runs` and `incidents` are the frozen ledger: nothing writes them, the
+    # migration does not copy them, and delete_project_data() still clears them.
+    missing = (
+        catalog - set(_PROJECT_TABLES_CHILD_FIRST) - {"projects", "runs", "incidents"}
+    )
     assert not missing, (
         f"tables carrying project_id but absent from the delete order: "
         f"{sorted(missing)}"

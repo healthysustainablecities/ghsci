@@ -216,7 +216,7 @@ If the worker process crashes between steps 3 and 4, the per-project canonical s
 
 ### Reconciliation on startup
 
-When the API starts (`executor.reconcile_orphaned_at_startup`, on by default), it marks every run and task a previous process left non-terminal as `failed` with `error='orphaned'` (`RunRepository.reconcile_orphaned`, `TaskRepository.reconcile_orphaned`). The DuckDB adapter treats every non-terminal row as orphaned, since it is single-process by construction; the Postgres adapter sweeps only rows whose launcher no longer holds its session advisory lock, so it is safe with concurrent replicas. Opening a project's storage does the same, under the same setting, for that project's `running` ingestion runs and indicator result sets. Nothing is promoted to `succeeded` from a per-step record.
+When the API starts (`executor.reconcile_orphaned_at_startup`, on by default), the workflow reconciler recovers the phases and tasks a previous process left non-terminal in the control plane: an interrupted phase whose attempts remain is requeued, the rest fail. Opening a project's storage does the same, under the same setting, for that project's `running` ingestion runs and indicator result sets, marking them `failed`. The global `runs`, `tasks` and `incidents` tables are frozen: nothing writes or sweeps them. Nothing is promoted to `succeeded` from a per-step record.
 
 This is the standard "outbox + reconciliation" pattern for transactional consistency without two-phase commit. It is the explicit alternative to a distributed-transaction system: GHSCI's deployment model (one machine, one Python process, one DuckDB-per-tier) does not justify a 2PC infrastructure.
 

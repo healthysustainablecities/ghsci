@@ -316,6 +316,6 @@ class ProjectConfigRepository(Protocol):
         """Delete the project's rows in the global tier — the ``projects``
         identity row and all its ``project_config_snapshot`` rows. Raises
         ``UnknownProjectError`` if the project does not exist. Does **not**
-        touch runs/tasks (``RunRepository.delete_for_project``) or the
-        per-project DB/filesystem (the ``Backend`` orchestrates those)."""
+        touch the per-project DB/filesystem (the ``Backend`` orchestrates
+        those)."""
         ...

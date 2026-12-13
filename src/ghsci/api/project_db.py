@@ -31,12 +31,8 @@ instead of letting the storage layer refuse with a generic one. Skipping it is n
 a worse error message rather than a corrupted ingest.
 
 Activity is read from the workflow control plane: the active workflow's
-currently executing phase. Workflow phases never create legacy run rows, so the
-old ``backend.run.find_in_flight`` probe was blind to exactly the work this
-module exists to describe — and, being a ledger nothing writes any more, the
-only thing it could still report was a pre-cutover row that refused every
-delete until the next restart. It is gone; :func:`assert_not_busy` is the one
-question destructive routes ask.
+currently executing phase; :func:`assert_not_busy` is the one question
+destructive routes ask.
 """
 
 from __future__ import annotations

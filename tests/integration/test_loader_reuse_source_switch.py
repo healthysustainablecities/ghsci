@@ -21,8 +21,10 @@ import pytest
 
 from ghsci.settings import RegionFromBounds
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.backends import CONTRACT_BACKENDS, open_backend
+from tests._support.progress import plane_progress
 from tests._support.real_chain import (
     build_real_orchestrator,
     seed_real_chain_backend,
@@ -49,26 +51,27 @@ _CANONICAL = {
 
 @pytest.fixture(params=CONTRACT_BACKENDS)
 def backends(
-    request: pytest.FixtureRequest, tmp_path: Path
-) -> Iterator[tuple[Any, Any, ProjectId]]:
+    request: pytest.FixtureRequest, tmp_path: Path, plane: SqliteControlPlane
+) -> Iterator[tuple[Any, Any, ProjectId, SqliteControlPlane]]:
     with open_backend(request.param, tmp_path) as global_backend:
         project_id = ProjectId(uuid4())
         yield (
             global_backend,
             global_backend.open_project_backend(project_id),
             project_id,
+            plane,
         )
 
 
 def _apply(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     raster: Path,
     scratch: Path,
     *,
     bbox: tuple[float, float, float, float] = _BBOX,
     expect: str = "succeeded",
 ) -> None:
-    global_backend, project_backend, project_id = backends
+    global_backend, project_backend, project_id, plane = backends
     config = make_project_config(
         name="source switch",
         codename="source-switch",
@@ -82,7 +85,7 @@ def _apply(
         project_id, config, source="api", code_version="test"
     )
     final = build_real_orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snapshot.id,
@@ -115,9 +118,9 @@ def _population(project_backend: Any) -> dict[str, float | None]:
 
 @pytest.mark.integration
 def test_returning_to_an_earlier_source_restores_its_population(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane], tmp_path: Path
 ) -> None:
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     source_a = write_population_raster(tmp_path / "a.tif", base=1.0, **_RASTER)
     source_b = write_population_raster(tmp_path / "b.tif", base=5000.0, **_RASTER)
 
@@ -139,7 +142,7 @@ def test_returning_to_an_earlier_source_restores_its_population(
 
 @pytest.mark.integration
 def test_the_data_page_describes_the_source_the_store_holds_after_a_return_trip(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane], tmp_path: Path
 ) -> None:
     """The Data page lists the assets of the run that most recently settled for each
     source. A reused run is never re-completed by a no-op reuse, so after A -> B -> A
@@ -148,7 +151,7 @@ def test_the_data_page_describes_the_source_the_store_holds_after_a_return_trip(
     the store from it again (here, because B had overwritten it)."""
     from ghsci.api.routes.assets import _current_rows
 
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     source_a = write_population_raster(tmp_path / "a.tif", base=1.0, **_RASTER)
     source_b = write_population_raster(tmp_path / "b.tif", base=5000.0, **_RASTER)
 
@@ -174,7 +177,7 @@ def test_the_data_page_describes_the_source_the_store_holds_after_a_return_trip(
 
 @pytest.mark.integration
 def test_a_reverted_region_after_a_failed_run_gets_its_cells_contained_again(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane], tmp_path: Path
 ) -> None:
     """The grid's ``spatial_containment`` edges point at the analysis region. Editing
     the region retires it (and the edges); a run that then FAILS inside the grid loader
@@ -186,7 +189,7 @@ def test_a_reverted_region_after_a_failed_run_gets_its_cells_contained_again(
     """
     from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     source = write_population_raster(tmp_path / "a.tif", base=1.0, **_RASTER)
 
     _apply(backends, source, tmp_path / "scratch-1")

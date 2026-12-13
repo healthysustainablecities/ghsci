@@ -2,7 +2,7 @@
 application actually holds.
 
 Per ``02_DATABASE_ARCHITECTURE.md`` the storage surface is two tiers: a global
-orchestration handle (projects, snapshots, runs, tasks) and a per-project handle
+orchestration handle (projects, snapshots) and a per-project handle
 (every ``catalog.*`` / ``curated.*`` / ``serving.*`` table). Orchestration, the
 resolver, and the API services consume these handles — previously typed ``Any``,
 so ``mypy --strict`` could not catch a method rename or signature drift on the
@@ -37,10 +37,7 @@ from ghsci.storage.interfaces.feature_relationship import (
 )
 from ghsci.storage.interfaces.feature_type import FeatureTypeRepository
 from ghsci.storage.interfaces.file_asset import FileAssetRepository
-from ghsci.storage.interfaces.incident import (
-    FailureEnvelope,
-    IncidentRepository,
-)
+from ghsci.storage.interfaces.incident import FailureEnvelope
 from ghsci.storage.interfaces.indicator_catalog import IndicatorCatalogRepository
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRepository
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRepository
@@ -57,7 +54,6 @@ from ghsci.storage.interfaces.project_layers_manifest import (
 from ghsci.storage.interfaces.report_run import ReportRunRepository
 from ghsci.storage.interfaces.run import (
     RunProgressWriter,
-    RunRepository,
     RunRow,
     RunStatus,
 )
@@ -66,7 +62,6 @@ from ghsci.storage.interfaces.serving import ServingRepository
 from ghsci.storage.interfaces.source_catalog import SourceCatalogRepository
 from ghsci.storage.interfaces.task import (
     TaskProgressWriter,
-    TaskRepository,
     TaskRow,
     TaskStatus,
 )
@@ -139,25 +134,6 @@ class ProjectBackend(Protocol):
         ...
 
 
-class RunTaskBackend(Protocol):
-    """The narrow global-backend surface the Orchestrator needs: the run + task
-    lifecycle-write repositories. Both the full ``GlobalBackend`` and the
-    worker's event-emitting ``WorkerGlobalBackend`` stand-in satisfy it — the
-    orchestrator never touches project lifecycle or the other global repos
-    (Interface Segregation), so it is typed to this minimal contract.
-
-    ``run`` / ``task`` are read-only properties (not bare attributes) so the
-    member is covariant: the concrete ``_RunNamespace`` / ``_TaskNamespace``
-    worker stand-ins (subtypes of the writer protocols) satisfy it. The
-    orchestrator only ever reads them.
-    """
-
-    @property
-    def run(self) -> RunProgressWriter: ...
-    @property
-    def task(self) -> TaskProgressWriter: ...
-
-
 class OrchestrationProgressBackend(Protocol):
     """What the Orchestrator needs: run/task progress, plus the two ports that
     persist a failure and its terminal state TOGETHER.
@@ -214,13 +190,12 @@ class OrchestrationProgressBackend(Protocol):
         ...
 
 
-class GlobalBackend(OrchestrationProgressBackend, Protocol):
-    """Global orchestration handle: the 5 global ports plus project lifecycle
-    and the atomic apply-open boundary.
+class GlobalBackend(Protocol):
+    """Global storage handle: the global ports plus project lifecycle.
 
-    Extends the narrower failure-persistence protocol rather than redeclaring
-    its methods: the orchestrator and the worker's stand-in depend on only that
-    slice, which is all they can satisfy.
+    Run and task progress is not here: the orchestrator writes it through
+    :class:`OrchestrationProgressBackend`, which the workflow progress backend
+    lands on the control plane.
 
     ``close_project_backend`` releases a cached per-project handle so the apply
     subprocess can open the project DB exclusively (DuckDB is
@@ -228,10 +203,7 @@ class GlobalBackend(OrchestrationProgressBackend, Protocol):
     """
 
     project_config: ProjectConfigRepository
-    run: RunRepository
-    task: TaskRepository
     project_layers_manifest: ProjectLayersManifestRepository
-    incident: IncidentRepository
 
     def open_project_backend(self, project_id: ProjectId) -> ProjectBackend:
         """Return the per-project handle (cached per project_id)."""

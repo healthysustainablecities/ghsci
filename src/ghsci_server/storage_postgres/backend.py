@@ -24,23 +24,17 @@ from contextlib import AbstractContextManager, contextmanager
 from psycopg.errors import NoDataFound
 
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.storage._incident_completion import IncidentCompletionMixin
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
-from ghsci.storage.interfaces.incident import IncidentRepository as _IncidentRepo
 from ghsci.storage.interfaces.project_config import (
     ProjectConfigRepository,
-    ProjectInUseError,
     UnknownProjectError,
 )
 from ghsci.storage.interfaces.project_layers_manifest import (
     ProjectLayersManifestRepository,
 )
-from ghsci.storage.interfaces.run import RunRepository
-from ghsci.storage.interfaces.task import TaskRepository
 from ghsci.storage.project_lifecycle import ProjectLifecycle
 from ghsci_server.storage_postgres._connection import PostgresConnections
-from ghsci_server.storage_postgres.incident import PostgresIncidentRepository
 from ghsci_server.storage_postgres.project_backend import PostgresProjectBackend
 from ghsci_server.storage_postgres.project_config import (
     PostgresProjectConfigRepository,
@@ -48,8 +42,6 @@ from ghsci_server.storage_postgres.project_config import (
 from ghsci_server.storage_postgres.project_layers_manifest import (
     PostgresProjectLayersManifestRepository,
 )
-from ghsci_server.storage_postgres.run import PostgresRunRepository
-from ghsci_server.storage_postgres.task import PostgresTaskRepository
 
 #: Every table carrying ``project_id``, ordered children before parents.
 #:
@@ -77,9 +69,7 @@ _PROJECT_TABLES_CHILD_FIRST: tuple[str, ...] = (
     "phase_output_marker",
     "project_layers_manifest",
     "report_run",
-    "incidents",
     # Then the rows those referenced.
-    "runs",
     "indicator_result_generation",
     "indicator_result_set",
     "file_asset",
@@ -92,7 +82,7 @@ _PROJECT_TABLES_CHILD_FIRST: tuple[str, ...] = (
 )
 
 
-class PostgresBackend(IncidentCompletionMixin):
+class PostgresBackend:
     """Global handle over one Postgres deployment.
 
     `schema` names the deployment, not a project — ADR 0008 D1. It exists as a
@@ -150,9 +140,6 @@ class PostgresBackend(IncidentCompletionMixin):
             self.project_config: ProjectConfigRepository = (
                 PostgresProjectConfigRepository(self._connections)
             )
-            self.run: RunRepository = PostgresRunRepository(self._connections)
-            self.task: TaskRepository = PostgresTaskRepository(self._connections)
-            self.incident: _IncidentRepo = PostgresIncidentRepository(self._connections)
             self.project_layers_manifest: ProjectLayersManifestRepository = (
                 PostgresProjectLayersManifestRepository(self._connections)
             )
@@ -211,10 +198,7 @@ class PostgresBackend(IncidentCompletionMixin):
         or quietly cascading. `test_delete_project_removes_every_project_row`
         holds that line by seeding a row in every one of them.
 
-        One transaction, where the baseline needs two: it splits because
-        DuckDB v1.x rejects a parent DELETE whose children went in the same
-        transaction, and Postgres checks the constraint against the
-        transaction's own view.
+        One transaction, so a crash leaves either everything or nothing.
 
         No file-lock claim, because there is no file to claim. The refusal the
         baseline derives from `flock` evidence has no Postgres equivalent; the
@@ -292,35 +276,11 @@ class PostgresBackend(IncidentCompletionMixin):
 
     @contextmanager
     def exclusive_project_files(self, project_id: ProjectId) -> Iterator[None]:
-        """Refuse on evidence of a live launcher, then yield.
-
-        The baseline's claim is a `flock` on the project database file. Under
-        D1 there is no file, so the evidence is the same witness
-        `reconcile_orphaned` consults in reverse: a non-terminal run whose
-        launcher's advisory lock is still granted in `pg_locks` means a live
-        process may write project rows, and the deletion parks (`blocked`)
-        instead of racing it.
+        """Nothing to claim: under D1 there is no project file. What says a
+        project is busy on this edition is the control plane — the deletion
+        service refuses while it holds a non-terminal workflow for the project.
         """
-        # ponytail: check-then-yield, no lock held for the block. The delete
-        # transaction + FKs arbitrate any race; a per-project advisory lock is
-        # the upgrade if one is ever observed.
-        with self._connections.connection() as conn:
-            cur = conn.execute(
-                "SELECT id FROM runs WHERE project_id = %s "
-                "AND status IN ('pending', 'running') "
-                "AND launcher_lock_key IS NOT NULL AND EXISTS ("
-                "  SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' "
-                "  AND l.granted AND l.objsubid = 1 "
-                "  AND l.classid = ((launcher_lock_key >> 32) & x'FFFFFFFF'::bigint)::oid "
-                "  AND l.objid = (launcher_lock_key & x'FFFFFFFF'::bigint)::oid) "
-                "LIMIT 1",
-                (project_id,),
-            )
-            row = cur.fetchone()
-        if row is not None:
-            raise ProjectInUseError(
-                str(project_id), reason=f"run {row[0]} has a live launcher"
-            )
+        del project_id
         yield
 
     def compact_project_storage(self, project_id: ProjectId) -> tuple[int, int]:
@@ -331,9 +291,8 @@ class PostgresBackend(IncidentCompletionMixin):
     def delete_project_records_if_present(self, project_id: ProjectId) -> bool:
         """Every global-tier row for the project; absent rows are success.
 
-        One transaction where the baseline needs two (Postgres checks FKs
-        against the transaction's own view), so a crash leaves either
-        everything or nothing of this stage.
+        One transaction, so a crash leaves either everything or nothing of
+        this stage.
         """
         with self.unit_of_work():
             return self._delete_project_rows(project_id, if_present=True)
@@ -362,13 +321,6 @@ class PostgresBackend(IncidentCompletionMixin):
             pass
         else:
             remaining.append("projects row")
-        with self._connections.connection() as conn:
-            cur = conn.execute(
-                "SELECT count(*) FROM runs WHERE project_id = %s", (project_id,)
-            )
-            row = cur.fetchone()
-        if row is not None and int(row[0]):
-            remaining.append(f"{int(row[0])} runs")
         if self.project_lifecycle is not None:
             if self.project_lifecycle.project_dir(project_id).exists():
                 remaining.append("project directory")
@@ -383,11 +335,8 @@ class PostgresBackend(IncidentCompletionMixin):
         keep_identity: bool = False,
         if_present: bool = False,
     ) -> bool:
-        """The ordered deletes the lifecycle methods share.
-
-        `tasks` is first and is keyed through `runs` rather than `project_id`,
-        because it does not carry one — it is reached by its run. Returns
-        whether the authoritative row existed (meaningful under `if_present`).
+        """The ordered deletes the lifecycle methods share. Returns whether
+        the authoritative row existed (meaningful under `if_present`).
         """
         # The narrow database operation owns DDL and fixed-table deletes; the
         # adapter's unit of work preserves rollback with surrounding work.

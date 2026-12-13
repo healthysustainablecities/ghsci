@@ -37,7 +37,6 @@ class ControlPlane(Protocol):
     """Structural view of the global tier the contracts exercise."""
 
     project_config: Any
-    incident: Any
     project_layers_manifest: Any
 
 

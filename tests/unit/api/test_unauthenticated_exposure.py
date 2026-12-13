@@ -49,7 +49,6 @@ class _NoStorage:
 def _app(auth: AuthSettings | None, **kwargs: object) -> FastAPI:
     return create_app(
         cast(GlobalBackend, _NoStorage()),
-        reconcile_at_startup=False,
         auth=auth,
         **kwargs,  # type: ignore[arg-type]
     )

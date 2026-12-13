@@ -24,8 +24,10 @@ from ghsci.indicators.worker import IndicatorWorker
 from ghsci.performance import TaskPerformanceRecorder, bind_task_performance
 from ghsci.settings import RegionFromBounds
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.progress import plane_progress
 from tests._support.real_chain import (
     POPULATION_DENSITY_SLUGS,
     build_real_orchestrator,
@@ -38,7 +40,9 @@ _RASTER_KWARGS = {"shape": (20, 20), "origin": (0.0, 1.0), "pixel": 0.05}
 
 
 @pytest.fixture
-def prepared(tmp_path: Path) -> Iterator[tuple[Any, Any, ProjectId, Any]]:
+def prepared(
+    tmp_path: Path, plane: SqliteControlPlane
+) -> Iterator[tuple[Any, Any, ProjectId, Any]]:
     project_id = ProjectId(uuid4())
     with duckdb_backend(tmp_path) as global_backend:
         project_backend = global_backend.open_project_backend(project_id)
@@ -57,7 +61,7 @@ def prepared(tmp_path: Path) -> Iterator[tuple[Any, Any, ProjectId, Any]]:
         seeded = seed_real_chain_backend(project_backend)
         raster = write_population_raster(tmp_path / "pop.tif", **_RASTER_KWARGS)
         ingest = build_real_orchestrator(
-            global_backend=global_backend,
+            global_backend=plane_progress(plane, project_id),
             project_backend=project_backend,
             project_id=project_id,
             config_snapshot_id=snap.id,

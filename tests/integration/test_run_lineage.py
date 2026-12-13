@@ -22,8 +22,10 @@ from ghsci.indicators.methodology import policy_sha256, resolve_methodology
 from ghsci.orchestration import InMemoryLineageEmitter
 from ghsci.settings import RegionFromBounds
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.progress import phase_tasks, plane_progress
 from tests._support.real_chain import (
     POPULATION_DENSITY_SLUGS,
     build_real_orchestrator,
@@ -47,6 +49,7 @@ def backends(tmp_path: Path) -> Iterator[tuple[Any, Any, ProjectId]]:
 
 def _apply(
     backends: tuple[Any, Any, ProjectId],
+    plane: SqliteControlPlane,
     tmp_path: Path,
     scratch: str,
     emitter: InMemoryLineageEmitter,
@@ -63,7 +66,7 @@ def _apply(
     if not raster.exists():
         write_population_raster(raster, shape=(20, 20), origin=(0.0, 1.0), pixel=0.05)
     return build_real_orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snapshot.id,
@@ -75,10 +78,12 @@ def _apply(
     ).run()
 
 
-def _ingestion_runs(global_backend: Any, project_backend: Any, run: Any) -> list[Any]:
+def _ingestion_runs(
+    plane: SqliteControlPlane, project_backend: Any, run: Any
+) -> list[Any]:
     ids = [
         task.ingestion_run_id
-        for task in global_backend.task.list_for_run(run.id)
+        for task in phase_tasks(plane, run.id)
         if task.ingestion_run_id is not None
     ]
     assert ids, "the chain's loaders record their ingestion runs"
@@ -87,26 +92,25 @@ def _ingestion_runs(global_backend: Any, project_backend: Any, run: Any) -> list
 
 @pytest.mark.integration
 def test_a_reused_ingestion_run_names_the_phase_that_reused_it(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
-    global_backend, project_backend, _ = backends
-    first = _apply(backends, tmp_path, "scratch-1", InMemoryLineageEmitter())
-    second = _apply(backends, tmp_path, "scratch-2", InMemoryLineageEmitter())
+    _, project_backend, _ = backends
+    first = _apply(backends, plane, tmp_path, "scratch-1", InMemoryLineageEmitter())
+    second = _apply(backends, plane, tmp_path, "scratch-2", InMemoryLineageEmitter())
     assert first.status == second.status == "succeeded"
 
-    first_runs = _ingestion_runs(global_backend, project_backend, first)
-    reused = _ingestion_runs(global_backend, project_backend, second)
+    first_runs = _ingestion_runs(plane, project_backend, first)
+    reused = _ingestion_runs(plane, project_backend, second)
     assert {r.id for r in reused} == {r.id for r in first_runs}, "every loader reused"
     assert {r.phase_run_id for r in reused} == {second.id}
 
 
 @pytest.mark.integration
 def test_a_run_names_its_input_and_output_datasets(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
-    global_backend, project_backend, _ = backends
     emitter = InMemoryLineageEmitter()
-    run = _apply(backends, tmp_path, "scratch-1", emitter)
+    run = _apply(backends, plane, tmp_path, "scratch-1", emitter)
     assert run.status == "succeeded"
 
     complete = next(e for e in emitter.events if e.eventType.name == "COMPLETE")
@@ -119,7 +123,7 @@ def test_a_run_names_its_input_and_output_datasets(
     # One output per indicator: the density and the two results it divides.
     published = {
         task.node_ref: task.indicator_result_set_id
-        for task in global_backend.task.list_for_run(run.id)
+        for task in phase_tasks(plane, run.id)
         if task.indicator_result_set_id is not None
     }
     assert set(published) == set(POPULATION_DENSITY_SLUGS)

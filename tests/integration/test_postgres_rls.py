@@ -278,7 +278,7 @@ def test_every_serving_view_runs_as_the_querying_role(rig: Any) -> None:
 
 def test_every_project_table_has_rls_enabled(rig: Any) -> None:
     """The policy inventory tracks `_PROJECT_TABLES_CHILD_FIRST` plus
-    `projects` and `tasks`; a project table added without a policy is a
+    `projects` and the frozen ledger; a project table added without a policy is a
     cross-tenant leak. Partitioned parents (`relkind = 'p'`) included: the
     policy lives on the parent, and every repository reads through it."""
     _, raw, schema = rig
@@ -295,7 +295,10 @@ def test_every_project_table_has_rls_enabled(rig: Any) -> None:
     ).fetchall()
     raw.commit()
     names = {r[0] for r in unprotected}
-    leaked = names & (set(_PROJECT_TABLES_CHILD_FIRST) | {"projects", "tasks"})
+    # The frozen ledger tables are named here: nothing writes them, but their
+    # rows are still tenant data.
+    frozen = {"runs", "tasks", "incidents"}
+    leaked = names & (set(_PROJECT_TABLES_CHILD_FIRST) | {"projects"} | frozen)
     assert leaked == set(), f"project tables without RLS: {sorted(leaked)}"
 
 

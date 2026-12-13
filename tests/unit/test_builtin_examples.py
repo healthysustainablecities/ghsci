@@ -95,30 +95,26 @@ def _seed_applied_project(backend: object, cfg: ProjectConfig) -> ProjectId:
 
 
 def _record_build(backend: object, pid: ProjectId, cfg: ProjectConfig) -> None:
-    """One *succeeded* apply run whose snapshot is ``cfg`` — i.e. materialized
-    data built from ``cfg``. ``reset_project`` deletes runs, so it doubles as
-    the wipe tripwire: ``_has_build`` is False once the data is gone."""
-    snap = backend.project_config.create_snapshot(  # type: ignore[attr-defined]
+    """A snapshot of ``cfg`` and an artifact built from it — i.e. materialized
+    data built from ``cfg``. ``reset_project`` removes the project's artifacts,
+    so the file doubles as the wipe tripwire: ``_has_build`` is False once the
+    data is gone."""
+    backend.project_config.create_snapshot(  # type: ignore[attr-defined]
         pid, cfg, source="api", code_version="t"
     )
-    run = backend.run.open_run(  # type: ignore[attr-defined]
-        project_id=pid,
-        config_snapshot_id=snap.id,
-        kind="data_preparation",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
-    )
-    backend.run.complete_run(  # type: ignore[attr-defined]
-        run.id, status="succeeded", completed_at=datetime.now(UTC)
-    )
+    built = _built_marker(backend, pid)
+    built.parent.mkdir(parents=True, exist_ok=True)
+    built.write_text("built")
+
+
+def _built_marker(backend: object, pid: ProjectId) -> Path:
+    artifacts: Path = backend.project_lifecycle.artifacts_dir(pid)  # type: ignore[attr-defined]
+    return artifacts / "built"
 
 
 def _has_build(backend: object, pid: ProjectId) -> bool:
-    """Whether a data-preparation run that produced data survives."""
-    runs = backend.run.list_for_project(pid, kind="data_preparation")  # type: ignore[attr-defined]
-    return any(r.status in ("succeeded", "partial_success") for r in runs)
+    """Whether the data built for the project survives."""
+    return _built_marker(backend, pid).exists()
 
 
 def _publish_build(
@@ -239,8 +235,8 @@ def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
     # A "previous version" of the example: same codename, different hash.
     # Provenance comes from the workflow publication chain, so the drift is a
     # published data-preparation output whose workflow pins the OLD snapshot.
-    # The legacy run row stays as the wipe tripwire — ``reset_project``
-    # deletes runs, so ``_has_build`` observes it.
+    # The built artifact is the wipe tripwire — ``reset_project`` removes it,
+    # so ``_has_build`` observes it.
     old = las_palmas_template().model_copy(update={"target_year": 2020})
     assert hash_project_config(old)[1] != _example_hash()
 
@@ -254,7 +250,7 @@ def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
         finally:
             plane.close()
 
-        # Stale data (built from the old snapshot) is wiped — reset deletes runs.
+        # Stale data (built from the old snapshot) is wiped.
         assert not _has_build(backend, pid)
         # And the draft is healed to the current frozen config.
         draft = backend.project_config.get_draft(pid)

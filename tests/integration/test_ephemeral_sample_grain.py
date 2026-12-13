@@ -34,9 +34,11 @@ from ghsci.orchestration import Orchestrator
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
 from tests._support.backends import CONTRACT_BACKENDS, open_backend
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.progress import plane_progress
 from tests.integration.test_indicator_worker_m10_4a import (
     _now,
     _seed_minimal_project,
@@ -278,7 +280,10 @@ def test_the_override_puts_the_intermediate_back_on_disk(
 
 @pytest.mark.parametrize("backend_kind", CONTRACT_BACKENDS)
 def test_the_override_rows_survive_the_post_publish_prune(
-    backend_kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    backend_kind: str,
+    plane: SqliteControlPlane,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A full run keeps what the override wrote.
 
@@ -299,7 +304,7 @@ def test_the_override_rows_survive_the_post_publish_prune(
         _seed(backend)
 
         final = Orchestrator(
-            global_backend=global_backend,
+            global_backend=plane_progress(plane, project_id, "indicator_computation"),
             project_backend=backend,
             project_id=project_id,
             config_snapshot_id=snapshot.id,

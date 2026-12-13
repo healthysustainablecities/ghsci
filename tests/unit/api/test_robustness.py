@@ -166,7 +166,7 @@ def test_different_owners_cannot_spend_the_same_disk_space(
 @pytest.mark.parametrize("route", ["validate", "annotate"])
 def test_invalid_config_encoding_is_a_client_error(tmp_path: Path, route: str) -> None:
     backend = build_documentation_app(tmp_path).state.backend
-    client = TestClient(create_app(backend, reconcile_at_startup=False))
+    client = TestClient(create_app(backend))
     response = client.post(
         f"/api/v1/config/{route}",
         content=b"\xff",

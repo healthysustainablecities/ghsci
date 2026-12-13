@@ -198,7 +198,7 @@ def test_two_results_with_one_label_and_different_rules_differ_in_their_export(
     second = _worker(project, tmp_path).run_indicator(_SLUG, methodology="legacy_v4_16")
     assert second.id != first.id
 
-    client = TestClient(create_app(backend, reconcile_at_startup=False))
+    client = TestClient(create_app(backend))
     one, two = _csv(client, project, first.id), _csv(client, project, second.id)
     assert {r["feature_id"]: r["value"] for r in one} == {
         r["feature_id"]: r["value"] for r in two

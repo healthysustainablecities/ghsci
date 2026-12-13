@@ -18,7 +18,6 @@ from uuid import UUID
 
 from ghsci.orchestration.events import OrchestrationEventBus
 from ghsci.orchestration.lineage import LineageEmitter
-from ghsci.orchestration.run_finalize import finalize_run
 from ghsci.orchestration.worker_runner import WorkerSupervisor
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import ProjectId
@@ -195,42 +194,6 @@ def _project_handoff(context: Any, project_id: ProjectId) -> ProjectDbHandoff | 
     handoff = ProjectDbHandoff(_resolve_project_path(deployment, project_id))
     handoff.acquire()
     return handoff
-
-
-def fail_owned_run(
-    backend: GlobalBackend,
-    run_row: Any,
-    label: str,
-    exc: Exception,
-    *,
-    cleanup: Callable[[], None] | None = None,
-) -> None:
-    """Mark the owned run ``failed`` (best-effort) when a Phase-5 setup/spawn step
-    raises before dispatch, so it doesn't strand ``pending`` until startup
-    reconciliation; ``cleanup`` (e.g. unlink staged uploads) runs afterward.
-    Shared by both run-launching routes so the failure path can't drift.
-
-    Pre-dispatch, so there is no event bus yet (``bus=None``): :func:`finalize_run`
-    does just the durable best-effort ``complete_run`` here — the same terminal
-    write the orchestrator + worker supervisor use (on failure it strands
-    ``pending`` until startup reconciliation, logged there).
-
-    ``run_row`` is ``None`` on the workflow path, where the phase run is the
-    execution record and the engine fails it from the re-raised exception. There
-    is nothing to mark here, and marking it anyway is worse than doing nothing:
-    dereferencing the absent row raises out of the failure handler and replaces
-    the real setup error with an ``AttributeError``. Cleanup still runs — the
-    staged files exist whether or not a run row does."""
-    if run_row is not None:
-        finalize_run(
-            run_repo=backend.run,
-            bus=None,
-            run_id=run_row.id,
-            status="failed",
-            error=f"{label}: {type(exc).__name__}: {exc}",
-        )
-    if cleanup is not None:
-        cleanup()
 
 
 class PhaseProgressBackend(OrchestrationProgressBackend, Protocol):
@@ -441,8 +404,8 @@ def launch_run(
     can never drift.
 
     Either spawns + tracks a crash-isolated worker (``use_worker``) or builds +
-    prepares an in-process ``Orchestrator``; on a setup/spawn failure it marks the
-    owned run failed (best-effort, then ``cleanup``) and re-raises. Returns
+    prepares an in-process ``Orchestrator``; on a setup/spawn failure it runs
+    ``cleanup`` and re-raises (the engine fails the phase). Returns
     ``(orch, handle, run_row)`` to the caller — exactly one of
     ``orch`` / ``handle`` is non-``None``; ``run_row`` is the (in-process:
     prepared) row.
@@ -451,7 +414,8 @@ def launch_run(
     ``WorkerJob`` (worker path); ``build_orch`` opens/resolves then builds +
     ``prepare``s the ``Orchestrator``, returning ``(orch, prepared_run_row)``
     (in-process path). The worker handle-release, supervisor spawn, and
-    best-effort failure marking are identical and owned here."""
+    failure cleanup are identical and owned here. The worker path needs
+    ``progress_backend``: it is the phase run the worker's events land in."""
     if use_worker:
         # Same defensive read the rest of this module uses: a test app wired
         # with create_app(backend) has no deployment bound, and no ceiling is
@@ -483,6 +447,11 @@ def launch_run(
                     "the subprocess path needs a worker supervisor; this app was "
                     "assembled without one"
                 )
+            if progress_backend is None:
+                raise RuntimeError(
+                    "the subprocess path needs a progress backend to replay the "
+                    "worker's events into"
+                )
             # Built BEFORE the handle is released: it needs no project database,
             # and a job that fails to build should not have cost us the handle.
             # NOTHING inside the claim below may open the project database.
@@ -510,12 +479,10 @@ def launch_run(
                     backend.close_project_backend(project_id)
                     handle = supervisor.spawn(
                         job,
-                        # Where the worker's replayed events LAND. Distinct from
-                        # ``backend``, which is used above for project-handle
-                        # lifecycle: a workflow-driven phase reports progress to
-                        # its phase run, and passing the global tier here would
-                        # file the worker's whole DAG under the retired model.
-                        backend=progress_backend or backend,
+                        # Where the worker's replayed events LAND: the phase
+                        # run. ``backend`` is used above for project-handle
+                        # lifecycle only.
+                        backend=progress_backend,
                         bus=context.event_bus,
                         timeout_s=_timeout_s,
                         resource_budget=_resource_budget,
@@ -532,11 +499,7 @@ def launch_run(
                         # project database's exclusive writer lock, and everything
                         # advancement does next needs that database — publication
                         # writes the marker into it, and the next phase opens it.
-                        on_exit=(
-                            (lambda _handle: progress_backend.advance_now())
-                            if progress_backend is not None
-                            else None
-                        ),
+                        on_exit=lambda _handle: progress_backend.advance_now(),
                     )
                     spawned = True
             finally:
@@ -548,14 +511,16 @@ def launch_run(
                     # real release is both correct and necessary — leaving it held
                     # would wedge the project until this process exits.
                     handoff.detach() if spawned else handoff.release()
-        except Exception as exc:
-            fail_owned_run(backend, run_row, "worker_spawn", exc, cleanup=cleanup)
+        except Exception:
+            if cleanup is not None:
+                cleanup()
             raise
         return None, handle, run_row
     try:
         orch, run_row = build_orch()
-    except Exception as exc:
-        fail_owned_run(backend, run_row, "phase5_setup", exc, cleanup=cleanup)
+    except Exception:
+        if cleanup is not None:
+            cleanup()
         raise
     return orch, None, run_row
 
@@ -567,7 +532,6 @@ __all__ = [
     "build_run_launcher",
     "register_run_launcher",
     "registered_run_launchers",
-    "fail_owned_run",
     "launch_run",
     "resolve_paths",
     "should_use_worker",

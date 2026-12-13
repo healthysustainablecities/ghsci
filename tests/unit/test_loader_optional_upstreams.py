@@ -32,8 +32,10 @@ from ghsci.orchestration import Orchestrator
 from ghsci.orchestration.dag import build_apply_dag
 from ghsci.settings import RegionFromBounds
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.progress import phase_tasks, plane_progress
 
 pytestmark = pytest.mark.unit
 
@@ -242,7 +244,7 @@ def test_absent_optional_upstream_adds_no_identity_term(
 
 
 def test_failed_optional_upstream_does_not_block(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     A, B, seen = _toy_loaders(a_fails=True)
     global_backend, project_backend, project_id = backends
@@ -260,7 +262,7 @@ def test_failed_optional_upstream_does_not_block(
     )
 
     final = Orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snap.id,
@@ -275,9 +277,7 @@ def test_failed_optional_upstream_does_not_block(
         params_by_role={},
     ).run()
 
-    by_role = {
-        t.node_ref.split(".")[1]: t for t in global_backend.task.list_for_run(final.id)
-    }
+    by_role = {t.node_ref.split(".")[1]: t for t in phase_tasks(plane, final.id)}
     assert by_role["a"].status == "failed"
     assert by_role["b"].status == "succeeded"
     assert seen == [{}]

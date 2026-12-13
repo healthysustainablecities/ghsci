@@ -57,7 +57,7 @@ def test_factory_reset_route_purges_completed_workflows(tmp_path: Path) -> None:
     projects' completed workflows — one reusing an output, one marked stale —
     answers 204 and leaves both stores empty."""
     with open_backend("duckdb", tmp_path) as backend:
-        app = create_app(backend, reconcile_at_startup=False)
+        app = create_app(backend)
         attach_workflow_plane(app, tmp_path)
         plane = app.state.control_plane
         projects = []

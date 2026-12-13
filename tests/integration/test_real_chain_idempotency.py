@@ -32,8 +32,10 @@ import pytest
 
 from ghsci.settings import RegionFromBounds
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.progress import plane_progress
 from tests._support.real_chain import (
     build_real_orchestrator,
     seed_real_chain_backend,
@@ -71,12 +73,13 @@ def _make_snapshot(
     )
 
 
-def _ingestion_ids(global_backend: Any, run_id: Any) -> dict[str, Any]:
-    """Map ``node_ref`` → ``ingestion_run_id`` for every loader task."""
+def _ingestion_ids(plane: SqliteControlPlane, run_id: Any) -> dict[str, Any]:
+    """Map ``node_ref`` → ``ingestion_run_id`` for every loader task of the
+    phase run ``run_id``."""
     return {
-        t.node_ref: t.ingestion_run_id
-        for t in global_backend.task.list_for_run(run_id)
-        if t.ingestion_run_id is not None
+        t.node_ref: t.canonical_output_reference
+        for t in plane.workflow.list_tasks(str(run_id))
+        if t.task_kind == "loader_step" and t.canonical_output_reference is not None
     }
 
 
@@ -86,6 +89,7 @@ def _run_variation(
     project_id: ProjectId,
     seeded: dict[str, Any],
     *,
+    plane: SqliteControlPlane,
     raster_path: Path,
     bbox: tuple[float, float, float, float],
     scratch_dir: Path,
@@ -96,7 +100,7 @@ def _run_variation(
         global_backend, project_id, bbox=bbox, raster_path=raster_path
     )
     orch = build_real_orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snap.id,
@@ -110,7 +114,7 @@ def _run_variation(
 
 @pytest.mark.integration
 def test_changed_loader_params_create_distinct_ingestion_runs(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """Regression (Codex M6 adversarial review): the deterministic
     idempotency key must include validated loader params / source bytes
@@ -134,12 +138,13 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
         project_backend,
         project_id,
         seeded,
+        plane=plane,
         raster_path=raster_a,
         bbox=bbox,
         scratch_dir=tmp_path / "scratch_a",
     )
     assert a.status == "succeeded"
-    a_ids = _ingestion_ids(global_backend, a.id)
+    a_ids = _ingestion_ids(plane, a.id)
 
     # 2nd apply: byte-distinct raster at a different path → raster_grid
     # loader's idempotency key (params + source bytes) must differ → a
@@ -149,12 +154,13 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
         project_backend,
         project_id,
         seeded,
+        plane=plane,
         raster_path=raster_b,
         bbox=bbox,
         scratch_dir=tmp_path / "scratch_b",
     )
     assert b.status == "succeeded"
-    b_ids = _ingestion_ids(global_backend, b.id)
+    b_ids = _ingestion_ids(plane, b.id)
 
     pop_a = next(v for k, v in a_ids.items() if "raster_grid" in k)
     pop_b = next(v for k, v in b_ids.items() if "raster_grid" in k)
@@ -178,12 +184,13 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
         project_backend,
         project_id,
         seeded,
+        plane=plane,
         raster_path=raster_a,
         bbox=(0.0, 0.0, 0.4, 0.4),
         scratch_dir=tmp_path / "scratch_c",
     )
     assert c.status == "succeeded"
-    c_ids = _ingestion_ids(global_backend, c.id)
+    c_ids = _ingestion_ids(plane, c.id)
 
     region_c = next(v for k, v in c_ids.items() if "region" in k)
     assert region_a != region_c, (
@@ -198,7 +205,7 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
 
 @pytest.mark.integration
 def test_changed_bytes_at_same_path_create_distinct_ingestion_runs(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """Regression (Codex M6 review #3): if the file at ``source_path``
     is REWRITTEN between applies (same path, different bytes), the
@@ -219,12 +226,13 @@ def test_changed_bytes_at_same_path_create_distinct_ingestion_runs(
         project_backend,
         project_id,
         seeded,
+        plane=plane,
         raster_path=raster,
         bbox=bbox,
         scratch_dir=tmp_path / "scratch_a",
     )
     assert a.status == "succeeded"
-    a_ids = _ingestion_ids(global_backend, a.id)
+    a_ids = _ingestion_ids(plane, a.id)
 
     # Rewrite the SAME path with byte-distinct contents.
     write_population_raster(raster, base=9999.0)
@@ -233,12 +241,13 @@ def test_changed_bytes_at_same_path_create_distinct_ingestion_runs(
         project_backend,
         project_id,
         seeded,
+        plane=plane,
         raster_path=raster,
         bbox=bbox,
         scratch_dir=tmp_path / "scratch_b",
     )
     assert b.status == "succeeded"
-    b_ids = _ingestion_ids(global_backend, b.id)
+    b_ids = _ingestion_ids(plane, b.id)
 
     pop_a = next(v for k, v in a_ids.items() if "raster_grid" in k)
     pop_b = next(v for k, v in b_ids.items() if "raster_grid" in k)
@@ -251,7 +260,7 @@ def test_changed_bytes_at_same_path_create_distinct_ingestion_runs(
 
 @pytest.mark.integration
 def test_re_apply_preserves_feature_ids_for_scenario_stability(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """Regression (Codex M6 review #28): re-applying the same config
     used to generate fresh ``feature_id`` values for every cell,
@@ -271,6 +280,7 @@ def test_re_apply_preserves_feature_ids_for_scenario_stability(
         project_backend,
         project_id,
         seeded,
+        plane=plane,
         raster_path=raster,
         bbox=bbox,
         scratch_dir=tmp_path / "scratch_a",
@@ -287,6 +297,7 @@ def test_re_apply_preserves_feature_ids_for_scenario_stability(
         project_backend,
         project_id,
         seeded,
+        plane=plane,
         raster_path=raster,
         bbox=bbox,
         scratch_dir=tmp_path / "scratch_b",
@@ -307,7 +318,7 @@ def test_re_apply_preserves_feature_ids_for_scenario_stability(
 
 @pytest.mark.integration
 def test_re_apply_reaches_same_end_state_and_reuses_ingestion_runs(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """Drill (was ``test_re_apply_after_cancellation_reaches_same_end_state``):
     re-applying the same config reaches the same terminal succeeded end
@@ -333,6 +344,7 @@ def test_re_apply_reaches_same_end_state_and_reuses_ingestion_runs(
         project_backend,
         project_id,
         seeded,
+        plane=plane,
         raster_path=raster,
         bbox=bbox,
         scratch_dir=tmp_path / "scratch1",
@@ -346,7 +358,7 @@ def test_re_apply_reaches_same_end_state_and_reuses_ingestion_runs(
         feature_type_slug="grid_cell"
     )
     assert len(cells_first) == 4
-    first_ids = _ingestion_ids(global_backend, first.id)
+    first_ids = _ingestion_ids(plane, first.id)
 
     # Re-apply identical inputs → same terminal state, deterministic
     # idempotency keys collide with the prior succeeded rows → reuse.
@@ -355,6 +367,7 @@ def test_re_apply_reaches_same_end_state_and_reuses_ingestion_runs(
         project_backend,
         project_id,
         seeded,
+        plane=plane,
         raster_path=raster,
         bbox=bbox,
         scratch_dir=tmp_path / "scratch2",
@@ -370,7 +383,7 @@ def test_re_apply_reaches_same_end_state_and_reuses_ingestion_runs(
         )
         == 4
     )
-    second_ids = _ingestion_ids(global_backend, second.id)
+    second_ids = _ingestion_ids(plane, second.id)
 
     # Loader ingestion_run rows are reused across the two identical
     # applies (deterministic-key reuse).
@@ -402,6 +415,7 @@ from uuid import uuid4
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support.real_chain import run_real_apply, write_population_raster
 
 root = Path({str(tmp_path)!r})
@@ -413,6 +427,7 @@ deployment = DeploymentConfig.model_validate({{
     }}
 }})
 backend = DuckdbBackend(deployment)
+plane = SqliteControlPlane(root / "control.sqlite")
 project_id = ProjectId(uuid4())
 raster = write_population_raster(
     root / "pop.tif",
@@ -425,6 +440,7 @@ bbox = (0.0, 0.0, 3.0, 3.0)
 try:
     _snap1, first, _seeded1 = run_real_apply(
         global_backend=backend,
+        plane=plane,
         project_id=project_id,
         tmp_path=root,
         bbox=bbox,
@@ -433,6 +449,7 @@ try:
     )
     _snap2, second, _seeded2 = run_real_apply(
         global_backend=backend,
+        plane=plane,
         project_id=project_id,
         tmp_path=root,
         bbox=bbox,
@@ -441,6 +458,7 @@ try:
     )
     _snap3, third, _seeded3 = run_real_apply(
         global_backend=backend,
+        plane=plane,
         project_id=project_id,
         tmp_path=root,
         bbox=bbox,
@@ -456,6 +474,7 @@ try:
         )),
     }}))
 finally:
+    plane.close()
     backend.close()
 """
 

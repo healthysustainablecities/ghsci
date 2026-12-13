@@ -8,9 +8,9 @@ API owns the global DB). So the worker reports run/task progress to the API as a
 stream of JSON events, one object per line, over a **dedicated pipe (fd 3)** — NOT
 stdout, which the native stack writes to freely and would corrupt the protocol.
 
-Each event mirrors exactly the arguments of the global-backend write the API must
-replay (`RunRepository` / `TaskRepository`), so the API reader can apply the
-write to the real global DB. This module is the single source of truth for that wire schema; both the
+Each event mirrors exactly the arguments of the progress write the API must
+replay (`RunProgressWriter` / `TaskProgressWriter`), so the API reader can apply
+the write to the phase run. This module is the single source of truth for that wire schema; both the
 worker (emit) and the API reader (parse) import it.
 """
 

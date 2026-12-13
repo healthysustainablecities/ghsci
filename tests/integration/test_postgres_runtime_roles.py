@@ -154,9 +154,7 @@ def test_bare_app_retains_its_explicit_maintenance_dependency(roles):
     from ghsci.api import create_app
 
     owner, application, maintenance = roles
-    app = create_app(
-        application, maintenance_backend=maintenance, reconcile_at_startup=False
-    )
+    app = create_app(application, maintenance_backend=maintenance)
     assert app.state.backend is application
     assert app.state.maintenance_backend is maintenance
 

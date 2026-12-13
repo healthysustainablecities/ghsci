@@ -2,14 +2,13 @@
 
 Exercises the path the Memory-backed e2e cannot: the per-project DuckDB file +
 directory removal, the cached-connection eviction, and the cross-tier global
-cascade (tasks → runs → snapshots → project), plus the in-flight 409 guard.
+cascade (manifest → snapshots → project), plus the in-flight 409 guard.
 """
 
 from __future__ import annotations
 
 import os
 from collections.abc import Iterator
-from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -18,12 +17,11 @@ import pytest
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.duckdb.backend import _resolve_project_path
-from ghsci.storage.ids import ProjectId, TaskId
+from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
     UnknownProjectError,
 )
-from ghsci.storage.interfaces.task import TaskWrite
 from ghsci.storage.project_lease import ProjectDbLease
 from ghsci.testing import make_project_config
 
@@ -51,27 +49,11 @@ def backend(deployment: DeploymentConfig) -> Iterator[DuckdbBackend]:
 
 
 def _seed_applied_project(backend: DuckdbBackend):
-    """A project with a snapshot, a finished run + task, and an opened (so
-    on-disk) per-project DB."""
+    """A project with a snapshot and an opened (so on-disk) per-project DB."""
     pid = uuid4()
     cfg = make_project_config()
     backend.project_config.save_intent(pid, cfg)
-    snap = backend.project_config.create_snapshot(
-        pid, cfg, source="api", code_version="t"
-    )
-    run = backend.run.open_run(
-        project_id=pid,
-        config_snapshot_id=snap.id,
-        kind="data_preparation",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
-    )
-    backend.run.complete_run(run.id, status="succeeded", completed_at=datetime.now(UTC))
-    backend.task.bulk_insert_tasks(
-        [TaskWrite(id=TaskId(uuid4()), run_id=run.id, kind="loader_step", node_ref="x")]
-    )
+    backend.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
     backend.open_project_backend(pid)  # materialises data/projects/<pid>/project.duckdb
     return pid
 
@@ -84,7 +66,6 @@ def test_delete_project_removes_all_tiers_and_filesystem(
     project_dir = tmp_path / "projects" / str(pid)
     assert project_dir.exists()
     assert pid in backend._project_backends  # noqa: SLF001 — cache assertion
-    assert backend.run.list_for_project(pid)  # a run exists
 
     backend.delete_project(pid)
 
@@ -92,7 +73,6 @@ def test_delete_project_removes_all_tiers_and_filesystem(
     with pytest.raises(UnknownProjectError):
         backend.project_config.get_project(pid)
     assert backend.project_config.list_snapshots(pid) == []
-    assert backend.run.list_for_project(pid) == []
     # Cached connection evicted + on-disk dir removed — including the two flock
     # sidecars, which the wipe deliberately leaves behind (unlinking a file we
     # are holding an flock on leaves it locking an unnamed inode) and the caller

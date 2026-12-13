@@ -6,11 +6,7 @@ early in-memory adapter was removed (docs/adr/0001), so the contract tier is
 what keeps the two real adapters honest.
 """
 
-from ghsci.storage.interfaces.backend import (
-    GlobalBackend,
-    ProjectBackend,
-    RunTaskBackend,
-)
+from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
 from ghsci.storage.interfaces.cache_catalog import (
     CacheArtifactMember,
     CacheArtifactRecord,
@@ -162,7 +158,6 @@ __all__ = [
     "RelationshipMetric",
     "RelationshipRow",
     "RelationshipWrite",
-    "RunTaskBackend",
     "SCENARIO_CHAIN_MAX_DEPTH",
     "Scenario",
     "ScenarioDelta",

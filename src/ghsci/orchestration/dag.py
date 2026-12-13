@@ -59,7 +59,7 @@ class ApplyDagPlan(BaseModel):
     """Pre-persistence view of the run's task DAG.
 
     Each entry corresponds 1:1 to a ``TaskWrite`` ready for
-    ``TaskRepository.bulk_insert_tasks``. ``loader_classes`` and
+    ``TaskProgressWriter.bulk_insert_tasks``. ``loader_classes`` and
     ``indicator_slugs`` preserve dispatch order (already topologically
     ordered) so the orchestrator can iterate without re-walking the
     graph.

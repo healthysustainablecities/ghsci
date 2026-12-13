@@ -13,17 +13,19 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
 from ghsci.orchestration import Orchestrator, worker_runner
 from ghsci.orchestration.worker_adapters import WorkerEventBus, WorkerGlobalBackend
 from ghsci.settings import RegionFromBounds
-from ghsci.storage.ids import ProjectId
+from ghsci.storage.ids import ProjectId, RunId
 from ghsci.storage.interfaces.run import RunRow
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.progress import plane_progress
 from tests._support.stub_chain import (
     isolate_loaders,
     seed_backend_for_stub_chain,
@@ -55,33 +57,28 @@ def _config() -> Any:
 
 
 @pytest.mark.integration
-def test_worker_events_replay_mirrors_in_process_dispatch(tmp_path: Path) -> None:
+def test_worker_events_replay_mirrors_in_process_dispatch(
+    plane: SqliteControlPlane, tmp_path: Path
+) -> None:
     pid = ProjectId(uuid4())
     cfg = _config()
 
     # Two coexisting global backends -> SEPARATE temp-file roots (DuckDB is
-    # single-writer-per-file). ``api`` persists the run + receives the worker's
-    # events; ``worker`` hosts the real Orchestrator + project backend.
+    # single-writer-per-file). ``api`` holds the snapshot, the plane's phase run
+    # receives the worker's events, ``worker`` hosts the real Orchestrator + project backend.
     with (
         duckdb_backend(tmp_path / "api") as replay,
         duckdb_backend(tmp_path / "worker") as worker_backend,
     ):
-        # API-side backend: persists the run (as open_apply_atomic would), then
+        # API-side backend: holds the snapshot; the phase run below
         # receives the worker's events.
         replay.project_config.save_intent(pid, cfg)
         snap = replay.project_config.create_snapshot(
             pid, cfg, source="api", code_version="test"
         )
-        run = replay.run.open_run(
-            project_id=pid,
-            config_snapshot_id=snap.id,
-            kind="data_preparation",
-            intent_json={},
-            scenario_id=None,
-            created_by="api",
-            code_version="test",
-        )
-        run_id = run.id
+        # The phase run the worker's events land in.
+        progress = plane_progress(plane, pid)
+        run_id = RunId(UUID(progress.phase_run_id))
 
         # Worker side: the real Orchestrator with the fakes + a real project backend.
         worker_project = worker_backend.open_project_backend(pid)
@@ -122,18 +119,18 @@ def test_worker_events_replay_mirrors_in_process_dispatch(tmp_path: Path) -> Non
         assert worker_global._run.status == "succeeded"  # noqa: SLF001
         assert events, "worker emitted no events"
 
-        # Replay the events into the API-side backend.
+        # Replay the events into the phase run.
         bus = _CapturingBus()
         terminal = None
         for ev in events:
-            result = worker_runner.apply_event(ev, backend=replay, bus=bus)
+            result = worker_runner.apply_event(ev, backend=progress, bus=bus)
             if result is not None:
                 terminal = result
         assert terminal == "succeeded"
 
         # Replay backend now mirrors exactly what the orchestrator did.
-        assert replay.run.get(run_id).status == "succeeded"
-        replay_tasks = {t.node_ref: t for t in replay.task.list_for_run(run_id)}
+        assert progress.run.get(run_id).status == "succeeded"
+        replay_tasks = {t.node_ref: t for t in progress.task.list_for_run(run_id)}
         worker_tasks = {
             t.node_ref: t
             for t in worker_global._tasks.values()  # noqa: SLF001

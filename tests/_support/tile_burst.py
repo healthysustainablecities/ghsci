@@ -71,7 +71,7 @@ def stub_tile_app(
             get_output=lambda output_id: SimpleNamespace(phase_run_id=str(run_id)),
         ),
     )
-    app = create_app(backend, reconcile_at_startup=False)
+    app = create_app(backend)
     app.state.control_plane = plane
     app.state.map_tile_cache = cache
     url = (

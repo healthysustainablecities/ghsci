@@ -176,7 +176,6 @@ def create_app(
     backend: GlobalBackend,
     *,
     cors: CorsSettings | None = None,
-    reconcile_at_startup: bool = True,
     max_body_bytes: int = _DEFAULT_MAX_BODY_BYTES,
     db_max_pending_requests: int = 16,
     db_admission_timeout_s: float = 2.0,
@@ -190,19 +189,7 @@ def create_app(
     maintenance_backend: GlobalBackend | None = None,
     _resources: ExitStack | None = None,
 ) -> FastAPI:
-    """Build the FastAPI app over an already-opened backend.
-
-    ``reconcile_at_startup`` (default ``True``) runs the orphaned-
-    run/task cleanup pass against the global tier — correct for
-    the v1 single-process deployment model. Set to ``False`` for
-    multi-worker uvicorn or any setup where another process may
-    have legitimate in-flight rows on the same backend; in those
-    deployments the reconciliation race documented inline below
-    can clobber other workers' active work, and v1.x will replace
-    this with per-worker leases. Codex M6 review #5 surfaced the
-    risk; the knob makes the trade-off explicit instead of
-    implicit.
-    """
+    """Build the FastAPI app over an already-opened backend."""
     app = FastAPI(
         title="GHSCI API",
         version="0.1.0",
@@ -284,35 +271,6 @@ def create_app(
     # generation identity the tile cache uses. One entry per (project, grain): a new
     # generation replaces its predecessor, so this is bounded by project count.
     app.state.reporting_scope_cache = {}
-    # Reconciliation pass per 12_ORCHESTRATION.md "Failure
-    # propagation" + 02_DATABASE_ARCHITECTURE.md "Cross-DB references
-    # and transaction policy". Marks runs/tasks left in non-terminal
-    # states by a previous process death as ``failed``+orphaned so
-    # subsequent applies aren't blocked by stale in-flight rows.
-    #
-    # What "orphaned" means is the adapter's to decide, and the two
-    # adapters decide it differently because their evidence differs.
-    # DuckDB is single-process by construction, so "this process is
-    # starting" IS the evidence: every non-terminal row is stale, and
-    # multi-worker uvicorn against it must set
-    # ``reconcile_at_startup=False`` (there is no lease to consult).
-    # Postgres holds a session advisory lock per live launcher and
-    # sweeps only rows whose launcher's lock nobody holds — so its
-    # reconcile is safe with concurrent replicas, and running it at
-    # startup everywhere is correct rather than merely conventional.
-    if reconcile_at_startup:
-        upkeep = app.state.maintenance_backend
-        run_count = upkeep.run.reconcile_orphaned()
-        task_count = upkeep.task.reconcile_orphaned()
-        if run_count or task_count:
-            logging.getLogger("ghsci.api").warning(
-                "startup reconciliation marked %d runs and %d tasks "
-                "as orphaned; assuming previous process died with "
-                "in-flight work",
-                run_count,
-                task_count,
-            )
-
     # Starlette runs the *last-added* middleware outermost. Runtime order,
     # outermost → innermost, once the factory finishes:
     #   RequestContextMiddleware  (request_id/traceparent — added LAST, further
@@ -664,15 +622,10 @@ def _build_app(
             "Set DeploymentConfig.cors.allow_origins explicitly for any "
             "non-local deployment."
         )
-    # Reconciliation-at-startup is configurable via
-    # ``DeploymentConfig.executor.reconcile_orphaned_at_startup``
-    # (default True for single-process v1; multi-worker
-    # deployments must set it False until v1.x adds leases).
     app = create_app(
         backend,
         maintenance_backend=maintenance_backend,
         cors=cors_settings,
-        reconcile_at_startup=deployment.executor.reconcile_orphaned_at_startup,
         max_body_bytes=deployment.server.body_size_limit_mb * 1024 * 1024,
         db_max_pending_requests=deployment.server.db_max_pending_requests,
         db_admission_timeout_s=deployment.server.db_admission_timeout_s,

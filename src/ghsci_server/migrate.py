@@ -7,7 +7,7 @@ An operator command, run once per switch, with the API **stopped**:
 
 It copies rows, not behaviour: every table the Postgres edition scopes by
 ``project_id`` plus the project's global-tier rows (the ``projects`` row, its
-config snapshots, runs, tasks, incidents), with row ids preserved so every
+config snapshots), with row ids preserved so every
 foreign key survives. Artifacts do not move — both editions resolve them under
 the same ``data_dir``, so the files are already where the server edition will
 look for them.
@@ -15,7 +15,7 @@ look for them.
 Why a table-level copy rather than replaying writes through the repositories:
 the ports are the API's surface, and an API deliberately does not expose
 everything a database holds. Retired feature/observation history, lineage
-tokens, quarantine rows and completed runs are exactly the things a port has
+tokens and quarantine rows are exactly the things a port has
 no reason to accept — and exactly the things a migration must not drop.
 The repositories still get the last word twice over: the target schema is the
 one the adapter bootstrapped (every constraint the ports rely on is enforced
@@ -42,9 +42,8 @@ Differences between the editions, and how each is handled:
   is not copied either — it is a cache the API rebuilds lazily, and copying it
   would only preserve staleness. Nor is the grid block pyramid
   (``grid_cell_block``, ``grid_block``): the next run rebuilds it from the
-  copied grid. ``runs.launcher_lock_key`` stays NULL, which
-  the evidence-based reconcile treats as "launcher unknown": a migrated
-  in-flight run is swept as orphaned, which is true — its process is gone.
+  copied grid. Nor is the retired run/task/incident ledger, which nothing
+  reads since run history moved to the control plane.
 
 Safety contract: the source is opened **read-only** (the tool cannot damage
 what it migrates from); the target refuses a project that already exists
@@ -78,9 +77,7 @@ from ghsci_server.storage_postgres.backend import _PROJECT_TABLES_CHILD_FIRST
 
 #: Copied per project, parents before children — the delete order reversed,
 #: which is not a coincidence: both lists answer to the same foreign keys.
-#: ``tasks`` rides immediately after ``runs`` (it has no ``project_id`` of its
-#: own and is reached through them). The derived tables the module
-#: docstring names are excluded on purpose.
+#: The derived tables the module docstring names are excluded on purpose.
 _SKIPPED = frozenset({"project_layers_manifest", "grid_cell_block", "grid_block"})
 _COPY_ORDER: tuple[str, ...] = (
     "projects",
@@ -90,7 +87,6 @@ _COPY_ORDER: tuple[str, ...] = (
         if table not in _SKIPPED
     ),
 )
-_AFTER: dict[str, tuple[str, ...]] = {"runs": ("tasks",)}
 
 _PAGE_ROWS = 10_000
 
@@ -324,8 +320,7 @@ def _copy_table(
             ),
         )
     elif table == "indicator_result":
-        # Follows its set's filter through the foreign key, the same way the
-        # task copy follows runs.
+        # Follows its set's filter through the foreign key.
         where, params = (
             "WHERE result_set_id IN (SELECT id FROM curated.indicator_result_set "
             "WHERE list_contains(?::VARCHAR[], indicator_slug))",
@@ -359,11 +354,6 @@ def _copy_table(
             "QUALIFY row_number() OVER (PARTITION BY storage_uri "
             "ORDER BY created_at DESC, id DESC) = 1",
             [],
-        )
-    elif table == "tasks":
-        where, params = (
-            "WHERE run_id IN (SELECT id FROM runs WHERE project_id = ?)",
-            [str(project_id)],
         )
     elif "project_id" in duck_columns:
         where, params = "WHERE project_id = ?", [str(project_id)]
@@ -522,10 +512,9 @@ def migrate_project(
             )
         with connections.unit_of_work(), connections.connection() as conn:
             for table in _COPY_ORDER:
-                for name in (table, *_AFTER.get(table, ())):
-                    counts[name] = _copy_table(
-                        source, wrapper, conn, name, project_id, srids, known
-                    )
+                counts[table] = _copy_table(
+                    source, wrapper, conn, table, project_id, srids, known
+                )
         # Fresh statistics on EVERY copied table before the digests — the same
         # post-bulk-write duty the apply path carries, and the list must be the
         # copy list, not the "big three". The first cut analyzed only
