@@ -3933,7 +3933,7 @@
           "incidents"
         ],
         "summary": "Get Run Diagnostics",
-        "description": "The failure view for one run: root cause plus per-failed-step detail.\n\nDual-read by id. A workflow phase's incidents and task rows live in the\nSQLite control plane (recorded against the phase run id); the legacy\nledger's live in DuckDB. The id says which \u2014 a phase run never has a\nDuckDB run row \u2014 so one endpoint serves both and ``RunFailure`` keeps\nexplaining failures across the cutover. Degrades rather than 404s when\nneither knows the id: the incidents are the durable part.",
+        "description": "The failure view for one run: root cause plus per-failed-step detail.\n\nA workflow phase's incidents and task rows live in the SQLite control\nplane, recorded against the phase run id. Degrades rather than 404s when\nthe plane no longer knows the id: the incidents are the durable part.",
         "operationId": "get_run_diagnostics",
         "security": [
           {

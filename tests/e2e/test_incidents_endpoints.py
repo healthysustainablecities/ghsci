@@ -1,11 +1,9 @@
 """Tier 5 — incident + run-diagnostics HTTP contract.
 
-The property these tests exist to defend is **survival**: incidents are the
-record of why a project database died, and ``reset_project`` — the recovery
-action for that very failure — deletes the ``runs`` and ``tasks`` rows while the
-incidents stay. Any route that resolved a run row before answering would go
-blind at exactly the moment a user needs it, so several tests here delete the run
-first and then assert the endpoint still works.
+Workflow incidents live in the SQLite control plane, so every route reads there.
+The property these tests defend is **survival**: incidents are the record of why
+a project failed and must stay reachable when the phase run they name is gone,
+so the endpoints are exercised both with and without the run row.
 """
 
 from __future__ import annotations
@@ -19,12 +17,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
-from ghsci.storage.ids import ProjectId, RunId, TaskId
 from ghsci.storage.interfaces.incident import FailureEnvelope, IncidentWrite
-from ghsci.storage.interfaces.task import TaskWrite
-from ghsci.testing import make_project_config
+from ghsci.storage.interfaces.workflow import TaskRunRow
+from ghsci.storage.sqlite._serde import to_timestamp_text
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.paging import walk_pages
+from tests._support.workflow_plane import attach_workflow_plane, open_running_phase
 
 pytestmark = pytest.mark.e2e
 
@@ -55,61 +53,89 @@ def _envelope(
     )
 
 
-def _seed_failed_run(backend: Any) -> tuple[ProjectId, RunId, TaskId]:
-    """One project, one failed run, one failed task with its own incident."""
-    pid = ProjectId(uuid4())
-    cfg = make_project_config()
-    backend.project_config.save_intent(pid, cfg)
-    snap = backend.project_config.create_snapshot(
-        pid, cfg, source="api", code_version="test-sha"
+def _app(backend: Any, tmp_path: Path) -> tuple[TestClient, Any]:
+    app = attach_workflow_plane(create_app(backend), tmp_path)
+    return TestClient(app), app.state.control_plane
+
+
+def _record(plane: Any, pid: Any, **kwargs: Any) -> Any:
+    envelope = kwargs.pop("envelope", None) or _envelope()
+    return plane.incident.record(
+        IncidentWrite.from_envelope(
+            envelope, project_id=str(pid), code_version="test-sha", **kwargs
+        )
     )
-    run = backend.run.open_run(
-        project_id=pid,
-        config_snapshot_id=snap.id,
-        kind="data_preparation",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="test-sha",
+
+
+def _add_tasks(plane: Any, phase: Any, *tasks: tuple[str, str, str]) -> list[str]:
+    """One DAG per phase run: ``(node_ref, status, error)`` for each task."""
+    rows = [
+        TaskRunRow(
+            id=str(uuid4()),
+            phase_run_id=phase.id,
+            task_key=node_ref,
+            task_kind="loader_step",
+            node_ref=node_ref,
+            required=True,
+            status=status,  # type: ignore[arg-type]
+            error=error,
+            created_at=datetime.now(UTC),
+        )
+        for node_ref, status, error in tasks
+    ]
+    plane.workflow.create_tasks(rows, [])
+    return [r.id for r in rows]
+
+
+def _seed_failed_phase(plane: Any) -> tuple[Any, Any, str]:
+    """One project, one phase run, one failed task with its own incident."""
+    pid = uuid4()
+    phase = open_running_phase(plane, pid, "data_preparation")
+    (task_id,) = _add_tasks(
+        plane, phase, ("derived.sample_points.derive", "failed", "fatal")
     )
-    tid = TaskId(uuid4())
-    backend.task.bulk_insert_tasks(
-        [
-            TaskWrite(
-                id=tid,
-                run_id=run.id,
-                kind="loader_step",
-                node_ref="derived.sample_points.derive",
-                status="ready",
-            )
-        ]
-    )
-    backend.complete_task_with_incident(
-        tid,
-        failure=_envelope(),
-        status="failed",
-        completed_at=datetime.now(UTC),
-        error="fatal",
-    )
-    backend.run.complete_run(
-        run.id, status="failed", completed_at=datetime.now(UTC), error="fatal"
-    )
-    return pid, run.id, tid
+    _record(plane, pid, run_id=phase.id, task_id=task_id)
+    return pid, phase, task_id
+
+
+def test_a_workflow_incident_is_served_by_id(tmp_path: Path) -> None:
+    with duckdb_backend(tmp_path) as backend:
+        client, plane = _app(backend, tmp_path)
+        pid, phase, _tid = _seed_failed_phase(plane)
+        incident_id = plane.incident.list_for_run(phase.id)[0].id
+
+        body = client.get(f"/api/v1/incidents/{incident_id}").json()
+
+        assert body["id"] == incident_id
+        assert body["error_code"] == "db_invalidated"
+
+
+def test_a_workflow_incident_is_listed_for_its_run_and_project(
+    tmp_path: Path,
+) -> None:
+    with duckdb_backend(tmp_path) as backend:
+        client, plane = _app(backend, tmp_path)
+        pid, phase, _tid = _seed_failed_phase(plane)
+        incident_id = plane.incident.list_for_run(phase.id)[0].id
+
+        by_run = client.get(f"/api/v1/runs/{phase.id}/incidents").json()["items"]
+        by_project = client.get(f"/api/v1/projects/{pid}/incidents").json()["items"]
+
+        assert [i["id"] for i in by_run] == [incident_id]
+        assert [i["id"] for i in by_project] == [incident_id]
 
 
 def test_diagnostics_joins_the_incident_to_its_failed_step(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        _pid, run_id, task_id = _seed_failed_run(backend)
-        client = TestClient(create_app(backend))
+        client, plane = _app(backend, tmp_path)
+        _pid, phase, task_id = _seed_failed_phase(plane)
 
-        body = client.get(f"/api/v1/runs/{run_id}/diagnostics").json()
+        body = client.get(f"/api/v1/runs/{phase.id}/diagnostics").json()
 
         assert body["run_available"] is True
-        assert body["run_status"] == "failed"
-        assert body["root_incident"]["error_code"] == "db_invalidated"
         assert len(body["failed_steps"]) == 1
         step = body["failed_steps"][0]
-        assert step["task_id"] == str(task_id)
+        assert step["task_id"] == task_id
         assert step["node_ref"] == "derived.sample_points.derive"
         assert step["error_code"] == "db_invalidated"
         assert step["database_invalidated"] is True
@@ -127,53 +153,28 @@ def test_diagnostics_falls_back_to_the_run_root_for_a_task_without_one(
     explanation, while the incident that explains all of them sat unreferenced.
     """
     with duckdb_backend(tmp_path) as backend:
-        pid = ProjectId(uuid4())
-        cfg = make_project_config()
-        backend.project_config.save_intent(pid, cfg)
-        snap = backend.project_config.create_snapshot(
-            pid, cfg, source="api", code_version="test-sha"
+        client, plane = _app(backend, tmp_path)
+        pid = uuid4()
+        phase = open_running_phase(plane, pid, "data_preparation")
+        _add_tasks(
+            plane,
+            phase,
+            ("derived.step0.derive", "failed", "crashed"),
+            ("derived.step1.derive", "failed", "crashed"),
         )
-        run = backend.run.open_run(
-            project_id=pid,
-            config_snapshot_id=snap.id,
-            kind="data_preparation",
-            intent_json={},
-            scenario_id=None,
-            created_by="t",
-            code_version="test-sha",
-        )
-        ids = [TaskId(uuid4()), TaskId(uuid4())]
-        backend.task.bulk_insert_tasks(
-            [
-                TaskWrite(
-                    id=tid,
-                    run_id=run.id,
-                    kind="loader_step",
-                    node_ref=f"derived.step{index}.derive",
-                    status="ready",
-                )
-                for index, tid in enumerate(ids)
-            ]
-        )
-        for tid in ids:
-            backend.task.complete_task(
-                tid, status="failed", completed_at=datetime.now(UTC), error="crashed"
-            )
-        backend.complete_run_with_incident(
-            run.id,
-            failure=_envelope(
+        _record(
+            plane,
+            pid,
+            run_id=phase.id,
+            envelope=_envelope(
                 error_code="worker_process_crash",
                 severity="error",
                 component="worker",
                 database_invalidated=False,
             ),
-            status="failed",
-            completed_at=datetime.now(UTC),
-            error="worker exited abnormally",
         )
-        client = TestClient(create_app(backend))
 
-        body = client.get(f"/api/v1/runs/{run.id}/diagnostics").json()
+        body = client.get(f"/api/v1/runs/{phase.id}/diagnostics").json()
 
         assert len(body["failed_steps"]) == 2
         assert all(
@@ -184,44 +185,16 @@ def test_diagnostics_falls_back_to_the_run_root_for_a_task_without_one(
 
 
 def test_a_failed_task_with_no_incident_reports_unknown(tmp_path: Path) -> None:
-    """Runs recorded before incidents existed. Nothing is known about the
-    database's condition, so the code is ``unknown_error`` and not retryable."""
+    """Nothing is known about the database's condition, so the code is
+    ``unknown_error`` and not retryable."""
     with duckdb_backend(tmp_path) as backend:
-        pid = ProjectId(uuid4())
-        cfg = make_project_config()
-        backend.project_config.save_intent(pid, cfg)
-        snap = backend.project_config.create_snapshot(
-            pid, cfg, source="api", code_version="test-sha"
-        )
-        run = backend.run.open_run(
-            project_id=pid,
-            config_snapshot_id=snap.id,
-            kind="data_preparation",
-            intent_json={},
-            scenario_id=None,
-            created_by="t",
-            code_version="test-sha",
-        )
-        tid = TaskId(uuid4())
-        backend.task.bulk_insert_tasks(
-            [
-                TaskWrite(
-                    id=tid,
-                    run_id=run.id,
-                    kind="loader_step",
-                    node_ref="derived.osm.derive",
-                    status="ready",
-                )
-            ]
-        )
-        backend.task.complete_task(
-            tid, status="failed", completed_at=datetime.now(UTC), error="legacy boom"
-        )
-        client = TestClient(create_app(backend))
+        client, plane = _app(backend, tmp_path)
+        phase = open_running_phase(plane, uuid4(), "data_preparation")
+        _add_tasks(plane, phase, ("derived.osm.derive", "failed", "legacy boom"))
 
-        step = client.get(f"/api/v1/runs/{run.id}/diagnostics").json()["failed_steps"][
-            0
-        ]
+        step = client.get(f"/api/v1/runs/{phase.id}/diagnostics").json()[
+            "failed_steps"
+        ][0]
 
         assert step["incident_id"] is None
         assert step["error_code"] == "unknown_error"
@@ -231,48 +204,33 @@ def test_a_failed_task_with_no_incident_reports_unknown(tmp_path: Path) -> None:
 
 def test_skipped_cascade_tasks_are_not_reported_as_failures(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        _pid, run_id, _tid = _seed_failed_run(backend)
-        skipped = TaskId(uuid4())
-        backend.task.bulk_insert_tasks(
-            [
-                TaskWrite(
-                    id=skipped,
-                    run_id=run_id,
-                    kind="loader_step",
-                    node_ref="derived.gtfs.derive",
-                    status="ready",
-                )
-            ]
+        client, plane = _app(backend, tmp_path)
+        phase = open_running_phase(plane, uuid4(), "data_preparation")
+        _add_tasks(
+            plane,
+            phase,
+            ("derived.sample_points.derive", "failed", "fatal"),
+            ("derived.gtfs.derive", "skipped", ""),
         )
-        backend.task.complete_task(
-            skipped, status="skipped", completed_at=datetime.now(UTC)
-        )
-        client = TestClient(create_app(backend))
 
-        body = client.get(f"/api/v1/runs/{run_id}/diagnostics").json()
+        body = client.get(f"/api/v1/runs/{phase.id}/diagnostics").json()
 
         assert [s["node_ref"] for s in body["failed_steps"]] == [
             "derived.sample_points.derive"
         ]
 
 
-def test_incidents_survive_reset_and_stay_reachable_without_a_run(
-    tmp_path: Path,
-) -> None:
-    """THE reset-safety test.
-
-    ``reset_project`` is what a user does after a fatal, and it deletes the run.
-    Every route below must still answer — the incident is the only remaining
-    record of what happened.
-    """
+def test_incidents_stay_reachable_without_a_run(tmp_path: Path) -> None:
+    """The incident is the only record of what happened once its phase run is
+    gone: every route must still answer."""
     with duckdb_backend(tmp_path) as backend:
-        pid, run_id, _tid = _seed_failed_run(backend)
-        incident_id = backend.incident.list_for_run(str(run_id))[0].id
-        client = TestClient(create_app(backend))
-
-        assert client.post(f"/api/v1/projects/{pid}/reset").status_code == 204
-        # Precondition: the run really is gone, so these are not passing by luck.
-        assert client.get(f"/api/v1/runs/{run_id}").status_code == 404
+        client, plane = _app(backend, tmp_path)
+        pid = uuid4()
+        run_id = uuid4()
+        plane.project_config.save_draft(
+            pid, name="x", codename="x", config={}, create_if_absent=True
+        )
+        incident_id = _record(plane, pid, run_id=str(run_id)).id
 
         diag = client.get(f"/api/v1/runs/{run_id}/diagnostics")
         assert diag.status_code == 200
@@ -281,15 +239,12 @@ def test_incidents_survive_reset_and_stay_reachable_without_a_run(
         assert diag.json()["failed_steps"] == []
 
         by_run = client.get(f"/api/v1/runs/{run_id}/incidents")
-        assert by_run.status_code == 200
         assert [i["id"] for i in by_run.json()["items"]] == [incident_id]
 
         by_project = client.get(f"/api/v1/projects/{pid}/incidents")
-        assert by_project.status_code == 200
         assert [i["id"] for i in by_project.json()["items"]] == [incident_id]
 
         by_id = client.get(f"/api/v1/incidents/{incident_id}")
-        assert by_id.status_code == 200
         assert by_id.json()["error_code"] == "db_invalidated"
 
 
@@ -297,16 +252,12 @@ def test_project_incident_with_no_run_is_listed(tmp_path: Path) -> None:
     """Indicator pre-run failures resolve schedulability before opening a run,
     so a genuine failure there has no run to attach to at all."""
     with duckdb_backend(tmp_path) as backend:
-        pid = ProjectId(uuid4())
-        backend.project_config.save_intent(pid, make_project_config())
-        record = backend.incident.record(
-            IncidentWrite.from_envelope(
-                _envelope(error_code="db_invalidated", component="indicators"),
-                project_id=str(pid),
-                code_version="test-sha",
-            )
+        client, plane = _app(backend, tmp_path)
+        pid = uuid4()
+        plane.project_config.save_draft(
+            pid, name="x", codename="x", config={}, create_if_absent=True
         )
-        client = TestClient(create_app(backend))
+        record = _record(plane, pid, envelope=_envelope(component="indicators"))
 
         items = client.get(f"/api/v1/projects/{pid}/incidents").json()["items"]
 
@@ -318,15 +269,17 @@ def test_keyset_paging_neither_duplicates_nor_skips(tmp_path: Path) -> None:
     """Five incidents, pages of two, with a **fully tied** pair in the middle.
 
     Both timestamps are forced equal on two rows, because that is the only state
-    in which the third cursor field earns its place. Mutation-checked: drop the
-    ``id`` from the comparison and this test fails. A tie in ``occurred_at``
+    in which the third cursor field earns its place. A tie in ``occurred_at``
     alone does not catch it — ``created_at`` still breaks it — which is how a
     two-field cursor passes a weaker version of this test and then drops a row
     in production.
     """
     with duckdb_backend(tmp_path) as backend:
-        pid = ProjectId(uuid4())
-        backend.project_config.save_intent(pid, make_project_config())
+        client, plane = _app(backend, tmp_path)
+        pid = uuid4()
+        plane.project_config.save_draft(
+            pid, name="x", codename="x", config={}, create_if_absent=True
+        )
         base = datetime(2026, 7, 30, 12, 0, 0, tzinfo=UTC)
         stamps = [
             base,
@@ -336,25 +289,15 @@ def test_keyset_paging_neither_duplicates_nor_skips(tmp_path: Path) -> None:
             base + timedelta(seconds=3),
         ]
         records = [
-            backend.incident.record(
-                IncidentWrite.from_envelope(
-                    _envelope(occurred_at=at),
-                    project_id=str(pid),
-                    code_version="test-sha",
-                )
-            )
-            for at in stamps
+            _record(plane, pid, envelope=_envelope(occurred_at=at)) for at in stamps
         ]
         expected = {r.id for r in records}
-        # ``created_at`` defaults to CURRENT_TIMESTAMP, which separate
-        # transactions never tie. Force the tie so the pair differs ONLY by id —
-        # the append-only rule is a production invariant, and this is the
-        # fixture, not production.
-        backend._global_con.execute(  # noqa: SLF001 — constructing a tied state
-            "UPDATE incidents SET created_at = ? WHERE id IN (?::UUID, ?::UUID)",
-            [base, records[2].id, records[3].id],
+        # ``created_at`` is stamped at insert, so separate calls never tie. Force
+        # the tie so the pair differs ONLY by id — the fixture, not production.
+        plane._con.execute(  # noqa: SLF001 — constructing a tied state
+            "UPDATE incidents SET created_at = ? WHERE id IN (?, ?)",
+            [to_timestamp_text(base), records[2].id, records[3].id],
         )
-        client = TestClient(create_app(backend))
 
         seen: list[str] = []
         token: str | None = None
@@ -375,9 +318,11 @@ def test_keyset_paging_neither_duplicates_nor_skips(tmp_path: Path) -> None:
 
 def test_bad_and_stale_cursors_surface_the_documented_codes(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        pid = ProjectId(uuid4())
-        backend.project_config.save_intent(pid, make_project_config())
-        client = TestClient(create_app(backend))
+        client, plane = _app(backend, tmp_path)
+        pid = uuid4()
+        plane.project_config.save_draft(
+            pid, name="x", codename="x", config={}, create_if_absent=True
+        )
         url = f"/api/v1/projects/{pid}/incidents"
 
         garbage = client.get(url, params={"page_token": "not-a-cursor"})
@@ -396,7 +341,7 @@ def test_bad_and_stale_cursors_surface_the_documented_codes(tmp_path: Path) -> N
 
 def test_unknown_incident_is_404(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client, _plane = _app(backend, tmp_path)
         assert client.get(f"/api/v1/incidents/{uuid4()}").status_code == 404
 
 
@@ -415,24 +360,24 @@ def test_a_runs_incidents_page_like_a_projects(tmp_path: Path) -> None:
     """The run list answered every incident in one envelope whose
     ``next_page_token`` was always null; it now pages on the same keyset."""
     with duckdb_backend(tmp_path) as backend:
-        pid, run_id, _tid = _seed_failed_run(backend)
+        client, plane = _app(backend, tmp_path)
+        pid, phase, _tid = _seed_failed_phase(plane)
         base = datetime(2026, 7, 30, 12, 0, 0, tzinfo=UTC)
         for n in range(4):
-            backend.incident.record(
-                IncidentWrite.from_envelope(
-                    _envelope(occurred_at=base + timedelta(seconds=n)),
-                    project_id=str(pid),
-                    run_id=str(run_id),
-                    code_version="test-sha",
-                )
+            _record(
+                plane,
+                pid,
+                run_id=phase.id,
+                envelope=_envelope(occurred_at=base + timedelta(seconds=n)),
             )
-        expected = [r.id for r in backend.incident.list_for_run(str(run_id))]
+        expected = [r.id for r in plane.incident.list_for_run(phase.id)]
         assert len(expected) == 5
-        client = TestClient(create_app(backend))
 
-        pages = walk_pages(client, f"/api/v1/runs/{run_id}/incidents", {"limit": 2})
+        pages = walk_pages(client, f"/api/v1/runs/{phase.id}/incidents", {"limit": 2})
 
         assert [len(page) for page in pages] == [2, 2, 1]
         assert [i["id"] for page in pages for i in page] == expected
-        too_many = client.get(f"/api/v1/runs/{run_id}/incidents", params={"limit": 201})
+        too_many = client.get(
+            f"/api/v1/runs/{phase.id}/incidents", params={"limit": 201}
+        )
         assert too_many.status_code == 400

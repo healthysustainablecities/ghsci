@@ -34,7 +34,7 @@ from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci._time import as_utc
-from ghsci.api.dependencies import get_backend, get_control_plane, get_db_gate
+from ghsci.api.dependencies import get_db_gate
 from ghsci.api.pagination import (
     DEFAULT_PAGE_SIZE,
     InvalidCursorError,
@@ -46,8 +46,7 @@ from ghsci.api.pagination import (
     keyset_page,
     link_next,
 )
-from ghsci.storage.errors import NotFoundError
-from ghsci.storage.ids import ProjectId, RunId
+from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.incident import FailureSeverity, IncidentRecord
 
 incidents_router = APIRouter(prefix="/api/v1/incidents", tags=["incidents"])
@@ -55,6 +54,12 @@ run_incidents_router = APIRouter(prefix="/api/v1/runs", tags=["incidents"])
 project_incidents_router = APIRouter(prefix="/api/v1/projects", tags=["incidents"])
 
 _UNKNOWN_CODE = "unknown_error"
+
+
+def _plane(request: Request) -> Any:
+    """The control plane, which owns incidents (``app.py`` wires it for every
+    route here)."""
+    return request.app.state.control_plane
 
 
 class IncidentResponse(BaseModel):
@@ -202,7 +207,7 @@ def _dataset(context: dict[str, Any] | None) -> str | None:
 @incidents_router.get("/{incident_id}", status_code=status.HTTP_200_OK)
 async def get_incident(incident_id: UUID, request: Request) -> IncidentResponse:
     def _get() -> IncidentResponse:
-        record = get_backend(request).incident.get(str(incident_id))
+        record = _plane(request).incident.get(str(incident_id))
         return IncidentResponse.from_record(record)
 
     return await get_db_gate(request).run(_get, label="incidents:get")
@@ -227,7 +232,7 @@ async def list_run_incidents(
     before = _cursor_to_keyset(page_token) if page_token is not None else None
 
     def _list() -> PageEnvelope[IncidentResponse]:
-        records = get_backend(request).incident.list_for_run(str(run_id))
+        records = _plane(request).incident.list_for_run(str(run_id))
         if before is not None:
             records = [r for r in records if _keyset(r) < before]
         page, token = keyset_page(records, limit, _page_token)
@@ -245,44 +250,22 @@ async def list_run_incidents(
 async def get_run_diagnostics(run_id: UUID, request: Request) -> RunDiagnosticsResponse:
     """The failure view for one run: root cause plus per-failed-step detail.
 
-    Dual-read by id. A workflow phase's incidents and task rows live in the
-    SQLite control plane (recorded against the phase run id); the legacy
-    ledger's live in DuckDB. The id says which — a phase run never has a
-    DuckDB run row — so one endpoint serves both and ``RunFailure`` keeps
-    explaining failures across the cutover. Degrades rather than 404s when
-    neither knows the id: the incidents are the durable part.
+    A workflow phase's incidents and task rows live in the SQLite control
+    plane, recorded against the phase run id. Degrades rather than 404s when
+    the plane no longer knows the id: the incidents are the durable part.
     """
 
     def _get() -> RunDiagnosticsResponse:
-        backend = get_backend(request)
-        rid = RunId(run_id)
-        try:
-            run = backend.run.get(rid)
-        except NotFoundError:
-            run = None
-
-        records = backend.incident.list_for_run(str(run_id))
-        root = backend.incident.root_for_run(str(run_id))
-
+        plane = _plane(request)
+        records = plane.incident.list_for_run(str(run_id))
+        root = plane.incident.root_for_run(str(run_id))
+        phase = plane.workflow.get_phase(str(run_id))
         steps: list[FailedStep] = []
-        run_status: str | None = run.status if run is not None else None
-        run_error: str | None = run.error if run is not None else None
-        run_available = run is not None
-        if run is not None:
-            steps = _failed_steps(backend.task.list_for_run(rid), records, root)
-        else:
-            plane = get_control_plane(request)
-            phase = None if plane is None else plane.workflow.get_phase(str(run_id))
-            if plane is not None and phase is not None:
-                run_available = True
-                run_status = phase.status
-                run_error = phase.error
-                if not records:
-                    records = plane.incident.list_for_run(str(run_id))
-                    root = plane.incident.root_for_run(str(run_id))
-                steps = _failed_steps(
-                    plane.workflow.list_tasks(phase.id), records, root
-                )
+        if phase is not None:
+            steps = _failed_steps(plane.workflow.list_tasks(phase.id), records, root)
+        run_available = phase is not None
+        run_status = phase.status if phase is not None else None
+        run_error = phase.error if phase is not None else None
 
         return RunDiagnosticsResponse(
             run_id=str(run_id),
@@ -357,15 +340,15 @@ async def list_project_incidents(
     before = _cursor_to_keyset(page_token) if page_token is not None else None
 
     def _list() -> PageEnvelope[IncidentResponse]:
-        backend = get_backend(request)
+        plane = _plane(request)
         pid = ProjectId(project_id)
         # 404 for an unknown project, matching the other project-scoped list
         # routes. Safe here: deleting a project deletes its incidents too, so
         # there is never an orphaned incident this would hide.
-        backend.project_config.get_project(pid)
+        plane.project_config.get_project(pid)
         # One extra row is the has-more probe — cheaper and more honest than a
         # COUNT, which would race the next insert anyway.
-        records = backend.incident.list_for_project(
+        records = plane.incident.list_for_project(
             str(project_id), limit=limit + 1, before=before
         )
         page, token = keyset_page(records, limit, _page_token)

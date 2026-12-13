@@ -192,7 +192,7 @@ def _seed_project(app: Any, pid: ProjectId, *, owner_id: str) -> str:
         )
     )
     for n in range(_ROWS):
-        backend.incident.record(
+        plane.incident.record(
             IncidentWrite.from_envelope(
                 FailureEnvelope(
                     incident_id=str(uuid4()),
