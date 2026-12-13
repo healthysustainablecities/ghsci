@@ -5,6 +5,7 @@
 - **Deciders:** Rossano (owner), workflow architecture review (five rounds)
 - **Supersedes:** browser-owned phase chaining; the global orchestration DuckDB;
   the `runs` / `tasks` global tables
+- **Note:** Superseded in part by [ADR 0026](0026-control-plane-owns-projects.md): projects, drafts and snapshots now live in the control plane, and the global `runs`/`tasks` ledger is gone.
 - **Implements:** the P0 milestone of the server-owned workflow plan
 
 ## Context

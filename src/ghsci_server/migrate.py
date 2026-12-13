@@ -1,9 +1,11 @@
 """Migrate projects from the DuckDB edition to a Postgres deployment.
 
-An operator command, run once per switch, with the API **stopped**:
+An operator command, run once per switch, with the API **stopped**. The DSN is
+the owner/maintenance role (it writes the project anchor and bypasses RLS),
+never ``ghsci_app``:
 
     python -m ghsci_server.migrate --data-dir data \\
-        --dsn postgresql://ghsci_app@db:5432/ghsci --all
+        --dsn postgresql://<owner>@db:5432/ghsci --all
 
 It copies rows, not behaviour: every table the Postgres edition scopes by
 ``project_id`` with row ids preserved so every

@@ -1,6 +1,6 @@
 # 26. The control plane owns projects; the legacy run ledger is removed
 
-- **Status:** Proposed — 2026-12-13 (option A of the 2026-12-13 architecture review, chosen by the owner).
+- **Status:** Accepted — 2026-12-13 (option A of the 2026-12-13 architecture review, chosen by the owner).
 - **Deciders:** Rossano (owner)
 - **Related:** `docs/superpowers/specs/2026-12-13-control-plane-owns-projects-design.md` (the design);
   [ADR 0003](0003-server-owned-project-workflow.md) (the control plane and the workflow cutover);
@@ -26,9 +26,9 @@ every incident a workflow records.
    global stores' project repositories and the mirror are deleted. The plane is a required dependency
    of the app and of every service that reads projects.
 2. **Postgres keeps a project anchor** (`id`, `codename`, `name`, `owner_id` in its `projects` table)
-   through a one-method `ProjectAnchor` port written by the privileged role, because its data tables reference `projects(id)` and row-level
+   through a one-method `ProjectAnchor` port (`maintenance_backend.project_anchor.ensure(record)`) written by the privileged role, because its data tables reference `projects(id)` and row-level
    security is keyed on `owner_id`. DuckDB's anchor is a no-op: per-project files reference nothing.
-   The plane is written first; the anchor write is idempotent and repeated at workflow start.
+   The plane is written first; the anchor write is idempotent and repeated at workflow start. The DuckDB-to-Postgres port (`ghsci_server.migrate`) writes each project's anchor inside that project's copy transaction and must be run with the owner/maintenance DSN, not `ghsci_app`.
 3. **A project with an active deletion is invisible** in every plane read, so the deletion
    ledger keeps the plane row until its last stage, as it does today. A failed deletion makes the project visible again.
 4. **The legacy run, task and incident ledger code is removed**; its tables are dropped in the following release with the old project tables. The progress

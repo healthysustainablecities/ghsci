@@ -1,5 +1,7 @@
 # GHSCI Cloud — Multi-Tenant SaaS on Postgres/PostGIS: Architecture & Implementation Design
 
+> **Update (ADR 0026):** projects, drafts and snapshots are owned by the SQLite control plane in both editions; references below to the global DB/schema holding `projects` describe the pre-0026 design. Postgres keeps only a `projects` anchor row.
+
 **Location:** `docs/architecture/v2/` — the **v2 (cloud multi-tenant) architecture doc set**. The v1 numbered
 docs (`01`–`20`) describe the current single-tenant/DuckDB build and remain **unchanged** (Principle 7). This
 file is the canonical reference for the cloud edition; add per-subsystem ADRs under `docs/adr/` as phases land,

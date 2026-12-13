@@ -23,7 +23,7 @@ Read this table before trusting any section below:
 | Section | Standing |
 |---|---|
 | Why custom in-process; DAG construction; failure propagation; criticality; OpenLineage | **Current.** Cited by ADR 0003. |
-| Run model / Task model (`runs`, `tasks` in the global DuckDB) | **Partly superseded.** The tables still exist and a phase execution still writes them, but `workflow_runs` / `phase_runs` / `task_runs` in the SQLite control plane are what own sequencing and durable state. See "Workflow layer" below. |
+| Run model / Task model (`runs`, `tasks` in the global DuckDB) | **Superseded (ADR 0026).** The tables are frozen with no reader or writer (dropped in the next release); the legacy ledger code is deleted. Previously: `workflow_runs` / `phase_runs` / `task_runs` in the SQLite control plane are what own sequencing and durable state. See "Workflow layer" below. |
 | API surface; SSE event stream | **Superseded — every endpoint listed was removed.** See "API surface" below for what replaced them. There is no SSE anywhere in the application; progress is polled. |
 | Legacy-code disposition; Migration sequence | **Historical record** of a completed migration, not a pending plan. The `src/ghsci/api/services/` code they describe is deleted. |
 
@@ -143,9 +143,8 @@ the sequence changed, which is the coupling being removed.
 
 ## Run model
 
-> **Superseded in part by ADR 0003.** The `runs` and `tasks` tables below still
-> exist in the global DuckDB and a phase execution still writes them, but they no
-> longer own sequencing or durable phase state — `workflow_runs` / `phase_runs` /
+> **Superseded by ADR 0003 and ADR 0026.** The `runs` and `tasks` tables below are
+> frozen in the global DuckDB with no writer or reader (the code is deleted); they never again own sequencing or durable phase state — `workflow_runs` / `phase_runs` /
 > `task_runs` on the SQLite control plane do. Treat the two tables below as the
 > per-phase execution record, not as the analysis lifecycle.
 

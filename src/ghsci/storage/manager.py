@@ -171,17 +171,10 @@ class StorageManager:
     def open_control_plane(self) -> SqliteControlPlane:
         """Return the SQLite control-plane handle (process-singleton).
 
-        Separate from :meth:`open_global_backend` on purpose, and only for as
-        long as both exist. ``GlobalBackend`` still declares ``run`` and
-        ``task``, whose tables the workflow model supersedes with ``phase_runs``
-        and ``task_runs`` — so the control plane cannot satisfy that protocol,
-        and making it pretend to would mean writing the very compatibility shim
-        the clean start exists to avoid (ADR 0003 D4).
-
-        Two accessors is the honest shape while the executor migrates: code that
-        has moved to the workflow model asks for this one, code that has not
-        keeps asking for the other, and the day the second has no callers left
-        is the day it is deleted rather than quietly re-implemented.
+        The plane is the only store of projects, drafts, snapshots and workflow
+        state in both editions (ADR 0026). The first open imports any projects
+        still in the global store, once, in one transaction. The global backend
+        keeps only the layers manifest.
         """
 
         if self._control_plane is None:

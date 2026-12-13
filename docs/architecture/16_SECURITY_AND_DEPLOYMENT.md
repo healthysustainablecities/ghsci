@@ -98,6 +98,8 @@ Three operational concerns that an installer-grade deployment must handle. None 
 
 GHSCI's persistent state is the project directory tree (per [`20_MIGRATION_STRATEGY.md`](20_MIGRATION_STRATEGY.md), `projects/<project_name>/`). Two-tier backup, in priority order:
 
+> Projects, drafts and snapshots live in `data/global.sqlite` (ADR 0026), which is backed up hourly and by Litestream; the global DuckDB export below now covers only the layers manifest.
+
 1. **Hot backup (recommended)** — DuckDB's `EXPORT DATABASE 'backup_path'` is consistent with concurrent reads and produces a directory of CSV/Parquet files plus the schema. Recipe:
    ```text
    # global DB
