@@ -971,7 +971,7 @@ Do not restart merely because every slot is occupied: a full worker pool queues
 new phases intentionally. Follow the decision table in
 [`runbooks/network-pipeline-operations.md`](runbooks/network-pipeline-operations.md).
 
-**Corrupted global DuckDB.** If the journal shows `database has been invalidated because of a previous fatal
+**Corrupted global DuckDB.** (It now holds only the layers manifest and the frozen old tables. Projects live in `global.sqlite`; restore that from backup, do not delete it.) If the journal shows `database has been invalidated because of a previous fatal
 error ... must be restarted` (every write 500s while reads still work), the on-disk `global.duckdb` is corrupt
 and a plain restart won't fix it — the file must be replaced. Run the committed reset script on the box:
 
@@ -1909,7 +1909,8 @@ Switching does not have to mean starting over. With the API **stopped**:
 
 ```bash
 python -m ghsci_server.migrate --data-dir /opt/ghsci/data \
-    --dsn "$GHSCI_STORAGE__DSN" --all   # the owner/maintenance DSN, never ghsci_app        # or --project <id>, repeatable
+    --dsn "$GHSCI_STORAGE__DSN" --all
+# or --project <id>, repeatable. The DSN is the owner/maintenance one, never ghsci_app.
 ```
 
 It lists projects from the SQLite control plane (`global.sqlite`, the same

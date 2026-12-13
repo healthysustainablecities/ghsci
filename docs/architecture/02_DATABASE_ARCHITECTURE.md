@@ -248,7 +248,7 @@ For a future PostgreSQL/PostGIS backend, the same logical schemas and repository
 | DB | Schema | Tables / Responsibility | Documentation owner |
 |---|---|---|---|
 | SQLite control | (default) | Projects, snapshots, workflow/phase/task state, incidents, layer manifests and the cache catalog. This is the authoritative control plane. | This doc + [`adr/0003-server-owned-project-workflow.md`](../adr/0003-server-owned-project-workflow.md) |
-| Legacy global DuckDB | (default) | Executor-compatible `runs` and `tasks` while the workflow progress adapter still has callers. No new control-plane responsibility belongs here. | [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md) |
+| Legacy global DuckDB | (default) | The layers manifest, plus frozen old `projects`/`runs`/`tasks` tables with no reader or writer, dropped in the next release (ADR 0026). No new control-plane responsibility belongs here. | [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md) |
 | Per-project | `catalog` | Source registration, presets, ingestion attempts, file assets, ingestion quarantine, scenarios. | [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md) |
 | Per-project | `curated` | Feature types, features, observations, feature_relationship, scenario deltas, indicator definitions / inputs / dependencies / result sets / results, report definitions + runs. | [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md) + [`13_REPORTS.md`](13_REPORTS.md) |
 | Per-project | `serving` | Read-only views over curated tables (preferred read interface for APIs and tile services). | [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md) |
