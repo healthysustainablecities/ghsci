@@ -271,6 +271,10 @@ class ProjectDeletionService:
         elif stage == "control_records":
             self._control.delete_project_records(str(project_id))
         elif stage == "verified":
+            # Again, idempotently: a plane write committed before the deletion
+            # may run its `anchor.ensure` after `global_records`, re-creating
+            # the Postgres anchor. Without this a retry would find it forever.
+            self._backend.delete_project_records_if_present(project_id)
             remainder = self._backend.verify_project_absent(project_id)
             # Unfiltered: the project reads below hide a project whose
             # deletion is active, which this one is (spec D4).

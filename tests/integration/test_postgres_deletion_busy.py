@@ -70,3 +70,55 @@ def test_deletion_parks_while_the_plane_has_a_running_workflow(
     assert operation.stage == "pending"
     assert phase.workflow_run_id in (operation.error_message or "")
     assert control.project_config.exists_unfiltered(pid)
+
+
+def test_a_finished_workflow_does_not_park_the_deletion(
+    backend: Any, control: SqliteControlPlane
+) -> None:
+    """Only a non-terminal workflow holds the project: a succeeded one is
+    history, and parking on it would park every project that ever ran."""
+    from tests._support.workflow_plane import seed_completed_workflow
+
+    pid = ProjectId(new_row_id())
+    record = control.project_config.save_intent(
+        pid, make_project_config(codename=f"done-{str(pid)[-12:]}")
+    )
+    backend.project_anchor.ensure(record)
+    seed_completed_workflow(control, str(pid))
+    service = ProjectDeletionService(
+        backend=backend, control_plane=control, boot_id="boot-a"
+    )
+
+    operation = service.run_to_completion(str(pid))
+
+    assert operation.stage == "done", operation.error_message
+    assert not control.project_config.exists_unfiltered(pid)
+
+
+def test_a_late_anchor_write_is_healed_by_the_verified_stage(
+    backend: Any, control: SqliteControlPlane
+) -> None:
+    """A plane write committed before the deletion, whose `anchor.ensure` runs
+    after `global_records`, re-creates the Postgres anchor. `verified` must
+    remove it again rather than fail on it forever (the orphan would keep the
+    owner's codename taken)."""
+    pid = ProjectId(new_row_id())
+    record = control.project_config.save_intent(
+        pid, make_project_config(codename=f"late-{str(pid)[-12:]}")
+    )
+    backend.project_anchor.ensure(record)
+    service = ProjectDeletionService(
+        backend=backend, control_plane=control, boot_id="boot-a"
+    )
+    started = service.request_and_start(str(pid))  # the online path
+    assert started.stage == "global_records", started.error_message
+    backend.project_anchor.ensure(record)  # the late writer
+
+    operation = service.run_to_completion(str(pid))
+
+    assert operation.stage == "done", operation.error_message
+    with backend._connections.connection() as conn:  # noqa: SLF001
+        assert (
+            conn.execute("SELECT 1 FROM projects WHERE id = %s", (pid,)).fetchone()
+            is None
+        )
