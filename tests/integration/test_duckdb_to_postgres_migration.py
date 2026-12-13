@@ -110,7 +110,7 @@ def test_a_seeded_city_migrates_and_its_digests_agree(
     )
     assert copied["observation"] > 0
     assert copied["feature_relationship"] > 0
-    assert copied["projects"] == 1
+    assert "projects" not in copied  # the anchor is ensure()d, not copied
     # The migrated rows serve through the Postgres ports, not merely exist:
     # the same reads the API's routes perform.
     project = target.open_project_backend(project_id)
@@ -306,3 +306,50 @@ def test_a_retired_indicator_slug_does_not_break_the_generation_copy(
         ).fetchone()[0]
     assert surviving == 0, "a member for a retired slug reached the target"
     assert members is not None
+
+
+def test_a_project_created_after_the_cutover_is_ported(
+    tmp_path: Path, target: Any
+) -> None:
+    """A project that exists only in the control plane (no frozen DuckDB
+    ``projects`` row) is listed by ``--all`` and lands with its anchor row
+    and feature rows; the data copy would hit the ``projects(id)`` FK
+    otherwise."""
+
+    import ghsci.indicators.builtins  # noqa: F401 - registers the catalog
+    from ghsci.storage.manager import StorageManager
+    from ghsci.testing import make_project_config
+    from ghsci_server.migrate import _project_ids
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "global.duckdb"),
+                "project_db_dir": str(tmp_path / "projects"),
+            }
+        }
+    )
+    manager = StorageManager(deployment=deployment)
+    plane = manager.open_control_plane()
+    project_id = ProjectId(uuid4())
+    plane.project_config.save_intent(
+        project_id, make_project_config(codename="post-cutover", name="Post")
+    )
+    project = manager.open_project_backend(project_id)
+    project.indicator_catalog.sync(indicator_registry.to_manifest())
+    counts = seed_synthetic_city(
+        project, scale="small", config_snapshot_id=ConfigSnapshotId(uuid4())
+    )
+    manager.close_control_plane()
+    manager.open_global_backend().close()
+
+    assert _project_ids(deployment) == [project_id]
+    copied = migrate_project(deployment, target, project_id, report=lambda _: None)
+
+    assert copied["feature"] >= counts["grid_cells"]
+    with target._connections.connection() as conn:  # noqa: SLF001
+        (anchors,) = conn.execute(
+            "SELECT count(*) FROM projects WHERE id = %s", (str(project_id),)
+        ).fetchone()
+    assert anchors == 1

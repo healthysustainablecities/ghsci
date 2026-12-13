@@ -1906,8 +1906,11 @@ python -m ghsci_server.migrate --data-dir /opt/ghsci/data \
     --dsn "$GHSCI_STORAGE__DSN" --all        # or --project <id>, repeatable
 ```
 
-It copies every project-scoped table plus the project's global rows, ids
-preserved so foreign keys survive, one transaction per project. The source is
+It lists projects from the SQLite control plane (`global.sqlite`, the same
+file in both editions, so it travels as is; the first open imports any
+legacy DuckDB projects), writes each project's anchor row on the target, and
+copies every project-scoped table, ids preserved so foreign keys survive, one
+transaction per project. The source is
 opened read-only — the tool cannot damage what it migrates from, and the open
 itself refuses to run while the API still holds the files. Artifacts do not
 move: both editions resolve them under the same `data_dir`.
