@@ -17,9 +17,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
+from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.incident import FailureEnvelope, IncidentWrite
 from ghsci.storage.interfaces.workflow import TaskRunRow
 from ghsci.storage.sqlite._serde import to_timestamp_text
+from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.paging import walk_pages
 from tests._support.workflow_plane import attach_workflow_plane, open_running_phase
@@ -51,6 +53,11 @@ def _envelope(
         occurred_at=occurred_at or datetime.now(UTC),
         log_artifact_uri="artifacts/p/runs/r/diagnostics",
     )
+
+
+def _register(backend: Any, pid: Any) -> None:
+    """Projects still exist in the global store; only incidents moved."""
+    backend.project_config.save_intent(ProjectId(pid), make_project_config())
 
 
 def _app(backend: Any, tmp_path: Path) -> tuple[TestClient, Any]:
@@ -116,6 +123,7 @@ def test_a_workflow_incident_is_listed_for_its_run_and_project(
     with duckdb_backend(tmp_path) as backend:
         client, plane = _app(backend, tmp_path)
         pid, phase, _tid = _seed_failed_phase(plane)
+        _register(backend, pid)
         incident_id = plane.incident.list_for_run(phase.id)[0].id
 
         by_run = client.get(f"/api/v1/runs/{phase.id}/incidents").json()["items"]
@@ -226,6 +234,7 @@ def test_incidents_stay_reachable_without_a_run(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         client, plane = _app(backend, tmp_path)
         pid = uuid4()
+        _register(backend, pid)
         run_id = uuid4()
         plane.project_config.save_draft(
             pid, name="x", codename="x", config={}, create_if_absent=True
@@ -248,12 +257,27 @@ def test_incidents_stay_reachable_without_a_run(tmp_path: Path) -> None:
         assert by_id.json()["error_code"] == "db_invalidated"
 
 
+def test_a_never_run_project_lists_no_incidents(tmp_path: Path) -> None:
+    """A project known only to the global store (it never ran a workflow, so the
+    plane has no row for it) is a 200 with nothing, not a 404."""
+    with duckdb_backend(tmp_path) as backend:
+        client, _plane = _app(backend, tmp_path)
+        pid = uuid4()
+        _register(backend, pid)
+
+        response = client.get(f"/api/v1/projects/{pid}/incidents")
+
+        assert response.status_code == 200
+        assert response.json()["items"] == []
+
+
 def test_project_incident_with_no_run_is_listed(tmp_path: Path) -> None:
     """Indicator pre-run failures resolve schedulability before opening a run,
     so a genuine failure there has no run to attach to at all."""
     with duckdb_backend(tmp_path) as backend:
         client, plane = _app(backend, tmp_path)
         pid = uuid4()
+        _register(backend, pid)
         plane.project_config.save_draft(
             pid, name="x", codename="x", config={}, create_if_absent=True
         )
@@ -277,6 +301,7 @@ def test_keyset_paging_neither_duplicates_nor_skips(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         client, plane = _app(backend, tmp_path)
         pid = uuid4()
+        _register(backend, pid)
         plane.project_config.save_draft(
             pid, name="x", codename="x", config={}, create_if_absent=True
         )
@@ -320,6 +345,7 @@ def test_bad_and_stale_cursors_surface_the_documented_codes(tmp_path: Path) -> N
     with duckdb_backend(tmp_path) as backend:
         client, plane = _app(backend, tmp_path)
         pid = uuid4()
+        _register(backend, pid)
         plane.project_config.save_draft(
             pid, name="x", codename="x", config={}, create_if_absent=True
         )
