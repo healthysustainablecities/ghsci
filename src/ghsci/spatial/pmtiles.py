@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -795,30 +796,20 @@ def materialize_pmtiles(
     tippecanoe_path: str = "tippecanoe",
     timeout_s: int = 600,
     specs: tuple[TileBuildSpec, ...] = DEFAULT_TILE_BUILDS,
+    attributions: Sequence[str] = (),
 ) -> list[FileAssetRow]:
     """Build available heavy layers and atomically publish serving assets.
+
+    ``attributions`` are the data credits written into each archive's metadata;
+    the caller reads them (``catalog.attribution``), so the spatial core the
+    indicator code hash covers never imports the loader catalogue.
 
     Up to ``MAX_CONCURRENT_LAYER_BUILDS`` layers build at once (subprocesses
     overlap; DuckDB exports serialize on the backend's connection). A failure
     in one optional layer is logged and leaves the dynamic MVT fallback
     available; successfully published siblings remain usable.
     """
-    from ghsci.catalog.attribution import generation_sources
-
-    try:
-        attributions = sorted(
-            {
-                str(
-                    getattr(row, "attribution", None)
-                    or getattr(row, "title", None)
-                    or ""
-                ).strip()
-                for row in generation_sources(project_backend, data_generation)
-            }
-            - {""}
-        )
-    except Exception:  # noqa: BLE001 - never fail a tile build over metadata
-        attributions = []
+    attributions = sorted(set(attributions) - {""})
     executable = shutil.which(tippecanoe_path)
     if executable is None:
         raise TippecanoeUnavailableError(
