@@ -37,7 +37,6 @@ from ghsci.api.errors import (
     IdempotencyKeyConflictError,
     PhasePrerequisiteStaleError,
     WorkflowRequestInvalidError,
-    WorkflowUnavailableError,
 )
 from ghsci.api.idempotency import IdempotencyKeyHeader, validate_uuid_idempotency_key
 from ghsci.api.openapi import problem_responses
@@ -209,13 +208,6 @@ class CancelWorkflowResponse(BaseModel):
     status: Literal["cancellation_requested", "already_terminal"]
 
 
-def _control_plane(request: Request) -> Any:
-    plane = get_control_plane(request)
-    if plane is None:
-        raise WorkflowUnavailableError()
-    return plane
-
-
 def _workflow_state_response(
     *,
     workflow: Any,
@@ -345,7 +337,7 @@ async def get_project_workflow_state(
         # the create command; an unknown project is not "no workflow".
         project_pid = ProjectId(UUID(project_id))
         backend.project_config.get_project(project_pid)
-        plane = _control_plane(request)
+        plane = get_control_plane(request)
         workflow = plane.workflow.find_active_workflow(
             project_id, ""
         ) or plane.workflow.get_latest_workflow(project_id, "")
@@ -393,7 +385,7 @@ def create_workflow_run(
     # client's mistake, and it should cost nothing to tell them so.
     validate_uuid_idempotency_key(idempotency_key)
 
-    plane = _control_plane(request)
+    plane = get_control_plane(request)
     registry = request.app.state.phase_registry
     engine = request.app.state.workflow_engine
 
@@ -502,7 +494,7 @@ async def get_workflow_run(
     """
 
     def read() -> WorkflowStateResponse:
-        plane = _control_plane(request)
+        plane = get_control_plane(request)
         workflow = plane.workflow.get_workflow(workflow_run_id)
         if workflow is None:
             raise NotFoundError(f"workflow run {workflow_run_id} not found")
@@ -532,7 +524,7 @@ def cancel_workflow_run(
 ) -> CancelWorkflowResponse:
     """Request cancellation of the workflow's currently executing phase."""
 
-    plane = _control_plane(request)
+    plane = get_control_plane(request)
     workflow = plane.workflow.get_workflow(workflow_run_id)
     if workflow is None:
         raise NotFoundError(f"workflow run {workflow_run_id} not found")

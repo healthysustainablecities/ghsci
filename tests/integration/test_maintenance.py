@@ -31,6 +31,7 @@ from ghsci.storage.project_lease import ProjectDbLease
 from ghsci.testing import make_project_config
 from tests._support.workflow_plane import (
     attach_workflow_plane,
+    make_control_plane,
     open_running_data_preparation,
 )
 from tests.contract.test_indicator_report_serving_contract import (
@@ -168,7 +169,7 @@ def test_factory_reset_deletes_all_projects_and_clears_fs(
     dl.write_bytes(b"osm")
     assert len(backend.project_config.list_projects()) == 2
 
-    app = create_app(backend)
+    app = create_app(backend, control_plane=make_control_plane(tmp_path))
     app.state.deployment = deployment
     response = TestClient(app).post(
         "/api/v1/system/reset",
@@ -207,7 +208,7 @@ def test_factory_reset_leaves_no_projects_and_re_seeds_nothing(tmp_path: Path) -
     b = DuckdbBackend(dep)
     try:
         _seed_applied_project(b, tmp_path, codename="alpha")
-        app = create_app(b)
+        app = create_app(b, control_plane=make_control_plane(tmp_path))
         app.state.deployment = dep
         response = TestClient(app).post(
             "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
@@ -236,9 +237,9 @@ def test_factory_reset_blocked_by_live_workflow(
     dl.parent.mkdir(parents=True, exist_ok=True)
     dl.write_bytes(b"osm")
 
-    app = create_app(backend)
+    app = create_app(backend, control_plane=make_control_plane(tmp_path))
     app.state.deployment = deployment
-    attach_workflow_plane(app, tmp_path)
+    attach_workflow_plane(app)
     open_running_data_preparation(app.state.control_plane, pid)
 
     response = TestClient(app).post(
@@ -565,9 +566,9 @@ def test_delete_all_indicator_results_blocked_by_live_workflow(
     backend.project_config.save_intent(other, cfg)
     backend.project_config.create_snapshot(other, cfg, source="api", code_version="t")
 
-    app = create_app(backend)
+    app = create_app(backend, control_plane=make_control_plane(tmp_path))
     app.state.deployment = deployment
-    attach_workflow_plane(app, tmp_path)
+    attach_workflow_plane(app)
     open_running_data_preparation(app.state.control_plane, other)
 
     response = TestClient(app).delete("/api/v1/system/indicator-results")

@@ -116,9 +116,9 @@ def stub_apply_chain_optional_failing(
 def workflow_client(tmp_path: Path) -> Iterator[TestClient]:
     """A client whose app can actually run a workflow.
 
-    ``create_app`` wires no control plane, phase registry or workflow engine —
-    those are assembled only by ``create_app_from_deployment`` — so
-    ``POST /workflow-runs`` against a bare app raises ``WorkflowUnavailableError``.
+    ``create_app`` wires no phase registry or workflow engine — those are
+    assembled only by ``create_app_from_deployment`` — so ``POST /workflow-runs``
+    against a bare app cannot start one.
     Any test that starts work needs this fixture rather than the ``create_app``
     one its neighbours use for pure reads.
 

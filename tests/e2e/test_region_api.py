@@ -30,12 +30,13 @@ from ghsci.testing import (
     make_project_config,
 )
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import make_control_plane
 
 
 @pytest.fixture
 def app_and_backend(tmp_path: Path) -> Iterator[tuple[Any, Any]]:
     with duckdb_backend(tmp_path) as backend:
-        yield create_app(backend), backend
+        yield create_app(backend, control_plane=make_control_plane(tmp_path)), backend
 
 
 @pytest.fixture

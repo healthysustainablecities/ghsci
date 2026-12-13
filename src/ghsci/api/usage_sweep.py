@@ -104,14 +104,14 @@ async def run_sweep(app: Any, stop: asyncio.Event) -> None:
     state: SweepState = app.state.usage_sweep
     status = state.status
     deployment = getattr(app.state, "deployment", None)
-    plane = getattr(app.state, "control_plane", None)
+    plane = app.state.control_plane
     backend = getattr(
         app.state, "maintenance_backend", getattr(app.state, "backend", None)
     )
     runtime = getattr(app.state, "auth_runtime", None)
     coordinator = getattr(app.state, "maintenance", None)
 
-    if deployment is None or plane is None or backend is None or runtime is None:
+    if deployment is None or backend is None or runtime is None:
         status.error = "storage measurement is unavailable on this deployment"
         return
 

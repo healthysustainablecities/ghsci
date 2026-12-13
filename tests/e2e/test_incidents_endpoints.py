@@ -24,7 +24,11 @@ from ghsci.storage.sqlite._serde import to_timestamp_text
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.paging import walk_pages
-from tests._support.workflow_plane import attach_workflow_plane, open_running_phase
+from tests._support.workflow_plane import (
+    attach_workflow_plane,
+    make_control_plane,
+    open_running_phase,
+)
 
 pytestmark = pytest.mark.e2e
 
@@ -61,7 +65,9 @@ def _register(backend: Any, pid: Any) -> None:
 
 
 def _app(backend: Any, tmp_path: Path) -> tuple[TestClient, Any]:
-    app = attach_workflow_plane(create_app(backend), tmp_path)
+    app = attach_workflow_plane(
+        create_app(backend, control_plane=make_control_plane(tmp_path))
+    )
     return TestClient(app), app.state.control_plane
 
 
@@ -377,7 +383,7 @@ def test_no_route_serves_the_raw_worker_log(tmp_path: Path) -> None:
     unredacted native log over HTTP would publish it to anyone who can reach the
     host."""
     with duckdb_backend(tmp_path) as backend:
-        app = create_app(backend)
+        app = create_app(backend, control_plane=make_control_plane(tmp_path))
         paths = {getattr(r, "path", "") for r in app.routes}
         assert not any("log" in p for p in paths)
 

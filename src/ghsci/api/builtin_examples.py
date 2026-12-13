@@ -84,9 +84,7 @@ def _stable_example_config_hash(config: ProjectConfig) -> str:
     return canonical_digest(_normalize(config.model_dump(mode="json", by_alias=True)))
 
 
-def reconcile_builtin_examples(
-    backend: GlobalBackend, plane: Any | None = None
-) -> None:
+def reconcile_builtin_examples(backend: GlobalBackend, plane: Any) -> None:
     """Reconcile every built-in example fixture against its frozen definition.
 
     Safe to run on every boot — a current fixture costs one no-op ``save_draft`` +
@@ -151,7 +149,7 @@ def _clone_for_owner(
 
 def _reconcile_one(
     backend: GlobalBackend,
-    plane: Any | None,
+    plane: Any,
     desired: ProjectConfig,
 ) -> None:
     desired_hash = _stable_example_config_hash(desired)
@@ -219,11 +217,9 @@ def _reconcile_one(
 
 
 def _built_config_hash(
-    backend: GlobalBackend, plane: Any | None, project_id: Any
+    backend: GlobalBackend, plane: Any, project_id: Any
 ) -> str | None:
     """The config hash the project's current build was produced under."""
-    if plane is None:
-        return None
     published = current_publication(
         plane.phase_output, plane.workflow, str(project_id), "data_preparation"
     )

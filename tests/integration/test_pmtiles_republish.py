@@ -43,7 +43,7 @@ from ghsci.storage.interfaces.indicator_catalog import (
 )
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from tests._support.duckdb_backend import duckdb_backend
-from tests._support.workflow_plane import attach_workflow_plane
+from tests._support.workflow_plane import attach_workflow_plane, make_control_plane
 from tests.integration.test_layers_api import (
     _build_generation,
     _config,
@@ -159,7 +159,9 @@ def served(tmp_path: Path) -> Iterator[_Served]:
     if shutil.which("tippecanoe") is None:
         pytest.skip("tippecanoe is not installed")
     with duckdb_backend(tmp_path) as backend:
-        app = attach_workflow_plane(create_app(backend), tmp_path)
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         app.state.deployment = DeploymentConfig(storage={"data_dir": str(tmp_path)})
         project_id = ProjectId(uuid4())
         backend.project_config.save_intent(project_id, _config())

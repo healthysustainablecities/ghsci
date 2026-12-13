@@ -41,6 +41,7 @@ from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.testing import make_project_config
+from tests._support.workflow_plane import make_control_plane
 
 _NOW = datetime.now(UTC)
 # WKB POLYGON((0 0,1 0,1 1,0 1,0 0)) in EPSG:4326 (region + grid_cell are canonical 4326).
@@ -198,15 +199,12 @@ def _open_running_data_preparation(plane: Any, pid: ProjectId) -> Any:
 
 @pytest.mark.integration
 def test_project_db_reads_served_in_process_blocked_by_subprocess(
-    duckdb_backend: DuckdbBackend,
+    duckdb_backend: DuckdbBackend, tmp_path: Path
 ) -> None:
-    import pathlib
-    import tempfile
-
     from tests._support.workflow_plane import attach_workflow_plane
 
     app = attach_workflow_plane(
-        create_app(duckdb_backend), pathlib.Path(tempfile.mkdtemp())
+        create_app(duckdb_backend, control_plane=make_control_plane(tmp_path))
     )
     pid = ProjectId(uuid4())
     _seed_built_project(duckdb_backend, pid)

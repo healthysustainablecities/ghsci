@@ -33,6 +33,7 @@ from ghsci.api import create_app
 from ghsci.settings import RegionFromBounds
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import make_control_plane
 from tests.e2e.conftest import run_workflow, seed_draft, workflow_config
 
 _DATA_PREP = {
@@ -77,7 +78,9 @@ def _payload(csv: Path | None = None) -> dict:
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
     with duckdb_backend(tmp_path) as backend:
-        yield TestClient(create_app(backend))
+        yield TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
 
 
 @pytest.mark.e2e

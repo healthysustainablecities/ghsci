@@ -208,7 +208,7 @@ async def list_project_cards(
         drafts = {record.id: repo.get_draft(record.id) for record in records}
         statuses = analysis.overall_statuses(drafts)
         last_runs = analysis.last_run_times()
-        thumbnails = plane.region_thumbnail.by_project("") if plane else {}
+        thumbnails = plane.region_thumbnail.by_project("")
         cards = [
             ProjectCard(
                 **ProjectSummary.from_record(record).model_dump(),
@@ -489,22 +489,7 @@ async def delete_project(
         # the mirror is not left to the FK cascade — that keys off the mirror
         # row itself, and deletion removes the authoritative DuckDB row, so the
         # cascade never fires on this path.
-        service = getattr(request.app.state, "deletion_service", None)
-        if service is None:
-            # No control plane, so nowhere durable to record stages and no
-            # mirror rows to clean — an app built by `create_app` without a
-            # workflow plane. The primitives are the same ones the service
-            # drives; what is missing is only the ledger over them, so this
-            # path finishes inline and reports itself as already done.
-            backend = request.app.state.backend
-            pid = ProjectId(project_id)
-            with backend.exclusive_project_files(pid):
-                backend.delete_project_records_if_present(pid)
-                backend.remove_project_storage_if_present(pid)
-            backend.remove_project_directory_if_present(pid)
-            return ProjectDeletionOut(
-                operation_id="", project_id=str(project_id), status="done"
-            )
+        service = request.app.state.deletion_service
         return project_deletion_out(
             service.request_and_start(str(project_id), requested_by=requested_by)
         )

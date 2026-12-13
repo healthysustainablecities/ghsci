@@ -23,6 +23,7 @@ from ghsci.loaders.builtins import _gtfs_fetch
 from ghsci.loaders.builtins._gtfs_check import QuickCheck
 from ghsci.settings import DeploymentConfig
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import make_control_plane
 
 pytestmark = pytest.mark.e2e
 
@@ -46,7 +47,12 @@ CHECK = QuickCheck(
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.setattr(_gtfs_fetch, "catalogue_rows", lambda **_: ROWS)
-    with duckdb_backend(tmp_path) as backend, TestClient(create_app(backend)) as c:
+    with (
+        duckdb_backend(tmp_path) as backend,
+        TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        ) as c,
+    ):
         c.app.state.deployment = DeploymentConfig.model_validate(
             {"cache": {"dir": str(tmp_path / "cache")}}
         )
@@ -1056,7 +1062,6 @@ def _register(plane: Any, pid: str, owner: str | None) -> None:
 
 def _pin_link(
     client: TestClient,
-    tmp_path: Path,
     pid: str,
     link: dict[str, str],
     sha: str,
@@ -1064,9 +1069,8 @@ def _pin_link(
 ) -> Any:
     """The project's pin of ``link``, in a control plane the app reads."""
     from ghsci.settings.gtfs_links import feed_source
-    from ghsci.storage.sqlite.backend import SqliteControlPlane
 
-    plane = SqliteControlPlane(tmp_path / "control.sqlite")
+    plane = client.app.state.control_plane
     _register(plane, pid, owner)
     source = feed_source(link)
     from ghsci.storage.interfaces.cache_catalog import ProjectSourcePin
@@ -1083,7 +1087,6 @@ def _pin_link(
             selected_at=datetime.now(UTC),
         )
     )
-    client.app.state.control_plane = plane
     return plane
 
 
@@ -1103,7 +1106,7 @@ def test_a_pinned_link_is_checked_from_its_pinned_copy_and_not_counted_again(
     pid = _project(
         client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
     )
-    plane = _pin_link(client, tmp_path, pid, link, "a" * 64)
+    plane = _pin_link(client, pid, link, "a" * 64)
     try:
         url = f"/api/v1/projects/{pid}/gtfs/downloads"
         _poll(client, pid, client.post(url, json=link).json()["id"])
@@ -1153,7 +1156,7 @@ def test_a_link_another_project_pins_is_not_downloaded_over_its_copy(
     pid = _project(
         client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
     )
-    plane = _pin_link(client, tmp_path, str(uuid4()), link, "a" * 64)
+    plane = _pin_link(client, str(uuid4()), link, "a" * 64)
     try:
         url = f"/api/v1/projects/{pid}/gtfs/downloads"
         _poll(client, pid, client.post(url, json=link).json()["id"])
@@ -1173,7 +1176,7 @@ def test_a_link_another_owner_pins_is_downloaded_afresh_beside_its_copy(
     pid = _project(
         client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
     )
-    plane = _pin_link(client, tmp_path, str(uuid4()), link, "a" * 64, owner="alice")
+    plane = _pin_link(client, str(uuid4()), link, "a" * 64, owner="alice")
     _register(plane, pid, "bob")
     try:
         url = f"/api/v1/projects/{pid}/gtfs/downloads"

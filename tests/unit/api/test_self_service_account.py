@@ -51,6 +51,7 @@ from ghsci.storage.interfaces.project_config import ProjectRecord
 from ghsci.storage.sqlite.auth_store import AuthStore
 from tests._support.auth_http import DEFAULT_PASSWORD, enroll_and_verify_totp
 from tests._support.identity import auth_store
+from tests._support.workflow_plane import make_control_plane
 
 pytestmark = pytest.mark.unit
 
@@ -99,8 +100,11 @@ def _app(
     app.state.deployment = deployment
     app.state.maintenance = MaintenanceCoordinator()
     app.state.db_gate = DbExecutionGate(max_pending=4, admission_timeout_s=2.0)
+    # The settings' sentinel sits in the test's tmp_path.
+    app.state.control_plane = make_control_plane(settings.sentinel_path.parent)
     app.state.account_deletion_service = AccountDeletionService(
         backend=project_tier,  # type: ignore[arg-type]
+        control_plane=app.state.control_plane,
         auth_store=store,
         deployment=deployment,
         projects=None,

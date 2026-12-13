@@ -41,6 +41,7 @@ from ghsci.storage.interfaces.workflow import (
 )
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import make_control_plane
 
 
 @pytest.fixture(autouse=True)
@@ -201,7 +202,7 @@ def _description(backend: object, project: ProjectRecord) -> object:
 
 def test_reconcile_seeds_example_when_absent(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        reconcile_builtin_examples(backend)
+        reconcile_builtin_examples(backend, make_control_plane(tmp_path))
 
         projects = backend.project_config.list_projects()
         assert len(projects) == 1
@@ -219,14 +220,14 @@ def test_reconcile_leaves_current_example_untouched(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         pid = _seed_applied_project(backend, las_palmas_template())
 
-        reconcile_builtin_examples(backend)
+        reconcile_builtin_examples(backend, make_control_plane(tmp_path))
 
         # Data was built from the current config → NOT wiped; no duplicate row.
         assert _has_build(backend, pid)
         assert len(backend.project_config.list_projects()) == 1
 
         # Idempotent: a second pass is a no-op on the steady state.
-        reconcile_builtin_examples(backend)
+        reconcile_builtin_examples(backend, make_control_plane(tmp_path))
         assert _has_build(backend, pid)
         assert len(backend.project_config.list_projects()) == 1
 
@@ -294,7 +295,9 @@ def test_reconcile_leaves_a_users_copy_alone(tmp_path: Path) -> None:
     lookup picked, clobbering the user's draft on every boot."""
     alice = str(uuid4())
     with duckdb_backend(tmp_path) as backend:
-        reconcile_builtin_examples(backend)  # boot 1 seeds the fixture
+        reconcile_builtin_examples(
+            backend, make_control_plane(tmp_path)
+        )  # boot 1 seeds the fixture
         ensure_builtin_example(backend, alice)
         (mine,) = backend.project_config.list_projects_for_owner(alice)
         (fixture,) = [
@@ -304,7 +307,7 @@ def test_reconcile_leaves_a_users_copy_alone(tmp_path: Path) -> None:
         _edit_description(backend, mine, "ALICE EDITED THIS")
         _edit_description(backend, fixture, "TAMPERED")
 
-        reconcile_builtin_examples(backend)  # boot 2
+        reconcile_builtin_examples(backend, make_control_plane(tmp_path))  # boot 2
 
         assert _description(backend, mine) == "ALICE EDITED THIS"
         # The fixture itself is still not persistently modifiable.
@@ -320,7 +323,7 @@ def test_reconcile_reseeds_the_fixture_beside_a_transferred_one(
     now: left alone, and a fresh unowned fixture is seeded."""
     admin = str(uuid4())
     with duckdb_backend(tmp_path) as backend:
-        reconcile_builtin_examples(backend)
+        reconcile_builtin_examples(backend, make_control_plane(tmp_path))
         (seeded,) = backend.project_config.list_projects()
         draft = backend.project_config.get_draft(seeded.id)
         assert draft is not None
@@ -330,7 +333,7 @@ def test_reconcile_reseeds_the_fixture_beside_a_transferred_one(
         (transferred,) = backend.project_config.list_projects_for_owner(admin)
         _edit_description(backend, transferred, "ADMIN EDITED THIS")
 
-        reconcile_builtin_examples(backend)
+        reconcile_builtin_examples(backend, make_control_plane(tmp_path))
 
         assert _description(backend, transferred) == "ADMIN EDITED THIS"
         (fixture,) = [
@@ -347,7 +350,7 @@ def test_reconcile_never_resets_a_users_data(tmp_path: Path) -> None:
     alice = str(uuid4())
     edited = las_palmas_template().model_copy(update={"target_year": 2020})
     with duckdb_backend(tmp_path) as backend:
-        reconcile_builtin_examples(backend)
+        reconcile_builtin_examples(backend, make_control_plane(tmp_path))
         ensure_builtin_example(backend, alice)
         (mine,) = backend.project_config.list_projects_for_owner(alice)
         backend.project_config.save_draft(
@@ -418,7 +421,7 @@ def test_every_builtin_example_is_seeded_and_cloned(
     monkeypatch.setattr(builtin_examples, "BUILTIN_EXAMPLES", examples.BUILTIN_EXAMPLES)
     owner = str(uuid4())
     with duckdb_backend(tmp_path) as backend:
-        reconcile_builtin_examples(backend)
+        reconcile_builtin_examples(backend, make_control_plane(tmp_path))
         ensure_builtin_example(backend, owner)
 
         fixtures = {
@@ -436,7 +439,9 @@ def test_ensure_clones_the_example_for_a_new_account(tmp_path: Path) -> None:
     fail-closed ownership; each account gets its own copy instead."""
     owner = str(uuid4())
     with duckdb_backend(tmp_path) as backend:
-        reconcile_builtin_examples(backend)  # the unowned server-seeded row
+        reconcile_builtin_examples(
+            backend, make_control_plane(tmp_path)
+        )  # the unowned server-seeded row
         assert backend.project_config.list_projects_for_owner(owner) == []
 
         ensure_builtin_example(backend, owner)

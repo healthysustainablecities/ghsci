@@ -18,6 +18,7 @@ from ghsci.api.docs_app import build_documentation_app
 from ghsci.api.lifespan import build_lifespan, close_resource
 from ghsci.api.routes import uploads
 from ghsci.settings import DeploymentConfig
+from tests._support.workflow_plane import make_control_plane
 from tests.unit.api.test_upload_streaming import (
     _BOUNDARY,
     _JPEG,
@@ -166,7 +167,7 @@ def test_different_owners_cannot_spend_the_same_disk_space(
 @pytest.mark.parametrize("route", ["validate", "annotate"])
 def test_invalid_config_encoding_is_a_client_error(tmp_path: Path, route: str) -> None:
     backend = build_documentation_app(tmp_path).state.backend
-    client = TestClient(create_app(backend))
+    client = TestClient(create_app(backend, control_plane=make_control_plane(tmp_path)))
     response = client.post(
         f"/api/v1/config/{route}",
         content=b"\xff",

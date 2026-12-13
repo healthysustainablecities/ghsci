@@ -97,9 +97,11 @@ def build_documentation_app(scratch_dir: Path | None = None) -> FastAPI:
         }
     )
     from ghsci.api.app import create_app
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
 
     return create_app(
         cast("GlobalBackend", _StorageOnFirstUse(deployment)),
+        control_plane=SqliteControlPlane(root / "control.sqlite"),
         auth=documentation_auth_settings(sentinel),
         auth_store=AuthStore(root / "auth.sqlite"),
     )

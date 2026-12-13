@@ -101,7 +101,7 @@ def install_workflow(
     auth_store: AuthStore | None,
     link_ring: KeyRing | None,
 ) -> None:
-    """Open the control plane and attach the workflow machinery to ``app.state``.
+    """Attach the workflow machinery over the app's control plane to ``app.state``.
 
     Ends with the deployment preflight and startup recovery, so a process that
     would resume a pinned workflow with a different implementation refuses to
@@ -109,10 +109,6 @@ def install_workflow(
     """
 
     # ---- Server-owned workflow (ADR 0003) -------------------------------
-    #
-    # The control plane is opened here rather than lazily, so that a schema or
-    # migration problem surfaces at startup instead of on the first user action
-    # — the same reason the DuckDB backend migrates on construction.
     #
     # Registered even when the analysis-state service is absent (a test app
     # wired with a bare backend): the route reads it off app.state and would
@@ -132,8 +128,7 @@ def install_workflow(
     from ghsci.workflow.recovery import WorkflowReconciler
     from ghsci.workflow.registry import build_default_registry
 
-    control_plane = manager.open_control_plane()
-    app.state.control_plane = control_plane
+    control_plane = app.state.control_plane
     from ghsci.launch.gtfs_link_keys import GtfsLinkKeys
 
     app.state.gtfs_link_keys = GtfsLinkKeys(link_ring, control_plane.project_secret)
@@ -384,25 +379,15 @@ def install_workflow(
                 ),
                 thunks_for={
                     "data_preparation": data_preparation_thunks(
-                        workflows=control_plane.workflow,
-                        plane_incidents=control_plane.incident,
+                        plane=control_plane,
                         on_phase_terminal=_advance,
-                        isolation=control_plane.isolation,
                         link_keys=app.state.gtfs_link_keys,
                     ),
                     "indicator_computation": indicator_thunks(
-                        workflows=control_plane.workflow,
-                        phase_outputs=control_plane.phase_output,
-                        plane_incidents=control_plane.incident,
-                        on_phase_terminal=_advance,
-                        isolation=control_plane.isolation,
+                        plane=control_plane, on_phase_terminal=_advance
                     ),
                     "report_generation": report_thunks(
-                        workflows=control_plane.workflow,
-                        phase_outputs=control_plane.phase_output,
-                        plane_incidents=control_plane.incident,
-                        on_phase_terminal=_advance,
-                        isolation=control_plane.isolation,
+                        plane=control_plane, on_phase_terminal=_advance
                     ),
                 },
             )
@@ -452,6 +437,7 @@ def install_workflow(
     app.state.account_deletion_service = (
         AccountDeletionService(
             backend=backend,
+            control_plane=control_plane,
             auth_store=auth_store,
             deployment=deployment,
             projects=app.state.deletion_service,

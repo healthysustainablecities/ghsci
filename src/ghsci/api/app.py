@@ -2,7 +2,7 @@
 
 Two entry points:
 
-- ``create_app(backend, *, cors=None)`` — explicit backend; used by
+- ``create_app(backend, *, control_plane, cors=None)`` — explicit stores; used by
   tests that pass a backend without a deployment, and by anywhere that
   needs fine control over the storage handle.
 - ``create_app_from_deployment(deployment=None)`` — production path.
@@ -130,6 +130,7 @@ from ghsci.storage.interfaces.project_config import (
 )
 from ghsci.storage.manager import StorageManager
 from ghsci.storage.sqlite.auth_store import AuthStore
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.storage.sqlite.tile_cache import open_map_tile_cache
 
 # NEVER re-import `logging` inside a function in this module. A local `import
@@ -175,6 +176,7 @@ _DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024  # matches ServerSettings default (10
 def create_app(
     backend: GlobalBackend,
     *,
+    control_plane: SqliteControlPlane,
     cors: CorsSettings | None = None,
     max_body_bytes: int = _DEFAULT_MAX_BODY_BYTES,
     db_max_pending_requests: int = 16,
@@ -210,6 +212,7 @@ def create_app(
         # calls below.
     )
     app.state.backend = backend
+    app.state.control_plane = control_plane
     app.state.maintenance_backend = (
         maintenance_backend if maintenance_backend is not None else backend
     )
@@ -622,8 +625,14 @@ def _build_app(
             "Set DeploymentConfig.cors.allow_origins explicitly for any "
             "non-local deployment."
         )
+    # Opened here rather than lazily, so that a schema or migration problem
+    # surfaces at startup instead of on the first user action — the same reason
+    # the DuckDB backend migrates on construction. Registered first so anything
+    # below that fails still closes it.
+    resources.callback(close_resource, "control plane", manager.close_control_plane)
     app = create_app(
         backend,
+        control_plane=manager.open_control_plane(),
         maintenance_backend=maintenance_backend,
         cors=cors_settings,
         max_body_bytes=deployment.server.body_size_limit_mb * 1024 * 1024,
@@ -670,8 +679,6 @@ def _build_app(
     # lineage emitter above.
     app.state.run_launcher = build_run_launcher(deployment.queue.backend)
 
-    # Register before installation, which can fail after opening the control plane.
-    resources.callback(close_resource, "control plane", manager.close_control_plane)
     from ghsci.api.routes.gtfs import stop_downloads
     from ghsci.cache import close_cache_services
 

@@ -118,4 +118,4 @@ def test_missing_draft_is_a_typed_error_not_a_validation_crash() -> None:
     )
     workflow = SimpleNamespace(config_snapshot_id=None)
     with pytest.raises(UnknownProjectError, match=str(project_id)):
-        _config_for(backend, workflow, project_id)
+        _config_for(backend, None, workflow, project_id)

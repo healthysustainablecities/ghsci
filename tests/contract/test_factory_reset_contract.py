@@ -30,7 +30,11 @@ from ghsci.loaders.columnar import (
 )
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 from tests._support.backends import open_backend, open_project
-from tests._support.workflow_plane import attach_workflow_plane, seed_completed_workflow
+from tests._support.workflow_plane import (
+    attach_workflow_plane,
+    make_control_plane,
+    seed_completed_workflow,
+)
 
 pytestmark = pytest.mark.contract
 
@@ -57,8 +61,8 @@ def test_factory_reset_route_purges_completed_workflows(tmp_path: Path) -> None:
     projects' completed workflows — one reusing an output, one marked stale —
     answers 204 and leaves both stores empty."""
     with open_backend("duckdb", tmp_path) as backend:
-        app = create_app(backend)
-        attach_workflow_plane(app, tmp_path)
+        app = create_app(backend, control_plane=make_control_plane(tmp_path))
+        attach_workflow_plane(app)
         plane = app.state.control_plane
         projects = []
         for codename, shape in (("turin", {"reuse": True}), ("parma", {"stale": True})):

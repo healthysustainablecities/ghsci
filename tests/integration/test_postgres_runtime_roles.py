@@ -13,6 +13,7 @@ from ghsci.principal import acting_as
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci_server.storage_postgres import PostgresBackend
 from tests._support.backends import open_backend, open_project
+from tests._support.workflow_plane import make_control_plane
 
 
 @pytest.fixture
@@ -150,11 +151,15 @@ def test_runtime_grants_and_lifecycle_inventory_follow_the_deployment(roles):
                 ), name
 
 
-def test_bare_app_retains_its_explicit_maintenance_dependency(roles):
+def test_bare_app_retains_its_explicit_maintenance_dependency(roles, tmp_path: Path):
     from ghsci.api import create_app
 
     owner, application, maintenance = roles
-    app = create_app(application, maintenance_backend=maintenance)
+    app = create_app(
+        application,
+        control_plane=make_control_plane(tmp_path),
+        maintenance_backend=maintenance,
+    )
     assert app.state.backend is application
     assert app.state.maintenance_backend is maintenance
 

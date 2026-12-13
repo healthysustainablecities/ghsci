@@ -11,12 +11,15 @@ from fastapi.testclient import TestClient
 from ghsci.api import create_app
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.spa import NAVIGATION_HEADERS
+from tests._support.workflow_plane import make_control_plane
 
 
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
     with duckdb_backend(tmp_path) as backend:
-        yield TestClient(create_app(backend))
+        yield TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
 
 
 @pytest.fixture
@@ -31,7 +34,13 @@ def spa_client(tmp_path: Path) -> Iterator[TestClient]:
     (frontend / "index.html").write_text("<!doctype html><title>ghsci</title>")
     (frontend / "_app" / "chunk.js").write_text("export const x = 1;")
     with duckdb_backend(tmp_path / "db") as backend:
-        yield TestClient(create_app(backend, frontend_dir=frontend))
+        yield TestClient(
+            create_app(
+                backend,
+                control_plane=make_control_plane(tmp_path),
+                frontend_dir=frontend,
+            )
+        )
 
 
 _EXPECTED = {

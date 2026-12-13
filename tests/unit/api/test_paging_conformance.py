@@ -90,7 +90,7 @@ def seeded(
     from fastapi.testclient import TestClient
 
     monkeypatch.setenv("GHSCI_STORAGE__DATA_DIR", str(tmp_path))
-    app = attach_workflow_plane(build_documentation_app(tmp_path), tmp_path)
+    app = attach_workflow_plane(build_documentation_app(tmp_path))
     client = TestClient(app)
     assert bootstrap_main(["--email", "admin@example.org"]) == 0
     match = re.search(r"#token=([A-Za-z0-9_\-]+)", capsys.readouterr().out)

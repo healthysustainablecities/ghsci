@@ -31,6 +31,7 @@ from ghsci.storage.duckdb.transactions import _GLOBAL_LOCK
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.live_server import DEFAULT_BOUND_S as _BOUND
 from tests._support.live_server import live_server
+from tests._support.workflow_plane import make_control_plane
 
 pytestmark = [pytest.mark.e2e]
 
@@ -38,7 +39,11 @@ pytestmark = [pytest.mark.e2e]
 def test_real_server_liveness_and_readiness_under_locked_db(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         # execution=1: this test occupies the single slot to prove readiness bounding.
-        app = create_app(backend, db_max_concurrent_execution=1)
+        app = create_app(
+            backend,
+            control_plane=make_control_plane(tmp_path),
+            db_max_concurrent_execution=1,
+        )
         gate = app.state.db_gate
         hung_started = threading.Event()
         with live_server(app) as client:

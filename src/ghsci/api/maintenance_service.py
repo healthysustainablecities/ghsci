@@ -633,7 +633,7 @@ def repair_curated_integrity(project_backend: ProjectBackend) -> CuratedIntegrit
 
 
 def reset_project_data(
-    backend: GlobalBackend, plane: Any | None, project_id: ProjectId
+    backend: GlobalBackend, plane: Any, project_id: ProjectId
 ) -> None:
     """Wipe one project's data, keep its config, and stop serving the wiped phases.
 
@@ -645,8 +645,6 @@ def reset_project_data(
     serving data that is still there.
     """
     backend.reset_project(project_id)
-    if plane is None:
-        return
     invalidate_from(
         plane,
         str(project_id),
@@ -672,7 +670,7 @@ def invalidate_from(
 
 
 def clear_indicator_results(
-    backend: GlobalBackend, plane: Any | None, ids: list[ProjectId] | None
+    backend: GlobalBackend, plane: Any, ids: list[ProjectId] | None
 ) -> None:
     """Delete the indicator results of the projects ``ids`` (every project for
     ``None``), keeping their features and config.
@@ -681,21 +679,20 @@ def clear_indicator_results(
     the indicator phase and every phase built on it go stale first, so the next
     workflow recomputes them. Caller owns admission (the not-busy check).
     """
-    if plane is not None:
-        now = datetime.now(UTC)
-        targets = (
-            ids
-            if ids is not None
-            else [project.id for project in backend.project_config.list_projects()]
+    now = datetime.now(UTC)
+    targets = (
+        ids
+        if ids is not None
+        else [project.id for project in backend.project_config.list_projects()]
+    )
+    for pid in targets:
+        invalidate_from(
+            plane,
+            str(pid),
+            "indicator_computation",
+            now=now,
+            reason="results_deleted",
         )
-        for pid in targets:
-            invalidate_from(
-                plane,
-                str(pid),
-                "indicator_computation",
-                now=now,
-                reason="results_deleted",
-            )
     if ids is None:
         backend.delete_all_indicator_results()
     else:
@@ -743,11 +740,12 @@ def reclaim_project_space(
     function owns only the work.
 
     Tile pruning needs the current serving generation; when the project has no
-    resolvable one (never applied, or no control plane) tiles are left alone —
+    resolvable one (never applied) tiles are left alone —
     refusing to guess beats deleting the wrong directory. Compaction is the
     caller's (``GlobalBackend.compact_project_storage``, outside the DB gate), so
     the report's ``db_bytes_*`` are 0 here.
     """
+    from ghsci.api.map_generation import resolve_current_map_generation
     from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
     from ghsci.spatial.pmtiles import prune_tile_generations
     from ghsci.storage.project_lifecycle import ProjectLifecycle
@@ -760,23 +758,20 @@ def reclaim_project_space(
 
     tile_dirs = 0
     tile_bytes = 0
-    if plane is not None:
-        from ghsci.api.map_generation import resolve_current_map_generation
-
-        try:
-            generation = resolve_current_map_generation(backend, plane, pid)
-        except Exception:  # noqa: BLE001 — no current output = nothing to prune
-            generation = None
-        if generation is not None:
-            tiles_root = (
-                ProjectLifecycle(backend._deployment).artifacts_dir(pid)  # noqa: SLF001
-                / "tiles"
-            )
-            tile_dirs, tile_bytes = prune_tile_generations(
-                tiles_root,
-                current=generation.data_generation,
-                dry_run=dry_run,
-            )
+    try:
+        generation = resolve_current_map_generation(backend, plane, pid)
+    except Exception:  # noqa: BLE001 — no current output = nothing to prune
+        generation = None
+    if generation is not None:
+        tiles_root = (
+            ProjectLifecycle(backend._deployment).artifacts_dir(pid)  # noqa: SLF001
+            / "tiles"
+        )
+        tile_dirs, tile_bytes = prune_tile_generations(
+            tiles_root,
+            current=generation.data_generation,
+            dry_run=dry_run,
+        )
 
     return ProjectReclaimReport(
         dry_run=dry_run,
@@ -815,12 +810,11 @@ def _clear_dir_contents(root: Path) -> None:
 def clear_downloads(
     deployment: DeploymentConfig | None,
     *,
-    catalog: CacheCatalogRepository | None,
+    catalog: CacheCatalogRepository,
 ) -> None:
     """Empty the cross-project Tier-1 download cache (``cache.dir`` — OSM extracts,
     population rasters, GTFS, geocoding, and the managed osmnx cache). Fail-open: the
-    next apply re-downloads. No-op without a deployment; ``catalog`` is ``None``
-    only on an app built without a control plane."""
+    next apply re-downloads. No-op without a deployment."""
     if deployment is None:
         return
     cache_root = Path(deployment.cache.dir)
@@ -828,8 +822,7 @@ def clear_downloads(
     # Keep the control plane's catalog consistent with the filesystem mutation.
     # Without this, ordinary reruns would retain stale source selections after
     # the operator explicitly asked to clear downloaded inputs.
-    if catalog is not None:
-        catalog.forget_payloads_under(str(cache_root.resolve()))
+    catalog.forget_payloads_under(str(cache_root.resolve()))
 
 
 def clear_scratch(deployment: DeploymentConfig | None) -> None:

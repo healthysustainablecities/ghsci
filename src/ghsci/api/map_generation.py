@@ -87,8 +87,6 @@ def _published_snapshot(
     """The current data-preparation publication and the snapshot its workflow
     pinned, or ``None`` before one is published (or when that snapshot is gone).
     Reads the control plane and the global tier only."""
-    if plane is None:
-        return None
     published = current_publication(
         plane.phase_output, plane.workflow, str(project_id), "data_preparation"
     )
@@ -133,8 +131,6 @@ def generation_was_built(
     well-formed version pairing a real phase with the wrong config hash is not
     a generation this project ever published.
     """
-    if plane is None:
-        return False
     phase = plane.workflow.get_phase(str(generation.apply_run_id))
     if phase is None:
         return False

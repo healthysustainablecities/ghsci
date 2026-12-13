@@ -22,7 +22,11 @@ from ghsci.api.analysis_state import AnalysisStateService
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.ids import ProjectId
 from tests._support.backends import open_backend
-from tests._support.workflow_plane import attach_workflow_plane, open_running_phase
+from tests._support.workflow_plane import (
+    attach_workflow_plane,
+    make_control_plane,
+    open_running_phase,
+)
 from tests.integration.test_layers_api import (
     _build_generation,
     _config,
@@ -38,7 +42,9 @@ def test_published_layers_stay_listed_only_where_reads_are_safe(
     tmp_path: Path, kind: str, phase_key: str
 ) -> None:
     with open_backend(kind, tmp_path) as backend:
-        app = attach_workflow_plane(create_app(backend), tmp_path)
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         app.state.deployment = DeploymentConfig.model_validate(
             {"storage": {"data_dir": str(tmp_path), "backend": kind}}
         )

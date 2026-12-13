@@ -24,6 +24,7 @@ from ghsci.storage.interfaces.project_config import (
 )
 from ghsci.storage.project_lease import ProjectDbLease
 from ghsci.testing import make_project_config
+from tests._support.workflow_plane import attach_workflow_plane, make_control_plane
 
 
 @pytest.fixture
@@ -173,6 +174,7 @@ def test_primitives_are_no_ops_on_a_project_that_never_existed(
 
 def test_delete_refuses_the_seeded_example_but_not_a_users_copy(
     backend: DuckdbBackend,
+    tmp_path: Path,
 ) -> None:
     """The guard keys on OWNERSHIP, not on the codename.
 
@@ -190,7 +192,7 @@ def test_delete_refuses_the_seeded_example_but_not_a_users_copy(
     )
     from ghsci.settings.examples import LAS_PALMAS_CODENAME
 
-    reconcile_builtin_examples(backend)
+    reconcile_builtin_examples(backend, make_control_plane(tmp_path))
     owner = str(uuid4())
     ensure_builtin_example(backend, owner)
 
@@ -202,7 +204,11 @@ def test_delete_refuses_the_seeded_example_but_not_a_users_copy(
     seeded = next(p for p in projects if p.owner_id is None)
     copy = next(p for p in projects if p.owner_id == owner)
 
-    client = TestClient(create_app(backend))
+    client = TestClient(
+        attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
+    )
     refused = client.delete(f"/api/v1/projects/{seeded.id}")
     assert refused.status_code == 403
 

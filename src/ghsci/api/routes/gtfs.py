@@ -711,12 +711,8 @@ def _pins_of(
     request: Request, spec: GtfsFetchSpec, project_id: UUID
 ) -> tuple[list[ProjectSourcePin], list[ProjectSourcePin]]:
     """Every project's pin of the feed ``spec`` names, and those of projects
-    with ``project_id``'s owner (none without a control plane)."""
-    catalog: CacheCatalogRepository | None = getattr(
-        get_control_plane(request), "cache_catalog", None
-    )
-    if catalog is None:
-        return [], []
+    with ``project_id``'s owner."""
+    catalog: CacheCatalogRepository = get_control_plane(request).cache_catalog
     selector = feed_source(spec.model_dump()).selector
     return (
         catalog.list_pins_of_source("gtfs", selector),

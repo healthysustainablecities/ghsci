@@ -20,7 +20,7 @@ from ghsci.api import create_app
 from ghsci.storage.ids import IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.duckdb_backend import duckdb_backend
-from tests._support.workflow_plane import attach_workflow_plane
+from tests._support.workflow_plane import attach_workflow_plane, make_control_plane
 
 pytestmark = pytest.mark.e2e
 
@@ -36,7 +36,11 @@ KEY = "c0ffee" * 10 + "abcd"
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
     with duckdb_backend(tmp_path) as backend:
-        yield TestClient(attach_workflow_plane(create_app(backend), tmp_path))
+        yield TestClient(
+            attach_workflow_plane(
+                create_app(backend, control_plane=make_control_plane(tmp_path))
+            )
+        )
 
 
 def _file(tmp_path: Path) -> Path:

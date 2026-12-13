@@ -1,10 +1,10 @@
 """Ephemeral workflow control plane for app-level tests.
 
-``create_app`` wires no control plane (production attaches the durable one in
-``create_app_from_deployment``), but the read model is workflow-authoritative
-now, so any test app that serves /analysis/state, /layers or /indicators needs
-one. This mirrors the production state wiring with an ephemeral SQLite file
-and a stub-implemented registry.
+``create_app`` takes the control plane as a required input; tests pass an
+ephemeral SQLite one from :func:`make_control_plane`. ``attach_workflow_plane``
+adds what production's workflow wiring adds over it — a stub-implemented phase
+registry and the project deletion service — for test apps that serve
+/analysis/state, /layers, /indicators or project deletion.
 """
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from ghsci.storage.sqlite.backend import SqliteControlPlane
+
 
 def _impl() -> dict[str, Any]:
     return {
@@ -21,12 +23,16 @@ def _impl() -> dict[str, Any]:
     }
 
 
-def attach_workflow_plane(app: Any, tmp_path: Path) -> Any:
+def make_control_plane(tmp_path: Path) -> SqliteControlPlane:
+    """An ephemeral control plane under ``tmp_path``."""
+    return SqliteControlPlane(tmp_path / "control.sqlite")
+
+
+def attach_workflow_plane(app: Any) -> Any:
+    """Add the phase registry and deletion service over the app's own plane."""
     from ghsci.api.deletion_service import ProjectDeletionService
-    from ghsci.storage.sqlite.backend import SqliteControlPlane
     from ghsci.workflow.registry import build_default_registry
 
-    app.state.control_plane = SqliteControlPlane(tmp_path / "control.sqlite")
     app.state.phase_registry = build_default_registry(
         data_preparation=_impl(), indicator_computation=_impl()
     )
@@ -94,6 +100,7 @@ def open_running_phase(plane: Any, project_id: Any, phase_key: str) -> Any:
 
 __all__ = [
     "attach_workflow_plane",
+    "make_control_plane",
     "open_running_data_preparation",
     "open_running_phase",
 ]

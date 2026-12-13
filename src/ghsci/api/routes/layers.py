@@ -146,19 +146,18 @@ def _analysis_data_state(
     # ``last_run`` is the latest workflow's data-preparation phase — status and
     # error for the manifest's provenance line.
     latest = None
-    if plane is not None:
-        workflow = plane.workflow.find_active_workflow(
-            str(project_id), ""
-        ) or plane.workflow.get_latest_workflow(str(project_id), "")
-        if workflow is not None:
-            latest = next(
-                (
-                    phase
-                    for phase in plane.workflow.list_phases(workflow.id)
-                    if phase.phase_key == "data_preparation"
-                ),
-                None,
-            )
+    workflow = plane.workflow.find_active_workflow(
+        str(project_id), ""
+    ) or plane.workflow.get_latest_workflow(str(project_id), "")
+    if workflow is not None:
+        latest = next(
+            (
+                phase
+                for phase in plane.workflow.list_phases(workflow.id)
+                if phase.phase_key == "data_preparation"
+            ),
+            None,
+        )
     last_run = _last_run_payload(latest) if latest is not None else None
     return analysis_state.map_layers.status, built_generation, last_run
 

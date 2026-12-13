@@ -33,6 +33,7 @@ from tests._support.auth_http import (
     accept_invite,
     enroll_and_verify_totp,
 )
+from tests._support.workflow_plane import attach_workflow_plane
 
 _USERS = "/api/v1/admin/users"
 _INVITES = "/api/v1/admin/invites"
@@ -45,7 +46,7 @@ def admin_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[TestClient]:
     monkeypatch.setenv("GHSCI_STORAGE__DATA_DIR", str(tmp_path))
-    client = TestClient(build_documentation_app(tmp_path))
+    client = TestClient(attach_workflow_plane(build_documentation_app(tmp_path)))
     assert bootstrap_main(["--email", "admin@example.org"]) == 0
     match = re.search(r"#token=([A-Za-z0-9_\-]+)", capsys.readouterr().out)
     assert match

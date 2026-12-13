@@ -24,6 +24,7 @@ from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.progress import plane_progress
+from tests._support.workflow_plane import make_control_plane
 from tests.e2e.conftest import phase_of, run_workflow, seed_draft, workflow_config
 from tests.e2e.test_indicator_run_endpoint import (
     _INDICATORS,
@@ -81,7 +82,9 @@ def _payload() -> dict:
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
     with duckdb_backend(tmp_path) as backend:
-        yield TestClient(create_app(backend))
+        yield TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
 
 
 @pytest.mark.e2e

@@ -183,13 +183,6 @@ def test_pre_cutover_attribution_resolves_nothing(plane: SqliteControlPlane) -> 
     assert _legacy_upload_aliases(plane.isolation, _Workflow(None), project_id) == {}
 
 
-def test_no_catalog_configured_resolves_nothing() -> None:
-    """Partial test apps and pre-cutover deployments pass ``None``; that must
-    be the pre-catalog behaviour, not a crash."""
-
-    assert _legacy_upload_aliases(None, _Workflow(ALICE), "p1") == {}
-
-
 def test_a_broken_catalog_does_not_take_the_workflow_down(
     plane: SqliteControlPlane,
 ) -> None:
@@ -256,9 +249,7 @@ def test_a_pinned_snapshots_legacy_path_is_translated_on_read(
     backend = _Backend(_snapshot_json(LEGACY))
     workflow = _PinnedWorkflow(ALICE, str(uuid.uuid4()))
 
-    config = _config_for(
-        backend, workflow, ProjectId(uuid.UUID(project_id)), plane.isolation
-    )
+    config = _config_for(backend, plane, workflow, ProjectId(uuid.UUID(project_id)))
 
     assert config.region.path == MIGRATED
 
@@ -275,9 +266,7 @@ def test_another_owners_pinned_snapshot_is_not_translated(
     backend = _Backend(_snapshot_json(LEGACY))
     workflow = _PinnedWorkflow(BOB, str(uuid.uuid4()))
 
-    config = _config_for(
-        backend, workflow, ProjectId(uuid.UUID(project_id)), plane.isolation
-    )
+    config = _config_for(backend, plane, workflow, ProjectId(uuid.UUID(project_id)))
 
     assert config.region.path == LEGACY
 

@@ -220,7 +220,7 @@ def test_cards_are_owner_scoped(
     from tests._support.workflow_plane import attach_workflow_plane
 
     client, project_a, project_b = app_client
-    attach_workflow_plane(client.app, tmp_path)
+    attach_workflow_plane(client.app)
     cards = client.get("/api/v1/projects/cards")
     assert cards.status_code == 200, cards.text
     ids = {row["project_id"] for row in cards.json()}
@@ -308,7 +308,7 @@ def test_run_diagnostics_take_a_failed_phase_id_and_stay_owner_scoped(
     )
 
     client, project_a, project_b = app_client
-    plane = attach_workflow_plane(client.app, tmp_path).state.control_plane
+    plane = attach_workflow_plane(client.app).state.control_plane
     phase_a = open_running_data_preparation(plane, ProjectId(uuid.UUID(project_a)))
     phase_b = open_running_data_preparation(plane, ProjectId(uuid.UUID(project_b)))
 
@@ -330,7 +330,7 @@ def test_a_run_on_another_owners_project_is_not_found(
     )
 
     client, _, project_b = app_client
-    plane = attach_workflow_plane(client.app, tmp_path).state.control_plane
+    plane = attach_workflow_plane(client.app).state.control_plane
     phase_b = open_running_data_preparation(plane, ProjectId(uuid.UUID(project_b)))
 
     started = client.post(f"/api/v1/projects/{project_b}/workflow-runs", json={})

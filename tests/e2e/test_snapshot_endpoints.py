@@ -16,6 +16,7 @@ from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.paging import walk_pages
+from tests._support.workflow_plane import make_control_plane
 
 
 def _payload(year: int = 2024, codename: str = "test") -> dict:
@@ -35,8 +36,8 @@ def backend(tmp_path: Path) -> Iterator[Any]:
 
 
 @pytest.fixture
-def client(backend: Any) -> Iterator[TestClient]:
-    yield TestClient(create_app(backend))
+def client(backend: Any, tmp_path: Path) -> Iterator[TestClient]:
+    yield TestClient(create_app(backend, control_plane=make_control_plane(tmp_path)))
 
 
 def _seed(backend: Any, project_id: str, *years: int) -> list[str]:

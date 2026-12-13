@@ -15,6 +15,7 @@ import ghsci.api.routes.custom_areas as custom_areas_routes
 from ghsci.api import create_app
 from ghsci.settings import DeploymentConfig
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import make_control_plane
 
 URL = "/api/v1/custom-areas/preview"
 REGION = {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0], "buffer_m": 0}
@@ -23,7 +24,7 @@ REGION = {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0], "buffer_m": 0}
 @pytest.fixture
 def app(tmp_path: Path) -> Iterator[Any]:
     with duckdb_backend(tmp_path) as backend:
-        yield create_app(backend)
+        yield create_app(backend, control_plane=make_control_plane(tmp_path))
 
 
 def _write(path: Path) -> Path:

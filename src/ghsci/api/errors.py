@@ -181,17 +181,6 @@ class WorkflowRequestInvalidError(ProblemError):
     problem_title = "The workflow request is not valid"
 
 
-class WorkflowUnavailableError(ProblemError):
-    """The API was assembled without its durable workflow control plane."""
-
-    http_status = 503
-    problem_code = "workflow_unavailable"
-    problem_title = "Workflow execution is not available"
-    problem_detail = (
-        "This server instance has no durable workflow control plane configured."
-    )
-
-
 class InvalidIdempotencyKeyError(ProblemError):
     """The ``Idempotency-Key`` header is present but unusable.
 

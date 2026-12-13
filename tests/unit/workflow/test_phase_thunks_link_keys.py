@@ -87,8 +87,7 @@ def test_the_run_gets_the_link_keys_and_its_records_do_not(tmp_path: Path) -> No
         )
         repo = _Repo(draft)
         factory = data_preparation_thunks(
-            workflows=SimpleNamespace(list_tasks=lambda _id: []),
-            plane_incidents=None,
+            plane=SimpleNamespace(workflow=SimpleNamespace(list_tasks=lambda _id: [])),
             on_phase_terminal=None,
             link_keys=keys,
         )

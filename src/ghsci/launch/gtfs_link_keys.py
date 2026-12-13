@@ -54,7 +54,7 @@ class LinkKeysNotKept(ValueError):
 
 class GtfsLinkKeys:
     """``ring`` and ``store`` are both needed to keep a key; with either missing
-    (no ring configured, an app built without a control plane) none is."""
+    (no ring configured, or a test app with no store) none is."""
 
     def __init__(
         self, ring: KeyRing | None, store: ProjectSecretRepository | None

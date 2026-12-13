@@ -49,6 +49,7 @@ from ghsci.storage.interfaces.identity import (
     UserDeletionOperation,
     UserDeletionStage,
 )
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 
 
 class AccountDeletionService:
@@ -58,11 +59,13 @@ class AccountDeletionService:
         self,
         *,
         backend: GlobalBackend,
+        control_plane: SqliteControlPlane,
         auth_store: Any,
         deployment: Any,
         projects: Any,
     ) -> None:
         self._backend = backend
+        self._control = control_plane
         self._auth = auth_store
         self._deployment = deployment
         #: The PROJECT deletion service. Account deletion delegates rather than

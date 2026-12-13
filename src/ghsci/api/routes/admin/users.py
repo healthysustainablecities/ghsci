@@ -364,20 +364,10 @@ def _read_auth(request: Request) -> AuthSnapshot:
         )
 
 
-def _read_activity(request: Request) -> dict[str, Any] | None:
-    """Runs per actor, from the control plane.
+def _read_activity(request: Request) -> dict[str, Any]:
+    """Runs per actor, from the control plane."""
 
-    `None` when there is no plane — an app built by `create_app` rather than
-    `create_app_from_deployment`, which is a doc/test shape, not an error. It
-    has to stay distinguishable from an empty result: an account missing from a
-    plane that WAS read has started nothing, but with no plane at all the
-    number is unknown, and reporting 0 for every account would be a lie.
-    """
-
-    plane = get_control_plane(request)
-    if plane is None:
-        return None
-    return activity_by_actor(plane.workflow.list_actor_activity())
+    return activity_by_actor(get_control_plane(request).workflow.list_actor_activity())
 
 
 def _read_storage(request: Request) -> dict[str, Any]:
@@ -385,10 +375,7 @@ def _read_storage(request: Request) -> dict[str, Any]:
     control-plane table with one row per measured account. The WALK that fills
     it is the expensive part, and it happens in the background sweep."""
 
-    plane = get_control_plane(request)
-    if plane is None:
-        return {}
-    rows: dict[str, Any] = plane.user_usage.list_all()
+    rows: dict[str, Any] = get_control_plane(request).user_usage.list_all()
     return rows
 
 

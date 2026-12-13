@@ -352,9 +352,8 @@ def test_factory_reset_purges_the_control_plane_and_allows_a_fresh_copy(
             updated_at=now,
         )
     )
-    app = create_app(backend)
+    app = create_app(backend, control_plane=control)
     app.state.deployment = deployment
-    app.state.control_plane = control
 
     response = TestClient(app).post(
         "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}

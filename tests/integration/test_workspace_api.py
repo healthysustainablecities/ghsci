@@ -14,6 +14,7 @@ from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.workflow_plane import (
     attach_workflow_plane,
+    make_control_plane,
     open_running_data_preparation,
 )
 
@@ -30,7 +31,9 @@ def test_workspace_manifest_is_one_stable_capability_read(tmp_path: Path) -> Non
             config=config.model_dump(mode="json"),
             create_if_absent=True,
         )
-        app = attach_workflow_plane(create_app(backend), tmp_path)
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         client = TestClient(app)
 
         response = client.get(f"/api/v1/projects/{project_id}/workspace")
@@ -75,7 +78,11 @@ def test_incomplete_draft_has_no_runnable_action(tmp_path: Path) -> None:
             config={"name": "Incomplete"},
             create_if_absent=True,
         )
-        client = TestClient(attach_workflow_plane(create_app(backend), tmp_path))
+        client = TestClient(
+            attach_workflow_plane(
+                create_app(backend, control_plane=make_control_plane(tmp_path))
+            )
+        )
 
         response = client.get(f"/api/v1/projects/{project_id}/workspace")
 
@@ -91,7 +98,11 @@ def test_incomplete_draft_has_no_runnable_action(tmp_path: Path) -> None:
 @pytest.mark.integration
 def test_unknown_project_is_not_an_empty_workspace(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(attach_workflow_plane(create_app(backend), tmp_path))
+        client = TestClient(
+            attach_workflow_plane(
+                create_app(backend, control_plane=make_control_plane(tmp_path))
+            )
+        )
 
         response = client.get(f"/api/v1/projects/{uuid4()}/workspace")
 
@@ -118,7 +129,9 @@ def test_projection_read_failure_is_not_translated_to_absent(
             raise RuntimeError("configuration store unavailable")
 
         monkeypatch.setattr(backend.project_config, "get_draft", fail_read)
-        app = attach_workflow_plane(create_app(backend), tmp_path)
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         client = TestClient(app, raise_server_exceptions=False)
 
         response = client.get(f"/api/v1/projects/{project_id}/workspace")
@@ -154,7 +167,9 @@ def test_a_running_data_preparation_reports_its_layers_as_updating(
             config=config.model_dump(mode="json"),
             create_if_absent=True,
         )
-        app = attach_workflow_plane(create_app(backend), tmp_path)
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         open_running_data_preparation(app.state.control_plane, project_id)
         client = TestClient(app)
 

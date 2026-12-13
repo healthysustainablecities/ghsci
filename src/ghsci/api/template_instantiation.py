@@ -39,6 +39,7 @@ from ghsci.storage.interfaces.project_config import (
     ProjectRecord,
     TemplateOrigin,
 )
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.templates import ProjectTemplate
 
 
@@ -79,7 +80,7 @@ def request_fingerprint(
 class TemplateInstantiationService:
     """Creates the private project a template describes."""
 
-    def __init__(self, *, backend: Any, control_plane: Any | None) -> None:
+    def __init__(self, *, backend: Any, control_plane: SqliteControlPlane) -> None:
         self._backend = backend
         self._control = control_plane
 
@@ -153,19 +154,18 @@ class TemplateInstantiationService:
         # stands — this owner has no such project — and the mirror row is
         # garbage from the failed attempt, cleared here through the same seam
         # the deletion route uses.
-        if self._control is not None:
-            lingering = self._control.project_config.find_project_from_template(
-                owner_id, template.id
-            )
-            if lingering is not None:
-                if (
-                    self._control.project_deletion.active_deletion_for_project(
-                        str(lingering.id)
-                    )
-                    is not None
-                ):
-                    raise TemplateDeletionInFlightError(template.id)
-                self._control.delete_project_records(str(lingering.id))
+        lingering = self._control.project_config.find_project_from_template(
+            owner_id, template.id
+        )
+        if lingering is not None:
+            if (
+                self._control.project_deletion.active_deletion_for_project(
+                    str(lingering.id)
+                )
+                is not None
+            ):
+                raise TemplateDeletionInFlightError(template.id)
+            self._control.delete_project_records(str(lingering.id))
 
         origin = TemplateOrigin(
             template_id=template.id,
@@ -201,8 +201,6 @@ class TemplateInstantiationService:
         sides for either to be authoritative about "already done".
         """
 
-        if self._control is None:
-            return
         config = template.config.model_dump(mode="json", by_alias=True)
         config["name"] = record.name
         config["codename"] = record.codename

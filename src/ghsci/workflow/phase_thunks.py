@@ -35,6 +35,7 @@ from ghsci.storage.ids import ProjectId, RunId
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci.storage.interfaces.task import TaskRow
 from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRepository
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.uploads import rewrite_legacy_upload_paths
 from ghsci.workflow.progress import WorkflowProgressBackend
 
@@ -73,25 +74,14 @@ class StoredPlanDriftError(RuntimeError):
     another one merges two planner generations (ADR D5)."""
 
 
-def indicator_thunks(
-    *,
-    workflows: WorkflowRepository,
-    plane_incidents: Any,
-    on_phase_terminal: Any,
-    phase_outputs: Any = None,
-    isolation: Any = None,
-) -> Any:
+def indicator_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> Any:
     """Build the indicator phase's subprocess and test-adapter thunks.
 
-    ``isolation`` is the control plane's legacy-upload catalog (§6.1a), used
-    to translate a pre-cutover path in a pinned snapshot to where the cutover
-    copied it. ``None`` (partial test apps, pre-cutover deployments) simply
-    means no translation, which is the pre-catalog behaviour.
+    The plane's legacy-upload catalog (§6.1a) translates a pre-cutover path in
+    a pinned snapshot to where the cutover copied it; its current
+    data-preparation pointer keys the indicator-phase PMTiles build."""
 
-    ``phase_outputs`` is the control plane's phase-output repository (current
-    data-preparation pointer) — used to key the indicator-phase PMTiles build;
-    ``None`` (partial test apps) limits generation resolution to this
-    workflow's own phases."""
+    workflows = plane.workflow
 
     def factory(
         *,
@@ -104,7 +94,7 @@ def indicator_thunks(
         from ghsci.orchestration.worker_ipc import WorkerJob
 
         project_id = ProjectId(_uuid(workflow.project_id))
-        config = _config_for(backend, workflow, project_id, isolation)
+        config = _config_for(backend, plane, workflow, project_id)
         project_backend = backend.open_project_backend(project_id)
         project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
         stored = workflows.list_tasks(phase.id)
@@ -118,7 +108,9 @@ def indicator_thunks(
                 f"no indicators are schedulable for project {project_id}",
                 error_code="no_schedulable_indicators",
             )
-        tiles_generation = _tiles_data_generation(workflows, phase_outputs, workflow)
+        tiles_generation = _tiles_data_generation(
+            workflows, plane.phase_output, workflow
+        )
 
         def build_job() -> Any:
             if context.deployment is None:
@@ -168,7 +160,7 @@ def indicator_thunks(
                 project_id=workflow.project_id,
                 config_snapshot_id=workflow.config_snapshot_id,
                 code_version=code_version(),
-                incidents=plane_incidents,
+                incidents=plane.incident,
                 on_phase_terminal=on_phase_terminal,
             )
             orch = Orchestrator(
@@ -220,17 +212,12 @@ def indicator_thunks(
     return factory
 
 
-def report_thunks(
-    *,
-    workflows: WorkflowRepository,
-    plane_incidents: Any,
-    on_phase_terminal: Any,
-    phase_outputs: Any = None,
-    isolation: Any = None,
-) -> Any:
+def report_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> Any:
     """Build the report phase's thunks. It runs in the API process (it reads a
     snapshot and starts its own render subprocesses), so ``build_job`` refuses
     and ``build_orch`` returns the runner (``reports.phase.ReportPhase``)."""
+
+    workflows = plane.workflow
 
     def factory(
         *,
@@ -245,11 +232,11 @@ def report_thunks(
         from ghsci.reports.phase import ReportPhase
 
         project_id = ProjectId(_uuid(workflow.project_id))
-        config = _config_for(backend, workflow, project_id, isolation)
+        config = _config_for(backend, plane, workflow, project_id)
         stored = workflows.list_tasks(phase.id)
         if stored:
             _assert_resumable(stored)
-        generation = _tiles_data_generation(workflows, phase_outputs, workflow)
+        generation = _tiles_data_generation(workflows, plane.phase_output, workflow)
         if generation is None:
             raise NoSchedulableWorkError(
                 f"project {project_id} has no published map to report on",
@@ -268,7 +255,7 @@ def report_thunks(
                 project_id=workflow.project_id,
                 config_snapshot_id=workflow.config_snapshot_id,
                 code_version=code_version(),
-                incidents=plane_incidents,
+                incidents=plane.incident,
                 on_phase_terminal=on_phase_terminal,
             )
             run_id = RunId(_uuid(phase.id))
@@ -406,8 +393,6 @@ def _tiles_data_generation(
     for phase in workflows.list_phases(workflow.id):
         if phase.phase_key == "data_preparation" and phase.status == "succeeded":
             return str(phase.id)
-    if phase_outputs is None:
-        return None
     state = phase_outputs.get_current(str(workflow.project_id), "", "data_preparation")
     if state is None:
         return None
@@ -427,8 +412,6 @@ def _legacy_upload_aliases(
     sandbox refuses the old path — which is the pre-catalog behaviour.
     """
 
-    if isolation is None:
-        return {}
     owner_id = owner_id_or_none(getattr(workflow, "created_by", None))
     if owner_id is None:
         return {}
@@ -441,7 +424,7 @@ def _legacy_upload_aliases(
 
 
 def _config_for(
-    backend: Any, workflow: Any, project_id: ProjectId, isolation: Any = None
+    backend: Any, plane: SqliteControlPlane, workflow: Any, project_id: ProjectId
 ) -> ProjectConfig:
     """The configuration this phase runs against.
 
@@ -464,7 +447,7 @@ def _config_for(
         raw = json.loads(snapshot.config_json)
         if isinstance(raw, dict):
             rewritten = rewrite_legacy_upload_paths(
-                raw, _legacy_upload_aliases(isolation, workflow, project_id)
+                raw, _legacy_upload_aliases(plane.isolation, workflow, project_id)
             )
             if rewritten:
                 _log.info(
@@ -516,18 +499,14 @@ def _lineage_emitter(context: LaunchContext) -> LineageEmitter | None:
 
 def data_preparation_thunks(
     *,
-    workflows: WorkflowRepository,
-    plane_incidents: Any,
+    plane: SqliteControlPlane,
     on_phase_terminal: Any,
-    isolation: Any = None,
     link_keys: GtfsLinkKeys | None = None,
 ) -> Any:
     """Build the data-preparation phase's ``(build_job, build_orch)`` factory.
 
-    ``isolation`` is the control plane's legacy-upload catalog (§6.1a), used
-    to translate a pre-cutover path in a pinned snapshot to where the cutover
-    copied it. ``None`` (partial test apps, pre-cutover deployments) simply
-    means no translation, which is the pre-catalog behaviour.
+    The plane's legacy-upload catalog (§6.1a) translates a pre-cutover path in
+    a pinned snapshot to where the cutover copied it.
 
     ``link_keys`` holds the keys of the project's pasted timetable links. The
     run freezes, hands to the worker and resolves its configuration without
@@ -545,6 +524,8 @@ def data_preparation_thunks(
     created by the workflow that planned it, and opening a second execution
     record is exactly what the split exists to prevent.
     """
+
+    workflows = plane.workflow
 
     def factory(
         *,
@@ -566,7 +547,7 @@ def data_preparation_thunks(
         # but required work that already failed terminally must not re-run.
         _assert_resumable(workflows.list_tasks(phase.id))
         config, link_queries = (link_keys or GtfsLinkKeys(None, None)).for_run(
-            project_id, _config_for(backend, workflow, project_id, isolation)
+            project_id, _config_for(backend, plane, workflow, project_id)
         )
         prepared = prepare_data_preparation_inputs(
             config=config,
@@ -683,7 +664,7 @@ def data_preparation_thunks(
                 project_id=workflow.project_id,
                 config_snapshot_id=str(snapshot.id),
                 code_version=code_version(),
-                incidents=plane_incidents,
+                incidents=plane.incident,
                 on_phase_terminal=on_phase_terminal,
             )
             orch = Orchestrator(

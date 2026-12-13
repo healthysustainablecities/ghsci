@@ -71,8 +71,7 @@ def stub_tile_app(
             get_output=lambda output_id: SimpleNamespace(phase_run_id=str(run_id)),
         ),
     )
-    app = create_app(backend)
-    app.state.control_plane = plane
+    app = create_app(backend, control_plane=plane)
     app.state.map_tile_cache = cache
     url = (
         f"/api/v1/projects/{project_id}/tiles/network/{{z}}/{{x}}/{{y}}.mvt"

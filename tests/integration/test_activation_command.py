@@ -37,6 +37,7 @@ from ghsci.storage.ids import AuthUserId
 from ghsci.storage.interfaces.identity import META_ACTIVATION
 from ghsci.storage.manager import StorageManager
 from ghsci.storage.sqlite.auth_store import default_auth_db_path
+from tests._support.workflow_plane import make_control_plane
 
 pytestmark = pytest.mark.integration
 
@@ -212,7 +213,7 @@ def test_the_cutover_completes_beside_the_builtin_example(
     manager = StorageManager(deployment=deployment)
     backend = manager.open_global_backend()
     try:
-        reconcile_builtin_examples(backend)  # every boot
+        reconcile_builtin_examples(backend, make_control_plane(tmp_path))  # every boot
         ensure_builtin_example(backend, owner)  # the admin's invite acceptance
         fixtures = [
             p for p in backend.project_config.list_projects() if is_builtin_fixture(p)

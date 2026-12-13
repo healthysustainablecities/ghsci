@@ -67,9 +67,7 @@ def executing_phase(request: Request, project_id: UUID) -> Any:
     deciding whether a READ must wait, use :func:`project_db_locked` — an
     in-process compute is in flight but does NOT lock the file against reads.
     """
-    plane = getattr(request.app.state, "control_plane", None)
-    if plane is None:
-        return None
+    plane = request.app.state.control_plane
     active = plane.workflow.find_active_workflow(str(project_id), "")
     if active is None:
         return None
@@ -142,9 +140,7 @@ def assert_not_busy(request: Request, project_id: UUID | None = None) -> None:
     """
     from ghsci.storage.interfaces.project_config import ProjectInUseError
 
-    plane = getattr(request.app.state, "control_plane", None)
-    if plane is None:
-        return
+    plane = request.app.state.control_plane
     active = plane.workflow.list_non_terminal_workflows()
     if project_id is not None:
         active = [w for w in active if w.project_id == str(project_id)]

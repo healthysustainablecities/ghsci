@@ -81,6 +81,7 @@ def service(
 ) -> AccountDeletionService:
     return AccountDeletionService(
         backend=backend,
+        control_plane=control,
         auth_store=auth,
         deployment=deployment,
         projects=ProjectDeletionService(
