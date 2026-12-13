@@ -1,6 +1,6 @@
 # Drop the frozen project tables (follow-up to ADR 0026)
 
-Status: draft for approval. Follows PR #994 (ADR 0026, the control plane owns projects).
+Status: approved 2026-12-14. Follows PR #994 (ADR 0026, the control plane owns projects).
 
 ## Why
 
@@ -20,6 +20,12 @@ stored data.
 - **Approach A now, B separately.** This release deletes what is frozen (A). Moving the
   layers manifest into the plane, which would remove `global.duckdb` from the community
   edition, is its own small change right after (B), not part of this one.
+
+- **Nothing that is not strictly needed (binding on every task).** Each change ends
+  with a sweep of what it touched: code, types, parameters, helpers, test support,
+  comments and docs that only served what was removed are deleted too; no duplicate of
+  a rule that already lives elsewhere; no shim, alias or "kept just in case" path.
+  Modularity stays: a removal never folds two responsibilities into one module.
 
 ## Approaches considered
 
