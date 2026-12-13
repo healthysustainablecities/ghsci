@@ -225,8 +225,11 @@ def create_app(
     # Durable project deletion. Always present (spec D5): the route and the
     # offline cleanup command drive the same stage engine — one returning 202,
     # the other running it to completion.
+    # On the maintenance backend: on Postgres the app backend is the
+    # restricted pool, and the reconciler acts with no principal, so the
+    # tenant policy would hide the ``projects`` row ``verified`` must see.
     app.state.deletion_service = ProjectDeletionService(
-        backend=backend,
+        backend=app.state.maintenance_backend,
         control_plane=control_plane,
         boot_id=app.state.process_boot_id,
     )

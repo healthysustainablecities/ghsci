@@ -227,15 +227,16 @@ class SqliteProjectConfigRepository:
         )
 
     def find_instantiation(
-        self, owner_id: str, idempotency_key: str
+        self, owner_id: str, idempotency_key: str, *, visible: bool = True
     ) -> InstantiatedProject | None:
+        """``visible=False`` finds it while a deletion is active."""
         row = fetch_one(
             self._con,
             "SELECT id, codename, name, created_at, owner_id, origin_template_id, "
             "origin_template_version, origin_template_hash, "
             "creation_idempotency_key, creation_request_fingerprint "
             "FROM projects WHERE owner_id = ? AND creation_idempotency_key = ?"
-            + _VISIBLE,
+            + (_VISIBLE if visible else ""),
             (owner_id, idempotency_key),
         )
         if row is None:
@@ -394,19 +395,27 @@ class SqliteProjectConfigRepository:
         deletion's ``verified`` stage asks this (spec D4)."""
         return self._project_record(project_id) is not None
 
-    def list_projects(self) -> list[ProjectRecord]:
+    def list_projects(self, *, visible: bool = True) -> list[ProjectRecord]:
+        """``visible=False`` includes projects whose deletion is active."""
         rows = fetch_all(
             self._con,
             "SELECT id, codename, name, created_at, owner_id, origin_template_id "
-            "FROM projects WHERE 1 = 1" + _VISIBLE + " ORDER BY created_at DESC",
+            "FROM projects WHERE 1 = 1"
+            + (_VISIBLE if visible else "")
+            + " ORDER BY created_at DESC",
         )
         return [_to_project(r) for r in rows]
 
-    def list_projects_for_owner(self, owner_id: str) -> list[ProjectRecord]:
+    def list_projects_for_owner(
+        self, owner_id: str, *, visible: bool = True
+    ) -> list[ProjectRecord]:
+        """``visible=False`` includes projects whose deletion is active."""
         rows = fetch_all(
             self._con,
             "SELECT id, codename, name, created_at, owner_id, origin_template_id "
-            "FROM projects WHERE owner_id = ?" + _VISIBLE + " ORDER BY created_at DESC",
+            "FROM projects WHERE owner_id = ?"
+            + (_VISIBLE if visible else "")
+            + " ORDER BY created_at DESC",
             (owner_id,),
         )
         return [_to_project(r) for r in rows]
@@ -532,25 +541,33 @@ class SqliteProjectConfigRepository:
             # otherwise keep the existing one, and keep the draft in step with
             # it below — a row and draft that disagree make the project
             # permanently unrunnable at apply.
+            # Stamped when given, kept otherwise.
+            owner = existing.owner_id if owner_id is None else owner_id
             new_codename = codename
             if codename != existing.codename and self._codename_taken_by_other(
-                codename, project_id, existing.owner_id
+                codename, project_id, owner
             ):
                 new_codename = existing.codename
                 # The step the comment above promises: the draft carries the
                 # codename the row KEPT, not the clashing request.
                 payload = to_json_text({**config, "codename": new_codename})
             self._con.execute(
-                "UPDATE projects SET codename = ?, name = ?, draft_config_json = ? "
-                "WHERE id = ?",
-                (new_codename, name, payload, to_uuid_text(project_id)),
+                "UPDATE projects SET codename = ?, name = ?, draft_config_json = ?, "
+                "owner_id = ? WHERE id = ?",
+                (new_codename, name, payload, owner, to_uuid_text(project_id)),
             )
-            return existing.model_copy(update={"codename": new_codename, "name": name})
+            return existing.model_copy(
+                update={"codename": new_codename, "name": name, "owner_id": owner}
+            )
 
-    def get_draft(self, project_id: ProjectId) -> dict[str, object] | None:
+    def get_draft(
+        self, project_id: ProjectId, *, visible: bool = True
+    ) -> dict[str, object] | None:
+        """``visible=False`` reads it while a deletion is active."""
         row = fetch_one(
             self._con,
-            "SELECT draft_config_json FROM projects WHERE id = ?" + _VISIBLE,
+            "SELECT draft_config_json FROM projects WHERE id = ?"
+            + (_VISIBLE if visible else ""),
             (to_uuid_text(project_id),),
         )
         if row is None or row["draft_config_json"] is None:

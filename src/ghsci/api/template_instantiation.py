@@ -29,6 +29,7 @@ from ghsci.storage.ids import ProjectId, new_row_id
 from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
     ProjectConfigRepository,
+    ProjectInUseError,
     ProjectRecord,
     TemplateOrigin,
 )
@@ -100,7 +101,22 @@ class TemplateInstantiationService:
         )
         projects: ProjectConfigRepository = self._control.project_config
 
-        existing = projects.find_instantiation(owner_id, idempotency_key)
+        # Unfiltered: the key stays bound to its project while that project is
+        # being deleted (spec D4), which can then be neither returned nor
+        # created again under the same key.
+        existing = self._control.project_config.find_instantiation(
+            owner_id, idempotency_key, visible=False
+        )
+        if (
+            existing is not None
+            and self._control.project_deletion.active_deletion_for_project(
+                str(existing.record.id)
+            )
+        ):
+            raise ProjectInUseError(
+                str(existing.record.id),
+                reason="the project this idempotency key created is being deleted",
+            )
         if existing is not None:
             if existing.origin.request_fingerprint != fingerprint:
                 raise IdempotencyKeyConflictError(

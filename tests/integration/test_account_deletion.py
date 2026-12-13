@@ -469,6 +469,45 @@ def test_a_pass_deletes_exactly_one_project(
     assert _reload(auth, operation.id).stage == "done"
 
 
+@pytest.mark.integration
+def test_a_project_whose_deletion_is_parked_still_blocks_the_account(
+    service: AccountDeletionService,
+    backend: DuckdbBackend,
+    control: SqliteControlPlane,
+    auth: AuthStore,
+) -> None:
+    """A project whose own deletion is parked behind a running workflow is
+    hidden from the project lists (spec D4) but still exists and is still
+    being written. The freeze has to capture it, so the account is not
+    finalised under it."""
+
+    from tests._support.workflow_plane import open_running_phase
+
+    ada = _user(auth, "ada@example.org")
+    _user(auth, "admin@example.org", role="admin")
+    project_id = _project(backend, control, str(ada))
+    open_running_phase(control, project_id, "data_preparation")
+    parked = service._projects.request_and_start(project_id)  # noqa: SLF001
+    assert parked.error_category == "blocked"
+
+    operation = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
+    for _ in range(8):  # as _drive, but a blocked operation backs off
+        token = str(uuid.uuid4())
+        with auth.repository() as repo:
+            claimed = repo.claim_user_deletion(token=token, boot_id="boot-a", now=_NOW)
+        if claimed is None:
+            break
+        try:
+            service.advance_once(claimed, token=token)
+        finally:
+            with auth.repository() as repo:
+                repo.release_user_deletion(operation.id, token=token)
+
+    assert _reload(auth, operation.id).stage != "done"
+    with auth.repository() as repo:
+        assert repo.get_user(ada).status == "disabled", "still there"
+
+
 def _drive(service: AccountDeletionService, auth: AuthStore, operation_id: str) -> None:
     """Claim, advance one stage, RELEASE — the loop the reconciler runs.
 

@@ -79,13 +79,14 @@ def test_project_http_clear_invalidates_descendants_before_deletion(
 
     outputs = _Outputs()
 
-    def delete(_pid: Any) -> None:
+    def delete(_pid: Any) -> int:
         assert outputs.invalidated == [
             ("indicator_computation", "results_deleted"),
             ("report_generation", "results_deleted"),
         ]
         if deletion_fails:
             raise RuntimeError("storage unavailable")
+        return 1
 
     class Gate:
         async def run(self, func: Any, **kwargs: Any) -> Any:

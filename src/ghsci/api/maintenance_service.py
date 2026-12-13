@@ -678,9 +678,10 @@ def invalidate_from(
 
 def clear_indicator_results(
     backend: GlobalBackend, plane: SqliteControlPlane, ids: list[ProjectId] | None
-) -> None:
+) -> int:
     """Delete the indicator results of the projects ``ids`` (every project for
-    ``None``), keeping their features and config.
+    ``None``), keeping their features and config. Returns the result-set count
+    removed.
 
     The projection must not keep promising results the storage no longer holds:
     the indicator phase and every phase built on it go stale first, so the next
@@ -700,8 +701,7 @@ def clear_indicator_results(
             now=now,
             reason="results_deleted",
         )
-    for pid in targets:
-        backend.delete_indicator_results(pid)
+    return sum(backend.delete_indicator_results(pid) for pid in targets)
 
 
 # ---- Per-project disk reclaim (retention + tiles) ---------------------------

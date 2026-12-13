@@ -548,8 +548,9 @@ def test_clearing_all_indicator_results_clears_every_project(
     draft = ProjectId(uuid4())
     plane.project_config.save_intent(draft, make_project_config(codename="draft"))
 
-    clear_indicator_results(backend, plane, None)
+    total = clear_indicator_results(backend, plane, None)
 
+    assert total == 2
     for pid in (pid_a, pid_b):
         pb = backend.open_project_backend(pid)
         assert (
@@ -621,6 +622,6 @@ def test_reset_keeps_the_project_and_factory_reset_empties_it(
             "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
         )
         assert response.status_code == 204, response.text
-        assert plane.project_config.list_projects() == []
+        assert not plane.project_config.exists_unfiltered(pid)
         if backend_kind == "postgres":
             assert postgres_anchor(backend, pid) is None

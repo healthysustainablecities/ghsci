@@ -533,14 +533,26 @@ def sqlite_summary(path: Path) -> dict[str, Any]:
 
 
 def plane_project_count(path: Path) -> int | None:
-    """The projects the restored control plane holds (it owns them), or
-    ``None`` when it is missing. Opened as ``sqlite_summary`` opens one."""
+    """The projects the restored control plane holds (it owns them) that
+    ``/api/v1/projects`` lists, or ``None`` when it is missing. Opened as
+    ``sqlite_summary`` opens one.
+
+    A project whose deletion is active is hidden from that listing, so it is
+    not counted either; one whose deletion ended (``done``/``failed``) is.
+    """
 
     if not path.is_file():
         return None
     con = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro&immutable=1", uri=True)
     try:
-        return int(con.execute("SELECT count(*) FROM projects").fetchone()[0])
+        return int(
+            con.execute(
+                "SELECT count(*) FROM projects WHERE NOT EXISTS ("
+                "SELECT 1 FROM project_deletion_operation d "
+                "WHERE d.project_id = projects.id "
+                "AND d.stage NOT IN ('done', 'failed'))"
+            ).fetchone()[0]
+        )
     except sqlite3.Error:
         return None
     finally:

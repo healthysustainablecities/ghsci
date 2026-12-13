@@ -357,3 +357,70 @@ def test_a_workflow_cannot_start_on_a_project_being_deleted(
         assert app.state.control_plane.workflow.list_non_terminal_workflows() == []
         if backend_kind == "postgres":
             assert postgres_anchor(backend, pid) is None
+
+
+@pytest.mark.integration
+def test_the_deletion_service_runs_on_the_maintenance_backend(
+    tmp_path: Path,
+) -> None:
+    """On Postgres the app backend is the restricted ``ghsci_app`` pool. The
+    reconciler acts with no principal, so under the tenant policy its
+    ``verified`` check would see no ``projects`` row and report a surviving
+    anchor as gone. Deletion has to run on the maintenance backend."""
+
+    from ghsci.api import create_app
+    from tests._support.duckdb_backend import duckdb_backend
+    from tests._support.workflow_plane import make_control_plane
+
+    with (
+        duckdb_backend(tmp_path / "app") as app_backend,
+        duckdb_backend(tmp_path / "maintenance") as maintenance_backend,
+    ):
+        app = create_app(
+            app_backend,
+            control_plane=make_control_plane(tmp_path),
+            maintenance_backend=maintenance_backend,
+        )
+
+        service = app.state.deletion_service
+        assert service._backend is maintenance_backend  # noqa: SLF001
+
+
+@pytest.mark.integration
+def test_a_deletion_opened_while_a_workflow_starts_refuses_the_start(
+    tmp_path: Path,
+) -> None:
+    """The race the in-transaction lookup exists for: the draft was read
+    before the deletion was recorded, and the deletion is recorded before the
+    workflow is planned. The start must still be refused."""
+
+    from fastapi.testclient import TestClient
+
+    from tests._support.duckdb_backend import duckdb_backend
+    from tests._support.workflow_plane import app_over
+
+    with duckdb_backend(tmp_path / "backend") as backend:
+        app = app_over(backend, tmp_path)
+        plane = app.state.control_plane
+        client = TestClient(app)
+        pid = str(uuid4())
+        client.put(
+            f"/api/v1/projects/{pid}/draft?create_if_absent=true",
+            json=make_project_config().model_dump(mode="json"),
+        )
+        create_snapshot = plane.project_config.create_snapshot
+
+        def snapshot_then_delete(*args: object, **kwargs: object) -> object:
+            snapshot = create_snapshot(*args, **kwargs)
+            app.state.deletion_service.request_deletion(pid)
+            return snapshot
+
+        plane.project_config.create_snapshot = snapshot_then_delete
+
+        response = client.post(
+            f"/api/v1/projects/{pid}/workflow-runs",
+            json={"target_phase": "data_preparation"},
+        )
+
+        assert response.status_code == 404, response.text
+        assert plane.workflow.list_non_terminal_workflows() == []

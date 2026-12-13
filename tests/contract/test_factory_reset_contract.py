@@ -135,15 +135,24 @@ def test_purge_global_state_clears_every_project(
     backend_kind: str, tmp_path: Path
 ) -> None:
     """The backend half of the reset, on every edition the release gate runs:
-    projects with curated rows in place, purged, nothing left — and on
-    Postgres no project anchor or partition survives. (The projects
-    themselves are the control plane's, purged by its own reset.)"""
+    projects with curated rows and a materialized layers manifest in place,
+    purged, no manifest left — and on Postgres no project anchor or partition
+    survives. (The projects themselves are the control plane's, purged by its
+    own reset.)"""
     with open_backend(backend_kind, tmp_path) as backend:
+        project_ids = []
         for _ in range(2):
-            handle = open_project(backend).backend
-            handle.apply_curated_write_batch(_batch(handle, 20))
+            project = open_project(backend)
+            project.backend.apply_curated_write_batch(_batch(project.backend, 20))
+            backend.project_layers_manifest.put(
+                project_id=project.project_id, version="v1", manifest_json={"k": 1}
+            )
+            project_ids.append(project.project_id)
 
         backend.purge_global_state()
+
+        for project_id in project_ids:
+            assert backend.project_layers_manifest.get(project_id) is None
 
         if backend_kind == "postgres":
             with backend._connections.connection() as conn:  # noqa: SLF001 - contract probe

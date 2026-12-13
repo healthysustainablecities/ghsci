@@ -148,11 +148,11 @@ def create_workflow_run(
     # Planning and admission-time invalidation are one control-plane
     # transaction. Clients can therefore never observe an accepted rerun
     # while still being allowed to serve results that depend on it. The
-    # deletion check is in it too: a deletion requested after it commits
-    # finds the workflow and parks (spec D4).
+    # deletion check is in it too: ``get_project`` hides a project whose
+    # deletion is active, so one recorded since the draft was read refuses the
+    # start, and one requested after this commits finds the workflow and parks
+    # (spec D4).
     with plane.unit_of_work():
-        if plane.project_deletion.active_deletion_for_project(project_id):
-            raise UnknownProjectError(project_id)
         record = plane.project_config.get_project(project_pid)
         workflow, phases = create_workflow(
             replace(

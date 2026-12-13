@@ -267,6 +267,36 @@ def test_instantiating_while_the_previous_copy_is_being_deleted_creates_a_fresh_
 
 
 @pytest.mark.integration
+def test_replaying_the_key_of_a_copy_being_deleted_is_a_conflict(
+    service: TemplateInstantiationService, control: SqliteControlPlane
+) -> None:
+    """The key is still bound to a project that exists, so a replay can
+    neither return it (it is being deleted) nor create another under the same
+    key: it is refused as a conflict, not a 500 from the unique index."""
+
+    from ghsci.storage.interfaces.project_config import ProjectInUseError
+
+    record = _instantiate(service)
+    now = datetime.now(UTC)
+    control.project_deletion.start_deletion(
+        ProjectDeletionOperation(
+            id=str(uuid.uuid4()),
+            project_id=str(record.id),
+            idempotency_key="delete-alice-template-copy",
+            requested_by=_ALICE,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+
+    with pytest.raises(ProjectInUseError) as refused:
+        _instantiate(service)
+
+    assert "being deleted" in (refused.value.reason or "")
+    assert control.project_config.exists_unfiltered(record.id)
+
+
+@pytest.mark.integration
 def test_factory_reset_purges_the_control_plane_and_allows_a_fresh_copy(
     service: TemplateInstantiationService,
     backend: DuckdbBackend,

@@ -76,12 +76,15 @@ class AccountDeletionService:
     # -- freeze ---------------------------------------------------------
 
     def owned_project_ids(self, owner_id: str) -> list[str]:
-        """The owner's projects, from the control plane. A project whose
-        deletion is already active is not listed: that deletion is under way."""
+        """The owner's projects, from the control plane, including those whose
+        own deletion is active: they still exist, and one parked behind a
+        running workflow must block the account like any other."""
 
         return sorted(
             str(record.id)
-            for record in self._control.project_config.list_projects_for_owner(owner_id)
+            for record in self._control.project_config.list_projects_for_owner(
+                owner_id, visible=False
+            )
         )
 
     def freeze(

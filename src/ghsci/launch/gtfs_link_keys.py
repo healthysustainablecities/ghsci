@@ -210,19 +210,21 @@ class GtfsLinkKeys:
         that are gone. Idempotent: a second start rewrites nothing. Returns how
         many drafts were rewritten.
 
-        "Gone" is asked unfiltered: a project whose deletion is active is
-        hidden from the list, but a deletion that fails shows it again, and its
-        keys must still be there."""
+        Projects whose deletion is active are read too (unfiltered): hidden
+        from the lists, but a deletion that fails shows them again, so their
+        keys must still be there and readable under the ring. Their drafts are
+        left as they are; a later start moves the keys out if they come back."""
         rewritten = 0
         links: dict[tuple[ProjectId, str], bytes] = {}
-        for record in projects.list_projects():
-            draft = dict(projects.get_draft(record.id) or {})
+        visible = {record.id for record in projects.list_projects()}
+        for record in projects.list_projects(visible=False):
+            draft = dict(projects.get_draft(record.id, visible=False) or {})
             stripped, keys = without_link_keys(draft)
             for fetch in link_fetches(stripped):
                 links[(record.id, _PREFIX + fetch["feed_id"])] = _context(
                     record.id, fetch["feed_id"], fetch["url"]
                 )
-            if not keys:
+            if not keys or record.id not in visible:
                 continue
             if not self.kept:
                 _log.warning(
