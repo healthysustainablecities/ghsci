@@ -252,3 +252,26 @@ def test_a_terminal_error_stops_retrying(
         )
         is None
     )
+
+
+@pytest.mark.integration
+def test_deletion_parks_while_the_plane_has_a_running_workflow(
+    service: ProjectDeletionService,
+    backend: DuckdbBackend,
+    control: SqliteControlPlane,
+    tmp_path: Path,
+) -> None:
+    """A workflow the plane still runs for the project parks the deletion
+    before anything is removed — whether or not it holds the file claim yet."""
+
+    from tests._support.workflow_plane import open_running_phase
+
+    pid = _seed_project(backend)
+    phase = open_running_phase(control, pid, "data_preparation")
+
+    operation = service.run_to_completion(str(pid))
+
+    assert operation.error_category == "blocked"
+    assert operation.stage == "pending"
+    assert phase.workflow_run_id in (operation.error_message or "")
+    assert (tmp_path / "projects" / str(pid)).exists()

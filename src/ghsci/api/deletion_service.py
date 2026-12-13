@@ -252,6 +252,7 @@ class ProjectDeletionService:
 
     def _perform(self, stage: DeletionStage, project_id: ProjectId) -> None:
         if stage == "global_records":
+            self._refuse_while_a_workflow_runs(project_id)
             with self._backend.exclusive_project_files(project_id):
                 self._backend.delete_project_records_if_present(project_id)
         elif stage == "storage":
@@ -268,6 +269,23 @@ class ProjectDeletionService:
             if remainder:
                 raise DeletionIncomplete(remainder)
         # `done` carries no work: it is the transition itself.
+
+    def _refuse_while_a_workflow_runs(self, project_id: ProjectId) -> None:
+        """Park while the plane still runs a workflow for the project.
+
+        The plane is the only record of in-flight work on both editions; the
+        DuckDB file claim below catches a worker that holds the database, but
+        not a workflow between phases, and Postgres has no file to claim.
+        """
+
+        from ghsci.storage.interfaces.project_config import ProjectInUseError
+
+        for workflow in self._control.workflow.list_non_terminal_workflows():
+            if workflow.project_id == str(project_id):
+                raise ProjectInUseError(
+                    str(project_id),
+                    reason=f"workflow {workflow.id} is {workflow.status}",
+                )
 
     # -- error handling --------------------------------------------------
 
