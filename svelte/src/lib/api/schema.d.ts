@@ -1240,8 +1240,8 @@ export interface paths {
          *     row the server seeds and then has to defend from its own users is refused,
          *     and a fresh startup would re-seed it regardless.
          *
-         *     The guard lives HERE, not in ``backend.delete_project`` — the reconcile's own
-         *     reset path calls the backend directly and MUST still be able to remove it.
+         *     The guard lives HERE, not in the backend — the reconcile's own reset path
+         *     (``reset_project_data``) calls the backend directly and MUST still work.
          */
         delete: operations["delete_project"];
         options?: never;

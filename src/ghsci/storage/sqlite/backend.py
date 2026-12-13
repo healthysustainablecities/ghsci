@@ -4,7 +4,7 @@ Owns the connection, applies the clean control-plane baseline, and exposes the
 authoritative project, workflow, incident, manifest, and cache repositories.
 
 It also does **not** own project-tier lifecycle. ``GlobalBackend`` currently
-declares ``open_project_backend`` / ``delete_project`` / ``reset_project`` and
+declares ``open_project_backend`` / ``reset_project`` / the deletion primitives and
 the ``shutil.rmtree`` of project directories, which is DuckDB-project-tier work
 that a control plane has no business inheriting — ADR 0003 §6.1 requires it
 extracted into a ``ProjectLifecycle`` collaborator instead.

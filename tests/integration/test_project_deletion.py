@@ -1,4 +1,4 @@
-"""Tier 4 — ``DuckdbBackend.delete_project`` and the resumable primitives.
+"""Tier 4 — ``DuckdbBackend``'s resumable deletion primitives.
 
 Exercises the path the Memory-backed e2e cannot: the per-project DuckDB file +
 directory removal, the cached-connection eviction, the global tier's manifest
@@ -56,8 +56,16 @@ def _seed_applied_project(backend: DuckdbBackend):
     return pid
 
 
+def _delete(backend: DuckdbBackend, pid: ProjectId) -> None:
+    """The backend half of the deletion service's stages, in order."""
+    with backend.exclusive_project_files(pid):
+        backend.delete_project_records_if_present(pid)
+        backend.remove_project_storage_if_present(pid)
+    backend.remove_project_directory_if_present(pid)
+
+
 @pytest.mark.integration
-def test_delete_project_removes_all_tiers_and_filesystem(
+def test_the_deletion_primitives_remove_all_tiers_and_filesystem(
     backend: DuckdbBackend, tmp_path: Path
 ) -> None:
     pid = _seed_applied_project(backend)
@@ -65,7 +73,7 @@ def test_delete_project_removes_all_tiers_and_filesystem(
     assert project_dir.exists()
     assert pid in backend._project_backends  # noqa: SLF001 — cache assertion
 
-    backend.delete_project(pid)
+    _delete(backend, pid)
 
     # The global tier's row gone.
     assert backend.project_layers_manifest.get(pid) is None
@@ -100,13 +108,13 @@ def test_delete_refused_while_another_process_owns_the_project_db(
     held.acquire()
     try:
         with pytest.raises(ProjectInUseError) as caught:
-            backend.delete_project(pid)
+            _delete(backend, pid)
     finally:
         held.release()
     # The 409 names the holder rather than claiming "a run is in progress".
     assert f"PID {os.getpid()}" in caught.value.reason
     # Once the owner lets go, the same delete succeeds.
-    backend.delete_project(pid)
+    _delete(backend, pid)
     assert backend.project_layers_manifest.get(pid) is None
 
 

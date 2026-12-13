@@ -217,7 +217,6 @@ class GlobalBackend(Protocol):
         no-op). ``True`` if one was closed; idempotent no-op otherwise."""
         ...
 
-    def delete_project(self, project_id: ProjectId) -> None: ...
     def reset_project(self, project_id: ProjectId) -> None: ...
     def delete_indicator_results(self, project_id: ProjectId) -> int: ...
 
@@ -246,8 +245,10 @@ class GlobalBackend(Protocol):
         ...
 
     def delete_project_records_if_present(self, project_id: ProjectId) -> bool:
-        """Delete every global row for the project. ``True`` if the
-        authoritative projects row existed; idempotent."""
+        """Delete the project's rows in this backend: the Postgres ``projects``
+        anchor and every project-scoped table, or the DuckDB layers manifest.
+        ``True`` if the anchor (Postgres) or a manifest (DuckDB) existed. The
+        authoritative project row is the control plane's. Idempotent."""
         ...
 
     def remove_project_storage_if_present(self, project_id: ProjectId) -> None:

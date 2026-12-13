@@ -186,35 +186,11 @@ class PostgresBackend:
 
     # -- project lifecycle --------------------------------------------
 
-    def delete_project(self, project_id: ProjectId) -> None:
-        """Delete a project's rows across both tiers, plus its artifacts.
-
-        The DuckDB backend deletes a FILE. Under D1 there is no file, so this
-        is row deletion across every table carrying `project_id` — done as
-        explicit ordered DELETEs rather than `ON DELETE CASCADE`, which is the
-        decision migration 0002 deliberately left open ("a wrong cascade
-        deletes data silently"). Explicit means every table is named in code
-        where a reviewer can see it, and a table added later without being
-        added here fails loudly on its foreign key instead of quietly leaking
-        or quietly cascading. `test_delete_project_removes_every_project_row`
-        holds that line by seeding a row in every one of them.
-
-        One transaction, so a crash leaves either everything or nothing.
-
-        No file-lock claim, because there is no file to claim. The refusal the
-        baseline derives from `flock` evidence has no Postgres equivalent; the
-        API layer's own busy check is what guards this path. Project existence
-        is the caller's check, against the control plane (spec D5).
-        """
-        with self.unit_of_work():
-            self._delete_project_rows(project_id)
-        if self.project_lifecycle is not None:
-            self.project_lifecycle.remove_all(project_id)
-
     def reset_project(self, project_id: ProjectId) -> None:
         """Wipe a project's DATA, keep its identity.
 
-        Everything `delete_project` removes except the `projects` row, its
+        Everything `delete_project_records_if_present` and the storage stage
+        remove except the `projects` row, its
         config snapshots, and its incidents — so a later apply re-ingests from
         scratch against the same project. Artifacts go except `runs/`, which
         the surviving incident rows point at by URI. Project existence is the

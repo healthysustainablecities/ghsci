@@ -1,7 +1,7 @@
 """Filesystem lifecycle for a project's on-disk state.
 
 Extracted from ``storage/duckdb/backend.py`` per ADR 0003 §6.1. ``GlobalBackend``
-declares ``open_project_backend`` / ``delete_project`` / ``reset_project`` and the
+declares ``open_project_backend`` / ``reset_project`` / the deletion primitives and the
 DuckDB backend implemented them partly by calling ``shutil.rmtree`` on project
 directories. That is project-tier filesystem work, and a *control plane* — whose
 job is "what should execute and what is current" — has no business inheriting it

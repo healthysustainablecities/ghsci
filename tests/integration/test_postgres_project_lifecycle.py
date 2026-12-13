@@ -164,12 +164,12 @@ def test_delete_project_removes_every_project_row(backend: Any) -> None:
         seeded = _row_counts(conn, str(project))
     assert seeded, "the seed wrote nothing, so the assertion below proves nothing"
 
-    backend.delete_project(project)
+    backend.delete_project_records_if_present(project)
 
     with backend._connections.connection() as conn:
         survivors = _row_counts(conn, str(project))
     assert survivors == {}, (
-        f"delete_project left rows behind in {sorted(survivors)} — a table "
+        f"delete_project_records_if_present left rows behind in {sorted(survivors)} — a table "
         "carrying project_id is missing from _PROJECT_TABLES_CHILD_FIRST"
     )
 

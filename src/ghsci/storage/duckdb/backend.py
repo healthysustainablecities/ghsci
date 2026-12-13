@@ -639,41 +639,11 @@ class DuckdbBackend:
             lease.release()
             claim.release()
 
-    def delete_project(self, project_id: ProjectId) -> None:
-        """Delete a project's global manifest rows, the cached per-project
-        connection, and the per-project DB + artifacts dirs. Project existence
-        is the caller's check, against the control plane (spec D5); the frozen
-        global ``projects``/``project_config_snapshot`` rows are not touched.
-
-        Raises ``ProjectInUseError`` (→ 409) if another process owns the
-        project's database — deleting it out from under a running worker would
-        corrupt state. That refusal comes from ``_exclusive_project_files``,
-        i.e. from evidence rather than from a ledger row.
-
-        The claim is taken FIRST, around everything. It used to be taken last,
-        after both tiers had already been mutated — so a project that turned out
-        to be busy was refused *and* left with its rows deleted, which then read
-        as a 404 on the retry. Refusing before touching anything is the only
-        version of this that is safe to retry."""
-        with self._exclusive_project_files(project_id):
-            # Drop the materialized Explore manifest (all build versions) so
-            # the global DB keeps no orphaned serving rows for the project.
-            self.project_layers_manifest.delete(project_id)
-            # Full wipe, diagnostics included: the project itself is being
-            # deleted, so nothing is left for its incident records to explain.
-            # Contrast ``reset_project``, which keeps runs/ because the project
-            # survives.
-            self.project_lifecycle.remove_all(project_id)
-        # Outside the claims: ``remove_all`` leaves the two lock sidecars because
-        # we were holding them, and holding them is what proved nobody else was.
-        # Now that both are released the directory is just those files.
-        self.project_lifecycle.remove_project_dir(project_id)
-
     # --- Resumable deletion primitives (PR 1A) ------------------------
     #
-    # `delete_project` above is one orchestration under one claim, which makes
-    # it unusable as a resumable stage. These are the same work, split so each
-    # piece is independently re-runnable and treats an absent target as done.
+    # Project deletion, split so each piece is independently re-runnable and
+    # treats an absent target as done; the deletion service drives them as
+    # durable stages.
     #
     # The claim is deliberately NOT taken inside each one — the service holds
     # it across a whole advancement window, and the sidecar two-step below only
@@ -801,12 +771,12 @@ class DuckdbBackend:
         config snapshots intact — so a subsequent apply re-ingests from scratch
         (``_open_project_backend_locked`` re-creates + re-migrates the dropped
         DB file on the next open). The data-only counterpart to
-        ``delete_project``; used by Settings → Maintenance "Reset project data".
+        project deletion; used by Settings → Maintenance "Reset project data".
 
         Raises ``ProjectInUseError`` (→ 409) if another process owns the
-        project's database (see ``delete_project``). Project existence is the
+        project's database (see ``exclusive_project_files``). Project existence is the
         caller's check (spec D5)."""
-        # Claim first, for the same reason ``delete_project`` does: a reset that
+        # Claim first, before touching anything: a reset that
         # wiped the global rows and *then* discovered the project was busy left
         # a project pointing at data it no longer had.
         with self._exclusive_project_files(project_id):

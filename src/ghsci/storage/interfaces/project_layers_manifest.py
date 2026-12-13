@@ -44,7 +44,7 @@ class ProjectLayersManifestRepository(Protocol):
 
     def delete(self, project_id: ProjectId) -> None:
         """Delete EVERY materialized manifest row for the project (all build
-        versions). Called by the teardown paths (``delete_project`` /
+        versions). Called by the teardown paths (project deletion /
         ``reset_project``) so a wiped project leaves no orphaned manifest in the
         global DB. Idempotent — a no-op when the project has no manifest."""
         ...
