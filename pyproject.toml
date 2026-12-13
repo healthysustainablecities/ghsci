@@ -345,7 +345,6 @@ ignore = [
 "src/ghsci_server/storage_postgres/indicator_catalog.py" = ["S608"]
 "src/ghsci_server/storage_postgres/indicator_result.py" = ["S608"]
 "src/ghsci_server/storage_postgres/ingestion_run.py" = ["S608"]
-"src/ghsci_server/storage_postgres/project_config.py" = ["S608"]
 "src/ghsci_server/storage_postgres/run.py" = ["S608"]
 "src/ghsci_server/storage_postgres/scenario.py" = ["S608"]
 "src/ghsci_server/storage_postgres/source_catalog.py" = ["S608"]

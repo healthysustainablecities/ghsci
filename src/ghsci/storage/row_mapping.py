@@ -41,18 +41,15 @@ from ghsci.storage.ids import (
     ObservationId,
     ProjectId,
     RelationshipId,
-    ReportRunId,
     RunId,
     ScenarioDeltaId,
     ScenarioId,
-    TaskId,
     TaskRunId,
 )
 from ghsci.storage.interfaces.feature import FeatureRow
 from ghsci.storage.interfaces.feature_relationship import RelationshipRow
 from ghsci.storage.interfaces.feature_type import FeatureTypeRow
 from ghsci.storage.interfaces.file_asset import FileAssetRow
-from ghsci.storage.interfaces.incident import IncidentRecord
 from ghsci.storage.interfaces.indicator_catalog import (
     IndicatorDefinitionRow,
     IndicatorDependencyRow,
@@ -64,10 +61,8 @@ from ghsci.storage.interfaces.indicator_result import (
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRow
 from ghsci.storage.interfaces.observation import ObservationRow
 from ghsci.storage.interfaces.phase_output_marker import PhaseOutputMarker
-from ghsci.storage.interfaces.run import RunRow
 from ghsci.storage.interfaces.scenario import Scenario, ScenarioDelta
 from ghsci.storage.interfaces.source_catalog import DataSourceRow
-from ghsci.storage.interfaces.task import TaskRow
 
 
 def detect_dependency_cycle(deps: list[IndicatorDependencyRow]) -> None:
@@ -107,58 +102,6 @@ JsonOf = Callable[[Any, Any], Any]
 Aware = Callable[[Any], Any]
 
 Row = Mapping[str, Any]
-
-
-def run_row(d: Row, *, json_of: JsonOf) -> RunRow:
-    return RunRow(
-        id=RunId(d["id"]),
-        project_id=ProjectId(d["project_id"]),
-        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
-        kind=d["kind"],
-        intent_json=json_of(d["intent_json"], {}),
-        scenario_id=(
-            ScenarioId(d["scenario_id"]) if d["scenario_id"] is not None else None
-        ),
-        status=d["status"],
-        started_at=d["started_at"],
-        completed_at=d["completed_at"],
-        error=d["error"],
-        created_by=d["created_by"],
-        code_version=d["code_version"],
-        trace_context=d["trace_context"],
-        created_at=d["created_at"],
-    )
-
-
-def task_row(d: Row, *, json_of: JsonOf) -> TaskRow:
-    return TaskRow(
-        id=TaskId(d["id"]),
-        run_id=RunId(d["run_id"]),
-        kind=d["kind"],
-        node_ref=d["node_ref"],
-        depends_on_task_ids=[
-            TaskId(dep) for dep in json_of(d["depends_on_task_ids"], [])
-        ],
-        status=d["status"],
-        ingestion_run_id=(
-            IngestionRunId(d["ingestion_run_id"])
-            if d["ingestion_run_id"] is not None
-            else None
-        ),
-        indicator_result_set_id=(
-            IndicatorResultSetId(d["indicator_result_set_id"])
-            if d["indicator_result_set_id"] is not None
-            else None
-        ),
-        report_run_id=(
-            ReportRunId(d["report_run_id"]) if d["report_run_id"] is not None else None
-        ),
-        started_at=d["started_at"],
-        completed_at=d["completed_at"],
-        error=d["error"],
-        attempt=d["attempt"],
-        created_at=d["created_at"],
-    )
 
 
 def file_asset_row(d: Row, *, json_of: JsonOf) -> FileAssetRow:
@@ -244,30 +187,6 @@ def feature_type_row(d: Row, *, json_of: JsonOf) -> FeatureTypeRow:
         parent_type_slug=d["parent_type_slug"],
         # dict per the interface (DuckDB used to leak None; see module doc).
         metadata_json=json_of(d["metadata_json"], {}),
-    )
-
-
-def incident_record(d: Row, *, json_of: JsonOf, aware: Aware) -> IncidentRecord:
-    return IncidentRecord(
-        id=str(d["id"]),
-        project_id=str(d["project_id"]),
-        run_id=str(d["run_id"]) if d["run_id"] is not None else None,
-        task_id=str(d["task_id"]) if d["task_id"] is not None else None,
-        occurred_at=aware(d["occurred_at"]),
-        severity=d["severity"],
-        error_code=d["error_code"],
-        error_subtype=d["error_subtype"],
-        component=d["component"],
-        operation=d["operation"],
-        user_message=d["user_message"],
-        technical_summary=d["technical_summary"],
-        retryable=bool(d["retryable"]),
-        database_invalidated=bool(d["database_invalidated"]),
-        code_version=d["code_version"],
-        runtime_versions=json_of(d["runtime_versions_json"], {}),
-        diagnostic_context=json_of(d["diagnostic_context_json"], {}),
-        log_artifact_uri=d["log_artifact_uri"],
-        created_at=aware(d["created_at"]),
     )
 
 
@@ -478,7 +397,6 @@ __all__ = [
     "feature_row",
     "feature_type_row",
     "file_asset_row",
-    "incident_record",
     "indicator_definition_row",
     "indicator_result_row",
     "indicator_result_set_row",
@@ -486,8 +404,6 @@ __all__ = [
     "observation_row",
     "phase_output_marker_row",
     "relationship_row",
-    "run_row",
     "scenario_delta_row",
     "scenario_row",
-    "task_row",
 ]

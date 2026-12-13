@@ -13,12 +13,12 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import FastAPI
 
 from ghsci.api.account_deletion import AccountDeletionService
-from ghsci.api.deletion_service import DeletionReconciler, ProjectDeletionService
+from ghsci.api.deletion_service import DeletionReconciler
 from ghsci.api.region_thumbnails import record_region_thumbnail
 from ghsci.auth.key_ring import KeyRing
 from ghsci.diagnostics import FailureEnvelopeFactory
@@ -101,7 +101,7 @@ def install_workflow(
     auth_store: AuthStore | None,
     link_ring: KeyRing | None,
 ) -> None:
-    """Open the control plane and attach the workflow machinery to ``app.state``.
+    """Attach the workflow machinery over the app's control plane to ``app.state``.
 
     Ends with the deployment preflight and startup recovery, so a process that
     would resume a pinned workflow with a different implementation refuses to
@@ -109,10 +109,6 @@ def install_workflow(
     """
 
     # ---- Server-owned workflow (ADR 0003) -------------------------------
-    #
-    # The control plane is opened here rather than lazily, so that a schema or
-    # migration problem surfaces at startup instead of on the first user action
-    # — the same reason the DuckDB backend migrates on construction.
     #
     # Registered even when the analysis-state service is absent (a test app
     # wired with a bare backend): the route reads it off app.state and would
@@ -132,8 +128,7 @@ def install_workflow(
     from ghsci.workflow.recovery import WorkflowReconciler
     from ghsci.workflow.registry import build_default_registry
 
-    control_plane = manager.open_control_plane()
-    app.state.control_plane = control_plane
+    control_plane = app.state.control_plane
     from ghsci.launch.gtfs_link_keys import GtfsLinkKeys
 
     app.state.gtfs_link_keys = GtfsLinkKeys(link_ring, control_plane.project_secret)
@@ -158,9 +153,6 @@ def install_workflow(
             logging.getLogger("ghsci.cache").exception(
                 "startup cache retention failed; continuing without pruning"
             )
-    # One id per process, so recovery can tell attempts abandoned by a dead
-    # process from ones this process is still running.
-    app.state.process_boot_id = str(uuid4())
 
     def _advance(phase_run_id: str) -> None:
         """Advance the workflow that owns a phase which has just gone terminal."""
@@ -366,7 +358,7 @@ def install_workflow(
                 context=LaunchContext.from_app_state(app.state),
                 backend=manager.open_global_backend(),
                 principal_for=lambda project_id: (
-                    backend.project_config.get_project(project_id).owner_id
+                    control_plane.project_config.get_project(project_id).owner_id
                 ),
                 progress_for=lambda workflow, phase, use_worker: (
                     WorkflowProgressBackend(
@@ -384,25 +376,15 @@ def install_workflow(
                 ),
                 thunks_for={
                     "data_preparation": data_preparation_thunks(
-                        workflows=control_plane.workflow,
-                        plane_incidents=control_plane.incident,
+                        plane=control_plane,
                         on_phase_terminal=_advance,
-                        isolation=control_plane.isolation,
                         link_keys=app.state.gtfs_link_keys,
                     ),
                     "indicator_computation": indicator_thunks(
-                        workflows=control_plane.workflow,
-                        phase_outputs=control_plane.phase_output,
-                        plane_incidents=control_plane.incident,
-                        on_phase_terminal=_advance,
-                        isolation=control_plane.isolation,
+                        plane=control_plane, on_phase_terminal=_advance
                     ),
                     "report_generation": report_thunks(
-                        workflows=control_plane.workflow,
-                        phase_outputs=control_plane.phase_output,
-                        plane_incidents=control_plane.incident,
-                        on_phase_terminal=_advance,
-                        isolation=control_plane.isolation,
+                        plane=control_plane, on_phase_terminal=_advance
                     ),
                 },
             )
@@ -439,19 +421,12 @@ def install_workflow(
         boot_id=app.state.process_boot_id,
         is_project_busy=_project_db_owned_elsewhere,
     )
-    # Durable project deletion. The service is also the route's front door, so
-    # an HTTP DELETE and the offline cleanup command drive the same stage
-    # engine — one returning 202, the other running it to completion.
-    app.state.deletion_service = ProjectDeletionService(
-        backend=backend,
-        control_plane=control_plane,
-        boot_id=app.state.process_boot_id,
-    )
     # Account deletion delegates project work to the service above rather than
     # reimplementing a stage order that is already load-bearing.
     app.state.account_deletion_service = (
         AccountDeletionService(
             backend=backend,
+            control_plane=control_plane,
             auth_store=auth_store,
             deployment=deployment,
             projects=app.state.deletion_service,
@@ -479,8 +454,7 @@ def install_workflow(
     # interrupted phase whose attempts remain is requeued, not failed — the
     # blanket sweep this replaces destroyed in-flight work on every restart.
     #
-    # Gated by the same flag as the legacy sweep above, and for the same
-    # reason (ADR D20): startup recovery assumes everything non-terminal
+    # Gated by `reconcile_orphaned_at_startup` (ADR D20): startup recovery assumes everything non-terminal
     # belongs to a dead process, which is only true with one API process.
     # A second worker booting would reset a phase the first is executing and
     # spawn a second writer against the same project database.

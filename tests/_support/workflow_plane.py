@@ -1,10 +1,9 @@
 """Ephemeral workflow control plane for app-level tests.
 
-``create_app`` wires no control plane (production attaches the durable one in
-``create_app_from_deployment``), but the read model is workflow-authoritative
-now, so any test app that serves /analysis/state, /layers or /indicators needs
-one. This mirrors the production state wiring with an ephemeral SQLite file
-and a stub-implemented registry.
+``create_app`` takes the control plane as a required input; tests pass an
+ephemeral SQLite one from :func:`make_control_plane`. ``attach_workflow_plane``
+adds what production's workflow wiring adds over it — a stub-implemented phase
+registry — for test apps that serve /analysis/state, /layers or /indicators.
 """
 
 from __future__ import annotations
@@ -14,6 +13,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from ghsci.storage.sqlite.backend import SqliteControlPlane
+
 
 def _impl() -> dict[str, Any]:
     return {
@@ -21,19 +22,17 @@ def _impl() -> dict[str, Any]:
     }
 
 
-def attach_workflow_plane(app: Any, tmp_path: Path) -> Any:
-    from ghsci.api.deletion_service import ProjectDeletionService
-    from ghsci.storage.sqlite.backend import SqliteControlPlane
+def make_control_plane(tmp_path: Path) -> SqliteControlPlane:
+    """An ephemeral control plane under ``tmp_path``."""
+    return SqliteControlPlane(tmp_path / "control.sqlite")
+
+
+def attach_workflow_plane(app: Any) -> Any:
+    """Add the phase registry over the app's own plane."""
     from ghsci.workflow.registry import build_default_registry
 
-    app.state.control_plane = SqliteControlPlane(tmp_path / "control.sqlite")
     app.state.phase_registry = build_default_registry(
         data_preparation=_impl(), indicator_computation=_impl()
-    )
-    app.state.deletion_service = ProjectDeletionService(
-        backend=app.state.backend,
-        control_plane=app.state.control_plane,
-        boot_id="unbound",
     )
     return app
 
@@ -53,9 +52,7 @@ def open_running_phase(plane: Any, project_id: Any, phase_key: str) -> Any:
     from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRunRow
 
     now = datetime.now(UTC)
-    plane.project_config.save_draft(
-        project_id, name="x", codename="x", config={}, create_if_absent=True
-    )
+    register_project(plane, project_id)
     workflow = plane.workflow.create_workflow(
         WorkflowRunRow(
             id=str(uuid4()),
@@ -94,6 +91,7 @@ def open_running_phase(plane: Any, project_id: Any, phase_key: str) -> Any:
 
 __all__ = [
     "attach_workflow_plane",
+    "make_control_plane",
     "open_running_data_preparation",
     "open_running_phase",
 ]
@@ -201,9 +199,7 @@ def publish_data_preparation(
         WorkflowRunRow,
     )
 
-    plane.project_config.save_draft(
-        ProjectId(project_id), name="x", codename="x", config={}, create_if_absent=True
-    )
+    register_project(plane, ProjectId(project_id))
     workflow = plane.workflow.create_workflow(
         WorkflowRunRow(
             id=str(uuid4()),
@@ -255,3 +251,47 @@ def publish_data_preparation(
         now=NOW,
     )
     return output_id
+
+
+def app_over(backend: Any, tmp_path: Path) -> Any:
+    """``create_app`` over ``backend`` and an ephemeral plane, with the phase
+    registry and an engine that starts nothing: enough to plan a workflow."""
+    from types import SimpleNamespace
+
+    from ghsci.api import create_app
+
+    app = attach_workflow_plane(
+        create_app(backend, control_plane=make_control_plane(tmp_path))
+    )
+    app.state.workflow_engine = SimpleNamespace(advance=lambda _workflow_id: None)
+    return app
+
+
+def plane_with_project(
+    tmp_path: Path, project_id: Any, *, owner_id: str | None = None
+) -> SqliteControlPlane:
+    """An ephemeral control plane holding one project — the row every
+    project-scoped route reads first."""
+    plane = make_control_plane(tmp_path)
+    register_project(plane, project_id, owner_id=owner_id)
+    return plane
+
+
+def register_project(
+    plane: SqliteControlPlane, project_id: Any, *, owner_id: str | None = None
+) -> Any:
+    """Create ``project_id`` in ``plane`` unless it exists; return its record.
+
+    An existing project is left as it is: seeding a workflow on a project a
+    test already made must not rename it."""
+    if plane.project_config.exists_unfiltered(project_id):
+        return plane.project_config.get_project(project_id)
+    return plane.project_config.save_draft(
+        project_id,
+        name="Contract",
+        # The tail of the id: UUIDv7 heads are timestamps and collide.
+        codename=f"contract-{str(project_id)[-12:]}",
+        config={},
+        create_if_absent=True,
+        owner_id=owner_id,
+    )

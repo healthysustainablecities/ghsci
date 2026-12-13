@@ -35,10 +35,12 @@ from ghsci.orchestration.resolver.apply_provisioning import (
 )
 from ghsci.settings.urban_heat import UrbanHeatConfig
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
 from tests._support import sentinel2 as s2
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.legacy_heat_offline import offline
+from tests._support.progress import phase_tasks, plane_progress, run_status
 from tests._support.real_chain import write_population_raster
 
 _ON = make_project_config(urban_heat=UrbanHeatConfig(method="legacy_open"))
@@ -56,23 +58,25 @@ def _no_runs() -> None:
 
 
 @pytest.fixture
-def backends(tmp_path: Path) -> Iterator[tuple[Any, Any, ProjectId]]:
+def backends(
+    tmp_path: Path, plane: SqliteControlPlane
+) -> Iterator[tuple[Any, Any, ProjectId, SqliteControlPlane]]:
     project_id = ProjectId(uuid4())
     with duckdb_backend(tmp_path) as global_backend:
         project_backend = global_backend.open_project_backend(project_id)
         project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-        yield global_backend, project_backend, project_id
+        yield global_backend, project_backend, project_id, plane
 
 
 def _apply(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     scratch: str,
     expect: str = "succeeded",
 ) -> None:
-    global_backend, project_backend, project_id = backends
-    global_backend.project_config.save_intent(project_id, _ON)
-    snapshot = global_backend.project_config.create_snapshot(
+    global_backend, project_backend, project_id, plane = backends
+    plane.project_config.save_intent(project_id, _ON)
+    snapshot = plane.project_config.create_snapshot(
         project_id, _ON, source="api", code_version="test"
     )
     with project_backend.unit_of_work():
@@ -86,7 +90,7 @@ def _apply(
         pixel=max(east - west, north - south) / 2,
     )
     run = Orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snapshot.id,
@@ -131,14 +135,14 @@ def _apply(
         },
     ).run()
     _RUNS.append(run)
-    assert run.status == expect
+    assert run_status(plane, run) == expect
 
 
-def _task_outcomes(global_backend: Any) -> dict[str, tuple[str, str | None]]:
+def _task_outcomes(plane: SqliteControlPlane) -> dict[str, tuple[str, str | None]]:
     """The last run's loader tasks: status and error, by role."""
     return {
         task.node_ref.split(".")[1]: (task.status, task.error)
-        for task in global_backend.task.list_for_run(_RUNS[-1].id)
+        for task in phase_tasks(plane, _RUNS[-1].id)
         if task.kind == "loader_step"
     }
 
@@ -185,11 +189,11 @@ def _current_values(project_backend: Any) -> dict[tuple[Any, str], Any]:
 
 @pytest.mark.integration
 def test_an_identical_reapply_writes_nothing_and_a_new_scene_rebuilds(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     state = offline(monkeypatch)
     _apply(backends, tmp_path, "first")
     assert {"lst_c", "legacy_guhvi"} <= {k for _, k in _current_values(project_backend)}
@@ -214,7 +218,7 @@ def test_an_identical_reapply_writes_nothing_and_a_new_scene_rebuilds(
     [("sentinel2", ("s2_hot_season",)), ("modis", ("heat_season",))],
 )
 def test_an_outage_keeps_the_values_and_costs_the_next_run_nothing(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     down: str,
@@ -223,7 +227,7 @@ def test_an_outage_keeps_the_values_and_costs_the_next_run_nothing(
     """Every project measures heat, so a catalogue being down must not fail a run:
     the step that reads it fails, what depends on it is skipped, the run ends partial,
     and no stored value is retired."""
-    global_backend, project_backend, _ = backends
+    _, project_backend, _, plane = backends
     state = offline(monkeypatch)
     _apply(backends, tmp_path, "good")
     values = _current_values(project_backend)
@@ -232,7 +236,7 @@ def test_an_outage_keeps_the_values_and_costs_the_next_run_nothing(
     good = state[down]
     state[down] = ConnectionError("the catalogue is down")
     _apply(backends, tmp_path, "outage", expect="partial_success")
-    outcomes = _task_outcomes(global_backend)
+    outcomes = _task_outcomes(plane)
     for role in failed:
         assert outcomes[role][0] == "failed"
     assert outcomes["urban_heat"][0] == "skipped"
@@ -260,11 +264,11 @@ def _heat_current(project_backend: Any) -> bool:
 
 @pytest.mark.integration
 def test_a_method_change_retires_heat_once(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     offline(monkeypatch)
     _apply(backends, tmp_path, "open")
     assert _retire_heat_of_other_method(project_backend, "legacy_open") is False
@@ -279,12 +283,12 @@ def test_a_method_change_retires_heat_once(
 
 @pytest.mark.integration
 def test_a_season_without_an_index_is_retired_on_a_change(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The season and the layers ran, heat failed: the layers still go."""
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     offline(monkeypatch)
 
     def fails(*a: Any, **k: Any) -> Any:
@@ -303,13 +307,13 @@ def test_a_season_without_an_index_is_retired_on_a_change(
 
 @pytest.mark.integration
 def test_values_from_before_the_release_are_retired(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A reviewed run's details hold no method, and it had no season: missing counts
     as different, and its own-pixel keys go too."""
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     offline(monkeypatch)
     _apply(backends, tmp_path, "open")
     con = project_backend._con
@@ -329,7 +333,7 @@ def test_values_from_before_the_release_are_retired(
 
 @pytest.mark.integration
 def test_no_heat_retires_nothing(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
 ) -> None:
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     assert _retire_heat_of_other_method(project_backend, "legacy_ee") is False

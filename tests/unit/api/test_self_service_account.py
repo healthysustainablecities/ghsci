@@ -51,6 +51,7 @@ from ghsci.storage.interfaces.project_config import ProjectRecord
 from ghsci.storage.sqlite.auth_store import AuthStore
 from tests._support.auth_http import DEFAULT_PASSWORD, enroll_and_verify_totp
 from tests._support.identity import auth_store
+from tests._support.workflow_plane import make_control_plane
 
 pytestmark = pytest.mark.unit
 
@@ -58,22 +59,8 @@ pytestmark = pytest.mark.unit
 # --- a bare app ----------------------------------------------------------
 
 
-class _ProjectConfig:
-    def __init__(self, records: list[ProjectRecord]) -> None:
-        self.records = records
-
-    def list_projects(self) -> list[ProjectRecord]:
-        return list(self.records)
-
-    def list_projects_for_owner(self, owner_id: str) -> list[ProjectRecord]:
-        return [record for record in self.records if record.owner_id == owner_id]
-
-
 class _Backend:
-    """The two reads account deletion and the export make of the project tier."""
-
-    def __init__(self) -> None:
-        self.project_config = _ProjectConfig([])
+    """The project tier; the projects themselves live in the control plane."""
 
 
 def _settings(tmp_path: Path, **overrides: Any) -> AuthSettings:
@@ -99,8 +86,11 @@ def _app(
     app.state.deployment = deployment
     app.state.maintenance = MaintenanceCoordinator()
     app.state.db_gate = DbExecutionGate(max_pending=4, admission_timeout_s=2.0)
+    # The settings' sentinel sits in the test's tmp_path.
+    app.state.control_plane = make_control_plane(settings.sentinel_path.parent)
     app.state.account_deletion_service = AccountDeletionService(
         backend=project_tier,  # type: ignore[arg-type]
+        control_plane=app.state.control_plane,
         auth_store=store,
         deployment=deployment,
         projects=None,
@@ -169,19 +159,18 @@ def _session_cookie(client: TestClient, user: AuthUser, *, signed_in: datetime) 
     client.cookies.set(runtime.settings.cookie_name, raw)
 
 
-def _owned(backend: _Backend, user: AuthUser, *names: str) -> list[ProjectRecord]:
-    records = [
-        ProjectRecord(
-            id=ProjectId(uuid.uuid4()),
-            codename=name.lower(),
+def _owned(app: FastAPI, user: AuthUser, *names: str) -> list[ProjectRecord]:
+    return [
+        app.state.control_plane.project_config.save_draft(
+            ProjectId(uuid.uuid4()),
             name=name,
-            created_at=datetime(2026, 9, 1, tzinfo=UTC),
+            codename=name.lower().replace(" ", "_"),
+            config={},
+            create_if_absent=True,
             owner_id=str(user.id),
         )
         for name in names
     ]
-    backend.project_config.records.extend(records)
-    return records
 
 
 def _deployment(tmp_path: Path, **privacy: Any) -> DeploymentConfig:
@@ -209,8 +198,8 @@ def test_the_export_is_what_the_app_holds_about_the_caller(
     client = TestClient(app)
     admin = _user(app, "admin@example.org", role="admin")
     someone = _user(app, "someone@example.org")
-    _owned(backend, admin, "Lisbon")
-    _owned(backend, someone, "Not Mine")
+    _owned(app, admin, "Lisbon")
+    _owned(app, someone, "Not Mine")
     upload = Path(deployment.storage.uploads_dir or "") / "u" / str(admin.id)
     upload.mkdir(parents=True)
     (upload / "boundary.geojson").write_text('{"type": "FeatureCollection"}')
@@ -382,7 +371,7 @@ def test_the_preview_says_what_deletion_takes_and_what_it_asks_for(
     )
     member = TestClient(app)
     user = _user(app, "member@example.org")
-    _owned(backend, user, "Lisbon", "Porto")
+    _owned(app, user, "Lisbon", "Porto")
     _sign_in(member, "member@example.org")
 
     preview = member.get("/api/v1/auth/me/deletion").json()
@@ -414,7 +403,7 @@ def test_a_member_closes_their_own_account_with_their_password(
     app = _app(store, _settings(tmp_path), backend=backend)
     client = TestClient(app)
     user = _user(app, "member@example.org")
-    project = _owned(backend, user, "Lisbon")[0]
+    project = _owned(app, user, "Lisbon")[0]
     now = datetime.now(UTC)
     token = PersonalAccessToken(
         id=str(uuid.uuid4()),
@@ -575,7 +564,7 @@ def test_the_console_closes_an_account_through_the_same_freeze(
     client = TestClient(app)
     admin = _user(app, "admin@example.org", role="admin")
     member = _user(app, "member@example.org")
-    _owned(backend, member, "Lisbon")
+    _owned(app, member, "Lisbon")
     _sign_in(client, "admin@example.org")
 
     own = client.request(

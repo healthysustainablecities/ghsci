@@ -2,19 +2,21 @@
 
 The materialized manifest store lets ``GET …/layers`` serve from the global DB
 without opening the locked per-project DB. Parameterized over the control-plane
-backends (``duckdb``, ``sqlite``) per
+backends (``duckdb``, ``sqlite``, ``postgres``) per
 ``docs/adr/0003-server-owned-project-workflow.md`` §6.3.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
 import pytest
 
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.project_config import ProjectRecord
 from tests._support.control_plane import CONTROL_PLANE_BACKENDS, control_plane
 
 
@@ -47,22 +49,30 @@ def _manifest(version: str) -> dict[str, Any]:
 
 
 def _project(backend: Any) -> ProjectId:
-    """Create a real project row and return its id.
+    """Create the project row a manifest hangs off and return its id.
 
-    A manifest belongs to a project, and on the SQLite control plane that is a
-    declared foreign key (ADR 0003 D2) rather than a naming convention. These
-    tests used to write manifests for project ids that were never created,
-    which the FK-less DuckDB table accepted; inserting the parent is both what
-    production does and what keeps the contract backend-neutral.
+    On the SQLite control plane that row is the plane's own project (a declared
+    foreign key, ADR 0003 D2); on a global backend it is the edition's anchor,
+    which Postgres's foreign key needs and DuckDB keeps as a no-op.
     """
     pid = ProjectId(uuid4())
-    backend.project_config.save_draft(
-        pid,
-        name="Manifest Host",
-        codename="manifest-host",
-        config={},
-        create_if_absent=True,
-    )
+    if hasattr(backend, "project_anchor"):
+        backend.project_anchor.ensure(
+            ProjectRecord(
+                id=pid,
+                codename="manifest-host",
+                name="Manifest Host",
+                created_at=datetime.now(UTC),
+            )
+        )
+    else:
+        backend.project_config.save_draft(
+            pid,
+            name="Manifest Host",
+            codename="manifest-host",
+            config={},
+            create_if_absent=True,
+        )
     return pid
 
 

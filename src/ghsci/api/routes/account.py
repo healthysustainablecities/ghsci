@@ -252,13 +252,13 @@ class AccountDeleteBody(BaseModel):
 
 
 async def _owned_projects(request: Request, owner_id: str) -> list[Any]:
-    """The AUTHORITATIVE set, owner-scoped in storage (§5.1), through the gate
-    like every other DuckDB read."""
+    """The owner's projects, owner-scoped in storage (§5.1), through the gate
+    like every other read."""
 
-    backend = request.app.state.backend
+    plane = request.app.state.control_plane
 
     def _list() -> list[Any]:
-        return list(backend.project_config.list_projects_for_owner(owner_id))
+        return list(plane.project_config.list_projects_for_owner(owner_id))
 
     projects: list[Any] = await request.app.state.db_gate.run(
         _list, label="account:projects"

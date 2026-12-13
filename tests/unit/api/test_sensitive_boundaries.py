@@ -101,7 +101,7 @@ async def test_http_identity_reaches_routes_and_storage_without_crossing_request
 
 
 def test_validation_does_not_echo_private_configuration_values() -> None:
-    app = create_app(Mock(), reconcile_at_startup=False)
+    app = create_app(Mock(), control_plane=Mock())
     response = TestClient(app).post(
         "/api/v1/config/validate", json={"private_key": "never-echo-this-value"}
     )
@@ -113,7 +113,7 @@ def test_validation_does_not_echo_private_configuration_values() -> None:
 @pytest.mark.parametrize("route", ["validate", "annotate"])
 @pytest.mark.parametrize("payload", [b"1" * 5000, b"[" * 10000 + b"]" * 10000])
 def test_json_parser_limits_are_client_errors(route: str, payload: bytes) -> None:
-    client = TestClient(create_app(Mock(), reconcile_at_startup=False))
+    client = TestClient(create_app(Mock(), control_plane=Mock()))
     response = client.post(
         f"/api/v1/config/{route}",
         content=payload,
@@ -137,7 +137,7 @@ def test_a_cursor_over_the_json_depth_limit_is_refused() -> None:
 def test_security_policy_covers_early_and_unexpected_errors(
     failure: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    app = create_app(Mock(), reconcile_at_startup=False, max_body_bytes=64)
+    app = create_app(Mock(), control_plane=Mock(), max_body_bytes=64)
 
     @app.get("/crash")
     def crash():
@@ -177,7 +177,7 @@ def test_security_policy_covers_early_and_unexpected_errors(
 
 @pytest.mark.parametrize("path", ["/api/v1/uploads-other", "/api/v1/uploads/profiles"])
 def test_upload_prefix_cannot_exempt_other_endpoints(path: str) -> None:
-    app = create_app(Mock(), reconcile_at_startup=False, max_body_bytes=64)
+    app = create_app(Mock(), control_plane=Mock(), max_body_bytes=64)
     assert TestClient(app).post(path, content=b"x" * 65).status_code == 413
 
 

@@ -40,9 +40,9 @@ def _request(*, published: bool, snapshot_exists: bool = True) -> Any:
             raise NotFoundError("gone")
         return SimpleNamespace(config_json=las_palmas_template().model_dump_json())
 
-    backend = SimpleNamespace(project_config=SimpleNamespace(get_snapshot=get_snapshot))
+    plane.project_config = SimpleNamespace(get_snapshot=get_snapshot)
     return SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(control_plane=plane, backend=backend))
+        app=SimpleNamespace(state=SimpleNamespace(control_plane=plane))
     )
 
 

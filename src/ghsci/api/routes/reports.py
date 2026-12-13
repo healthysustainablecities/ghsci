@@ -11,7 +11,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request, Response, status
 from starlette.responses import FileResponse
 
-from ghsci.api.dependencies import get_db_gate
+from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.downloads import immutable_file
 from ghsci.api.openapi import content
 from ghsci.api.project_db import (
@@ -60,7 +60,7 @@ async def download_report(
     def _locate() -> tuple[Path, str, str]:
         backend = request.app.state.backend
         pid = ProjectId(project_id)
-        project = backend.project_config.get_project(pid)  # → 404 if absent
+        project = get_control_plane(request).project_config.get_project(pid)  # 404
         project_backend = backend.open_project_backend(pid)
         run = project_backend.report_run.get_run(str(report_run_id))
         if run is None or run.status != "succeeded" or run.output_asset_id is None:

@@ -1,9 +1,8 @@
 """Build a ``FailureEnvelope`` from a live exception.
 
 Several failure boundaries exist where no ``Orchestrator`` does — the apply
-worker opens the project database *before* constructing one, ``fail_owned_run``
-handles setup/spawn failures in the API process, and the parent's reaper handles
-native crashes from a different process entirely. So envelope construction is a
+worker opens the project database *before* constructing one, and the parent's
+reaper handles native crashes from a different process entirely. So envelope construction is a
 standalone collaborator, injected, rather than a method on the orchestrator.
 
 **This code runs inside handlers of last resort**, which sets its hardest

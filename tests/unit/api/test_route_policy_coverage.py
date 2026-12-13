@@ -320,7 +320,7 @@ def test_each_credential_reaches_exactly_what_the_registry_grants_it(
       and logout ignore the header.
     """
 
-    app = attach_workflow_plane(build_documentation_app(tmp_path), tmp_path)
+    app = attach_workflow_plane(build_documentation_app(tmp_path))
     client = TestClient(app, raise_server_exceptions=False, follow_redirects=False)
     runtime = app.state.auth_runtime
     hasher = PasswordService(max_concurrency=1)

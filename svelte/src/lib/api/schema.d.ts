@@ -1240,8 +1240,8 @@ export interface paths {
          *     row the server seeds and then has to defend from its own users is refused,
          *     and a fresh startup would re-seed it regardless.
          *
-         *     The guard lives HERE, not in ``backend.delete_project`` — the reconcile's own
-         *     reset path calls the backend directly and MUST still be able to remove it.
+         *     The guard lives HERE, not in the backend — the reconcile's own reset path
+         *     (``reset_project_data``) calls the backend directly and MUST still work.
          */
         delete: operations["delete_project"];
         options?: never;
@@ -1536,12 +1536,9 @@ export interface paths {
          * Get Run Diagnostics
          * @description The failure view for one run: root cause plus per-failed-step detail.
          *
-         *     Dual-read by id. A workflow phase's incidents and task rows live in the
-         *     SQLite control plane (recorded against the phase run id); the legacy
-         *     ledger's live in DuckDB. The id says which — a phase run never has a
-         *     DuckDB run row — so one endpoint serves both and ``RunFailure`` keeps
-         *     explaining failures across the cutover. Degrades rather than 404s when
-         *     neither knows the id: the incidents are the durable part.
+         *     A workflow phase's incidents and task rows live in the SQLite control
+         *     plane, recorded against the phase run id. Degrades rather than 404s when
+         *     the plane no longer knows the id: the incidents are the durable part.
          */
         get: operations["get_run_diagnostics"];
         put?: never;

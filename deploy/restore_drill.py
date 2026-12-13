@@ -22,7 +22,7 @@ touching production:
     off-host check), verified with ``PRAGMA integrity_check``.
  5. A scratch API from the serving release against all of it, in ``disabled``
     auth mode with a scratch sentinel; ``/api/v1/ready`` must answer 200 and
-    ``/api/v1/projects`` must list what SQL counts.
+    ``/api/v1/projects`` must list what the restored control plane holds.
  6. Everything scratch is stopped and removed, and the evidence — recovery
     point and recovery time against the 1 h / 4 h objectives, every check, every
     step's duration — is written to ``/var/lib/ghsci-backup/drills/`` as
@@ -315,11 +315,6 @@ def commands(cfg: DrillConfig, *, anchor_lsn: str = "0/0") -> dict[str, list[str
         ],
         "promoted": [*psql_scratch, "-c", "SELECT pg_is_in_recovery()"],
         "verify-database": [*psql_scratch, "-c", verify_sql(cfg.schema, anchor_lsn)],
-        "count-projects": [
-            *psql_scratch,
-            "-c",
-            f"SELECT count(*) FROM {cfg.schema}.projects",  # noqa: S608 - _SCHEMA-checked
-        ],
         "stop-postgres": [
             cfg.bin("pg_ctl"),
             "-D",
@@ -533,6 +528,33 @@ def sqlite_summary(path: Path) -> dict[str, Any]:
         if "auth_user" in tables:
             users = con.execute("SELECT count(*) FROM auth_user").fetchone()[0]
         return {"integrity": integrity, "tables": len(tables), "users": users}
+    finally:
+        con.close()
+
+
+def plane_project_count(path: Path) -> int | None:
+    """The projects the restored control plane holds (it owns them) that
+    ``/api/v1/projects`` lists, or ``None`` when it is missing. Opened as
+    ``sqlite_summary`` opens one.
+
+    A project whose deletion is active is hidden from that listing, so it is
+    not counted either; one whose deletion ended (``done``/``failed``) is.
+    """
+
+    if not path.is_file():
+        return None
+    con = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro&immutable=1", uri=True)
+    try:
+        return int(
+            con.execute(
+                "SELECT count(*) FROM projects WHERE NOT EXISTS ("
+                "SELECT 1 FROM project_deletion_operation d "
+                "WHERE d.project_id = projects.id "
+                "AND d.stage NOT IN ('done', 'failed'))"
+            ).fetchone()[0]
+        )
+    except sqlite3.Error:
+        return None
     finally:
         con.close()
 
@@ -811,18 +833,13 @@ class Drill:
                 listed = len(json.loads(projects_body))
             except ValueError:
                 listed = None
-        counted = self._step(
-            "count-projects",
-            commands(cfg)["count-projects"],
-            user=cfg.pg_user,
-            timeout=60,
-        ).stdout.strip()
+        counted = plane_project_count(cfg.api_dir / "data" / "global.sqlite")
         return {
             "ready_status": ready_status,
             "ready": _json_field(ready_body, "status"),
             "projects_status": projects_status,
             "projects_listed": listed,
-            "projects_counted": int(counted) if counted.isdigit() else None,
+            "projects_counted": counted,
         }
 
     def _teardown(self) -> None:
@@ -984,8 +1001,8 @@ def assemble(
             api.get("projects_status") == 200
             and api.get("projects_listed") is not None
             and api.get("projects_listed") == api.get("projects_counted"),
-            f"/api/v1/projects listed {api.get('projects_listed')}, SQL counts "
-            f"{api.get('projects_counted')}",
+            f"/api/v1/projects listed {api.get('projects_listed')}, the control "
+            f"plane holds {api.get('projects_counted')}",
         ),
         "identity_restored": check(
             bool(present) and all(v.get("restored") for v in present.values()),
@@ -1143,7 +1160,6 @@ def plan(cfg: DrillConfig) -> dict[str, Any]:
         "start-postgres": cfg.pg_user,
         "promoted": cfg.pg_user,
         "verify-database": cfg.pg_user,
-        "count-projects": cfg.pg_user,
         "stop-postgres": cfg.pg_user,
     }
     steps = [{"name": k, "as": as_user[k], "command": v} for k, v in cmds.items()]

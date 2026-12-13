@@ -41,6 +41,7 @@ from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.workflow_plane import (
     attach_workflow_plane,
+    make_control_plane,
     open_running_data_preparation,
 )
 
@@ -50,10 +51,14 @@ NOW = datetime.now(UTC)
 @contextmanager
 def _seeded(tmp_path: Path) -> Iterator[tuple[TestClient, DuckdbBackend, ProjectId]]:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(attach_workflow_plane(create_app(backend), tmp_path))
+        client = TestClient(
+            attach_workflow_plane(
+                create_app(backend, control_plane=make_control_plane(tmp_path))
+            )
+        )
         pid = ProjectId(uuid4())
         cfg = make_project_config()
-        backend.project_config.save_intent(pid, cfg)
+        client.app.state.control_plane.project_config.save_intent(pid, cfg)  # type: ignore[attr-defined]
         yield client, backend, pid
 
 
@@ -69,17 +74,9 @@ def _publish_prior_build(
     )
 
     plane = client.app.state.control_plane  # type: ignore[attr-defined]
-    # The control plane keeps its own project + snapshot rows, and `workflow_runs`
-    # has real FKs onto both — unlike the DuckDB tier, which had to drop its FKs.
-    # The generation resolver still reads the snapshot's config hash from the
-    # DuckDB backend, so it has to exist in BOTH stores under one id.
-    plane.project_config.save_draft(
-        pid, name="x", codename="x", config={}, create_if_absent=True
-    )
-    snapshot = backend.project_config.create_snapshot(
+    snapshot = plane.project_config.create_snapshot(
         pid, make_project_config(), source="api", code_version="t"
     )
-    plane.project_config.mirror_snapshot(snapshot)
     workflow = plane.workflow.create_workflow(
         WorkflowRunRow(
             id=str(uuid4()),

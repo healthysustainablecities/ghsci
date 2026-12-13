@@ -1,14 +1,15 @@
-"""``TaskRepository`` — orchestration ``tasks`` lifecycle.
+"""Task progress types — the task half of the orchestrator's progress port.
 
-Per ``docs/architecture/12_ORCHESTRATION.md`` "Task model". One row
-per orchestration step (loader transformation_step, indicator
-compute, materialize). The orchestrator persists the full task DAG
-upfront at apply-time, then transitions rows through their lifecycle
-as workers dispatch them.
+Per ``docs/architecture/12_ORCHESTRATION.md`` "Task model". One row per
+orchestration step (loader transformation_step, indicator compute,
+materialize). The orchestrator persists the full task DAG upfront, then
+transitions tasks through their lifecycle as workers dispatch them, all
+through :class:`TaskProgressWriter`; the workflow progress backend lands them
+on the phase's task runs.
 
-Cross-DB references on ``ingestion_run_id`` /
-``indicator_result_set_id`` are application-level identifiers, not
-DB-enforced FKs (rows live in the per-project DB).
+Cross-DB references on ``ingestion_run_id`` / ``indicator_result_set_id`` are
+application-level identifiers, not DB-enforced FKs (rows live in the
+per-project DB).
 """
 
 from __future__ import annotations
@@ -22,7 +23,6 @@ from ghsci.performance import TaskPerformanceMetrics
 from ghsci.storage.ids import (
     IndicatorResultSetId,
     IngestionRunId,
-    ProjectId,
     ReportRunId,
     RunId,
     TaskId,
@@ -81,12 +81,9 @@ class TaskWrite(BaseModel):
 
 
 class TaskProgressWriter(Protocol):
-    """The task-lifecycle write/read surface the orchestrator drives — a narrow
-    subset of :class:`TaskRepository`. Both the real repository and the worker's
-    in-process ``_TaskNamespace`` stand-in satisfy it structurally, so the
-    orchestrator depends on this minimal contract, not the full repository
-    (Interface Segregation). ``TaskRepository`` inherits it, so these signatures
-    live in one place."""
+    """The task-lifecycle write/read surface the orchestrator drives. The
+    workflow progress backend and the worker's in-process ``_TaskNamespace``
+    stand-in satisfy it structurally."""
 
     def bulk_insert_tasks(self, tasks: list[TaskWrite]) -> list[TaskRow]:
         """Persist a batch of pending/ready tasks. Atomic on DuckDB."""
@@ -133,22 +130,4 @@ class TaskProgressWriter(Protocol):
         flight. Declaring it here is what makes a progress backend that cannot
         answer a type error rather than a swallowed ``AttributeError``.
         """
-        ...
-
-
-class TaskRepository(TaskProgressWriter, Protocol):
-    """Lifecycle for the global ``tasks`` table."""
-
-    def reconcile_orphaned(self) -> int:
-        """Flip every ``pending``/``ready``/``running`` task to
-        ``failed`` with ``error='orphaned'``. Pairs with
-        ``RunRepository.reconcile_orphaned`` for app-startup cleanup
-        of runs whose dispatch thread died. Idempotent."""
-        ...
-
-    def delete_for_project(self, project_id: ProjectId) -> None:
-        """Delete every task belonging to ``project_id``'s runs (project
-        deletion cascade). Idempotent. Must run **before**
-        ``RunRepository.delete_for_project`` — task → run mapping needs the
-        ``runs`` rows to still exist."""
         ...

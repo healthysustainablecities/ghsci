@@ -420,7 +420,7 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 |---|---|---|---|
 | `backend` | `Literal["duckdb"]` | `"duckdb"` | Backend type. Only DuckDB supported in v1; PostgreSQL/PostGIS is a forward constraint via the repository ports. |
 | `data_dir` | `Path` | `Path("data")` | Root data directory. |
-| `global_db_path` | `Path` | `Path("data/global.duckdb")` | Path to the global orchestration DuckDB. Derived as `data_dir/global.duckdb` unless set explicitly. |
+| `global_db_path` | `Path` | `Path("data/global.duckdb")` | Path to the global DuckDB (layers manifest only; projects live in the control plane's `global.sqlite`, ADR 0026). Derived as `data_dir/global.duckdb` unless set explicitly. |
 | `project_db_dir` | `Path` | `Path("data/projects")` | Directory holding per-project DuckDB files. Derived as `data_dir/projects` unless set explicitly. |
 | `reference_dir` | `Path` | `Path("/opt/ghsci/reference")` | Files an operator keeps by hand, because a run cannot fetch them: GRDI, in `grdi/` ([`DEPLOY.md`](../DEPLOY.md)). Outside `data_dir`, so no reset takes them. |
 | `uploads_dir` | `Path \| None` | `None` | **Sandbox root** for client-supplied file paths (population, OSM, and file-based regions). When set, the resolver rejects paths outside this root, symlinks leaving the root, and files exceeding `uploads_max_size_bytes`. File-based regions additionally accept only single-file vector formats (`.gpkg`, `.geojson`, `.json`, `.fgb`) in uploads mode. When `None`, no restriction — full filesystem access. **Production deployments MUST set this** unless `allow_unrestricted_uploads=True`. |

@@ -122,9 +122,9 @@ def transfer_project(
     deployment = request.app.state.deployment
     control = request.app.state.control_plane
     service = OwnershipTransferService(
-        backend=get_maintenance_backend(request),
+        projects=control.project_config,
+        anchor=get_maintenance_backend(request).project_anchor,
         isolation=control.isolation,
-        mirror=control.project_config,
         workflows=control.workflow,
         uploads_dir=deployment.storage.uploads_dir,
     )

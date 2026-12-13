@@ -38,6 +38,7 @@ from ghsci.storage.sqlite._serde import to_timestamp_text
 from ghsci.storage.sqlite.repositories.identity import SqliteIdentityRepository
 from tests._support.auth_http import DEFAULT_PASSWORD, enroll_and_verify_totp
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import make_control_plane
 
 pytestmark = pytest.mark.e2e
 
@@ -99,7 +100,7 @@ def world(tmp_path: Path) -> Iterator[_World]:
     member_id = _user(app, "member@x.it")
     _user(app, "admin@x.it", role="admin")
     project = ProjectId(uuid.uuid4())
-    app.state.backend.project_config.save_draft(
+    app.state.control_plane.project_config.save_draft(
         project,
         name="Member's project",
         codename="memberproject",
@@ -583,7 +584,10 @@ def test_with_auth_disabled_tokens_are_not_offered_and_the_header_is_ignored(
     nobody, so the header is ignored exactly as the session cookie is."""
 
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend), raise_server_exceptions=False)
+        client = TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path)),
+            raise_server_exceptions=False,
+        )
         assert client.get("/api/v1/auth/tokens").status_code == 404
         plain = client.get("/api/v1/projects")
         for bearer in ("ghsci_pat_" + "x" * 12 + "_" + "y" * 43, "nonsense"):

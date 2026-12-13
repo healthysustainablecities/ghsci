@@ -30,12 +30,13 @@ from ghsci.testing import (
     make_project_config,
 )
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import make_control_plane
 
 
 @pytest.fixture
 def app_and_backend(tmp_path: Path) -> Iterator[tuple[Any, Any]]:
     with duckdb_backend(tmp_path) as backend:
-        yield create_app(backend), backend
+        yield create_app(backend, control_plane=make_control_plane(tmp_path)), backend
 
 
 @pytest.fixture
@@ -731,7 +732,7 @@ def test_project_current_region_get_and_etag(
 ) -> None:
     app, backend = app_and_backend
     project_id = ProjectId(uuid4())
-    backend.project_config.save_intent(project_id, _project_config())
+    app.state.control_plane.project_config.save_intent(project_id, _project_config())
     _seed_current_region(backend, project_id)
     client = TestClient(app)
 
@@ -763,7 +764,7 @@ def test_project_current_region_404_before_region_exists(
 ) -> None:
     app, backend = app_and_backend
     project_id = ProjectId(uuid4())
-    backend.project_config.save_intent(project_id, _project_config())
+    app.state.control_plane.project_config.save_intent(project_id, _project_config())
 
     response = TestClient(app).get(f"/api/v1/projects/{project_id}/region")
 

@@ -61,11 +61,20 @@ def duckdb_city(tmp_path_factory: pytest.TempPathFactory) -> Any:
     )
     # The global tier needs the project row itself for the copy to have a
     # parent; the seeder works purely on the project tier.
-    from ghsci.testing import make_project_config
-
-    backend.project_config.save_intent(project_id, make_project_config())
+    _seed_global_project(backend, project_id)
     backend.close_all_project_backends()
     return deployment, project_id, counts
+
+
+def _seed_global_project(backend: Any, project_id: ProjectId) -> None:
+    """The global ``projects`` row the migration copies. Written with SQL: the
+    table is frozen (nothing in the app writes it since the control plane owns
+    projects) and the command still reads it."""
+    backend._global_con.execute(  # noqa: SLF001 - seeding a frozen table
+        "INSERT INTO projects (id, codename, name, created_at) "
+        "VALUES (?, ?, 'Migrated', now())",
+        [str(project_id), f"migrated-{str(project_id)[-12:]}"],
+    )
 
 
 @pytest.fixture
@@ -101,7 +110,7 @@ def test_a_seeded_city_migrates_and_its_digests_agree(
     )
     assert copied["observation"] > 0
     assert copied["feature_relationship"] > 0
-    assert copied["projects"] == 1
+    assert "projects" not in copied  # the anchor is ensure()d, not copied
     # The migrated rows serve through the Postgres ports, not merely exist:
     # the same reads the API's routes perform.
     project = target.open_project_backend(project_id)
@@ -233,7 +242,6 @@ def test_a_retired_indicator_slug_does_not_break_the_generation_copy(
 
     import ghsci.indicators.builtins  # noqa: F401 - registers the catalog
     from ghsci.storage.duckdb.backend import _resolve_project_path
-    from ghsci.testing import make_project_config
 
     deployment = DeploymentConfig.model_validate(
         {
@@ -248,7 +256,7 @@ def test_a_retired_indicator_slug_does_not_break_the_generation_copy(
     project_id = ProjectId(uuid4())
     project = backend.open_project_backend(project_id)
     project.indicator_catalog.sync(indicator_registry.to_manifest())
-    backend.project_config.save_intent(project_id, make_project_config())
+    _seed_global_project(backend, project_id)
     backend.close_all_project_backends()
 
     retired = "a_slug_this_build_no_longer_defines"
@@ -298,3 +306,105 @@ def test_a_retired_indicator_slug_does_not_break_the_generation_copy(
         ).fetchone()[0]
     assert surviving == 0, "a member for a retired slug reached the target"
     assert members is not None
+
+
+def test_a_project_created_after_the_cutover_is_ported(
+    tmp_path: Path, target: Any
+) -> None:
+    """A project that exists only in the control plane (no frozen DuckDB
+    ``projects`` row) is listed by ``--all`` and lands with its anchor row
+    and feature rows; the data copy would hit the ``projects(id)`` FK
+    otherwise."""
+
+    import ghsci.indicators.builtins  # noqa: F401 - registers the catalog
+    from ghsci.storage.manager import StorageManager
+    from ghsci.testing import make_project_config
+    from ghsci_server.migrate import _project_ids
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "global.duckdb"),
+                "project_db_dir": str(tmp_path / "projects"),
+            }
+        }
+    )
+    manager = StorageManager(deployment=deployment)
+    plane = manager.open_control_plane()
+    project_id = ProjectId(uuid4())
+    plane.project_config.save_intent(
+        project_id, make_project_config(codename="post-cutover", name="Post")
+    )
+    project = manager.open_project_backend(project_id)
+    project.indicator_catalog.sync(indicator_registry.to_manifest())
+    counts = seed_synthetic_city(
+        project, scale="small", config_snapshot_id=ConfigSnapshotId(uuid4())
+    )
+    manager.close_control_plane()
+    manager.open_global_backend().close()
+
+    assert _project_ids(deployment) == [project_id]
+    copied = migrate_project(deployment, target, project_id, report=lambda _: None)
+
+    assert copied["feature"] >= counts["grid_cells"]
+    with target._connections.connection() as conn:  # noqa: SLF001
+        (anchors,) = conn.execute(
+            "SELECT count(*) FROM projects WHERE id = %s", (str(project_id),)
+        ).fetchone()
+    assert anchors == 1
+
+
+def test_a_failed_copy_leaves_no_anchor_and_a_rerun_succeeds(
+    duckdb_city: Any, target: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The anchor is written inside the copy transaction: a copy that fails
+    leaves nothing behind, so the re-run is not refused as "already exists"."""
+    import ghsci_server.migrate as migrate
+
+    deployment, project_id, _ = duckdb_city
+    real = migrate._copy_table
+    calls = {"n": 0}
+
+    def failing(*args: Any, **kwargs: Any) -> int:
+        calls["n"] += 1
+        if calls["n"] == 3:
+            raise RuntimeError("boom")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(migrate, "_copy_table", failing)
+    with pytest.raises(RuntimeError, match="boom"):
+        migrate_project(deployment, target, project_id, report=lambda _: None)
+    with target._connections.connection() as conn:  # noqa: SLF001
+        (anchors,) = conn.execute("SELECT count(*) FROM projects").fetchone()
+    assert anchors == 0
+
+    monkeypatch.setattr(migrate, "_copy_table", real)
+    migrate_project(deployment, target, project_id, report=lambda _: None)
+
+
+def test_a_project_file_absent_from_the_plane_is_refused_before_any_write(
+    tmp_path: Path, target: Any
+) -> None:
+    from ghsci.storage.duckdb.backend import _resolve_project_path
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "global.duckdb"),
+                "project_db_dir": str(tmp_path / "projects"),
+            }
+        }
+    )
+    backend = DuckdbBackend(deployment)
+    orphan = ProjectId(uuid4())
+    backend.open_project_backend(orphan)
+    backend.close()
+    assert _resolve_project_path(deployment, orphan).is_file()
+
+    with pytest.raises(MigrationError, match="not in the control plane"):
+        migrate_project(deployment, target, orphan, report=lambda _: None)
+    with target._connections.connection() as conn:  # noqa: SLF001
+        (anchors,) = conn.execute("SELECT count(*) FROM projects").fetchone()
+    assert anchors == 0

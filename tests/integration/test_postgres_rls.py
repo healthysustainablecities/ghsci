@@ -22,7 +22,6 @@ import psycopg  # noqa: E402
 from psycopg.errors import InsufficientPrivilege  # noqa: E402
 
 from ghsci.storage.ids import ProjectId, new_row_id  # noqa: E402
-from ghsci.testing import make_project_config  # noqa: E402
 from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
 
 _SERVING_VIEWS = (
@@ -64,17 +63,30 @@ def rig(tmp_path: Any) -> Iterator[tuple[Any, psycopg.Connection[Any], str]]:
 def _seed_project(
     backend: Any, raw: psycopg.Connection[Any], owner: str | None
 ) -> ProjectId:
-    """A project (with one snapshot) owned by `owner`, via the ports plus the
-    owner stamp registration would apply."""
+    """A project anchored with `owner`, plus one row in the frozen
+    ``project_config_snapshot`` table (its policy still scopes through
+    ``projects`` until the follow-up release drops it)."""
+    from datetime import UTC, datetime
+
+    from ghsci.storage.interfaces.project_config import ProjectRecord
+
     pid = ProjectId(new_row_id())
-    config = make_project_config(codename=f"rls-{str(pid)[-12:]}")
-    backend.project_config.save_intent(pid, config)
-    backend.project_config.create_snapshot(
-        pid, config, source="api", code_version="ghsci/0.1.0"
+    backend.project_anchor.ensure(
+        ProjectRecord(
+            id=pid,
+            codename=f"rls-{str(pid)[-12:]}",
+            name="RLS",
+            created_at=datetime.now(UTC),
+            owner_id=owner,
+        )
     )
-    if owner is not None:
-        raw.execute("UPDATE projects SET owner_id = %s WHERE id = %s", (owner, pid))
-        raw.commit()
+    raw.execute(
+        "INSERT INTO project_config_snapshot (id, project_id, config_version, "
+        "config_hash, config_json, resolved_sources_json, source, code_version, "
+        "created_at) VALUES (%s, %s, 1, 'h', '{}', '{}', 'api', 'v', now())",
+        (new_row_id(), pid),
+    )
+    raw.commit()
     return pid
 
 
@@ -278,7 +290,7 @@ def test_every_serving_view_runs_as_the_querying_role(rig: Any) -> None:
 
 def test_every_project_table_has_rls_enabled(rig: Any) -> None:
     """The policy inventory tracks `_PROJECT_TABLES_CHILD_FIRST` plus
-    `projects` and `tasks`; a project table added without a policy is a
+    `projects` and the frozen ledger; a project table added without a policy is a
     cross-tenant leak. Partitioned parents (`relkind = 'p'`) included: the
     policy lives on the parent, and every repository reads through it."""
     _, raw, schema = rig
@@ -295,7 +307,10 @@ def test_every_project_table_has_rls_enabled(rig: Any) -> None:
     ).fetchall()
     raw.commit()
     names = {r[0] for r in unprotected}
-    leaked = names & (set(_PROJECT_TABLES_CHILD_FIRST) | {"projects", "tasks"})
+    # The frozen ledger tables are named here: nothing writes them, but their
+    # rows are still tenant data.
+    frozen = {"runs", "tasks", "incidents"}
+    leaked = names & (set(_PROJECT_TABLES_CHILD_FIRST) | {"projects"} | frozen)
     assert leaked == set(), f"project tables without RLS: {sorted(leaked)}"
 
 

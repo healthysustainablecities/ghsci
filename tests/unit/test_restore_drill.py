@@ -272,7 +272,6 @@ class FakeRunner(drill.Runner):
             "anchor": (0, "1A/2B3C4D5E|1800000000|300|42|f"),
             "promoted": (0, "f"),
             "verify-database": (0, "1A/2B3C4F00|1799999990|t|2|ghsci"),
-            "count-projects": (0, "2"),
         }
         self.http: dict[str, tuple[int, str]] = {
             "/api/v1/health": (200, '{"status": "ok"}'),
@@ -318,6 +317,16 @@ def _identity_db(path: Path, *, users: int) -> None:
     con.execute("PRAGMA journal_mode = WAL")
     con.execute("CREATE TABLE auth_user (id INTEGER PRIMARY KEY)")
     con.executemany("INSERT INTO auth_user VALUES (?)", [(i,) for i in range(users)])
+    # The control plane's projects, which the API lists (two, as the fake does):
+    # "c" is being deleted, so the API hides it, and so must the count;
+    # "b"'s deletion failed, so it shows again.
+    con.execute("CREATE TABLE projects (id TEXT PRIMARY KEY)")
+    con.executemany("INSERT INTO projects VALUES (?)", [("a",), ("b",), ("c",)])
+    con.execute("CREATE TABLE project_deletion_operation (project_id TEXT, stage TEXT)")
+    con.executemany(
+        "INSERT INTO project_deletion_operation VALUES (?, ?)",
+        [("b", "failed"), ("c", "pending")],
+    )
     con.commit()
     con.close()
 
@@ -491,7 +500,7 @@ def test_identity_databases_are_read_without_creating_sidecars(host: Path) -> No
     for suffix in ("-wal", "-shm"):
         Path(f"{live}{suffix}").unlink(missing_ok=True)
     summary = drill.sqlite_summary(live)
-    assert summary == {"integrity": "ok", "tables": 1, "users": 3}
+    assert summary == {"integrity": "ok", "tables": 3, "users": 3}
     assert not Path(f"{live}-shm").exists() and not Path(f"{live}-wal").exists()
 
 

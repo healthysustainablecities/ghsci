@@ -57,7 +57,7 @@ The v1 inventory splits into two tiers (per [`02_DATABASE_ARCHITECTURE.md`](02_D
 
 **Global tier** (one DB per process; `StorageManager.open_global_backend()`):
 
-- `ProjectConfigRepository` — `projects` + immutable `project_config_snapshot`.
+- Layers manifest only. `ProjectConfigRepository` (`projects` + immutable `project_config_snapshot`) is implemented once, on the SQLite control plane (`StorageManager.open_control_plane().project_config`), for both editions (ADR 0026). Postgres additionally exposes a one-method `ProjectAnchor` port (`projects` row for FKs and RLS), written through the maintenance backend.
 
 **Per-project tier** (one DB file per project; `StorageManager.open_project_backend(project_id)` returns a project-scoped handle, so individual methods don't take a `project_id` parameter unless they cross the global/per-project boundary — currently only `ScenarioRepository.create_scenario` and `ScenarioRepository.list_scenarios`):
 

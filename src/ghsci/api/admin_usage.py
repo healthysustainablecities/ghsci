@@ -1,11 +1,9 @@
 """Per-account usage for the administration console, assembled from three
 places that cannot be joined.
 
-Users live in ``data/auth.sqlite``. The AUTHORITATIVE project set lives in the
-DuckDB global tier — not the lazy control-plane mirror, because a project that
-never ran a workflow has no mirror row. Workflow runs live in control-plane
-SQLite. Three database files, no cross-file SQL, so the merge happens here in
-Python keyed by owner id.
+Users live in ``data/auth.sqlite``. Projects and workflow runs live in the
+control-plane SQLite, and storage sizes on the filesystem. No cross-file SQL,
+so the merge happens here in Python keyed by owner id.
 
 **Nothing here is a quota.** There is no limit, no ceiling and no refusal path:
 these numbers are read by a human deciding what to do about an account, and
@@ -21,6 +19,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -88,7 +87,7 @@ def display_status(status: str, deletion_stage: str | None) -> str:
     return "deletion_failed" if deletion_stage == "failed" else "deleting"
 
 
-def project_counts(records: list[object]) -> tuple[Counter[str], int]:
+def project_counts(records: Sequence[object]) -> tuple[Counter[str], int]:
     """Projects per owner, plus the count belonging to nobody.
 
     One scan and a ``Counter`` rather than a ``GROUP BY`` on the repository:

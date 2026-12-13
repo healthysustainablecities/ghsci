@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import make_control_plane
 
 pytestmark = pytest.mark.e2e
 
@@ -27,7 +28,13 @@ pytestmark = pytest.mark.e2e
 def test_marker_blocks_mutations_but_reads_keep_serving(tmp_path: Path) -> None:
     marker = tmp_path / ".apply-blocked"
     with duckdb_backend(tmp_path / "db") as backend:
-        client = TestClient(create_app(backend, admission_marker_path=marker))
+        client = TestClient(
+            create_app(
+                backend,
+                control_plane=make_control_plane(tmp_path),
+                admission_marker_path=marker,
+            )
+        )
 
         # Baseline: mutations work and admission reports clear.
         pid = str(uuid4())
@@ -73,7 +80,9 @@ def test_no_marker_configured_never_blocks(tmp_path: Path) -> None:
     before — the barrier is opt-in, and a missing setting must not read as
     "blocked"."""
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         state = client.get("/api/v1/system/admission").json()
         assert state["blocked"] is False
         assert state["marker_path"] is None
@@ -98,7 +107,13 @@ def test_cancel_survives_the_barrier_and_the_refusal_names_the_deploy(
 
     marker = tmp_path / ".apply-blocked"
     with duckdb_backend(tmp_path / "db") as backend:
-        client = TestClient(create_app(backend, admission_marker_path=marker))
+        client = TestClient(
+            create_app(
+                backend,
+                control_plane=make_control_plane(tmp_path),
+                admission_marker_path=marker,
+            )
+        )
         marker.touch()
 
         blocked = client.put(
@@ -110,9 +125,9 @@ def test_cancel_survives_the_barrier_and_the_refusal_names_the_deploy(
         assert "deployment" in detail.lower(), detail
         assert "factory reset" not in detail.lower(), detail
 
-        # Cancel is NOT refused by the BARRIER. This bare app has no workflow
-        # control plane, so the route answers `workflow_unavailable` — which is
-        # the point: it got past the admission gate to reach the route at all,
-        # instead of being turned away with `maintenance_in_progress`.
+        # Cancel is NOT refused by the BARRIER. The workflow does not exist, so
+        # the route answers 404 — which is the point: it got past the admission
+        # gate to reach the route at all, instead of being turned away with
+        # `maintenance_in_progress`.
         cancelled = client.post(f"/api/v1/workflow-runs/{uuid4()}/cancel")
         assert cancelled.json().get("code") != "maintenance_in_progress", cancelled.text

@@ -183,13 +183,6 @@ def test_pre_cutover_attribution_resolves_nothing(plane: SqliteControlPlane) -> 
     assert _legacy_upload_aliases(plane.isolation, _Workflow(None), project_id) == {}
 
 
-def test_no_catalog_configured_resolves_nothing() -> None:
-    """Partial test apps and pre-cutover deployments pass ``None``; that must
-    be the pre-catalog behaviour, not a crash."""
-
-    assert _legacy_upload_aliases(None, _Workflow(ALICE), "p1") == {}
-
-
 def test_a_broken_catalog_does_not_take_the_workflow_down(
     plane: SqliteControlPlane,
 ) -> None:
@@ -207,32 +200,16 @@ def test_a_broken_catalog_does_not_take_the_workflow_down(
 # --- the seam: a pinned snapshot is translated when it is read --------
 
 
-class _Snapshot:
-    def __init__(self, config_json: str) -> None:
-        self.config_json = config_json
-
-
-class _Backend:
-    """Just enough backend for ``_config_for``: one pinned snapshot."""
-
-    def __init__(self, config_json: str) -> None:
-        self.project_config = self
-        self._snapshot = _Snapshot(config_json)
-
-    def get_snapshot(self, _id: object) -> _Snapshot:
-        return self._snapshot
-
-
 class _PinnedWorkflow(_Workflow):
     def __init__(self, created_by: str | None, snapshot_id: str) -> None:
         super().__init__(created_by)
         self.config_snapshot_id = snapshot_id
 
 
-def _snapshot_json(path: str) -> str:
-    """A real, valid snapshot — the whole claim is about what ``_config_for``
-    does to one, so a hand-rolled dict that ``ProjectConfig`` would reject
-    proves nothing."""
+def _pin(plane: SqliteControlPlane, project_id: str, path: str) -> str:
+    """A real, valid snapshot naming ``path`` — the whole claim is about what
+    ``_config_for`` does to one, so a hand-rolled dict that ``ProjectConfig``
+    would reject proves nothing."""
 
     config = make_project_config(
         name="Turin",
@@ -242,7 +219,10 @@ def _snapshot_json(path: str) -> str:
         country=CountryReference(code="IT"),
         population=make_population_source(preset="ghs_pop_2023a", params={}),
     )
-    return config.model_dump_json()
+    snapshot = plane.project_config.create_snapshot(
+        ProjectId(uuid.UUID(project_id)), config, source="api", code_version="t"
+    )
+    return str(snapshot.id)
 
 
 def test_a_pinned_snapshots_legacy_path_is_translated_on_read(
@@ -253,12 +233,9 @@ def test_a_pinned_snapshots_legacy_path_is_translated_on_read(
 
     project_id = _project(plane)
     _map(plane, project_id, ALICE)
-    backend = _Backend(_snapshot_json(LEGACY))
-    workflow = _PinnedWorkflow(ALICE, str(uuid.uuid4()))
+    workflow = _PinnedWorkflow(ALICE, _pin(plane, project_id, LEGACY))
 
-    config = _config_for(
-        backend, workflow, ProjectId(uuid.UUID(project_id)), plane.isolation
-    )
+    config = _config_for(plane, workflow, ProjectId(uuid.UUID(project_id)))
 
     assert config.region.path == MIGRATED
 
@@ -272,12 +249,9 @@ def test_another_owners_pinned_snapshot_is_not_translated(
 
     project_id = _project(plane)
     _map(plane, project_id, ALICE)
-    backend = _Backend(_snapshot_json(LEGACY))
-    workflow = _PinnedWorkflow(BOB, str(uuid.uuid4()))
+    workflow = _PinnedWorkflow(BOB, _pin(plane, project_id, LEGACY))
 
-    config = _config_for(
-        backend, workflow, ProjectId(uuid.UUID(project_id)), plane.isolation
-    )
+    config = _config_for(plane, workflow, ProjectId(uuid.UUID(project_id)))
 
     assert config.region.path == LEGACY
 

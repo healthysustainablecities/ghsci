@@ -24,8 +24,10 @@ import pytest
 
 from ghsci.settings import RegionFromBounds
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.progress import plane_progress
 from tests._support.real_chain import (
     build_real_orchestrator,
     seed_real_chain_backend,
@@ -37,20 +39,22 @@ _RASTER_KWARGS = {"shape": (20, 20), "origin": (0.0, 1.0), "pixel": 0.05}
 
 
 @pytest.fixture
-def backends(tmp_path: Path) -> Iterator[tuple[Any, Any, ProjectId]]:
+def backends(
+    tmp_path: Path, plane: SqliteControlPlane
+) -> Iterator[tuple[Any, Any, ProjectId, SqliteControlPlane]]:
     project_id = ProjectId(uuid4())
     with duckdb_backend(tmp_path) as global_backend:
         project_backend = global_backend.open_project_backend(project_id)
-        yield global_backend, project_backend, project_id
+        yield global_backend, project_backend, project_id, plane
 
 
 def _orchestrator(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     scratch: str,
     code_version: str = "test",
 ) -> Any:
-    global_backend, project_backend, project_id = backends
+    global_backend, project_backend, project_id, plane = backends
     config = make_project_config(
         name="noop reuse",
         codename="noop-reuse",
@@ -59,14 +63,14 @@ def _orchestrator(
             preset="ghs_pop_2023a", params={"year": 2020}
         ),
     )
-    global_backend.project_config.save_intent(project_id, config)
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, config)
+    snap = plane.project_config.create_snapshot(
         project_id, config, source="api", code_version="test"
     )
     seeded = seed_real_chain_backend(project_backend)
     raster = write_population_raster(tmp_path / "pop.tif", **_RASTER_KWARGS)
     return build_real_orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snap.id,
@@ -120,11 +124,11 @@ def _count_applies(project_backend: Any, monkeypatch: pytest.MonkeyPatch) -> lis
 
 @pytest.mark.integration
 def test_identical_reapply_is_a_true_noop(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    global_backend, project_backend, _ = backends
+    global_backend, project_backend, _, _ = backends
     applies = _count_applies(project_backend, monkeypatch)
 
     first = _orchestrator(backends, tmp_path, "scratch-1").run()
@@ -145,14 +149,14 @@ def test_identical_reapply_is_a_true_noop(
 
 @pytest.mark.integration
 def test_reapply_after_a_deploy_that_left_prep_code_alone_is_a_noop(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A deploy changes the commit every run records. When it touched no prep
     code and no geometry library, the loaders' outputs cannot have changed, so
     the re-apply must still be a true no-op rather than a full rewrite."""
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     applies = _count_applies(project_backend, monkeypatch)
 
     first = _orchestrator(backends, tmp_path, "scratch-1", "aaaaaaa/0.1.0").run()
@@ -167,7 +171,7 @@ def test_reapply_after_a_deploy_that_left_prep_code_alone_is_a_noop(
 
 @pytest.mark.integration
 def test_prep_code_change_recomputes(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -175,7 +179,7 @@ def test_prep_code_change_recomputes(
     must take the full path, writing again."""
     from ghsci.loaders import _ingestion
 
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     applies = _count_applies(project_backend, monkeypatch)
     first = _orchestrator(backends, tmp_path, "scratch-1").run()
     assert first.status == "succeeded"
@@ -189,11 +193,11 @@ def test_prep_code_change_recomputes(
 
 @pytest.mark.integration
 def test_corrupt_manifest_falls_back_to_full_recompute(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane], tmp_path: Path
 ) -> None:
     """A manifest that fails validation must NEVER be trusted: the re-apply
     takes the full recompute path and still reaches the correct end state."""
-    global_backend, project_backend, _ = backends
+    global_backend, project_backend, _, _ = backends
 
     first = _orchestrator(backends, tmp_path, "scratch-1").run()
     assert first.status == "succeeded"
@@ -222,7 +226,7 @@ def test_corrupt_manifest_falls_back_to_full_recompute(
 
 @pytest.mark.integration
 def test_a_reused_loader_reads_its_rows_only_when_a_consumer_asks(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -235,7 +239,7 @@ def test_a_reused_loader_reads_its_rows_only_when_a_consumer_asks(
     from ghsci.loaders.builtins.raster_grid import RasterGridLoader
     from ghsci.loaders.runner import LoaderRunner
 
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     assert _orchestrator(backends, tmp_path, "scratch-1").run().status == "succeeded"
     before = _canonical_ids(project_backend)
 

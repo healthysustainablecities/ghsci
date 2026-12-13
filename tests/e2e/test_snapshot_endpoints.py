@@ -16,6 +16,7 @@ from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.paging import walk_pages
+from tests._support.workflow_plane import make_control_plane
 
 
 def _payload(year: int = 2024, codename: str = "test") -> dict:
@@ -35,11 +36,11 @@ def backend(tmp_path: Path) -> Iterator[Any]:
 
 
 @pytest.fixture
-def client(backend: Any) -> Iterator[TestClient]:
-    yield TestClient(create_app(backend))
+def client(backend: Any, tmp_path: Path) -> Iterator[TestClient]:
+    yield TestClient(create_app(backend, control_plane=make_control_plane(tmp_path)))
 
 
-def _seed(backend: Any, project_id: str, *years: int) -> list[str]:
+def _seed(plane: Any, project_id: str, *years: int) -> list[str]:
     """Write the snapshots these read endpoints page over.
 
     Straight at the repository rather than through a workflow: what is under
@@ -52,13 +53,13 @@ def _seed(backend: Any, project_id: str, *years: int) -> list[str]:
     """
     codename = f"snap-{project_id[:8]}"
     pid = ProjectId(UUID(project_id))
-    backend.project_config.save_draft(
+    plane.project_config.save_draft(
         pid, name=codename, codename=codename, config={}, create_if_absent=True
     )
     snapshot_ids: list[str] = []
     for year in years:
         config = ProjectConfig.model_validate(_payload(year=year, codename=codename))
-        snapshot = backend.project_config.create_snapshot(
+        snapshot = plane.project_config.create_snapshot(
             pid, config, source="api", code_version="test"
         )
         snapshot_ids.append(str(snapshot.id))
@@ -68,7 +69,7 @@ def _seed(backend: Any, project_id: str, *years: int) -> list[str]:
 @pytest.mark.e2e
 def test_list_snapshots_newest_first(client: TestClient, backend: Any) -> None:
     pid = str(uuid4())
-    seeded = _seed(backend, pid, 2022, 2023, 2024)
+    seeded = _seed(client.app.state.control_plane, pid, 2022, 2023, 2024)
     response = client.get(f"/api/v1/projects/{pid}/snapshots")
     assert response.status_code == 200, response.text
     body = response.json()
@@ -83,7 +84,9 @@ def test_list_snapshots_newest_first(client: TestClient, backend: Any) -> None:
 @pytest.mark.e2e
 def test_list_snapshots_paginates(client: TestClient, backend: Any) -> None:
     pid = str(uuid4())
-    seeded = _seed(backend, pid, *range(2018, 2026))  # 8 snapshots
+    seeded = _seed(
+        client.app.state.control_plane, pid, *range(2018, 2026)
+    )  # 8 snapshots
     page_a = client.get(f"/api/v1/projects/{pid}/snapshots", params={"limit": 3}).json()
     assert len(page_a["items"]) == 3
     assert page_a["next_page_token"] is not None
@@ -110,7 +113,7 @@ def test_list_snapshots_paginates(client: TestClient, backend: Any) -> None:
 @pytest.mark.e2e
 def test_invalid_cursor_returns_problem_json(client: TestClient, backend: Any) -> None:
     pid = str(uuid4())
-    _seed(backend, pid, 2024)
+    _seed(client.app.state.control_plane, pid, 2024)
     response = client.get(
         f"/api/v1/projects/{pid}/snapshots", params={"page_token": "garbage"}
     )
@@ -127,7 +130,7 @@ def test_unsupported_cursor_version_returns_problem_json(
     client: TestClient, backend: Any
 ) -> None:
     pid = str(uuid4())
-    _seed(backend, pid, 2024)
+    _seed(client.app.state.control_plane, pid, 2024)
     response = client.get(
         f"/api/v1/projects/{pid}/snapshots", params={"page_token": "v0.eyJ4Ijp9"}
     )
@@ -141,7 +144,7 @@ def test_unsupported_cursor_version_returns_problem_json(
 @pytest.mark.e2e
 def test_get_snapshot_returns_full_record(client: TestClient, backend: Any) -> None:
     pid = str(uuid4())
-    [snapshot_id] = _seed(backend, pid, 2024)
+    [snapshot_id] = _seed(client.app.state.control_plane, pid, 2024)
     response = client.get(f"/api/v1/projects/{pid}/snapshots/{snapshot_id}")
     assert response.status_code == 200, response.text
     body = response.json()
@@ -155,7 +158,7 @@ def test_get_snapshot_unknown_id_returns_problem_json(
     client: TestClient, backend: Any
 ) -> None:
     pid = str(uuid4())
-    _seed(backend, pid, 2024)
+    _seed(client.app.state.control_plane, pid, 2024)
     response = client.get(f"/api/v1/projects/{pid}/snapshots/{uuid4()}")
     assert response.status_code == 404
     assert response.headers["content-type"].startswith("application/problem+json")
@@ -168,8 +171,8 @@ def test_get_snapshot_unknown_id_returns_problem_json(
 def test_get_snapshot_cross_project_isolation(client: TestClient, backend: Any) -> None:
     pid_a = str(uuid4())
     pid_b = str(uuid4())
-    [snapshot_a] = _seed(backend, pid_a, 2024)
-    _seed(backend, pid_b, 2024)
+    [snapshot_a] = _seed(client.app.state.control_plane, pid_a, 2024)
+    _seed(client.app.state.control_plane, pid_b, 2024)
     # Looking up A's snapshot under project B must 404, not leak.
     response = client.get(f"/api/v1/projects/{pid_b}/snapshots/{snapshot_a}")
     assert response.status_code == 404
@@ -179,7 +182,9 @@ def test_get_snapshot_cross_project_isolation(client: TestClient, backend: Any) 
 @pytest.mark.e2e
 def test_the_link_header_walks_the_same_pages(client: TestClient, backend: Any) -> None:
     pid = str(uuid4())
-    seeded = _seed(backend, pid, *range(2018, 2023))  # 5 snapshots
+    seeded = _seed(
+        client.app.state.control_plane, pid, *range(2018, 2023)
+    )  # 5 snapshots
 
     pages = walk_pages(client, f"/api/v1/projects/{pid}/snapshots", {"limit": 2})
 
@@ -192,7 +197,7 @@ def test_a_page_larger_than_the_ceiling_is_refused(
     client: TestClient, backend: Any
 ) -> None:
     pid = str(uuid4())
-    _seed(backend, pid, 2024)
+    _seed(client.app.state.control_plane, pid, 2024)
     response = client.get(f"/api/v1/projects/{pid}/snapshots", params={"limit": 201})
     assert response.status_code == 400
     assert response.json()["code"] == "request_validation_failed"

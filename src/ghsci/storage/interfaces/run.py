@@ -1,24 +1,11 @@
-"""``RunRepository`` — orchestration ``runs`` lifecycle.
+"""Run progress types — the run half of the orchestrator's progress port.
 
-Owns the global-tier ``runs`` table per
-``docs/architecture/12_ORCHESTRATION.md`` "Run model". One row per
-orchestrated run (a workflow-run phase, ``POST /api/v1/projects/{id}/workflow-runs``); status aggregates
-from child task statuses.
-
-Surfaces ``open_run`` (creates a ``pending`` row), ``mark_run_running`` /
-``complete_run``, and single-row reads. Cross-DB writes that *also* touch
-per-project tables (e.g., ``ingestion_run``) live in their own
-repositories — this one only mutates the orchestration DB.
-
-**Historical rows only.** ADR 0003 moved execution to the SQLite control
-plane, and no live path writes here any more: the workflow executor's
-progress backend shadows ``backend.run`` and records phase runs instead. What
-remains is the read surface ``GET /runs/{id}/diagnostics`` needs to explain
-pre-cutover failures, plus ``open_run`` for the tests that build those
-fixtures. The in-flight *guards* that used to live here were deleted — a
-ledger nothing writes can only answer that question wrongly, and it did:
-a stale pre-cutover row refused every project delete until the next restart.
-Ask ``api.project_db.assert_not_busy`` instead.
+The orchestrator writes run lifecycle through :class:`RunProgressWriter`; the
+workflow progress backend (``workflow/progress.py``) lands those writes on the
+phase run that owns the execution, and the worker's event replay satisfies the
+same protocol. The global ``runs`` table these types once described has no
+reader or writer since the workflow cutover (ADR 0003); it stays frozen until
+the follow-up release drops it.
 """
 
 from __future__ import annotations
@@ -70,12 +57,10 @@ class RunRow(BaseModel):
 
 
 class RunProgressWriter(Protocol):
-    """The run-lifecycle write/read surface the orchestrator drives — a narrow
-    subset of :class:`RunRepository`. Both the real repository and the worker's
-    in-process ``_RunNamespace`` stand-in (which mirrors run rows while emitting
-    IPC events) satisfy it structurally, so the orchestrator depends on this
-    minimal contract, not the full global repository (Interface Segregation).
-    ``RunRepository`` inherits it, so these signatures live in one place."""
+    """The run-lifecycle write/read surface the orchestrator drives. The
+    workflow progress backend and the worker's in-process ``_RunNamespace``
+    stand-in (which mirrors run rows while emitting IPC events) satisfy it
+    structurally."""
 
     def open_run(
         self,
@@ -105,28 +90,4 @@ class RunProgressWriter(Protocol):
 
     def get(self, run_id: RunId) -> RunRow:
         """Return one row; raise ``NotFoundError`` on miss."""
-        ...
-
-
-class RunRepository(RunProgressWriter, Protocol):
-    """Lifecycle for the global ``runs`` table."""
-
-    def list_for_project(
-        self, project_id: ProjectId, *, limit: int = 50, kind: RunKind | None = None
-    ) -> list[RunRow]:
-        """Newest-first. ``kind`` filters to one run kind (``None`` = all)."""
-        ...
-
-    def reconcile_orphaned(self) -> int:
-        """Flip every ``pending``/``running`` run to ``failed`` with
-        ``error='orphaned'``. Called on app startup to clean up
-        runs whose dispatch thread died with the process. Returns
-        the count of rows touched. Idempotent."""
-        ...
-
-    def delete_for_project(self, project_id: ProjectId) -> None:
-        """Delete every ``runs`` row for ``project_id`` (project deletion
-        cascade). Idempotent — no error when the project has no runs. The
-        caller deletes the project's tasks first (``TaskRepository`` owns that
-        table) and its snapshots after (FK order)."""
         ...

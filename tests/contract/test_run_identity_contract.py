@@ -36,6 +36,7 @@ from ghsci.storage.ids import RunId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ProjectFixture, open_backend, open_project
+from tests._support.workflow_plane import plane_with_project
 
 _SLUG = "identity_probe"
 _LABEL = f"legacy_v4_16 (26 of {len(fields(MethodologyPolicy)) - 1} aligned)"
@@ -198,7 +199,8 @@ def test_two_results_with_one_label_and_different_rules_differ_in_their_export(
     second = _worker(project, tmp_path).run_indicator(_SLUG, methodology="legacy_v4_16")
     assert second.id != first.id
 
-    client = TestClient(create_app(backend, reconcile_at_startup=False))
+    plane = plane_with_project(tmp_path, project.project_id)
+    client = TestClient(create_app(backend, control_plane=plane))
     one, two = _csv(client, project, first.id), _csv(client, project, second.id)
     assert {r["feature_id"]: r["value"] for r in one} == {
         r["feature_id"]: r["value"] for r in two

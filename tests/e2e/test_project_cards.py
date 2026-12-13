@@ -23,6 +23,7 @@ from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.workflow_plane import (
     attach_workflow_plane,
+    make_control_plane,
     open_running_phase,
     publish_data_preparation,
 )
@@ -33,7 +34,11 @@ pytestmark = pytest.mark.e2e
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
     with duckdb_backend(tmp_path) as backend:
-        yield TestClient(attach_workflow_plane(create_app(backend), tmp_path))
+        yield TestClient(
+            attach_workflow_plane(
+                create_app(backend, control_plane=make_control_plane(tmp_path))
+            )
+        )
 
 
 def _plane(client: TestClient) -> Any:

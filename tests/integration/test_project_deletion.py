@@ -1,15 +1,15 @@
-"""Tier 4 — ``DuckdbBackend.delete_project`` full two-tier cascade.
+"""Tier 4 — ``DuckdbBackend``'s resumable deletion primitives.
 
 Exercises the path the Memory-backed e2e cannot: the per-project DuckDB file +
-directory removal, the cached-connection eviction, and the cross-tier global
-cascade (tasks → runs → snapshots → project), plus the in-flight 409 guard.
+directory removal, the cached-connection eviction, the global tier's manifest
+row, plus the in-flight 409 guard. The project itself lives in the control
+plane; the backend holds only its data (spec D5).
 """
 
 from __future__ import annotations
 
 import os
 from collections.abc import Iterator
-from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -18,14 +18,10 @@ import pytest
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.duckdb.backend import _resolve_project_path
-from ghsci.storage.ids import ProjectId, TaskId
-from ghsci.storage.interfaces.project_config import (
-    ProjectInUseError,
-    UnknownProjectError,
-)
-from ghsci.storage.interfaces.task import TaskWrite
+from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.project_config import ProjectInUseError
 from ghsci.storage.project_lease import ProjectDbLease
-from ghsci.testing import make_project_config
+from tests._support.workflow_plane import attach_workflow_plane, make_control_plane
 
 
 @pytest.fixture
@@ -51,60 +47,42 @@ def backend(deployment: DeploymentConfig) -> Iterator[DuckdbBackend]:
 
 
 def _seed_applied_project(backend: DuckdbBackend):
-    """A project with a snapshot, a finished run + task, and an opened (so
-    on-disk) per-project DB."""
-    pid = uuid4()
-    cfg = make_project_config()
-    backend.project_config.save_intent(pid, cfg)
-    snap = backend.project_config.create_snapshot(
-        pid, cfg, source="api", code_version="t"
-    )
-    run = backend.run.open_run(
-        project_id=pid,
-        config_snapshot_id=snap.id,
-        kind="data_preparation",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
-    )
-    backend.run.complete_run(run.id, status="succeeded", completed_at=datetime.now(UTC))
-    backend.task.bulk_insert_tasks(
-        [TaskWrite(id=TaskId(uuid4()), run_id=run.id, kind="loader_step", node_ref="x")]
-    )
+    """A project's opened (so on-disk) per-project DB and its manifest row."""
+    pid = ProjectId(uuid4())
     backend.open_project_backend(pid)  # materialises data/projects/<pid>/project.duckdb
+    backend.project_layers_manifest.put(
+        project_id=pid, version="v1", manifest_json={"version": "v1"}
+    )
     return pid
 
 
+def _delete(backend: DuckdbBackend, pid: ProjectId) -> None:
+    """The backend half of the deletion service's stages, in order."""
+    with backend.exclusive_project_files(pid):
+        backend.delete_project_records_if_present(pid)
+        backend.remove_project_storage_if_present(pid)
+    backend.remove_project_directory_if_present(pid)
+
+
 @pytest.mark.integration
-def test_delete_project_removes_all_tiers_and_filesystem(
+def test_the_deletion_primitives_remove_all_tiers_and_filesystem(
     backend: DuckdbBackend, tmp_path: Path
 ) -> None:
     pid = _seed_applied_project(backend)
     project_dir = tmp_path / "projects" / str(pid)
     assert project_dir.exists()
     assert pid in backend._project_backends  # noqa: SLF001 — cache assertion
-    assert backend.run.list_for_project(pid)  # a run exists
 
-    backend.delete_project(pid)
+    _delete(backend, pid)
 
-    # Global rows gone.
-    with pytest.raises(UnknownProjectError):
-        backend.project_config.get_project(pid)
-    assert backend.project_config.list_snapshots(pid) == []
-    assert backend.run.list_for_project(pid) == []
+    # The global tier's row gone.
+    assert backend.project_layers_manifest.get(pid) is None
     # Cached connection evicted + on-disk dir removed — including the two flock
     # sidecars, which the wipe deliberately leaves behind (unlinking a file we
     # are holding an flock on leaves it locking an unnamed inode) and the caller
     # removes once it has released them.
     assert pid not in backend._project_backends  # noqa: SLF001
     assert not project_dir.exists()
-
-
-@pytest.mark.integration
-def test_delete_unknown_project_raises(backend: DuckdbBackend) -> None:
-    with pytest.raises(UnknownProjectError):
-        backend.delete_project(uuid4())
 
 
 @pytest.mark.integration
@@ -121,38 +99,32 @@ def test_delete_refused_while_another_process_owns_the_project_db(
     process is a faithful stand-in for the worker holding it in another (see
     ``tests/unit/storage/test_project_lease.py``).
     """
-    pid = uuid4()
-    cfg = make_project_config()
-    backend.project_config.save_intent(pid, cfg)
-    backend.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
+    pid = ProjectId(uuid4())
+    backend.project_layers_manifest.put(
+        project_id=pid, version="v1", manifest_json={"version": "v1"}
+    )
 
     held = ProjectDbLease(_resolve_project_path(deployment, pid), role="worker")
     held.acquire()
     try:
         with pytest.raises(ProjectInUseError) as caught:
-            backend.delete_project(pid)
+            _delete(backend, pid)
     finally:
         held.release()
     # The 409 names the holder rather than claiming "a run is in progress".
     assert f"PID {os.getpid()}" in caught.value.reason
     # Once the owner lets go, the same delete succeeds.
-    backend.delete_project(pid)
-    with pytest.raises(UnknownProjectError):
-        backend.project_config.get_project(pid)
+    _delete(backend, pid)
+    assert backend.project_layers_manifest.get(pid) is None
 
 
 @pytest.mark.integration
-def test_primitives_resume_after_the_authoritative_row_is_gone(
+def test_primitives_resume_after_the_global_row_is_gone(
     backend: DuckdbBackend, tmp_path: Path
 ) -> None:
-    """The failure a ledger alone cannot fix.
-
-    `delete_project` opens with an existence check, so once the authoritative
-    row is deleted a retry raises `UnknownProjectError` and never reaches the
-    files still on disk — a crash mid-deletion orphans the project database and
-    artifacts permanently. The resumable primitives treat "already gone" as done
-    and finish the job, which is what makes a durable stage ledger meaningful.
-    """
+    """A crash after the first stage leaves the files on disk; the resumable
+    primitives treat "already gone" as done and finish the job, which is what
+    makes a durable stage ledger meaningful."""
 
     pid = _seed_applied_project(backend)
     project_dir = tmp_path / "projects" / str(pid)
@@ -162,10 +134,7 @@ def test_primitives_resume_after_the_authoritative_row_is_gone(
     with backend.exclusive_project_files(pid):
         assert backend.delete_project_records_if_present(pid) is True
 
-    # The old entry point is now useless for finishing the job.
-    with pytest.raises(UnknownProjectError):
-        backend.delete_project(pid)
-    assert project_dir.exists(), "the files a naive retry would have abandoned"
+    assert project_dir.exists(), "the files a resume must still remove"
     assert backend.verify_project_absent(pid) == ["project directory"]
 
     # Resume: every stage re-runs, absent targets included.
@@ -193,6 +162,7 @@ def test_primitives_are_no_ops_on_a_project_that_never_existed(
 
 def test_delete_refuses_the_seeded_example_but_not_a_users_copy(
     backend: DuckdbBackend,
+    tmp_path: Path,
 ) -> None:
     """The guard keys on OWNERSHIP, not on the codename.
 
@@ -210,19 +180,20 @@ def test_delete_refuses_the_seeded_example_but_not_a_users_copy(
     )
     from ghsci.settings.examples import LAS_PALMAS_CODENAME
 
-    reconcile_builtin_examples(backend)
+    plane = make_control_plane(tmp_path)
+    reconcile_builtin_examples(backend, plane, backend.project_anchor)
     owner = str(uuid4())
-    ensure_builtin_example(backend, owner)
+    ensure_builtin_example(plane, backend.project_anchor, owner)
 
     projects = [
         p
-        for p in backend.project_config.list_projects()
+        for p in plane.project_config.list_projects()
         if p.codename == LAS_PALMAS_CODENAME
     ]
     seeded = next(p for p in projects if p.owner_id is None)
     copy = next(p for p in projects if p.owner_id == owner)
 
-    client = TestClient(create_app(backend))
+    client = TestClient(attach_workflow_plane(create_app(backend, control_plane=plane)))
     refused = client.delete(f"/api/v1/projects/{seeded.id}")
     assert refused.status_code == 403
 

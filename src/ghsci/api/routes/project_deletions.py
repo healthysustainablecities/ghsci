@@ -74,11 +74,7 @@ def project_deletion_out(operation: ProjectDeletionOperation) -> ProjectDeletion
 
 
 def _load(request: Request, operation_id: str) -> ProjectDeletionOperation:
-    service: ProjectDeletionService | None = getattr(
-        request.app.state, "deletion_service", None
-    )
-    if service is None:
-        raise NotFoundError(f"no deletion operation {operation_id}")
+    service: ProjectDeletionService = request.app.state.deletion_service
     operation = service.get_operation(operation_id)
     if operation is None:
         raise NotFoundError(f"no deletion operation {operation_id}")
@@ -127,8 +123,7 @@ async def resume_project_deletion(
         operation = _load(request, operation_id)
         if operation.stage == "done":
             raise DeletionNotResumableProblem("the deletion already completed")
-        service = getattr(request.app.state, "deletion_service", None)
-        assert service is not None  # noqa: S101 - `_load` returned, so it exists
+        service: ProjectDeletionService = request.app.state.deletion_service
         service.reopen(operation_id)
         reloaded = service.get_operation(operation_id)
         return project_deletion_out(reloaded or operation)

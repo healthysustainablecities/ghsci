@@ -45,6 +45,8 @@ from collections.abc import Iterator  # noqa: E402
 
 import pytest  # noqa: E402
 
+from ghsci.storage.sqlite.backend import SqliteControlPlane  # noqa: E402
+
 # Under GitHub Actions a failed test is also written as an annotation, so the
 # checks tab names it: see tests/_support/github_annotations.py.
 from tests._support.github_annotations import (  # noqa: E402, F401
@@ -266,3 +268,14 @@ def _load_hypothesis_profile() -> None:
 
 
 _load_hypothesis_profile()
+
+
+@pytest.fixture
+def plane(tmp_path: pathlib.Path) -> Iterator[SqliteControlPlane]:
+    """An ephemeral control plane, for tests that drive ``Orchestrator`` through
+    ``tests._support.progress.plane_progress``."""
+    control = SqliteControlPlane(tmp_path / "control.sqlite")
+    try:
+        yield control
+    finally:
+        control.close()

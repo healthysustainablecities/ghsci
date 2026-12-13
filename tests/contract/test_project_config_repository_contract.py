@@ -1,12 +1,7 @@
 """Tier 3 — ``ProjectConfigRepository`` contract test.
 
-Runs against **both** control-plane backends. DuckDB is the current one;
-SQLite is the one the global tier is moving to
-(``docs/adr/0003-server-owned-project-workflow.md`` §6.3), and the move is only
-safe if the same contract holds on both before anything switches over.
-
-The project *analytical* tier is unaffected and stays DuckDB-only per
-``docs/adr/0001-eliminate-in-memory-storage-adapter.md``.
+Runs against the SQLite control plane, the only implementation: the plane owns
+projects, drafts and snapshots in both editions (ADR 0026).
 """
 
 from __future__ import annotations
@@ -30,12 +25,12 @@ from ghsci.storage.interfaces.project_config import (
     UnknownSnapshotError,
 )
 from ghsci.testing import make_population_source, make_project_config
-from tests._support.control_plane import CONTROL_PLANE_BACKENDS, control_plane
+from tests._support.control_plane import control_plane
 
 
-@pytest.fixture(params=CONTROL_PLANE_BACKENDS)
-def repo(request: Any, tmp_path: Path) -> Iterator[Any]:
-    with control_plane(request.param, tmp_path) as backend:
+@pytest.fixture
+def repo(tmp_path: Path) -> Iterator[Any]:
+    with control_plane("sqlite", tmp_path) as backend:
         yield backend.project_config
 
 
@@ -355,7 +350,7 @@ def test_save_draft_uniquifies_default_codename_on_insert(repo: Any) -> None:
 def test_save_intent_rejects_duplicate_codename(repo: Any) -> None:
     """``save_intent`` is the COMMITTED (apply) path, where codename is a
     meaningful identity. A new project whose codename another project already
-    holds is a typed 409 (``PreconditionFailedError``) — not a raw DuckDB
+    holds is a typed 409 (``PreconditionFailedError``) — not a raw
     UNIQUE 500 and not a silent overwrite. (Contrast ``save_draft`` above, which
     uniquifies for the permissive authoring path.) Inside ``open_apply_atomic``
     the raise rolls back the whole apply, so no orphan project is created."""
@@ -565,13 +560,12 @@ def test_an_uncontested_codename_leaves_the_draft_untouched(repo: Any) -> None:
 @pytest.mark.contract
 def test_a_repository_mints_uuidv7_ids(repo: Any) -> None:
     """Ids the repository generates itself are UUIDv7 — asserted through a real
-    backend, on every control plane, rather than by reading the source.
+    backend rather than by reading the source.
 
     `tests/unit/test_row_ids.py` proves `new_row_id` returns v7 and that no
     repository calls `uuid4` any more. Neither shows that the two are connected:
     a repository could take the id from its caller, or from a helper the sweep
-    missed. This closes that gap, and it is the property the Postgres edition
-    depends on — a random primary key inserts at a random B-tree leaf.
+    missed. This closes that gap.
 
     `pid` stays `uuid4()`: it is supplied by the caller here, so it says nothing
     about what the repository mints.

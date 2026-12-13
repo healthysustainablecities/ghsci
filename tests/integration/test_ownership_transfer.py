@@ -6,7 +6,7 @@ boundary file fails with a path error — because the file still sits under the
 *old* owner's upload root, outside the new owner's sandbox.
 
 So the claims are: the referenced uploads land in the destination root, the
-draft is rewritten to point at them, both ownership records agree, and a
+draft is rewritten to point at them, the new owner owns it, and a
 transfer interrupted part-way resumes rather than restarting or duplicating.
 Plus the two refusals — a running workflow, and a destination that cannot hold
 projects.
@@ -26,6 +26,7 @@ from ghsci.storage.interfaces.isolation import TransferOperation
 from ghsci.storage.interfaces.workflow import WorkflowRunRow
 from ghsci.storage.manager import StorageManager
 from ghsci.uploads import user_uploads_root
+from tests._support.backends import CONTRACT_BACKENDS
 
 pytestmark = pytest.mark.integration
 
@@ -58,9 +59,9 @@ def manager(deployment: DeploymentConfig):  # type: ignore[no-untyped-def]
 def _service(deployment: DeploymentConfig, manager: StorageManager):  # type: ignore[no-untyped-def]
     control = manager.open_control_plane()
     return OwnershipTransferService(
-        backend=manager.open_global_backend(),
+        projects=control.project_config,
+        anchor=manager.open_maintenance_backend().project_anchor,
         isolation=control.isolation,
-        mirror=control.project_config,
         workflows=control.workflow,
         uploads_dir=deployment.storage.uploads_dir,
         now=lambda: NOW,
@@ -76,17 +77,6 @@ def _project_with_upload(
     boundary.write_bytes(b"\x00gpkg-payload")
 
     project_id = uuid.uuid4()
-    manager.open_global_backend().project_config.save_draft(
-        project_id,
-        name="Turin",
-        codename="turin",
-        config={"region": {"path": str(boundary)}},
-        create_if_absent=True,
-        owner_id=owner,
-    )
-    # The control-plane mirror is lazy, and these tests write ledger/workflow
-    # rows whose foreign keys point at it. The service bridges this itself;
-    # setup that reaches past the service has to do it explicitly.
     manager.open_control_plane().project_config.save_draft(
         project_id,
         name="Turin",
@@ -99,7 +89,7 @@ def _project_with_upload(
 
 
 def _owner(manager: StorageManager, project_id: str) -> str | None:
-    for record in manager.open_global_backend().project_config.list_projects():
+    for record in manager.open_control_plane().project_config.list_projects():
         if str(record.id) == project_id:
             return record.owner_id  # type: ignore[no-any-return]
     raise AssertionError(project_id)
@@ -135,16 +125,14 @@ def test_the_draft_points_at_the_new_path(
         project_id, dst_owner_id=BOB, idempotency_key="k1"
     )
 
-    draft = manager.open_global_backend().project_config.get_draft(
-        uuid.UUID(project_id)
-    )
+    draft = manager.open_control_plane().project_config.get_draft(uuid.UUID(project_id))
     assert draft is not None
     path = draft["region"]["path"]
     assert str(user_uploads_root(deployment.storage.uploads_dir, BOB)) in path
     assert Path(path).exists()
 
 
-def test_both_ownership_records_agree_afterwards(
+def test_the_new_owner_owns_the_project_afterwards(
     deployment: DeploymentConfig, manager: StorageManager
 ) -> None:
     project_id, _ = _project_with_upload(deployment, manager, ALICE)
@@ -155,11 +143,6 @@ def test_both_ownership_records_agree_afterwards(
 
     assert operation.state == "done"
     assert _owner(manager, project_id) == BOB
-    mirrored = {
-        str(r.id): r.owner_id
-        for r in manager.open_control_plane().project_config.list_projects()
-    }
-    assert mirrored.get(project_id) == BOB
 
 
 def test_a_retry_resumes_the_same_operation(
@@ -208,7 +191,7 @@ def test_an_interrupted_transfer_resumes_rather_than_restarting(
     service._copy_assets(
         operation,
         service._plan_moves(  # noqa: SLF001
-            manager.open_global_backend().project_config.get_draft(
+            manager.open_control_plane().project_config.get_draft(
                 uuid.UUID(project_id)
             ),
             ALICE,
@@ -289,7 +272,7 @@ def test_a_destination_codename_collision_writes_nothing(
     project_id, alice_boundary = _project_with_upload(deployment, manager, ALICE)
     _bob_project, bob_boundary = _project_with_upload(deployment, manager, BOB)
     bob_boundary.write_bytes(b"bob-original")
-    before = manager.open_global_backend().project_config.get_draft(
+    before = manager.open_control_plane().project_config.get_draft(
         uuid.UUID(project_id)
     )
 
@@ -301,7 +284,7 @@ def test_a_destination_codename_collision_writes_nothing(
     assert caught.value.code == "destination_codename_conflict"
     assert _owner(manager, project_id) == ALICE
     assert (
-        manager.open_global_backend().project_config.get_draft(uuid.UUID(project_id))
+        manager.open_control_plane().project_config.get_draft(uuid.UUID(project_id))
         == before
     )
     assert alice_boundary.exists()
@@ -335,7 +318,7 @@ def test_a_collision_after_preflight_cannot_overwrite_or_rewrite(
     monkeypatch.setattr(
         service, "_assert_destination_available", lambda record, owner: None
     )
-    before = manager.open_global_backend().project_config.get_draft(
+    before = manager.open_control_plane().project_config.get_draft(
         uuid.UUID(project_id)
     )
 
@@ -347,7 +330,7 @@ def test_a_collision_after_preflight_cannot_overwrite_or_rewrite(
     assert caught.value.code == "destination_codename_conflict"
     assert _owner(manager, project_id) == ALICE
     assert (
-        manager.open_global_backend().project_config.get_draft(uuid.UUID(project_id))
+        manager.open_control_plane().project_config.get_draft(uuid.UUID(project_id))
         == before
     )
     assert bob_boundary.read_bytes() == b"bob-must-survive"
@@ -417,3 +400,63 @@ def test_an_owner_with_an_inflight_transfer_is_found_in_either_direction(
     assert isolation.active_transfer_for_owner(ALICE) is not None
     assert isolation.active_transfer_for_owner(BOB) is not None
     assert isolation.active_transfer_for_owner(str(uuid.uuid4())) is None
+
+
+@pytest.mark.parametrize("backend_kind", CONTRACT_BACKENDS)
+def test_a_transfer_stored_mid_way_by_the_old_code_resumes(
+    backend_kind: str, tmp_path: Path, deployment: DeploymentConfig
+) -> None:
+    """Spec D8: the old code stored ``duck_updated`` once the global store had
+    the new owner and draft; the import copied those into the plane. Resuming
+    ensures the anchor and finishes: plane and anchor both name the
+    destination."""
+
+    from ghsci.storage.ids import ProjectId
+    from ghsci.storage.interfaces.project_config import ProjectRecord
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
+    from tests._support.backends import open_backend, postgres_anchor
+
+    with open_backend(backend_kind, tmp_path / "backend") as backend:
+        plane = SqliteControlPlane(tmp_path / "control.sqlite")
+        try:
+            pid = ProjectId(uuid.uuid4())
+            record = plane.project_config.save_draft(
+                pid,
+                name="Turin",
+                codename="turin",
+                config={},
+                create_if_absent=True,
+                owner_id=BOB,
+            )
+            backend.project_anchor.ensure(
+                ProjectRecord(**{**record.model_dump(), "owner_id": ALICE})
+            )
+            operation = plane.isolation.start_transfer(
+                TransferOperation(
+                    id=str(uuid.uuid4()),
+                    project_id=str(pid),
+                    src_owner_id=ALICE,
+                    dst_owner_id=BOB,
+                    state="duck_updated",
+                    idempotency_key="k1",
+                    created_at=NOW,
+                    updated_at=NOW,
+                )
+            )
+
+            resumed = OwnershipTransferService(
+                projects=plane.project_config,
+                anchor=backend.project_anchor,
+                isolation=plane.isolation,
+                workflows=plane.workflow,
+                uploads_dir=deployment.storage.uploads_dir,
+                now=lambda: NOW,
+            ).transfer(str(pid), dst_owner_id=BOB, idempotency_key="k1")
+
+            assert resumed.id == operation.id
+            assert resumed.state == "done"
+            assert plane.project_config.get_project(pid).owner_id == BOB
+            if backend_kind == "postgres":
+                assert postgres_anchor(backend, pid) == (BOB, True)
+        finally:
+            plane.close()

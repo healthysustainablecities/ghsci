@@ -85,12 +85,17 @@ def seed_fixture(
     backend.close()
     backend = open_backend(schema)
     try:
-        from ghsci.testing.factories import make_project_config
+        from datetime import UTC, datetime
 
-        config = make_project_config(codename=f"cert-{scale}")
-        backend.project_config.save_intent(project_id, config)
-        backend.project_config.create_snapshot(
-            project_id, config, source="api", code_version="certification-v1"
+        from ghsci.storage.interfaces.project_config import ProjectRecord
+
+        backend.project_anchor.ensure(
+            ProjectRecord(
+                id=project_id,
+                codename=f"cert-{scale}",
+                name="Certification",
+                created_at=datetime.now(UTC),
+            )
         )
         pb = backend.open_project_backend(project_id)
         pb.indicator_catalog.sync(indicator_registry.to_manifest())

@@ -22,16 +22,19 @@ from ghsci.api import create_app
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
-from tests._support.workflow_plane import attach_workflow_plane
+from tests._support.workflow_plane import attach_workflow_plane, make_control_plane
 
 
 @contextmanager
 def _seeded(tmp_path: Path) -> Iterator[tuple[TestClient, Any, ProjectId]]:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(attach_workflow_plane(create_app(backend), tmp_path))
+        plane = make_control_plane(tmp_path)
+        client = TestClient(
+            attach_workflow_plane(create_app(backend, control_plane=plane))
+        )
         pid = ProjectId(uuid4())
         cfg = make_project_config()
-        backend.project_config.save_intent(pid, cfg)
+        plane.project_config.save_intent(pid, cfg)
         yield client, backend, pid
 
 

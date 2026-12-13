@@ -141,7 +141,7 @@ The architecture is documentation-first; every commitment is a *claim* until exe
 
 ### Canonical data model claims tested
 
-- **Two-tier database boundary** — runs/tasks land in the global orchestration DB; canonical state in the project spatial DB; FK references work across the boundary.
+- **Two-tier database boundary** — (historical: workflow runs now land in the control plane, ADR 0026) runs/tasks landed in the global orchestration DB; canonical state in the project spatial DB; FK references work across the boundary.
 - **Current-row uniqueness** on `feature` and `observation` enforced via repository invariant under concurrent writes. Tests: stress test with two concurrent ingestion attempts of the same source.
 - **Reprojection policy** — the legacy `ghs_pop_2023a` **upload** preset arrives in Mollweide (ESRI:54009); Standardized COG records source CRS in `metadata_json.crs`; observations land in EPSG:4326 via the zonal-stats step. (The `ghsl_ghs_pop_r2023a` **auto-fetch** arrives on that same Mollweide grid and `worldpop_r2025a` in WGS84; neither fetch reprojects. See Inputs above.) Tests: confirm no kernel reprojects.
 - **JSON-column policy** — confirm planner / sync / worker code branches on no JSON columns; only on typed columns.

@@ -5,6 +5,7 @@
   editions carry their own performance certification)
 - **Date:** 2026-08-24
 - **Deciders:** Rossano (owner)
+- **Note:** Superseded in part by [ADR 0026](0026-control-plane-owns-projects.md): projects, drafts and snapshots now live in the control plane, and the global `runs`/`tasks` ledger is gone.
 - **Design reference:** [`docs/architecture/v2/README.md`](../architecture/v2/README.md)
   §5.9 (code topology), §7 (roadmap), §8 (rollout gates), §9 (risks)
 - **Related:** ADR 0001 (contract tests over a real backend), ADR 0003 (names the

@@ -19,12 +19,15 @@ from fastapi.testclient import TestClient
 from ghsci.api import create_app
 from ghsci.settings.deployment import CorsSettings
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import make_control_plane
 
 
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
     with duckdb_backend(tmp_path) as backend:
-        yield TestClient(create_app(backend))
+        yield TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
 
 
 @pytest.fixture
@@ -34,6 +37,7 @@ def cross_origin_client(tmp_path: Path) -> Iterator[TestClient]:
         yield TestClient(
             create_app(
                 backend,
+                control_plane=make_control_plane(tmp_path),
                 cors=CorsSettings(allow_origins=["https://example.com"]),
             )
         )

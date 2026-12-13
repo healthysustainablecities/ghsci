@@ -34,7 +34,7 @@ def test_only_shipped_languages_are_accepted() -> None:
 def test_editing_the_report_makes_only_the_report_stale() -> None:
     """Fingerprints decide whether each phase is current; the report text is
     part of the report's alone."""
-    service = AnalysisStateService(cast(Any, None))
+    service = AnalysisStateService(cast(Any, None), cast(Any, None))
     base = make_project_config()
     edited = base.model_copy(
         update={

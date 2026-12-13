@@ -4,6 +4,7 @@
 - **Date:** 2026-08-07
 - **Deciders:** Rossano (owner)
 - **Context for:** `docs/architecture/21_MULTI_USER.md` §8
+- **Note:** Superseded in part by [ADR 0026](0026-control-plane-owns-projects.md): projects, drafts and snapshots now live in the control plane, and the global `runs`/`tasks` ledger is gone.
 - **Related:** ADR 0003 (which names a second API process as a topology trigger),
   ADR 0004 (multi-user authentication)
 

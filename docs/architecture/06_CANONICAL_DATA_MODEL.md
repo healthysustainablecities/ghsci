@@ -126,7 +126,7 @@ erDiagram
     REPORT_RUN ||--o{ FILE_ASSET : produces
 ```
 
-The diagram shows the **per-project spatial DB** only. Global tables (`projects`, `project_config_snapshot`, `runs`, `tasks`) reference per-project records via application-level identifiers (see [`02_DATABASE_ARCHITECTURE.md`](02_DATABASE_ARCHITECTURE.md)).
+The diagram shows the **per-project spatial DB** only. Control-plane tables (`projects`, `project_config_snapshot`, workflow runs; ADR 0026) reference per-project records via application-level identifiers (see [`02_DATABASE_ARCHITECTURE.md`](02_DATABASE_ARCHITECTURE.md)).
 
 ## Global `project_config_snapshot`
 

@@ -18,38 +18,31 @@ Nothing here mirrors `DuckdbBackend`'s shape, and the differences are the point:
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 
-from psycopg.errors import NoDataFound
-
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.storage._incident_completion import IncidentCompletionMixin
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
-from ghsci.storage.interfaces.incident import IncidentRepository as _IncidentRepo
+from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
-    ProjectConfigRepository,
-    ProjectInUseError,
-    UnknownProjectError,
+    EXPORT_PROJECT_COLUMNS,
+    ConfigSnapshot,
+    ProjectExport,
+    project_export,
 )
 from ghsci.storage.interfaces.project_layers_manifest import (
     ProjectLayersManifestRepository,
 )
-from ghsci.storage.interfaces.run import RunRepository
-from ghsci.storage.interfaces.task import TaskRepository
 from ghsci.storage.project_lifecycle import ProjectLifecycle
 from ghsci_server.storage_postgres._connection import PostgresConnections
-from ghsci_server.storage_postgres.incident import PostgresIncidentRepository
+from ghsci_server.storage_postgres._rows import dict_cursor
+from ghsci_server.storage_postgres.project_anchor import PostgresProjectAnchor
 from ghsci_server.storage_postgres.project_backend import PostgresProjectBackend
-from ghsci_server.storage_postgres.project_config import (
-    PostgresProjectConfigRepository,
-)
 from ghsci_server.storage_postgres.project_layers_manifest import (
     PostgresProjectLayersManifestRepository,
 )
-from ghsci_server.storage_postgres.run import PostgresRunRepository
-from ghsci_server.storage_postgres.task import PostgresTaskRepository
 
 #: Every table carrying ``project_id``, ordered children before parents.
 #:
@@ -77,9 +70,7 @@ _PROJECT_TABLES_CHILD_FIRST: tuple[str, ...] = (
     "phase_output_marker",
     "project_layers_manifest",
     "report_run",
-    "incidents",
     # Then the rows those referenced.
-    "runs",
     "indicator_result_generation",
     "indicator_result_set",
     "file_asset",
@@ -92,7 +83,7 @@ _PROJECT_TABLES_CHILD_FIRST: tuple[str, ...] = (
 )
 
 
-class PostgresBackend(IncidentCompletionMixin):
+class PostgresBackend:
     """Global handle over one Postgres deployment.
 
     `schema` names the deployment, not a project — ADR 0008 D1. It exists as a
@@ -147,14 +138,11 @@ class PostgresBackend(IncidentCompletionMixin):
             self.project_lifecycle = (
                 ProjectLifecycle(deployment) if deployment is not None else None
             )
-            self.project_config: ProjectConfigRepository = (
-                PostgresProjectConfigRepository(self._connections)
-            )
-            self.run: RunRepository = PostgresRunRepository(self._connections)
-            self.task: TaskRepository = PostgresTaskRepository(self._connections)
-            self.incident: _IncidentRepo = PostgresIncidentRepository(self._connections)
             self.project_layers_manifest: ProjectLayersManifestRepository = (
                 PostgresProjectLayersManifestRepository(self._connections)
+            )
+            self.project_anchor: ProjectAnchor = PostgresProjectAnchor(
+                self._connections
             )
         except BaseException:
             self._connections.close()
@@ -198,47 +186,50 @@ class PostgresBackend(IncidentCompletionMixin):
 
     # -- project lifecycle --------------------------------------------
 
-    def delete_project(self, project_id: ProjectId) -> None:
-        """Delete a project's rows across both tiers, plus its artifacts.
-
-        The DuckDB backend deletes a FILE. Under D1 there is no file, so this
-        is row deletion across every table carrying `project_id` — done as
-        explicit ordered DELETEs rather than `ON DELETE CASCADE`, which is the
-        decision migration 0002 deliberately left open ("a wrong cascade
-        deletes data silently"). Explicit means every table is named in code
-        where a reviewer can see it, and a table added later without being
-        added here fails loudly on its foreign key instead of quietly leaking
-        or quietly cascading. `test_delete_project_removes_every_project_row`
-        holds that line by seeding a row in every one of them.
-
-        One transaction, where the baseline needs two: it splits because
-        DuckDB v1.x rejects a parent DELETE whose children went in the same
-        transaction, and Postgres checks the constraint against the
-        transaction's own view.
-
-        No file-lock claim, because there is no file to claim. The refusal the
-        baseline derives from `flock` evidence has no Postgres equivalent; the
-        API layer's own busy check is what guards this path.
-        """
-        self.project_config.get_project(project_id)  # → UnknownProjectError
-        with self.unit_of_work():
-            self._delete_project_rows(project_id)
-        if self.project_lifecycle is not None:
-            self.project_lifecycle.remove_all(project_id)
-
     def reset_project(self, project_id: ProjectId) -> None:
         """Wipe a project's DATA, keep its identity.
 
-        Everything `delete_project` removes except the `projects` row, its
+        Everything `delete_project_records_if_present` and the storage stage
+        remove except the `projects` row, its
         config snapshots, and its incidents — so a later apply re-ingests from
         scratch against the same project. Artifacts go except `runs/`, which
-        the surviving incident rows point at by URI.
+        the surviving incident rows point at by URI. Project existence is the
+        caller's check (spec D5).
         """
-        self.project_config.get_project(project_id)  # → UnknownProjectError
         with self.unit_of_work():
             self._delete_project_rows(project_id, keep_identity=True)
         if self.project_lifecycle is not None:
             self.project_lifecycle.remove_data_keeping_diagnostics(project_id)
+
+    def export_projects(self) -> list[ProjectExport]:
+        """Read through the maintenance login: the restricted application role
+        is under row-level security and would see one principal's projects."""
+        with self._connections.connection() as conn, dict_cursor(conn) as cur:
+            cur.execute(
+                "SELECT id, project_id, config_version, config_hash, config_json, "
+                "resolved_sources_json, source, code_version, created_by, "
+                "created_at FROM project_config_snapshot ORDER BY config_version"
+            )
+            snapshots: dict[str, list[ConfigSnapshot]] = {}
+            for row in cur.fetchall():
+                # JSONB comes back parsed; the port carries JSON text.
+                snapshot = ConfigSnapshot(
+                    **{
+                        **row,
+                        "config_json": json.dumps(row["config_json"]),
+                        "resolved_sources_json": json.dumps(
+                            row["resolved_sources_json"]
+                        ),
+                    }
+                )
+                snapshots.setdefault(str(snapshot.project_id), []).append(snapshot)
+            cur.execute(
+                f"SELECT {EXPORT_PROJECT_COLUMNS} FROM projects ORDER BY id"  # noqa: S608 - constant
+            )
+            return [
+                project_export(row, snapshots.get(str(row["id"]), []))
+                for row in cur.fetchall()
+            ]
 
     def purge_global_state(self) -> None:
         """Delete every application row, preserving schema and `_migration`.
@@ -262,21 +253,9 @@ class PostgresBackend(IncidentCompletionMixin):
             conn.execute("SELECT purge_project_data()")
 
     def delete_indicator_results(self, project_id: ProjectId) -> int:
-        """Every indicator result for one project; features and config kept."""
-        self.project_config.get_project(project_id)  # → UnknownProjectError
+        """Every indicator result for one project; features and config kept.
+        Project existence is the caller's check (spec D5)."""
         return int(self.open_project_backend(project_id).indicator_result.delete_all())
-
-    def delete_all_indicator_results(self) -> int:
-        """The same, across every project. Idempotent.
-
-        No "was the database ever materialized" skip: the baseline needs one so
-        it does not create an empty DuckDB file per project, and D1 has no
-        per-project file to create.
-        """
-        return sum(
-            int(self.open_project_backend(record.id).indicator_result.delete_all())
-            for record in self.project_config.list_projects()
-        )
 
     def close_all_project_backends(self) -> None:
         """Nothing to close. `open_project_backend` builds a fresh handle that
@@ -285,42 +264,16 @@ class PostgresBackend(IncidentCompletionMixin):
 
     # --- Resumable deletion primitives -------------------------------
     #
-    # The same split the baseline documents: `delete_project` above is one
-    # existence-checked orchestration, unusable as a resumable stage because a
-    # retry after the authoritative row is gone raises `UnknownProjectError`.
-    # These pieces each treat an absent target as done.
+    # The same split the baseline documents: these pieces each treat an absent
+    # target as done, so a stage can replay.
 
     @contextmanager
     def exclusive_project_files(self, project_id: ProjectId) -> Iterator[None]:
-        """Refuse on evidence of a live launcher, then yield.
-
-        The baseline's claim is a `flock` on the project database file. Under
-        D1 there is no file, so the evidence is the same witness
-        `reconcile_orphaned` consults in reverse: a non-terminal run whose
-        launcher's advisory lock is still granted in `pg_locks` means a live
-        process may write project rows, and the deletion parks (`blocked`)
-        instead of racing it.
+        """Nothing to claim: under D1 there is no project file. What says a
+        project is busy on this edition is the control plane — the deletion
+        service refuses while it holds a non-terminal workflow for the project.
         """
-        # ponytail: check-then-yield, no lock held for the block. The delete
-        # transaction + FKs arbitrate any race; a per-project advisory lock is
-        # the upgrade if one is ever observed.
-        with self._connections.connection() as conn:
-            cur = conn.execute(
-                "SELECT id FROM runs WHERE project_id = %s "
-                "AND status IN ('pending', 'running') "
-                "AND launcher_lock_key IS NOT NULL AND EXISTS ("
-                "  SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' "
-                "  AND l.granted AND l.objsubid = 1 "
-                "  AND l.classid = ((launcher_lock_key >> 32) & x'FFFFFFFF'::bigint)::oid "
-                "  AND l.objid = (launcher_lock_key & x'FFFFFFFF'::bigint)::oid) "
-                "LIMIT 1",
-                (project_id,),
-            )
-            row = cur.fetchone()
-        if row is not None:
-            raise ProjectInUseError(
-                str(project_id), reason=f"run {row[0]} has a live launcher"
-            )
+        del project_id
         yield
 
     def compact_project_storage(self, project_id: ProjectId) -> tuple[int, int]:
@@ -331,12 +284,11 @@ class PostgresBackend(IncidentCompletionMixin):
     def delete_project_records_if_present(self, project_id: ProjectId) -> bool:
         """Every global-tier row for the project; absent rows are success.
 
-        One transaction where the baseline needs two (Postgres checks FKs
-        against the transaction's own view), so a crash leaves either
-        everything or nothing of this stage.
+        One transaction, so a crash leaves either everything or nothing of
+        this stage.
         """
         with self.unit_of_work():
-            return self._delete_project_rows(project_id, if_present=True)
+            return self._delete_project_rows(project_id)
 
     def remove_project_storage_if_present(self, project_id: ProjectId) -> None:
         """Project directory contents and artifacts, keeping lease sidecars.
@@ -356,19 +308,11 @@ class PostgresBackend(IncidentCompletionMixin):
     def verify_project_absent(self, project_id: ProjectId) -> list[str]:
         """What, if anything, this tier still holds for the project."""
         remaining: list[str] = []
-        try:
-            self.project_config.get_project(project_id)
-        except UnknownProjectError:
-            pass
-        else:
-            remaining.append("projects row")
         with self._connections.connection() as conn:
-            cur = conn.execute(
-                "SELECT count(*) FROM runs WHERE project_id = %s", (project_id,)
-            )
-            row = cur.fetchone()
-        if row is not None and int(row[0]):
-            remaining.append(f"{int(row[0])} runs")
+            if conn.execute(
+                "SELECT 1 FROM projects WHERE id = %s", (project_id,)
+            ).fetchone():
+                remaining.append("projects row")
         if self.project_lifecycle is not None:
             if self.project_lifecycle.project_dir(project_id).exists():
                 remaining.append("project directory")
@@ -381,13 +325,10 @@ class PostgresBackend(IncidentCompletionMixin):
         project_id: ProjectId,
         *,
         keep_identity: bool = False,
-        if_present: bool = False,
     ) -> bool:
-        """The ordered deletes the lifecycle methods share.
-
-        `tasks` is first and is keyed through `runs` rather than `project_id`,
-        because it does not carry one — it is reached by its run. Returns
-        whether the authoritative row existed (meaningful under `if_present`).
+        """The ordered deletes the lifecycle methods share. Returns whether
+        the ``projects`` anchor existed; an absent one is not an error, since
+        project existence is the caller's check against the plane (spec D5).
         """
         # The narrow database operation owns DDL and fixed-table deletes; the
         # adapter's unit of work preserves rollback with surrounding work.
@@ -395,13 +336,9 @@ class PostgresBackend(IncidentCompletionMixin):
             "_delete_project_rows must run inside unit_of_work()"
         )
         with self._connections.connection() as conn:
-            try:
-                row = conn.execute(
-                    "SELECT delete_project_data(%s, %s, %s)",
-                    (project_id, keep_identity, if_present),
-                ).fetchone()
-            except NoDataFound as exc:
-                raise UnknownProjectError(str(project_id)) from exc
+            row = conn.execute(
+                "SELECT delete_project_data(%s, %s, true)", (project_id, keep_identity)
+            ).fetchone()
         assert row is not None
         return bool(row[0])
 

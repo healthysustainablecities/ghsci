@@ -21,8 +21,10 @@ from ghsci.indicators._input_cache import RunScopedInputCache
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.settings import RegionFromBounds
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.progress import plane_progress
 from tests._support.real_chain import (
     POPULATION_DENSITY_SLUGS,
     build_real_orchestrator,
@@ -44,7 +46,7 @@ def backends(tmp_path: Path) -> Iterator[tuple[Any, Any, ProjectId]]:
 
 @pytest.mark.integration
 def test_cached_and_uncached_workers_agree_on_fingerprint_and_values(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     global_backend, project_backend, project_id = backends
     config = make_project_config(
@@ -55,14 +57,14 @@ def test_cached_and_uncached_workers_agree_on_fingerprint_and_values(
             preset="ghs_pop_2023a", params={"year": 2020}
         ),
     )
-    global_backend.project_config.save_intent(project_id, config)
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, config)
+    snap = plane.project_config.create_snapshot(
         project_id, config, source="api", code_version="test"
     )
     seeded = seed_real_chain_backend(project_backend)
     raster = write_population_raster(tmp_path / "pop.tif", **_RASTER_KWARGS)
     ingest = build_real_orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snap.id,

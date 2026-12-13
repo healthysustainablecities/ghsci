@@ -17,7 +17,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -69,9 +69,9 @@ def started() -> list[str]:
 
 @pytest.fixture
 def app(backend_kind: str, tmp_path: Path, started: list[str]) -> Iterator[FastAPI]:
-    # A real global tier as well as the control plane: the route reads project
-    # identity and the draft from the former and plans against the latter, and
-    # faking either would hide the foreign key between them.
+    # A real global tier as well as the control plane: the route reads the
+    # project and plans against the plane, then ensures the project's anchor
+    # in the former — faking it would hide the Postgres edition's foreign keys.
     with open_backend(backend_kind, tmp_path / "backend") as backend:
         yield from _app(tmp_path, started, backend)
 
@@ -89,6 +89,7 @@ def _app(tmp_path: Path, started: list[str], duck: Any) -> Iterator[FastAPI]:
     instance.include_router(router)
     instance.include_router(runs_router)
     instance.dependency_overrides[get_backend] = lambda: duck
+    instance.state.backend = duck
     instance.state.control_plane = plane
     instance.state.phase_registry = registry
     instance.state.analysis_state = _AnalysisState()
@@ -116,16 +117,12 @@ def client(app: FastAPI) -> TestClient:
 
 @pytest.fixture
 def project(app: FastAPI) -> str:
-    """Seeded in the DuckDB tier, which is where project identity lives today.
-
-    The route mirrors it into the control plane, so seeding both here would hide
-    whether that mirroring actually happens.
-    """
+    """Seeded in the control plane, which owns projects."""
     from ghsci.storage.ids import ProjectId
 
     pid = ProjectId(uuid4())
     config = make_project_config(name="Las Palmas", codename="las-palmas")
-    app.dependency_overrides[get_backend]().project_config.save_draft(
+    app.state.control_plane.project_config.save_draft(
         pid,
         name="Las Palmas",
         codename="las-palmas",
@@ -283,9 +280,11 @@ def test_analysis_freshness_reads_workflow_publications_not_legacy_runs(
     phases = {p.phase_key: p for p in plane.workflow.list_phases(workflow.id)}
     backend = app.dependency_overrides[get_backend]()
     config = ProjectConfig.model_validate(
-        backend.project_config.get_draft(workflow.project_id)
+        plane.project_config.get_draft(workflow.project_id)
     )
-    desired = AnalysisStateService(backend).compute_fingerprints(config)
+    desired = AnalysisStateService(backend, cast(Any, None)).compute_fingerprints(
+        config
+    )
     now = datetime.now(UTC)
 
     for generation, (key, fingerprint) in enumerate(
@@ -432,9 +431,11 @@ def test_state_backfills_phases_the_served_run_does_not_carry(
     phases = {p.phase_key: p for p in plane.workflow.list_phases(workflow.id)}
     backend = app.dependency_overrides[get_backend]()
     config = ProjectConfig.model_validate(
-        backend.project_config.get_draft(workflow.project_id)
+        plane.project_config.get_draft(workflow.project_id)
     )
-    desired = AnalysisStateService(backend).compute_fingerprints(config)
+    desired = AnalysisStateService(backend, cast(Any, None)).compute_fingerprints(
+        config
+    )
     now = datetime.now(UTC)
 
     # Drive the first workflow to a published, succeeded end state by hand —
@@ -526,7 +527,7 @@ def test_an_incomplete_draft_does_not_break_the_workflow_polls(
     workflow kept executing. Freshness is simply unanswerable: phases render
     'unavailable', execution state keeps flowing."""
     created = _post(client, project).json()
-    app.dependency_overrides[get_backend]().project_config.save_draft(
+    app.state.control_plane.project_config.save_draft(
         project,
         name="Las Palmas",
         codename="las-palmas",

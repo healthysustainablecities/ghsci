@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -20,17 +21,21 @@ from ghsci.api import create_app
 from ghsci.storage.ids import ConfigSnapshotId, IngestionRunId, ProjectId, RunId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from tests._support.duckdb_backend import duckdb_backend
-from tests._support.workflow_plane import attach_workflow_plane
+from tests._support.workflow_plane import attach_workflow_plane, make_control_plane
 
 
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
     with duckdb_backend(tmp_path) as backend:
-        yield TestClient(attach_workflow_plane(create_app(backend), tmp_path))
+        yield TestClient(
+            attach_workflow_plane(
+                create_app(backend, control_plane=make_control_plane(tmp_path))
+            )
+        )
 
 
-def _seed_project(backend: GlobalBackend, pid: str) -> None:
-    backend.project_config.save_draft(
+def _seed_project(plane: Any, pid: str) -> None:
+    plane.project_config.save_draft(
         ProjectId(UUID(pid)),
         name="Mini",
         codename="mini",
@@ -83,7 +88,7 @@ def test_assets_listing_joins_citation_and_filters_by_zone(
 ) -> None:
     pid = str(uuid4())
     backend = client.app.state.backend
-    _seed_project(backend, pid)
+    _seed_project(client.app.state.control_plane, pid)
     ids = _seed_assets(backend, pid)
 
     raw = client.get(f"/api/v1/projects/{pid}/assets", params={"zone": "raw"})
@@ -116,7 +121,7 @@ def test_assets_listing_dedupes_to_latest_run_per_source(client: TestClient) -> 
 
     pid = str(uuid4())
     backend = client.app.state.backend
-    _seed_project(backend, pid)
+    _seed_project(client.app.state.control_plane, pid)
     pb = backend.open_project_backend(ProjectId(UUID(pid)))
     src = pb.source_catalog.register_or_get_source(
         slot_name="population",
@@ -163,7 +168,7 @@ def test_assets_listing_exposes_source_spatial_and_ingest_blocks(
     whether the copy is still good, and whether the ingest actually worked."""
     pid = str(uuid4())
     backend = client.app.state.backend
-    _seed_project(backend, pid)
+    _seed_project(client.app.state.control_plane, pid)
     pb = backend.open_project_backend(ProjectId(UUID(pid)))
     src = pb.source_catalog.register_or_get_source(
         slot_name="osm",
@@ -248,7 +253,7 @@ def test_assets_listing_omits_blocks_it_has_no_data_for(client: TestClient) -> N
     and there is nothing" rather than "nothing was recorded"."""
     pid = str(uuid4())
     backend = client.app.state.backend
-    _seed_project(backend, pid)
+    _seed_project(client.app.state.control_plane, pid)
     _seed_assets(backend, pid)
 
     (item,) = client.get(
@@ -264,7 +269,7 @@ def test_assets_listing_omits_blocks_it_has_no_data_for(client: TestClient) -> N
 def test_assets_listing_is_etagged_and_304s(client: TestClient) -> None:
     pid = str(uuid4())
     backend = client.app.state.backend
-    _seed_project(backend, pid)
+    _seed_project(client.app.state.control_plane, pid)
     _seed_assets(backend, pid)
 
     first = client.get(f"/api/v1/projects/{pid}/assets", params={"zone": "raw"})
@@ -288,7 +293,7 @@ def test_assets_listing_does_not_fetch_per_row(client: TestClient) -> None:
     would not, since a batched call is still one call."""
     pid = str(uuid4())
     backend = client.app.state.backend
-    _seed_project(backend, pid)
+    _seed_project(client.app.state.control_plane, pid)
     _seed_assets(backend, pid)
     pb = backend.open_project_backend(ProjectId(UUID(pid)))
 
@@ -315,7 +320,7 @@ def test_assets_listing_gives_the_satellite_scenes_read_with_the_raw_files(
 
     pid = str(uuid4())
     backend = client.app.state.backend
-    _seed_project(backend, pid)
+    _seed_project(client.app.state.control_plane, pid)
     pb = backend.open_project_backend(ProjectId(UUID(pid)))
     source = pb.source_catalog.register_or_get_source(
         slot_name="ndvi_year",
@@ -379,7 +384,7 @@ def test_assets_listing_gives_the_satellite_scenes_read_with_the_raw_files(
 @pytest.mark.e2e
 def test_assets_listing_empty_project(client: TestClient) -> None:
     pid = str(uuid4())
-    _seed_project(client.app.state.backend, pid)
+    _seed_project(client.app.state.control_plane, pid)
     response = client.get(f"/api/v1/projects/{pid}/assets")
     assert response.status_code == 200
     assert response.json() == {"items": [], "reads": []}
@@ -398,8 +403,7 @@ def test_assets_listing_readable_unless_subprocess_holds_db(client: TestClient) 
     connection (DuckDB MVCC), so reads are served. We model the subprocess via the
     `app.state.workers` registry (keyed by run id) that `project_db_locked` checks."""
     pid = str(uuid4())
-    backend = client.app.state.backend
-    _seed_project(backend, pid)
+    _seed_project(client.app.state.control_plane, pid)
     cfg_pid = ProjectId(UUID(pid))
     from tests._support.workflow_plane import open_running_data_preparation
 

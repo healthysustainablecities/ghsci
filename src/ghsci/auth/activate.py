@@ -214,34 +214,6 @@ def _check_ownership(
         report.record("owner ids resolve", True)
 
 
-def _check_mirror_agreement(
-    report: ActivationReport, projects: list[Any], mirrored: list[Any]
-) -> None:
-    """DuckDB is authoritative; the SQLite mirror must agree where it has rows.
-
-    A mirror row that disagrees is what makes one surface show a project and
-    another 404 it. Only rows the mirror actually has are compared — the mirror
-    is lazily populated by design, and treating an absent row as disagreement
-    would fail the cutover on a perfectly healthy deployment.
-    """
-
-    authoritative = {str(r.id): getattr(r, "owner_id", None) for r in projects}
-    disagreements = [
-        str(m.id)
-        for m in mirrored
-        if str(m.id) in authoritative
-        and getattr(m, "owner_id", None) != authoritative[str(m.id)]
-    ]
-    if disagreements:
-        report.record(
-            "duckdb/sqlite mirror agree",
-            False,
-            f"{len(disagreements)}: {', '.join(disagreements[:5])}",
-        )
-        return
-    report.record("duckdb/sqlite mirror agree", True, f"{len(mirrored)} mirror row(s)")
-
-
 def _check_uploads_migrated(
     report: ActivationReport, deployment: DeploymentConfig
 ) -> None:
@@ -422,15 +394,12 @@ def activate(
 
         control = manager.open_control_plane()
         store = manager.open_auth_store()
-        projects = list(backend.project_config.list_projects())
+        projects = list(control.project_config.list_projects())
 
         _check_no_project_leases(report, deployment, projects)
         with store.repository() as repo:
             _check_ownership(report, projects, {str(u.id) for u in repo.list_users()})
             _check_admin_mfa(report, repo)
-        _check_mirror_agreement(
-            report, projects, list(control.project_config.list_projects())
-        )
         _check_uploads_migrated(report, deployment)
 
         if not report.ok or dry_run:

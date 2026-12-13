@@ -24,6 +24,7 @@ from ghsci.storage.duckdb.backend import _resolve_project_path
 from ghsci.storage.project_lease import ProjectDbLease
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
+from tests._support.backends import CONTRACT_BACKENDS
 
 
 @pytest.fixture
@@ -66,15 +67,17 @@ def service(
     )
 
 
-def _seed_project(backend: DuckdbBackend, *, open_backend: bool = True):
+def _seed_project(
+    backend: DuckdbBackend, control: SqliteControlPlane, *, open_backend: bool = True
+):
     """``open_backend=False`` leaves the project's lease free, so a test can
     hold it itself — ``flock`` conflicts per open file description, so this
     process opening the project is indistinguishable from a worker doing it."""
 
     pid = uuid4()
     cfg = make_project_config()
-    backend.project_config.save_intent(pid, cfg)
-    backend.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
+    control.project_config.save_intent(pid, cfg)
+    control.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
     if open_backend:
         backend.open_project_backend(pid)  # materialises the on-disk project dir
     return pid
@@ -82,11 +85,14 @@ def _seed_project(backend: DuckdbBackend, *, open_backend: bool = True):
 
 @pytest.mark.integration
 def test_run_to_completion_deletes_everything_offline(
-    service: ProjectDeletionService, backend: DuckdbBackend, tmp_path: Path
+    service: ProjectDeletionService,
+    backend: DuckdbBackend,
+    control: SqliteControlPlane,
+    tmp_path: Path,
 ) -> None:
     """The offline front door: no API, no reconciler, one synchronous loop."""
 
-    pid = _seed_project(backend)
+    pid = _seed_project(backend, control)
     project_dir = tmp_path / "projects" / str(pid)
     assert project_dir.exists()
 
@@ -100,12 +106,12 @@ def test_run_to_completion_deletes_everything_offline(
 
 @pytest.mark.integration
 def test_repeated_requests_reuse_one_operation(
-    service: ProjectDeletionService, backend: DuckdbBackend
+    service: ProjectDeletionService, backend: DuckdbBackend, control: SqliteControlPlane
 ) -> None:
     """A second DELETE while one is active returns the SAME operation. Two
     ledgers over one project would each believe they owned it."""
 
-    pid = _seed_project(backend)
+    pid = _seed_project(backend, control)
 
     first = service.request_deletion(str(pid))
     second = service.request_deletion(str(pid))
@@ -127,7 +133,7 @@ def test_resumes_after_a_crash_past_the_authoritative_row(
     work from — only the ledger knows where to resume.
     """
 
-    pid = _seed_project(backend)
+    pid = _seed_project(backend, control)
     project_dir = tmp_path / "projects" / str(pid)
 
     operation = service.request_deletion(str(pid))
@@ -159,7 +165,7 @@ def test_resumes_after_a_crash_past_the_authoritative_row(
 def test_two_runners_cannot_advance_one_operation(
     service: ProjectDeletionService, backend: DuckdbBackend, control: SqliteControlPlane
 ) -> None:
-    pid = _seed_project(backend)
+    pid = _seed_project(backend, control)
     operation = service.request_deletion(str(pid))
     now = datetime.now(UTC)
 
@@ -186,7 +192,7 @@ def test_a_busy_project_parks_without_spending_its_retry_budget(
     """An apply worker owns the project database. Waiting for it is not a
     failure, and must not walk a healthy operation into the terminal cap."""
 
-    pid = _seed_project(backend, open_backend=False)
+    pid = _seed_project(backend, control, open_backend=False)
     operation = service.request_deletion(str(pid))
 
     held = ProjectDbLease(_resolve_project_path(deployment, pid), role="worker")
@@ -223,7 +229,7 @@ def test_a_terminal_error_stops_retrying(
 ) -> None:
     """A permanent EACCES must not retry every two seconds forever."""
 
-    pid = _seed_project(backend)
+    pid = _seed_project(backend, control)
     operation = service.request_deletion(str(pid))
 
     def _refuse(*_args: object, **_kwargs: object) -> None:
@@ -252,3 +258,174 @@ def test_a_terminal_error_stops_retrying(
         )
         is None
     )
+
+
+@pytest.mark.integration
+def test_deletion_parks_while_the_plane_has_a_running_workflow(
+    service: ProjectDeletionService,
+    backend: DuckdbBackend,
+    control: SqliteControlPlane,
+    tmp_path: Path,
+) -> None:
+    """A workflow the plane still runs for the project parks the deletion
+    before anything is removed — whether or not it holds the file claim yet."""
+
+    from tests._support.workflow_plane import open_running_phase
+
+    pid = _seed_project(backend, control)
+    phase = open_running_phase(control, pid, "data_preparation")
+
+    operation = service.run_to_completion(str(pid))
+
+    assert operation.error_category == "blocked"
+    assert operation.stage == "pending"
+    assert phase.workflow_run_id in (operation.error_message or "")
+    assert (tmp_path / "projects" / str(pid)).exists()
+
+
+@pytest.mark.integration
+def test_a_project_being_deleted_is_invisible(tmp_path: Path) -> None:
+    """Spec D4: a parked deletion hides the project from every list and
+    lookup, yet its codename stays taken; a terminal failure shows it again."""
+
+    from fastapi.testclient import TestClient
+
+    from tests._support.duckdb_backend import duckdb_backend
+    from tests._support.workflow_plane import app_over, open_running_phase
+
+    with duckdb_backend(tmp_path / "backend") as backend:
+        app = app_over(backend, tmp_path)
+        plane = app.state.control_plane
+        client = TestClient(app)
+        pid = str(uuid4())
+        client.put(
+            f"/api/v1/projects/{pid}/draft?create_if_absent=true",
+            json={"name": "X", "codename": "x"},
+        )
+        open_running_phase(plane, pid, "data_preparation")
+        operation = app.state.deletion_service.request_and_start(pid)
+        assert operation.error_category == "blocked"
+
+        def listed() -> set[str]:
+            return {p["project_id"] for p in client.get("/api/v1/projects").json()}
+
+        assert pid not in listed()
+        assert client.get(f"/api/v1/projects/{pid}/draft").status_code == 404
+        other = str(uuid4())
+        created = client.put(
+            f"/api/v1/projects/{other}/draft?create_if_absent=true",
+            json={"name": "X", "codename": "x"},
+        )
+        assert created.json()["codename"] == "x_2"
+
+        plane.project_deletion.record_failure(
+            operation.id,
+            category="terminal",
+            message="gave up",
+            next_attempt_at=None,
+            at=datetime.now(UTC),
+        )
+        assert pid in listed()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("backend_kind", CONTRACT_BACKENDS)
+def test_a_workflow_cannot_start_on_a_project_being_deleted(
+    backend_kind: str, tmp_path: Path
+) -> None:
+    """Spec D4: workflow start and deletion are serialised in the plane. Once
+    the deletion removed the global records, a start is a 404 and the Postgres
+    anchor is not re-created."""
+
+    from fastapi.testclient import TestClient
+
+    from tests._support.backends import open_backend, postgres_anchor
+    from tests._support.workflow_plane import app_over
+
+    with open_backend(backend_kind, tmp_path / "backend") as backend:
+        app = app_over(backend, tmp_path)
+        client = TestClient(app)
+        pid = str(uuid4())
+        client.put(
+            f"/api/v1/projects/{pid}/draft?create_if_absent=true",
+            json={"name": "X", "codename": "x"},
+        )
+        operation = app.state.deletion_service.request_and_start(pid)
+        assert operation.stage == "global_records"
+
+        response = client.post(
+            f"/api/v1/projects/{pid}/workflow-runs",
+            json={"target_phase": "data_preparation"},
+        )
+
+        assert response.status_code == 404, response.text
+        assert app.state.control_plane.workflow.list_non_terminal_workflows() == []
+        if backend_kind == "postgres":
+            assert postgres_anchor(backend, pid) is None
+
+
+@pytest.mark.integration
+def test_the_deletion_service_runs_on_the_maintenance_backend(
+    tmp_path: Path,
+) -> None:
+    """On Postgres the app backend is the restricted ``ghsci_app`` pool. The
+    reconciler acts with no principal, so under the tenant policy its
+    ``verified`` check would see no ``projects`` row and report a surviving
+    anchor as gone. Deletion has to run on the maintenance backend."""
+
+    from ghsci.api import create_app
+    from tests._support.duckdb_backend import duckdb_backend
+    from tests._support.workflow_plane import make_control_plane
+
+    with (
+        duckdb_backend(tmp_path / "app") as app_backend,
+        duckdb_backend(tmp_path / "maintenance") as maintenance_backend,
+    ):
+        app = create_app(
+            app_backend,
+            control_plane=make_control_plane(tmp_path),
+            maintenance_backend=maintenance_backend,
+        )
+
+        service = app.state.deletion_service
+        assert service._backend is maintenance_backend  # noqa: SLF001
+
+
+@pytest.mark.integration
+def test_a_deletion_opened_while_a_workflow_starts_refuses_the_start(
+    tmp_path: Path,
+) -> None:
+    """The race the in-transaction lookup exists for: the draft was read
+    before the deletion was recorded, and the deletion is recorded before the
+    workflow is planned. The start must still be refused."""
+
+    from fastapi.testclient import TestClient
+
+    from tests._support.duckdb_backend import duckdb_backend
+    from tests._support.workflow_plane import app_over
+
+    with duckdb_backend(tmp_path / "backend") as backend:
+        app = app_over(backend, tmp_path)
+        plane = app.state.control_plane
+        client = TestClient(app)
+        pid = str(uuid4())
+        client.put(
+            f"/api/v1/projects/{pid}/draft?create_if_absent=true",
+            json=make_project_config().model_dump(mode="json"),
+        )
+        create_snapshot = plane.project_config.create_snapshot
+
+        def snapshot_then_delete(*args: object, **kwargs: object) -> object:
+            snapshot = create_snapshot(*args, **kwargs)
+            app.state.deletion_service.request_deletion(pid)
+            return snapshot
+
+        plane.project_config.create_snapshot = snapshot_then_delete
+
+        response = client.post(
+            f"/api/v1/projects/{pid}/workflow-runs",
+            json={"target_phase": "data_preparation"},
+        )
+
+        assert response.status_code == 404, response.text
+        assert plane.workflow.list_non_terminal_workflows() == []

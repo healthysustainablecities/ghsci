@@ -139,26 +139,25 @@ def _analysis_data_state(
 ) -> tuple[AnalysisStatus, MapGeneration | None, LastRun | None]:
     """The manifest ``data_state`` IS the ``map_layers`` component of Analysis
     State — one freshness vocabulary across the app, no synonym translation."""
-    built_generation = resolve_current_map_generation(backend, plane, project_id)
+    built_generation = resolve_current_map_generation(plane, project_id)
     analysis_state = AnalysisStateService(backend, plane, registry).get_state(
         project_id
     )
     # ``last_run`` is the latest workflow's data-preparation phase — status and
     # error for the manifest's provenance line.
     latest = None
-    if plane is not None:
-        workflow = plane.workflow.find_active_workflow(
-            str(project_id), ""
-        ) or plane.workflow.get_latest_workflow(str(project_id), "")
-        if workflow is not None:
-            latest = next(
-                (
-                    phase
-                    for phase in plane.workflow.list_phases(workflow.id)
-                    if phase.phase_key == "data_preparation"
-                ),
-                None,
-            )
+    workflow = plane.workflow.find_active_workflow(
+        str(project_id), ""
+    ) or plane.workflow.get_latest_workflow(str(project_id), "")
+    if workflow is not None:
+        latest = next(
+            (
+                phase
+                for phase in plane.workflow.list_phases(workflow.id)
+                if phase.phase_key == "data_preparation"
+            ),
+            None,
+        )
     last_run = _last_run_payload(latest) if latest is not None else None
     return analysis_state.map_layers.status, built_generation, last_run
 
@@ -193,7 +192,7 @@ async def get_layers_manifest(
         # progress. An indicator/report phase also holds the DB but does NOT
         # rebuild the map — it's handled below as compute_running, NOT building.
         if executing is not None and executing.phase_key == "data_preparation":
-            built = resolve_current_map_generation(backend, plane, pid)
+            built = resolve_current_map_generation(plane, pid)
             last_run_payload = _last_run_payload(executing)
             # The PREVIOUS generation is still whole on disk — its tiles and files are
             # untouched until this phase publishes a new version — so serve it rather
@@ -599,12 +598,11 @@ async def _require_current_generation(
     client re-reads the layers manifest and retries against the live one),
     ``404`` when the version names no build of this project.
     """
-    backend = request.app.state.backend
     plane = get_control_plane(request)
     pid = ProjectId(project_id)
 
     def _check() -> None:
-        current = resolve_current_map_generation(backend, plane, pid)
+        current = resolve_current_map_generation(plane, pid)
         if current == requested:
             return
         if generation_was_built(plane, pid, requested):

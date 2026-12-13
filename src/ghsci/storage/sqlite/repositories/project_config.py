@@ -1,20 +1,12 @@
-"""SQLite-backed ``ProjectConfigRepository``.
+"""SQLite-backed ``ProjectConfigRepository``: the one project store.
 
-Semantics are identical to the DuckDB adapter — the contract tier runs the same
-suite against both — with the differences that follow from the control plane
-being a real transactional store:
+The control plane owns ``projects``, drafts and ``project_config_snapshot`` in
+both editions. Two notes:
 
-* ``save_intent`` still skips a no-op UPDATE, but for a different reason. The
-  DuckDB adapter *had* to skip it (DuckDB v1.x rejects UPDATE on a row any
-  foreign key references, which ``project_config_snapshot`` does as soon as one
-  snapshot exists). SQLite has no such restriction; the skip is kept because
-  codename and name are immutable post-creation in v1, so writing them again is
-  pointless work. (That semantic reason stands alone: the contract tier
-  asserts observable semantics, never statement counts, so an adapter is free
-  to differ here.)
+* ``save_intent`` skips a no-op UPDATE: codename and name are immutable
+  post-creation in v1, so writing them again is pointless work.
 * ``delete_project`` does not depend on the caller having deleted child rows in
-  a *prior committed* transaction. Real foreign keys with ``ON DELETE CASCADE``
-  make the whole deletion one unit (ADR 0003 D2, D19).
+  a *prior committed* transaction; the deletion is one unit (ADR 0003 D2, D19).
 """
 
 from __future__ import annotations
@@ -29,6 +21,7 @@ from ghsci.settings.draft import normalize_draft
 from ghsci.storage.codenames import free_codename
 from ghsci.storage.errors import NotFoundError, codename_conflict
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, new_row_id
+from ghsci.storage.interfaces.deletion import ACTIVE_DELETION_STAGES
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
     InstantiatedProject,
@@ -49,6 +42,17 @@ from ghsci.storage.sqlite._serde import (
 )
 from ghsci.storage.sqlite.transaction import atomic, execute, fetch_all, fetch_one
 
+#: Spec D4: a project with an active deletion is invisible to the project
+#: reads. Not to the codename collision check (a new ``x`` while ``x`` is being
+#: deleted becomes ``x_2``) nor to ``exists_unfiltered``. A terminally
+#: ``failed`` deletion is not active, so the project shows again.
+_VISIBLE = (
+    " AND NOT EXISTS (SELECT 1 FROM project_deletion_operation d "
+    "WHERE d.project_id = projects.id AND d.stage IN ("
+    + ", ".join(f"'{stage}'" for stage in ACTIVE_DELETION_STAGES)
+    + "))"
+)
+
 _SNAPSHOT_COLUMNS = (
     "id, project_id, config_version, config_hash, config_json, "
     "resolved_sources_json, source, code_version, created_by, created_at"
@@ -63,11 +67,13 @@ class SqliteProjectConfigRepository:
 
     # --- Helpers ----------------------------------------------------
 
-    def _project_record(self, project_id: ProjectId) -> ProjectRecord | None:
+    def _project_record(
+        self, project_id: ProjectId, *, visible: bool = False
+    ) -> ProjectRecord | None:
         row = fetch_one(
             self._con,
             "SELECT id, codename, name, created_at, owner_id "
-            "FROM projects WHERE id = ?",
+            "FROM projects WHERE id = ?" + (_VISIBLE if visible else ""),
             (to_uuid_text(project_id),),
         )
         if row is None:
@@ -83,7 +89,6 @@ class SqliteProjectConfigRepository:
         ``owner_id IS ?`` rather than ``=``: SQLite's ``IS`` is the NULL-safe
         comparison, and unowned legacy rows have a NULL owner — an equality
         test would find no collision among them and let two share a codename.
-        The DuckDB adapter spells the same thing ``IS NOT DISTINCT FROM``.
         """
 
         return (
@@ -162,14 +167,14 @@ class SqliteProjectConfigRepository:
         owner_id: str,
         origin: TemplateOrigin,
     ) -> ProjectRecord:
-        """Mirror side. Idempotent by project id, because this is reconciliation
-        after the authoritative insert already committed — a retry must repair
-        the mirror, never fail because it succeeded last time.
+        """One transaction, so a replay can always find it. Idempotent by
+        project id: a second call for the same id returns the stored row.
 
-        Takes the codename verbatim and does NOT uniquify: DuckDB already chose
-        it, and a mirror that invented a different one would be a mirror of
-        nothing. A collision here means the two tiers have diverged, which is a
-        repair problem, not something to paper over with a suffix.
+        The codename is uniquified **within this owner**: a user instantiating
+        the same template twice legitimately wants two projects, and they never
+        chose the codename. The assigned codename is written into the draft as
+        well as the column — a row and draft that disagree make the project
+        permanently unrunnable at apply.
         """
 
         now = datetime.now(UTC)
@@ -177,8 +182,13 @@ class SqliteProjectConfigRepository:
             existing = self._project_record(project_id)
             if existing is not None:
                 return existing
-            if self._codename_taken_by_other(codename, project_id, owner_id):
-                raise codename_conflict(codename)
+            codename = free_codename(
+                codename,
+                is_taken=lambda c: self._codename_taken_by_other(
+                    c, project_id, owner_id
+                ),
+            )
+            config = {**config, "codename": codename}
             self._con.execute(
                 "INSERT INTO projects (id, codename, name, created_at, owner_id, "
                 "draft_config_json, origin_template_id, origin_template_version, "
@@ -208,14 +218,16 @@ class SqliteProjectConfigRepository:
         )
 
     def find_instantiation(
-        self, owner_id: str, idempotency_key: str
+        self, owner_id: str, idempotency_key: str, *, visible: bool = True
     ) -> InstantiatedProject | None:
+        """``visible=False`` finds it while a deletion is active."""
         row = fetch_one(
             self._con,
             "SELECT id, codename, name, created_at, owner_id, origin_template_id, "
             "origin_template_version, origin_template_hash, "
             "creation_idempotency_key, creation_request_fingerprint "
-            "FROM projects WHERE owner_id = ? AND creation_idempotency_key = ?",
+            "FROM projects WHERE owner_id = ? AND creation_idempotency_key = ?"
+            + (_VISIBLE if visible else ""),
             (owner_id, idempotency_key),
         )
         if row is None:
@@ -234,14 +246,13 @@ class SqliteProjectConfigRepository:
     def find_project_from_template(
         self, owner_id: str, template_id: str
     ) -> ProjectRecord | None:
-        # Mirrors the DuckDB tier, including the deterministic ordering. The
-        # authoritative check runs against DuckDB; this exists so the two
-        # repositories still satisfy the same protocol.
+        # Deterministic ordering: the oldest instantiation wins.
         row = fetch_one(
             self._con,
             "SELECT id, codename, name, created_at, owner_id FROM projects "
-            "WHERE owner_id = ? AND origin_template_id = ? "
-            "ORDER BY created_at, id LIMIT 1",
+            "WHERE owner_id = ? AND origin_template_id = ?"
+            + _VISIBLE
+            + " ORDER BY created_at, id LIMIT 1",
             (owner_id, template_id),
         )
         return None if row is None else _to_project(row)
@@ -258,9 +269,8 @@ class SqliteProjectConfigRepository:
         canonical_json, config_hash = hash_project_config(config)
 
         # The read-max-then-insert of ``_next_version`` is only safe inside a
-        # transaction; the DuckDB adapter relied on its caller
-        # (``open_apply_atomic``) to provide one. Here the repository owns it,
-        # so a direct call is as safe as one nested in a larger unit.
+        # transaction. The repository owns it, so a direct call is as safe as
+        # one nested in a larger unit.
         with atomic(self._con):
             if self._project_record(project_id) is None:
                 raise UnknownProjectError(str(project_id))
@@ -308,79 +318,38 @@ class SqliteProjectConfigRepository:
                 created_at=now,
             )
 
-    def mirror_snapshot(self, snapshot: ConfigSnapshot) -> ConfigSnapshot:
-        """Copy an immutable snapshot from the legacy global tier verbatim.
-
-        Workflow execution still resolves analytical configuration through the
-        DuckDB global backend, while SQLite owns the workflow foreign key. Both
-        stores must therefore name the same immutable snapshot with the same
-        id. The copy is harmless if workflow creation later rolls back and is
-        idempotent for retried requests.
-        """
-
-        with atomic(self._con):
-            if self._project_record(snapshot.project_id) is None:
-                raise UnknownProjectError(str(snapshot.project_id))
-            by_id = fetch_one(
-                self._con,
-                f"SELECT {_SNAPSHOT_COLUMNS} FROM project_config_snapshot WHERE id = ?",
-                (to_uuid_text(snapshot.id),),
-            )
-            if by_id is not None:
-                stored = _to_snapshot(by_id)
-                if stored.config_hash != snapshot.config_hash:
-                    raise ValueError(
-                        f"snapshot id {snapshot.id} has conflicting content"
-                    )
-                return stored
-            by_hash = fetch_one(
-                self._con,
-                "SELECT id FROM project_config_snapshot "
-                "WHERE project_id = ? AND config_hash = ?",
-                (to_uuid_text(snapshot.project_id), snapshot.config_hash),
-            )
-            if by_hash is not None:
-                raise ValueError(
-                    "the control plane already holds this configuration under "
-                    f"a different snapshot id ({by_hash['id']})"
-                )
-            self._con.execute(
-                f"INSERT INTO project_config_snapshot ({_SNAPSHOT_COLUMNS}) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    to_uuid_text(snapshot.id),
-                    to_uuid_text(snapshot.project_id),
-                    snapshot.config_version,
-                    snapshot.config_hash,
-                    snapshot.config_json,
-                    snapshot.resolved_sources_json,
-                    snapshot.source,
-                    snapshot.code_version,
-                    snapshot.created_by,
-                    to_timestamp_text(snapshot.created_at),
-                ),
-            )
-            return snapshot
-
     def get_project(self, project_id: ProjectId) -> ProjectRecord:
-        record = self._project_record(project_id)
+        record = self._project_record(project_id, visible=True)
         if record is None:
             raise UnknownProjectError(str(project_id))
         return record
 
-    def list_projects(self) -> list[ProjectRecord]:
+    def exists_unfiltered(self, project_id: ProjectId) -> bool:
+        """Whether the row exists at all, a deletion in progress or not: the
+        deletion's ``verified`` stage asks this (spec D4)."""
+        return self._project_record(project_id) is not None
+
+    def list_projects(self, *, visible: bool = True) -> list[ProjectRecord]:
+        """``visible=False`` includes projects whose deletion is active."""
         rows = fetch_all(
             self._con,
             "SELECT id, codename, name, created_at, owner_id, origin_template_id "
-            "FROM projects ORDER BY created_at DESC",
+            "FROM projects WHERE 1 = 1"
+            + (_VISIBLE if visible else "")
+            + " ORDER BY created_at DESC",
         )
         return [_to_project(r) for r in rows]
 
-    def list_projects_for_owner(self, owner_id: str) -> list[ProjectRecord]:
+    def list_projects_for_owner(
+        self, owner_id: str, *, visible: bool = True
+    ) -> list[ProjectRecord]:
+        """``visible=False`` includes projects whose deletion is active."""
         rows = fetch_all(
             self._con,
             "SELECT id, codename, name, created_at, owner_id, origin_template_id "
-            "FROM projects WHERE owner_id = ? ORDER BY created_at DESC",
+            "FROM projects WHERE owner_id = ?"
+            + (_VISIBLE if visible else "")
+            + " ORDER BY created_at DESC",
             (owner_id,),
         )
         return [_to_project(r) for r in rows]
@@ -388,9 +357,7 @@ class SqliteProjectConfigRepository:
     def adopt_unowned_projects(
         self, owner_id: str, *, except_codenames: frozenset[str]
     ) -> int:
-        # The SQLite table is the lazy mirror (DuckDB is authoritative); this
-        # keeps a mirror row's owner in step where one exists. SQLite accepts
-        # an empty ``NOT IN ()``.
+        # SQLite accepts an empty ``NOT IN ()``.
         excepted = sorted(except_codenames)
         adoptable = (
             f"owner_id IS NULL AND codename NOT IN ({placeholders(len(excepted))})"
@@ -414,12 +381,12 @@ class SqliteProjectConfigRepository:
         owner_id: str,
         config: dict[str, object],
     ) -> None:
-        """Mirror the authoritative transfer atomically; absent is a no-op."""
+        """Publish owner and draft atomically."""
 
         with atomic(self._con):
             record = self._project_record(project_id)
             if record is None:
-                return
+                raise UnknownProjectError(str(project_id))
             try:
                 execute(
                     self._con,
@@ -453,6 +420,12 @@ class SqliteProjectConfigRepository:
                 # from any id: a save against a deleted project resurrected it
                 # under the blank default name.
                 raise NotFoundError(str(project_id))
+            if existing is not None and (
+                self._project_record(project_id, visible=True) is None
+            ):
+                # Being deleted (spec D4): a late autosave from a tab left
+                # open must neither write to it nor undo the delete.
+                raise NotFoundError(str(project_id))
             if existing is None:
                 # ``codename`` is UNIQUE, so several blank projects defaulting
                 # to the same candidate would collide. Uniquify instead —
@@ -478,9 +451,6 @@ class SqliteProjectConfigRepository:
                 if assigned != codename:
                     payload = to_json_text({**config, "codename": assigned})
                 codename = assigned
-                # owner_id stamped on INSERT only (§5.1) — this SQLite table is
-                # the lazy mirror; DuckDB is authoritative (routes carry
-                # owner_id through both).
                 self._con.execute(
                     "INSERT INTO projects "
                     "(id, codename, name, created_at, draft_config_json, owner_id) "
@@ -505,25 +475,33 @@ class SqliteProjectConfigRepository:
             # otherwise keep the existing one, and keep the draft in step with
             # it below — a row and draft that disagree make the project
             # permanently unrunnable at apply.
+            # Stamped when given, kept otherwise.
+            owner = existing.owner_id if owner_id is None else owner_id
             new_codename = codename
             if codename != existing.codename and self._codename_taken_by_other(
-                codename, project_id, existing.owner_id
+                codename, project_id, owner
             ):
                 new_codename = existing.codename
                 # The step the comment above promises: the draft carries the
                 # codename the row KEPT, not the clashing request.
                 payload = to_json_text({**config, "codename": new_codename})
             self._con.execute(
-                "UPDATE projects SET codename = ?, name = ?, draft_config_json = ? "
-                "WHERE id = ?",
-                (new_codename, name, payload, to_uuid_text(project_id)),
+                "UPDATE projects SET codename = ?, name = ?, draft_config_json = ?, "
+                "owner_id = ? WHERE id = ?",
+                (new_codename, name, payload, owner, to_uuid_text(project_id)),
             )
-            return existing.model_copy(update={"codename": new_codename, "name": name})
+            return existing.model_copy(
+                update={"codename": new_codename, "name": name, "owner_id": owner}
+            )
 
-    def get_draft(self, project_id: ProjectId) -> dict[str, object] | None:
+    def get_draft(
+        self, project_id: ProjectId, *, visible: bool = True
+    ) -> dict[str, object] | None:
+        """``visible=False`` reads it while a deletion is active."""
         row = fetch_one(
             self._con,
-            "SELECT draft_config_json FROM projects WHERE id = ?",
+            "SELECT draft_config_json FROM projects WHERE id = ?"
+            + (_VISIBLE if visible else ""),
             (to_uuid_text(project_id),),
         )
         if row is None or row["draft_config_json"] is None:
@@ -563,7 +541,7 @@ class SqliteProjectConfigRepository:
         """The same deletion, but an absent project is success, not an error.
 
         Every stage of a resumable deletion must be safe to re-run: a crash
-        between tiers leaves the mirror row already gone, and a retry that
+        between stages leaves the row already gone, and a retry that
         raised ``UnknownProjectError`` there would strand the operation with
         real rows still behind it. ``delete_project`` keeps raising because the
         port contract and its contract test say so; resumable callers use this.

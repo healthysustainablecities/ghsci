@@ -17,6 +17,7 @@ from ghsci.storage.ids import AuthUserId
 from ghsci.storage.sqlite.auth_store import AuthStore
 from tests._support.auth_http import DEFAULT_PASSWORD, enroll_and_verify_totp
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import make_control_plane
 
 pytestmark = pytest.mark.e2e
 
@@ -47,7 +48,12 @@ def bootstrap_client(tmp_path: Path) -> Iterator[TestClient]:
     (tmp_path / ".sentinel").unlink(missing_ok=True)
     store = AuthStore(tmp_path / "auth.sqlite")
     with duckdb_backend(tmp_path / "db") as backend:
-        app = create_app(backend, auth=settings, auth_store=store)
+        app = create_app(
+            backend,
+            control_plane=make_control_plane(tmp_path),
+            auth=settings,
+            auth_store=store,
+        )
         yield TestClient(app, raise_server_exceptions=False)
     store.close()
 
@@ -78,7 +84,12 @@ def enforced_admin_client(tmp_path: Path) -> Iterator[TestClient]:
     store = AuthStore(tmp_path / "auth.sqlite")
     _admin(store, "boss@x.it")
     with duckdb_backend(tmp_path / "db") as backend:
-        app = create_app(backend, auth=settings, auth_store=store)
+        app = create_app(
+            backend,
+            control_plane=make_control_plane(tmp_path),
+            auth=settings,
+            auth_store=store,
+        )
         client = TestClient(app, raise_server_exceptions=False)
         login = client.post(
             "/api/v1/auth/login",
@@ -186,7 +197,12 @@ def test_member_cannot_reach_admin_or_system(tmp_path: Path) -> None:
             created_at=datetime.now(UTC),
         )
     with duckdb_backend(tmp_path / "db") as backend:
-        app = create_app(backend, auth=settings, auth_store=store)
+        app = create_app(
+            backend,
+            control_plane=make_control_plane(tmp_path),
+            auth=settings,
+            auth_store=store,
+        )
         client = TestClient(app, raise_server_exceptions=False)
         login = client.post(
             "/api/v1/auth/login", json={"email": "m@x.it", "password": DEFAULT_PASSWORD}
@@ -210,7 +226,12 @@ def test_unconfirmed_admin_has_no_admin_privileges(tmp_path: Path) -> None:
     store = AuthStore(tmp_path / "auth.sqlite")
     _admin(store, "boss@x.it")
     with duckdb_backend(tmp_path / "db") as backend:
-        app = create_app(backend, auth=settings, auth_store=store)
+        app = create_app(
+            backend,
+            control_plane=make_control_plane(tmp_path),
+            auth=settings,
+            auth_store=store,
+        )
         client = TestClient(app, raise_server_exceptions=False)
         client.post(
             "/api/v1/auth/login",

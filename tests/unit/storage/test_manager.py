@@ -12,11 +12,10 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.settings import DeploymentConfig, RegionFromBounds
+from ghsci.settings import DeploymentConfig
 from ghsci.storage.duckdb.backend import DuckdbProjectBackend
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.manager import StorageManager
-from ghsci.testing import make_population_source, make_project_config
 
 
 def _manager(tmp_path: Path) -> StorageManager:
@@ -151,7 +150,7 @@ def test_open_project_backend_exposes_per_project_ports(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_reset_project_preserves_run_diagnostics_but_delete_project_does_not(
+def test_reset_project_preserves_run_diagnostics_but_deletion_does_not(
     tmp_path: Path,
 ) -> None:
     """Reset is the recovery action for the very failures those logs explain, so
@@ -173,22 +172,14 @@ def test_reset_project_preserves_run_diagnostics_but_delete_project_does_not(
         loader_artifact.mkdir(parents=True)
         (loader_artifact / "graph.pkl").write_text("derived")
 
-        config = make_project_config(
-            name="reset diagnostics",
-            codename="reset-diag",
-            region=RegionFromBounds(bbox=(0.0, 0.0, 1.0, 1.0)),
-            population=make_population_source(
-                preset="ghs_pop_2023a", params={"year": 2020}
-            ),
-        )
-        global_backend.project_config.save_intent(project_id, config)
         global_backend.reset_project(project_id)
 
         assert (diagnostics / "worker.log").read_text() == "crash evidence"
         # Loader artifacts ARE derived data and must still go.
         assert not loader_artifact.exists()
 
-        global_backend.delete_project(project_id)
+        with global_backend.exclusive_project_files(project_id):
+            global_backend.remove_project_storage_if_present(project_id)
         assert not artifacts.exists()
     finally:
         global_backend.close()

@@ -4,9 +4,8 @@ Per ``19_POPULATION_VERTICAL_SLICE.md`` claim 15 + ``12_ORCHESTRATION.md``
 "Idempotency at task dispatch (resume support)":
 
 - A run interrupted mid-flight (process death, cancellation, etc.)
-  leaves orphaned ``running``/``pending`` rows.
-- Reconciliation on app startup flips those rows to ``failed``
-  with ``error='orphaned'`` so they don't block subsequent applies.
+  leaves orphaned ``running`` result sets; reopening the project flips
+  them to ``failed`` so they don't block subsequent applies.
 - A re-apply with the same config produces the same end state:
   - Loaders re-run with deterministic idempotency_key, hitting the
     prior succeeded ingestion_run row when present (canonical
@@ -34,6 +33,7 @@ from ghsci.api import create_app
 from ghsci.settings import RegionFromBounds
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import make_control_plane
 from tests.e2e.conftest import run_workflow, seed_draft, workflow_config
 
 _DATA_PREP = {
@@ -78,48 +78,9 @@ def _payload(csv: Path | None = None) -> dict:
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
     with duckdb_backend(tmp_path) as backend:
-        yield TestClient(create_app(backend))
-
-
-@pytest.mark.e2e
-def test_reconciliation_clears_orphaned_runs_on_app_startup(
-    tmp_path: Path,
-) -> None:
-    """A backend with a stale ``running`` run (simulating process
-    death) gets reconciled when the app re-opens it. The run row
-    flips to ``failed``+'orphaned' before any user request lands."""
-    # Seed a project + a "stale running" run row directly.
-    from datetime import UTC, datetime
-
-    from ghsci.storage.ids import ProjectId
-
-    with duckdb_backend(tmp_path) as backend:
-        pid = ProjectId(uuid4())
-        cfg = make_project_config()
-        backend.project_config.save_intent(pid, cfg)
-        snap = backend.project_config.create_snapshot(
-            pid, cfg, source="api", code_version="t"
+        yield TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
         )
-        stale = backend.run.open_run(
-            project_id=pid,
-            config_snapshot_id=snap.id,
-            kind="data_preparation",
-            intent_json={},
-            scenario_id=None,
-            created_by="t",
-            code_version="t",
-        )
-        backend.run.mark_run_running(stale.id, started_at=datetime.now(UTC))
-        assert backend.run.get(stale.id).status == "running"
-
-        # Open a FastAPI app over this backend — reconciliation fires
-        # in create_app.
-        app = create_app(backend)
-        _ = app  # mute "unused" — the constructor's side effects are tested
-
-        after = backend.run.get(stale.id)
-        assert after.status == "failed"
-        assert after.error == "orphaned"
 
 
 @pytest.mark.e2e

@@ -24,20 +24,19 @@ from ghsci._hashing import canonical_json
 from ghsci.api.analysis_state import compute_fingerprints
 from ghsci.api.auth_dependencies import request_owner_id
 from ghsci.api.dependencies import (
-    BackendDep,
     DbGateDep,
     EventBusDep,
     WorkerSupervisorDep,
     admission_exempt_endpoint,
     get_control_plane,
     get_deployment,
+    get_maintenance_backend,
 )
 from ghsci.api.errors import (
     ActiveWorkflowConflictError,
     IdempotencyKeyConflictError,
     PhasePrerequisiteStaleError,
     WorkflowRequestInvalidError,
-    WorkflowUnavailableError,
 )
 from ghsci.api.idempotency import IdempotencyKeyHeader, validate_uuid_idempotency_key
 from ghsci.api.openapi import problem_responses
@@ -209,23 +208,15 @@ class CancelWorkflowResponse(BaseModel):
     status: Literal["cancellation_requested", "already_terminal"]
 
 
-def _control_plane(request: Request) -> Any:
-    plane = get_control_plane(request)
-    if plane is None:
-        raise WorkflowUnavailableError()
-    return plane
-
-
 def _workflow_state_response(
     *,
     workflow: Any,
     plane: Any,
     registry: Any,
-    backend: Any,
     include_tasks: bool,
     engine: Any = None,
 ) -> WorkflowStateResponse:
-    draft = backend.project_config.get_draft(ProjectId(UUID(workflow.project_id)))
+    draft = plane.project_config.get_draft(ProjectId(UUID(workflow.project_id)))
     freshness: dict[str, Freshness] = {}
     if draft is not None:
         try:
@@ -329,7 +320,7 @@ def _workflow_state_response(
 
 @router.get("/{project_id}/workflow-state", response_model=WorkflowStateResponse | None)
 async def get_project_workflow_state(
-    project_id: str, request: Request, backend: BackendDep, gate: DbGateDep
+    project_id: str, request: Request, gate: DbGateDep
 ) -> WorkflowStateResponse | None:
     """The project's active workflow, or its latest terminal workflow.
 
@@ -344,8 +335,8 @@ async def get_project_workflow_state(
         # Validate both syntax and project existence at the same boundary as
         # the create command; an unknown project is not "no workflow".
         project_pid = ProjectId(UUID(project_id))
-        backend.project_config.get_project(project_pid)
-        plane = _control_plane(request)
+        plane = get_control_plane(request)
+        plane.project_config.get_project(project_pid)
         workflow = plane.workflow.find_active_workflow(
             project_id, ""
         ) or plane.workflow.get_latest_workflow(project_id, "")
@@ -355,7 +346,6 @@ async def get_project_workflow_state(
             workflow=workflow,
             plane=plane,
             registry=request.app.state.phase_registry,
-            backend=backend,
             engine=getattr(request.app.state, "workflow_engine", None),
             include_tasks=False,
         )
@@ -379,7 +369,6 @@ def create_workflow_run(
     body: CreateWorkflowRequest,
     request: Request,
     response: Response,
-    backend: BackendDep,
     idempotency_key: IdempotencyKeyHeader = None,
 ) -> CreateWorkflowResponse:
     """Plan and start a workflow.
@@ -389,11 +378,11 @@ def create_workflow_run(
     asked for exists, and what exists is the intention to produce it.
     """
 
-    # Before anything is read, mirrored or frozen: a malformed key is the
+    # Before anything is read or frozen: a malformed key is the
     # client's mistake, and it should cost nothing to tell them so.
     validate_uuid_idempotency_key(idempotency_key)
 
-    plane = _control_plane(request)
+    plane = get_control_plane(request)
     registry = request.app.state.phase_registry
     engine = request.app.state.workflow_engine
 
@@ -437,7 +426,7 @@ def create_workflow_run(
     try:
         outcome = _create_workflow_run(
             command,
-            backend=backend,
+            anchor=get_maintenance_backend(request).project_anchor,
             plane=plane,
             registry=registry,
             engine=engine,
@@ -490,7 +479,7 @@ __all__ = ["router", "runs_router"]
 
 @runs_router.get("/{workflow_run_id}", response_model=WorkflowStateResponse)
 async def get_workflow_run(
-    workflow_run_id: str, request: Request, backend: BackendDep, gate: DbGateDep
+    workflow_run_id: str, request: Request, gate: DbGateDep
 ) -> WorkflowStateResponse:
     """The durable state of one workflow, with full per-task detail.
 
@@ -502,7 +491,7 @@ async def get_workflow_run(
     """
 
     def read() -> WorkflowStateResponse:
-        plane = _control_plane(request)
+        plane = get_control_plane(request)
         workflow = plane.workflow.get_workflow(workflow_run_id)
         if workflow is None:
             raise NotFoundError(f"workflow run {workflow_run_id} not found")
@@ -510,7 +499,6 @@ async def get_workflow_run(
             workflow=workflow,
             plane=plane,
             registry=request.app.state.phase_registry,
-            backend=backend,
             engine=getattr(request.app.state, "workflow_engine", None),
             include_tasks=True,
         )
@@ -532,7 +520,7 @@ def cancel_workflow_run(
 ) -> CancelWorkflowResponse:
     """Request cancellation of the workflow's currently executing phase."""
 
-    plane = _control_plane(request)
+    plane = get_control_plane(request)
     workflow = plane.workflow.get_workflow(workflow_run_id)
     if workflow is None:
         raise NotFoundError(f"workflow run {workflow_run_id} not found")

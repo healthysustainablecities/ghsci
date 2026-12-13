@@ -485,14 +485,11 @@ def _seed_example_for_new_account(request: Request, user_id: str) -> None:
     existing account already has its copy, and re-running this would be a
     second one.
     """
-    backend = getattr(
-        request.app.state,
-        "maintenance_backend",
-        getattr(request.app.state, "backend", None),
+    ensure_builtin_example(
+        request.app.state.control_plane,
+        request.app.state.maintenance_backend.project_anchor,
+        user_id,
     )
-    if backend is None:  # an app wired without a project backend (auth-only tests)
-        return
-    ensure_builtin_example(backend, user_id)
 
 
 @router.post(

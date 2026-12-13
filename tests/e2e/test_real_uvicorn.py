@@ -22,15 +22,19 @@ from __future__ import annotations
 import threading
 import time
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
 
 from ghsci.api import create_app
 from ghsci.storage.duckdb.transactions import _GLOBAL_LOCK
+from ghsci.storage.ids import ProjectId
+from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.live_server import DEFAULT_BOUND_S as _BOUND
 from tests._support.live_server import live_server
+from tests._support.workflow_plane import make_control_plane
 
 pytestmark = [pytest.mark.e2e]
 
@@ -38,8 +42,18 @@ pytestmark = [pytest.mark.e2e]
 def test_real_server_liveness_and_readiness_under_locked_db(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         # execution=1: this test occupies the single slot to prove readiness bounding.
-        app = create_app(backend, db_max_concurrent_execution=1)
+        app = create_app(
+            backend,
+            control_plane=make_control_plane(tmp_path),
+            db_max_concurrent_execution=1,
+        )
         gate = app.state.db_gate
+        # Projects live in the control plane (SQLite); the project's assets are
+        # DuckDB, so that request is the one that blocks on the DuckDB lock.
+        pid = uuid4()
+        app.state.control_plane.project_config.save_intent(
+            ProjectId(pid), make_project_config()
+        )
         hung_started = threading.Event()
         with live_server(app) as client:
             base = str(client.base_url)
@@ -55,7 +69,9 @@ def test_real_server_liveness_and_readiness_under_locked_db(tmp_path: Path) -> N
                 def _fire_hung_db_request() -> None:
                     hung_started.set()
                     with httpx.Client(base_url=base, timeout=_BOUND) as c2:
-                        c2.get("/api/v1/projects")  # blocks until lock released
+                        c2.get(
+                            f"/api/v1/projects/{pid}/assets"
+                        )  # blocks until lock released
 
                 th = threading.Thread(target=_fire_hung_db_request, daemon=True)
                 th.start()

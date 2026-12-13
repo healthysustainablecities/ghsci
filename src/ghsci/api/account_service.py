@@ -72,10 +72,9 @@ def deletion_out(runtime: Any, operation: Any) -> UserDeletionOut:
 
 def _assert_no_inflight_transfer(request: Request, user_id: str) -> None:
     plane = get_control_plane(request)
-    if plane is not None:
-        active = plane.isolation.active_transfer_for_owner(user_id)
-        if active is not None:
-            raise TransferInFlightProblem(active.id)
+    active = plane.isolation.active_transfer_for_owner(user_id)
+    if active is not None:
+        raise TransferInFlightProblem(active.id)
 
 
 async def freeze_account(

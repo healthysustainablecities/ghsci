@@ -34,6 +34,7 @@ from ghsci.settings import ProjectConfig
 from ghsci.spatial.pmtiles import published_archives
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.workflow.registry import PhaseRegistry
 
 ArtifactStatus = Literal["absent", "available", "updating", "stale", "failed"]
@@ -171,11 +172,11 @@ def _actions(state: AnalysisState, *, configured: bool) -> list[WorkspaceAction]
 
 
 def _readiness(
-    backend: GlobalBackend, project_id: ProjectId, registry: PhaseRegistry
+    plane: SqliteControlPlane, project_id: ProjectId, registry: PhaseRegistry
 ) -> WorkspaceReadiness:
     blockers: list[str] = []
     try:
-        draft = backend.project_config.get_draft(project_id)
+        draft = plane.project_config.get_draft(project_id)
         if draft is None:
             configured = False
         else:
@@ -206,7 +207,7 @@ def _layers(
     project_backend_factory: Callable[[], ProjectBackend] | None,
     artifact_root: Path,
 ) -> WorkspaceLayerArtifacts:
-    generation = resolve_current_map_generation(backend, control_plane, project_id)
+    generation = resolve_current_map_generation(control_plane, project_id)
     # The archives the generation really serves. The cache is keyed by
     # generation, and a baked archive is republished under the SAME generation
     # whenever its results are recomputed: this is what tells the two apart.
@@ -289,10 +290,10 @@ def build_workspace_manifest(
     ``artifact_root`` is the project's serving-artifact directory, read only to
     check which tile archives are published."""
     state = AnalysisStateService(backend, control_plane, registry).get_state(project_id)
-    readiness = _readiness(backend, project_id, registry)
+    readiness = _readiness(control_plane, project_id, registry)
     indicators = build_indicator_list(
         project_id=project_id,
-        repo=backend.project_config,
+        repo=control_plane.project_config,
         control_plane=control_plane,
         project_backend_factory=project_backend_factory,
     )

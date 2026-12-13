@@ -97,11 +97,10 @@ def test_closing_releases_it_and_reopening_works(manager: StorageManager) -> Non
 def test_the_duckdb_global_backend_is_still_reachable(
     manager: StorageManager,
 ) -> None:
-    """Both exist while the executor migrates. The day this one has no callers
-    is the day it is deleted, not quietly re-implemented."""
+    """Both exist until the layers manifest moves to the plane. The day this
+    one has no callers is the day it is deleted, not quietly re-implemented."""
     backend = manager.open_global_backend()
     try:
-        assert backend.run is not None
-        assert backend.task is not None
+        assert backend.project_layers_manifest is not None
     finally:
         backend.close()

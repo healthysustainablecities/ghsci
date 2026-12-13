@@ -35,6 +35,7 @@ from ghsci.storage.sqlite.auth_store import AuthStore
 from ghsci.storage.sqlite.repositories.identity import SqliteIdentityRepository
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.identity import seed_user
+from tests._support.workflow_plane import make_control_plane
 
 pytestmark = pytest.mark.e2e
 
@@ -135,7 +136,12 @@ def harness(tmp_path: Path) -> Iterator[tuple[TestClient, StubState, AuthStore]]
     oauth = OAuthService(settings, http_client=service_client, metadata=metadata)
 
     with duckdb_backend(tmp_path / "db") as backend:
-        app = create_app(backend, auth=settings, auth_store=store)
+        app = create_app(
+            backend,
+            control_plane=make_control_plane(tmp_path),
+            auth=settings,
+            auth_store=store,
+        )
         default_oauth = app.state.auth_runtime.oauth
         if default_oauth is not None:
             default_oauth.close()

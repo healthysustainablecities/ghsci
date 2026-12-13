@@ -241,11 +241,8 @@ async def get_pinned_projects(request: Request) -> list[PinnedProject]:
     """Projects holding a source its provider replaces in place, which Clear
     downloads would leave unrepeatable. Read-only; the router's admin gate
     (deployment admin, so every owner's projects are the admin's to see)."""
-    plane = get_control_plane(request)
-    if plane is None:
-        return []
     return await anyio.to_thread.run_sync(
-        maintenance_service.pinned_projects, plane.cache_catalog
+        maintenance_service.pinned_projects, get_control_plane(request).cache_catalog
     )
 
 
@@ -266,11 +263,10 @@ async def clear_download_cache(request: Request) -> None:
     # that never opens it.
     async with request.app.state.maintenance.exclusive():
         assert_not_busy(request)
-        plane = get_control_plane(request)
+        catalog = get_control_plane(request).cache_catalog
         await anyio.to_thread.run_sync(
             lambda: maintenance_service.clear_downloads(
-                get_deployment(request),
-                catalog=plane.cache_catalog if plane is not None else None,
+                get_deployment(request), catalog=catalog
             )
         )
 
@@ -422,8 +418,7 @@ async def factory_reset(body: FactoryResetRequest, request: Request) -> None:
             # lists and whose data is gone (the deployment's 2026-09-09 reset);
             # with the control plane purged first, a backend failure leaves
             # data nobody can reach, which the retry's table-wide purge clears.
-            if plane is not None:
-                plane.purge_global_state()
+            plane.purge_global_state()
             backend.purge_global_state()
 
         await gate.run(_guarded_purge, label="system:purge-global-state")

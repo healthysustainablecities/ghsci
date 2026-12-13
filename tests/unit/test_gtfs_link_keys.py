@@ -341,6 +341,38 @@ def test_a_new_ring_key_reseals_every_link_key_at_start(
     assert _keys(plane, _key("v2", b"b")).query(pid, "link-1", _KEPT) == _QUERY
 
 
+def test_a_project_being_deleted_has_its_keys_resealed_too(
+    plane: SqliteControlPlane,
+) -> None:
+    """Hidden while its deletion is active (spec D4), but a deletion that
+    fails shows it again: a key left under the retired ring key would then be
+    unreadable."""
+
+    from datetime import UTC, datetime
+
+    from ghsci.storage.interfaces.deletion import ProjectDeletionOperation
+
+    pid = _project(plane, _draft())
+    saved = _keys(plane, _RING_V1).keep(pid, _draft(_link()), stored=lambda: None)
+    plane.project_config.save_draft(pid, name="Bay", codename="bay", config=saved)
+    now = datetime.now(UTC)
+    plane.project_deletion.start_deletion(
+        ProjectDeletionOperation(
+            id=str(uuid4()),
+            project_id=str(pid),
+            idempotency_key=f"project-deletion:{pid}",
+            requested_by=None,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+
+    _keys(plane, _RING_V2).move_out(plane.project_config)
+
+    [secret] = plane.project_secret.list_all()
+    assert secret.key_version == "v2"
+
+
 def test_the_keys_of_a_project_that_is_gone_are_removed_at_start(
     plane: SqliteControlPlane,
 ) -> None:

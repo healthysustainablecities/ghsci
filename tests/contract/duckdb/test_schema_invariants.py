@@ -598,38 +598,6 @@ def test_update_projects_allowed_with_snapshot_and_run(
     assert row is not None and row[0] == "P1 renamed"
 
 
-@pytest.mark.contract
-def test_runs_status_check_rejects_unknown(
-    global_db: duckdb.DuckDBPyConnection,
-) -> None:
-    global_db.execute(
-        "INSERT INTO projects (id, codename, name) VALUES (?, ?, ?)",
-        ["00000000-0000-0000-0000-0000000000aa", "p1", "P1"],
-    )
-    global_db.execute(
-        "INSERT INTO project_config_snapshot "
-        "(id, project_id, config_version, config_hash, config_json, "
-        " resolved_sources_json, source, code_version) "
-        "VALUES (?, ?, 1, 'h', '{}', '{}', 'api', 'abc/0.1.0')",
-        [
-            "00000000-0000-0000-0000-0000000000bb",
-            "00000000-0000-0000-0000-0000000000aa",
-        ],
-    )
-    with pytest.raises(duckdb.ConstraintException):
-        global_db.execute(
-            "INSERT INTO runs "
-            "(id, project_id, config_snapshot_id, kind, intent_json, "
-            " status, created_by, code_version) "
-            "VALUES (?, ?, ?, 'data_preparation', '{}', 'ghosted', 'system', 'abc/0.1.0')",
-            [
-                "00000000-0000-0000-0000-0000000000cc",
-                "00000000-0000-0000-0000-0000000000aa",
-                "00000000-0000-0000-0000-0000000000bb",
-            ],
-        )
-
-
 # ---- Project-tier invariants ---------------------------------------
 
 

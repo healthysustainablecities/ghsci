@@ -90,7 +90,7 @@ def seeded(
     from fastapi.testclient import TestClient
 
     monkeypatch.setenv("GHSCI_STORAGE__DATA_DIR", str(tmp_path))
-    app = attach_workflow_plane(build_documentation_app(tmp_path), tmp_path)
+    app = attach_workflow_plane(build_documentation_app(tmp_path))
     client = TestClient(app)
     assert bootstrap_main(["--email", "admin@example.org"]) == 0
     match = re.search(r"#token=([A-Za-z0-9_\-]+)", capsys.readouterr().out)
@@ -147,21 +147,19 @@ def _seed_identity(app: Any) -> None:
 
 def _seed_project(app: Any, pid: ProjectId, *, owner_id: str) -> str:
     """The project, its snapshots, and a failed run with ``_ROWS`` incidents."""
-    backend = app.state.backend
     plane = app.state.control_plane
     codename = f"paging-{str(pid)[:8]}"
-    for store in (backend.project_config, plane.project_config):
-        store.save_draft(
-            pid,
-            name=codename,
-            codename=codename,
-            config={},
-            create_if_absent=True,
-            owner_id=owner_id,
-        )
+    plane.project_config.save_draft(
+        pid,
+        name=codename,
+        codename=codename,
+        config={},
+        create_if_absent=True,
+        owner_id=owner_id,
+    )
     for n in range(_ROWS):
         # A snapshot is idempotent on its config, so each one differs.
-        backend.project_config.create_snapshot(
+        plane.project_config.create_snapshot(
             pid,
             make_project_config(codename=codename, buffer_m=10.0 * n),
             source="api",
@@ -192,7 +190,7 @@ def _seed_project(app: Any, pid: ProjectId, *, owner_id: str) -> str:
         )
     )
     for n in range(_ROWS):
-        backend.incident.record(
+        plane.incident.record(
             IncidentWrite.from_envelope(
                 FailureEnvelope(
                     incident_id=str(uuid4()),

@@ -1,13 +1,9 @@
-"""Backend-parameterised control-plane fixtures.
+"""Fixtures for the global tier's repositories.
 
-ADR 0003 §6.3 requires the global repository contracts to run against both
-backends before the control plane moves. This is the single place that knows
-how to build either one, so a contract module says ``control_plane`` and gets
-both without repeating the construction dance.
-
-Scope note: only the *global* tier is parameterised. ``tests/_support/duckdb_backend``
-stays exactly as it is and keeps serving the ~230 project-tier contract tests —
-DuckDB remains the analytical plane and nothing about it is changing.
+``control_plane`` builds the SQLite control plane, the only project store.
+``CONTROL_PLANE_BACKENDS`` lists the backends that still hold a global-tier
+repository of their own (the layers manifest), so its contract runs on each.
+The project tier keeps ``tests/_support/duckdb_backend``.
 """
 
 from __future__ import annotations
@@ -27,17 +23,13 @@ from ghsci.storage.sqlite.transaction import atomic
 from tests._support.backends import POSTGRES_DSN_ENV, _unique_schema
 from tests._support.duckdb_backend import duckdb_backend
 
-# The repositories every control-plane backend must provide at this milestone.
-# ``run`` and ``task`` are deliberately absent: they are superseded by
-# phase_runs / task_runs in 0002 and rejoin this list in P2.
+# Every backend that implements ``ProjectLayersManifestRepository``.
 CONTROL_PLANE_BACKENDS = ("duckdb", "sqlite", "postgres")
 
 
 class ControlPlane(Protocol):
     """Structural view of the global tier the contracts exercise."""
 
-    project_config: Any
-    incident: Any
     project_layers_manifest: Any
 
 
