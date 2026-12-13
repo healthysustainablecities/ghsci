@@ -353,3 +353,58 @@ def test_a_project_created_after_the_cutover_is_ported(
             "SELECT count(*) FROM projects WHERE id = %s", (str(project_id),)
         ).fetchone()
     assert anchors == 1
+
+
+def test_a_failed_copy_leaves_no_anchor_and_a_rerun_succeeds(
+    duckdb_city: Any, target: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The anchor is written inside the copy transaction: a copy that fails
+    leaves nothing behind, so the re-run is not refused as "already exists"."""
+    import ghsci_server.migrate as migrate
+
+    deployment, project_id, _ = duckdb_city
+    real = migrate._copy_table
+    calls = {"n": 0}
+
+    def failing(*args: Any, **kwargs: Any) -> int:
+        calls["n"] += 1
+        if calls["n"] == 3:
+            raise RuntimeError("boom")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(migrate, "_copy_table", failing)
+    with pytest.raises(RuntimeError, match="boom"):
+        migrate_project(deployment, target, project_id, report=lambda _: None)
+    with target._connections.connection() as conn:  # noqa: SLF001
+        (anchors,) = conn.execute("SELECT count(*) FROM projects").fetchone()
+    assert anchors == 0
+
+    monkeypatch.setattr(migrate, "_copy_table", real)
+    migrate_project(deployment, target, project_id, report=lambda _: None)
+
+
+def test_a_project_file_absent_from_the_plane_is_refused_before_any_write(
+    tmp_path: Path, target: Any
+) -> None:
+    from ghsci.storage.duckdb.backend import _resolve_project_path
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "global.duckdb"),
+                "project_db_dir": str(tmp_path / "projects"),
+            }
+        }
+    )
+    backend = DuckdbBackend(deployment)
+    orphan = ProjectId(uuid4())
+    backend.open_project_backend(orphan)
+    backend.close()
+    assert _resolve_project_path(deployment, orphan).is_file()
+
+    with pytest.raises(MigrationError, match="not in the control plane"):
+        migrate_project(deployment, target, orphan, report=lambda _: None)
+    with target._connections.connection() as conn:  # noqa: SLF001
+        (anchors,) = conn.execute("SELECT count(*) FROM projects").fetchone()
+    assert anchors == 0

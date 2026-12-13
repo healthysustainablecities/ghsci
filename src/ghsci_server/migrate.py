@@ -65,7 +65,7 @@ from typing import Any, cast
 import duckdb
 
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.storage.duckdb.backend import _resolve_project_path
+from ghsci.storage.duckdb.backend import DuckdbBackend, _resolve_project_path
 from ghsci.storage.duckdb.feature import DuckdbFeatureRepository
 from ghsci.storage.duckdb.observation import DuckdbObservationRepository
 from ghsci.storage.duckdb.scenario import DuckdbScenarioRepository
@@ -74,6 +74,7 @@ from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import ProjectRecord
 from ghsci_server.storage_postgres import PostgresBackend
 from ghsci_server.storage_postgres.backend import _PROJECT_TABLES_CHILD_FIRST
+from ghsci_server.storage_postgres.project_anchor import ensure_anchor
 
 #: Copied per project, parents before children — the delete order reversed,
 #: which is not a coincidence: both lists answer to the same foreign keys.
@@ -491,11 +492,9 @@ def migrate_project(
             )
         if record is None:
             raise MigrationError(
-                f"project {project_id} is not in the control plane's projects"
+                f"project {project_id} is not in the control plane's projects "
+                "(deleted, or created on another deployment?)"
             )
-        # The anchor the data copy's foreign keys point at: the plane owns the
-        # project row, the target's `projects` table is only this anchor.
-        target.project_anchor.ensure(record)
         srids = source.layer_srids()
         # The registry-synced tables are skipped by the copy because the app
         # syncs them itself — at STARTUP, which by definition has not happened
@@ -524,6 +523,9 @@ def migrate_project(
                 "no longer in the registry (nothing could serve them)"
             )
         with connections.unit_of_work(), connections.connection() as conn:
+            # The anchor the data copy's foreign keys point at, written INSIDE
+            # this transaction so a failed copy leaves nothing behind.
+            ensure_anchor(conn, record)
             for table in _COPY_ORDER:
                 counts[table] = _copy_table(
                     source, wrapper, conn, table, project_id, srids, known
@@ -560,14 +562,17 @@ def _plane_projects(deployment: DeploymentConfig) -> dict[ProjectId, ProjectReco
     from ghsci.storage.manager import StorageManager
 
     manager = StorageManager(deployment=deployment)
-    backend = manager.open_global_backend()
     try:
         records = manager.open_control_plane().project_config.list_projects(
             visible=False
         )
     finally:
         manager.close_control_plane()
-        getattr(backend, "close")()  # noqa: B009 - not on the protocol
+        # Only if the plane's open needed it (the one-time import): opening
+        # the global file just to close it could create it.
+        opened = manager._global_backend  # noqa: SLF001
+        if opened is not None:
+            cast("DuckdbBackend", opened).close()
     return {record.id: record for record in records}
 
 
