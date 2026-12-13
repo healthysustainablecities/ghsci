@@ -25,10 +25,6 @@ from collections.abc import Callable
 from ghsci.settings.deployment import DeploymentConfig, StorageSettings
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
-from ghsci.storage.project_import import (
-    global_projects_imported,
-    import_global_projects,
-)
 from ghsci.storage.sqlite.auth_store import AuthStore
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 
@@ -172,22 +168,12 @@ class StorageManager:
         """Return the SQLite control-plane handle (process-singleton).
 
         The plane is the only store of projects, drafts, snapshots and workflow
-        state in both editions (ADR 0026). The first open imports any projects
-        still in the global store, once, in one transaction. The global backend
-        keeps only the layers manifest.
+        state in both editions (ADR 0026). The global backend keeps only the
+        layers manifest.
         """
 
         if self._control_plane is None:
-            plane = SqliteControlPlane.for_deployment(self._deployment)
-            try:
-                # Marker first: once imported, a CLI tool opening the plane
-                # while the API holds global.duckdb must not touch it.
-                if not global_projects_imported(plane):
-                    import_global_projects(self.open_maintenance_backend(), plane)
-            except BaseException:
-                plane.close()
-                raise
-            self._control_plane = plane
+            self._control_plane = SqliteControlPlane.for_deployment(self._deployment)
         return self._control_plane
 
     def close_control_plane(self) -> None:

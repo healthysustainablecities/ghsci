@@ -65,6 +65,7 @@ _KNOWN_DESTRUCTIVE = {
         "drop-table",
     ],
     "embedded/control_sqlite/0013_unified_source_pins.sql": ["drop-table", "rename"],
+    "embedded/control_sqlite/0015_drop_control_plane_import.sql": ["drop-table"],
     "embedded/project/0013_drop_dataset_preset.sql": ["drop-table"],
     "embedded/project/0015_observation_provenance_side_table.sql": ["drop-column"],
 }

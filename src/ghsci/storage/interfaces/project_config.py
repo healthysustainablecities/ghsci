@@ -8,9 +8,8 @@ The per-project tier returns separate backends via
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
-from typing import Any, Literal, Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -89,70 +88,6 @@ class ConfigSnapshot(BaseModel):
     code_version: str
     created_by: str | None = None
     created_at: datetime
-
-
-class ExportedOrigin(BaseModel):
-    """The template a project was created from. ``TemplateOrigin`` also
-    requires the idempotency key and fingerprint; an export carries those
-    separately, so a stored row with only some of the columns set still
-    exports instead of failing the whole import."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    template_id: str
-    template_version: str | None
-    template_hash: str | None
-
-
-class ProjectExport(BaseModel):
-    """One global-store project, as the one-time import copies it into the
-    control plane (spec D7). Deleted with the global tables."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    record: ProjectRecord
-    origin: ExportedOrigin | None
-    draft: dict[str, object] | None
-    creation_idempotency_key: str | None
-    creation_request_fingerprint: str | None
-    snapshots: list[ConfigSnapshot]
-
-
-def project_export(
-    row: dict[str, Any], snapshots: list[ConfigSnapshot]
-) -> ProjectExport:
-    """Build an export from a ``projects`` row read as a column-name dict."""
-
-    draft = row["draft_config_json"]
-    return ProjectExport(
-        record=ProjectRecord(
-            id=ProjectId(row["id"]),
-            codename=row["codename"],
-            name=row["name"],
-            created_at=row["created_at"],
-            owner_id=row["owner_id"],
-            origin_template_id=row["origin_template_id"],
-        ),
-        origin=None
-        if row["origin_template_id"] is None
-        else ExportedOrigin(
-            template_id=row["origin_template_id"],
-            template_version=row["origin_template_version"],
-            template_hash=row["origin_template_hash"],
-        ),
-        draft=json.loads(draft) if isinstance(draft, str) else draft,
-        creation_idempotency_key=row["creation_idempotency_key"],
-        creation_request_fingerprint=row["creation_request_fingerprint"],
-        snapshots=snapshots,
-    )
-
-
-EXPORT_PROJECT_COLUMNS = (
-    "id, codename, name, created_at, owner_id, draft_config_json, "
-    "origin_template_id, origin_template_version, origin_template_hash, "
-    "creation_idempotency_key, creation_request_fingerprint"
-)
-"""The ``projects`` columns :func:`project_export` reads, in both editions."""
 
 
 # --- Typed errors (per 03_STORAGE_ABSTRACTION.md "Typed errors") -----

@@ -169,6 +169,11 @@ _REVIEWED_EXEMPTIONS = frozenset(
         # recreated verbatim, so no pin is lost. Unified source pins design,
         # 2026-12-07; the rebuild approved by the owner.
         "control_sqlite/0013_unified_source_pins.sql",
+        # Drops `control_plane_import`, the marker of the one-time project
+        # import (0014, ADR 0026), deleted with the import itself: no
+        # compatibility path, nothing reads or writes it. Decided 2026-12-14
+        # (Rossano). Control plane only.
+        "control_sqlite/0015_drop_control_plane_import.sql",
         # UPDATEs `ingestion_run.parameters_json` to remove only
         # `transitland_api_key`: a deployment credential the GTFS loader's
         # params used to carry into every stored run. Every other key and value

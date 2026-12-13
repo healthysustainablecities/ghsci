@@ -23,14 +23,11 @@ import statistics
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
-from ghsci.editions import load_edition_overlay
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.interfaces.incident import IncidentRecord
 from ghsci.storage.interfaces.workflow import PhaseRunRow
-from ghsci.storage.manager import StorageManager
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from scripts._markdown_table import Column, markdown_table
 
@@ -251,25 +248,16 @@ def main(argv: list[str]) -> int:
         deployment = deployment.model_copy(
             update={
                 "storage": deployment.storage.model_copy(
-                    # model_copy skips the validator that derives the
-                    # global store's path from data_dir, and opening the
-                    # plane may import from that store.
-                    update={
-                        "data_dir": Path(args.data_dir),
-                        "global_db_path": Path(args.data_dir) / "global.duckdb",
-                    }
+                    update={"data_dir": args.data_dir}
                 )
             }
         )
 
-    # Through the manager, so a first open imports the global store's
-    # projects (spec D7) instead of reporting an empty plane.
-    load_edition_overlay(deployment.edition)
-    manager = StorageManager(deployment=deployment)
+    plane = SqliteControlPlane.for_deployment(deployment)
     try:
-        print(_render(manager.open_control_plane()))
+        print(_render(plane))
     finally:
-        manager.close_control_plane()
+        plane.close()
     return 0
 
 

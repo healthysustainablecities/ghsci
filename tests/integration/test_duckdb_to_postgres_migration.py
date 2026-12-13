@@ -59,22 +59,27 @@ def duckdb_city(tmp_path_factory: pytest.TempPathFactory) -> Any:
     counts = seed_synthetic_city(
         project, scale="small", config_snapshot_id=ConfigSnapshotId(uuid4())
     )
-    # The global tier needs the project row itself for the copy to have a
-    # parent; the seeder works purely on the project tier.
-    _seed_global_project(backend, project_id)
-    backend.close_all_project_backends()
+    # The seeder works purely on the project tier.
+    _seed_plane_project(deployment, project_id)
+    backend.close()
     return deployment, project_id, counts
 
 
-def _seed_global_project(backend: Any, project_id: ProjectId) -> None:
-    """The global ``projects`` row the migration copies. Written with SQL: the
-    table is frozen (nothing in the app writes it since the control plane owns
-    projects) and the command still reads it."""
-    backend._global_con.execute(  # noqa: SLF001 - seeding a frozen table
-        "INSERT INTO projects (id, codename, name, created_at) "
-        "VALUES (?, ?, 'Migrated', now())",
-        [str(project_id), f"migrated-{str(project_id)[-12:]}"],
-    )
+def _seed_plane_project(deployment: DeploymentConfig, project_id: ProjectId) -> None:
+    """The control-plane project the migration ports (ADR 0026)."""
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
+    from ghsci.testing import make_project_config
+
+    plane = SqliteControlPlane.for_deployment(deployment)
+    try:
+        plane.project_config.save_intent(
+            project_id,
+            make_project_config(
+                codename=f"migrated-{str(project_id)[-12:]}", name="Migrated"
+            ),
+        )
+    finally:
+        plane.close()
 
 
 @pytest.fixture
@@ -101,8 +106,11 @@ def test_a_seeded_city_migrates_and_its_digests_agree(
     digest disagreement, so success here IS the value-level parity claim —
     including the sample_point layer, whose geometry must arrive stamped with
     the network's metric SRID or the schema's CHECK refuses it."""
+    from ghsci_server.migrate import _project_ids
+
     deployment, project_id, counts = duckdb_city
 
+    assert _project_ids(deployment) == [project_id]
     copied = migrate_project(deployment, target, project_id, report=lambda _: None)
 
     assert copied["feature"] >= (
@@ -111,6 +119,11 @@ def test_a_seeded_city_migrates_and_its_digests_agree(
     assert copied["observation"] > 0
     assert copied["feature_relationship"] > 0
     assert "projects" not in copied  # the anchor is ensure()d, not copied
+    with target._connections.connection() as conn:  # noqa: SLF001
+        (anchors,) = conn.execute(
+            "SELECT count(*) FROM projects WHERE id = %s", (str(project_id),)
+        ).fetchone()
+    assert anchors == 1
     # The migrated rows serve through the Postgres ports, not merely exist:
     # the same reads the API's routes perform.
     project = target.open_project_backend(project_id)
@@ -256,7 +269,7 @@ def test_a_retired_indicator_slug_does_not_break_the_generation_copy(
     project_id = ProjectId(uuid4())
     project = backend.open_project_backend(project_id)
     project.indicator_catalog.sync(indicator_registry.to_manifest())
-    _seed_global_project(backend, project_id)
+    _seed_plane_project(deployment, project_id)
     backend.close_all_project_backends()
 
     retired = "a_slug_this_build_no_longer_defines"
@@ -306,53 +319,6 @@ def test_a_retired_indicator_slug_does_not_break_the_generation_copy(
         ).fetchone()[0]
     assert surviving == 0, "a member for a retired slug reached the target"
     assert members is not None
-
-
-def test_a_project_created_after_the_cutover_is_ported(
-    tmp_path: Path, target: Any
-) -> None:
-    """A project that exists only in the control plane (no frozen DuckDB
-    ``projects`` row) is listed by ``--all`` and lands with its anchor row
-    and feature rows; the data copy would hit the ``projects(id)`` FK
-    otherwise."""
-
-    import ghsci.indicators.builtins  # noqa: F401 - registers the catalog
-    from ghsci.storage.manager import StorageManager
-    from ghsci.testing import make_project_config
-    from ghsci_server.migrate import _project_ids
-
-    deployment = DeploymentConfig.model_validate(
-        {
-            "storage": {
-                "data_dir": str(tmp_path),
-                "global_db_path": str(tmp_path / "global.duckdb"),
-                "project_db_dir": str(tmp_path / "projects"),
-            }
-        }
-    )
-    manager = StorageManager(deployment=deployment)
-    plane = manager.open_control_plane()
-    project_id = ProjectId(uuid4())
-    plane.project_config.save_intent(
-        project_id, make_project_config(codename="post-cutover", name="Post")
-    )
-    project = manager.open_project_backend(project_id)
-    project.indicator_catalog.sync(indicator_registry.to_manifest())
-    counts = seed_synthetic_city(
-        project, scale="small", config_snapshot_id=ConfigSnapshotId(uuid4())
-    )
-    manager.close_control_plane()
-    manager.open_global_backend().close()
-
-    assert _project_ids(deployment) == [project_id]
-    copied = migrate_project(deployment, target, project_id, report=lambda _: None)
-
-    assert copied["feature"] >= counts["grid_cells"]
-    with target._connections.connection() as conn:  # noqa: SLF001
-        (anchors,) = conn.execute(
-            "SELECT count(*) FROM projects WHERE id = %s", (str(project_id),)
-        ).fetchone()
-    assert anchors == 1
 
 
 def test_a_failed_copy_leaves_no_anchor_and_a_rerun_succeeds(

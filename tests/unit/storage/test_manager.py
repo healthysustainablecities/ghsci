@@ -101,6 +101,28 @@ def test_restricted_maintenance_has_no_implicit_owner_fallback() -> None:
 
 
 @pytest.mark.unit
+def test_opening_the_plane_never_touches_the_global_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager = _manager(tmp_path)
+    monkeypatch.setattr(manager, "open_global_backend", lambda: pytest.fail("opened"))
+    monkeypatch.setattr(
+        manager, "open_maintenance_backend", lambda: pytest.fail("opened")
+    )
+    plane = manager.open_control_plane()
+    try:
+        tables = {
+            r[0]
+            for r in plane._con.execute(  # noqa: SLF001
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        assert "control_plane_import" not in tables
+    finally:
+        plane.close()
+
+
+@pytest.mark.unit
 def test_open_project_backend_returns_project_scoped_handle(tmp_path: Path) -> None:
     manager = _manager(tmp_path)
     global_backend = manager.open_global_backend()

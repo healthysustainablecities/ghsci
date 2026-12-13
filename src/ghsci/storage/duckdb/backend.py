@@ -4,7 +4,7 @@ Per ``docs/architecture/02_DATABASE_ARCHITECTURE.md``:
 
 - One global DuckDB file (``data/global.duckdb`` by default) holds the layers
   manifest, plus the frozen ``projects``/``project_config_snapshot``/``runs``/
-  ``tasks`` tables the one-time import reads (the control plane owns projects).
+  ``tasks`` tables nothing reads (the control plane owns projects).
 - One DuckDB file per project (``data/projects/<project_id>/project.duckdb``)
   holds every ``catalog.*`` / ``curated.*`` / ``serving.*`` table.
 
@@ -43,11 +43,7 @@ from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
-    EXPORT_PROJECT_COLUMNS,
-    ConfigSnapshot,
-    ProjectExport,
     ProjectInUseError,
-    project_export,
 )
 from ghsci.storage.lifecycle_lock import LifecycleLock
 from ghsci.storage.project_lease import (
@@ -717,9 +713,8 @@ class DuckdbBackend:
         whether one existed.
 
         The frozen ``projects``/``project_config_snapshot`` rows are left
-        alone: the control plane owns projects (spec D5), the one-time import
-        never runs again, and pre-cutover ``runs`` rows reference those
-        snapshots through a real foreign key.
+        alone: the control plane owns projects (spec D5), and pre-cutover
+        ``runs`` rows reference those snapshots through a real foreign key.
 
         Caller holds the claim.
         """
@@ -815,30 +810,6 @@ class DuckdbBackend:
                 backend.close()
             except Exception:  # noqa: BLE001 - best-effort close
                 _log.warning("closing a cached project backend failed", exc_info=True)
-
-    def export_projects(self) -> list[ProjectExport]:
-        snapshot_columns = (
-            "id, project_id, config_version, config_hash, config_json, "
-            "resolved_sources_json, source, code_version, created_by, created_at"
-        )
-        snapshots: dict[str, list[ConfigSnapshot]] = {}
-        for row in self._global_con.execute(
-            f"SELECT {snapshot_columns} FROM project_config_snapshot "  # noqa: S608 - constant
-            "ORDER BY config_version"
-        ).fetchall():
-            snapshot = ConfigSnapshot(
-                **dict(zip(snapshot_columns.split(", "), row, strict=True))
-            )
-            snapshots.setdefault(str(snapshot.project_id), []).append(snapshot)
-        names = EXPORT_PROJECT_COLUMNS.split(", ")
-        return [
-            project_export(
-                dict(zip(names, row, strict=True)), snapshots.get(str(row[0]), [])
-            )
-            for row in self._global_con.execute(
-                f"SELECT {EXPORT_PROJECT_COLUMNS} FROM projects ORDER BY id"  # noqa: S608 - constant
-            ).fetchall()
-        ]
 
     def purge_global_state(self) -> None:
         """Delete ALL global application rows, preserving schema + ``_migration`` (the
