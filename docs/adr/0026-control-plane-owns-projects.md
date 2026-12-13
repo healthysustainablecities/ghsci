@@ -54,6 +54,8 @@ every incident a workflow records.
   `_GLOBAL_LOCK` from the community edition.
 - `global.sqlite` now holds every user's projects. It is already in the hourly backup and in
   Litestream; losing it now loses projects, not just workflow history.
+- A crashed or orphaned workflow parks the project's deletion until the startup reconciler marks it
+  terminal: deletion refuses while the plane holds a non-terminal workflow for the project.
 - Pre-cutover run history and incidents are discarded, as ADR 0003 D3 already allowed.
 - Rolling back to the previous release loses projects and drafts created or saved since: the old
   code reads the frozen global tables. A rollback needs the pre-deploy backup.

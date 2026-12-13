@@ -33,7 +33,7 @@
 |---|---|---|---|
 | **Identity** — *new* | **exactly one, global** | `data/auth.sqlite` | users, invites, sessions, OAuth links, personal access tokens |
 | Control plane | one, global | `data/global.sqlite` | projects, drafts, config snapshots (ADR 0026), workflow runs, phases, tasks, cache catalog |
-| Global tier | one, global | `data/global.duckdb` | layers manifest only |
+| Global tier | one, global | `data/global.duckdb` | layers manifest, plus the frozen pre-ADR-0026 project tables the startup import reads once |
 | Project spatial | **one per project** | `data/projects/<uuid>/project.duckdb` | features, observations, indicator results |
 
 Identity is deliberately **its own file**, not tables added to the control plane — see §3 D1.

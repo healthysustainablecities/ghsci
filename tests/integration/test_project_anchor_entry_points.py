@@ -128,6 +128,50 @@ def test_the_upload_migration_anchors_the_projects_it_rewrites(
         backend.close()  # type: ignore[attr-defined]
 
 
+def test_adopt_unowned_anchors_the_projects_it_adopts(tmp_path: Path) -> None:
+    dsn = os.environ.get(POSTGRES_DSN_ENV)
+    if not dsn:
+        pytest.skip(f"{POSTGRES_DSN_ENV} is not set")
+    from ghsci.auth.bootstrap import _adopt_unowned
+    from ghsci.editions import load_edition_overlay
+    from ghsci.settings import DeploymentConfig
+    from ghsci.storage.manager import StorageManager
+
+    load_edition_overlay("server")
+    deployment = DeploymentConfig.model_validate(
+        {
+            "edition": "server",
+            "storage": {
+                "backend": "postgres",
+                "dsn": dsn,
+                "schema_name": f"ghsci_adopt_{uuid4().hex[:12]}",
+                "data_dir": str(tmp_path / "data"),
+            },
+        }
+    )
+    manager = StorageManager(deployment=deployment)
+    backend = manager.open_global_backend()
+    try:
+        pid = ProjectId(uuid4())
+        manager.open_control_plane().project_config.save_draft(
+            pid,
+            name="Orphan",
+            codename="orphan",
+            config={"name": "Orphan", "codename": "orphan"},
+            create_if_absent=True,
+        )
+        manager.close_control_plane()
+        assert postgres_anchor(backend, pid) is None
+
+        assert _adopt_unowned(deployment, OWNER) == 0
+
+        assert postgres_anchor(backend, pid) == (OWNER, True)
+    finally:
+        manager.close_control_plane()
+        backend.drop_schemas()  # type: ignore[attr-defined]
+        backend.close()  # type: ignore[attr-defined]
+
+
 def test_the_plane_is_the_only_project_store(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         client = TestClient(app_over(backend, tmp_path))

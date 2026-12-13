@@ -201,7 +201,7 @@ def _dataset(context: dict[str, Any] | None) -> str | None:
 @incidents_router.get("/{incident_id}", status_code=status.HTTP_200_OK)
 async def get_incident(incident_id: UUID, request: Request) -> IncidentResponse:
     def _get() -> IncidentResponse:
-        plane: Any = get_control_plane(request)
+        plane = get_control_plane(request)
         record = plane.incident.get(str(incident_id))
         return IncidentResponse.from_record(record)
 
@@ -227,7 +227,7 @@ async def list_run_incidents(
     before = _cursor_to_keyset(page_token) if page_token is not None else None
 
     def _list() -> PageEnvelope[IncidentResponse]:
-        plane: Any = get_control_plane(request)
+        plane = get_control_plane(request)
         records = plane.incident.list_for_run(str(run_id))
         if before is not None:
             records = [r for r in records if _keyset(r) < before]
@@ -252,7 +252,7 @@ async def get_run_diagnostics(run_id: UUID, request: Request) -> RunDiagnosticsR
     """
 
     def _get() -> RunDiagnosticsResponse:
-        plane: Any = get_control_plane(request)
+        plane = get_control_plane(request)
         records = plane.incident.list_for_run(str(run_id))
         root = plane.incident.root_for_run(str(run_id))
         phase = plane.workflow.get_phase(str(run_id))
@@ -336,7 +336,7 @@ async def list_project_incidents(
     before = _cursor_to_keyset(page_token) if page_token is not None else None
 
     def _list() -> PageEnvelope[IncidentResponse]:
-        plane: Any = get_control_plane(request)
+        plane = get_control_plane(request)
         pid = ProjectId(project_id)
         # 404 for an unknown project, matching the other project-scoped list
         # routes. Safe here: deleting a project deletes its incidents too, so
