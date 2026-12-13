@@ -51,10 +51,15 @@ def import_global_projects(backend: GlobalBackend, plane: SqliteControlPlane) ->
 
     if global_projects_imported(plane):
         return 0
-    exports = backend.export_projects()
-    exported = {to_uuid_text(e.record.id) for e in exports}
     con = plane._con  # noqa: SLF001 - see global_projects_imported
     with atomic(con):
+        # Re-checked and exported under BEGIN IMMEDIATE's write lock: a second
+        # process that waited on a concurrent first open must find the marker,
+        # not replay a stale export over the rows the first one imported.
+        if global_projects_imported(plane):
+            return 0
+        exports = backend.export_projects()
+        exported = {to_uuid_text(e.record.id) for e in exports}
         for row in fetch_all(con, "SELECT id FROM projects"):
             if row["id"] not in exported:
                 plane.delete_project_records(row["id"])
@@ -98,25 +103,30 @@ def import_global_projects(backend: GlobalBackend, plane: SqliteControlPlane) ->
                 ),
             )
             for s in export.snapshots:
-                con.execute(
-                    "INSERT INTO project_config_snapshot (id, project_id, "
-                    "config_version, config_hash, config_json, "
-                    "resolved_sources_json, source, code_version, created_by, "
-                    "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                    "ON CONFLICT(id) DO NOTHING",
-                    (
-                        to_uuid_text(s.id),
-                        to_uuid_text(s.project_id),
-                        s.config_version,
-                        s.config_hash,
-                        to_json_text(json.loads(s.config_json)),
-                        to_json_text(json.loads(s.resolved_sources_json)),
-                        s.source,
-                        s.code_version,
-                        s.created_by,
-                        to_timestamp_text(s.created_at),
-                    ),
-                )
+                try:
+                    con.execute(
+                        "INSERT INTO project_config_snapshot (id, project_id, "
+                        "config_version, config_hash, config_json, "
+                        "resolved_sources_json, source, code_version, "
+                        "created_by, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                        "ON CONFLICT(id) DO NOTHING",
+                        (
+                            to_uuid_text(s.id),
+                            to_uuid_text(s.project_id),
+                            s.config_version,
+                            s.config_hash,
+                            to_json_text(json.loads(s.config_json)),
+                            to_json_text(json.loads(s.resolved_sources_json)),
+                            s.source,
+                            s.code_version,
+                            s.created_by,
+                            to_timestamp_text(s.created_at),
+                        ),
+                    )
+                except Exception as exc:
+                    exc.add_note(f"importing snapshot {s.id} of project {record.id}")
+                    raise
         con.execute(
             "INSERT INTO control_plane_import (name, completed_at) VALUES (?, ?)",
             (MARKER, to_timestamp_text(datetime.now(UTC))),

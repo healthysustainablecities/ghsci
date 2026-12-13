@@ -13,6 +13,7 @@ from uuid import uuid4
 import pytest
 
 from ghsci.settings import DeploymentConfig
+from ghsci.storage import project_import
 from ghsci.storage.manager import StorageManager
 from ghsci.storage.project_import import import_global_projects
 from ghsci.storage.sqlite.backend import SqliteControlPlane
@@ -222,8 +223,10 @@ def test_a_failed_import_changes_nothing_and_raises(
     before = _plane_dump(plane)
 
     good = backend.export_projects()
-    bad_snapshot = (
-        good[0].snapshots[0].model_copy(update={"id": uuid4(), "project_id": uuid4()})
+    # Exports come in id order and the ids are random: find the one with snapshots.
+    with_snapshots = next(e for e in good if e.snapshots)
+    bad_snapshot = with_snapshots.snapshots[0].model_copy(
+        update={"id": uuid4(), "project_id": uuid4()}
     )
     broken = [*good[:-1], good[-1].model_copy(update={"snapshots": [bad_snapshot]})]
     monkeypatch.setattr(backend, "export_projects", lambda: broken)
@@ -236,6 +239,58 @@ def test_a_failed_import_changes_nothing_and_raises(
     assert import_global_projects(backend, plane) == 2
     assert _plane_project(plane, B) is not None
     assert plane.project_config.get_draft(A)["codename"] == "alpha"
+
+
+def test_a_process_that_waited_on_a_concurrent_import_does_nothing(
+    edition: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kind, backend, plane = edition
+    _seed_two_projects(backend, kind)
+    second = SqliteControlPlane(tmp_path / "global.sqlite")
+    try:
+        assert import_global_projects(backend, plane) == 2
+        before = _plane_dump(plane)
+
+        # The second process passed its unlocked check before the first
+        # committed; under the write lock it must find the marker and stop,
+        # without reading a now-stale export.
+        real = project_import.global_projects_imported
+        answers = [False]
+        monkeypatch.setattr(
+            project_import,
+            "global_projects_imported",
+            lambda p: answers.pop() if answers else real(p),
+        )
+
+        def stale_export() -> list[Any]:
+            raise AssertionError("exported outside the write lock")
+
+        monkeypatch.setattr(backend, "export_projects", stale_export)
+
+        assert import_global_projects(backend, second) == 0
+        assert _plane_dump(plane) == before
+    finally:
+        second.close()
+
+
+def test_a_snapshot_collision_names_the_project_and_snapshot(edition: Any) -> None:
+    kind, backend, plane = edition
+    _seed_two_projects(backend, kind)
+    _plane_insert(plane, A, "alpha")
+    con = plane._con  # noqa: SLF001
+    with atomic(con):
+        con.execute(
+            "INSERT INTO project_config_snapshot (id, project_id, config_version, "
+            "config_hash, config_json, resolved_sources_json, source, code_version, "
+            "created_at) VALUES (?, ?, 1, 'hash-1', '{}', '{}', 'api', 'test', "
+            "'2025-01-01T00:00:00.000000+00:00')",
+            (str(uuid4()), A),
+        )
+
+    with pytest.raises(Exception, match="UNIQUE constraint failed") as caught:
+        import_global_projects(backend, plane)
+
+    assert caught.value.__notes__ == [f"importing snapshot {SNAP_1} of project {A}"]
 
 
 def test_opening_the_plane_imports(tmp_path: Path) -> None:
