@@ -23,15 +23,7 @@ _PROJECT_MIGRATIONS = Path(str(_PACKAGE_ROOT / "migrations" / "v1" / "project"))
 
 # ---- Expected inventory --------------------------------------------
 
-_GLOBAL_TABLES = {
-    "_migration",
-    "projects",
-    "project_config_snapshot",
-    "runs",
-    "tasks",
-    "project_layers_manifest",
-    "incidents",
-}
+_GLOBAL_TABLES = {"_migration", "project_layers_manifest"}
 
 _PROJECT_TABLES = {
     "_migration",
@@ -85,97 +77,11 @@ _MUTABLE_CURATED_TABLES_WITHOUT_SQL_PRIMARY_KEY = {
 # 06_CANONICAL_DATA_MODEL.md and 12_ORCHESTRATION.md). A column drop
 # or rename must fail the suite — drift in either direction is caught.
 _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
-    ("main", "projects"): {
-        "id",
-        "codename",
-        "name",
-        "created_at",
-        "owner_id",
-        # Work-in-progress draft config: partial and permissive, distinct from
-        # the immutable project_config_snapshot.
-        "draft_config_json",
-        # Template provenance (21_MULTI_USER.md §6.4). The hash is of the
-        # template BEFORE personalization — the instantiated config differs by
-        # name and codename.
-        "origin_template_id",
-        "origin_template_version",
-        "origin_template_hash",
-        # Instantiation idempotency: the key finds the project a replay already
-        # created, the fingerprint distinguishes a replay from a DIFFERENT
-        # request reusing the same key.
-        "creation_idempotency_key",
-        "creation_request_fingerprint",
-    },
-    ("main", "project_config_snapshot"): {
-        "id",
-        "project_id",
-        "config_version",
-        "config_hash",
-        "config_json",
-        "resolved_sources_json",
-        "source",
-        "code_version",
-        "created_by",
-        "created_at",
-    },
     ("main", "project_layers_manifest"): {
         "project_id",
         "version",
         "manifest_json",
         "built_at",
-    },
-    ("main", "incidents"): {
-        "id",
-        "project_id",
-        "run_id",
-        "task_id",
-        "occurred_at",
-        "severity",
-        "error_code",
-        "error_subtype",
-        "component",
-        "operation",
-        "user_message",
-        "technical_summary",
-        "retryable",
-        "database_invalidated",
-        "code_version",
-        "runtime_versions_json",
-        "diagnostic_context_json",
-        "log_artifact_uri",
-        "created_at",
-    },
-    ("main", "runs"): {
-        "id",
-        "project_id",
-        "config_snapshot_id",
-        "kind",
-        "intent_json",
-        "scenario_id",
-        "status",
-        "started_at",
-        "completed_at",
-        "error",
-        "created_by",
-        "code_version",
-        "trace_context",
-        "created_at",
-    },
-    ("main", "tasks"): {
-        "id",
-        "run_id",
-        "kind",
-        "node_ref",
-        "depends_on_task_ids",
-        "status",
-        "ingestion_run_id",
-        "indicator_result_set_id",
-        "report_run_id",
-        "started_at",
-        "completed_at",
-        "error",
-        "attempt",
-        "created_at",
     },
     ("catalog", "data_source"): {
         "id",
@@ -540,62 +446,6 @@ def _qualified_views(con: duckdb.DuckDBPyConnection) -> set[str]:
 def test_global_tables_present(global_db: duckdb.DuckDBPyConnection) -> None:
     actual = _qualified_tables(global_db)
     assert actual == _GLOBAL_TABLES
-
-
-@pytest.mark.contract
-def test_global_unique_indexes(global_db: duckdb.DuckDBPyConnection) -> None:
-    """``project_config_snapshot`` reproducibility key + projects.codename
-    uniqueness must be enforced by the DB."""
-
-    # codename uniqueness on projects.
-    global_db.execute(
-        "INSERT INTO projects (id, codename, name) VALUES (?, ?, ?)",
-        ["00000000-0000-0000-0000-000000000001", "atlas", "Atlas"],
-    )
-    with pytest.raises(duckdb.ConstraintException):
-        global_db.execute(
-            "INSERT INTO projects (id, codename, name) VALUES (?, ?, ?)",
-            ["00000000-0000-0000-0000-000000000002", "atlas", "Atlas Duplicate"],
-        )
-
-
-@pytest.mark.contract
-def test_update_projects_allowed_with_snapshot_and_run(
-    global_db: duckdb.DuckDBPyConnection,
-) -> None:
-    """Regression: the web draft autosave issues ``UPDATE projects SET
-    codename, name, draft_config_json``. DuckDB v1.x blocks UPDATE/DELETE on a
-    FK-referenced parent, so ``project_config_snapshot.project_id`` and
-    ``runs.project_id`` are application-level references, NOT DB-enforced FKs
-    (0001_orchestration.sql). With a snapshot + run present (i.e. an applied
-    project), UPDATE projects must still succeed — previously raised
-    ``duckdb.ConstraintException`` ("still referenced by a foreign key")."""
-
-    pid = "00000000-0000-0000-0000-0000000000aa"
-    sid = "00000000-0000-0000-0000-0000000000bb"
-    rid = "00000000-0000-0000-0000-0000000000cc"
-    global_db.execute(
-        "INSERT INTO projects (id, codename, name) VALUES (?, 'p1', 'P1')", [pid]
-    )
-    global_db.execute(
-        "INSERT INTO project_config_snapshot "
-        "(id, project_id, config_version, config_hash, config_json, "
-        " resolved_sources_json, source, code_version) "
-        "VALUES (?, ?, 1, 'h', '{}', '{}', 'api', 'abc/0.1.0')",
-        [sid, pid],
-    )
-    global_db.execute(
-        "INSERT INTO runs "
-        "(id, project_id, config_snapshot_id, kind, intent_json, "
-        " status, created_by, code_version) "
-        "VALUES (?, ?, ?, 'data_preparation', '{}', 'pending', 'system', 'abc/0.1.0')",
-        [rid, pid, sid],
-    )
-
-    global_db.execute("UPDATE projects SET name = 'P1 renamed' WHERE id = ?", [pid])
-
-    row = global_db.execute("SELECT name FROM projects WHERE id = ?", [pid]).fetchone()
-    assert row is not None and row[0] == "P1 renamed"
 
 
 # ---- Project-tier invariants ---------------------------------------

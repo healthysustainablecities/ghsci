@@ -60,6 +60,7 @@ _KNOWN_DESTRUCTIVE = {
         "drop-constraint",
         "drop-index",
     ],
+    "embedded/global/0005_drop_frozen_tables.sql": ["drop-table"],
     "embedded/control_sqlite/0008_drop_workflow_events.sql": [
         "drop-column",
         "drop-table",

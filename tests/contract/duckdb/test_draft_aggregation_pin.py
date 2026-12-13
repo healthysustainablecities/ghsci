@@ -9,14 +9,6 @@ on the same cases by ``tests/integration/test_postgres_draft_aggregation_pin.py`
 
 from __future__ import annotations
 
-from pathlib import Path
-
-import pytest
-
-from ghsci.settings.draft import normalize_draft
-from tests.contract.duckdb._draft_pins import duckdb_pinned
-
-_PIN = "0002_pin_implicit_draft_aggregation.sql"
 _FISHNET = {"method": "metric_regular"}
 
 # (label, stored draft, whether the migration pins it, grid it must resolve to)
@@ -62,13 +54,3 @@ CASES: list[tuple[str, object, bool, str | None]] = [
     ("explicit null", {"aggregation": None}, False, None),
     ("no draft", None, False, None),
 ]
-
-
-@pytest.mark.contract
-def test_upgrade_pins_only_drafts_that_never_chose_a_grid(tmp_path: Path) -> None:
-    stored = duckdb_pinned(tmp_path, _PIN, [draft for _, draft, _, _ in CASES])
-    for (label, draft, pinned, grid), after in zip(CASES, stored, strict=True):
-        expected = {**draft, "aggregation": _FISHNET} if pinned else draft  # type: ignore[dict-item]
-        assert after == expected, label
-        if grid is not None:
-            assert normalize_draft(after)["aggregation"]["method"] == grid, label

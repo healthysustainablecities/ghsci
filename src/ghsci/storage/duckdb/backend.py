@@ -3,8 +3,7 @@
 Per ``docs/architecture/02_DATABASE_ARCHITECTURE.md``:
 
 - One global DuckDB file (``data/global.duckdb`` by default) holds the layers
-  manifest, plus the frozen ``projects``/``project_config_snapshot``/``runs``/
-  ``tasks`` tables nothing reads (the control plane owns projects).
+  manifest (the control plane owns projects).
 - One DuckDB file per project (``data/projects/<project_id>/project.duckdb``)
   holds every ``catalog.*`` / ``curated.*`` / ``serving.*`` table.
 
@@ -712,10 +711,6 @@ class DuckdbBackend:
         """Global-tier rows for one project: its layers manifest. Returns
         whether one existed.
 
-        The frozen ``projects``/``project_config_snapshot`` rows are left
-        alone: the control plane owns projects (spec D5), and pre-cutover
-        ``runs`` rows reference those snapshots through a real foreign key.
-
         Caller holds the claim.
         """
 
@@ -826,9 +821,6 @@ class DuckdbBackend:
         from ghsci.storage.duckdb.transactions import atomic
 
         self.close_all_project_backends()
-        # Not the frozen ``projects``/``project_config_snapshot`` tables: the
-        # control plane owns projects (spec D5) and pre-cutover ``runs`` rows
-        # reference those snapshots through a real foreign key.
         with atomic(self._global_con):
             self._global_con.execute("DELETE FROM project_layers_manifest")
         try:

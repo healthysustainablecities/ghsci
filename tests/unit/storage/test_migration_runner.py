@@ -156,6 +156,12 @@ _REVIEWED_EXEMPTIONS = frozenset(
         # no stored draft changes meaning. Decided 2026-11-08 (Rossano). The
         # Postgres half is storage_postgres migration 0025.
         "global/0004_pin_legacy_defaults.sql",
+        # Drops `incidents`, `tasks`, `runs`, `project_config_snapshot` and
+        # `projects` from the global DuckDB store: ADR 0026 moved projects to
+        # the control plane and left these frozen, now read and written by no
+        # code. Owner decision 2026-12-14, ADR 0026 follow-up. `project_layers_
+        # manifest` stays. The Postgres half is a later migration.
+        "global/0005_drop_frozen_tables.sql",
         # Drops `workflow_events` and its allocator `workflow_runs.
         # next_event_sequence`: a log written for an SSE stream that was never
         # served, read by no code path, whose rows restate status changes the

@@ -11,14 +11,6 @@ same cases by ``tests/integration/test_postgres_draft_legacy_pin.py``.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-import pytest
-
-from ghsci.settings.draft import normalize_draft
-from tests.contract.duckdb._draft_pins import duckdb_pinned
-
-_PIN = "0004_pin_legacy_defaults.sql"
 _LEGACY = {"methodology": "legacy_v4_16"}
 _LEGACY_GRID = {"aggregation": {"method": "legacy_grid"}}
 _CANONICAL_200 = {"method": "canonical", "active_grid_name": "g1_mollweide_200m"}
@@ -87,14 +79,3 @@ CASES: list[tuple[str, object, object, str | None]] = [
     ("explicit nulls", {"methodology": None, "aggregation": None}, None, None),
     ("no draft", None, None, None),
 ]
-
-
-@pytest.mark.contract
-def test_upgrade_pins_legacy_only_where_the_draft_never_set_it(
-    tmp_path: Path,
-) -> None:
-    stored = duckdb_pinned(tmp_path, _PIN, [draft for _, draft, _, _ in CASES])
-    for (label, draft, after, grid), got in zip(CASES, stored, strict=True):
-        assert got == (draft if after is None else after), label
-        if grid is not None:
-            assert normalize_draft(got)["aggregation"]["method"] == grid, label

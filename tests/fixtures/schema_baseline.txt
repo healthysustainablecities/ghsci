@@ -329,89 +329,11 @@
   checksum	VARCHAR	NOT NULL
   id	VARCHAR	NOT NULL
 
-# TABLE main.incidents
-  code_version	VARCHAR	NOT NULL
-  component	VARCHAR	NOT NULL
-  created_at	TIMESTAMP	NOT NULL
-  database_invalidated	BOOLEAN	NOT NULL
-  diagnostic_context_json	JSON	NOT NULL
-  error_code	VARCHAR	NOT NULL
-  error_subtype	VARCHAR	NULL
-  id	UUID	NOT NULL
-  log_artifact_uri	VARCHAR	NULL
-  occurred_at	TIMESTAMP	NOT NULL
-  operation	VARCHAR	NOT NULL
-  project_id	UUID	NOT NULL
-  retryable	BOOLEAN	NOT NULL
-  run_id	UUID	NULL
-  runtime_versions_json	JSON	NOT NULL
-  severity	VARCHAR	NOT NULL
-  task_id	UUID	NULL
-  technical_summary	VARCHAR	NOT NULL
-  user_message	VARCHAR	NOT NULL
-
-# TABLE main.project_config_snapshot
-  code_version	VARCHAR	NOT NULL
-  config_hash	VARCHAR	NOT NULL
-  config_json	JSON	NOT NULL
-  config_version	INTEGER	NOT NULL
-  created_at	TIMESTAMP	NOT NULL
-  created_by	VARCHAR	NULL
-  id	UUID	NOT NULL
-  project_id	UUID	NOT NULL
-  resolved_sources_json	JSON	NOT NULL
-  source	VARCHAR	NOT NULL
-
 # TABLE main.project_layers_manifest
   built_at	TIMESTAMP	NOT NULL
   manifest_json	JSON	NOT NULL
   project_id	UUID	NOT NULL
   version	VARCHAR	NOT NULL
-
-# TABLE main.projects
-  codename	VARCHAR	NOT NULL
-  created_at	TIMESTAMP	NOT NULL
-  creation_idempotency_key	VARCHAR	NULL
-  creation_request_fingerprint	VARCHAR	NULL
-  draft_config_json	JSON	NULL
-  id	UUID	NOT NULL
-  name	VARCHAR	NOT NULL
-  origin_template_hash	VARCHAR	NULL
-  origin_template_id	VARCHAR	NULL
-  origin_template_version	VARCHAR	NULL
-  owner_id	VARCHAR	NULL
-
-# TABLE main.runs
-  code_version	VARCHAR	NOT NULL
-  completed_at	TIMESTAMP	NULL
-  config_snapshot_id	UUID	NOT NULL
-  created_at	TIMESTAMP	NOT NULL
-  created_by	VARCHAR	NOT NULL
-  error	VARCHAR	NULL
-  id	UUID	NOT NULL
-  intent_json	JSON	NOT NULL
-  kind	VARCHAR	NOT NULL
-  project_id	UUID	NOT NULL
-  scenario_id	UUID	NULL
-  started_at	TIMESTAMP	NULL
-  status	VARCHAR	NOT NULL
-  trace_context	VARCHAR	NULL
-
-# TABLE main.tasks
-  attempt	INTEGER	NOT NULL
-  completed_at	TIMESTAMP	NULL
-  created_at	TIMESTAMP	NOT NULL
-  depends_on_task_ids	JSON	NOT NULL
-  error	VARCHAR	NULL
-  id	UUID	NOT NULL
-  indicator_result_set_id	UUID	NULL
-  ingestion_run_id	UUID	NULL
-  kind	VARCHAR	NOT NULL
-  node_ref	VARCHAR	NOT NULL
-  report_run_id	UUID	NULL
-  run_id	UUID	NOT NULL
-  started_at	TIMESTAMP	NULL
-  status	VARCHAR	NOT NULL
 
 # VIEW main.duckdb_columns
   character_maximum_length	INTEGER	NULL
