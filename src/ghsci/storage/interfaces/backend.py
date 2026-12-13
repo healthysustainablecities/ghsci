@@ -45,6 +45,7 @@ from ghsci.storage.interfaces.observation import ObservationRepository
 from ghsci.storage.interfaces.phase_output_marker import (
     PhaseOutputMarkerRepository,
 )
+from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
     ProjectConfigRepository,
 )
@@ -204,6 +205,7 @@ class GlobalBackend(Protocol):
 
     project_config: ProjectConfigRepository
     project_layers_manifest: ProjectLayersManifestRepository
+    project_anchor: ProjectAnchor
 
     def open_project_backend(self, project_id: ProjectId) -> ProjectBackend:
         """Return the per-project handle (cached per project_id)."""

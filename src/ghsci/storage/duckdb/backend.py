@@ -33,6 +33,7 @@ from ghsci.storage.duckdb.connection import (
     preinstall_spatial,
 )
 from ghsci.storage.duckdb.migrations import MigrationRunner
+from ghsci.storage.duckdb.project_anchor import DuckdbProjectAnchor
 from ghsci.storage.duckdb.project_config import DuckdbProjectConfigRepository
 from ghsci.storage.duckdb.project_layers_manifest import (
     DuckdbProjectLayersManifestRepository,
@@ -40,6 +41,7 @@ from ghsci.storage.duckdb.project_layers_manifest import (
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
     UnknownProjectError,
@@ -474,6 +476,7 @@ class DuckdbBackend:
             self.project_layers_manifest: ProjectLayersManifestRepository = (
                 DuckdbProjectLayersManifestRepository(self._global_con)
             )
+            self.project_anchor: ProjectAnchor = DuckdbProjectAnchor()
         except BaseException:
             self._lifecycle_lock.release()
             raise

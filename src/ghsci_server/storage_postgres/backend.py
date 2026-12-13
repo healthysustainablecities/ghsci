@@ -26,6 +26,7 @@ from psycopg.errors import NoDataFound
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
+from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
     ProjectConfigRepository,
     UnknownProjectError,
@@ -35,6 +36,7 @@ from ghsci.storage.interfaces.project_layers_manifest import (
 )
 from ghsci.storage.project_lifecycle import ProjectLifecycle
 from ghsci_server.storage_postgres._connection import PostgresConnections
+from ghsci_server.storage_postgres.project_anchor import PostgresProjectAnchor
 from ghsci_server.storage_postgres.project_backend import PostgresProjectBackend
 from ghsci_server.storage_postgres.project_config import (
     PostgresProjectConfigRepository,
@@ -142,6 +144,9 @@ class PostgresBackend:
             )
             self.project_layers_manifest: ProjectLayersManifestRepository = (
                 PostgresProjectLayersManifestRepository(self._connections)
+            )
+            self.project_anchor: ProjectAnchor = PostgresProjectAnchor(
+                self._connections
             )
         except BaseException:
             self._connections.close()
