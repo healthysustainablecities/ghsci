@@ -1,4 +1,4 @@
-"""Tier 3 — ``IncidentRepository`` contract (both control-plane backends).
+"""Tier 3 — ``IncidentRepository`` contract (the SQLite control plane).
 
 New coverage. Incidents had **no** contract file before ADR 0003 §6.3: the port
 was exercised only end-to-end through ``tests/e2e/test_incidents_endpoints.py``,
@@ -9,6 +9,9 @@ at the repository boundary on any backend.
 The engine consumes ``retryable`` to classify failures (ADR 0003 §17) rather
 than maintaining a parallel taxonomy, so a drift here would silently change
 retry behaviour.
+
+Only the control plane records incidents; the global DuckDB and Postgres
+incident repositories were removed with the run/task ledger.
 """
 
 from __future__ import annotations
@@ -23,12 +26,12 @@ import pytest
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.incident import IncidentWrite
-from tests._support.control_plane import CONTROL_PLANE_BACKENDS, control_plane
+from tests._support.control_plane import control_plane
 
 _T0 = datetime(2026, 8, 1, 12, 0, 0, tzinfo=UTC)
 
 
-@pytest.fixture(params=CONTROL_PLANE_BACKENDS)
+@pytest.fixture(params=("sqlite",))
 def backend(request: Any, tmp_path: Any) -> Iterator[Any]:
     with control_plane(request.param, tmp_path) as b:
         yield b

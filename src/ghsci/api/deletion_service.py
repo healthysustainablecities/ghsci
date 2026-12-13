@@ -1,11 +1,11 @@
 """Resumable project deletion (§7.2) — durable, uncancellable, absent-is-done.
 
-Deletion is not "DELETE FROM projects". It spans DuckDB (authoritative), the
-filesystem and the SQLite control plane, so it cannot be one transaction — and
-unlike a transfer, it destroys the very row an enumeration would start from.
-A crash partway therefore leaves a project database, its artifacts and its
-mirror rows with nothing left pointing at them. The ledger is what makes that
-recoverable:
+Deletion is not "DELETE FROM projects". It spans the global store (the layers
+manifest; the Postgres edition's project data and anchor), the filesystem and
+the SQLite control plane, which owns the project, so it cannot be one
+transaction. A crash partway would leave a project database and its artifacts
+with nothing pointing at them. The ledger is what makes that recoverable, and
+while it is active the project is hidden from every read (spec D4):
 
     pending → global_records → storage → directory
             → control_records → verified → done
@@ -17,7 +17,7 @@ Two things about the order are load-bearing:
   sidecars because this caller is holding them, and unlinking a locked file
   leaves the holder locking an unnamed inode while the next acquirer creates a
   fresh one and excludes nobody.
-* The mirror goes **last**. ``assert_not_busy`` reads control-plane rows, so
+* The plane row goes **last**. ``assert_not_busy`` reads control-plane rows, so
   dropping them early would make a project with files still on disk read as
   idle.
 
@@ -44,6 +44,7 @@ from ghsci.storage.interfaces.deletion import (
     ProjectDeletionRepository,
     next_stage,
 )
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 
 #: Consecutive retryable failures before an operation gives up. A permanent
 #: ``EACCES`` must not retry every two seconds forever; an operator resumes it
@@ -101,13 +102,18 @@ class ProjectDeletionService:
         self,
         *,
         backend: GlobalBackend,
-        control_plane: Any,
+        control_plane: SqliteControlPlane,
         boot_id: str,
     ) -> None:
         self._backend = backend
         self._control = control_plane
-        self._ledger: ProjectDeletionRepository = control_plane.project_deletion
         self._boot_id = boot_id
+
+    @property
+    def _ledger(self) -> ProjectDeletionRepository:
+        # Read at use, not construction: create_app builds this service for
+        # every app, including the ones that never delete anything.
+        return self._control.project_deletion
 
     # -- front doors ----------------------------------------------------
 
@@ -143,11 +149,11 @@ class ProjectDeletionService:
     ) -> ProjectDeletionOperation:
         """Open the operation and advance it exactly ONE stage — the online path.
 
-        That one stage is ``global_records``, which destroys the authoritative
-        DuckDB row. So by the time this returns the project is gone from every
-        list and every lookup 404s, which is what an interactive caller asked
-        for; the multi-gigabyte ``rmtree`` and the mirror cleanup follow on the
-        reconciler, where minutes of work belong.
+        The open operation already hides the project from every list and
+        lookup (spec D4), which is what an interactive caller asked for; that
+        one stage is ``global_records``, and the multi-gigabyte ``rmtree`` and
+        the plane cleanup follow on the reconciler, where minutes of work
+        belong.
 
         The same shape as the account freeze: synchronous, immediately
         effective, and destructive on its own — with the rest durable.
@@ -252,6 +258,7 @@ class ProjectDeletionService:
 
     def _perform(self, stage: DeletionStage, project_id: ProjectId) -> None:
         if stage == "global_records":
+            self._refuse_while_a_workflow_runs(project_id)
             with self._backend.exclusive_project_files(project_id):
                 self._backend.delete_project_records_if_present(project_id)
         elif stage == "storage":
@@ -264,10 +271,35 @@ class ProjectDeletionService:
         elif stage == "control_records":
             self._control.delete_project_records(str(project_id))
         elif stage == "verified":
+            # Again, idempotently: a plane write committed before the deletion
+            # may run its `anchor.ensure` after `global_records`, re-creating
+            # the Postgres anchor. Without this a retry would find it forever.
+            self._backend.delete_project_records_if_present(project_id)
             remainder = self._backend.verify_project_absent(project_id)
+            # Unfiltered: the project reads below hide a project whose
+            # deletion is active, which this one is (spec D4).
+            if self._control.project_config.exists_unfiltered(project_id):
+                remainder.append("control-plane projects row")
             if remainder:
                 raise DeletionIncomplete(remainder)
         # `done` carries no work: it is the transition itself.
+
+    def _refuse_while_a_workflow_runs(self, project_id: ProjectId) -> None:
+        """Park while the plane still runs a workflow for the project.
+
+        The plane is the only record of in-flight work on both editions; the
+        DuckDB file claim below catches a worker that holds the database, but
+        not a workflow between phases, and Postgres has no file to claim.
+        """
+
+        from ghsci.storage.interfaces.project_config import ProjectInUseError
+
+        for workflow in self._control.workflow.list_non_terminal_workflows():
+            if workflow.project_id == str(project_id):
+                raise ProjectInUseError(
+                    str(project_id),
+                    reason=f"workflow {workflow.id} is {workflow.status}",
+                )
 
     # -- error handling --------------------------------------------------
 

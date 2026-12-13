@@ -30,10 +30,12 @@ from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
 from ghsci.orchestration import Orchestrator
 from ghsci.orchestration.resolver.apply_provisioning import provision_apply
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
 from tests._support import sentinel2 as s2
 from tests._support.control_plane import register_project
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.progress import phase_tasks, plane_progress, run_status
 from tests._support.real_chain import write_population_raster
 
 _ON = make_project_config()
@@ -49,16 +51,18 @@ def _no_runs() -> None:
 
 
 @pytest.fixture
-def backends(tmp_path: Path) -> Iterator[tuple[Any, Any, ProjectId]]:
+def backends(
+    tmp_path: Path, plane: SqliteControlPlane
+) -> Iterator[tuple[Any, Any, ProjectId, SqliteControlPlane]]:
     project_id = ProjectId(uuid4())
     with duckdb_backend(tmp_path) as global_backend:
         project_backend = global_backend.open_project_backend(project_id)
         project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-        yield global_backend, project_backend, project_id
+        yield global_backend, project_backend, project_id, plane
 
 
 def _apply(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     scratch: str,
     expect: str = "succeeded",
@@ -66,9 +70,9 @@ def _apply(
     year: int = 2025,
     season: dict[str, Any] | None = None,
 ) -> None:
-    global_backend, project_backend, project_id = backends
-    global_backend.project_config.save_intent(project_id, _ON)
-    snapshot = global_backend.project_config.create_snapshot(
+    global_backend, project_backend, project_id, plane = backends
+    plane.project_config.save_intent(project_id, _ON)
+    snapshot = plane.project_config.create_snapshot(
         project_id, _ON, source="api", code_version="test"
     )
     with project_backend.unit_of_work():
@@ -82,7 +86,7 @@ def _apply(
         pixel=max(east - west, north - south) / 2,
     )
     run = Orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snapshot.id,
@@ -126,14 +130,14 @@ def _apply(
         },
     ).run()
     _RUNS.append(run)
-    assert run.status == expect
+    assert run_status(plane, run) == expect
 
 
-def _task_outcomes(global_backend: Any) -> dict[str, tuple[str, str | None]]:
+def _task_outcomes(plane: SqliteControlPlane) -> dict[str, tuple[str, str | None]]:
     """The last run's loader tasks: status and error, by role."""
     return {
         task.node_ref.split(".")[1]: (task.status, task.error)
-        for task in global_backend.task.list_for_run(_RUNS[-1].id)
+        for task in phase_tasks(plane, _RUNS[-1].id)
         if task.kind == "loader_step"
     }
 
@@ -185,11 +189,11 @@ def _online(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 @pytest.mark.integration
 def test_an_identical_reapply_writes_nothing_and_a_new_scene_rebuilds(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     scenes = s2.scenes(tmp_path)
     catalogue = {
         "sentinel-2-c1-l2a": scenes[-1:],
@@ -228,14 +232,14 @@ def test_an_identical_reapply_writes_nothing_and_a_new_scene_rebuilds(
 
 @pytest.mark.integration
 def test_the_data_page_lists_the_scenes_each_layer_read(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """No file is kept of a scene, so the file inventory says nothing of it."""
     from ghsci.api.routes.assets import asset_reads
 
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     catalogue = {
         "sentinel-2-c1-l2a": s2.scenes(tmp_path),
         "landsat-c2-l2": [s2.landsat_scene(tmp_path)],
@@ -280,11 +284,11 @@ def _current_keys(project_backend: Any) -> set[str]:
 
 @pytest.mark.integration
 def test_a_sensor_that_finds_nothing_retires_what_it_wrote(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     catalogue = _online(tmp_path, monkeypatch)
     _apply(backends, tmp_path, "first")
     assert {"lst_c", "ndvi_hot"} <= _current_keys(project_backend)
@@ -309,14 +313,14 @@ def _current_values(project_backend: Any) -> dict[tuple[Any, str], Any]:
 
 @pytest.mark.integration
 def test_an_outage_keeps_the_values_and_costs_the_next_run_nothing(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Every project measures heat, so a catalogue being down must not fail a run. The
     layers fail and heat is skipped: it never runs without them, so "no layer" cannot be
     read as "no scene", which would retire its observations."""
-    global_backend, project_backend, _ = backends
+    _, project_backend, _, plane = backends
     catalogue = {
         "sentinel-2-c1-l2a": s2.scenes(tmp_path),
         "landsat-c2-l2": [s2.landsat_scene(tmp_path)],
@@ -333,7 +337,7 @@ def test_an_outage_keeps_the_values_and_costs_the_next_run_nothing(
 
     monkeypatch.setattr(httpx, "post", _unreachable)
     _apply(backends, tmp_path, "outage", expect="partial_success")
-    outcomes = _task_outcomes(global_backend)
+    outcomes = _task_outcomes(plane)
     assert {outcomes[layer][0] for layer in _LAYERS} == {"failed"}
     assert outcomes["urban_heat"] == (
         "skipped",
@@ -351,14 +355,14 @@ def test_an_outage_keeps_the_values_and_costs_the_next_run_nothing(
 
 @pytest.mark.integration
 def test_a_removed_layer_file_is_rebuilt_and_heat_runs_again(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """With the cache catalog bound, as every real run has it, a rebuild lands in a
     new folder: the layer's path moves, heat runs again on the new file, and its
     identical values are not rewritten. The other layer is left alone."""
-    _, project_backend, project_id = backends
+    _, project_backend, project_id, _ = backends
     catalog = tmp_path / "cache.sqlite"
     register_project(catalog, project_id)
     _online(tmp_path, monkeypatch)
@@ -393,7 +397,7 @@ class _Clock(datetime):
 
 @pytest.mark.integration
 def test_a_season_that_ends_moves_the_period_and_builds_nothing(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -401,7 +405,7 @@ def test_a_season_that_ends_moves_the_period_and_builds_nothing(
     ended is read. Once it ends, the window moves; the catalogue here answers the same
     scenes, so the same files stand for the new season: each layer's feature is
     rewritten with it, heat runs again and stores it, and no composite is built."""
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     _online(tmp_path, monkeypatch)
     monkeypatch.setattr(hot_season, "datetime", _Clock)
     _Clock.at = datetime(2026, 9, 30, tzinfo=UTC)
@@ -432,14 +436,14 @@ def test_a_season_that_ends_moves_the_period_and_builds_nothing(
 
 @pytest.mark.integration
 def test_the_climates_season_is_stable_from_run_to_run(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The twelve means go on each layer's feature and into its key. Kept, read back
     or read again, they must come out the same numbers, or heat would recompute on
     every run."""
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     _online(tmp_path, monkeypatch)
     monkeypatch.setattr(chelsa, "URL", s2.chelsa_months(tmp_path, hottest_first=6))
     kept = {

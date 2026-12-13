@@ -98,9 +98,10 @@ def main(argv: list[str] | None = None) -> int:
     # own backend.
     lock.release()
 
-    backend = StorageManager(deployment=deployment).open_global_backend()
+    manager = StorageManager(deployment=deployment)
+    backend = manager.open_global_backend()
     try:
-        records = backend.project_config.list_projects()
+        records = manager.open_control_plane().project_config.list_projects()
         wanted = set(args.project or [])
         if wanted:
             records = [r for r in records if str(r.id) in wanted]
@@ -162,6 +163,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1 if failures else 0
     finally:
+        manager.close_control_plane()
         close = getattr(backend, "close", None)
         if callable(close):
             close()

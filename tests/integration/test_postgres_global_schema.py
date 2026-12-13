@@ -163,34 +163,6 @@ def test_an_empty_owner_id_is_still_refused(schema: Any) -> None:
         )
 
 
-def test_a_run_cannot_reference_a_project_that_does_not_exist(schema: Any) -> None:
-    """The [UNMIRROR] foreign keys. The baseline omits these because DuckDB blocks
-    UPDATE on an FK-referenced parent; Postgres has no such limitation, so an
-    orphan run is refused by the database rather than by convention."""
-    conn, _ = schema
-    with pytest.raises(psycopg.errors.ForeignKeyViolation):
-        conn.execute(
-            "INSERT INTO runs (id, project_id, config_snapshot_id, kind, "
-            "intent_json, status, created_by, code_version) VALUES "
-            "(gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), "
-            "'data_preparation', '{}', 'pending', 'test', 'v1')"
-        )
-
-
-def test_the_stale_running_scan_has_a_partial_index(schema: Any) -> None:
-    """[UNMIRROR]: the baseline settles for a (status, started_at) composite
-    because DuckDB has no non-unique partial indexes. Here the index holds only
-    the rows the scan looks for."""
-    conn, name = schema
-    defn = conn.execute(
-        "SELECT indexdef FROM pg_indexes WHERE schemaname=%s AND indexname=%s",
-        (name, "ix_tasks_running_started"),
-    ).fetchone()
-
-    assert defn is not None, "the partial index was not created"
-    assert "WHERE (status = 'running'::task_status)" in defn[0]
-
-
 def test_lifecycle_columns_are_native_enums(schema: Any) -> None:
     """The baseline's TEXT + CHECK is a DuckDB constraint, not a modelling one:
     DuckDB cannot extend an ENUM's value list without rewriting the column, and

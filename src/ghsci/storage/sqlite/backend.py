@@ -4,7 +4,7 @@ Owns the connection, applies the clean control-plane baseline, and exposes the
 authoritative project, workflow, incident, manifest, and cache repositories.
 
 It also does **not** own project-tier lifecycle. ``GlobalBackend`` currently
-declares ``open_project_backend`` / ``delete_project`` / ``reset_project`` and
+declares ``open_project_backend`` / ``reset_project`` / the deletion primitives and
 the ``shutil.rmtree`` of project directories, which is DuckDB-project-tier work
 that a control plane has no business inheriting — ADR 0003 §6.1 requires it
 extracted into a ``ProjectLifecycle`` collaborator instead.
@@ -12,6 +12,7 @@ extracted into a ``ProjectLifecycle`` collaborator instead.
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 from ghsci.settings import DeploymentConfig
@@ -88,13 +89,12 @@ class SqliteControlPlane:
     def delete_project_records(self, project_id: str) -> bool:
         """Remove everything this control plane holds for one project.
 
-        The mirror row plus its whole cascade, the isolation records and the
-        project's sealed secrets — one call, idempotent, absent-is-success.
+        The ``projects`` row plus its whole cascade, the isolation records and
+        the project's sealed secrets — one call, idempotent, absent-is-success.
         Callers get a single seam instead of remembering several repositories in
-        the right order, which is how the isolation records ended up being
-        deleted on the project route while the mirror row was not.
+        the right order.
 
-        Returns whether a mirror row was actually removed.
+        Returns whether a project row was actually removed.
         """
 
         from uuid import UUID
@@ -102,7 +102,7 @@ class SqliteControlPlane:
         from ghsci.storage.ids import ProjectId
 
         self.isolation.delete_isolation_records_for_project(project_id)
-        # No foreign key to the lazy mirror (0010), so not in its cascade.
+        # No foreign key to projects (0010), so not in its cascade.
         self.project_secret.delete_for_project(ProjectId(UUID(project_id)))
         return self.project_config.delete_project_if_present(
             ProjectId(UUID(project_id))
@@ -113,7 +113,7 @@ class SqliteControlPlane:
 
         The control plane is deliberately retained by an online factory reset,
         so clearing only PostgreSQL/DuckDB and the filesystem is not a reset: a
-        mirrored project or deletion operation left here can still block a new
+        project or deletion operation left here can still block a new
         template instantiation. Direct table deletes are intentional. Iterating
         only projects would miss the standalone deletion, cache-lease, and usage
         ledgers whose entire purpose is to outlive another row or process.
@@ -150,7 +150,7 @@ class SqliteControlPlane:
                 "projects",
                 # No FK to projects by design: this ledger outlives them.
                 "project_deletion_operation",
-                # No FK to the lazy mirror either (0010).
+                # No FK to projects either (0010).
                 "project_secret",
                 "cache_leases",
             ):
@@ -176,7 +176,7 @@ class SqliteControlPlane:
         ).fetchone()
         return bool(row[0])
 
-    def unit_of_work(self) -> object:
+    def unit_of_work(self) -> AbstractContextManager[None]:
         """One transaction spanning several repositories.
 
         The repositories' own ``atomic()`` calls nest inside this without

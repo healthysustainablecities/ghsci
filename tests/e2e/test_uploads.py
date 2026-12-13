@@ -21,6 +21,7 @@ from ghsci.api import create_app
 from ghsci.api.app import create_app_from_deployment
 from ghsci.settings import DeploymentConfig
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import make_control_plane
 
 _GEOJSON = json.dumps(
     {
@@ -140,7 +141,12 @@ def test_large_upload_bypasses_body_size_guard(tmp_path: Path) -> None:
 @pytest.mark.e2e
 def test_uploads_disabled_without_uploads_dir(tmp_path: Path) -> None:
     """No deployment bound (e.g. create_app for tests) → uploads disabled."""
-    with duckdb_backend(tmp_path) as backend, TestClient(create_app(backend)) as c:
+    with (
+        duckdb_backend(tmp_path) as backend,
+        TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        ) as c,
+    ):
         resp = _upload(c, "boundary.geojson", _GEOJSON)
         assert resp.status_code == 400
         assert "UPLOADS_DIR" in resp.json()["detail"]

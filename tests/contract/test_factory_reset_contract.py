@@ -30,7 +30,11 @@ from ghsci.loaders.columnar import (
 )
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 from tests._support.backends import open_backend, open_project
-from tests._support.workflow_plane import attach_workflow_plane, seed_completed_workflow
+from tests._support.workflow_plane import (
+    attach_workflow_plane,
+    make_control_plane,
+    seed_completed_workflow,
+)
 
 pytestmark = pytest.mark.contract
 
@@ -57,8 +61,8 @@ def test_factory_reset_route_purges_completed_workflows(tmp_path: Path) -> None:
     projects' completed workflows — one reusing an output, one marked stale —
     answers 204 and leaves both stores empty."""
     with open_backend("duckdb", tmp_path) as backend:
-        app = create_app(backend, reconcile_at_startup=False)
-        attach_workflow_plane(app, tmp_path)
+        app = create_app(backend, control_plane=make_control_plane(tmp_path))
+        attach_workflow_plane(app)
         plane = app.state.control_plane
         projects = []
         for codename, shape in (("turin", {"reuse": True}), ("parma", {"stale": True})):
@@ -80,10 +84,9 @@ def test_factory_reset_route_purges_completed_workflows(tmp_path: Path) -> None:
 
         assert response.status_code == 204, response.text
         assert _plane_counts(plane) == dict.fromkeys(_PLANE_TABLES, 0)
-        assert backend.project_config.list_projects() == []
         for project_id in projects:
             with pytest.raises(UnknownProjectError):
-                backend.project_config.get_project(project_id)  # type: ignore[arg-type]
+                plane.project_config.get_project(project_id)  # type: ignore[arg-type]
 
 
 def _batch(handle: Any, n: int) -> ColumnarCuratedBatch:
@@ -132,19 +135,28 @@ def test_purge_global_state_clears_every_project(
     backend_kind: str, tmp_path: Path
 ) -> None:
     """The backend half of the reset, on every edition the release gate runs:
-    projects with curated rows in place, purged, nothing left — and on
-    Postgres no project partition survives, project row or not."""
+    projects with curated rows and a materialized layers manifest in place,
+    purged, no manifest left — and on Postgres no project anchor or partition
+    survives. (The projects themselves are the control plane's, purged by its
+    own reset.)"""
     with open_backend(backend_kind, tmp_path) as backend:
+        project_ids = []
         for _ in range(2):
-            handle = open_project(backend).backend
-            handle.apply_curated_write_batch(_batch(handle, 20))
-        assert len(backend.project_config.list_projects()) == 2
+            project = open_project(backend)
+            project.backend.apply_curated_write_batch(_batch(project.backend, 20))
+            backend.project_layers_manifest.put(
+                project_id=project.project_id, version="v1", manifest_json={"k": 1}
+            )
+            project_ids.append(project.project_id)
 
         backend.purge_global_state()
 
-        assert backend.project_config.list_projects() == []
+        for project_id in project_ids:
+            assert backend.project_layers_manifest.get(project_id) is None
+
         if backend_kind == "postgres":
             with backend._connections.connection() as conn:  # noqa: SLF001 - contract probe
+                (anchors,) = conn.execute("SELECT count(*) FROM projects").fetchone()
                 (features,) = conn.execute("SELECT count(*) FROM feature").fetchone()
                 (partitions,) = conn.execute(
                     "SELECT count(*) FROM pg_inherits i "
@@ -154,5 +166,6 @@ def test_purge_global_state_clears_every_project(
                     "'observation_lineage'::regclass, 'feature_relationship'::regclass, "
                     "'indicator_result'::regclass)"
                 ).fetchone()
+            assert anchors == 0
             assert features == 0
             assert partitions == 0

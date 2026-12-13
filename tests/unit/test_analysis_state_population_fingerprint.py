@@ -47,7 +47,7 @@ from ghsci.settings.threshold import Threshold
 from ghsci.testing import make_population_source, make_project_config
 
 # `compute_fingerprints` is pure over the config and never touches the backend.
-_SERVICE = AnalysisStateService(cast(Any, None))
+_SERVICE = AnalysisStateService(cast(Any, None), cast(Any, None))
 
 
 def _digests(**sections: Any) -> tuple[str, str]:

@@ -128,22 +128,22 @@ def main(argv: list[str] | None = None) -> int:
 
 def _adopt_unowned(deployment: DeploymentConfig, owner_id: str) -> int:
     """Assign every unowned project to ``owner_id`` (§7.1), except the built-in
-    example fixtures (§6.4). Opens the DuckDB global tier directly, so it must
-    not run while the API holds it — run it inside the cutover maintenance
-    window with the API stopped."""
+    example fixtures (§6.4), in the control plane, then ensure each adopted
+    project's anchor (spec D8). Opens the global tier directly, so it must not
+    run while the API holds it — run it inside the cutover maintenance window
+    with the API stopped."""
 
     from ghsci.storage.manager import StorageManager
 
     manager = StorageManager(deployment=deployment)
-    backend = manager.open_global_backend()
+    backend = manager.open_maintenance_backend()
     try:
-        count = backend.project_config.adopt_unowned_projects(
+        projects = manager.open_control_plane().project_config
+        count = projects.adopt_unowned_projects(
             owner_id, except_codenames=BUILTIN_EXAMPLE_CODENAMES
         )
-        # Keep the lazy SQLite mirror in step where mirror rows exist.
-        manager.open_control_plane().project_config.adopt_unowned_projects(
-            owner_id, except_codenames=BUILTIN_EXAMPLE_CODENAMES
-        )
+        for record in projects.list_projects_for_owner(owner_id):
+            backend.project_anchor.ensure(record)
     finally:
         manager.close_control_plane()
         close = getattr(backend, "close", None)

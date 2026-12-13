@@ -48,24 +48,6 @@ def _impl() -> dict[str, Any]:
     }
 
 
-class _Snapshot:
-    config_json = CONFIG.model_dump_json()
-
-
-class _ProjectConfigRepo:
-    def __init__(self, draft: dict[str, Any] | None) -> None:
-        self._draft = draft
-
-    def get_project(self, project_id: ProjectId) -> object:
-        return object()
-
-    def get_draft(self, project_id: ProjectId) -> dict[str, Any] | None:
-        return self._draft
-
-    def get_snapshot(self, snapshot_id: Any) -> _Snapshot:
-        return _Snapshot()
-
-
 class _IndicatorResultRepo:
     def __init__(self, computed: set[str]) -> None:
         self._computed = computed
@@ -80,11 +62,9 @@ class _Backend:
     def __init__(
         self,
         *,
-        draft: dict[str, Any] | None,
         stored_results: set[str] | None,
         loader_codes: set[str] | None = None,
     ) -> None:
-        self.project_config = _ProjectConfigRepo(draft)
         self._stored_results = stored_results
         self._loader_codes = loader_codes or set()
 
@@ -124,11 +104,13 @@ def _service(
     reports: bool = False,
     loader_codes: set[str] | None = None,
 ) -> AnalysisStateService:
-    backend = _Backend(
-        draft=draft if draft is not None else CONFIG.model_dump(mode="json"),
-        stored_results=stored_results,
-        loader_codes=loader_codes,
+    plane.project_config.save_draft(
+        PROJECT_ID,
+        name="LP",
+        codename="lp",
+        config=draft if draft is not None else CONFIG.model_dump(mode="json"),
     )
+    backend = _Backend(stored_results=stored_results, loader_codes=loader_codes)
     return AnalysisStateService(
         cast(Any, backend),
         control_plane=plane,

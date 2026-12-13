@@ -39,6 +39,7 @@ from ghsci.storage.interfaces.project_config import (
     ProjectConfigRepository,
     UnknownProjectError,
 )
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 
 
 def exclusive_maintenance_endpoint(func: Any) -> Any:
@@ -63,8 +64,8 @@ def admission_exempt_endpoint(func: Any) -> Any:
 
 
 def get_project_config_repo(request: Request) -> ProjectConfigRepository:
-    """Pull the ``ProjectConfigRepository`` off ``app.state.backend``."""
-    return request.app.state.backend.project_config  # type: ignore[no-any-return]
+    """The control plane's ``ProjectConfigRepository``: the only project store."""
+    return get_control_plane(request).project_config
 
 
 ProjectConfigRepoDep = Annotated[
@@ -118,7 +119,7 @@ _NO_LINK_KEYS = GtfsLinkKeys(None, None)
 
 def get_gtfs_link_keys(request: Request) -> GtfsLinkKeys:
     """The keys of the projects' pasted timetable links, off ``app.state``. An app
-    built without a control plane (a test app) keeps none."""
+    built by ``create_app`` alone (a test app) keeps none."""
     keys = getattr(request.app.state, "gtfs_link_keys", None)
     return keys if isinstance(keys, GtfsLinkKeys) else _NO_LINK_KEYS
 
@@ -132,10 +133,9 @@ def get_deployment(request: Request) -> DeploymentConfig | None:
     return getattr(request.app.state, "deployment", None)
 
 
-def get_control_plane(request: Request) -> Any | None:
-    """The workflow control plane off ``app.state``; ``None`` on an app built
-    without one (``create_app`` alone: tests, documentation)."""
-    return getattr(request.app.state, "control_plane", None)
+def get_control_plane(request: Request) -> SqliteControlPlane:
+    """The workflow control plane off ``app.state`` (a ``create_app`` input)."""
+    return request.app.state.control_plane  # type: ignore[no-any-return]
 
 
 def get_geocoder(request: Request) -> GeocodingService:
@@ -219,7 +219,9 @@ def _enforce_project_ownership(record: Any, request: Request) -> None:
 
 def _owned_project(request: Request, project_id: UUID) -> Any:
     """The project record, 404 if it is absent or the caller does not own it."""
-    record = request.app.state.backend.project_config.get_project(ProjectId(project_id))
+    record = get_control_plane(request).project_config.get_project(
+        ProjectId(project_id)
+    )
     _enforce_project_ownership(record, request)
     return record
 
@@ -254,16 +256,15 @@ async def _require_owner_of(
 
     Resource-not-found and not-owned both become 404 (fail-closed, §5.1): a
     resource whose project the caller cannot see must be indistinguishable
-    from one that does not exist. With no identity (``disabled`` mode, bare
-    test apps) the gate is inert — it must not even touch the control plane,
-    which those apps do not attach.
+    from one that does not exist. With no identity (``disabled`` mode) the
+    gate is inert.
     """
 
     if request_identity(request) is None:
         return
 
     def _check() -> None:
-        project_id = project_id_of(request.app.state.control_plane)
+        project_id = project_id_of(get_control_plane(request))
         if project_id is None:
             raise UnknownProjectError("")
         _owned_project(request, UUID(project_id))

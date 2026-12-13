@@ -15,12 +15,10 @@ from ghsci.storage.duckdb.migrations import (
     MigrationError,
     MigrationRunner,
 )
-from ghsci.storage.duckdb.project_config import DuckdbProjectConfigRepository
 
 __all__ = [
     "DuckdbBackend",
     "DuckdbProjectBackend",
-    "DuckdbProjectConfigRepository",
     "MigrationChecksumMismatch",
     "MigrationError",
     "MigrationRunner",

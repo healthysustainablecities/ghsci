@@ -1,7 +1,8 @@
 """Tier 4 — sequential orchestrator (M6 slice 1).
 
 Per ``12_ORCHESTRATION.md`` "Run model" + "Task model": apply runs
-materialize a typed run + task DAG in the global orchestration DB.
+materialize a typed run + task DAG, here on an ephemeral control plane's phase
+run (``tests._support.progress.plane_progress``).
 The slice-1 ``Orchestrator`` walks the DAG sequentially through the
 existing ``LoaderRunner`` + ``IndicatorWorker`` runtime.
 """
@@ -19,9 +20,11 @@ from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.orchestration import Orchestrator
 from ghsci.settings import ProjectConfig, RegionFromBounds
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.control_plane import register_project
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.progress import phase_tasks, plane_progress
 from tests._support.real_chain import (
     POPULATION_DENSITY_SLUGS,
     build_real_orchestrator,
@@ -62,15 +65,15 @@ _SQUARE_WKB_HEX = "0103000000010000000500000000000000000000000000000000000000000
 
 @pytest.mark.integration
 def test_orchestrator_runs_apply_end_to_end(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """Full apply through the orchestrator: open run → build DAG →
     persist tasks → dispatch loaders → dispatch indicator → mark
     everything succeeded."""
     global_backend, project_backend, project_id = backends
 
-    snapshot = global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    snapshot = plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     assert snapshot.id == project_id
@@ -79,7 +82,7 @@ def test_orchestrator_runs_apply_end_to_end(
     raster = write_population_raster(tmp_path / "pop.tif", **_RASTER_KWARGS)
 
     orch = build_real_orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snap.id,
@@ -101,12 +104,16 @@ def test_orchestrator_runs_apply_end_to_end(
     # and the two stored results it divides), all succeeded with proper cross-DB ids
     # recorded. Reduced from the legacy 3-loader chain (Region + Grid + GhsPop) — the
     # raster IS the grid, so no separate synthetic grid loader was needed.
-    tasks = global_backend.task.list_for_run(final.id)
+    tasks = phase_tasks(plane, final.id)
     assert len(tasks) == 5
     statuses = [t.status for t in tasks]
     assert all(s == "succeeded" for s in statuses)
 
-    loader_tasks = [t for t in tasks if t.kind == "loader_step"]
+    # Upstream first: the plane lists tasks by key, not by plan order.
+    loader_tasks = sorted(
+        (t for t in tasks if t.kind == "loader_step"),
+        key=lambda t: len(t.depends_on_task_ids),
+    )
     indicator_tasks = {t.node_ref: t for t in tasks if t.kind == "indicator_compute"}
     assert len(loader_tasks) == 2
     assert set(indicator_tasks) == set(POPULATION_DENSITY_SLUGS)
@@ -140,15 +147,15 @@ def test_orchestrator_runs_apply_end_to_end(
 
 @pytest.mark.integration
 def test_orchestrator_loader_failure_marks_run_failed_and_skips_descendants(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """If a loader raises, the run aggregates to ``failed`` and all
     downstream tasks transition to ``skipped`` with an ``error``
     referencing the failing task."""
     global_backend, project_backend, project_id = backends
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     seeded = seed_real_chain_backend(project_backend)
@@ -157,7 +164,7 @@ def test_orchestrator_loader_failure_marks_run_failed_and_skips_descendants(
     bogus_raster = tmp_path / "missing.tif"
 
     orch = build_real_orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snap.id,
@@ -170,7 +177,7 @@ def test_orchestrator_loader_failure_marks_run_failed_and_skips_descendants(
     final = orch.run()
 
     assert final.status == "failed"
-    tasks = global_backend.task.list_for_run(final.id)
+    tasks = phase_tasks(plane, final.id)
     by_role = {
         t.node_ref.split(".")[1] if "." in t.node_ref else t.node_ref: t for t in tasks
     }
@@ -194,6 +201,7 @@ def test_orchestrator_loader_failure_marks_run_failed_and_skips_descendants(
 )
 def test_staged_copies_are_gone_before_the_run_turns_terminal(
     backends: tuple[Any, Any, ProjectId],
+    plane: SqliteControlPlane,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     dispatch_crashes: bool,
@@ -204,8 +212,8 @@ def test_staged_copies_are_gone_before_the_run_turns_terminal(
     is written, not just after it. The dispatch-crash exit included."""
     global_backend, project_backend, project_id = backends
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     seeded = seed_real_chain_backend(project_backend)
@@ -215,8 +223,9 @@ def test_staged_copies_are_gone_before_the_run_turns_terminal(
         tmp_path / "staging" / "staged_pop.tif", **_RASTER_KWARGS
     )
 
+    progress = plane_progress(plane, project_id)
     orch = build_real_orchestrator(
-        global_backend=global_backend,
+        global_backend=progress,
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snap.id,
@@ -235,13 +244,13 @@ def test_staged_copies_are_gone_before_the_run_turns_terminal(
         monkeypatch.setattr(orch, "_dispatch", _crash)
 
     staged_when_terminal: list[tuple[str, bool]] = []
-    complete_run = global_backend.run.complete_run
+    complete_run = progress.run.complete_run
 
     def _complete_run(run_id: Any, *, status: Any, **kwargs: Any) -> Any:
         staged_when_terminal.append((status, staged.exists()))
         return complete_run(run_id, status=status, **kwargs)
 
-    monkeypatch.setattr(global_backend.run, "complete_run", _complete_run)
+    monkeypatch.setattr(progress.run, "complete_run", _complete_run)
 
     final = orch.run()
 
@@ -255,7 +264,7 @@ def test_staged_copies_are_gone_before_the_run_turns_terminal(
 
 @pytest.mark.integration
 def test_orchestrator_independent_loader_failure_does_not_skip_ready_sibling(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """Fix (b): a failed loader only skips its transitive dependents —
     an INDEPENDENT ready loader still runs and produces its features,
@@ -273,8 +282,8 @@ def test_orchestrator_independent_loader_failure_does_not_skip_ready_sibling(
     from ghsci.loaders.builtins.region import RegionLoader
     from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     seeded = seed_real_chain_backend(project_backend)
@@ -317,7 +326,7 @@ def test_orchestrator_independent_loader_failure_does_not_skip_ready_sibling(
             },
         )
         orch = Orchestrator(
-            global_backend=global_backend,
+            global_backend=plane_progress(plane, project_id),
             project_backend=project_backend,
             project_id=project_id,
             config_snapshot_id=snap.id,
@@ -349,7 +358,7 @@ def test_orchestrator_independent_loader_failure_does_not_skip_ready_sibling(
         loader_registry._loaders.clear()  # noqa: SLF001
         loader_registry._loaders.update(saved_loaders)  # noqa: SLF001
 
-    tasks = global_backend.task.list_for_run(final.id)
+    tasks = phase_tasks(plane, final.id)
     by_role = {
         t.node_ref.split(".")[1] if "." in t.node_ref else t.node_ref: t for t in tasks
     }
@@ -418,119 +427,8 @@ def test_dag_task_identity_is_stable_for_restart_replanning(
 
 
 @pytest.mark.integration
-def test_bulk_insert_tasks_validates_run_id_exists(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
-) -> None:
-    """Regression: tasks.run_id FK was dropped in migration 0002
-    (DuckDB v1.x UPDATE-on-FK-parent limitation); the app-layer
-    must validate that run_id exists before insert."""
-    from ghsci.storage.errors import NotFoundError
-    from ghsci.storage.ids import RunId, TaskId
-    from ghsci.storage.interfaces.task import TaskWrite
-
-    global_backend, _, _ = backends
-    bogus_run_id = RunId(uuid4())
-
-    with pytest.raises(NotFoundError, match="does not exist|not found"):
-        global_backend.task.bulk_insert_tasks(
-            [
-                TaskWrite(
-                    id=TaskId(uuid4()),
-                    run_id=bogus_run_id,
-                    kind="loader_step",
-                    node_ref="x.y.z",
-                )
-            ]
-        )
-
-
-@pytest.mark.integration
-def test_mark_task_running_rejects_non_ready_state_transition(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
-) -> None:
-    """Regression: state machine guard. Architecture lifecycle is
-    pending → ready → running → terminal; flipping a terminal task
-    back to running is a logic bug that should raise."""
-    from ghsci.storage.errors import PreconditionFailedError
-    from ghsci.storage.ids import TaskId
-    from ghsci.storage.interfaces.task import TaskWrite
-
-    global_backend, _, project_id = backends
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
-        project_id, _project_config(), source="api", code_version="test"
-    )
-    run = global_backend.run.open_run(
-        project_id=project_id,
-        config_snapshot_id=snap.id,
-        kind="data_preparation",
-        intent_json={},
-        scenario_id=None,
-        created_by="test",
-        code_version="test",
-    )
-    tid = TaskId(uuid4())
-    global_backend.task.bulk_insert_tasks(
-        [
-            TaskWrite(
-                id=tid,
-                run_id=run.id,
-                kind="loader_step",
-                node_ref="x.y.z",
-                status="ready",
-            )
-        ]
-    )
-    from datetime import UTC
-    from datetime import datetime as dt
-
-    global_backend.task.mark_task_running(tid, started_at=dt.now(UTC))
-    global_backend.task.complete_task(tid, status="succeeded", completed_at=dt.now(UTC))
-    with pytest.raises(PreconditionFailedError, match="cannot transition"):
-        global_backend.task.mark_task_running(tid, started_at=dt.now(UTC))
-
-
-@pytest.mark.integration
-def test_list_for_run_preserves_insertion_order(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
-) -> None:
-    """Regression: tasks inserted in one batch must list in
-    insertion order. Earlier code shared a single created_at across
-    the batch, leaving order undefined."""
-    from ghsci.storage.ids import TaskId
-    from ghsci.storage.interfaces.task import TaskWrite
-
-    global_backend, _, project_id = backends
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
-        project_id, _project_config(), source="api", code_version="test"
-    )
-    run = global_backend.run.open_run(
-        project_id=project_id,
-        config_snapshot_id=snap.id,
-        kind="data_preparation",
-        intent_json={},
-        scenario_id=None,
-        created_by="test",
-        code_version="test",
-    )
-    writes = [
-        TaskWrite(
-            id=TaskId(uuid4()),
-            run_id=run.id,
-            kind="loader_step",
-            node_ref=f"node.{i}",
-        )
-        for i in range(10)
-    ]
-    global_backend.task.bulk_insert_tasks(writes)
-    listed = global_backend.task.list_for_run(run.id)
-    assert [t.node_ref for t in listed] == [f"node.{i}" for i in range(10)]
-
-
-@pytest.mark.integration
 def test_orchestrator_plumbs_artifact_dir_to_loader_runner(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """Codex slice-4 review round 3 #1 (HIGH): the durable artifact_dir
     must reach LoaderContext via the production path
@@ -576,8 +474,8 @@ def test_orchestrator_plumbs_artifact_dir_to_loader_runner(
 
     try:
         seeded = seed_real_chain_backend(project_backend)
-        global_backend.project_config.save_intent(project_id, _project_config())
-        snap = global_backend.project_config.create_snapshot(
+        plane.project_config.save_intent(project_id, _project_config())
+        snap = plane.project_config.create_snapshot(
             project_id, _project_config(), source="api", code_version="test"
         )
 
@@ -599,7 +497,7 @@ def test_orchestrator_plumbs_artifact_dir_to_loader_runner(
 
         artifact_root = tmp_path / "durable-artifacts" / str(project_id)
         orch = Orchestrator(
-            global_backend=global_backend,
+            global_backend=plane_progress(plane, project_id),
             project_backend=project_backend,
             project_id=project_id,
             config_snapshot_id=snap.id,
@@ -642,7 +540,7 @@ def test_orchestrator_plumbs_artifact_dir_to_loader_runner(
 
 @pytest.mark.integration
 def test_indicator_computation_run_computes_against_prior_ingest(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """An ``Orchestrator`` with ``loader_classes=[]`` +
     ``indicator_slugs=[...]`` runs the indicator phase against the data a
@@ -651,8 +549,8 @@ def test_indicator_computation_run_computes_against_prior_ingest(
     density depends only on the two results it divides), result rows landed."""
     global_backend, project_backend, project_id = backends
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     seeded = seed_real_chain_backend(project_backend)
@@ -660,7 +558,7 @@ def test_indicator_computation_run_computes_against_prior_ingest(
 
     # Phase 1: ingest-only apply (no indicator tasks).
     ingest = build_real_orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snap.id,
@@ -672,12 +570,12 @@ def test_indicator_computation_run_computes_against_prior_ingest(
     ).run()
     assert ingest.status == "succeeded"
     assert ingest.kind == "data_preparation"
-    ingest_tasks = global_backend.task.list_for_run(ingest.id)
+    ingest_tasks = phase_tasks(plane, ingest.id)
     assert all(t.kind == "loader_step" for t in ingest_tasks)
 
     # Phase 2: recompute indicators from the prepared project data.
     orch = Orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id, "indicator_computation"),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snap.id,
@@ -692,7 +590,7 @@ def test_indicator_computation_run_computes_against_prior_ingest(
 
     assert final.status == "succeeded"
     assert final.kind == "indicator_computation"
-    tasks = {t.node_ref: t for t in global_backend.task.list_for_run(final.id)}
+    tasks = {t.node_ref: t for t in phase_tasks(plane, final.id)}
     assert set(tasks) == set(POPULATION_DENSITY_SLUGS)
     assert all(t.kind == "indicator_compute" for t in tasks.values())
     assert all(t.status == "succeeded" for t in tasks.values())
@@ -709,7 +607,7 @@ def test_indicator_computation_run_computes_against_prior_ingest(
 
 @pytest.mark.integration
 def test_publish_auto_prunes_superseded_result_history(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """Publishing a new generation prunes the history it superseded, in the
     same dispatch — a project's result table stays at steady-state minimum
@@ -722,14 +620,14 @@ def test_publish_auto_prunes_superseded_result_history(
 
     global_backend, project_backend, project_id = backends
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     seeded = seed_real_chain_backend(project_backend)
     raster = write_population_raster(tmp_path / "pop.tif", **_RASTER_KWARGS)
     ingest = build_real_orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snap.id,
@@ -766,7 +664,7 @@ def test_publish_auto_prunes_superseded_result_history(
     )
 
     final = Orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id, "indicator_computation"),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snap.id,
@@ -798,7 +696,7 @@ def test_publish_auto_prunes_superseded_result_history(
 
 @pytest.mark.integration
 def test_a_loader_only_run_leaves_the_published_results_current(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """Data preparation runs no indicators, so it has no manifest to publish.
 
@@ -814,8 +712,8 @@ def test_a_loader_only_run_leaves_the_published_results_current(
 
     global_backend, project_backend, project_id = backends
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
@@ -844,7 +742,7 @@ def test_a_loader_only_run_leaves_the_published_results_current(
     seeded = seed_real_chain_backend(project_backend)
     raster = write_population_raster(tmp_path / "pop.tif", **_RASTER_KWARGS)
     ingest = build_real_orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snap.id,
@@ -865,13 +763,12 @@ def test_a_loader_only_run_leaves_the_published_results_current(
 
 @pytest.mark.integration
 def test_successful_loader_run_prunes_stale_tier2_artifacts(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """A successful run of the loader chain reaps Tier-2 artifacts the run did
     not touch — catalog rows and their directories — under this project's
     artifact root only."""
     from ghsci.cache import ArtifactCache
-    from ghsci.storage.sqlite.backend import SqliteControlPlane
 
     global_backend, project_backend, project_id = backends
     catalog_path = tmp_path / "catalog.sqlite"
@@ -898,14 +795,14 @@ def test_successful_loader_run_prunes_stale_tier2_artifacts(
 
     # the runner pins every source it reads; a pin belongs to a registered project
     register_project(catalog_path, project_id)
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     seeded = seed_real_chain_backend(project_backend)
     raster = write_population_raster(tmp_path / "pop.tif", **_RASTER_KWARGS)
     final = build_real_orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snap.id,
@@ -924,17 +821,17 @@ def test_successful_loader_run_prunes_stale_tier2_artifacts(
     assert not (artifact_root / "osm" / "standardized" / ("a" * 16)).exists()
     # Another project's artifact under a different root: untouched.
     assert (foreign_root / "osm" / "standardized" / ("b" * 16)).exists()
-    plane = SqliteControlPlane(catalog_path)
+    catalog = SqliteControlPlane(catalog_path)
     try:
-        assert plane.cache_catalog.get_artifact("a" * 64) is None
-        assert plane.cache_catalog.get_artifact("b" * 64) is not None
+        assert catalog.cache_catalog.get_artifact("a" * 64) is None
+        assert catalog.cache_catalog.get_artifact("b" * 64) is not None
     finally:
-        plane.close()
+        catalog.close()
 
 
 @pytest.mark.integration
 def test_indicator_computation_run_with_all_indicators_failed_is_failed(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """``partial_success`` means "the loader chain completed but some
     indicators failed" — an indicator computation phase where EVERY indicator failed
@@ -951,8 +848,8 @@ def test_indicator_computation_run_with_all_indicators_failed_is_failed(
 
     global_backend, project_backend, project_id = backends
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     project_backend.feature_type.upsert_feature_type(
@@ -979,7 +876,7 @@ def test_indicator_computation_run_with_all_indicators_failed_is_failed(
     try:
         project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
         orch = Orchestrator(
-            global_backend=global_backend,
+            global_backend=plane_progress(plane, project_id),
             project_backend=project_backend,
             project_id=project_id,
             config_snapshot_id=snap.id,
@@ -998,13 +895,13 @@ def test_indicator_computation_run_with_all_indicators_failed_is_failed(
         "an indicator computation phase with zero successful indicators must be "
         f"'failed', not {final.status!r}"
     )
-    tasks = global_backend.task.list_for_run(final.id)
+    tasks = phase_tasks(plane, final.id)
     assert [t.status for t in tasks] == ["failed"]
 
 
 @pytest.mark.integration
 def test_parallel_dispatch_runs_independent_producers_concurrently_then_composite(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """T3: with ``indicator_max_workers=2`` two independent producers execute
     CONCURRENTLY (each kernel blocks until the other has started — sequential
@@ -1029,8 +926,8 @@ def test_parallel_dispatch_runs_independent_producers_concurrently_then_composit
     from ghsci.storage.interfaces.feature import FeatureWrite
 
     global_backend, project_backend, project_id = backends
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
 
@@ -1130,7 +1027,7 @@ def test_parallel_dispatch_runs_independent_producers_concurrently_then_composit
     try:
         project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
         orch = Orchestrator(
-            global_backend=global_backend,
+            global_backend=plane_progress(plane, project_id),
             project_backend=project_backend,
             project_id=project_id,
             config_snapshot_id=snap.id,
@@ -1157,7 +1054,7 @@ def test_parallel_dispatch_runs_independent_producers_concurrently_then_composit
             indicator_registry.unregister(slug)
 
     assert final.status == "succeeded"
-    tasks = {t.node_ref: t for t in global_backend.task.list_for_run(final.id)}
+    tasks = {t.node_ref: t for t in phase_tasks(plane, final.id)}
     assert all(t.status == "succeeded" for t in tasks.values())
     comp_rs = tasks["orchpar_composite"].indicator_result_set_id
     [row] = project_backend.indicator_result.list_results(comp_rs)
@@ -1167,7 +1064,10 @@ def test_parallel_dispatch_runs_independent_producers_concurrently_then_composit
 @pytest.mark.integration
 @pytest.mark.parametrize("workers", [1, 4])
 def test_failed_producer_skips_dependent_composite(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path, workers: int
+    backends: tuple[Any, Any, ProjectId],
+    plane: SqliteControlPlane,
+    tmp_path: Path,
+    workers: int,
 ) -> None:
     """A composite whose required ``IndicatorResultInput`` producer failed in
     THIS run is skipped — it must not fall back to the producer's result_set
@@ -1191,8 +1091,8 @@ def test_failed_producer_skips_dependent_composite(
 
     global_backend, project_backend, project_id = backends
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     project_backend.feature_type.upsert_feature_type(
@@ -1267,7 +1167,7 @@ def test_failed_producer_skips_dependent_composite(
         )
 
         orch = Orchestrator(
-            global_backend=global_backend,
+            global_backend=plane_progress(plane, project_id),
             project_backend=project_backend,
             project_id=project_id,
             config_snapshot_id=snap.id,
@@ -1285,7 +1185,7 @@ def test_failed_producer_skips_dependent_composite(
         indicator_registry.unregister("orchtest_dependent")
 
     assert final.status == "failed"
-    tasks = {t.node_ref: t for t in global_backend.task.list_for_run(final.id)}
+    tasks = {t.node_ref: t for t in phase_tasks(plane, final.id)}
     assert tasks["orchtest_producer"].status == "failed"
     dependent = tasks["orchtest_dependent"]
     assert dependent.status == "skipped"
@@ -1312,7 +1212,7 @@ def test_failed_producer_skips_dependent_composite(
 
 @pytest.mark.integration
 def test_failed_optional_producer_skips_dependent_consumer(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """The skip cascade covers OPTIONAL ``IndicatorResultInput`` deps too: a
     scheduled-and-failed optional producer (the ``sp_access_pt_any_score.gtfs``
@@ -1335,8 +1235,8 @@ def test_failed_optional_producer_skips_dependent_consumer(
 
     global_backend, project_backend, project_id = backends
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     project_backend.feature_type.upsert_feature_type(
@@ -1405,7 +1305,7 @@ def test_failed_optional_producer_skips_dependent_consumer(
         )
 
         orch = Orchestrator(
-            global_backend=global_backend,
+            global_backend=plane_progress(plane, project_id),
             project_backend=project_backend,
             project_id=project_id,
             config_snapshot_id=snap.id,
@@ -1422,7 +1322,7 @@ def test_failed_optional_producer_skips_dependent_consumer(
         indicator_registry.unregister("orchtest_opt_consumer")
 
     assert final.status == "failed"
-    tasks = {t.node_ref: t for t in global_backend.task.list_for_run(final.id)}
+    tasks = {t.node_ref: t for t in phase_tasks(plane, final.id)}
     assert tasks["orchtest_opt_producer"].status == "failed"
     consumer = tasks["orchtest_opt_consumer"]
     assert consumer.status == "skipped"
@@ -1434,7 +1334,7 @@ def test_failed_optional_producer_skips_dependent_consumer(
 
 @pytest.mark.integration
 def test_orchestrator_fatal_db_invalidation_stops_the_loader_chain(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """The INVERSE of
     ``test_orchestrator_independent_loader_failure_does_not_skip_ready_sibling``
@@ -1459,8 +1359,8 @@ def test_orchestrator_fatal_db_invalidation_stops_the_loader_chain(
     from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
     from ghsci.storage.errors import DatabaseInvalidatedError
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     seeded = seed_real_chain_backend(project_backend)
@@ -1503,7 +1403,7 @@ def test_orchestrator_fatal_db_invalidation_stops_the_loader_chain(
             },
         )
         orch = Orchestrator(
-            global_backend=global_backend,
+            global_backend=plane_progress(plane, project_id),
             project_backend=project_backend,
             project_id=project_id,
             config_snapshot_id=snap.id,
@@ -1536,7 +1436,7 @@ def test_orchestrator_fatal_db_invalidation_stops_the_loader_chain(
         loader_registry._loaders.clear()  # noqa: SLF001
         loader_registry._loaders.update(saved_loaders)  # noqa: SLF001
 
-    tasks = global_backend.task.list_for_run(final.id)
+    tasks = phase_tasks(plane, final.id)
     by_role = {
         t.node_ref.split(".")[1] if "." in t.node_ref else t.node_ref: t for t in tasks
     }
@@ -1562,7 +1462,7 @@ def test_orchestrator_fatal_db_invalidation_stops_the_loader_chain(
 
 @pytest.mark.integration
 def test_complete_refuses_a_failed_task_without_a_failure_envelope(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """Guards against a NEW failure path being added that skips the envelope.
 
@@ -1574,12 +1474,12 @@ def test_complete_refuses_a_failed_task_without_a_failure_envelope(
     global_backend, project_backend, project_id = backends
     from ghsci.storage.errors import OrchestrationInvariantError
 
-    global_backend.project_config.save_intent(project_id, _project_config())
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, _project_config())
+    snap = plane.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
     orch = Orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snap.id,

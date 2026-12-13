@@ -32,8 +32,8 @@
 | Tier | Cardinality | File | Holds |
 |---|---|---|---|
 | **Identity** — *new* | **exactly one, global** | `data/auth.sqlite` | users, invites, sessions, OAuth links, personal access tokens |
-| Control plane | one, global | `data/global.sqlite` | workflow runs, phases, tasks, cache catalog |
-| Global tier | one, global | `data/global.duckdb` | project identity, config snapshots, layers manifest |
+| Control plane | one, global | `data/global.sqlite` | projects, drafts, config snapshots (ADR 0026), workflow runs, phases, tasks, cache catalog |
+| Global tier | one, global | `data/global.duckdb` | layers manifest, plus the frozen pre-ADR-0026 project tables the startup import reads once |
 | Project spatial | **one per project** | `data/projects/<uuid>/project.duckdb` | features, observations, indicator results |
 
 Identity is deliberately **its own file**, not tables added to the control plane — see §3 D1.
@@ -379,7 +379,7 @@ The CSP ships hash-mode in a `<meta>` tag (`svelte/vite.config.ts:49-78`): `conn
 
 ### 4.5 Bootstrap and invites
 
-**First admin:** `python -m ghsci.auth.bootstrap --email <addr> [--adopt-unowned]`, run on the box against `/opt/ghsci/current/venv`. Reads `DeploymentConfig`, opens `data/auth.sqlite` **directly** — not through the running API, so no privileged endpoint exists to attack. (`--adopt-unowned` additionally opens the global DuckDB tier, so it must not run while the API holds it; run bootstrap before starting the service, or stop it first.)
+**First admin:** `python -m ghsci.auth.bootstrap --email <addr> [--adopt-unowned]`, run on the box against `/opt/ghsci/current/venv`. Reads `DeploymentConfig`, opens `data/auth.sqlite` **directly** — not through the running API, so no privileged endpoint exists to attack. (`--adopt-unowned` additionally opens the control plane and the maintenance backend, so it must not run while the API holds them; run bootstrap before starting the service, or stop it first.)
 
 - If any `role='admin'` exists → prints "an admin already exists", exits 0. Idempotent, safe in a deploy script.
 - Otherwise creates the admin **with no password** and prints a **one-time invite URL** — built from `public_base_url` when set, else printed as a path. The operator opens it and chooses password or Google/GitHub — the same flow everyone gets. No password on a command line, nothing in shell history, no default credential.
@@ -568,7 +568,7 @@ Every `/api/v1/*` route is classified in `tests/_support/route_policy.py`, keyed
 
 A structural unit test walks `app.routes` and fails on: a route with **no** policy entry, a **duplicate** entry, a **stale** entry (registry names a route that no longer exists), or a **conflict** between the declared class and the dependencies actually attached. Every check runs once per credential — the session cookie, and a personal access token against the closed scope map (§4.10) — and a last test sends every operation each credential and asserts the gate let through exactly what the registry grants it. The comparison is against the routes present in that revision of the code — the registry never carries entries for routes that do not exist yet.
 
-**The authoritative `projects` table is DuckDB, not the SQLite control plane.** `get_project_config_repo` (`api/dependencies.py:37-39`) returns `request.app.state.backend.project_config`, and `app.state.backend` is the DuckDB `GlobalBackend`. The SQLite `projects` table is a one-directional mirror created lazily on a project's first workflow (`routes/workflow.py:430-452`). So `owner_id` is written to and read from the **DuckDB** row, while `auth_user` lives in `data/auth.sqlite` — making `projects.owner_id` a cross-store application-level reference with no FK, exactly the convention already documented at `migrations/v1/global/0001_orchestration.sql:12-19`. Carry `owner_id` through the mirror at `routes/workflow.py:443` too, so the two never disagree.
+**Historical (before ADR 0026; the authoritative `projects` table is now the SQLite control plane and the mirror below no longer exists):** the authoritative `projects` table was DuckDB, not the SQLite control plane. `get_project_config_repo` (`api/dependencies.py:37-39`) returns `request.app.state.backend.project_config`, and `app.state.backend` is the DuckDB `GlobalBackend`. The SQLite `projects` table is a one-directional mirror created lazily on a project's first workflow (`routes/workflow.py:430-452`). So `owner_id` is written to and read from the **DuckDB** row, while `auth_user` lives in `data/auth.sqlite` — making `projects.owner_id` a cross-store application-level reference with no FK, exactly the convention already documented at `migrations/v1/global/0001_orchestration.sql:12-19`. Carry `owner_id` through the mirror at `routes/workflow.py:443` too, so the two never disagree.
 
 **Deleting a user therefore cannot cascade to their projects** — different files, no FK. Deletion is a two-step operation the admin route owns: reassign or delete the projects first, then delete the account. A user row disappearing while projects still name it leaves those projects unreachable (fail-closed, §5.1), which is safe but confusing; `DELETE /admin/users/{id}` must refuse while the user owns projects, and say which. Prefer `status='disabled'` for the common case: it revokes sessions and blocks login while leaving ownership and run attribution intact — an already-running workflow is allowed to finish (explicit policy, tested), it is the *next request* that dies.
 
@@ -686,10 +686,10 @@ Transferring only `owner_id` leaves the project's configuration referencing file
 3. Resolve the complete set of project-referenced uploads; copy them into the destination owner's root.
 4. Create destination-bound `legacy_upload_mapping` rows where immutable snapshots require them.
 5. Update the editable project configuration to the new paths.
-6. Update DuckDB ownership (authoritative), then reconcile the SQLite mirror.
+6. Update ownership in the control plane (the only project store, ADR 0026), then ensure the Postgres anchor's `owner_id` where that edition is used.
 7. Verify the ownership and path invariants; record a structured audit event.
 
-Each step is idempotent under the operation's recorded state; a crash resumes or compensates (source files are never deleted before verification). Reconciliation for a crash *between* the DuckDB update and the mirror reconcile treats DuckDB as the truth and fails closed until reconciled. Crash/resume is a named test (§11).
+Each step is idempotent under the operation's recorded state; a crash resumes or compensates (source files are never deleted before verification). (Before ADR 0026 a crash between the DuckDB update and a mirror reconcile was fail-closed on DuckDB as truth; now the plane write is the truth and the anchor write is idempotent and repeated at workflow start.) Crash/resume is a named test (§11).
 
 ---
 
@@ -726,7 +726,7 @@ Conventions to match exactly (from `0001_control_plane.sql:12-21` and `storage/s
 
 **Not a migration** — a migration would hard-code a user id that does not exist when it runs, and freeze it in a checksum forever.
 
-The bootstrap CLI's `--adopt-unowned` (§4.5) does `UPDATE projects SET owner_id = ? WHERE owner_id IS NULL`, skipping the built-in example fixture (§6.4), against the **DuckDB** global tier *through the repository*, mirroring into SQLite where a mirror row exists. It runs during the cutover window, **after** the first administrator has accepted their invite and confirmed TOTP, so projects are adopted to a real, confirmed identity — not a pending placeholder. Runtime escape hatch: the §6.5 transfer operation, so an operator is not stuck on the box.
+The bootstrap CLI's `--adopt-unowned` (§4.5) does `UPDATE projects SET owner_id = ? WHERE owner_id IS NULL`, skipping the built-in example fixture (§6.4), in the control plane (the only project store, ADR 0026), then ensures each adopted project's Postgres anchor through the maintenance backend; there is no mirror. It runs during the cutover window, **after** the first administrator has accepted their invite and confirmed TOTP, so projects are adopted to a real, confirmed identity — not a pending placeholder. Runtime escape hatch: the §6.5 transfer operation, so an operator is not stuck on the box.
 
 Until it runs, all 3 projects are invisible to everyone — the correct fail-closed default (and in `bootstrap` mode the project APIs are 503 anyway, §4.0).
 
@@ -762,7 +762,7 @@ The §6.1a upload catalog and the §6.5 transfer ledger are **project operationa
 
 ### 8.3 Why N uvicorn workers is out of scope
 
-More processes would give each worker its own copy of the native libraries and its own lock. That is the right idea and it is blocked by the storage engine, at three independent points:
+More processes would give each worker its own copy of the native libraries and its own lock. That is the right idea and it is blocked by the storage engine, at three independent points (the first describes the pre-ADR 0026 layout; `global.duckdb` now holds only the layers manifest, but still has one read-write opener):
 
 1. **Worker 2 does not boot.** `DuckdbBackend.__init__` opens `global.duckdb` read-write (`storage/duckdb/backend.py:375`). DuckDB permits one process read-write and refuses all other opens; `create_app` fails at construction.
 2. **Reads would 409, not queue.** `ProjectDbLease` is `flock(LOCK_EX)` per open file description (`storage/project_lease.py:337-348`). Worker A holding project P makes Worker B's *read* of P raise `ProjectDbBusy` → 409. Under round-robin, **~(N−1)/N of project reads fail — 87% at 8 workers.**

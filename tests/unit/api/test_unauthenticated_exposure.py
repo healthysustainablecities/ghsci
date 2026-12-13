@@ -31,6 +31,7 @@ from ghsci.api.docs_app import documentation_auth_settings
 from ghsci.settings.deployment import AuthSettings, DeploymentConfig
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.sqlite.auth_store import AuthStore
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 
 pytestmark = pytest.mark.unit
 
@@ -49,7 +50,7 @@ class _NoStorage:
 def _app(auth: AuthSettings | None, **kwargs: object) -> FastAPI:
     return create_app(
         cast(GlobalBackend, _NoStorage()),
-        reconcile_at_startup=False,
+        control_plane=cast(SqliteControlPlane, _NoStorage()),
         auth=auth,
         **kwargs,  # type: ignore[arg-type]
     )

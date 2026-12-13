@@ -855,6 +855,11 @@ after a successful switch, because root's watchdog runs those files.
 deploy/switch.sh --rollback     # flip current back, restart, health-check
 ```
 
+**Projects live in `global.sqlite` (ADR 0026).** Rolling back to a release from before it
+loses every project and draft created or saved since the upgrade, because the old
+code reads the frozen global tables. After that upgrade, roll back by restoring the
+pre-deploy backup of `global.sqlite`, not by flipping the symlink.
+
 Both are application only. It never restores or overwrites a database, and it is **safe
 only while every migration in the candidate is purely additive**: migrations apply
 forward on startup and `MigrationRunner` refuses on checksum mismatch, but nothing
@@ -966,7 +971,7 @@ Do not restart merely because every slot is occupied: a full worker pool queues
 new phases intentionally. Follow the decision table in
 [`runbooks/network-pipeline-operations.md`](runbooks/network-pipeline-operations.md).
 
-**Corrupted global DuckDB.** If the journal shows `database has been invalidated because of a previous fatal
+**Corrupted global DuckDB.** (It now holds only the layers manifest and the frozen old tables. Projects live in `global.sqlite`; restore that from backup, do not delete it.) If the journal shows `database has been invalidated because of a previous fatal
 error ... must be restarted` (every write 500s while reads still work), the on-disk `global.duckdb` is corrupt
 and a plain restart won't fix it — the file must be replaced. Run the committed reset script on the box:
 
@@ -1560,7 +1565,8 @@ re-run. Nothing is written until all of them pass.
 ### Backups
 
 `ghsci-auth-backup.timer` runs hourly and archives **two** databases:
-`auth.sqlite` and `global.sqlite`. The second is not optional — it holds the
+`auth.sqlite` and `global.sqlite`. The second is not optional — it holds every
+project, draft and config snapshot (ADR 0026) and the
 legacy upload mapping catalog, which is the only record that can decide whether
 a path referenced by a historical snapshot belongs to the person asking for it.
 Restore identity without it and those snapshots are either unreadable or, worse,
@@ -1903,11 +1909,15 @@ Switching does not have to mean starting over. With the API **stopped**:
 
 ```bash
 python -m ghsci_server.migrate --data-dir /opt/ghsci/data \
-    --dsn "$GHSCI_STORAGE__DSN" --all        # or --project <id>, repeatable
+    --dsn "$GHSCI_STORAGE__DSN" --all
+# or --project <id>, repeatable. The DSN is the owner/maintenance one, never ghsci_app.
 ```
 
-It copies every project-scoped table plus the project's global rows, ids
-preserved so foreign keys survive, one transaction per project. The source is
+It lists projects from the SQLite control plane (`global.sqlite`, the same
+file in both editions, so it travels as is; the first open imports any
+legacy DuckDB projects), writes each project's anchor row on the target, and
+copies every project-scoped table, ids preserved so foreign keys survive, one
+transaction per project. The source is
 opened read-only — the tool cannot damage what it migrates from, and the open
 itself refuses to run while the API still holds the files. Artifacts do not
 move: both editions resolve them under the same `data_dir`.

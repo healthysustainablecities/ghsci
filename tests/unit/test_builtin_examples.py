@@ -10,6 +10,7 @@ of the example are never reconciled.
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -41,6 +42,7 @@ from ghsci.storage.interfaces.workflow import (
 )
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import make_control_plane
 
 
 @pytest.fixture(autouse=True)
@@ -86,53 +88,47 @@ def test_example_fixture_hash_preserves_non_package_paths() -> None:
     )
 
 
-def _seed_applied_project(backend: object, cfg: ProjectConfig) -> ProjectId:
+def _seed_applied_project(
+    plane: SqliteControlPlane, backend: object, cfg: ProjectConfig
+) -> ProjectId:
     """An unowned project materialized from ``cfg`` (see ``_record_build``)."""
     pid = ProjectId(uuid4())
-    backend.project_config.save_intent(pid, cfg)  # type: ignore[attr-defined]
-    _record_build(backend, pid, cfg)
+    plane.project_config.save_intent(pid, cfg)
+    _record_build(plane, backend, pid, cfg)
     return pid
 
 
-def _record_build(backend: object, pid: ProjectId, cfg: ProjectConfig) -> None:
-    """One *succeeded* apply run whose snapshot is ``cfg`` — i.e. materialized
-    data built from ``cfg``. ``reset_project`` deletes runs, so it doubles as
-    the wipe tripwire: ``_has_build`` is False once the data is gone."""
-    snap = backend.project_config.create_snapshot(  # type: ignore[attr-defined]
-        pid, cfg, source="api", code_version="t"
-    )
-    run = backend.run.open_run(  # type: ignore[attr-defined]
-        project_id=pid,
-        config_snapshot_id=snap.id,
-        kind="data_preparation",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
-    )
-    backend.run.complete_run(  # type: ignore[attr-defined]
-        run.id, status="succeeded", completed_at=datetime.now(UTC)
-    )
+def _record_build(
+    plane: SqliteControlPlane, backend: object, pid: ProjectId, cfg: ProjectConfig
+) -> None:
+    """A snapshot of ``cfg`` and an artifact built from it — i.e. materialized
+    data built from ``cfg``. ``reset_project`` removes the project's artifacts,
+    so the file doubles as the wipe tripwire: ``_has_build`` is False once the
+    data is gone."""
+    plane.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
+    built = _built_marker(backend, pid)
+    built.parent.mkdir(parents=True, exist_ok=True)
+    built.write_text("built")
+
+
+def _built_marker(backend: object, pid: ProjectId) -> Path:
+    artifacts: Path = backend.project_lifecycle.artifacts_dir(pid)  # type: ignore[attr-defined]
+    return artifacts / "built"
 
 
 def _has_build(backend: object, pid: ProjectId) -> bool:
-    """Whether a data-preparation run that produced data survives."""
-    runs = backend.run.list_for_project(pid, kind="data_preparation")  # type: ignore[attr-defined]
-    return any(r.status in ("succeeded", "partial_success") for r in runs)
+    """Whether the data built for the project survives."""
+    return _built_marker(backend, pid).exists()
 
 
 def _publish_build(
-    plane: SqliteControlPlane, backend: object, pid: ProjectId, cfg: ProjectConfig
+    plane: SqliteControlPlane, pid: ProjectId, cfg: ProjectConfig
 ) -> None:
     """Publish a data-preparation output whose workflow pins ``cfg`` — the
     provenance the reconcile's drift check reads off the control plane."""
-    snap = backend.project_config.create_snapshot(  # type: ignore[attr-defined]
+    snap = plane.project_config.create_snapshot(
         pid, cfg, source="api", code_version="t"
     )
-    plane.project_config.save_draft(
-        pid, name="x", codename="x", config={}, create_if_absent=True
-    )
-    plane.project_config.mirror_snapshot(snap)
     now = datetime.now(UTC)
     workflow = plane.workflow.create_workflow(
         WorkflowRunRow(
@@ -185,11 +181,13 @@ def _publish_build(
     )
 
 
-def _edit_description(backend: object, project: ProjectRecord, text: str) -> None:
+def _edit_description(
+    plane: SqliteControlPlane, project: ProjectRecord, text: str
+) -> None:
     """A user's autosave: the draft, with one field changed."""
-    draft = backend.project_config.get_draft(project.id)  # type: ignore[attr-defined]
+    draft = plane.project_config.get_draft(project.id)
     assert draft is not None
-    backend.project_config.save_draft(  # type: ignore[attr-defined]
+    plane.project_config.save_draft(
         project.id,
         name=project.name,
         codename=project.codename,
@@ -197,81 +195,85 @@ def _edit_description(backend: object, project: ProjectRecord, text: str) -> Non
     )
 
 
-def _description(backend: object, project: ProjectRecord) -> object:
-    draft = backend.project_config.get_draft(project.id)  # type: ignore[attr-defined]
+def _description(plane: SqliteControlPlane, project: ProjectRecord) -> object:
+    draft = plane.project_config.get_draft(project.id)
     assert draft is not None
     return draft["description"]
 
 
 def test_reconcile_seeds_example_when_absent(tmp_path: Path) -> None:
-    with duckdb_backend(tmp_path) as backend:
-        reconcile_builtin_examples(backend)
+    with (
+        duckdb_backend(tmp_path) as backend,
+        closing(make_control_plane(tmp_path)) as plane,
+    ):
+        reconcile_builtin_examples(backend, plane, backend.project_anchor)
 
-        projects = backend.project_config.list_projects()
+        projects = plane.project_config.list_projects()
         assert len(projects) == 1
         assert projects[0].codename == LAS_PALMAS_CODENAME
         # Seeded draft round-trips to the frozen config, and there's no data yet.
-        draft = backend.project_config.get_draft(projects[0].id)
+        draft = plane.project_config.get_draft(projects[0].id)
         assert draft is not None
-        assert hash_project_config(ProjectConfig.model_validate(draft))[1] == (
-            _example_hash()
-        )
+        assert ProjectConfig.model_validate(draft) == las_palmas_template()
         assert not _has_build(backend, projects[0].id)
 
 
 def test_reconcile_leaves_current_example_untouched(tmp_path: Path) -> None:
-    with duckdb_backend(tmp_path) as backend:
-        pid = _seed_applied_project(backend, las_palmas_template())
+    with (
+        duckdb_backend(tmp_path) as backend,
+        closing(make_control_plane(tmp_path)) as plane,
+    ):
+        pid = _seed_applied_project(plane, backend, las_palmas_template())
 
-        reconcile_builtin_examples(backend)
+        reconcile_builtin_examples(backend, plane, backend.project_anchor)
 
         # Data was built from the current config → NOT wiped; no duplicate row.
         assert _has_build(backend, pid)
-        assert len(backend.project_config.list_projects()) == 1
+        assert len(plane.project_config.list_projects()) == 1
 
         # Idempotent: a second pass is a no-op on the steady state.
-        reconcile_builtin_examples(backend)
+        reconcile_builtin_examples(backend, plane, backend.project_anchor)
         assert _has_build(backend, pid)
-        assert len(backend.project_config.list_projects()) == 1
+        assert len(plane.project_config.list_projects()) == 1
 
 
 def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
     # A "previous version" of the example: same codename, different hash.
     # Provenance comes from the workflow publication chain, so the drift is a
     # published data-preparation output whose workflow pins the OLD snapshot.
-    # The legacy run row stays as the wipe tripwire — ``reset_project``
-    # deletes runs, so ``_has_build`` observes it.
+    # The built artifact is the wipe tripwire — ``reset_project`` removes it,
+    # so ``_has_build`` observes it.
     old = las_palmas_template().model_copy(update={"target_year": 2020})
     assert hash_project_config(old)[1] != _example_hash()
 
-    with duckdb_backend(tmp_path) as backend:
-        pid = _seed_applied_project(backend, old)
+    with (
+        duckdb_backend(tmp_path) as backend,
+        closing(make_control_plane(tmp_path)) as plane,
+    ):
+        pid = _seed_applied_project(plane, backend, old)
         assert _has_build(backend, pid)
-        plane = SqliteControlPlane(tmp_path / "control.sqlite")
-        try:
-            _publish_build(plane, backend, pid, old)
-            reconcile_builtin_examples(backend, plane)
-        finally:
-            plane.close()
+        _publish_build(plane, pid, old)
+        reconcile_builtin_examples(backend, plane, backend.project_anchor)
 
-        # Stale data (built from the old snapshot) is wiped — reset deletes runs.
+        # Stale data (built from the old snapshot) is wiped.
         assert not _has_build(backend, pid)
         # And the draft is healed to the current frozen config.
-        draft = backend.project_config.get_draft(pid)
+        draft = plane.project_config.get_draft(pid)
         assert draft is not None
-        assert hash_project_config(ProjectConfig.model_validate(draft))[1] == (
-            _example_hash()
-        )
-        assert len(backend.project_config.list_projects()) == 1
+        assert ProjectConfig.model_validate(draft) == las_palmas_template()
+        assert len(plane.project_config.list_projects()) == 1
 
 
 @pytest.mark.parametrize("section", ["green_space", "urban_heat"])
 def test_reconcile_keeps_a_build_whose_snapshot_holds_a_removed_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, section: str
 ) -> None:
-    with duckdb_backend(tmp_path) as backend:
-        pid = _seed_applied_project(backend, las_palmas_template())
-        get_snapshot = backend.project_config.get_snapshot
+    with (
+        duckdb_backend(tmp_path) as backend,
+        closing(make_control_plane(tmp_path)) as plane,
+    ):
+        pid = _seed_applied_project(plane, backend, las_palmas_template())
+        get_snapshot = plane.project_config.get_snapshot
 
         def as_written_before_the_removal(snapshot_id: Any) -> Any:
             snapshot = get_snapshot(snapshot_id)
@@ -280,14 +282,10 @@ def test_reconcile_keeps_a_build_whose_snapshot_holds_a_removed_key(
             return snapshot.model_copy(update={"config_json": json.dumps(raw)})
 
         monkeypatch.setattr(
-            backend.project_config, "get_snapshot", as_written_before_the_removal
+            plane.project_config, "get_snapshot", as_written_before_the_removal
         )
-        plane = SqliteControlPlane(tmp_path / "control.sqlite")
-        try:
-            _publish_build(plane, backend, pid, las_palmas_template())
-            reconcile_builtin_examples(backend, plane)
-        finally:
-            plane.close()
+        _publish_build(plane, pid, las_palmas_template())
+        reconcile_builtin_examples(backend, plane, backend.project_anchor)
 
         assert _has_build(backend, pid)
 
@@ -297,23 +295,28 @@ def test_reconcile_leaves_a_users_copy_alone(tmp_path: Path) -> None:
     per OWNER) and is the newest ``las-palmas`` row — the one a codename-only
     lookup picked, clobbering the user's draft on every boot."""
     alice = str(uuid4())
-    with duckdb_backend(tmp_path) as backend:
-        reconcile_builtin_examples(backend)  # boot 1 seeds the fixture
-        ensure_builtin_example(backend, alice)
-        (mine,) = backend.project_config.list_projects_for_owner(alice)
+    with (
+        duckdb_backend(tmp_path) as backend,
+        closing(make_control_plane(tmp_path)) as plane,
+    ):
+        reconcile_builtin_examples(
+            backend, plane, backend.project_anchor
+        )  # boot 1 seeds the fixture
+        ensure_builtin_example(plane, backend.project_anchor, alice)
+        (mine,) = plane.project_config.list_projects_for_owner(alice)
         (fixture,) = [
-            p for p in backend.project_config.list_projects() if p.owner_id is None
+            p for p in plane.project_config.list_projects() if p.owner_id is None
         ]
-        assert backend.project_config.list_projects()[0].id == mine.id  # newest
-        _edit_description(backend, mine, "ALICE EDITED THIS")
-        _edit_description(backend, fixture, "TAMPERED")
+        assert plane.project_config.list_projects()[0].id == mine.id  # newest
+        _edit_description(plane, mine, "ALICE EDITED THIS")
+        _edit_description(plane, fixture, "TAMPERED")
 
-        reconcile_builtin_examples(backend)  # boot 2
+        reconcile_builtin_examples(backend, plane, backend.project_anchor)  # boot 2
 
-        assert _description(backend, mine) == "ALICE EDITED THIS"
+        assert _description(plane, mine) == "ALICE EDITED THIS"
         # The fixture itself is still not persistently modifiable.
-        assert _description(backend, fixture) == las_palmas_template().description
-        assert len(backend.project_config.list_projects()) == 2
+        assert _description(plane, fixture) == las_palmas_template().description
+        assert len(plane.project_config.list_projects()) == 2
 
 
 def test_reconcile_reseeds_the_fixture_beside_a_transferred_one(
@@ -323,22 +326,25 @@ def test_reconcile_reseeds_the_fixture_beside_a_transferred_one(
     skipped fixtures, hands the fixture itself to a user. That row is theirs
     now: left alone, and a fresh unowned fixture is seeded."""
     admin = str(uuid4())
-    with duckdb_backend(tmp_path) as backend:
-        reconcile_builtin_examples(backend)
-        (seeded,) = backend.project_config.list_projects()
-        draft = backend.project_config.get_draft(seeded.id)
+    with (
+        duckdb_backend(tmp_path) as backend,
+        closing(make_control_plane(tmp_path)) as plane,
+    ):
+        reconcile_builtin_examples(backend, plane, backend.project_anchor)
+        (seeded,) = plane.project_config.list_projects()
+        draft = plane.project_config.get_draft(seeded.id)
         assert draft is not None
-        backend.project_config.transfer_owner_and_draft(
+        plane.project_config.transfer_owner_and_draft(
             seeded.id, owner_id=admin, config=draft
         )
-        (transferred,) = backend.project_config.list_projects_for_owner(admin)
-        _edit_description(backend, transferred, "ADMIN EDITED THIS")
+        (transferred,) = plane.project_config.list_projects_for_owner(admin)
+        _edit_description(plane, transferred, "ADMIN EDITED THIS")
 
-        reconcile_builtin_examples(backend)
+        reconcile_builtin_examples(backend, plane, backend.project_anchor)
 
-        assert _description(backend, transferred) == "ADMIN EDITED THIS"
+        assert _description(plane, transferred) == "ADMIN EDITED THIS"
         (fixture,) = [
-            p for p in backend.project_config.list_projects() if p.owner_id is None
+            p for p in plane.project_config.list_projects() if p.owner_id is None
         ]
         assert fixture.codename == LAS_PALMAS_CODENAME
         assert fixture.id != transferred.id
@@ -350,26 +356,25 @@ def test_reconcile_never_resets_a_users_data(tmp_path: Path) -> None:
     (#497 changed the buffer) — must keep its data. Only the fixture is reset."""
     alice = str(uuid4())
     edited = las_palmas_template().model_copy(update={"target_year": 2020})
-    with duckdb_backend(tmp_path) as backend:
-        reconcile_builtin_examples(backend)
-        ensure_builtin_example(backend, alice)
-        (mine,) = backend.project_config.list_projects_for_owner(alice)
-        backend.project_config.save_draft(
+    with (
+        duckdb_backend(tmp_path) as backend,
+        closing(make_control_plane(tmp_path)) as plane,
+    ):
+        reconcile_builtin_examples(backend, plane, backend.project_anchor)
+        ensure_builtin_example(plane, backend.project_anchor, alice)
+        (mine,) = plane.project_config.list_projects_for_owner(alice)
+        plane.project_config.save_draft(
             mine.id,
             name=mine.name,
             codename=mine.codename,
             config=edited.model_dump(mode="json", by_alias=True),
         )
-        _record_build(backend, mine.id, edited)
-        plane = SqliteControlPlane(tmp_path / "control.sqlite")
-        try:
-            _publish_build(plane, backend, mine.id, edited)
-            reconcile_builtin_examples(backend, plane)
-        finally:
-            plane.close()
+        _record_build(plane, backend, mine.id, edited)
+        _publish_build(plane, mine.id, edited)
+        reconcile_builtin_examples(backend, plane, backend.project_anchor)
 
         assert _has_build(backend, mine.id)
-        draft = backend.project_config.get_draft(mine.id)
+        draft = plane.project_config.get_draft(mine.id)
         assert draft is not None
         assert draft["target_year"] == 2020
 
@@ -382,8 +387,11 @@ def test_drift_reset_stops_serving_the_build_and_is_not_repeated(
     # old publication's hash — wiping the fixture again on every boot.
     old = las_palmas_template().model_copy(update={"target_year": 2020})
 
-    with duckdb_backend(tmp_path) as backend:
-        pid = _seed_applied_project(backend, old)
+    with (
+        duckdb_backend(tmp_path) as backend,
+        closing(make_control_plane(tmp_path)) as plane,
+    ):
+        pid = _seed_applied_project(plane, backend, old)
         resets: list[ProjectId] = []
         wipe = backend.reset_project
 
@@ -392,19 +400,17 @@ def test_drift_reset_stops_serving_the_build_and_is_not_repeated(
             wipe(project_id)
 
         monkeypatch.setattr(backend, "reset_project", _counting_reset)
-        plane = SqliteControlPlane(tmp_path / "control.sqlite")
-        try:
-            _publish_build(plane, backend, pid, old)
+        _publish_build(plane, pid, old)
 
-            reconcile_builtin_examples(backend, plane)
-            assert resets == [pid]
-            state = plane.phase_output.get_current(str(pid), "", "data_preparation")
-            assert state is None or state.stale_since is not None
+        reconcile_builtin_examples(backend, plane, backend.project_anchor)
+        assert resets == [pid]
+        state = plane.phase_output.get_current(str(pid), "", "data_preparation")
+        assert state is None or state.stale_since is not None
 
-            reconcile_builtin_examples(backend, plane)  # the next boot
-            assert resets == [pid]
-        finally:
-            plane.close()
+        reconcile_builtin_examples(
+            backend, plane, backend.project_anchor
+        )  # the next boot
+        assert resets == [pid]
 
 
 def test_example_codename_is_delete_protected() -> None:
@@ -421,17 +427,20 @@ def test_every_builtin_example_is_seeded_and_cloned(
     example's copy is not taken for it (``_clone_for_owner``)."""
     monkeypatch.setattr(builtin_examples, "BUILTIN_EXAMPLES", examples.BUILTIN_EXAMPLES)
     owner = str(uuid4())
-    with duckdb_backend(tmp_path) as backend:
-        reconcile_builtin_examples(backend)
-        ensure_builtin_example(backend, owner)
+    with (
+        duckdb_backend(tmp_path) as backend,
+        closing(make_control_plane(tmp_path)) as plane,
+    ):
+        reconcile_builtin_examples(backend, plane, backend.project_anchor)
+        ensure_builtin_example(plane, backend.project_anchor, owner)
 
         fixtures = {
             p.codename
-            for p in backend.project_config.list_projects()
+            for p in plane.project_config.list_projects()
             if p.owner_id is None
         }
         assert fixtures == {LAS_PALMAS_CODENAME, LAS_PALMAS_2025_CODENAME}
-        owned = backend.project_config.list_projects_for_owner(owner)
+        owned = plane.project_config.list_projects_for_owner(owner)
         assert sorted(p.codename for p in owned) == sorted(fixtures)
 
 
@@ -439,13 +448,18 @@ def test_ensure_clones_the_example_for_a_new_account(tmp_path: Path) -> None:
     """§6.4 — the seeded fixture is unowned, so it is invisible under
     fail-closed ownership; each account gets its own copy instead."""
     owner = str(uuid4())
-    with duckdb_backend(tmp_path) as backend:
-        reconcile_builtin_examples(backend)  # the unowned server-seeded row
-        assert backend.project_config.list_projects_for_owner(owner) == []
+    with (
+        duckdb_backend(tmp_path) as backend,
+        closing(make_control_plane(tmp_path)) as plane,
+    ):
+        reconcile_builtin_examples(
+            backend, plane, backend.project_anchor
+        )  # the unowned server-seeded row
+        assert plane.project_config.list_projects_for_owner(owner) == []
 
-        ensure_builtin_example(backend, owner)
+        ensure_builtin_example(plane, backend.project_anchor, owner)
 
-        owned = backend.project_config.list_projects_for_owner(owner)
+        owned = plane.project_config.list_projects_for_owner(owner)
         assert len(owned) == 1
         # The clone keeps the example's own codename — `free_codename`
         # uniquifies per OWNER and the seeded row is unowned, so nothing
@@ -456,29 +470,31 @@ def test_ensure_clones_the_example_for_a_new_account(tmp_path: Path) -> None:
         # ...and the server's own row is still there, still unowned, still
         # the one the guard protects.
         unowned = [
-            p for p in backend.project_config.list_projects() if p.owner_id is None
+            p for p in plane.project_config.list_projects() if p.owner_id is None
         ]
         assert [p.codename for p in unowned] == [LAS_PALMAS_CODENAME]
-        draft = backend.project_config.get_draft(owned[0].id)
+        draft = plane.project_config.get_draft(owned[0].id)
         assert draft is not None
         assert draft["codename"] == owned[0].codename
-        assert (
-            hash_project_config(ProjectConfig.model_validate(draft))[1]
-            == _example_hash()
-        )
+        assert ProjectConfig.model_validate(draft) == las_palmas_template()
 
 
 def test_ensure_is_idempotent_and_per_owner(tmp_path: Path) -> None:
     first, second = str(uuid4()), str(uuid4())
-    with duckdb_backend(tmp_path) as backend:
-        ensure_builtin_example(backend, first)
-        ensure_builtin_example(backend, first)  # a retry, not a second example
-        assert len(backend.project_config.list_projects_for_owner(first)) == 1
+    with (
+        duckdb_backend(tmp_path) as backend,
+        closing(make_control_plane(tmp_path)) as plane,
+    ):
+        ensure_builtin_example(plane, backend.project_anchor, first)
+        ensure_builtin_example(
+            plane, backend.project_anchor, first
+        )  # a retry, not a second example
+        assert len(plane.project_config.list_projects_for_owner(first)) == 1
 
-        ensure_builtin_example(backend, second)
-        assert len(backend.project_config.list_projects_for_owner(second)) == 1
+        ensure_builtin_example(plane, backend.project_anchor, second)
+        assert len(plane.project_config.list_projects_for_owner(second)) == 1
         # One account's copy is not the other's.
         assert (
-            backend.project_config.list_projects_for_owner(first)[0].id
-            != backend.project_config.list_projects_for_owner(second)[0].id
+            plane.project_config.list_projects_for_owner(first)[0].id
+            != plane.project_config.list_projects_for_owner(second)[0].id
         )

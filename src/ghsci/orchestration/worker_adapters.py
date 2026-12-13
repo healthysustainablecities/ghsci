@@ -253,8 +253,8 @@ class WorkerGlobalBackend:
         self._tasks: dict[TaskId, TaskRow] = {t.id: t for t in completed}
         self._emit = emit
         # Typed as the orchestrator-facing progress-writer ports so mypy verifies
-        # these worker stand-ins stay structurally in lockstep with the real
-        # RunRepository / TaskRepository surfaces (a repo signature change now
+        # these worker stand-ins stay structurally in lockstep with the
+        # RunProgressWriter / TaskProgressWriter ports (a signature change now
         # fails the type-check instead of breaking the apply subprocess at runtime).
         self._run_ns = _RunNamespace(self)
         self.run: RunProgressWriter = self._run_ns

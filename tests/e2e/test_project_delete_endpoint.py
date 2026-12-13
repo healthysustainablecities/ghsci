@@ -15,6 +15,7 @@ from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.workflow_plane import (
     attach_workflow_plane,
+    make_control_plane,
     open_running_data_preparation,
 )
 
@@ -33,7 +34,11 @@ def test_delete_project_returns_202_and_the_project_is_gone_immediately(
     """
 
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(
+            attach_workflow_plane(
+                create_app(backend, control_plane=make_control_plane(tmp_path))
+            )
+        )
         pid = str(uuid4())
         client.put(
             f"/api/v1/projects/{pid}/draft?create_if_absent=true",
@@ -54,7 +59,9 @@ def test_delete_project_returns_202_and_the_project_is_gone_immediately(
 @pytest.mark.e2e
 def test_delete_unknown_project_returns_404(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         resp = client.delete(f"/api/v1/projects/{uuid4()}")
         assert resp.status_code == 404
         assert resp.json()["code"] == "not_found"
@@ -72,18 +79,19 @@ def test_delete_in_flight_project_returns_409(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         pid = ProjectId(uuid4())
         cfg = make_project_config()
-        backend.project_config.save_intent(pid, cfg)
-        backend.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
-        app = create_app(backend)
-        attach_workflow_plane(app, tmp_path)
-        open_running_data_preparation(app.state.control_plane, pid)
+        app = create_app(backend, control_plane=make_control_plane(tmp_path))
+        plane = app.state.control_plane
+        plane.project_config.save_intent(pid, cfg)
+        plane.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
+        attach_workflow_plane(app)
+        open_running_data_preparation(plane, pid)
 
         resp = TestClient(app).delete(f"/api/v1/projects/{pid}")
         assert resp.status_code == 409
         assert resp.json()["code"] == "conflict"
         assert "workflow" in resp.json()["detail"]
         # Refused before anything was mutated, so the retry is a retry.
-        assert backend.project_config.get_project(pid).id == pid
+        assert plane.project_config.get_project(pid).id == pid
 
 
 @pytest.mark.e2e
@@ -100,7 +108,9 @@ def test_delete_project_empties_the_control_plane(tmp_path: Path) -> None:
     """
 
     with duckdb_backend(tmp_path) as backend:
-        app = attach_workflow_plane(create_app(backend), tmp_path)
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         client = TestClient(app)
         plane = app.state.control_plane
         pid = str(uuid4())
@@ -160,7 +170,9 @@ def test_a_stopped_deletion_is_readable_and_resumable(tmp_path: Path) -> None:
     """
 
     with duckdb_backend(tmp_path) as backend:
-        app = attach_workflow_plane(create_app(backend), tmp_path)
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         client = TestClient(app)
         pid = str(uuid4())
         client.put(
@@ -200,6 +212,8 @@ def test_a_stopped_deletion_is_readable_and_resumable(tmp_path: Path) -> None:
 @pytest.mark.e2e
 def test_an_unknown_deletion_operation_is_404(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        app = attach_workflow_plane(create_app(backend), tmp_path)
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         response = TestClient(app).get(f"/api/v1/project-deletions/{uuid4()}")
         assert response.status_code == 404

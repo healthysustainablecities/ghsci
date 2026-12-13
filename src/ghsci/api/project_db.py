@@ -31,12 +31,8 @@ instead of letting the storage layer refuse with a generic one. Skipping it is n
 a worse error message rather than a corrupted ingest.
 
 Activity is read from the workflow control plane: the active workflow's
-currently executing phase. Workflow phases never create legacy run rows, so the
-old ``backend.run.find_in_flight`` probe was blind to exactly the work this
-module exists to describe — and, being a ledger nothing writes any more, the
-only thing it could still report was a pre-cutover row that refused every
-delete until the next restart. It is gone; :func:`assert_not_busy` is the one
-question destructive routes ask.
+currently executing phase; :func:`assert_not_busy` is the one question
+destructive routes ask.
 """
 
 from __future__ import annotations
@@ -71,9 +67,7 @@ def executing_phase(request: Request, project_id: UUID) -> Any:
     deciding whether a READ must wait, use :func:`project_db_locked` — an
     in-process compute is in flight but does NOT lock the file against reads.
     """
-    plane = getattr(request.app.state, "control_plane", None)
-    if plane is None:
-        return None
+    plane = request.app.state.control_plane
     active = plane.workflow.find_active_workflow(str(project_id), "")
     if active is None:
         return None
@@ -117,10 +111,9 @@ def ensure_project_readable(request: Request, project_id: UUID) -> None:
 def open_project_backend_or_404(request: Request, project_id: UUID) -> Any:
     """Open the per-project backend; 404 (``UnknownProjectError``) if the project
     is absent. Readers MUST first check :func:`project_db_locked`."""
-    backend = request.app.state.backend
     pid = ProjectId(project_id)
-    backend.project_config.get_project(pid)  # 404 if absent
-    return backend.open_project_backend(pid)
+    request.app.state.control_plane.project_config.get_project(pid)  # 404 if absent
+    return request.app.state.backend.open_project_backend(pid)
 
 
 def assert_not_busy(request: Request, project_id: UUID | None = None) -> None:
@@ -146,9 +139,7 @@ def assert_not_busy(request: Request, project_id: UUID | None = None) -> None:
     """
     from ghsci.storage.interfaces.project_config import ProjectInUseError
 
-    plane = getattr(request.app.state, "control_plane", None)
-    if plane is None:
-        return
+    plane = request.app.state.control_plane
     active = plane.workflow.list_non_terminal_workflows()
     if project_id is not None:
         active = [w for w in active if w.project_id == str(project_id)]

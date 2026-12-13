@@ -31,6 +31,7 @@ from ghsci.api.dependencies import (
     GtfsLinkKeysDep,
     ProjectConfigRepoDep,
     get_control_plane,
+    get_maintenance_backend,
     require_project,
 )
 from ghsci.api.downloads import file_response
@@ -65,6 +66,7 @@ from ghsci.launch.gtfs_link_keys import GtfsLinkKeys, LinkKeysNotKept
 from ghsci.settings.examples import is_builtin_fixture
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
+from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
     ProjectConfigRepository,
     ProjectRecord,
@@ -208,7 +210,7 @@ async def list_project_cards(
         drafts = {record.id: repo.get_draft(record.id) for record in records}
         statuses = analysis.overall_statuses(drafts)
         last_runs = analysis.last_run_times()
-        thumbnails = plane.region_thumbnail.by_project("") if plane else {}
+        thumbnails = plane.region_thumbnail.by_project("")
         cards = [
             ProjectCard(
                 **ProjectSummary.from_record(record).model_dump(),
@@ -296,10 +298,12 @@ async def save_draft(
     link with a query string is refused (``gtfs_link_key_unkept``)."""
 
     owner_id = request_owner_id(request)
+    anchor = get_maintenance_backend(request).project_anchor
 
     def _save() -> ProjectSummary:
         record = _store_draft(
             repo,
+            anchor,
             link_keys,
             ProjectId(project_id),
             draft.model_dump(),
@@ -342,6 +346,7 @@ async def duplicate_project(
     that names any other project is refused (``project_id_taken``)."""
 
     owner_id = request_owner_id(request)
+    anchor = get_maintenance_backend(request).project_anchor
 
     def _duplicate() -> ProjectSummary:
         source = ProjectId(project_id)
@@ -351,6 +356,7 @@ async def duplicate_project(
         if existing is None:
             record = _store_draft(
                 repo,
+                anchor,
                 link_keys,
                 target,
                 {**settings, "codename": repo.get_project(source).codename},
@@ -383,6 +389,7 @@ def _owned_or_absent(
 
 def _store_draft(
     repo: ProjectConfigRepository,
+    anchor: ProjectAnchor,
     link_keys: GtfsLinkKeys,
     project_id: ProjectId,
     draft: dict[str, Any],
@@ -391,8 +398,12 @@ def _store_draft(
     create_if_absent: bool,
 ) -> ProjectRecord:
     """Save ``draft`` as the caller's project ``project_id``: each pasted link's
-    key sealed apart first, and the keys of links it no longer has dropped."""
-    _owned_or_absent(repo, project_id, owner_id)
+    key sealed apart first, and the keys of links it no longer has dropped.
+
+    The Postgres anchor follows the plane row (spec D3) whenever the save
+    creates it or changes what the anchor holds: its codename is unique per
+    owner there too, so a stale one would refuse the next project to take it."""
+    existing = _owned_or_absent(repo, project_id, owner_id)
     try:
         config = link_keys.keep(
             project_id, draft, stored=lambda: repo.get_draft(project_id)
@@ -407,6 +418,11 @@ def _store_draft(
         create_if_absent=create_if_absent,
         owner_id=owner_id,
     )
+    if existing is None or (existing.codename, existing.name) != (
+        record.codename,
+        record.name,
+    ):
+        anchor.ensure(record)
     link_keys.forget_removed(project_id, config)
     return record
 
@@ -468,8 +484,8 @@ async def delete_project(
     row the server seeds and then has to defend from its own users is refused,
     and a fresh startup would re-seed it regardless.
 
-    The guard lives HERE, not in ``backend.delete_project`` — the reconcile's own
-    reset path calls the backend directly and MUST still be able to remove it.
+    The guard lives HERE, not in the backend — the reconcile's own reset path
+    (``reset_project_data``) calls the backend directly and MUST still work.
     """
 
     requested_by = request_owner_id(request)
@@ -484,27 +500,9 @@ async def delete_project(
             raise ProtectedProjectError(record.codename)
         # The service owns the stage order, including the two parts that are
         # easy to get wrong: the lock sidecars survive the storage wipe because
-        # the claim is still held, and the control-plane mirror rows go LAST so
-        # a project with files still on disk keeps reading as busy. Deleting
-        # the mirror is not left to the FK cascade — that keys off the mirror
-        # row itself, and deletion removes the authoritative DuckDB row, so the
-        # cascade never fires on this path.
-        service = getattr(request.app.state, "deletion_service", None)
-        if service is None:
-            # No control plane, so nowhere durable to record stages and no
-            # mirror rows to clean — an app built by `create_app` without a
-            # workflow plane. The primitives are the same ones the service
-            # drives; what is missing is only the ledger over them, so this
-            # path finishes inline and reports itself as already done.
-            backend = request.app.state.backend
-            pid = ProjectId(project_id)
-            with backend.exclusive_project_files(pid):
-                backend.delete_project_records_if_present(pid)
-                backend.remove_project_storage_if_present(pid)
-            backend.remove_project_directory_if_present(pid)
-            return ProjectDeletionOut(
-                operation_id="", project_id=str(project_id), status="done"
-            )
+        # the claim is still held, and the control-plane rows go LAST so a
+        # project with files still on disk keeps reading as busy.
+        service = request.app.state.deletion_service
         return project_deletion_out(
             service.request_and_start(str(project_id), requested_by=requested_by)
         )

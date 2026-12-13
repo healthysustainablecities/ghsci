@@ -10,12 +10,14 @@ storage contention/deadlock *without* being a restart signal.
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, Request, Response, status
 
 from ghsci.api.db_gate import DbAdmissionError
 from ghsci.api.openapi import content
 from ghsci.code_version import code_version
+from ghsci.storage.ids import ProjectId
 
 router = APIRouter(prefix="/api/v1", tags=["health"])
 
@@ -29,6 +31,7 @@ router = APIRouter(prefix="/api/v1", tags=["health"])
 # Resolved once at import, never per request: ``code_version`` is ``lru_cache``d
 # and process-constant by design.
 _CODE_VERSION = code_version()
+_NO_PROJECT = ProjectId(UUID(int=0))
 
 
 @router.get("/health")
@@ -60,8 +63,8 @@ async def ready(request: Request, response: Response) -> dict[str, Any]:
     backend = request.app.state.backend
 
     def _probe() -> None:
-        # Minimal non-mutating read that proves the DB answers.
-        backend.project_config.list_projects()
+        # Minimal non-mutating read that proves the global store answers.
+        backend.project_layers_manifest.get(_NO_PROJECT)
 
     try:
         await gate.run(_probe, label="ready", timeout_s=1.0)

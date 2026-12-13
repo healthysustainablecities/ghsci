@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from ghsci.api import create_app
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.spa import NAVIGATION_HEADERS
+from tests._support.workflow_plane import make_control_plane
 
 _DOCS_PATHS = ("/docs", "/redoc", "/docs/oauth2-redirect")
 _STRICT_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
@@ -33,7 +34,12 @@ def _frontend(tmp_path: Path) -> Path:
 def docs_client(tmp_path: Path) -> Iterator[TestClient]:
     with duckdb_backend(tmp_path / "db") as backend:
         yield TestClient(
-            create_app(backend, frontend_dir=_frontend(tmp_path), enable_docs=True)
+            create_app(
+                backend,
+                control_plane=make_control_plane(tmp_path),
+                frontend_dir=_frontend(tmp_path),
+                enable_docs=True,
+            )
         )
 
 
@@ -41,7 +47,12 @@ def docs_client(tmp_path: Path) -> Iterator[TestClient]:
 def no_docs_client(tmp_path: Path) -> Iterator[TestClient]:
     with duckdb_backend(tmp_path / "db") as backend:
         yield TestClient(
-            create_app(backend, frontend_dir=_frontend(tmp_path), enable_docs=False)
+            create_app(
+                backend,
+                control_plane=make_control_plane(tmp_path),
+                frontend_dir=_frontend(tmp_path),
+                enable_docs=False,
+            )
         )
 
 
@@ -49,7 +60,11 @@ def no_docs_client(tmp_path: Path) -> Iterator[TestClient]:
 def no_docs_headless(tmp_path: Path) -> Iterator[TestClient]:
     """Docs off and no SPA — the API-only production shape."""
     with duckdb_backend(tmp_path) as backend:
-        yield TestClient(create_app(backend, enable_docs=False))
+        yield TestClient(
+            create_app(
+                backend, control_plane=make_control_plane(tmp_path), enable_docs=False
+            )
+        )
 
 
 @pytest.mark.e2e
@@ -62,7 +77,9 @@ def test_docs_are_served_when_enabled(docs_client: TestClient, path: str) -> Non
 def test_docs_default_to_enabled(tmp_path: Path) -> None:
     """Turning the gate on must stay a no-op for existing callers."""
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         assert client.get("/docs").status_code == 200
 
 

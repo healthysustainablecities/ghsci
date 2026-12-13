@@ -34,10 +34,12 @@ from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.input_generation import feature_term, observation_term
 from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
 from tests._support import sentinel2 as s2
 from tests._support.control_plane import register_project
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.progress import phase_tasks, plane_progress, run_status
 from tests._support.real_chain import write_population_raster
 from tests._support.stub_chain import isolate_loaders
 
@@ -82,16 +84,18 @@ def park_loader() -> Iterator[type]:
 
 
 @pytest.fixture
-def backends(tmp_path: Path) -> Iterator[tuple[Any, Any, ProjectId]]:
+def backends(
+    tmp_path: Path, plane: SqliteControlPlane
+) -> Iterator[tuple[Any, Any, ProjectId, SqliteControlPlane]]:
     project_id = ProjectId(uuid4())
     with duckdb_backend(tmp_path) as global_backend:
         project_backend = global_backend.open_project_backend(project_id)
         project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-        yield global_backend, project_backend, project_id
+        yield global_backend, project_backend, project_id, plane
 
 
 def _apply(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     park_loader: type,
     tmp_path: Path,
     config: Any,
@@ -102,10 +106,10 @@ def _apply(
     extra_loaders: tuple[type, ...] = (),
 ) -> Provisioned:
     """A data preparation of ``config``: provision, then run the plan's loaders."""
-    global_backend, project_backend, project_id = backends
+    global_backend, project_backend, project_id, plane = backends
     extra_roles = [c.__loader_spec__.integration_role for c in extra_loaders]  # type: ignore[attr-defined]
-    global_backend.project_config.save_intent(project_id, config)
-    snapshot = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, config)
+    snapshot = plane.project_config.create_snapshot(
         project_id, config, source="api", code_version="test"
     )
     with project_backend.unit_of_work():
@@ -119,7 +123,7 @@ def _apply(
         pixel=max(east - west, north - south) / 2,
     )
     run = Orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snapshot.id,
@@ -168,7 +172,7 @@ def _apply(
             "greenness": {},
         },
     ).run()
-    assert run.status == expect
+    assert run_status(plane, run) == expect
     _RUNS.append(run)
     return provisioned
 
@@ -177,11 +181,11 @@ def _apply(
 _RUNS: list[Any] = []
 
 
-def _task_outcomes(global_backend: Any) -> dict[str, tuple[str, str | None]]:
+def _task_outcomes(plane: SqliteControlPlane) -> dict[str, tuple[str, str | None]]:
     """The last run's loader tasks: status and error, by role."""
     return {
         task.node_ref.split(".")[1]: (task.status, task.error)
-        for task in global_backend.task.list_for_run(_RUNS[-1].id)
+        for task in phase_tasks(plane, _RUNS[-1].id)
         if task.kind == "loader_step"
     }
 
@@ -245,12 +249,12 @@ def _count_applies(project_backend: Any, monkeypatch: pytest.MonkeyPatch) -> lis
 
 @pytest.mark.integration
 def test_an_identical_green_reapply_writes_nothing_and_still_asks_for_scenes(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     park_loader: type,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     searches: list[dict[str, Any]] = []
     monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), searches))
     _apply(backends, park_loader, tmp_path, _CONFIG, "on")
@@ -268,14 +272,14 @@ def test_an_identical_green_reapply_writes_nothing_and_still_asks_for_scenes(
 
 @pytest.mark.integration
 def test_a_green_rederive_of_identical_rows_moves_no_generation(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     park_loader: type,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The way back when reuse is in doubt: no manifest, so every loader derives
     again, and identical rows leave what reads them with nothing to redo."""
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), []))
     _apply(backends, park_loader, tmp_path, _CONFIG, "on")
     rows, generations = _current_rows(project_backend), _generations(project_backend)
@@ -293,12 +297,12 @@ def test_a_green_rederive_of_identical_rows_moves_no_generation(
 @pytest.mark.parametrize("found", [1, 0], ids=["one-scene", "no-scene"])
 def test_a_new_scene_rebuilds_what_reuse_would_otherwise_keep(
     found: int,
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     park_loader: type,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     scenes = s2.scenes(tmp_path)
     catalogue = scenes[-found:] if found else []
     monkeypatch.setattr(httpx, "post", s2.fake_search(catalogue, []))
@@ -326,12 +330,12 @@ def _unreachable(url: str, *, json: dict[str, Any], timeout: float) -> httpx.Res
 
 @pytest.mark.integration
 def test_an_outage_keeps_the_values_and_costs_the_next_run_nothing(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     park_loader: type,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     search = s2.fake_search(s2.scenes(tmp_path), [])
     monkeypatch.setattr(httpx, "post", search)
     _apply(backends, park_loader, tmp_path, _CONFIG, "good")
@@ -353,12 +357,12 @@ def test_an_outage_keeps_the_values_and_costs_the_next_run_nothing(
 
 @pytest.mark.integration
 def test_a_first_run_in_an_outage_prepares_the_rest_and_the_next_writes_green(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     park_loader: type,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     monkeypatch.setattr(httpx, "post", _unreachable)
     _apply(backends, park_loader, tmp_path, _CONFIG, "outage", expect="partial_success")
     rows = _current_rows(project_backend)
@@ -388,12 +392,12 @@ def _fake_search_by_year(catalogue: dict[str, list[dict[str, Any]]]) -> Any:
 @pytest.mark.parametrize("outcome", ["no_scenes", "no_clear_pixel"])
 def test_a_year_that_finds_nothing_leaves_no_green_observation(
     outcome: str,
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     park_loader: type,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, project_backend, _ = backends
+    _, project_backend, _, _ = backends
     scenes = s2.scenes(tmp_path)
     nothing = [] if outcome == "no_scenes" else [s2.cloudy_scene(tmp_path)]
     catalogue = {"2025": scenes, "2024": nothing}
@@ -466,7 +470,7 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
 
 @pytest.mark.integration
 def test_an_outage_skips_green_and_does_not_retire_it(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     park_loader: type,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -474,7 +478,7 @@ def test_an_outage_skips_green_and_does_not_retire_it(
     """The layer fails, green is skipped and never runs without it: so "no layer"
     cannot be read as "no scene", which would retire every green observation. Both
     are optional, so the run is partial, not failed."""
-    global_backend, project_backend, _ = backends
+    _, project_backend, _, plane = backends
     monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), []))
     _apply(backends, park_loader, tmp_path, _CONFIG, "good")
     rows = _current_rows(project_backend)
@@ -482,7 +486,7 @@ def test_an_outage_skips_green_and_does_not_retire_it(
     monkeypatch.setattr(httpx, "post", _unreachable)
     _apply(backends, park_loader, tmp_path, _CONFIG, "outage", expect="partial_success")
 
-    outcomes = _task_outcomes(global_backend)
+    outcomes = _task_outcomes(plane)
     assert outcomes["ndvi_year"][0] == "failed"
     assert outcomes["greenness"] == ("skipped", "upstream task failed: ['ndvi_year']")
     assert {outcomes[role][0] for role in ("region", "raster_grid", "open_space")} == {
@@ -493,7 +497,7 @@ def test_an_outage_skips_green_and_does_not_retire_it(
 
 @pytest.mark.integration
 def test_a_removed_layer_file_is_rebuilt_and_green_runs_again(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     park_loader: type,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -501,7 +505,7 @@ def test_a_removed_layer_file_is_rebuilt_and_green_runs_again(
     """With the cache catalog bound, as every real run has it, a rebuild lands in a
     new folder: the sentinel's path moves, green runs again on the new file, and
     its identical values are not rewritten."""
-    _, project_backend, project_id = backends
+    _, project_backend, project_id, _ = backends
     catalog = tmp_path / "cache.sqlite"
     register_project(catalog, project_id)
     monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), []))
@@ -524,7 +528,7 @@ def test_a_removed_layer_file_is_rebuilt_and_green_runs_again(
 
 @pytest.mark.integration
 def test_two_loaders_naming_one_layer_build_it_once(
-    backends: tuple[Any, Any, ProjectId],
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     park_loader: type,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

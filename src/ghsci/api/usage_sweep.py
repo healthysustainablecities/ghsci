@@ -30,6 +30,7 @@ from ghsci.api.admin_usage import (
 )
 from ghsci.api.errors import MaintenanceInProgressError
 from ghsci.auth.sessions import utcnow
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 
 logger = logging.getLogger("ghsci.usage")
 
@@ -68,11 +69,11 @@ class SweepState:
     requested: asyncio.Event = field(default_factory=asyncio.Event)
 
 
-def _owner_projects(backend: Any) -> dict[str, list[str]]:
-    """Project ids grouped by owner, from the AUTHORITATIVE DuckDB tier."""
+def _owner_projects(plane: SqliteControlPlane) -> dict[str, list[str]]:
+    """Project ids grouped by owner, from the control plane."""
 
     grouped: dict[str, list[str]] = defaultdict(list)
-    for record in backend.project_config.list_projects():
+    for record in plane.project_config.list_projects():
         owner = getattr(record, "owner_id", None)
         if owner is not None:
             grouped[str(owner)].append(str(record.id))
@@ -104,14 +105,11 @@ async def run_sweep(app: Any, stop: asyncio.Event) -> None:
     state: SweepState = app.state.usage_sweep
     status = state.status
     deployment = getattr(app.state, "deployment", None)
-    plane = getattr(app.state, "control_plane", None)
-    backend = getattr(
-        app.state, "maintenance_backend", getattr(app.state, "backend", None)
-    )
+    plane = app.state.control_plane
     runtime = getattr(app.state, "auth_runtime", None)
     coordinator = getattr(app.state, "maintenance", None)
 
-    if deployment is None or plane is None or backend is None or runtime is None:
+    if deployment is None or runtime is None:
         status.error = "storage measurement is unavailable on this deployment"
         return
 
@@ -131,7 +129,7 @@ async def run_sweep(app: Any, stop: asyncio.Event) -> None:
         logger.error("user storage sweep refused: %s", exc)
         return
 
-    owners = await asyncio.to_thread(_owner_projects, backend)
+    owners = await asyncio.to_thread(_owner_projects, plane)
     account_ids = await asyncio.to_thread(_account_ids, runtime)
     status.accounts_total = len(account_ids)
 

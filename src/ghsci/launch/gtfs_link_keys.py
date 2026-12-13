@@ -36,10 +36,12 @@ from ghsci.settings.gtfs_links import (
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.sources import SourceSelection
 from ghsci.storage.ids import ProjectId
-from ghsci.storage.interfaces.project_config import ProjectConfigRepository
 from ghsci.storage.interfaces.project_secret import (
     ProjectSecret,
     ProjectSecretRepository,
+)
+from ghsci.storage.sqlite.repositories.project_config import (
+    SqliteProjectConfigRepository,
 )
 
 _log = logging.getLogger("ghsci.gtfs.link_keys")
@@ -54,7 +56,7 @@ class LinkKeysNotKept(ValueError):
 
 class GtfsLinkKeys:
     """``ring`` and ``store`` are both needed to keep a key; with either missing
-    (no ring configured, an app built without a control plane) none is."""
+    (no ring configured, or a test app with no store) none is."""
 
     def __init__(
         self, ring: KeyRing | None, store: ProjectSecretRepository | None
@@ -201,54 +203,51 @@ class GtfsLinkKeys:
 
     # --- At the start -------------------------------------------------------------
 
-    def move_out(
-        self, projects: ProjectConfigRepository, *copies: ProjectConfigRepository
-    ) -> int:
+    def move_out(self, projects: SqliteProjectConfigRepository) -> int:
         """At the API's start: move the key of each link saved with one (before
-        this change) out of the drafts of ``projects``, sealing it, and out of the
-        drafts' ``copies`` (the control plane's, made by a workflow: older, so
-        only stripped); re-seal every kept key under the ring's first key; drop
-        the keys of projects that are gone. Idempotent: a second start rewrites
-        nothing. Returns how many drafts were rewritten."""
+        this change) out of the drafts of ``projects``, sealing it; re-seal
+        every kept key under the ring's first key; drop the keys of projects
+        that are gone. Idempotent: a second start rewrites nothing. Returns how
+        many drafts were rewritten.
+
+        Projects whose deletion is active are read too (unfiltered): hidden
+        from the lists, but a deletion that fails shows them again, so their
+        keys must still be there and readable under the ring. Their drafts are
+        left as they are; a later start moves the keys out if they come back."""
         rewritten = 0
-        known: set[ProjectId] = set()
         links: dict[tuple[ProjectId, str], bytes] = {}
-        for repo in (projects, *copies):
-            for record in repo.list_projects():
-                draft = dict(repo.get_draft(record.id) or {})
-                stripped, keys = without_link_keys(draft)
-                if repo is projects:
-                    known.add(record.id)
-                    for fetch in link_fetches(stripped):
-                        links[(record.id, _PREFIX + fetch["feed_id"])] = _context(
-                            record.id, fetch["feed_id"], fetch["url"]
-                        )
-                if not keys:
-                    continue
-                if not self.kept:
-                    if repo is projects:
-                        _log.warning(
-                            "project %s keeps %d timetable link key(s) in its "
-                            "configuration; set %s to move them out of it",
-                            record.id,
-                            len(keys),
-                            _RING_SETTING,
-                        )
-                    continue
-                if repo is projects:
-                    for key in keys:
-                        self._seal(record.id, key)
-                repo.save_draft(
-                    record.id,
-                    name=record.name,
-                    codename=record.codename,
-                    config=stripped,
+        visible = {record.id for record in projects.list_projects()}
+        for record in projects.list_projects(visible=False):
+            draft = dict(projects.get_draft(record.id, visible=False) or {})
+            stripped, keys = without_link_keys(draft)
+            for fetch in link_fetches(stripped):
+                links[(record.id, _PREFIX + fetch["feed_id"])] = _context(
+                    record.id, fetch["feed_id"], fetch["url"]
                 )
-                rewritten += 1
+            if not keys or record.id not in visible:
+                continue
+            if not self.kept:
+                _log.warning(
+                    "project %s keeps %d timetable link key(s) in its "
+                    "configuration; set %s to move them out of it",
+                    record.id,
+                    len(keys),
+                    _RING_SETTING,
+                )
+                continue
+            for key in keys:
+                self._seal(record.id, key)
+            projects.save_draft(
+                record.id,
+                name=record.name,
+                codename=record.codename,
+                config=stripped,
+            )
+            rewritten += 1
         if self._store is None:
             return rewritten
         for secret in self._store.list_all():
-            if secret.project_id not in known:
+            if not projects.exists_unfiltered(secret.project_id):
                 self._store.delete_for_project(secret.project_id)
             elif (
                 self._ring is not None

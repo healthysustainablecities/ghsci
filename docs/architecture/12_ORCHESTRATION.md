@@ -23,7 +23,7 @@ Read this table before trusting any section below:
 | Section | Standing |
 |---|---|
 | Why custom in-process; DAG construction; failure propagation; criticality; OpenLineage | **Current.** Cited by ADR 0003. |
-| Run model / Task model (`runs`, `tasks` in the global DuckDB) | **Partly superseded.** The tables still exist and a phase execution still writes them, but `workflow_runs` / `phase_runs` / `task_runs` in the SQLite control plane are what own sequencing and durable state. See "Workflow layer" below. |
+| Run model / Task model (`runs`, `tasks` in the global DuckDB) | **Superseded (ADR 0026).** The tables are frozen with no reader or writer (dropped in the next release) and the ledger code is deleted; `workflow_runs` / `phase_runs` / `task_runs` in the SQLite control plane own sequencing and durable state. See "Workflow layer" below. |
 | API surface; SSE event stream | **Superseded — every endpoint listed was removed.** See "API surface" below for what replaced them. There is no SSE anywhere in the application; progress is polled. |
 | Legacy-code disposition; Migration sequence | **Historical record** of a completed migration, not a pending plan. The `src/ghsci/api/services/` code they describe is deleted. |
 
@@ -143,9 +143,8 @@ the sequence changed, which is the coupling being removed.
 
 ## Run model
 
-> **Superseded in part by ADR 0003.** The `runs` and `tasks` tables below still
-> exist in the global DuckDB and a phase execution still writes them, but they no
-> longer own sequencing or durable phase state — `workflow_runs` / `phase_runs` /
+> **Superseded by ADR 0003 and ADR 0026.** The `runs` and `tasks` tables below are
+> frozen in the global DuckDB with no writer or reader (the code is deleted); they never again own sequencing or durable phase state — `workflow_runs` / `phase_runs` /
 > `task_runs` on the SQLite control plane do. Treat the two tables below as the
 > per-phase execution record, not as the analysis lifecycle.
 
@@ -746,7 +745,7 @@ This sequence is part of `20_MIGRATION_STRATEGY.md` Phase 7. Phase 11 is a final
 | Concurrent applies per project | One at a time per `(project_id, scenario_id)`. | Allow concurrent applies for distinct scenarios. |
 | Loader DAG and indicator DAG interleaving | Loader DAG runs to completion before any indicator task starts. | Allow streaming: an indicator task can start as soon as its specific upstream tasks complete, even if other unrelated loaders are still running. |
 | Cron / scheduled applies | Not supported (applies are user-triggered). | Add a scheduler service or rely on a swap to Prefect/Dagster. |
-| Retry policies | None — failed runs/tasks are re-requestable manually. | Per-task retry-with-backoff configurable on the loader/indicator decorator. |
+| Retry policies | None — failed phases/tasks are re-requestable manually. | Per-task retry-with-backoff configurable on the loader/indicator decorator. |
 | Run history retention | Indefinite. | Add retention policy. |
 | Cross-project run dashboard | None — frontend is per-project. | Aggregate run dashboard if multi-project deployments emerge. |
 | OpenTelemetry traces (in addition to OpenLineage events) | Not emitted in v1. OpenLineage covers lineage + per-task observability for our single-process deployment. | When v2 introduces distributed execution, OTel traces become valuable for cross-process call tracing. The two systems are complementary (OpenLineage = data lineage; OpenTelemetry = code execution); both can be emitted from the same orchestrator. |

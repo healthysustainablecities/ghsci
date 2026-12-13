@@ -204,6 +204,6 @@ def test_a_rejected_workflow_leaves_no_project_database_behind(
     assert status == 404, "an unknown project should be refused"
     project_dir = tmp_path / "projects" / pid
     assert not project_dir.exists(), f"orphan project storage at {project_dir}"
-    backend = workflow_client.app.state.backend
+    plane = workflow_client.app.state.control_plane
     with pytest.raises(UnknownProjectError):
-        backend.project_config.get_project(ProjectId(UUID(pid)))
+        plane.project_config.get_project(ProjectId(UUID(pid)))

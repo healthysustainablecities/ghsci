@@ -20,6 +20,7 @@ from httpx import ASGITransport
 
 from ghsci.api import create_app
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import make_control_plane
 
 pytestmark = [pytest.mark.e2e, pytest.mark.asyncio]
 
@@ -35,7 +36,10 @@ async def test_health_responds_while_db_gate_is_occupied(tmp_path: Path) -> None
         # Short admission deadline so the blocked DB route resolves to 503 quickly.
         # execution=1: this test occupies the single slot to prove admission bounding.
         app = create_app(
-            backend, db_admission_timeout_s=0.5, db_max_concurrent_execution=1
+            backend,
+            control_plane=make_control_plane(tmp_path),
+            db_admission_timeout_s=0.5,
+            db_max_concurrent_execution=1,
         )
         gate = app.state.db_gate
 
@@ -98,6 +102,7 @@ async def test_saturation_rejects_excess_with_503_at_http(tmp_path: Path) -> Non
         # requests WAIT (not time out) until the blocker releases the execution slot.
         app = create_app(
             backend,
+            control_plane=make_control_plane(tmp_path),
             db_max_pending_requests=3,
             db_admission_timeout_s=_BOUND,
             db_max_concurrent_execution=1,

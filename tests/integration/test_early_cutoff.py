@@ -42,8 +42,10 @@ from ghsci.orchestration import Orchestrator
 from ghsci.settings import RegionFromBounds
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.observation import ObservationWrite
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.progress import phase_tasks, plane_progress, run_status
 from tests._support.real_chain import (
     POPULATION_DENSITY_SLUGS,
     build_real_orchestrator,
@@ -200,7 +202,7 @@ def _register_chain() -> None:
 
 @dataclass
 class _Project:
-    global_backend: Any
+    plane: SqliteControlPlane
     backend: Any
     project_id: ProjectId
     snapshot_id: Any
@@ -217,9 +219,10 @@ class _Project:
         """Run the chain once; return each indicator's persisted counters
         (none for a run expected not to succeed: the recorder asserts success)."""
         self.runs += 1
-        recording = _RecordingBackend(self.global_backend)
         final = Orchestrator(
-            global_backend=recording if expect == "succeeded" else self.global_backend,
+            global_backend=plane_progress(
+                self.plane, self.project_id, "indicator_computation"
+            ),
             project_backend=self.backend,
             project_id=self.project_id,
             config_snapshot_id=self.snapshot_id,
@@ -231,8 +234,8 @@ class _Project:
             methodology=methodology,
             params_by_slug=params_by_slug,
         ).run()
-        assert final.status == expect, final
-        return recording.task.counters
+        assert run_status(self.plane, final) == expect, final
+        return _counters(self.plane, final) if expect == "succeeded" else {}
 
     def result_set(self, slug: str) -> Any:
         rs = self.backend.indicator_result.find_latest_succeeded_result_set(
@@ -250,35 +253,14 @@ class _Project:
         }
 
 
-class _RecordingTasks:
-    """The task repository, keeping the counters of the metrics the
-    orchestrator hands it with every completed task. The workflow control
-    plane persists those metrics in production; the DuckDB task table these
-    tests run on predates them and drops them."""
-
-    def __init__(self, tasks: Any) -> None:
-        self._tasks = tasks
-        self.counters: dict[str, dict[str, int]] = {}
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._tasks, name)
-
-    def complete_task(self, task_id: Any, **kwargs: Any) -> Any:
-        row = self._tasks.complete_task(task_id, **kwargs)
-        assert row.status == "succeeded", (row.node_ref, row.status, row.error)
-        performance = kwargs.get("performance_json")
-        assert performance is not None, row.node_ref
-        self.counters[row.node_ref] = dict(performance.counters)
-        return row
-
-
-class _RecordingBackend:
-    def __init__(self, backend: Any) -> None:
-        self._backend = backend
-        self.task = _RecordingTasks(backend.task)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._backend, name)
+def _counters(plane: SqliteControlPlane, run: Any) -> dict[str, dict[str, int]]:
+    """Each task's persisted counters, by node ref; every task succeeded."""
+    counters: dict[str, dict[str, int]] = {}
+    for task in phase_tasks(plane, run.id):
+        assert task.status == "succeeded", (task.node_ref, task.status, task.error)
+        assert task.performance_json is not None, task.node_ref
+        counters[task.node_ref] = dict(task.performance_json.counters)
+    return counters
 
 
 def _reused(counters: dict[str, dict[str, int]]) -> set[str]:
@@ -291,13 +273,13 @@ def _digest(result_set: Any) -> str:
 
 
 @pytest.fixture
-def project(tmp_path: Path) -> Iterator[_Project]:
+def project(tmp_path: Path, plane: SqliteControlPlane) -> Iterator[_Project]:
     project_id = ProjectId(uuid4())
     with duckdb_backend(tmp_path) as global_backend:
         backend = global_backend.open_project_backend(project_id)
         config = make_project_config()
-        global_backend.project_config.save_intent(project_id, config)
-        snapshot = global_backend.project_config.create_snapshot(
+        plane.project_config.save_intent(project_id, config)
+        snapshot = plane.project_config.create_snapshot(
             project_id, config, source="api", code_version="test"
         )
         _grid_type, _sp_type, grids, sps, src_id, run_id = _seed_minimal_project(
@@ -323,7 +305,7 @@ def project(tmp_path: Path) -> Iterator[_Project]:
         )
         _register_chain()
         backend.indicator_catalog.sync(indicator_registry.to_manifest())
-        yield _Project(global_backend, backend, project_id, snapshot.id, tmp_path)
+        yield _Project(plane, backend, project_id, snapshot.id, tmp_path)
 
 
 def _edit_code(monkeypatch: pytest.MonkeyPatch, slugs: set[str], marker: str) -> None:
@@ -507,9 +489,9 @@ _INDICATOR = "population_per_sqkm"
 
 @dataclass
 class _RealChain:
-    global_backend: Any
+    plane: SqliteControlPlane
     backend: Any
-    orchestrator: Callable[[str, Any], Orchestrator]
+    orchestrator: Callable[[str], Orchestrator]
 
     def indicator_set(self) -> Any:
         rs = self.backend.indicator_result.find_latest_succeeded_result_set(
@@ -519,14 +501,13 @@ class _RealChain:
         return rs
 
     def run(self, scratch: str) -> dict[str, dict[str, int]]:
-        recording = _RecordingBackend(self.global_backend)
-        final = self.orchestrator(scratch, recording).run()
+        final = self.orchestrator(scratch).run()
         assert final.status == "succeeded", final
-        return recording.task.counters
+        return _counters(self.plane, final)
 
 
 @pytest.fixture
-def real_chain(tmp_path: Path) -> Iterator[_RealChain]:
+def real_chain(tmp_path: Path, plane: SqliteControlPlane) -> Iterator[_RealChain]:
     project_id = ProjectId(uuid4())
     with duckdb_backend(tmp_path) as global_backend:
         project_backend = global_backend.open_project_backend(project_id)
@@ -538,16 +519,16 @@ def real_chain(tmp_path: Path) -> Iterator[_RealChain]:
                 preset="ghs_pop_2023a", params={"year": 2020}
             ),
         )
-        global_backend.project_config.save_intent(project_id, config)
-        snap = global_backend.project_config.create_snapshot(
+        plane.project_config.save_intent(project_id, config)
+        snap = plane.project_config.create_snapshot(
             project_id, config, source="api", code_version="test"
         )
         seeded = seed_real_chain_backend(project_backend)
         raster = write_population_raster(tmp_path / "pop.tif", **_RASTER)
 
-        def orchestrator(scratch: str, recording: Any) -> Orchestrator:
+        def orchestrator(scratch: str) -> Orchestrator:
             return build_real_orchestrator(
-                global_backend=recording,
+                global_backend=plane_progress(plane, project_id),
                 project_backend=project_backend,
                 project_id=project_id,
                 config_snapshot_id=snap.id,
@@ -557,7 +538,7 @@ def real_chain(tmp_path: Path) -> Iterator[_RealChain]:
                 bbox=_BBOX,
             )
 
-        yield _RealChain(global_backend, project_backend, orchestrator)
+        yield _RealChain(plane, project_backend, orchestrator)
 
 
 def _clear_code_identity() -> None:

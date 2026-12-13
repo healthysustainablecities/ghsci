@@ -45,7 +45,6 @@ from ghsci.api.dependencies import (
     exclusive_maintenance_endpoint,
     get_control_plane,
     get_deployment,
-    get_maintenance_backend,
 )
 from ghsci.api.downloads import file_response
 from ghsci.api.errors import ProblemError
@@ -336,14 +335,13 @@ def _totp_confirmed(repo: Any, user_id: AuthUserId) -> bool:
 
 
 def _owned_projects(request: Request, owner_id: str) -> list[OwnedProject]:
-    """The AUTHORITATIVE set, read from DuckDB rather than the lazy mirror: a
-    project that never ran a workflow has no control-plane row, and omitting it
-    here would tell an administrator an account is empty when it is not."""
+    """The account's projects, from the control plane."""
 
-    backend = get_maintenance_backend(request)
     return [
         OwnedProject(id=str(record.id), codename=record.codename, name=record.name)
-        for record in backend.project_config.list_projects_for_owner(owner_id)
+        for record in get_control_plane(request).project_config.list_projects_for_owner(
+            owner_id
+        )
     ]
 
 
@@ -364,20 +362,10 @@ def _read_auth(request: Request) -> AuthSnapshot:
         )
 
 
-def _read_activity(request: Request) -> dict[str, Any] | None:
-    """Runs per actor, from the control plane.
+def _read_activity(request: Request) -> dict[str, Any]:
+    """Runs per actor, from the control plane."""
 
-    `None` when there is no plane — an app built by `create_app` rather than
-    `create_app_from_deployment`, which is a doc/test shape, not an error. It
-    has to stay distinguishable from an empty result: an account missing from a
-    plane that WAS read has started nothing, but with no plane at all the
-    number is unknown, and reporting 0 for every account would be a lie.
-    """
-
-    plane = get_control_plane(request)
-    if plane is None:
-        return None
-    return activity_by_actor(plane.workflow.list_actor_activity())
+    return activity_by_actor(get_control_plane(request).workflow.list_actor_activity())
 
 
 def _read_storage(request: Request) -> dict[str, Any]:
@@ -385,23 +373,14 @@ def _read_storage(request: Request) -> dict[str, Any]:
     control-plane table with one row per measured account. The WALK that fills
     it is the expensive part, and it happens in the background sweep."""
 
-    plane = get_control_plane(request)
-    if plane is None:
-        return {}
-    rows: dict[str, Any] = plane.user_usage.list_all()
+    rows: dict[str, Any] = get_control_plane(request).user_usage.list_all()
     return rows
 
 
 def _scan_projects(request: Request) -> tuple[Counter[str], int]:
-    """The AUTHORITATIVE project set, from DuckDB rather than the lazy mirror:
-    a project that never ran a workflow has no control-plane row, and omitting
-    it would tell an administrator an account is empty when it is not."""
+    """The project set, from the control plane."""
 
-    if getattr(request.app.state, "backend", None) is None:
-        return Counter(), 0
-    return project_counts(
-        list(get_maintenance_backend(request).project_config.list_projects())
-    )
+    return project_counts(get_control_plane(request).project_config.list_projects())
 
 
 @dataclass(frozen=True, slots=True)

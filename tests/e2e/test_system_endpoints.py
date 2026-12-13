@@ -23,6 +23,7 @@ from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.workflow_plane import (
     attach_workflow_plane,
+    make_control_plane,
     open_running_data_preparation,
 )
 
@@ -38,10 +39,11 @@ def _busy_app(backend: Any, pid: ProjectId, tmp_path: Path) -> Any:
     state the control plane actually holds.
     """
     cfg = make_project_config()
-    backend.project_config.save_intent(pid, cfg)
-    backend.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
-    app = create_app(backend)
-    attach_workflow_plane(app, tmp_path)
+    app = create_app(backend, control_plane=make_control_plane(tmp_path))
+    plane = app.state.control_plane
+    plane.project_config.save_intent(pid, cfg)
+    plane.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
+    attach_workflow_plane(app)
     open_running_data_preparation(app.state.control_plane, pid)
     return app
 
@@ -112,7 +114,9 @@ def _seed_stale_population_observation(backend: Any, pid: ProjectId) -> None:
 @pytest.mark.e2e
 def test_storage_usage_returns_zero_without_deployment(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         resp = client.get("/api/v1/system/storage")
         assert resp.status_code == 200, resp.text
         body = resp.json()
@@ -122,7 +126,9 @@ def test_storage_usage_returns_zero_without_deployment(tmp_path: Path) -> None:
 @pytest.mark.e2e
 def test_capacity_is_db_independent_without_deployment(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        response = TestClient(create_app(backend)).get("/api/v1/system/capacity")
+        response = TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        ).get("/api/v1/system/capacity")
         assert response.status_code == 200, response.text
         body = response.json()
         assert body["effective_max"] == 0
@@ -136,7 +142,9 @@ def test_capacity_is_db_independent_without_deployment(tmp_path: Path) -> None:
 @pytest.mark.e2e
 def test_clear_cache_and_scratch_return_204(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         assert client.delete("/api/v1/system/cache").status_code == 204
         assert client.delete("/api/v1/system/scratch").status_code == 204
 
@@ -144,7 +152,9 @@ def test_clear_cache_and_scratch_return_204(tmp_path: Path) -> None:
 @pytest.mark.e2e
 def test_reset_project_returns_204_and_keeps_project(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         pid = str(uuid4())
         client.put(
             f"/api/v1/projects/{pid}/draft?create_if_absent=true",
@@ -159,7 +169,9 @@ def test_reset_project_returns_204_and_keeps_project(tmp_path: Path) -> None:
 @pytest.mark.e2e
 def test_reset_unknown_project_returns_404(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         resp = client.post(f"/api/v1/projects/{uuid4()}/reset")
         assert resp.status_code == 404
         assert resp.json()["code"] == "not_found"
@@ -182,7 +194,9 @@ def test_curated_integrity_repair_retires_bad_rows_and_invalidates_manifest(
     tmp_path: Path,
 ) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         pid = ProjectId(uuid4())
         client.put(
             f"/api/v1/projects/{pid}/draft?create_if_absent=true",
@@ -210,7 +224,9 @@ def test_curated_integrity_repair_retires_bad_rows_and_invalidates_manifest(
 @pytest.mark.e2e
 def test_curated_integrity_repair_unknown_project_returns_404(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         resp = client.post(f"/api/v1/projects/{uuid4()}/curated-integrity/repair")
         assert resp.status_code == 404
 
@@ -229,7 +245,9 @@ def test_curated_integrity_repair_in_flight_project_returns_409(
 @pytest.mark.e2e
 def test_factory_reset_without_reseed_removes_all_projects(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         for codename in ("turin", "lisbon"):
             client.put(
                 f"/api/v1/projects/{uuid4()}/draft?create_if_absent=true",
@@ -251,7 +269,9 @@ def test_factory_reset_leaves_an_empty_project_list(tmp_path: Path) -> None:
     never runs it). The catalog is packaged code, so it survives the reset.
     """
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         client.put(
             f"/api/v1/projects/{uuid4()}/draft?create_if_absent=true",
             json={"name": "Turin", "codename": "turin"},
@@ -269,7 +289,9 @@ def test_factory_reset_leaves_an_empty_project_list(tmp_path: Path) -> None:
 def test_factory_reset_requires_the_exact_confirmation_phrase(tmp_path: Path) -> None:
     """The irreversible-action acknowledgement is an API boundary, not UI only."""
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         assert client.post("/api/v1/system/reset").status_code == 400
         assert (
             client.post("/api/v1/system/reset", json={"confirm": "RESET"}).status_code
@@ -310,7 +332,7 @@ async def test_mutation_gets_503_during_reset_while_reads_stay_up(
     read stays responsive. Holding the exclusive lease directly stands in for that
     window without needing to pause a real cleanup."""
     with duckdb_backend(tmp_path) as backend:
-        app = create_app(backend)
+        app = create_app(backend, control_plane=make_control_plane(tmp_path))
         coordinator = app.state.maintenance
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
@@ -339,7 +361,9 @@ async def test_mutation_gets_503_during_reset_while_reads_stay_up(
 @pytest.mark.e2e
 def test_delete_project_indicator_results_status_codes(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         pid = str(uuid4())
         client.put(
             f"/api/v1/projects/{pid}/draft?create_if_absent=true",
@@ -371,5 +395,7 @@ def test_delete_project_indicator_results_in_flight_409(tmp_path: Path) -> None:
 @pytest.mark.e2e
 def test_delete_all_indicator_results_returns_204(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(create_app(backend))
+        client = TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
         assert client.delete("/api/v1/system/indicator-results").status_code == 204

@@ -54,9 +54,14 @@ class FakeCoordinator:
 
 
 class FakePlane:
-    def __init__(self) -> None:
+    def __init__(self, records: list[_Record]) -> None:
         self.written: list[UserStorageUsage] | None = None
         self.user_usage = self
+        self.project_config = self
+        self._records = records
+
+    def list_projects(self) -> list[_Record]:
+        return self._records
 
     def replace_all(self, rows: list[UserStorageUsage]) -> None:
         self.written = list(rows)
@@ -66,15 +71,6 @@ class _Record:
     def __init__(self, project_id: str, owner_id: str | None) -> None:
         self.id = project_id
         self.owner_id = owner_id
-
-
-class FakeBackend:
-    def __init__(self, records: list[_Record]) -> None:
-        self.project_config = self
-        self._records = records
-
-    def list_projects(self) -> list[_Record]:
-        return self._records
 
 
 class _User:
@@ -141,11 +137,10 @@ def _app(
             }
         }
     )
-    plane = FakePlane()
+    plane = FakePlane(records or [])
     state = _State()
     state.deployment = deployment
     state.control_plane = plane
-    state.backend = FakeBackend(records or [])
     state.auth_runtime = FakeRuntime(user_ids)
     state.maintenance = coordinator
     state.usage_sweep = SweepState()

@@ -90,8 +90,9 @@ def migrate(deployment: DeploymentConfig, *, dry_run: bool = False) -> Migration
     flat_root = Path(uploads_dir).resolve()
 
     manager = StorageManager(deployment=deployment)
-    backend = manager.open_global_backend()
+    backend = manager.open_maintenance_backend()
     control = manager.open_control_plane()
+    projects = control.project_config
     now = datetime.now(UTC)
     # source → every owner root it was copied into. A file referenced by two
     # owners lands in both, and the original may not be retired until BOTH
@@ -161,26 +162,13 @@ def migrate(deployment: DeploymentConfig, *, dry_run: bool = False) -> Migration
         return str(destination)
 
     try:
-        for record in backend.project_config.list_projects():
+        for record in projects.list_projects():
             owner_id = record.owner_id
-            draft = backend.project_config.get_draft(record.id)
-
-            # legacy_upload_mapping.project_id is a real foreign key into the
-            # control plane's own projects table, and that table is a LAZY
-            # mirror — a project that has never run a workflow has no row
-            # there, so cataloguing it would die on an opaque IntegrityError
-            # partway through the cutover. Same one-directional bridge as
-            # routes/workflow.py: DuckDB stays the authority, this only
-            # ensures the row the key needs exists.
+            draft = projects.get_draft(record.id)
             if not dry_run:
-                control.project_config.save_draft(
-                    record.id,
-                    name=record.name,
-                    codename=record.codename,
-                    config=draft or {},
-                    create_if_absent=True,
-                    owner_id=owner_id,
-                )
+                # The anchor its owner's rows need (spec D3); the plane row
+                # was written before the anchor existed, by the import.
+                backend.project_anchor.ensure(record)
 
             # Pass 1 — the mutable draft, which IS rewritten.
             changed = False
@@ -190,7 +178,7 @@ def migrate(deployment: DeploymentConfig, *, dry_run: bool = False) -> Migration
                     container[key] = destination
                     changed = True
             if changed and draft is not None and not dry_run:
-                backend.project_config.save_draft(
+                projects.save_draft(
                     record.id,
                     name=record.name,
                     codename=record.codename,
@@ -205,7 +193,7 @@ def migrate(deployment: DeploymentConfig, *, dry_run: bool = False) -> Migration
             # — which is precisely the case the catalog exists to serve. The
             # copy + mapping is what lets ``_config_for`` translate the path at
             # read time (§6.1a).
-            for snapshot in backend.project_config.list_snapshots(record.id):
+            for snapshot in projects.list_snapshots(record.id):
                 try:
                     stored = json.loads(snapshot.config_json)
                 except (TypeError, ValueError):

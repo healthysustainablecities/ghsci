@@ -42,7 +42,9 @@ from ghsci.settings.examples import (
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
+from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import ProjectInUseError
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.workflow.publication import current_publication
 
 _log = logging.getLogger(__name__)
@@ -85,7 +87,7 @@ def _stable_example_config_hash(config: ProjectConfig) -> str:
 
 
 def reconcile_builtin_examples(
-    backend: GlobalBackend, plane: Any | None = None
+    backend: GlobalBackend, plane: SqliteControlPlane, anchor: ProjectAnchor
 ) -> None:
     """Reconcile every built-in example fixture against its frozen definition.
 
@@ -95,12 +97,14 @@ def reconcile_builtin_examples(
     """
     for factory in BUILTIN_EXAMPLES:
         try:
-            _reconcile_one(backend, plane, factory())
+            _reconcile_one(backend, plane, anchor, factory())
         except Exception:  # noqa: BLE001 - a fixture must never crash startup
             _log.exception("failed to reconcile a built-in example fixture")
 
 
-def ensure_builtin_example(backend: GlobalBackend, owner_id: str) -> None:
+def ensure_builtin_example(
+    plane: SqliteControlPlane, anchor: ProjectAnchor, owner_id: str
+) -> None:
     """Give one user their own copy of each built-in example (21_MULTI_USER.md §6.4).
 
     Ownership is fail-closed, so the server-seeded fixture — owned by nobody —
@@ -123,22 +127,25 @@ def ensure_builtin_example(backend: GlobalBackend, owner_id: str) -> None:
     """
     for factory in BUILTIN_EXAMPLES:
         try:
-            _clone_for_owner(backend, factory(), owner_id)
+            _clone_for_owner(plane, anchor, factory(), owner_id)
         except Exception:  # noqa: BLE001 - an example must never fail a sign-up
             _log.exception("failed to clone a built-in example for a new account")
 
 
 def _clone_for_owner(
-    backend: GlobalBackend, desired: ProjectConfig, owner_id: str
+    plane: SqliteControlPlane,
+    anchor: ProjectAnchor,
+    desired: ProjectConfig,
+    owner_id: str,
 ) -> None:
     # Recognise an existing copy by codename, which is what `free_codename`
     # varies (`base`, `base_2`, …). Cheap, and it makes a retry after a partial
     # failure hand the user one Las Palmas rather than a second.
     base = desired.codename
-    owned = backend.project_config.list_projects_for_owner(owner_id)
+    owned = plane.project_config.list_projects_for_owner(owner_id)
     if any(p.codename == base or p.codename.startswith(f"{base}_") for p in owned):
         return
-    backend.project_config.save_draft(
+    record = plane.project_config.save_draft(
         ProjectId(uuid4()),
         name=desired.name,
         codename=base,
@@ -146,12 +153,14 @@ def _clone_for_owner(
         create_if_absent=True,
         owner_id=owner_id,
     )
+    anchor.ensure(record)
     _log.info("cloned built-in example %r for a new account", base)
 
 
 def _reconcile_one(
     backend: GlobalBackend,
-    plane: Any | None,
+    plane: SqliteControlPlane,
+    anchor: ProjectAnchor,
     desired: ProjectConfig,
 ) -> None:
     desired_hash = _stable_example_config_hash(desired)
@@ -165,19 +174,21 @@ def _reconcile_one(
     existing = next(
         (
             p
-            for p in backend.project_config.list_projects()
+            for p in plane.project_config.list_projects()
             if is_builtin_fixture(p) and p.codename == desired.codename
         ),
         None,
     )
 
     if existing is None:
-        backend.project_config.save_draft(
-            ProjectId(uuid4()),
-            name=desired.name,
-            codename=desired.codename,
-            config=dump,
-            create_if_absent=True,  # seeding the example IS the create
+        anchor.ensure(
+            plane.project_config.save_draft(
+                ProjectId(uuid4()),
+                name=desired.name,
+                codename=desired.codename,
+                config=dump,
+                create_if_absent=True,  # seeding the example IS the create
+            )
         )
         _log.info("seeded built-in example %r", desired.codename)
         return
@@ -187,7 +198,7 @@ def _reconcile_one(
     # Enforce draft == frozen config (clobbers any user edit → a fixture is not
     # persistently modifiable). The ``save_draft`` UPDATE path keeps the existing
     # codename when we pass the same one, so identity is stable.
-    backend.project_config.save_draft(
+    plane.project_config.save_draft(
         project_id,
         name=desired.name,
         codename=desired.codename,
@@ -197,7 +208,7 @@ def _reconcile_one(
     # Wipe materialized data ONLY when it was built from a different config.
     # Provenance comes from the workflow publication chain: the current
     # data-preparation output's pinned snapshot hash.
-    built_hash = _built_config_hash(backend, plane, project_id)
+    built_hash = _built_config_hash(plane, project_id)
     if built_hash is None:
         return
     if built_hash == desired_hash:
@@ -218,12 +229,8 @@ def _reconcile_one(
         )
 
 
-def _built_config_hash(
-    backend: GlobalBackend, plane: Any | None, project_id: Any
-) -> str | None:
+def _built_config_hash(plane: SqliteControlPlane, project_id: Any) -> str | None:
     """The config hash the project's current build was produced under."""
-    if plane is None:
-        return None
     published = current_publication(
         plane.phase_output, plane.workflow, str(project_id), "data_preparation"
     )
@@ -237,7 +244,7 @@ def _built_config_hash(
     ):
         return None
     try:
-        snapshot = backend.project_config.get_snapshot(
+        snapshot = plane.project_config.get_snapshot(
             ConfigSnapshotId(UUID(published.workflow.config_snapshot_id))
         )
     except Exception:

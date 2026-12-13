@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import make_control_plane
 
 _TRACEPARENT_RE = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
 
@@ -18,7 +19,9 @@ _TRACEPARENT_RE = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
     with duckdb_backend(tmp_path) as backend:
-        yield TestClient(create_app(backend))
+        yield TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
 
 
 @pytest.mark.e2e
@@ -48,7 +51,7 @@ def test_request_log_record_carries_correlation_ids(tmp_path: Path) -> None:
     from ghsci.observability import CorrelationFilter
 
     with duckdb_backend(tmp_path) as backend:
-        app = create_app(backend)
+        app = create_app(backend, control_plane=make_control_plane(tmp_path))
         # create_app doesn't call configure_logging (that's the production
         # create_app_from_deployment root), so the default root level is WARNING.
         # Raise the test logger to INFO so the record is emitted + captured.
@@ -120,7 +123,9 @@ def test_oversized_body_rejected_with_413(tmp_path: Path) -> None:
     """A request whose Content-Length exceeds the configured limit is
     rejected up front with an RFC 9457 413, before any handler reads it."""
     with duckdb_backend(tmp_path) as backend:
-        app = create_app(backend, max_body_bytes=1024)
+        app = create_app(
+            backend, control_plane=make_control_plane(tmp_path), max_body_bytes=1024
+        )
         small_client = TestClient(app)
         # 2 KB body > 1 KB limit.
         resp = small_client.post(
@@ -159,7 +164,11 @@ def test_within_limit_body_not_rejected_by_size_guard(tmp_path: Path) -> None:
     """A body under the limit passes the size guard (the endpoint may still
     400 on content, but NOT 413)."""
     with duckdb_backend(tmp_path) as backend:
-        app = create_app(backend, max_body_bytes=1024 * 1024)
+        app = create_app(
+            backend,
+            control_plane=make_control_plane(tmp_path),
+            max_body_bytes=1024 * 1024,
+        )
         ok_client = TestClient(app)
         resp = ok_client.post(
             "/api/v1/config/validate",
@@ -177,7 +186,9 @@ def test_oversized_streamed_body_without_content_length_rejected(
     still rejected with 413. (Codex adversarial review: header-only checking
     was bypassable.)"""
     with duckdb_backend(tmp_path) as backend:
-        app = create_app(backend, max_body_bytes=1024)
+        app = create_app(
+            backend, control_plane=make_control_plane(tmp_path), max_body_bytes=1024
+        )
         small_client = TestClient(app)
 
         def _stream() -> object:
@@ -199,7 +210,9 @@ def test_understated_content_length_still_rejected(tmp_path: Path) -> None:
     """A client that LIES with a small Content-Length but streams more bytes is
     caught by the receive-stream byte count, not the header."""
     with duckdb_backend(tmp_path) as backend:
-        app = create_app(backend, max_body_bytes=1024)
+        app = create_app(
+            backend, control_plane=make_control_plane(tmp_path), max_body_bytes=1024
+        )
         small_client = TestClient(app)
         # httpx computes a correct Content-Length for a bytes body; the receive
         # count is what rejects this 2 KB body regardless. (A literally-forged

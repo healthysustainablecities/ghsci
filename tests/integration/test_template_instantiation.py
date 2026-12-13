@@ -1,8 +1,5 @@
-"""Tier 4 — instantiating a template across the two tiers.
-
-DuckDB is authoritative, SQLite mirrors it, and there is no transaction
-spanning them. What that costs and what protects it is what these assert.
-"""
+"""Tier 4 — instantiating a template into the control plane, which owns
+projects, idempotently."""
 
 from __future__ import annotations
 
@@ -17,10 +14,8 @@ from fastapi.testclient import TestClient
 from ghsci.api import create_app
 from ghsci.api.errors import (
     IdempotencyKeyConflictError,
-    MirrorReconciliationError,
     TemplateAlreadyInstantiatedError,
     TemplateChangedError,
-    TemplateDeletionInFlightError,
 )
 from ghsci.api.template_instantiation import (
     TemplateInstantiationService,
@@ -73,7 +68,9 @@ def control(deployment: DeploymentConfig) -> Iterator[SqliteControlPlane]:
 def service(
     backend: DuckdbBackend, control: SqliteControlPlane
 ) -> TemplateInstantiationService:
-    return TemplateInstantiationService(backend=backend, control_plane=control)
+    return TemplateInstantiationService(
+        control_plane=control, anchor=backend.project_anchor
+    )
 
 
 def _instantiate(
@@ -96,32 +93,30 @@ def _instantiate(
 
 
 @pytest.mark.integration
-def test_instantiation_creates_an_owned_project_in_both_tiers(
-    service: TemplateInstantiationService,
-    backend: DuckdbBackend,
-    control: SqliteControlPlane,
+def test_instantiation_creates_an_owned_project_with_its_record(
+    service: TemplateInstantiationService, control: SqliteControlPlane
 ) -> None:
     record = _instantiate(service)
 
     assert record.owner_id == _ALICE
     assert record.name == "My Las Palmas"
-    assert backend.project_config.get_project(record.id).owner_id == _ALICE
-    mirrored = control.project_config.find_instantiation(_ALICE, "key-alice-0001")
-    assert mirrored is not None
-    assert mirrored.record.id == record.id
-    assert mirrored.origin.template_id == _TEMPLATE.id
-    assert mirrored.origin.template_hash == _TEMPLATE.config_hash
+    assert control.project_config.get_project(record.id).owner_id == _ALICE
+    found = control.project_config.find_instantiation(_ALICE, "key-alice-0001")
+    assert found is not None
+    assert found.record.id == record.id
+    assert found.origin.template_id == _TEMPLATE.id
+    assert found.origin.template_hash == _TEMPLATE.config_hash
 
 
 @pytest.mark.integration
 def test_the_draft_codename_matches_the_row(
-    service: TemplateInstantiationService, backend: DuckdbBackend
+    service: TemplateInstantiationService, control: SqliteControlPlane
 ) -> None:
     """A row and draft that disagree make the project permanently unrunnable —
     apply compares them and refuses, naming a codename the user never chose."""
 
     record = _instantiate(service)
-    draft = backend.project_config.get_draft(record.id)
+    draft = control.project_config.get_draft(record.id)
 
     assert draft is not None
     assert draft["codename"] == record.codename
@@ -130,13 +125,13 @@ def test_the_draft_codename_matches_the_row(
 
 @pytest.mark.integration
 def test_replaying_the_key_returns_the_same_project(
-    service: TemplateInstantiationService, backend: DuckdbBackend
+    service: TemplateInstantiationService, control: SqliteControlPlane
 ) -> None:
     first = _instantiate(service)
     second = _instantiate(service)
 
     assert first.id == second.id
-    assert len(backend.project_config.list_projects()) == 1
+    assert len(control.project_config.list_projects()) == 1
 
 
 @pytest.mark.integration
@@ -209,34 +204,6 @@ def test_a_second_copy_is_refused_rather_than_suffixed(
 
 
 @pytest.mark.integration
-def test_a_failed_mirror_leaves_the_authoritative_project_and_retries_clean(
-    backend: DuckdbBackend, control: SqliteControlPlane, monkeypatch
-) -> None:
-    """503, not 500: the project EXISTS. Reporting failure would invite the
-    caller to create a second one."""
-
-    service = TemplateInstantiationService(backend=backend, control_plane=control)
-
-    def _explode(*_args: object, **_kwargs: object) -> None:
-        raise RuntimeError("mirror unavailable")
-
-    monkeypatch.setattr(control.project_config, "create_from_template", _explode)
-    with pytest.raises(MirrorReconciliationError):
-        _instantiate(service)
-
-    assert len(backend.project_config.list_projects()) == 1
-
-    # The retry finds the authoritative record and repairs the mirror.
-    monkeypatch.undo()
-    record = _instantiate(service)
-    assert len(backend.project_config.list_projects()) == 1
-    assert (
-        control.project_config.find_instantiation(_ALICE, "key-alice-0001") is not None
-    )
-    assert record.owner_id == _ALICE
-
-
-@pytest.mark.integration
 def test_one_project_per_template_per_owner(
     service: TemplateInstantiationService,
 ) -> None:
@@ -270,15 +237,12 @@ def test_a_replay_still_resolves_after_the_one_per_owner_rule(
 
 
 @pytest.mark.integration
-def test_instantiating_while_the_previous_copy_is_being_deleted_is_refused(
-    service: TemplateInstantiationService,
-    backend: DuckdbBackend,
-    control: SqliteControlPlane,
+def test_instantiating_while_the_previous_copy_is_being_deleted_creates_a_fresh_one(
+    service: TemplateInstantiationService, control: SqliteControlPlane
 ) -> None:
-    """The regression: deletion answers 202 and drops the MIRROR row last, so
-    for those seconds DuckDB has no project and SQLite still does. Creating then
-    committed in DuckDB and blew up on the mirror's (owner_id, codename) index —
-    a real project left behind, reported as mirror inconsistency."""
+    """A project whose deletion is active is invisible (spec D4): the
+    one-per-template rule does not see it, and its codename is still taken, so
+    the new copy takes the next free one."""
 
     record = _instantiate(service)
     now = datetime.now(UTC)
@@ -292,38 +256,44 @@ def test_instantiating_while_the_previous_copy_is_being_deleted_is_refused(
             updated_at=now,
         )
     )
-    # Exactly the mid-deletion state: authoritative row gone, mirror row intact.
-    backend.project_config.delete_project_if_present(record.id)
 
-    with pytest.raises(TemplateDeletionInFlightError):
-        _instantiate(service, key="key-alice-0002")
+    fresh = _instantiate(service, key="key-alice-0002")
+
+    assert fresh.id != record.id
+    assert fresh.codename == f"{record.codename}_2"
+    assert (control.project_config.get_draft(fresh.id) or {})["codename"] == (
+        fresh.codename
+    )
 
 
 @pytest.mark.integration
-def test_an_orphaned_template_mirror_repairs_on_the_next_instantiation(
-    service: TemplateInstantiationService,
-    backend: DuckdbBackend,
-    control: SqliteControlPlane,
+def test_replaying_the_key_of_a_copy_being_deleted_is_a_conflict(
+    service: TemplateInstantiationService, control: SqliteControlPlane
 ) -> None:
-    """A crash can leave the mirror after the authoritative project is gone.
+    """The key is still bound to a project that exists, so a replay can
+    neither return it (it is being deleted) nor create another under the same
+    key: it is refused as a conflict, not a 500 from the unique index."""
 
-    With no live deletion operation, "try again in a moment" would be a
-    permanent lie. The next request must remove the orphan and create one clean
-    project rather than requiring an operator to edit SQLite.
-    """
+    from ghsci.storage.interfaces.project_config import ProjectInUseError
 
-    orphan = _instantiate(service)
-    backend.project_config.delete_project_if_present(orphan.id)
+    record = _instantiate(service)
+    now = datetime.now(UTC)
+    control.project_deletion.start_deletion(
+        ProjectDeletionOperation(
+            id=str(uuid.uuid4()),
+            project_id=str(record.id),
+            idempotency_key="delete-alice-template-copy",
+            requested_by=_ALICE,
+            created_at=now,
+            updated_at=now,
+        )
+    )
 
-    replacement = _instantiate(service, key="key-alice-0002")
+    with pytest.raises(ProjectInUseError) as refused:
+        _instantiate(service)
 
-    assert replacement.id != orphan.id
-    assert [row.id for row in backend.project_config.list_projects()] == [
-        replacement.id
-    ]
-    assert [row.id for row in control.project_config.list_projects()] == [
-        replacement.id
-    ]
+    assert "being deleted" in (refused.value.reason or "")
+    assert control.project_config.exists_unfiltered(record.id)
 
 
 @pytest.mark.integration
@@ -335,9 +305,9 @@ def test_factory_reset_purges_the_control_plane_and_allows_a_fresh_copy(
 ) -> None:
     """Regression for the production reset that left a template copy wedged.
 
-    PostgreSQL/DuckDB is authoritative, but the retained SQLite control plane
-    still owns uniqueness and deletion ledgers. First-run state therefore means
-    both tiers are empty, not merely that the project list looks empty.
+    The control plane owns projects, their uniqueness and the deletion
+    ledger. First-run state therefore means all of them are empty, not merely
+    that the project list looks empty.
     """
 
     previous = _instantiate(service)
@@ -352,16 +322,14 @@ def test_factory_reset_purges_the_control_plane_and_allows_a_fresh_copy(
             updated_at=now,
         )
     )
-    app = create_app(backend)
+    app = create_app(backend, control_plane=control)
     app.state.deployment = deployment
-    app.state.control_plane = control
 
     response = TestClient(app).post(
         "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
     )
 
     assert response.status_code == 204, response.text
-    assert backend.project_config.list_projects() == []
     assert control.project_config.list_projects() == []
     assert control.project_deletion.get_deletion(operation.id) is None
 

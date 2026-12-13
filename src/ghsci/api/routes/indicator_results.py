@@ -149,9 +149,7 @@ def _reporting_scope_memoized(
     may still be arriving.
     """
     generation = resolve_current_map_generation(
-        request.app.state.backend,
-        get_control_plane(request),
-        ProjectId(project_id),
+        get_control_plane(request), ProjectId(project_id)
     )
     if generation is None:
         return reporting_scope_feature_ids(project_backend, grain)

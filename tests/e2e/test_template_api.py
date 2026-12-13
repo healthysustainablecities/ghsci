@@ -21,7 +21,7 @@ from ghsci.templates import PROJECT_TEMPLATES
 from tests._support.auth_http import DEFAULT_PASSWORD
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.identity import seed_user
-from tests._support.workflow_plane import attach_workflow_plane
+from tests._support.workflow_plane import attach_workflow_plane, make_control_plane
 
 _TEMPLATE = PROJECT_TEMPLATES[0]
 
@@ -29,8 +29,8 @@ _TEMPLATE = PROJECT_TEMPLATES[0]
 @pytest.fixture
 def client(tmp_path: Path):
     with duckdb_backend(tmp_path) as backend:
-        app = create_app(backend)
-        attach_workflow_plane(app, tmp_path)
+        app = create_app(backend, control_plane=make_control_plane(tmp_path))
+        attach_workflow_plane(app)
         yield TestClient(app)
 
 
@@ -183,7 +183,12 @@ async def test_instantiation_authenticates_before_taking_shared_admission(
     headers = {"Idempotency-Key": "key-maintenance-0001"}
     try:
         with duckdb_backend(tmp_path / "db") as backend:
-            app = create_app(backend, auth=settings, auth_store=store)
+            app = create_app(
+                backend,
+                control_plane=make_control_plane(tmp_path),
+                auth=settings,
+                auth_store=store,
+            )
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(
                 transport=transport, base_url="http://test"

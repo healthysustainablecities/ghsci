@@ -120,15 +120,14 @@ def build_indicator_list(
     repo.get_project(project_id)
 
     built_snapshot_id: str | None = None
-    if control_plane is not None:
-        published = current_publication(
-            control_plane.phase_output,
-            control_plane.workflow,
-            str(project_id),
-            "data_preparation",
-        )
-        if published is not None:
-            built_snapshot_id = published.workflow.config_snapshot_id
+    published = current_publication(
+        control_plane.phase_output,
+        control_plane.workflow,
+        str(project_id),
+        "data_preparation",
+    )
+    if published is not None:
+        built_snapshot_id = published.workflow.config_snapshot_id
 
     ingested = built_snapshot_id is not None
     network_mode: str

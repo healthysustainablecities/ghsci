@@ -49,14 +49,12 @@ def stub_tile_app(
             read_layer_tile=lambda **kw: read_tile(kw["z"], kw["x"], kw["y"])
         )
     )
-    backend = SimpleNamespace(
+    backend = SimpleNamespace(open_project_backend=lambda pid: project)
+    plane = SimpleNamespace(
         project_config=SimpleNamespace(
             get_project=lambda pid: None,
             get_snapshot=lambda sid: SimpleNamespace(config_hash=_CONFIG_HASH),
         ),
-        open_project_backend=lambda pid: project,
-    )
-    plane = SimpleNamespace(
         workflow=SimpleNamespace(
             find_active_workflow=lambda project_id, scenario_key: None,
             get_phase=lambda phase_id: SimpleNamespace(workflow_run_id="workflow"),
@@ -71,8 +69,7 @@ def stub_tile_app(
             get_output=lambda output_id: SimpleNamespace(phase_run_id=str(run_id)),
         ),
     )
-    app = create_app(backend, reconcile_at_startup=False)
-    app.state.control_plane = plane
+    app = create_app(backend, control_plane=plane)
     app.state.map_tile_cache = cache
     url = (
         f"/api/v1/projects/{project_id}/tiles/network/{{z}}/{{x}}/{{y}}.mvt"

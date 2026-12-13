@@ -114,10 +114,9 @@ def _admin(deployment: DeploymentConfig, *, confirmed: bool = True) -> str:
 
 def _project(deployment: DeploymentConfig, *, owner_id: str | None) -> str:
     manager = StorageManager(deployment=deployment)
-    backend = manager.open_global_backend()
     try:
         project_id = uuid.uuid4()
-        backend.project_config.save_draft(
+        manager.open_control_plane().project_config.save_draft(
             project_id,
             name="LP",
             codename="lp",
@@ -128,9 +127,6 @@ def _project(deployment: DeploymentConfig, *, owner_id: str | None) -> str:
         return str(project_id)
     finally:
         manager.close_control_plane()
-        close = getattr(backend, "close", None)
-        if callable(close):
-            close()
 
 
 def _run(deployment: DeploymentConfig, tmp_path: Path, **overrides: object):
@@ -212,10 +208,12 @@ def test_the_cutover_completes_beside_the_builtin_example(
     manager = StorageManager(deployment=deployment)
     backend = manager.open_global_backend()
     try:
-        reconcile_builtin_examples(backend)  # every boot
-        ensure_builtin_example(backend, owner)  # the admin's invite acceptance
+        plane = manager.open_control_plane()
+        anchor = backend.project_anchor
+        reconcile_builtin_examples(backend, plane, anchor)  # every boot
+        ensure_builtin_example(plane, anchor, owner)  # the admin's invite acceptance
         fixtures = [
-            p for p in backend.project_config.list_projects() if is_builtin_fixture(p)
+            p for p in plane.project_config.list_projects() if is_builtin_fixture(p)
         ]
     finally:
         manager.close_control_plane()

@@ -9,9 +9,7 @@ that ends a run goes through one place:
   completion, replayed from the worker's fd-3 ``RunComplete`` event;
 - :meth:`WorkerHandle._finalize_unreported` — the worker exited without reporting
   a terminal state: a crash or breached ceiling (failed), or a cancel that had
-  to be killed (cancelled); settles its in-flight tasks first;
-- :func:`ghsci.launch.run_launcher.fail_owned_run` — a pre-dispatch setup/spawn step
-  raised (no bus yet; runs a cleanup callback after).
+  to be killed (cancelled); settles its in-flight tasks first.
 
 The second one is why this matters now. It used to hand-roll the same trio
 directly against the backend, so ``finalize_run`` was reached only when a run
@@ -68,8 +66,8 @@ def finalize_run(
     2. ``emit_lineage(final_status)`` if given;
     3. clear the per-run cancellation flag (skipped when ``bus is None``).
 
-    ``bus=None`` is the pre-dispatch caller (``fail_owned_run``) that has no
-    cancellation flags yet; it gets just the durable ``complete_run``.
+    ``bus=None`` (a caller with no event bus) gets just the durable
+    ``complete_run``.
 
     ``failure`` + ``incident_backend`` select the incident-atomic write: the
     incident row and the terminal run state commit together, so a failure can

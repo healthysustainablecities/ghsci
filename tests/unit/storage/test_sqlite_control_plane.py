@@ -120,6 +120,8 @@ def test_bootstrap_declares_every_table(tmp_path: Path) -> None:
             "project_secret",
             # 0012 — a project's study area drawn small, for its card
             "region_thumbnail",
+            # 0014 — one-time imports into the plane (spec D7)
+            "control_plane_import",
         }
         # runs/tasks are superseded by phase_runs/task_runs (ADR D4), never
         # recreated for compatibility.
@@ -508,3 +510,27 @@ def _table() -> Any:
     con = open_in_memory()
     con.execute("CREATE TABLE t (a TEXT) STRICT")
     return con
+
+
+def test_saving_a_draft_stamps_the_owner_when_given(tmp_path: Path) -> None:
+    """Every write stamps ``owner_id`` when the caller names one, updates
+    included; omitting it keeps the stored owner."""
+
+    plane = SqliteControlPlane(tmp_path / "control.sqlite")
+    try:
+        projects = plane.project_config
+        pid = uuid4()
+        projects.save_draft(
+            pid, name="P", codename="p", config={}, create_if_absent=True
+        )
+
+        stamped = projects.save_draft(
+            pid, name="P", codename="p", config={}, owner_id="alice"
+        )
+        kept = projects.save_draft(pid, name="P", codename="p", config={})
+
+        assert stamped.owner_id == "alice"
+        assert kept.owner_id == "alice"
+        assert projects.get_project(pid).owner_id == "alice"
+    finally:
+        plane.close()

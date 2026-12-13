@@ -28,11 +28,9 @@ import pytest
 
 pytest.importorskip("psycopg", reason="the server extra is not installed")
 
-import psycopg  # noqa: E402
 
 from ghsci.principal import acting_as  # noqa: E402
 from ghsci.storage.ids import ProjectId, new_row_id  # noqa: E402
-from ghsci.testing import make_project_config  # noqa: E402
 from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
 
 APP_DSN_ENV = "GHSCI_TEST_POSTGRES_APP_DSN"
@@ -65,24 +63,34 @@ def backend(tmp_path: Any) -> Iterator[Any]:
 
 
 def _seed_owned_project(backend: Any, owner: str) -> ProjectId:
-    """Registration as it happens live: port writes under the requesting
-    principal (fail-closed refuses principal-less writes through the app
-    pool), then the privileged owner stamp."""
-    dsn = os.environ[POSTGRES_DSN_ENV]
+    """A project anchored for `owner` with one layers manifest, both written
+    on the privileged DSN — anchors are a maintenance write, never the app
+    pool's (spec D3)."""
+    from datetime import UTC, datetime
+
+    from ghsci.storage.interfaces.project_config import ProjectRecord
+    from ghsci_server.storage_postgres import PostgresBackend
+
     pid = ProjectId(new_row_id())
-    config = make_project_config(codename=f"appdsn-{str(pid)[-12:]}")
-    with acting_as(owner):
-        backend.project_config.save_intent(pid, config)
-        backend.project_config.create_snapshot(
-            pid, config, source="api", code_version="t"
+    maintenance = PostgresBackend(
+        dsn=os.environ[POSTGRES_DSN_ENV],
+        schema=backend._connections.names["global"],  # noqa: SLF001
+    )
+    try:
+        maintenance.project_anchor.ensure(
+            ProjectRecord(
+                id=pid,
+                codename=f"appdsn-{str(pid)[-12:]}",
+                name="App DSN",
+                created_at=datetime.now(UTC),
+                owner_id=owner,
+            )
         )
-    with psycopg.connect(dsn) as conn:
-        conn.execute(
-            f"UPDATE {backend._connections.names['global']}.projects "  # noqa: SLF001
-            "SET owner_id = %s WHERE id = %s",
-            (owner, pid),
+        maintenance.project_layers_manifest.put(
+            project_id=pid, version="v1", manifest_json={"owner": owner}
         )
-        conn.commit()
+    finally:
+        maintenance.close()
     return pid
 
 
@@ -90,27 +98,13 @@ def test_the_pool_runs_as_the_app_role_and_scopes_by_principal(
     backend: Any,
 ) -> None:
     alice_pid = _seed_owned_project(backend, ALICE)
-    _seed_owned_project(backend, BOB)
+    bob_pid = _seed_owned_project(backend, BOB)
 
     # No principal bound: fail-closed — the pool sees nothing at all.
-    assert backend.project_config.list_projects() == []
+    assert backend.project_layers_manifest.get(alice_pid) is None
 
     with acting_as(ALICE):
-        listed = backend.project_config.list_projects()
-        assert [p.id for p in listed] == [alice_pid]
+        assert backend.project_layers_manifest.get(alice_pid) == {"owner": ALICE}
+        assert backend.project_layers_manifest.get(bob_pid) is None
     with acting_as(BOB):
-        assert all(p.id != alice_pid for p in backend.project_config.list_projects())
-
-
-def test_writes_through_the_pool_carry_the_principal(backend: Any) -> None:
-    """save_intent under a principal creates a row that principal can read
-    back — the transaction-local GUC binding covers writes, not just reads."""
-    pid = ProjectId(new_row_id())
-    config = make_project_config(codename=f"appwrite-{str(pid)[-12:]}")
-    with acting_as(ALICE):
-        backend.project_config.save_intent(pid, config)
-        # Unowned rows are visible to any authenticated principal (the
-        # adoption rule): the row just written is readable in-context.
-        assert backend.project_config.get_project(pid).id == pid
-    # ...and invisible to the principal-less pool.
-    assert backend.project_config.list_projects() == []
+        assert backend.project_layers_manifest.get(alice_pid) is None

@@ -80,8 +80,10 @@ from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.spatial.geo import reproject_many
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_osm_source, make_population_source, make_project_config
 from tests._support.backends import CONTRACT_BACKENDS, open_backend
+from tests._support.progress import plane_progress
 from tests._support.stub_chain import isolate_loaders
 
 pytestmark = [pytest.mark.integration, pytest.mark.pipeline]
@@ -381,8 +383,9 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
         methodology=methodology,
         street_network=StreetNetworkConfig(intersection_count_tolerance_m=None),
     )
-    backend.project_config.save_intent(project_id, config)
-    snapshot = backend.project_config.create_snapshot(
+    plane = SqliteControlPlane(tmp / "control.sqlite")
+    backend.project_anchor.ensure(plane.project_config.save_intent(project_id, config))
+    snapshot = plane.project_config.create_snapshot(
         project_id, config, source="api", code_version="test"
     )
     project = backend.open_project_backend(project_id)
@@ -411,26 +414,29 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
     params["poi"] = {"feature_type_id": params["poi"]["feature_type_id"]}
     slugs = _closure(*SLUGS)
     overrides = indicator_params_by_slug(config, slugs)
-    run = Orchestrator(
-        global_backend=backend,
-        project_backend=project,
-        project_id=project_id,
-        config_snapshot_id=snapshot.id,
-        scratch_dir=tmp / "scratch",
-        artifact_dir=tmp / "artifacts",
-        code_version="test",
-        loader_classes=loaders,
-        indicator_slugs=slugs,
-        params_by_slug=overrides,
-        sources={
-            role: source
-            for role, source in resolved.sources.items()
-            if role not in online
-        },
-        params_by_role=params,
-        network_mode=resolved.network_mode,
-        methodology=methodology,
-    ).run()
+    try:
+        run = Orchestrator(
+            global_backend=plane_progress(plane, project_id),
+            project_backend=project,
+            project_id=project_id,
+            config_snapshot_id=snapshot.id,
+            scratch_dir=tmp / "scratch",
+            artifact_dir=tmp / "artifacts",
+            code_version="test",
+            loader_classes=loaders,
+            indicator_slugs=slugs,
+            params_by_slug=overrides,
+            sources={
+                role: source
+                for role, source in resolved.sources.items()
+                if role not in online
+            },
+            params_by_role=params,
+            network_mode=resolved.network_mode,
+            methodology=methodology,
+        ).run()
+    finally:
+        plane.close()
     assert run.status == "succeeded"
 
     current = project.indicator_result.current_succeeded_sets_by_slug(

@@ -20,8 +20,11 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from ghsci.orchestration import FileLineageEmitter, InMemoryLineageEmitter
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.progress import plane_progress
+from tests._support.workflow_plane import make_control_plane
 from tests.e2e.conftest import phase_of, run_workflow, seed_draft, workflow_config
 from tests.e2e.test_indicator_run_endpoint import (
     _INDICATORS,
@@ -79,7 +82,9 @@ def _payload() -> dict:
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
     with duckdb_backend(tmp_path) as backend:
-        yield TestClient(create_app(backend))
+        yield TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
 
 
 @pytest.mark.e2e
@@ -180,7 +185,9 @@ def test_a_broken_lineage_emitter_does_not_fail_the_phase(
 
 
 @pytest.mark.e2e
-def test_cancelled_run_emits_abort_event(client: TestClient, tmp_path: Path) -> None:
+def test_cancelled_run_emits_abort_event(
+    client: TestClient, plane: SqliteControlPlane, tmp_path: Path
+) -> None:
     """A pre-flagged cancellation produces a START + ABORT pair
     (not COMPLETE/FAIL). Verifies the event_type_for_status mapping."""
     pid = str(uuid4())
@@ -199,8 +206,8 @@ def test_cancelled_run_emits_abort_event(client: TestClient, tmp_path: Path) -> 
     project_pid = ProjectId(uuid4().__class__(pid))
     cfg = make_project_config()
     # Seed the project row + snapshot directly via the repository.
-    backend.project_config.save_intent(project_pid, cfg)
-    snap = backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_pid, cfg)
+    snap = plane.project_config.create_snapshot(
         project_pid, cfg, source="api", code_version="t"
     )
     project_backend = backend.open_project_backend(project_pid)
@@ -208,7 +215,7 @@ def test_cancelled_run_emits_abort_event(client: TestClient, tmp_path: Path) -> 
 
     with isolate_loaders():
         orch = Orchestrator(
-            global_backend=backend,
+            global_backend=plane_progress(plane, project_pid),
             project_backend=project_backend,
             project_id=project_pid,
             config_snapshot_id=snap.id,

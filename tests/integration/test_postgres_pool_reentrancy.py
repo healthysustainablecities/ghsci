@@ -169,5 +169,5 @@ def test_delete_project_completes_under_a_one_connection_pool(
     backend: Any,
 ) -> None:
     fixture = open_project(backend)
-    backend.delete_project(fixture.project_id)
+    backend.delete_project_records_if_present(fixture.project_id)
     assert backend.verify_project_absent(fixture.project_id) == []

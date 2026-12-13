@@ -83,8 +83,7 @@ def test_project_bytes_are_attributed_to_the_owner(admin_client: TestClient) -> 
 
     admin = _row(admin_client, "admin@example.org")
     project_id = str(uuid.uuid4())
-    backend = admin_client.app.state.backend
-    backend.project_config.save_draft(
+    admin_client.app.state.control_plane.project_config.save_draft(
         project_id,
         name="Las Palmas",
         codename="las-palmas",

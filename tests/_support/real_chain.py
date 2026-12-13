@@ -21,6 +21,7 @@ from ghsci.indicators import indicator_registry
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.orchestration import Orchestrator
+from tests._support.progress import plane_progress
 
 #: ``population_per_sqkm`` and the two stored results it is the ratio of
 #: (``city_profile.RATIOS``): the density cannot run without them.
@@ -166,6 +167,7 @@ def build_real_orchestrator(
 def run_real_apply(
     *,
     global_backend: Any,
+    plane: Any,
     project_id: Any,
     tmp_path: Path,
     bbox: tuple[float, float, float, float] = (0.0, 0.0, 0.2, 0.2),
@@ -175,7 +177,8 @@ def run_real_apply(
     with_indicator: bool = True,
 ) -> tuple[Any, Any, dict[str, Any]]:
     """Full real apply: save_intent + create_snapshot a valid config, seed the
-    project backend, then build+run the real chain through the Orchestrator.
+    project backend, then build+run the real chain through the Orchestrator,
+    whose progress lands on a fresh phase run in ``plane``.
 
     Returns ``(snapshot, final_run, seeded)``. Use this to populate a backend
     with real grid cells + indicator results (e.g. before exercising the compare
@@ -192,14 +195,14 @@ def run_real_apply(
             params={"source_path": str(raster_path), "validate_as_cog": False}
         ),
     )
-    global_backend.project_config.save_intent(project_id, cfg)
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, cfg)
+    snap = plane.project_config.create_snapshot(
         project_id, cfg, source="api", code_version="test"
     )
     project_backend = global_backend.open_project_backend(project_id)
     seeded = seed_real_chain_backend(project_backend)
     orch = build_real_orchestrator(
-        global_backend=global_backend,
+        global_backend=plane_progress(plane, project_id),
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snap.id,

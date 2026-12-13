@@ -98,7 +98,7 @@ def resolve_source_selection(
 
 # ---- Snapshot helpers --------------------------------------------------
 #
-# ``DuckdbProjectConfigRepository`` must produce byte-identical snapshot
+# The project repository must produce byte-identical snapshot
 # rows for the same ``ProjectConfig`` across processes (per
 # 02_DATABASE_ARCHITECTURE.md). Centralizing these helpers here keeps
 # snapshot hashing in one place so callers cannot drift silently.

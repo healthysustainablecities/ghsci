@@ -102,7 +102,6 @@ A token that is unknown, expired or revoked is `invalid_credentials` (401), with
 | <a id="upload_rejected"></a>`upload_rejected` | 400 | The upload was refused: uploads are disabled here, the kind is unknown, or the file is not a format that kind accepts. `context.kind` and `context.ext` for a content mismatch. |
 | <a id="upload_quota_exceeded"></a>`upload_quota_exceeded` | 413 | The upload would take your uploads past this server's quota per account. Delete uploads you no longer need, or ask an administrator to raise the quota. `context.used_bytes` and `context.quota_bytes`. |
 | <a id="upload_storage_full"></a>`upload_storage_full` | 507 | The server is short of disk space for uploads. An administrator has to free some; retrying will not help until then. |
-| <a id="mirror_reconciliation_failed"></a>`mirror_reconciliation_failed` | 503 | The project was created but is not yet consistent everywhere. Retry the same request; it does not create a second project. `context.project_id`. |
 | <a id="deletion_not_resumable"></a>`deletion_not_resumable` | 409 | The deletion already completed, so there is nothing to resume. |
 | <a id="deletion_not_yours"></a>`deletion_not_yours` | 403 | The deletion belongs to another account. |
 
@@ -113,7 +112,6 @@ A token that is unknown, expired or revoked is `invalid_credentials` (401), with
 | <a id="instantiation_requires_identity"></a>`instantiation_requires_identity` | 409 | Templates are instantiated into an account, and authentication is disabled on this deployment. |
 | <a id="template_changed"></a>`template_changed` | 409 | The template changed since it was shown. Review it again before instantiating. `context.template_id`, `context.live_version`. |
 | <a id="template_already_instantiated"></a>`template_already_instantiated` | 409 | You already have a project from this template. Open it, or delete it to start again. `context.project_id`, `context.project_name`. |
-| <a id="template_deletion_in_flight"></a>`template_deletion_in_flight` | 409 | Your previous project from this template is still being deleted. Retry in a moment. |
 
 ## Analysis
 
@@ -122,7 +120,6 @@ A token that is unknown, expired or revoked is `invalid_credentials` (401), with
 | <a id="active_workflow_exists"></a>`active_workflow_exists` | 409 | A workflow is already running for this project. Follow it rather than starting another. `context.project_id`. |
 | <a id="workflow_request_invalid"></a>`workflow_request_invalid` | 422 | The workflow request names an unknown or inconsistent phase selection. |
 | <a id="phase_prerequisite_stale"></a>`phase_prerequisite_stale` | 409 | An earlier phase is not current. Start from `context.recommended_start_phase`. |
-| <a id="workflow_unavailable"></a>`workflow_unavailable` | 503 | This server has no workflow control plane configured. |
 | <a id="pipeline_running"></a>`pipeline_running` | 409 | An analysis holds the project's data. Poll until it finishes. `context.project_id`. |
 | <a id="duplicate_run"></a>`duplicate_run` | 409 | An identical indicator run is already recorded or running. |
 | <a id="duplicate_ingestion"></a>`duplicate_ingestion` | 409 | This source was already ingested with the same idempotency key. |

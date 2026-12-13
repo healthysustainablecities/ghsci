@@ -53,6 +53,10 @@ class _RecordingBackend:
         return True
 
 
+# Where the worker's events would land; the fake spawns never send any.
+_PROGRESS: Any = object()
+
+
 def _launch(supervisor: WorkerSupervisor, backend: Any, job: Any) -> Any:
     return launch_run(
         context=LaunchContext(worker_supervisor=supervisor),
@@ -62,6 +66,7 @@ def _launch(supervisor: WorkerSupervisor, backend: Any, job: Any) -> Any:
         project_id=ProjectId(uuid4()),
         build_job=lambda: job,
         build_orch=lambda: (None, None),
+        progress_backend=_PROGRESS,
     )
 
 
@@ -96,6 +101,7 @@ def test_a_job_that_cannot_be_built_does_not_cost_the_handle() -> None:
             project_id=ProjectId(uuid4()),
             build_job=_broken_job,
             build_orch=lambda: (None, None),
+            progress_backend=_PROGRESS,
         )
 
     assert backend.tracked_at_release is None, "the handle was never released"
@@ -142,6 +148,7 @@ def _launch_with_deployment(
         project_id=project_id,
         build_job=lambda: job,
         build_orch=lambda: (None, None),
+        progress_backend=_PROGRESS,
         **kwargs,
     )
 

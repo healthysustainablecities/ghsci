@@ -49,6 +49,7 @@ from ghsci.storage.interfaces.identity import (
     UserDeletionOperation,
     UserDeletionStage,
 )
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 
 
 class AccountDeletionService:
@@ -58,11 +59,13 @@ class AccountDeletionService:
         self,
         *,
         backend: GlobalBackend,
+        control_plane: SqliteControlPlane,
         auth_store: Any,
         deployment: Any,
         projects: Any,
     ) -> None:
         self._backend = backend
+        self._control = control_plane
         self._auth = auth_store
         self._deployment = deployment
         #: The PROJECT deletion service. Account deletion delegates rather than
@@ -73,13 +76,15 @@ class AccountDeletionService:
     # -- freeze ---------------------------------------------------------
 
     def owned_project_ids(self, owner_id: str) -> list[str]:
-        """The AUTHORITATIVE set. Read from DuckDB, never from the lazy mirror:
-        a project that never ran a workflow has no control-plane row, and
-        missing one here means never deleting it."""
+        """The owner's projects, from the control plane, including those whose
+        own deletion is active: they still exist, and one parked behind a
+        running workflow must block the account like any other."""
 
         return sorted(
             str(record.id)
-            for record in self._backend.project_config.list_projects_for_owner(owner_id)
+            for record in self._control.project_config.list_projects_for_owner(
+                owner_id, visible=False
+            )
         )
 
     def freeze(

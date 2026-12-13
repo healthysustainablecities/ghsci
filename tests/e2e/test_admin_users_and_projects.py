@@ -33,6 +33,7 @@ from tests._support.auth_http import (
     accept_invite,
     enroll_and_verify_totp,
 )
+from tests._support.workflow_plane import attach_workflow_plane
 
 _USERS = "/api/v1/admin/users"
 _INVITES = "/api/v1/admin/invites"
@@ -45,7 +46,7 @@ def admin_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[TestClient]:
     monkeypatch.setenv("GHSCI_STORAGE__DATA_DIR", str(tmp_path))
-    client = TestClient(build_documentation_app(tmp_path))
+    client = TestClient(attach_workflow_plane(build_documentation_app(tmp_path)))
     assert bootstrap_main(["--email", "admin@example.org"]) == 0
     match = re.search(r"#token=([A-Za-z0-9_\-]+)", capsys.readouterr().out)
     assert match
@@ -221,16 +222,14 @@ def test_project_counts_come_from_the_authoritative_tier(
 ) -> None:
     """Counted from DuckDB, not the lazy control-plane mirror.
 
-    A project that never ran a workflow has no mirror row, so counting there
-    would tell an administrator an account is empty when it is not — the same
-    reason the per-user project list reads DuckDB.
+    Every project counts, whether or not it ever ran a workflow.
     """
 
     _add_member(admin_client, "ada@example.org")
     ada = _find(admin_client, "ada@example.org")
-    backend = admin_client.app.state.backend
+    plane = admin_client.app.state.control_plane
     for codename in ("las-palmas", "valencia"):
-        backend.project_config.save_draft(
+        plane.project_config.save_draft(
             str(uuid.uuid4()),
             name=codename.title(),
             codename=codename,
@@ -266,8 +265,8 @@ def test_an_unowned_project_is_reconciled_not_dropped(
     sees a smaller figure, no explanation, and no way to find the difference.
     """
 
-    backend = admin_client.app.state.backend
-    backend.project_config.save_draft(
+    plane = admin_client.app.state.control_plane
+    plane.project_config.save_draft(
         str(uuid.uuid4()),
         name="Orphan",
         codename="orphan",
@@ -368,8 +367,8 @@ def test_the_detail_page_agrees_with_the_row_it_came_from(
 
     _add_member(admin_client, "ada@example.org")
     ada = _find(admin_client, "ada@example.org")
-    backend = admin_client.app.state.backend
-    backend.project_config.save_draft(
+    plane = admin_client.app.state.control_plane
+    plane.project_config.save_draft(
         str(uuid.uuid4()),
         name="Las Palmas",
         codename="las-palmas",

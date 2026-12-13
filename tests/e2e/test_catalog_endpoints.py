@@ -10,12 +10,15 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import make_control_plane
 
 
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
     with duckdb_backend(tmp_path) as backend:
-        yield TestClient(create_app(backend))
+        yield TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
 
 
 @pytest.mark.e2e
@@ -120,8 +123,10 @@ def test_languages_offer_previews_only_where_the_deployment_lists_them(
     from ghsci.settings.deployment import DeploymentConfig, I18nSettings
 
     with duckdb_backend(tmp_path) as backend:
-        default = TestClient(create_app(backend)).get("/api/v1/catalog/languages")
-        app = create_app(backend)
+        default = TestClient(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        ).get("/api/v1/catalog/languages")
+        app = create_app(backend, control_plane=make_control_plane(tmp_path))
         # As the composition root does (``create_app_from_deployment``).
         app.state.deployment = DeploymentConfig(
             i18n=I18nSettings(preview_languages=["es"])
@@ -181,7 +186,7 @@ def test_catalogues_answer_in_the_request_language(
         ),
     )
     with duckdb_backend(tmp_path) as backend:
-        app = create_app(backend)
+        app = create_app(backend, control_plane=make_control_plane(tmp_path))
         app.state.deployment = DeploymentConfig(
             i18n=I18nSettings(preview_languages=["es"])
         )

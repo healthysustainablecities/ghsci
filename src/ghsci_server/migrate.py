@@ -1,13 +1,14 @@
 """Migrate projects from the DuckDB edition to a Postgres deployment.
 
-An operator command, run once per switch, with the API **stopped**:
+An operator command, run once per switch, with the API **stopped**. The DSN is
+the owner/maintenance role (it writes the project anchor and bypasses RLS),
+never ``ghsci_app``:
 
     python -m ghsci_server.migrate --data-dir data \\
-        --dsn postgresql://ghsci_app@db:5432/ghsci --all
+        --dsn postgresql://<owner>@db:5432/ghsci --all
 
 It copies rows, not behaviour: every table the Postgres edition scopes by
-``project_id`` plus the project's global-tier rows (the ``projects`` row, its
-config snapshots, runs, tasks, incidents), with row ids preserved so every
+``project_id`` with row ids preserved so every
 foreign key survives. Artifacts do not move — both editions resolve them under
 the same ``data_dir``, so the files are already where the server edition will
 look for them.
@@ -15,7 +16,7 @@ look for them.
 Why a table-level copy rather than replaying writes through the repositories:
 the ports are the API's surface, and an API deliberately does not expose
 everything a database holds. Retired feature/observation history, lineage
-tokens, quarantine rows and completed runs are exactly the things a port has
+tokens and quarantine rows are exactly the things a port has
 no reason to accept — and exactly the things a migration must not drop.
 The repositories still get the last word twice over: the target schema is the
 one the adapter bootstrapped (every constraint the ports rely on is enforced
@@ -42,9 +43,8 @@ Differences between the editions, and how each is handled:
   is not copied either — it is a cache the API rebuilds lazily, and copying it
   would only preserve staleness. Nor is the grid block pyramid
   (``grid_cell_block``, ``grid_block``): the next run rebuilds it from the
-  copied grid. ``runs.launcher_lock_key`` stays NULL, which
-  the evidence-based reconcile treats as "launcher unknown": a migrated
-  in-flight run is swept as orphaned, which is true — its process is gone.
+  copied grid. Nor is the retired run/task/incident ledger, which nothing
+  reads since run history moved to the control plane.
 
 Safety contract: the source is opened **read-only** (the tool cannot damage
 what it migrates from); the target refuses a project that already exists
@@ -67,30 +67,34 @@ from typing import Any, cast
 import duckdb
 
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.storage.duckdb.backend import _resolve_project_path
+from ghsci.storage.duckdb.backend import DuckdbBackend, _resolve_project_path
 from ghsci.storage.duckdb.feature import DuckdbFeatureRepository
 from ghsci.storage.duckdb.observation import DuckdbObservationRepository
 from ghsci.storage.duckdb.scenario import DuckdbScenarioRepository
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.project_config import ProjectRecord
 from ghsci_server.storage_postgres import PostgresBackend
 from ghsci_server.storage_postgres.backend import _PROJECT_TABLES_CHILD_FIRST
+from ghsci_server.storage_postgres.project_anchor import ensure_anchor
 
 #: Copied per project, parents before children — the delete order reversed,
 #: which is not a coincidence: both lists answer to the same foreign keys.
-#: ``tasks`` rides immediately after ``runs`` (it has no ``project_id`` of its
-#: own and is reached through them). The derived tables the module
-#: docstring names are excluded on purpose.
-_SKIPPED = frozenset({"project_layers_manifest", "grid_cell_block", "grid_block"})
-_COPY_ORDER: tuple[str, ...] = (
-    "projects",
-    *(
-        table
-        for table in reversed(_PROJECT_TABLES_CHILD_FIRST)
-        if table not in _SKIPPED
-    ),
+#: The derived tables the module docstring names are excluded on purpose.
+#: ``project_config_snapshot`` is the control plane's now (it travels in
+#: ``global.sqlite``, the same file in both editions), and the target's
+#: ``projects`` anchor row is written by ``project_anchor.ensure``.
+_SKIPPED = frozenset(
+    {
+        "project_layers_manifest",
+        "grid_cell_block",
+        "grid_block",
+        "project_config_snapshot",
+    }
 )
-_AFTER: dict[str, tuple[str, ...]] = {"runs": ("tasks",)}
+_COPY_ORDER: tuple[str, ...] = tuple(
+    table for table in reversed(_PROJECT_TABLES_CHILD_FIRST) if table not in _SKIPPED
+)
 
 _PAGE_ROWS = 10_000
 
@@ -310,9 +314,7 @@ def _copy_table(
 
     select = [f"ST_AsWKB({c})" if is_feature and c == "geometry" else c for c in shared]
     params: list[Any]
-    if table == "projects":
-        where, params = "WHERE id = ?", [str(project_id)]
-    elif table == "indicator_result_set":
+    if table == "indicator_result_set":
         where, params = (
             "WHERE project_id = ? AND list_contains(?::VARCHAR[], indicator_slug)"
             if "project_id" in duck_columns
@@ -324,8 +326,7 @@ def _copy_table(
             ),
         )
     elif table == "indicator_result":
-        # Follows its set's filter through the foreign key, the same way the
-        # task copy follows runs.
+        # Follows its set's filter through the foreign key.
         where, params = (
             "WHERE result_set_id IN (SELECT id FROM curated.indicator_result_set "
             "WHERE list_contains(?::VARCHAR[], indicator_slug))",
@@ -359,11 +360,6 @@ def _copy_table(
             "QUALIFY row_number() OVER (PARTITION BY storage_uri "
             "ORDER BY created_at DESC, id DESC) = 1",
             [],
-        )
-    elif table == "tasks":
-        where, params = (
-            "WHERE run_id IN (SELECT id FROM runs WHERE project_id = ?)",
-            [str(project_id)],
         )
     elif "project_id" in duck_columns:
         where, params = "WHERE project_id = ?", [str(project_id)]
@@ -481,6 +477,9 @@ def migrate_project(
     """Copy one project and verify it. Returns per-table row counts."""
     wrapper = _Target(target)
     counts: dict[str, int] = {}
+    # Before the source opens: the plane's one-time import needs the global
+    # DuckDB file read-write, which a read-only open in this process forbids.
+    record = _plane_projects(deployment).get(project_id)
     with _open_source(deployment, project_id) as source:
         connections = target._connections  # noqa: SLF001 - same edition
         with connections.connection() as probe:
@@ -492,6 +491,11 @@ def migrate_project(
                 f"project {project_id} already exists on the target. Refusing to "
                 "overwrite: delete it there first (through the API's own project "
                 "deletion) and re-run."
+            )
+        if record is None:
+            raise MigrationError(
+                f"project {project_id} is not in the control plane's projects "
+                "(deleted, or created on another deployment?)"
             )
         srids = source.layer_srids()
         # The registry-synced tables are skipped by the copy because the app
@@ -521,11 +525,13 @@ def migrate_project(
                 "no longer in the registry (nothing could serve them)"
             )
         with connections.unit_of_work(), connections.connection() as conn:
+            # The anchor the data copy's foreign keys point at, written INSIDE
+            # this transaction so a failed copy leaves nothing behind.
+            ensure_anchor(conn, record)
             for table in _COPY_ORDER:
-                for name in (table, *_AFTER.get(table, ())):
-                    counts[name] = _copy_table(
-                        source, wrapper, conn, name, project_id, srids, known
-                    )
+                counts[table] = _copy_table(
+                    source, wrapper, conn, table, project_id, srids, known
+                )
         # Fresh statistics on EVERY copied table before the digests — the same
         # post-bulk-write duty the apply path carries, and the list must be the
         # copy list, not the "big three". The first cut analyzed only
@@ -547,19 +553,34 @@ def migrate_project(
     return counts
 
 
-def _project_ids(deployment: DeploymentConfig) -> list[ProjectId]:
-    """Every project the global database knows."""
-    from uuid import UUID
+def _plane_projects(deployment: DeploymentConfig) -> dict[ProjectId, ProjectRecord]:
+    """Every project in the source deployment's control plane, hidden ones too.
 
-    con = duckdb.connect(str(deployment.storage.global_db_path), read_only=True)
+    Opened through the manager so the one-time import of the frozen global
+    store runs if this deployment has not opened its plane since the cutover.
+    Everything is released before returning: the DuckDB source files are then
+    opened read-only by ``_Source`` in this same process.
+    """
+    from ghsci.storage.manager import StorageManager
+
+    manager = StorageManager(deployment=deployment)
     try:
-        rows = con.execute("SELECT id FROM projects ORDER BY created_at").fetchall()
+        records = manager.open_control_plane().project_config.list_projects(
+            visible=False
+        )
     finally:
-        con.close()
-    return [
-        ProjectId(row[0] if isinstance(row[0], UUID) else UUID(str(row[0])))
-        for row in rows
-    ]
+        manager.close_control_plane()
+        # Only if the plane's open needed it (the one-time import): opening
+        # the global file just to close it could create it.
+        opened = manager._global_backend  # noqa: SLF001
+        if opened is not None:
+            cast("DuckdbBackend", opened).close()
+    return {record.id: record for record in records}
+
+
+def _project_ids(deployment: DeploymentConfig) -> list[ProjectId]:
+    """Every project the control plane knows, oldest first."""
+    return list(reversed(_plane_projects(deployment)))
 
 
 # ---------------------------------------------------------------------------
