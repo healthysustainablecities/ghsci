@@ -92,7 +92,7 @@ def test_a_row_batch_retires_the_dependents_of_what_it_retired(backend: Any) -> 
     a, b, c, d = backend.feature.bulk_insert_features(
         [_feature(ftype, src, first, ref, _SQUARE) for ref in "abcd"]
     )
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=f.id,

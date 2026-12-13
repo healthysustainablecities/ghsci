@@ -25,6 +25,7 @@ from ghsci.loaders.columnar import (
 )
 from ghsci.storage.ids import FeatureId
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.observations import written_rows
 from tests.contract.test_sample_point_loader_contract import (
     _seed_sample_point_feature_type_and_source,
 )
@@ -297,7 +298,7 @@ def test_row_path_keeps_identical_observations_and_edges(
         observations = backend.observation
         edges = backend.feature_relationship
         for write, upsert in (
-            (observation, observations.bulk_upsert_current_observations),
+            (observation, lambda w: written_rows(observations, w)),
             (containment, edges.bulk_upsert_current_relationships),
             (proximity, edges.bulk_upsert_current_relationships),
         ):

@@ -180,7 +180,7 @@ def _write_what_the_plan_writes(project: Any, config: ProjectConfig) -> None:
             for slug in spec.produces_feature_types
         ]
     )
-    project.observation.bulk_upsert_current_observations(
+    project.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=feature.id,

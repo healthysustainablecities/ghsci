@@ -46,7 +46,7 @@ def test_write_readbacks_prune_other_projects(tmp_path: Path, monkeypatch: Any) 
                 for x in (0.0, 10.0)
             ]
         )
-        b.observation.bulk_upsert_current_observations(
+        b.observation.write_current_observations(
             [
                 ObservationWrite(
                     feature_id=rows[0].id,

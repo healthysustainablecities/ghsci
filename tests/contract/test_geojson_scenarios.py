@@ -117,7 +117,7 @@ def test_geojson_effective_observations(
             for x in (0.0, 10.0)
         ]
     )
-    b.observation.bulk_upsert_current_observations(
+    b.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=c.id,

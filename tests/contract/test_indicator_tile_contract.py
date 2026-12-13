@@ -76,7 +76,7 @@ def _seed_city(
             for h, lon, lat, *_ in _CELLS
         ]
     )
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             _obs_write(feature_id=f.id, src_id=src, run_id=run, value_numeric=cell[3])
             for f, cell in zip(features, _CELLS, strict=True)

@@ -108,7 +108,7 @@ When `scenario_id` is non-null, the repository **applies the scenario overlay** 
 
 Application code never composes overlays manually. The repository is the only layer that knows scenarios exist beyond the `ScenarioRepository` itself.
 
-Write methods (e.g. `bulk_insert_features`, `bulk_upsert_current_observations`, `bulk_upsert_current_relationships`) are **baseline-only**. Scenario state is written through `ScenarioRepository.add_delta` as typed delta rows, never through the baseline write methods. This separation prevents accidental scenario state from leaking into baseline canonical tables.
+Write methods (e.g. `bulk_insert_features`, `write_current_observations`, `bulk_upsert_current_relationships`) are **baseline-only**. Scenario state is written through `ScenarioRepository.add_delta` as typed delta rows, never through the baseline write methods. This separation prevents accidental scenario state from leaking into baseline canonical tables.
 
 Each port is operation-shaped. It exposes domain operations rather than generic SQL execution.
 
@@ -119,7 +119,7 @@ Examples:
 - `register_file_asset(...)`
 - `upsert_feature_type(...)` (on `FeatureTypeRepository`)
 - `bulk_insert_features(...)`
-- `bulk_upsert_current_observations(...)`
+- `write_current_observations(...)`
 - `bulk_upsert_current_relationships(...)` — atomic insert of base rows + retire-current; cycles rejected by walking the base edges (transitive closure is recomputed on read, not materialized)
 - `list_relationships_by_kind(*, relationship_kind, child_type_slug, scenario_id=None)` — all current rows of a kind
 - `list_descendant_ids_of(ancestor_feature_id, *, relationship_kind, descendant_type_slug=None, max_depth=None)` — transitive descendant ids (baseline), recomputed on read; `max_depth=None` means unbounded

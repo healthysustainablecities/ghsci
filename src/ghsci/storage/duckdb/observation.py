@@ -88,13 +88,6 @@ class DuckdbObservationRepository:
         self._con = connection
         self._scenarios: ScenarioRepository | None = scenarios
 
-    def bulk_upsert_current_observations(
-        self, observations: Iterable[ObservationWrite]
-    ) -> list[ObservationRow]:
-        return self.list_observations_by_ids(
-            self.write_current_observations(observations)
-        )
-
     def write_current_observations(
         self, observations: Iterable[ObservationWrite]
     ) -> list[str]:
@@ -243,6 +236,9 @@ class DuckdbObservationRepository:
                     f"{_LINEAGE_JOIN} ORDER BY t.ord"
                 )
             )
+        if len(dicts) < len(ids):
+            found = {str(d["id"]) for d in dicts}
+            raise KeyError(next(i for i in ids if i not in found))
         return [_row_from_dict(d) for d in dicts]
 
     def retire_current_for_retired_features(self) -> int:

@@ -350,7 +350,7 @@ def _seed_computable_project(
     pb = backend.open_project_backend(pid)
     pb.indicator_catalog.sync(indicator_registry.to_manifest())
     feat_id, _ftype_id, source_id, run_id = _seed_feature(pb)
-    pb.observation.bulk_upsert_current_observations(
+    pb.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=feat_id,

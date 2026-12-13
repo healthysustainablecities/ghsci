@@ -76,7 +76,7 @@ def _seed(
             for i, g in enumerate(geoms)
         ]
     )
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=row.id,

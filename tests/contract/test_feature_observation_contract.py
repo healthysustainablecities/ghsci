@@ -49,6 +49,7 @@ from ghsci.storage.interfaces.indicator_catalog import (
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.observations import written_rows
 
 
 @pytest.fixture
@@ -469,7 +470,7 @@ def test_flatgeobuf_export_streams_current_layer(
     [feature] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
     )
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [_obs_write(feature_id=feature.id, src_id=src, run_id=run)]
     )
     output = tmp_path / "grid.fgb"
@@ -514,8 +515,9 @@ def test_bulk_upsert_observations_returns_current_rows(
     [feat] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
     )
-    [obs] = project_backend.observation.bulk_upsert_current_observations(
-        [_obs_write(feature_id=feat.id, src_id=src, run_id=run)]
+    [obs] = written_rows(
+        project_backend.observation,
+        [_obs_write(feature_id=feat.id, src_id=src, run_id=run)],
     )
     assert obs.is_current is True
     assert obs.value_numeric == 100.0
@@ -529,11 +531,13 @@ def test_bulk_upsert_observations_retires_prior_current(
     [feat] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
     )
-    [first] = project_backend.observation.bulk_upsert_current_observations(
-        [_obs_write(feature_id=feat.id, src_id=src, run_id=run, value_numeric=1.0)]
+    [first] = written_rows(
+        project_backend.observation,
+        [_obs_write(feature_id=feat.id, src_id=src, run_id=run, value_numeric=1.0)],
     )
-    [second] = project_backend.observation.bulk_upsert_current_observations(
-        [_obs_write(feature_id=feat.id, src_id=src, run_id=run, value_numeric=2.0)]
+    [second] = written_rows(
+        project_backend.observation,
+        [_obs_write(feature_id=feat.id, src_id=src, run_id=run, value_numeric=2.0)],
     )
     assert first.id != second.id
 
@@ -550,7 +554,7 @@ def test_distinct_attributes_independent_currents(project_backend: Any) -> None:
     [feat] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
     )
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [
             _obs_write(
                 feature_id=feat.id,
@@ -583,7 +587,7 @@ def test_list_current_observations_by_attribute_and_type(
     [feat] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
     )
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [_obs_write(feature_id=feat.id, src_id=src, run_id=run)]
     )
     rows = project_backend.observation.list_current_observations(
@@ -604,7 +608,7 @@ def test_list_current_observations_without_attribute_key_returns_every_key(
     [feat] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
     )
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [
             _obs_write(feature_id=feat.id, src_id=src, run_id=run),
             _obs_write(
@@ -634,7 +638,7 @@ def test_observation_presence_probe_does_not_materialize_rows(
     [feat] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
     )
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [_obs_write(feature_id=feat.id, src_id=src, run_id=run)]
     )
 
@@ -676,7 +680,7 @@ def test_observation_baseline_pagination_is_keyset_complete(
             for index in range(3)
         ]
     )
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [
             _obs_write(
                 feature_id=feature.id,
@@ -721,7 +725,7 @@ def test_indicator_read_excludes_observations_on_retired_features(
     [feat_a] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref="a1")]
     )
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [_obs_write(feature_id=feat_a.id, src_id=src, run_id=run, value_numeric=1.0)]
     )
 
@@ -732,7 +736,7 @@ def test_indicator_read_excludes_observations_on_retired_features(
     [feat_b] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run2, record_ref="b1")]
     )
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [_obs_write(feature_id=feat_b.id, src_id=src, run_id=run2, value_numeric=2.0)]
     )
 
@@ -895,7 +899,7 @@ def test_direct_observation_write_to_retired_feature_fails(
     )
 
     with pytest.raises(PreconditionFailedError):
-        project_backend.observation.bulk_upsert_current_observations(
+        project_backend.observation.write_current_observations(
             [_obs_write(feature_id=old_feature.id, src_id=src, run_id=run2)]
         )
 
@@ -908,7 +912,7 @@ def test_observation_scenario_baseline_passthrough(
     [feat] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
     )
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [_obs_write(feature_id=feat.id, src_id=src, run_id=run)]
     )
     sid = project_backend.scenario.create_scenario(
@@ -958,7 +962,7 @@ def test_list_current_observations_filters_by_feature_type(
         ]
     )
     # Same attribute_key on BOTH feature types, distinct values.
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [
             _obs_write(
                 feature_id=grid_feat.id,
@@ -1201,7 +1205,7 @@ def test_flatgeobuf_export_aggregates_into_blocks(
             for i in range(2)
         ]
     )
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [
             _obs_write(
                 feature_id=feature.id, src_id=src, run_id=run, value_numeric=value
@@ -1253,7 +1257,7 @@ def test_pyramid_blocks_population_weight_the_weighted_mean_slugs(
             for i in range(4)
         ]
     )
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [
             _obs_write(feature_id=feature.id, src_id=src, run_id=run, value_numeric=pop)
             for feature, pop in zip(features, (0.0, 10.0, 30.0, 50.0), strict=True)
@@ -1380,7 +1384,7 @@ def test_overview_levels_average_members_not_blocks(
         for ref, x_m in (("a", 10_000.0), ("b", 50_000.0), ("c", 150_000.0))
     ]
     features = project_backend.feature.bulk_insert_features(writes)
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [
             _obs_write(feature_id=feature.id, src_id=src, run_id=run, value_numeric=pop)
             for feature, pop in zip(features, (10.0, 30.0, 60.0), strict=True)
@@ -1479,7 +1483,7 @@ def test_geoparquet_export_streams_current_layer(
     [feature] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
     )
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [_obs_write(feature_id=feature.id, src_id=src, run_id=run)]
     )
     output = tmp_path / "grid.parquet"
@@ -1756,7 +1760,7 @@ def test_long_table_exports_stream_current_rows(
             for i in range(3)
         ]
     )
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [
             _obs_write(
                 feature_id=feature.id, src_id=src, run_id=run, value_numeric=value
@@ -1848,10 +1852,10 @@ def test_bulk_upsert_retires_by_feature_and_key_across_many_rows(
             for i, f in enumerate(feats)
         ]
 
-    first_a = obs.bulk_upsert_current_observations(writes("a", float))
-    first_b = obs.bulk_upsert_current_observations(writes("b", float))
-    second = obs.bulk_upsert_current_observations(
-        writes("a", lambda i: float(i) + (1000.0 if i < 700 else 0.0))
+    first_a = written_rows(obs, writes("a", float))
+    first_b = written_rows(obs, writes("b", float))
+    second = written_rows(
+        obs, writes("a", lambda i: float(i) + (1000.0 if i < 700 else 0.0))
     )
 
     assert [(r.feature_id, r.attribute_key) for r in second] == [
@@ -1903,3 +1907,19 @@ def test_observations_read_by_id_after_retire(project_backend: Any) -> None:
     assert [str(r.id) for r in rows] == old_ids
     assert [r.feature_id for r in rows] == [f.id for f in feats]
     assert all(r.is_current is False and r.value_numeric == 1.0 for r in rows)
+
+
+def test_an_unknown_observation_id_is_refused(project_backend: Any) -> None:
+    """Every backend refuses an id it does not hold, rather than return fewer rows
+    than asked and shift the rest out of the caller's order."""
+    ftype, src, run = _seed(project_backend)
+    [feat] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref="c0")]
+    )
+    obs = project_backend.observation
+    [known] = obs.write_current_observations(
+        [_obs_write(feature_id=feat.id, src_id=src, run_id=run, value_numeric=1.0)]
+    )
+    unknown = str(uuid4())
+    with pytest.raises(KeyError, match=unknown):
+        obs.list_observations_by_ids([unknown, known])

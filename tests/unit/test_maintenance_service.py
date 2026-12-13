@@ -287,7 +287,7 @@ def test_curated_integrity_audit_and_repair_retire_stale_observations(
                 )
             ]
         )
-        backend.observation.bulk_upsert_current_observations(
+        backend.observation.write_current_observations(
             [
                 ObservationWrite(
                     feature_id=old_feature.id,

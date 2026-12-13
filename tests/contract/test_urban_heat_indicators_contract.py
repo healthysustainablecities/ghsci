@@ -93,7 +93,7 @@ def _seed(backend: Any) -> list[Any]:
             for i in range(CELLS)
         ]
     )
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=row.id,

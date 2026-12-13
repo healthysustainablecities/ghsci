@@ -370,7 +370,7 @@ def test_retiring_green_observations_takes_its_indicators_out_of_the_run(
     }
 
     def write(keys: set[str]) -> None:
-        backend.observation.bulk_upsert_current_observations(
+        backend.observation.write_current_observations(
             [
                 ObservationWrite(
                     feature_id=features[slug].id,

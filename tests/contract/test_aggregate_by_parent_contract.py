@@ -247,7 +247,7 @@ def _seed_weight_observations(
         parameters_json={},
         config_snapshot_id=ConfigSnapshotId(uuid4()),
     )
-    pb.observation.bulk_upsert_current_observations(
+    pb.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=fid,

@@ -105,7 +105,7 @@ def seeded(backend_kind: str, tmp_path: Path) -> Iterator[tuple[Any, ProjectFixt
                 for i in (1, 2)
             ]
         )
-        handle.observation.bulk_upsert_current_observations(
+        handle.observation.write_current_observations(
             [
                 ObservationWrite(
                     feature_id=cell.id,

@@ -239,7 +239,7 @@ def test_geojson_include_observations_merges_choropleth_value(
     grid = backend.feature.list_current_features(feature_type_slug="grid_cell")
     src = _source(backend, slot="population", role="population")
     # One cell gets a population value; the other deliberately gets none.
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=grid[0].id,
@@ -571,7 +571,7 @@ def test_manifest_choropleth_stats(project_backend: Any) -> None:
     _seed(backend)
     grid = backend.feature.list_current_features(feature_type_slug="grid_cell")
     src = _source(backend, slot="population", role="population")
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=grid[i].id,
@@ -614,7 +614,7 @@ def test_read_layer_tile(project_backend: Any) -> None:
     # Choropleth: include_observation bakes the value into the tile so the client
     # colours by it. After seeding an observation, the key appears in the MVT.
     grid = backend.feature.list_current_features(feature_type_slug="grid_cell")
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=grid[0].id,

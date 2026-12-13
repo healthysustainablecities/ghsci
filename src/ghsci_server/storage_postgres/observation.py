@@ -104,13 +104,6 @@ class PostgresObservationRepository:
 
     # -- write -------------------------------------------------------
 
-    def bulk_upsert_current_observations(
-        self, observations: Iterable[ObservationWrite]
-    ) -> list[ObservationRow]:
-        return self.list_observations_by_ids(
-            self.write_current_observations(observations)
-        )
-
     def write_current_observations(
         self, observations: Iterable[ObservationWrite]
     ) -> list[str]:

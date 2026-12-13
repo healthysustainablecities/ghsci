@@ -352,7 +352,7 @@ def test_precision_label_refreshes_when_benchmark_replaced(
 
     The data_source repository preserves version history (a new
     upstream_version creates a new source row), and
-    bulk_upsert_current_observations retires the prior is_current
+    write_current_observations retires the prior is_current
     rows so the live observations point to the freshly-registered
     exact source.
     """
@@ -465,7 +465,7 @@ def _benchmark_feature_with_obs(
             )
         ]
     )
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=feat.id,
