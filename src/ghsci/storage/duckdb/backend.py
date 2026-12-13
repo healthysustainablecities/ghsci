@@ -43,8 +43,12 @@ from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
+    EXPORT_PROJECT_COLUMNS,
+    ConfigSnapshot,
+    ProjectExport,
     ProjectInUseError,
     UnknownProjectError,
+    project_export,
 )
 from ghsci.storage.lifecycle_lock import LifecycleLock
 from ghsci.storage.project_lease import (
@@ -870,6 +874,30 @@ class DuckdbBackend:
                 backend.close()
             except Exception:  # noqa: BLE001 - best-effort close
                 _log.warning("closing a cached project backend failed", exc_info=True)
+
+    def export_projects(self) -> list[ProjectExport]:
+        snapshot_columns = (
+            "id, project_id, config_version, config_hash, config_json, "
+            "resolved_sources_json, source, code_version, created_by, created_at"
+        )
+        snapshots: dict[str, list[ConfigSnapshot]] = {}
+        for row in self._global_con.execute(
+            f"SELECT {snapshot_columns} FROM project_config_snapshot "  # noqa: S608 - constant
+            "ORDER BY config_version"
+        ).fetchall():
+            snapshot = ConfigSnapshot(
+                **dict(zip(snapshot_columns.split(", "), row, strict=True))
+            )
+            snapshots.setdefault(str(snapshot.project_id), []).append(snapshot)
+        names = EXPORT_PROJECT_COLUMNS.split(", ")
+        return [
+            project_export(
+                dict(zip(names, row, strict=True)), snapshots.get(str(row[0]), [])
+            )
+            for row in self._global_con.execute(
+                f"SELECT {EXPORT_PROJECT_COLUMNS} FROM projects ORDER BY id"  # noqa: S608 - constant
+            ).fetchall()
+        ]
 
     def purge_global_state(self) -> None:
         """Delete ALL global application rows, preserving schema + ``_migration`` (the

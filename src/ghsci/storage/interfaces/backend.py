@@ -48,6 +48,7 @@ from ghsci.storage.interfaces.phase_output_marker import (
 from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
     ProjectConfigRepository,
+    ProjectExport,
 )
 from ghsci.storage.interfaces.project_layers_manifest import (
     ProjectLayersManifestRepository,
@@ -264,6 +265,13 @@ class GlobalBackend(Protocol):
 
     def verify_project_absent(self, project_id: ProjectId) -> list[str]:
         """Return human-readable remainders still present (empty = clean)."""
+        ...
+
+    def export_projects(self) -> list[ProjectExport]:
+        """Every project with its draft, origin and snapshots, read-only.
+
+        The control plane's one-time import reads it (spec D7); deleted with
+        the global ``projects`` tables in the follow-up release."""
         ...
 
     def purge_global_state(self) -> None:

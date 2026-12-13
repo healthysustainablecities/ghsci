@@ -25,6 +25,10 @@ from collections.abc import Callable
 from ghsci.settings.deployment import DeploymentConfig, StorageSettings
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
+from ghsci.storage.project_import import (
+    global_projects_imported,
+    import_global_projects,
+)
 from ghsci.storage.sqlite.auth_store import AuthStore
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 
@@ -181,7 +185,16 @@ class StorageManager:
         """
 
         if self._control_plane is None:
-            self._control_plane = SqliteControlPlane.for_deployment(self._deployment)
+            plane = SqliteControlPlane.for_deployment(self._deployment)
+            try:
+                # Marker first: once imported, a CLI tool opening the plane
+                # while the API holds global.duckdb must not touch it.
+                if not global_projects_imported(plane):
+                    import_global_projects(self.open_maintenance_backend(), plane)
+            except BaseException:
+                plane.close()
+                raise
+            self._control_plane = plane
         return self._control_plane
 
     def close_control_plane(self) -> None:
