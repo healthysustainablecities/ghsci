@@ -49,14 +49,12 @@ def stub_tile_app(
             read_layer_tile=lambda **kw: read_tile(kw["z"], kw["x"], kw["y"])
         )
     )
-    backend = SimpleNamespace(
+    backend = SimpleNamespace(open_project_backend=lambda pid: project)
+    plane = SimpleNamespace(
         project_config=SimpleNamespace(
             get_project=lambda pid: None,
             get_snapshot=lambda sid: SimpleNamespace(config_hash=_CONFIG_HASH),
         ),
-        open_project_backend=lambda pid: project,
-    )
-    plane = SimpleNamespace(
         workflow=SimpleNamespace(
             find_active_workflow=lambda project_id, scenario_key: None,
             get_phase=lambda phase_id: SimpleNamespace(workflow_run_id="workflow"),

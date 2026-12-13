@@ -68,7 +68,7 @@ def _file(tmp_path: Path) -> Path:
 def _project(client: TestClient, slug: str, facts: dict[str, Any]) -> str:
     pid = str(uuid4())
     backend = client.app.state.backend  # type: ignore[attr-defined]
-    backend.project_config.save_draft(
+    client.app.state.control_plane.project_config.save_draft(  # type: ignore[attr-defined]
         ProjectId(UUID(pid)),
         name="Mini",
         codename="mini",

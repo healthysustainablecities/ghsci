@@ -22,8 +22,6 @@ import json
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 
-from psycopg.errors import NoDataFound
-
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
@@ -33,7 +31,6 @@ from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
     ProjectConfigRepository,
     ProjectExport,
-    UnknownProjectError,
     project_export,
 )
 from ghsci.storage.interfaces.project_layers_manifest import (
@@ -213,9 +210,9 @@ class PostgresBackend:
 
         No file-lock claim, because there is no file to claim. The refusal the
         baseline derives from `flock` evidence has no Postgres equivalent; the
-        API layer's own busy check is what guards this path.
+        API layer's own busy check is what guards this path. Project existence
+        is the caller's check, against the control plane (spec D5).
         """
-        self.project_config.get_project(project_id)  # → UnknownProjectError
         with self.unit_of_work():
             self._delete_project_rows(project_id)
         if self.project_lifecycle is not None:
@@ -227,9 +224,9 @@ class PostgresBackend:
         Everything `delete_project` removes except the `projects` row, its
         config snapshots, and its incidents — so a later apply re-ingests from
         scratch against the same project. Artifacts go except `runs/`, which
-        the surviving incident rows point at by URI.
+        the surviving incident rows point at by URI. Project existence is the
+        caller's check (spec D5).
         """
-        self.project_config.get_project(project_id)  # → UnknownProjectError
         with self.unit_of_work():
             self._delete_project_rows(project_id, keep_identity=True)
         if self.project_lifecycle is not None:
@@ -287,21 +284,9 @@ class PostgresBackend:
             conn.execute("SELECT purge_project_data()")
 
     def delete_indicator_results(self, project_id: ProjectId) -> int:
-        """Every indicator result for one project; features and config kept."""
-        self.project_config.get_project(project_id)  # → UnknownProjectError
+        """Every indicator result for one project; features and config kept.
+        Project existence is the caller's check (spec D5)."""
         return int(self.open_project_backend(project_id).indicator_result.delete_all())
-
-    def delete_all_indicator_results(self) -> int:
-        """The same, across every project. Idempotent.
-
-        No "was the database ever materialized" skip: the baseline needs one so
-        it does not create an empty DuckDB file per project, and D1 has no
-        per-project file to create.
-        """
-        return sum(
-            int(self.open_project_backend(record.id).indicator_result.delete_all())
-            for record in self.project_config.list_projects()
-        )
 
     def close_all_project_backends(self) -> None:
         """Nothing to close. `open_project_backend` builds a fresh handle that
@@ -310,10 +295,8 @@ class PostgresBackend:
 
     # --- Resumable deletion primitives -------------------------------
     #
-    # The same split the baseline documents: `delete_project` above is one
-    # existence-checked orchestration, unusable as a resumable stage because a
-    # retry after the authoritative row is gone raises `UnknownProjectError`.
-    # These pieces each treat an absent target as done.
+    # The same split the baseline documents: these pieces each treat an absent
+    # target as done, so a stage can replay.
 
     @contextmanager
     def exclusive_project_files(self, project_id: ProjectId) -> Iterator[None]:
@@ -336,7 +319,7 @@ class PostgresBackend:
         this stage.
         """
         with self.unit_of_work():
-            return self._delete_project_rows(project_id, if_present=True)
+            return self._delete_project_rows(project_id)
 
     def remove_project_storage_if_present(self, project_id: ProjectId) -> None:
         """Project directory contents and artifacts, keeping lease sidecars.
@@ -356,12 +339,11 @@ class PostgresBackend:
     def verify_project_absent(self, project_id: ProjectId) -> list[str]:
         """What, if anything, this tier still holds for the project."""
         remaining: list[str] = []
-        try:
-            self.project_config.get_project(project_id)
-        except UnknownProjectError:
-            pass
-        else:
-            remaining.append("projects row")
+        with self._connections.connection() as conn:
+            if conn.execute(
+                "SELECT 1 FROM projects WHERE id = %s", (project_id,)
+            ).fetchone():
+                remaining.append("projects row")
         if self.project_lifecycle is not None:
             if self.project_lifecycle.project_dir(project_id).exists():
                 remaining.append("project directory")
@@ -374,10 +356,10 @@ class PostgresBackend:
         project_id: ProjectId,
         *,
         keep_identity: bool = False,
-        if_present: bool = False,
     ) -> bool:
         """The ordered deletes the lifecycle methods share. Returns whether
-        the authoritative row existed (meaningful under `if_present`).
+        the ``projects`` anchor existed; an absent one is not an error, since
+        project existence is the caller's check against the plane (spec D5).
         """
         # The narrow database operation owns DDL and fixed-table deletes; the
         # adapter's unit of work preserves rollback with surrounding work.
@@ -385,13 +367,9 @@ class PostgresBackend:
             "_delete_project_rows must run inside unit_of_work()"
         )
         with self._connections.connection() as conn:
-            try:
-                row = conn.execute(
-                    "SELECT delete_project_data(%s, %s, %s)",
-                    (project_id, keep_identity, if_present),
-                ).fetchone()
-            except NoDataFound as exc:
-                raise UnknownProjectError(str(project_id)) from exc
+            row = conn.execute(
+                "SELECT delete_project_data(%s, %s, true)", (project_id, keep_identity)
+            ).fetchone()
         assert row is not None
         return bool(row[0])
 

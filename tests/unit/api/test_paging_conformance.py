@@ -147,21 +147,19 @@ def _seed_identity(app: Any) -> None:
 
 def _seed_project(app: Any, pid: ProjectId, *, owner_id: str) -> str:
     """The project, its snapshots, and a failed run with ``_ROWS`` incidents."""
-    backend = app.state.backend
     plane = app.state.control_plane
     codename = f"paging-{str(pid)[:8]}"
-    for store in (backend.project_config, plane.project_config):
-        store.save_draft(
-            pid,
-            name=codename,
-            codename=codename,
-            config={},
-            create_if_absent=True,
-            owner_id=owner_id,
-        )
+    plane.project_config.save_draft(
+        pid,
+        name=codename,
+        codename=codename,
+        config={},
+        create_if_absent=True,
+        owner_id=owner_id,
+    )
     for n in range(_ROWS):
         # A snapshot is idempotent on its config, so each one differs.
-        backend.project_config.create_snapshot(
+        plane.project_config.create_snapshot(
             pid,
             make_project_config(codename=codename, buffer_m=10.0 * n),
             source="api",

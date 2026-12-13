@@ -25,6 +25,11 @@ TransferState = Literal[
     "failed",
     "compensated",
 ]
+"""An ownership transfer's step. The names are the persisted values the
+ledger's CHECK lists, kept because a transfer may be in flight across the
+deploy that made the control plane own projects (spec D8). Their meaning since:
+``duck_updated`` is "owner and draft written to the control plane",
+``mirrored`` is "the project's anchor ensured"."""
 
 
 class LegacyUploadMapping(BaseModel):

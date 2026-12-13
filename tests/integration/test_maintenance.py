@@ -1,5 +1,7 @@
 """Tier 4 — ``DuckdbBackend.reset_project`` and online factory-reset composition.
 
+Projects live in the control plane; the backend holds their data.
+
 Exercises the real two-tier + filesystem paths the Memory-backed e2e cannot:
 per-project DB/artifact removal, cached-connection eviction, the in-flight 409
 guards, and that a reset KEEPS config so a re-open rebuilds an empty DB.
@@ -17,6 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
+from ghsci.api.maintenance_service import clear_indicator_results, reset_project_data
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.duckdb.backend import _resolve_project_path
@@ -28,7 +31,9 @@ from ghsci.storage.interfaces.project_config import (
     UnknownProjectError,
 )
 from ghsci.storage.project_lease import ProjectDbLease
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
+from tests._support.backends import CONTRACT_BACKENDS
 from tests._support.workflow_plane import (
     attach_workflow_plane,
     make_control_plane,
@@ -62,16 +67,35 @@ def backend(deployment: DeploymentConfig) -> Iterator[DuckdbBackend]:
         b.close()
 
 
+@pytest.fixture
+def plane(tmp_path: Path) -> Iterator[SqliteControlPlane]:
+    p = make_control_plane(tmp_path)
+    try:
+        yield p
+    finally:
+        p.close()
+
+
+def _register(plane: SqliteControlPlane, *, codename: str = "test") -> ProjectId:
+    """A project with one snapshot, in the control plane."""
+    pid = ProjectId(uuid4())
+    cfg = make_project_config(codename=codename)
+    plane.project_config.save_intent(pid, cfg)
+    plane.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
+    return pid
+
+
 def _seed_applied_project(
-    backend: DuckdbBackend, data_dir: Path, *, codename: str = "test"
+    backend: DuckdbBackend,
+    plane: SqliteControlPlane,
+    data_dir: Path,
+    *,
+    codename: str = "test",
 ) -> ProjectId:
     """A project with a snapshot, an opened (on-disk) per-project DB, and a
     derived-artifact file. ``codename`` must be unique per
     project (``save_intent`` enforces codename uniqueness)."""
-    pid = ProjectId(uuid4())
-    cfg = make_project_config(codename=codename)
-    backend.project_config.save_intent(pid, cfg)
-    backend.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
+    pid = _register(plane, codename=codename)
     backend.open_project_backend(pid)  # materialises the per-project DB file
     # Materialized Explore manifest row in the GLOBAL DB (cleared on teardown).
     backend.project_layers_manifest.put(
@@ -87,19 +111,19 @@ def _seed_applied_project(
 
 @pytest.mark.integration
 def test_reset_project_wipes_data_but_keeps_config(
-    backend: DuckdbBackend, tmp_path: Path
+    backend: DuckdbBackend, plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
-    pid = _seed_applied_project(backend, tmp_path)
+    pid = _seed_applied_project(backend, plane, tmp_path)
     project_dir = tmp_path / "projects" / str(pid)
     artifact_dir = tmp_path / "artifacts" / str(pid)
     assert project_dir.exists() and artifact_dir.exists()
-    snap_id = backend.project_config.list_snapshots(pid)[0].id
+    snap_id = plane.project_config.list_snapshots(pid)[0].id
 
-    backend.reset_project(pid)
+    reset_project_data(backend, plane, pid)
 
     # Identity KEPT: project row, draft/snapshots survive.
-    assert backend.project_config.get_project(pid).id == pid
-    assert [s.id for s in backend.project_config.list_snapshots(pid)] == [snap_id]
+    assert plane.project_config.get_project(pid).id == pid
+    assert [s.id for s in plane.project_config.list_snapshots(pid)] == [snap_id]
     # Data GONE: per-project DB + artifacts removed, cache evicted.
     assert pid not in backend._project_backends  # noqa: SLF001
     assert not (project_dir / "project.duckdb").exists()
@@ -122,14 +146,16 @@ def test_reset_project_wipes_data_but_keeps_config(
 
 
 @pytest.mark.integration
-def test_reset_unknown_project_raises(backend: DuckdbBackend) -> None:
+def test_reset_unknown_project_raises(
+    backend: DuckdbBackend, plane: SqliteControlPlane
+) -> None:
     with pytest.raises(UnknownProjectError):
-        backend.reset_project(ProjectId(uuid4()))
+        reset_project_data(backend, plane, ProjectId(uuid4()))
 
 
 @pytest.mark.integration
 def test_reset_refused_while_another_process_owns_the_project_db(
-    backend: DuckdbBackend, deployment: DeploymentConfig
+    backend: DuckdbBackend, plane: SqliteControlPlane, deployment: DeploymentConfig
 ) -> None:
     """The ownership lease refuses the wipe, and refuses it before mutating.
 
@@ -137,39 +163,38 @@ def test_reset_refused_while_another_process_owns_the_project_db(
     state nothing has produced since the workflow cutover. See
     ``test_project_deletion`` for the same substitution on the delete path.
     """
-    pid = ProjectId(uuid4())
-    cfg = make_project_config()
-    backend.project_config.save_intent(pid, cfg)
-    snap = backend.project_config.create_snapshot(
-        pid, cfg, source="api", code_version="t"
-    )
+    pid = _register(plane)
+    (snap,) = plane.project_config.list_snapshots(pid)
 
     held = ProjectDbLease(_resolve_project_path(deployment, pid), role="worker")
     held.acquire()
     try:
         with pytest.raises(ProjectInUseError):
-            backend.reset_project(pid)
+            reset_project_data(backend, plane, pid)
     finally:
         held.release()
-    # Identity AND the global rows survive: the claim is taken before the wipe,
-    # so a refusal costs nothing.
-    assert backend.project_config.get_project(pid).id == pid
-    assert backend.project_config.get_snapshot(snap.id).id == snap.id
+    # Identity survives: the claim is taken before the wipe, so a refusal
+    # costs nothing.
+    assert plane.project_config.get_project(pid).id == pid
+    assert plane.project_config.get_snapshot(snap.id).id == snap.id
 
 
 @pytest.mark.integration
 def test_factory_reset_deletes_all_projects_and_clears_fs(
-    backend: DuckdbBackend, deployment: DeploymentConfig, tmp_path: Path
+    backend: DuckdbBackend,
+    plane: SqliteControlPlane,
+    deployment: DeploymentConfig,
+    tmp_path: Path,
 ) -> None:
-    pid_a = _seed_applied_project(backend, tmp_path, codename="alpha")
-    pid_b = _seed_applied_project(backend, tmp_path, codename="beta")
+    pid_a = _seed_applied_project(backend, plane, tmp_path, codename="alpha")
+    pid_b = _seed_applied_project(backend, plane, tmp_path, codename="beta")
     # A cross-project download to prove the service clears it too.
     dl = Path(deployment.cache.dir) / "osm" / "extract.bin"
     dl.parent.mkdir(parents=True, exist_ok=True)
     dl.write_bytes(b"osm")
-    assert len(backend.project_config.list_projects()) == 2
+    assert len(plane.project_config.list_projects()) == 2
 
-    app = create_app(backend, control_plane=make_control_plane(tmp_path))
+    app = create_app(backend, control_plane=plane)
     app.state.deployment = deployment
     response = TestClient(app).post(
         "/api/v1/system/reset",
@@ -177,10 +202,10 @@ def test_factory_reset_deletes_all_projects_and_clears_fs(
     )
     assert response.status_code == 204, response.text
 
-    assert backend.project_config.list_projects() == []
+    assert plane.project_config.list_projects() == []
     for pid in (pid_a, pid_b):
         with pytest.raises(UnknownProjectError):
-            backend.project_config.get_project(pid)
+            plane.project_config.get_project(pid)
         assert not (tmp_path / "projects" / str(pid)).exists()
         assert backend.project_layers_manifest.get(pid) is None
     # Download cache emptied (root preserved).
@@ -206,22 +231,27 @@ def test_factory_reset_leaves_no_projects_and_re_seeds_nothing(tmp_path: Path) -
         }
     )
     b = DuckdbBackend(dep)
+    plane = make_control_plane(tmp_path)
     try:
-        _seed_applied_project(b, tmp_path, codename="alpha")
-        app = create_app(b, control_plane=make_control_plane(tmp_path))
+        _seed_applied_project(b, plane, tmp_path, codename="alpha")
+        app = create_app(b, control_plane=plane)
         app.state.deployment = dep
         response = TestClient(app).post(
             "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
         )
         assert response.status_code == 204, response.text
-        assert b.project_config.list_projects() == []
+        assert plane.project_config.list_projects() == []
     finally:
+        plane.close()
         b.close()
 
 
 @pytest.mark.integration
 def test_factory_reset_blocked_by_live_workflow(
-    backend: DuckdbBackend, deployment: DeploymentConfig, tmp_path: Path
+    backend: DuckdbBackend,
+    plane: SqliteControlPlane,
+    deployment: DeploymentConfig,
+    tmp_path: Path,
 ) -> None:
     """A live workflow in the control plane refuses the system-wide wipe.
 
@@ -229,18 +259,15 @@ def test_factory_reset_blocked_by_live_workflow(
     run plus a running phase — rather than by inserting into the legacy ``runs``
     table, which no longer has a writer and which this guard no longer reads.
     """
-    pid = ProjectId(uuid4())
-    cfg = make_project_config()
-    backend.project_config.save_intent(pid, cfg)
-    backend.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
+    pid = _register(plane)
     dl = Path(deployment.cache.dir) / "osm" / "extract.bin"
     dl.parent.mkdir(parents=True, exist_ok=True)
     dl.write_bytes(b"osm")
 
-    app = create_app(backend, control_plane=make_control_plane(tmp_path))
+    app = create_app(backend, control_plane=plane)
     app.state.deployment = deployment
     attach_workflow_plane(app)
-    open_running_data_preparation(app.state.control_plane, pid)
+    open_running_data_preparation(plane, pid)
 
     response = TestClient(app).post(
         "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
@@ -249,15 +276,15 @@ def test_factory_reset_blocked_by_live_workflow(
     # The 409 names the workflow rather than claiming "a run is in progress".
     assert "workflow" in response.json()["detail"]
     # Guard fired BEFORE any deletion or fs clear.
-    assert backend.project_config.get_project(pid).id == pid
+    assert plane.project_config.get_project(pid).id == pid
     assert dl.exists()
 
 
 def _seed_project_with_results(
-    backend: DuckdbBackend, data_dir: Path, *, codename: str
+    backend: DuckdbBackend, plane: SqliteControlPlane, data_dir: Path, *, codename: str
 ) -> ProjectId:
     """A project with one succeeded indicator result set (materialises its DB)."""
-    pid = _seed_applied_project(backend, data_dir, codename=codename)
+    pid = _seed_applied_project(backend, plane, data_dir, codename=codename)
     pb = backend.open_project_backend(pid)
     _seed_indicator(pb)
     feat_id, *_ = _seed_feature(pb)
@@ -291,9 +318,9 @@ def _seed_project_with_results(
 
 @pytest.mark.integration
 def test_delete_indicator_results_keeps_features(
-    backend: DuckdbBackend, tmp_path: Path
+    backend: DuckdbBackend, plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
-    pid = _seed_project_with_results(backend, tmp_path, codename="res")
+    pid = _seed_project_with_results(backend, plane, tmp_path, codename="res")
     pb = backend.open_project_backend(pid)
     assert pb.feature.list_current_features()  # data present
 
@@ -312,7 +339,7 @@ def test_delete_indicator_results_keeps_features(
 
 
 def _seed_computable_project(
-    backend: DuckdbBackend, tmp_path: Path, *, codename: str
+    backend: DuckdbBackend, plane: SqliteControlPlane, tmp_path: Path, *, codename: str
 ) -> tuple[ProjectId, Any, list[str]]:
     """An applied project seeded with just enough curated state (a grid_cell with a
     ``population_total`` observation) that the real planner finds work to schedule.
@@ -322,9 +349,9 @@ def _seed_computable_project(
     from ghsci.indicators.registry import indicator_registry
 
     cfg = make_project_config(codename=codename)
-    pid = _seed_applied_project(backend, tmp_path, codename=codename)
+    pid = _seed_applied_project(backend, plane, tmp_path, codename=codename)
     # State reads the draft; make it the applied config so fingerprints match.
-    backend.project_config.save_draft(
+    plane.project_config.save_draft(
         pid,
         name=cfg.name,
         codename=cfg.codename,
@@ -385,7 +412,7 @@ def _seed_succeeded_result(
 
 @pytest.mark.integration
 def test_deleting_results_invalidates_the_projection(
-    backend: DuckdbBackend, tmp_path: Path
+    backend: DuckdbBackend, plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """After Maintenance deletes indicator results, the publication projection
     must stop reporting them current — the route stamps the invalidation, and
@@ -400,7 +427,6 @@ def test_deleting_results_invalidates_the_projection(
         PhaseRunRow,
         WorkflowRunRow,
     )
-    from ghsci.storage.sqlite.backend import SqliteControlPlane
     from ghsci.workflow.registry import build_default_registry
 
     def _impl() -> dict:
@@ -410,7 +436,7 @@ def test_deleting_results_invalidates_the_projection(
 
     cfg = make_project_config(codename="astate-del")
     pid, pb, schedulable = _seed_computable_project(
-        backend, tmp_path, codename="astate-del"
+        backend, plane, tmp_path, codename="astate-del"
     )
     feat_id = pb.feature.list_current_features()[0].id
     for slug in schedulable:
@@ -418,127 +444,112 @@ def test_deleting_results_invalidates_the_projection(
             pb, slug, feat_id, network_mode=cfg.street_network.profile
         )
 
-    plane = SqliteControlPlane(tmp_path / "control.sqlite")
-    try:
-        registry = build_default_registry(
-            data_preparation=_impl(), indicator_computation=_impl()
+    registry = build_default_registry(
+        data_preparation=_impl(), indicator_computation=_impl()
+    )
+    service = AnalysisStateService(
+        backend,
+        control_plane=plane,
+        phase_registry=registry,
+    )
+    draft = plane.project_config.get_draft(pid)
+    desired = service.compute_fingerprints(ProjectConfig.model_validate(draft))
+    now = datetime.now(UTC)
+    workflow = plane.workflow.create_workflow(
+        WorkflowRunRow(
+            id=str(uuid4()),
+            project_id=str(pid),
+            scenario_id=None,
+            scenario_key="",
+            scope="required",
+            start_phase=None,
+            target_phase="indicator_computation",
+            recompute_policy="if_changed",
+            stop_after_phase=False,
+            status="succeeded",
+            config_snapshot_id=None,
+            workflow_definition_json={"phases": []},
+            workflow_definition_hash="h",
+            idempotency_key=None,
+            request_fingerprint=None,
+            created_by="t",
+            code_version="t",
+            trace_context=None,
+            created_at=now,
         )
-        service = AnalysisStateService(
-            backend,
-            control_plane=plane,
-            phase_registry=registry,
+    )
+    for position, (key, fingerprint) in enumerate(
+        (
+            ("data_preparation", desired.map_layers),
+            ("indicator_computation", desired.indicators),
+        ),
+        start=1,
+    ):
+        phase = PhaseRunRow(
+            id=str(uuid4()),
+            workflow_run_id=workflow.id,
+            phase_key=key,
+            phase_version=1,
+            position=position * 100,
+            status="succeeded",
+            created_at=now,
         )
-        draft = backend.project_config.get_draft(pid)
-        desired = service.compute_fingerprints(ProjectConfig.model_validate(draft))
-        plane.project_config.save_draft(
-            pid, name="x", codename="x", config={}, create_if_absent=True
-        )
-        now = datetime.now(UTC)
-        workflow = plane.workflow.create_workflow(
-            WorkflowRunRow(
+        plane.workflow.create_phases([phase])
+        plane.phase_output.publish(
+            PhaseOutputRow(
                 id=str(uuid4()),
                 project_id=str(pid),
                 scenario_id=None,
                 scenario_key="",
-                scope="required",
-                start_phase=None,
-                target_phase="indicator_computation",
-                recompute_policy="if_changed",
-                stop_after_phase=False,
-                status="succeeded",
-                config_snapshot_id=None,
-                workflow_definition_json={"phases": []},
-                workflow_definition_hash="h",
-                idempotency_key=None,
-                request_fingerprint=None,
-                created_by="t",
-                code_version="t",
-                trace_context=None,
-                created_at=now,
-            )
-        )
-        for position, (key, fingerprint) in enumerate(
-            (
-                ("data_preparation", desired.map_layers),
-                ("indicator_computation", desired.indicators),
-            ),
-            start=1,
-        ):
-            phase = PhaseRunRow(
-                id=str(uuid4()),
-                workflow_run_id=workflow.id,
                 phase_key=key,
                 phase_version=1,
-                position=position * 100,
-                status="succeeded",
+                generation=1,
+                phase_run_id=phase.id,
+                input_fingerprint=fingerprint,
                 created_at=now,
-            )
-            plane.workflow.create_phases([phase])
-            plane.phase_output.publish(
-                PhaseOutputRow(
-                    id=str(uuid4()),
-                    project_id=str(pid),
-                    scenario_id=None,
-                    scenario_key="",
-                    phase_key=key,
-                    phase_version=1,
-                    generation=1,
-                    phase_run_id=phase.id,
-                    input_fingerprint=fingerprint,
-                    created_at=now,
-                ),
-                invalidates=[],
-                now=now,
-            )
-
-        assert service.get_state(pid).indicators.status == "current"
-
-        # What the route does: delete + stamp the invalidation.
-        backend.delete_indicator_results(pid)
-        plane.phase_output.invalidate_current(
-            str(pid),
-            "",
-            "indicator_computation",
-            now=datetime.now(UTC),
-            reason="results_deleted",
+            ),
+            invalidates=[],
+            now=now,
         )
 
-        state = service.get_state(pid)
-        assert state.indicators.status == "stale"
-        assert state.results.status == "missing", "nothing left to paint"
-        assert state.overall_status != "current"
-        assert "missing_indicator_results" in state.reasons
-    finally:
-        plane.close()
+    assert service.get_state(pid).indicators.status == "current"
+
+    # What the route does: stamp the invalidation, then delete.
+    clear_indicator_results(backend, plane, [pid])
+
+    state = service.get_state(pid)
+    assert state.indicators.status == "stale"
+    assert state.results.status == "missing", "nothing left to paint"
+    assert state.overall_status != "current"
+    assert "missing_indicator_results" in state.reasons
 
 
 @pytest.mark.integration
 def test_delete_indicator_results_guards(
-    backend: DuckdbBackend, tmp_path: Path
+    backend: DuckdbBackend, plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     # 404 unknown.
     with pytest.raises(UnknownProjectError):
-        backend.delete_indicator_results(ProjectId(uuid4()))
+        clear_indicator_results(backend, plane, [ProjectId(uuid4())])
     # Draft-only project (never applied): no-op, and NO empty DB file created.
     pid = ProjectId(uuid4())
-    backend.project_config.save_intent(pid, make_project_config(codename="draft"))
+    plane.project_config.save_intent(pid, make_project_config(codename="draft"))
     assert backend.delete_indicator_results(pid) == 0
     assert not (tmp_path / "projects" / str(pid)).exists()
 
 
 @pytest.mark.integration
-def test_delete_all_indicator_results_clears_every_project(
-    backend: DuckdbBackend, tmp_path: Path
+def test_clearing_all_indicator_results_clears_every_project(
+    backend: DuckdbBackend, plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
-    pid_a = _seed_project_with_results(backend, tmp_path, codename="ra")
-    pid_b = _seed_project_with_results(backend, tmp_path, codename="rb")
+    pid_a = _seed_project_with_results(backend, plane, tmp_path, codename="ra")
+    pid_b = _seed_project_with_results(backend, plane, tmp_path, codename="rb")
     # A draft-only project must be skipped (no empty DB created).
     draft = ProjectId(uuid4())
-    backend.project_config.save_intent(draft, make_project_config(codename="draft"))
+    plane.project_config.save_intent(draft, make_project_config(codename="draft"))
 
-    total = backend.delete_all_indicator_results()
+    clear_indicator_results(backend, plane, None)
 
-    assert total == 2
     for pid in (pid_a, pid_b):
         pb = backend.open_project_backend(pid)
         assert (
@@ -552,7 +563,10 @@ def test_delete_all_indicator_results_clears_every_project(
 
 @pytest.mark.integration
 def test_delete_all_indicator_results_blocked_by_live_workflow(
-    backend: DuckdbBackend, deployment: DeploymentConfig, tmp_path: Path
+    backend: DuckdbBackend,
+    plane: SqliteControlPlane,
+    deployment: DeploymentConfig,
+    tmp_path: Path,
 ) -> None:
     """A workflow on ANY project refuses the cross-project results wipe.
 
@@ -560,16 +574,13 @@ def test_delete_all_indicator_results_blocked_by_live_workflow(
     question "is anything running?" is answered from the control plane, which
     the storage backend deliberately cannot see (ADR 0003 D4).
     """
-    pid = _seed_project_with_results(backend, tmp_path, codename="rc")
-    other = ProjectId(uuid4())
-    cfg = make_project_config(codename="busy")
-    backend.project_config.save_intent(other, cfg)
-    backend.project_config.create_snapshot(other, cfg, source="api", code_version="t")
+    pid = _seed_project_with_results(backend, plane, tmp_path, codename="rc")
+    other = _register(plane, codename="busy")
 
-    app = create_app(backend, control_plane=make_control_plane(tmp_path))
+    app = create_app(backend, control_plane=plane)
     app.state.deployment = deployment
     attach_workflow_plane(app)
-    open_running_data_preparation(app.state.control_plane, other)
+    open_running_data_preparation(plane, other)
 
     response = TestClient(app).delete("/api/v1/system/indicator-results")
     assert response.status_code == 409, response.text
@@ -578,3 +589,38 @@ def test_delete_all_indicator_results_blocked_by_live_workflow(
     assert pb.indicator_result.find_latest_succeeded_result_set(
         indicator_slug="pop_per_sqkm", scenario_id=None, network_mode=None
     )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("backend_kind", CONTRACT_BACKENDS)
+def test_reset_keeps_the_project_and_factory_reset_empties_it(
+    backend_kind: str, tmp_path: Path
+) -> None:
+    from tests._support.backends import open_backend, postgres_anchor
+    from tests._support.workflow_plane import app_over
+
+    with open_backend(backend_kind, tmp_path / "backend") as backend:
+        app = app_over(backend, tmp_path)
+        plane = app.state.control_plane
+        client = TestClient(app)
+        pid = ProjectId(uuid4())
+        client.put(
+            f"/api/v1/projects/{pid}/draft?create_if_absent=true",
+            json={"name": "Kept", "codename": "kept"},
+        )
+        snapshot = plane.project_config.create_snapshot(
+            pid, make_project_config(), source="api", code_version="t"
+        )
+
+        assert client.post(f"/api/v1/projects/{pid}/reset").status_code == 204
+        assert plane.project_config.get_project(pid).codename == "kept"
+        assert (plane.project_config.get_draft(pid) or {})["name"] == "Kept"
+        assert [s.id for s in plane.project_config.list_snapshots(pid)] == [snapshot.id]
+
+        response = client.post(
+            "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
+        )
+        assert response.status_code == 204, response.text
+        assert plane.project_config.list_projects() == []
+        if backend_kind == "postgres":
+            assert postgres_anchor(backend, pid) is None

@@ -9,17 +9,18 @@ shaping, domain→RFC 9457 translation — and this service owns the sequence:
 1. validate the requested phase selection against the live registry;
 2. read the DRAFT (freshness answers "is what was published still what you
    want", and what the user wants is what they most recently edited);
-3. bridge the project row into the control plane (workflow_runs.project_id is
-   a real FK to the control plane's own projects table while project identity
-   still lives in the DuckDB global tier);
-4. derive freshness + the fingerprints publication will be compared against;
-5. optionally revalidate the pinned remote OSM identity
+3. derive freshness + the fingerprints publication will be compared against;
+4. optionally revalidate the pinned remote OSM identity
    (``check_for_updates``) without mutating project data — an unchanged
    source is a revalidation command, not a new project version, so nothing
    is frozen and ``NothingToDoError`` propagates;
-6. freeze the immutable snapshot, then plan + admission-time invalidation in
+5. freeze the immutable snapshot, then plan + admission-time invalidation in
    ONE control-plane transaction (clients can never observe an accepted rerun
-   while still being allowed to serve results that depend on it);
+   while still being allowed to serve results that depend on it), refused with
+   ``UnknownProjectError`` when a deletion of the project is active (spec D4);
+6. ensure the project's anchor (spec D3), so a crash between a project's plane
+   write and its anchor heals here. A deletion requested after the commit
+   finds the workflow and parks until it ends, so this never races one;
 7. start the engine AFTER the commit — a workflow that failed to start is
    still a workflow that exists and reconciliation picks it up; one that
    started before it was durable would be a worker with no record — and
@@ -43,8 +44,10 @@ from ghsci.api.analysis_state import compute_fingerprints
 from ghsci.code_version import code_version
 from ghsci.settings import ProjectConfig
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci.storage.interfaces.workflow import ActiveWorkflowExistsError
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.workflow.creation import (
     NothingToDoError,
     WorkflowRequest,
@@ -70,8 +73,8 @@ class WorkflowCreated:
 def create_workflow_run(
     request: WorkflowRequest,
     *,
-    backend: Any,
-    plane: Any,
+    anchor: ProjectAnchor,
+    plane: SqliteControlPlane,
     registry: Any,
     engine: Any,
     deployment: Any | None,
@@ -83,25 +86,11 @@ def create_workflow_run(
 
     # The DRAFT, not a snapshot (see module docstring, step 2).
     project_pid = ProjectId(UUID(project_id))
-    draft = backend.project_config.get_draft(project_pid)
+    draft = plane.project_config.get_draft(project_pid)
     if draft is None:
         raise UnknownProjectError(project_id)
     config = ProjectConfig.model_validate(draft)
 
-    # Mirror the project into the control plane (step 3). A bridge, and
-    # deliberately one-directional: DuckDB stays the source of truth for
-    # project identity until the tier moves, and this only ensures the row
-    # the foreign key needs exists. It disappears when projects move, not
-    # before — dropping the FK instead would have removed the thing that
-    # caught the missing-row failure in the first place.
-    identity = backend.project_config.get_project(project_pid)
-    plane.project_config.save_draft(
-        project_pid,
-        name=identity.name,
-        codename=identity.codename,
-        config=draft,
-        create_if_absent=True,
-    )
     desired = compute_fingerprints(config)
     freshness = current_freshness(
         registry=registry,
@@ -148,19 +137,23 @@ def create_workflow_run(
 
     # Freeze only once the request is known to produce a workflow
     # (steps 6-7 in the module docstring).
-    snapshot = backend.project_config.create_snapshot(
+    snapshot = plane.project_config.create_snapshot(
         project_pid,
         config,
         source="api",
         code_version=code_version(),
         created_by=request.created_by,
     )
-    plane.project_config.mirror_snapshot(snapshot)
 
     # Planning and admission-time invalidation are one control-plane
     # transaction. Clients can therefore never observe an accepted rerun
-    # while still being allowed to serve results that depend on it.
+    # while still being allowed to serve results that depend on it. The
+    # deletion check is in it too: a deletion requested after it commits
+    # finds the workflow and parks (spec D4).
     with plane.unit_of_work():
+        if plane.project_deletion.active_deletion_for_project(project_id):
+            raise UnknownProjectError(project_id)
+        record = plane.project_config.get_project(project_pid)
         workflow, phases = create_workflow(
             replace(
                 request,
@@ -205,7 +198,8 @@ def create_workflow_run(
                 workflow_run_id=workflow.id if same_inputs else None,
             )
 
-    # After the commit, never inside it (step 7).
+    # After the commit, never inside it (steps 6-7).
+    anchor.ensure(record)
     engine.advance(workflow.id)
 
     # Re-read: advance() has promoted the first phase and moved the
@@ -221,7 +215,7 @@ def create_workflow_run(
 def _sources_changed(
     *,
     project_id: str,
-    plane: Any,
+    plane: SqliteControlPlane,
     deployment: Any,
     loader_classes: Iterable[type],
 ) -> bool | None:

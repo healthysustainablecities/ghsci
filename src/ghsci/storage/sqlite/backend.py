@@ -12,6 +12,7 @@ extracted into a ``ProjectLifecycle`` collaborator instead.
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 from ghsci.settings import DeploymentConfig
@@ -102,7 +103,7 @@ class SqliteControlPlane:
         from ghsci.storage.ids import ProjectId
 
         self.isolation.delete_isolation_records_for_project(project_id)
-        # No foreign key to the lazy mirror (0010), so not in its cascade.
+        # No foreign key to projects (0010), so not in its cascade.
         self.project_secret.delete_for_project(ProjectId(UUID(project_id)))
         return self.project_config.delete_project_if_present(
             ProjectId(UUID(project_id))
@@ -150,7 +151,7 @@ class SqliteControlPlane:
                 "projects",
                 # No FK to projects by design: this ledger outlives them.
                 "project_deletion_operation",
-                # No FK to the lazy mirror either (0010).
+                # No FK to projects either (0010).
                 "project_secret",
                 "cache_leases",
             ):
@@ -176,7 +177,7 @@ class SqliteControlPlane:
         ).fetchone()
         return bool(row[0])
 
-    def unit_of_work(self) -> object:
+    def unit_of_work(self) -> AbstractContextManager[None]:
         """One transaction spanning several repositories.
 
         The repositories' own ``atomic()`` calls nest inside this without

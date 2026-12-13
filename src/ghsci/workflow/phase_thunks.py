@@ -34,7 +34,11 @@ from ghsci.settings.draft import normalize_draft, project_config_from_stored_jso
 from ghsci.storage.ids import ProjectId, RunId
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci.storage.interfaces.task import TaskRow
-from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRepository
+from ghsci.storage.interfaces.workflow import (
+    PhaseOutputRepository,
+    PhaseRunRow,
+    WorkflowRepository,
+)
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.uploads import rewrite_legacy_upload_paths
 from ghsci.workflow.progress import WorkflowProgressBackend
@@ -94,7 +98,7 @@ def indicator_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> An
         from ghsci.orchestration.worker_ipc import WorkerJob
 
         project_id = ProjectId(_uuid(workflow.project_id))
-        config = _config_for(backend, plane, workflow, project_id)
+        config = _config_for(plane, workflow, project_id)
         project_backend = backend.open_project_backend(project_id)
         project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
         stored = workflows.list_tasks(phase.id)
@@ -232,7 +236,7 @@ def report_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> Any:
         from ghsci.reports.phase import ReportPhase
 
         project_id = ProjectId(_uuid(workflow.project_id))
-        config = _config_for(backend, plane, workflow, project_id)
+        config = _config_for(plane, workflow, project_id)
         stored = workflows.list_tasks(phase.id)
         if stored:
             _assert_resumable(stored)
@@ -378,7 +382,7 @@ def _phase_lineage(
 
 
 def _tiles_data_generation(
-    workflows: Any, phase_outputs: Any, workflow: Any
+    workflows: WorkflowRepository, phase_outputs: PhaseOutputRepository, workflow: Any
 ) -> str | None:
     """The serving-tiles directory key = current data-preparation phase run id.
 
@@ -424,7 +428,7 @@ def _legacy_upload_aliases(
 
 
 def _config_for(
-    backend: Any, plane: SqliteControlPlane, workflow: Any, project_id: ProjectId
+    plane: SqliteControlPlane, workflow: Any, project_id: ProjectId
 ) -> ProjectConfig:
     """The configuration this phase runs against.
 
@@ -443,7 +447,7 @@ def _config_for(
 
     snapshot_id = workflow.config_snapshot_id
     if snapshot_id is not None:
-        snapshot = backend.project_config.get_snapshot(_uuid(snapshot_id))
+        snapshot = plane.project_config.get_snapshot(_uuid(snapshot_id))
         raw = json.loads(snapshot.config_json)
         if isinstance(raw, dict):
             rewritten = rewrite_legacy_upload_paths(
@@ -458,7 +462,7 @@ def _config_for(
                 )
                 return ProjectConfig.model_validate(normalize_draft(raw))
         return project_config_from_stored_json(snapshot.config_json)
-    draft = backend.project_config.get_draft(project_id)
+    draft = plane.project_config.get_draft(project_id)
     if draft is None:
         # Unknown project or no draft yet — same guard as WorkflowService.create.
         # Without it, model_validate(None) surfaces as a pydantic ValidationError
@@ -547,18 +551,18 @@ def data_preparation_thunks(
         # but required work that already failed terminally must not re-run.
         _assert_resumable(workflows.list_tasks(phase.id))
         config, link_queries = (link_keys or GtfsLinkKeys(None, None)).for_run(
-            project_id, _config_for(backend, plane, workflow, project_id)
+            project_id, _config_for(plane, workflow, project_id)
         )
         prepared = prepare_data_preparation_inputs(
             config=config,
             paths=paths,
-            repo=backend.project_config,
+            repo=plane.project_config,
             project_pid=project_id,
         )
         static = prepared.static_apply
         # Idempotent on the config hash, so re-planning the same configuration
         # reuses the snapshot rather than consuming a version each time.
-        snapshot = backend.project_config.create_snapshot(
+        snapshot = plane.project_config.create_snapshot(
             project_id, config, source="api", code_version=code_version()
         )
         execution_source_mode: SourceUpdateMode = (

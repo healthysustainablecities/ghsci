@@ -271,10 +271,8 @@ class ProjectConfigRepository(Protocol):
         Transfer cannot save the destination paths and then update ``owner_id``
         as two writes: a destination-codename conflict on the second statement
         would leave the source owner's project pointing outside its sandbox.
-        Implementations update both columns in one transaction. The SQLite
-        control-plane adapter is a lazy mirror and therefore treats an absent
-        row as a no-op; the authoritative adapter raises
-        ``UnknownProjectError``.
+        Implementations update both columns in one transaction and raise
+        ``UnknownProjectError`` for an absent project.
         """
 
         ...

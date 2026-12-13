@@ -100,7 +100,7 @@ def world(tmp_path: Path) -> Iterator[_World]:
     member_id = _user(app, "member@x.it")
     _user(app, "admin@x.it", role="admin")
     project = ProjectId(uuid.uuid4())
-    app.state.backend.project_config.save_draft(
+    app.state.control_plane.project_config.save_draft(
         project,
         name="Member's project",
         codename="memberproject",

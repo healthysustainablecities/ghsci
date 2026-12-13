@@ -79,18 +79,19 @@ def test_delete_in_flight_project_returns_409(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         pid = ProjectId(uuid4())
         cfg = make_project_config()
-        backend.project_config.save_intent(pid, cfg)
-        backend.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
         app = create_app(backend, control_plane=make_control_plane(tmp_path))
+        plane = app.state.control_plane
+        plane.project_config.save_intent(pid, cfg)
+        plane.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
         attach_workflow_plane(app)
-        open_running_data_preparation(app.state.control_plane, pid)
+        open_running_data_preparation(plane, pid)
 
         resp = TestClient(app).delete(f"/api/v1/projects/{pid}")
         assert resp.status_code == 409
         assert resp.json()["code"] == "conflict"
         assert "workflow" in resp.json()["detail"]
         # Refused before anything was mutated, so the retry is a retry.
-        assert backend.project_config.get_project(pid).id == pid
+        assert plane.project_config.get_project(pid).id == pid
 
 
 @pytest.mark.e2e

@@ -236,7 +236,7 @@ def _client(mp: pytest.MonkeyPatch, feeds: list[Path]) -> Any:
         "target_year": 2026,
         "sources": {"gtfs": [{"params": {"source_path": str(p)}} for p in feeds]},
     }
-    app.state.backend = SimpleNamespace(
+    app.state.control_plane = SimpleNamespace(
         project_config=SimpleNamespace(get_draft=lambda project_id: draft)
     )
     app.state.db_gate = _Gate()

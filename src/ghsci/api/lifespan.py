@@ -276,7 +276,12 @@ async def _converge_at_startup(
     from ghsci.api.builtin_examples import reconcile_builtin_examples
 
     control = app.state.control_plane
-    await asyncio.to_thread(reconcile_builtin_examples, backend, control)
+    await asyncio.to_thread(
+        reconcile_builtin_examples,
+        backend,
+        control,
+        app.state.maintenance_backend.project_anchor,
+    )
 
     # A link saved with its key before keys were kept apart (plan GTFS-5)
     # loses it here, before any request: sealed in the project's store, and
@@ -285,9 +290,7 @@ async def _converge_at_startup(
     moved = await _fail_open(
         _link_keys_log,
         "moving timetable link keys out of the projects failed",
-        lambda: app.state.gtfs_link_keys.move_out(
-            backend.project_config, control.project_config
-        ),
+        lambda: app.state.gtfs_link_keys.move_out(control.project_config),
     )
     if moved:
         _link_keys_log.info(

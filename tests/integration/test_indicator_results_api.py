@@ -45,7 +45,7 @@ from tests._support.duckdb_backend import duckdb_backend
 from tests._support.indicator_results import SLUG as _SLUG
 from tests._support.indicator_results import seed_grid_result_set
 from tests._support.paging import walk_pages
-from tests._support.workflow_plane import make_control_plane
+from tests._support.workflow_plane import make_control_plane, plane_with_project
 
 _NOW = datetime.now(UTC)
 # WKB POLYGON((0 0,1 0,1 1,0 1,0 0)).
@@ -77,23 +77,23 @@ def _config() -> Any:
 
 
 def _seed_result_set(
-    backend: Any, pid: ProjectId, population: list[float] | None = None
+    backend: Any, plane: Any, pid: ProjectId, population: list[float] | None = None
 ) -> tuple[Any, list[Any]]:
     """Register the project, seed 3 grid cells, and a succeeded result_set with
     values [10, 20, None] over them; with ``population``, each cell's
     ``population_total`` too. Returns (result_set_id, [feature_ids])."""
-    backend.project_config.save_intent(pid, _config())
+    plane.project_config.save_intent(pid, _config())
     return seed_grid_result_set(
         backend.open_project_backend(pid), [10.0, 20.0, None], population
     )
 
 
 def _seed_scoped_sample_point_result_set(
-    backend: Any, pid: ProjectId
+    backend: Any, plane: Any, pid: ProjectId
 ) -> tuple[Any, list[Any]]:
     """Seed a sample-point result with one analysis-region point and one
     buffer-only point. Public result surfaces should expose only the former."""
-    backend.project_config.save_intent(pid, _config())
+    plane.project_config.save_intent(pid, _config())
     pb = backend.open_project_backend(pid)
     slug = "sp_access_test_score"
     pb.indicator_catalog.sync(
@@ -265,7 +265,7 @@ def _seed_scoped_sample_point_result_set(
 def test_values_returns_numeric_map_and_etag(backend: Any, tmp_path: Path) -> None:
     app = create_app(backend, control_plane=make_control_plane(tmp_path))
     pid = ProjectId(uuid4())
-    rsid, fids = _seed_result_set(backend, pid)
+    rsid, fids = _seed_result_set(backend, app.state.control_plane, pid)
     client = TestClient(app)
 
     resp = client.get(f"/api/v1/projects/{pid}/indicator-results/{rsid}/values")
@@ -293,7 +293,7 @@ def test_values_page_in_feature_order(backend: Any, tmp_path: Path) -> None:
     the request's filter carried to every page."""
     app = create_app(backend, control_plane=make_control_plane(tmp_path))
     pid = ProjectId(uuid4())
-    rsid, fids = _seed_result_set(backend, pid)
+    rsid, fids = _seed_result_set(backend, app.state.control_plane, pid)
     client = TestClient(app)
     url = f"/api/v1/projects/{pid}/indicator-results/{rsid}/values"
 
@@ -314,7 +314,7 @@ def test_values_one_page_by_default(backend: Any, tmp_path: Path) -> None:
     unpaged answer still arrives whole, with no next page."""
     app = create_app(backend, control_plane=make_control_plane(tmp_path))
     pid = ProjectId(uuid4())
-    rsid, _ = _seed_result_set(backend, pid)
+    rsid, _ = _seed_result_set(backend, app.state.control_plane, pid)
     client = TestClient(app)
     url = f"/api/v1/projects/{pid}/indicator-results/{rsid}/values"
 
@@ -331,7 +331,7 @@ def test_values_one_page_by_default(backend: Any, tmp_path: Path) -> None:
 def test_values_include_nulls_keeps_null_rows(backend: Any, tmp_path: Path) -> None:
     app = create_app(backend, control_plane=make_control_plane(tmp_path))
     pid = ProjectId(uuid4())
-    rsid, fids = _seed_result_set(backend, pid)
+    rsid, fids = _seed_result_set(backend, app.state.control_plane, pid)
     client = TestClient(app)
 
     resp = client.get(
@@ -350,7 +350,9 @@ def test_values_filter_buffer_only_results_to_analysis_region(
 ) -> None:
     app = create_app(backend, control_plane=make_control_plane(tmp_path))
     pid = ProjectId(uuid4())
-    rsid, sample_ids = _seed_scoped_sample_point_result_set(backend, pid)
+    rsid, sample_ids = _seed_scoped_sample_point_result_set(
+        backend, app.state.control_plane, pid
+    )
     client = TestClient(app)
 
     resp = client.get(f"/api/v1/projects/{pid}/indicator-results/{rsid}/values")
@@ -365,7 +367,7 @@ def test_values_filter_buffer_only_results_to_analysis_region(
 def test_values_unknown_result_set_404(backend: Any, tmp_path: Path) -> None:
     app = create_app(backend, control_plane=make_control_plane(tmp_path))
     pid = ProjectId(uuid4())
-    _seed_result_set(backend, pid)
+    _seed_result_set(backend, app.state.control_plane, pid)
     client = TestClient(app)
 
     resp = client.get(f"/api/v1/projects/{pid}/indicator-results/{uuid4()}/values")
@@ -388,7 +390,7 @@ def test_values_summary_is_bounded_scoped_and_filterable(
     """Tile-backed consumers receive a fixed-size distribution, never columns."""
     app = create_app(backend, control_plane=make_control_plane(tmp_path))
     pid = ProjectId(uuid4())
-    rsid, _ = _seed_result_set(backend, pid)
+    rsid, _ = _seed_result_set(backend, app.state.control_plane, pid)
     client = TestClient(app)
 
     response = client.get(
@@ -443,7 +445,9 @@ def test_values_classes_count_cells_and_people_per_class(
     as the map's ``step`` paints it; a cell with no value is in none."""
     app = create_app(backend, control_plane=make_control_plane(tmp_path))
     pid = ProjectId(uuid4())
-    rsid, _ = _seed_result_set(backend, pid, population=[100.0, 300.0, 50.0])
+    rsid, _ = _seed_result_set(
+        backend, app.state.control_plane, pid, population=[100.0, 300.0, 50.0]
+    )
     client = TestClient(app)
     url = f"/api/v1/projects/{pid}/indicator-results/{rsid}/values"
 
@@ -487,7 +491,7 @@ def test_values_classes_without_population_counts_cells_only(
     """A grain with no population observation has cells to count but no people."""
     app = create_app(backend, control_plane=make_control_plane(tmp_path))
     pid = ProjectId(uuid4())
-    rsid, _ = _seed_result_set(backend, pid)
+    rsid, _ = _seed_result_set(backend, app.state.control_plane, pid)
     body = (
         TestClient(app)
         .get(
@@ -505,7 +509,7 @@ def test_export_csv(backend: Any, tmp_path: Path) -> None:
     """CSV export is backend-agnostic (a plain values dump)."""
     app = create_app(backend, control_plane=make_control_plane(tmp_path))
     pid = ProjectId(uuid4())
-    rsid, fids = _seed_result_set(backend, pid)
+    rsid, fids = _seed_result_set(backend, app.state.control_plane, pid)
     client = TestClient(app)
 
     resp = client.get(
@@ -530,7 +534,9 @@ def test_export_csv(backend: Any, tmp_path: Path) -> None:
 def test_export_csv_filters_buffer_only_results(backend: Any, tmp_path: Path) -> None:
     app = create_app(backend, control_plane=make_control_plane(tmp_path))
     pid = ProjectId(uuid4())
-    rsid, sample_ids = _seed_scoped_sample_point_result_set(backend, pid)
+    rsid, sample_ids = _seed_scoped_sample_point_result_set(
+        backend, app.state.control_plane, pid
+    )
     client = TestClient(app)
 
     resp = client.get(
@@ -552,7 +558,7 @@ def test_export_bad_format_rejected(backend: Any, tmp_path: Path) -> None:
     failures to a 400 RFC 9457 problem, not FastAPI's default 422)."""
     app = create_app(backend, control_plane=make_control_plane(tmp_path))
     pid = ProjectId(uuid4())
-    rsid, _ = _seed_result_set(backend, pid)
+    rsid, _ = _seed_result_set(backend, app.state.control_plane, pid)
     client = TestClient(app)
     resp = client.get(
         f"/api/v1/projects/{pid}/indicator-results/{rsid}/export",
@@ -572,7 +578,7 @@ def test_export_refuses_a_compute_intermediate(
 
     app = create_app(backend, control_plane=make_control_plane(tmp_path))
     pid = ProjectId(uuid4())
-    _seed_result_set(backend, pid)
+    _seed_result_set(backend, app.state.control_plane, pid)
     results = backend.open_project_backend(pid).indicator_result
     rs = results.open_result_set(
         indicator_slug=_SLUG,
@@ -621,7 +627,7 @@ def test_export_geojson(tmp_path: Path) -> None:
     try:
         app = create_app(backend, control_plane=make_control_plane(tmp_path))
         pid = ProjectId(uuid4())
-        rsid, fids = _seed_result_set(backend, pid)
+        rsid, fids = _seed_result_set(backend, app.state.control_plane, pid)
         client = TestClient(app)
 
         resp = client.get(
@@ -652,7 +658,7 @@ def test_downloads_carry_the_credits_the_map_reads(
     carries, the way its format allows (GeoJSON in a member, CSV in a header)."""
     app = create_app(backend, control_plane=make_control_plane(tmp_path))
     pid = ProjectId(uuid4())
-    rsid, _ = _seed_result_set(backend, pid)
+    rsid, _ = _seed_result_set(backend, app.state.control_plane, pid)
     backend.open_project_backend(pid).source_catalog.register_or_get_source(
         slot_name="osm",
         provider="OpenStreetMap",
@@ -691,8 +697,9 @@ def test_downloads_carry_the_credits_the_map_reads(
 def test_city_summary_before_any_run_is_empty(backend: Any, tmp_path: Path) -> None:
     # Nothing ingested, nothing computed: the Overview shows no city summary.
     pid = ProjectId(uuid4())
-    _seed_result_set(backend, pid)
-    client = TestClient(create_app(backend, control_plane=make_control_plane(tmp_path)))
+    app = create_app(backend, control_plane=make_control_plane(tmp_path))
+    _seed_result_set(backend, app.state.control_plane, pid)
+    client = TestClient(app)
 
     resp = client.get(f"/api/v1/projects/{pid}/city-summary")
     assert resp.status_code == 200, resp.text
@@ -706,8 +713,9 @@ def test_city_summary_before_any_run_is_empty(backend: Any, tmp_path: Path) -> N
 def test_city_card_needs_whole_city_results(backend: Any, tmp_path: Path) -> None:
     # No figures, no card: a blank card would be worse than none.
     pid = ProjectId(uuid4())
-    _seed_result_set(backend, pid)
-    client = TestClient(create_app(backend, control_plane=make_control_plane(tmp_path)))
+    app = create_app(backend, control_plane=make_control_plane(tmp_path))
+    _seed_result_set(backend, app.state.control_plane, pid)
+    client = TestClient(app)
 
     for fmt in ("png", "pdf"):
         resp = client.get(f"/api/v1/projects/{pid}/city-card", params={"format": fmt})
@@ -731,7 +739,6 @@ def _seed_area_populations(
     ``region_population`` result (the buffered region carries a different value:
     only the analysis region's counts). Each result set records ``methodology``. Returns the catalog listing's items for
     them: the route's listing needs a published build, which is not the subject."""
-    backend.project_config.save_intent(pid, _config())
     pb = backend.open_project_backend(pid)
 
     def definition(slug: str, grain: str) -> IndicatorDefinitionRow:
@@ -915,7 +922,7 @@ def _area_summary(
         ),
     )
     resp = TestClient(
-        create_app(backend, control_plane=make_control_plane(Path(mkdtemp())))
+        create_app(backend, control_plane=plane_with_project(Path(mkdtemp()), pid))
     ).get(f"/api/v1/projects/{pid}/area-summary")
     assert resp.status_code == 200, resp.text
     return resp.json()

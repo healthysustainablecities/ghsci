@@ -54,6 +54,7 @@ from ghsci.workflow.registry import PhaseRegistry
 
 if TYPE_CHECKING:
     from ghsci.assets.impact import Affected
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
 
 _log = logging.getLogger("ghsci.api.analysis_state")
 
@@ -384,7 +385,7 @@ class AnalysisStateService:
     def __init__(
         self,
         backend: GlobalBackend,
-        control_plane: Any | None = None,
+        control_plane: SqliteControlPlane,
         phase_registry: PhaseRegistry | None = None,
     ) -> None:
         self._backend = backend
@@ -397,8 +398,8 @@ class AnalysisStateService:
     def get_state(self, project_id: ProjectId) -> AnalysisState:
         self._plane()
         # 404 boundary: an unknown project is not "no analysis yet".
-        self._backend.project_config.get_project(project_id)
-        draft = self._backend.project_config.get_draft(project_id)
+        self._control_plane.project_config.get_project(project_id)
+        draft = self._control_plane.project_config.get_draft(project_id)
         return self._state_for(project_id, draft, check_results=True)
 
     def overall_statuses(
@@ -432,10 +433,10 @@ class AnalysisStateService:
     def _plane(self) -> tuple[PhaseOutputRepository, WorkflowRepository, PhaseRegistry]:
         cp = self._control_plane
         registry = self._phase_registry
-        if cp is None or registry is None:
+        if registry is None:
             raise RuntimeError(
-                "AnalysisStateService needs the workflow control plane; construct "
-                "it with control_plane and phase_registry"
+                "AnalysisStateService needs the phase registry; construct it "
+                "with phase_registry"
             )
         return cp.phase_output, cp.workflow, registry
 
@@ -769,7 +770,7 @@ class AnalysisStateService:
         if published is None or published.workflow.config_snapshot_id is None:
             return None, None, None
         try:
-            snapshot = self._backend.project_config.get_snapshot(
+            snapshot = self._control_plane.project_config.get_snapshot(
                 ConfigSnapshotId(UUID(published.workflow.config_snapshot_id))
             )
             config = project_config_from_stored_json(snapshot.config_json)

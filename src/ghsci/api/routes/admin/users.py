@@ -45,7 +45,6 @@ from ghsci.api.dependencies import (
     exclusive_maintenance_endpoint,
     get_control_plane,
     get_deployment,
-    get_maintenance_backend,
 )
 from ghsci.api.downloads import file_response
 from ghsci.api.errors import ProblemError
@@ -336,14 +335,13 @@ def _totp_confirmed(repo: Any, user_id: AuthUserId) -> bool:
 
 
 def _owned_projects(request: Request, owner_id: str) -> list[OwnedProject]:
-    """The AUTHORITATIVE set, read from DuckDB rather than the lazy mirror: a
-    project that never ran a workflow has no control-plane row, and omitting it
-    here would tell an administrator an account is empty when it is not."""
+    """The account's projects, from the control plane."""
 
-    backend = get_maintenance_backend(request)
     return [
         OwnedProject(id=str(record.id), codename=record.codename, name=record.name)
-        for record in backend.project_config.list_projects_for_owner(owner_id)
+        for record in get_control_plane(request).project_config.list_projects_for_owner(
+            owner_id
+        )
     ]
 
 
@@ -380,15 +378,9 @@ def _read_storage(request: Request) -> dict[str, Any]:
 
 
 def _scan_projects(request: Request) -> tuple[Counter[str], int]:
-    """The AUTHORITATIVE project set, from DuckDB rather than the lazy mirror:
-    a project that never ran a workflow has no control-plane row, and omitting
-    it would tell an administrator an account is empty when it is not."""
+    """The project set, from the control plane."""
 
-    if getattr(request.app.state, "backend", None) is None:
-        return Counter(), 0
-    return project_counts(
-        list(get_maintenance_backend(request).project_config.list_projects())
-    )
+    return project_counts(get_control_plane(request).project_config.list_projects())
 
 
 @dataclass(frozen=True, slots=True)

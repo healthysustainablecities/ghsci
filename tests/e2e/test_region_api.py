@@ -732,7 +732,7 @@ def test_project_current_region_get_and_etag(
 ) -> None:
     app, backend = app_and_backend
     project_id = ProjectId(uuid4())
-    backend.project_config.save_intent(project_id, _project_config())
+    app.state.control_plane.project_config.save_intent(project_id, _project_config())
     _seed_current_region(backend, project_id)
     client = TestClient(app)
 
@@ -764,7 +764,7 @@ def test_project_current_region_404_before_region_exists(
 ) -> None:
     app, backend = app_and_backend
     project_id = ProjectId(uuid4())
-    backend.project_config.save_intent(project_id, _project_config())
+    app.state.control_plane.project_config.save_intent(project_id, _project_config())
 
     response = TestClient(app).get(f"/api/v1/projects/{project_id}/region")
 

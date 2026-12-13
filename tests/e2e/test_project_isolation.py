@@ -76,11 +76,11 @@ def app_client(
             )
             ids[label] = str(user.id)
 
-    # Two projects, one owned by each, straight into the DuckDB tier.
-    backend = app.state.backend
+    # Two projects, one owned by each, straight into the control plane.
+    plane = app.state.control_plane
     project_a = ProjectId(uuid.uuid4())
     project_b = ProjectId(uuid.uuid4())
-    backend.project_config.save_draft(
+    plane.project_config.save_draft(
         project_a,
         name="A's project",
         codename="alpha",
@@ -88,7 +88,7 @@ def app_client(
         create_if_absent=True,
         owner_id=ids["a"],
     )
-    backend.project_config.save_draft(
+    plane.project_config.save_draft(
         project_b,
         name="B's project",
         codename="bravo",

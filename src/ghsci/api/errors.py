@@ -449,61 +449,6 @@ class TemplateAlreadyInstantiatedError(ProblemError):
         }
 
 
-class TemplateDeletionInFlightError(ProblemError):
-    """The previous project from this template is still being deleted.
-
-    Deletion answers 202 and runs in stages, removing the control-plane mirror
-    row LAST so a project with files still on disk keeps reading as busy. For
-    the seconds that takes, the authoritative tier has already dropped the row
-    while the mirror still holds ``(owner_id, codename)``.
-
-    Instantiating in that window used to half-succeed: DuckDB saw the codename
-    free and committed, the mirror insert hit its unique index, and the caller
-    got a mirror-inconsistency error naming a project that really had been
-    created. Refusing up front leaves nothing behind, and the condition clears
-    on its own — hence "in a moment" rather than an action to take.
-    """
-
-    http_status = 409
-    problem_code = "template_deletion_in_flight"
-    problem_title = "The previous project from this template is still being deleted"
-
-    def __init__(self, template_id: str) -> None:
-        self.template_id = template_id
-        super().__init__(
-            "the previous project from this template is still being deleted; "
-            "try again in a moment"
-        )
-
-    def problem_context(self) -> dict[str, Any] | None:
-        return {"template_id": self.template_id}
-
-
-class MirrorReconciliationError(ProblemError):
-    """The authoritative project was created but the control-plane mirror could
-    not be brought into line.
-
-    Deliberately retryable rather than a failure: the project EXISTS, and
-    replaying the same idempotency key finds it and repairs the mirror. Telling
-    the caller it failed would invite them to create a second one.
-    """
-
-    http_status = 503
-    problem_code = "mirror_reconciliation_failed"
-    problem_title = "Project created, mirror not yet consistent"
-    retry_after_s = 2
-
-    def __init__(self, project_id: str) -> None:
-        self.project_id = project_id
-        super().__init__(
-            f"project {project_id} was created but its control-plane mirror is "
-            "not yet consistent; retry the same request"
-        )
-
-    def problem_context(self) -> dict[str, Any] | None:
-        return {"project_id": self.project_id}
-
-
 class UploadRejectedError(ProblemError):
     """A file upload was rejected before/at storage — uploads disabled (no
     ``uploads_dir``), unknown profile ``kind``, or a disallowed file type.

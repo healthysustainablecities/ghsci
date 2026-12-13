@@ -113,9 +113,7 @@ def test_missing_draft_is_a_typed_error_not_a_validation_crash() -> None:
     from ghsci.workflow.phase_thunks import _config_for
 
     project_id = ProjectId(uuid4())
-    backend = SimpleNamespace(
-        project_config=SimpleNamespace(get_draft=lambda _pid: None)
-    )
+    plane = SimpleNamespace(project_config=SimpleNamespace(get_draft=lambda _pid: None))
     workflow = SimpleNamespace(config_snapshot_id=None)
     with pytest.raises(UnknownProjectError, match=str(project_id)):
-        _config_for(backend, None, workflow, project_id)
+        _config_for(plane, workflow, project_id)  # type: ignore[arg-type]

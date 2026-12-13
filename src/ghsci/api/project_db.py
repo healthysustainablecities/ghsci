@@ -111,10 +111,9 @@ def ensure_project_readable(request: Request, project_id: UUID) -> None:
 def open_project_backend_or_404(request: Request, project_id: UUID) -> Any:
     """Open the per-project backend; 404 (``UnknownProjectError``) if the project
     is absent. Readers MUST first check :func:`project_db_locked`."""
-    backend = request.app.state.backend
     pid = ProjectId(project_id)
-    backend.project_config.get_project(pid)  # 404 if absent
-    return backend.open_project_backend(pid)
+    request.app.state.control_plane.project_config.get_project(pid)  # 404 if absent
+    return request.app.state.backend.open_project_backend(pid)
 
 
 def assert_not_busy(request: Request, project_id: UUID | None = None) -> None:

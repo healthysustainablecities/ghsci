@@ -24,9 +24,6 @@ import pytest
 pytest.importorskip("psycopg", reason="the server extra is not installed")
 
 from ghsci.settings.deployment import DeploymentConfig  # noqa: E402
-from ghsci.storage.interfaces.project_config import (  # noqa: E402
-    UnknownProjectError,
-)
 from ghsci.testing import make_project_config  # noqa: E402
 from ghsci_server.storage_postgres._partitions import (  # noqa: E402
     PARTITIONED_TABLES,
@@ -185,13 +182,6 @@ def test_the_delete_order_covers_every_project_scoped_table(backend: Any) -> Non
         f"tables carrying project_id but absent from the delete order: "
         f"{sorted(missing)}"
     )
-
-
-def test_delete_project_is_404_for_an_unknown_project(backend: Any) -> None:
-    from ghsci.storage.ids import ProjectId, new_row_id
-
-    with pytest.raises(UnknownProjectError):
-        backend.delete_project(ProjectId(new_row_id()))
 
 
 def test_reset_project_keeps_identity_and_history(backend: Any) -> None:

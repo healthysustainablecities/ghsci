@@ -84,10 +84,10 @@ def _config() -> Any:
     )
 
 
-def _seed_built_project(backend: DuckdbBackend, pid: ProjectId) -> None:
+def _seed_built_project(backend: DuckdbBackend, plane: Any, pid: ProjectId) -> None:
     """A project with a region + grid_cell feature (geometry) — the minimum the
     map read paths (region bbox, grid_cell geojson) need to return 200."""
-    backend.project_config.save_intent(pid, _config())
+    plane.project_config.save_intent(pid, _config())
     pb = backend.open_project_backend(pid)
     region_ft = pb.feature_type.upsert_feature_type(
         type_slug="region", name="Region", geometry_family="polygon"
@@ -207,7 +207,7 @@ def test_project_db_reads_served_in_process_blocked_by_subprocess(
         create_app(duckdb_backend, control_plane=make_control_plane(tmp_path))
     )
     pid = ProjectId(uuid4())
-    _seed_built_project(duckdb_backend, pid)
+    _seed_built_project(duckdb_backend, app.state.control_plane, pid)
     client = TestClient(app)
     base = f"/api/v1/projects/{pid}"
 

@@ -50,20 +50,21 @@ def test_published_layers_stay_listed_only_where_reads_are_safe(
         )
         project_id = ProjectId(uuid4())
         config = _config()
-        backend.project_config.save_draft(
+        record = app.state.control_plane.project_config.save_draft(
             project_id,
             name=config.name,
             codename=config.codename,
             config=config.model_dump(mode="json"),
             create_if_absent=True,
         )
+        backend.project_anchor.ensure(record)
         _seed_features(backend, project_id)
         # Published from this very draft, so it reads as current.
         _build_generation(
             backend,
             app.state.control_plane,
             project_id,
-            input_fingerprint=AnalysisStateService(backend)
+            input_fingerprint=AnalysisStateService(backend, app.state.control_plane)
             .compute_fingerprints(config)
             .map_layers,
         )

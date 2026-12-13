@@ -39,9 +39,10 @@ def _busy_app(backend: Any, pid: ProjectId, tmp_path: Path) -> Any:
     state the control plane actually holds.
     """
     cfg = make_project_config()
-    backend.project_config.save_intent(pid, cfg)
-    backend.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
     app = create_app(backend, control_plane=make_control_plane(tmp_path))
+    plane = app.state.control_plane
+    plane.project_config.save_intent(pid, cfg)
+    plane.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
     attach_workflow_plane(app)
     open_running_data_preparation(app.state.control_plane, pid)
     return app

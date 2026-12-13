@@ -84,10 +84,9 @@ def test_factory_reset_route_purges_completed_workflows(tmp_path: Path) -> None:
 
         assert response.status_code == 204, response.text
         assert _plane_counts(plane) == dict.fromkeys(_PLANE_TABLES, 0)
-        assert backend.project_config.list_projects() == []
         for project_id in projects:
             with pytest.raises(UnknownProjectError):
-                backend.project_config.get_project(project_id)  # type: ignore[arg-type]
+                plane.project_config.get_project(project_id)  # type: ignore[arg-type]
 
 
 def _batch(handle: Any, n: int) -> ColumnarCuratedBatch:
@@ -137,18 +136,18 @@ def test_purge_global_state_clears_every_project(
 ) -> None:
     """The backend half of the reset, on every edition the release gate runs:
     projects with curated rows in place, purged, nothing left — and on
-    Postgres no project partition survives, project row or not."""
+    Postgres no project anchor or partition survives. (The projects
+    themselves are the control plane's, purged by its own reset.)"""
     with open_backend(backend_kind, tmp_path) as backend:
         for _ in range(2):
             handle = open_project(backend).backend
             handle.apply_curated_write_batch(_batch(handle, 20))
-        assert len(backend.project_config.list_projects()) == 2
 
         backend.purge_global_state()
 
-        assert backend.project_config.list_projects() == []
         if backend_kind == "postgres":
             with backend._connections.connection() as conn:  # noqa: SLF001 - contract probe
+                (anchors,) = conn.execute("SELECT count(*) FROM projects").fetchone()
                 (features,) = conn.execute("SELECT count(*) FROM feature").fetchone()
                 (partitions,) = conn.execute(
                     "SELECT count(*) FROM pg_inherits i "
@@ -158,5 +157,6 @@ def test_purge_global_state_clears_every_project(
                     "'observation_lineage'::regclass, 'feature_relationship'::regclass, "
                     "'indicator_result'::regclass)"
                 ).fetchone()
+            assert anchors == 0
             assert features == 0
             assert partitions == 0

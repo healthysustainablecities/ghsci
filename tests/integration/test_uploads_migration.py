@@ -81,7 +81,7 @@ def _project(
     manager: StorageManager, path: Path, *, owner: str | None = ALICE
 ) -> uuid.UUID:
     project_id = uuid.uuid4()
-    manager.open_global_backend().project_config.save_draft(
+    manager.open_control_plane().project_config.save_draft(
         project_id,
         name="Turin",
         codename=f"turin-{project_id.hex[:6]}",
@@ -122,7 +122,7 @@ def test_a_referenced_upload_is_copied_and_the_draft_rewritten(
     quarantined = Path(deployment.storage.data_dir) / QUARANTINE_DIRNAME
     assert (quarantined / "boundary.gpkg").exists()
     assert report.superseded == [str(boundary)]
-    draft = manager.open_global_backend().project_config.get_draft(project_id)
+    draft = manager.open_control_plane().project_config.get_draft(project_id)
     assert draft is not None
     assert str(_owner_root(deployment)) in draft["region"]["path"]
 
@@ -178,12 +178,12 @@ def test_a_file_referenced_only_by_a_snapshot_survives(
     old = _flat(deployment, "old-boundary.gpkg")
     new = _flat(deployment, "new-boundary.gpkg")
     project_id = _project(manager, old)
-    backend = manager.open_global_backend()
-    backend.project_config.create_snapshot(
+    plane = manager.open_control_plane()
+    plane.project_config.create_snapshot(
         project_id, _config(old), source="api", code_version="test/0.1.0"
     )
     # The draft moves on; only the snapshot still names `old`.
-    backend.project_config.save_draft(
+    plane.project_config.save_draft(
         project_id,
         name="Turin",
         codename=f"turin-{project_id.hex[:6]}",

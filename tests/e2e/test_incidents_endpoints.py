@@ -59,9 +59,8 @@ def _envelope(
     )
 
 
-def _register(backend: Any, pid: Any) -> None:
-    """Projects still exist in the global store; only incidents moved."""
-    backend.project_config.save_intent(ProjectId(pid), make_project_config())
+def _register(plane: Any, pid: Any) -> None:
+    plane.project_config.save_intent(ProjectId(pid), make_project_config())
 
 
 def _app(backend: Any, tmp_path: Path) -> tuple[TestClient, Any]:
@@ -129,7 +128,7 @@ def test_a_workflow_incident_is_listed_for_its_run_and_project(
     with duckdb_backend(tmp_path) as backend:
         client, plane = _app(backend, tmp_path)
         pid, phase, _tid = _seed_failed_phase(plane)
-        _register(backend, pid)
+        _register(plane, pid)
         incident_id = plane.incident.list_for_run(phase.id)[0].id
 
         by_run = client.get(f"/api/v1/runs/{phase.id}/incidents").json()["items"]
@@ -240,11 +239,8 @@ def test_incidents_stay_reachable_without_a_run(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         client, plane = _app(backend, tmp_path)
         pid = uuid4()
-        _register(backend, pid)
+        _register(plane, pid)
         run_id = uuid4()
-        plane.project_config.save_draft(
-            pid, name="x", codename="x", config={}, create_if_absent=True
-        )
         incident_id = _record(plane, pid, run_id=str(run_id)).id
 
         diag = client.get(f"/api/v1/runs/{run_id}/diagnostics")
@@ -264,12 +260,11 @@ def test_incidents_stay_reachable_without_a_run(tmp_path: Path) -> None:
 
 
 def test_a_never_run_project_lists_no_incidents(tmp_path: Path) -> None:
-    """A project known only to the global store (it never ran a workflow, so the
-    plane has no row for it) is a 200 with nothing, not a 404."""
+    """A project that never ran a workflow is a 200 with nothing, not a 404."""
     with duckdb_backend(tmp_path) as backend:
-        client, _plane = _app(backend, tmp_path)
+        client, plane = _app(backend, tmp_path)
         pid = uuid4()
-        _register(backend, pid)
+        _register(plane, pid)
 
         response = client.get(f"/api/v1/projects/{pid}/incidents")
 
@@ -283,10 +278,7 @@ def test_project_incident_with_no_run_is_listed(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         client, plane = _app(backend, tmp_path)
         pid = uuid4()
-        _register(backend, pid)
-        plane.project_config.save_draft(
-            pid, name="x", codename="x", config={}, create_if_absent=True
-        )
+        _register(plane, pid)
         record = _record(plane, pid, envelope=_envelope(component="indicators"))
 
         items = client.get(f"/api/v1/projects/{pid}/incidents").json()["items"]
@@ -307,10 +299,7 @@ def test_keyset_paging_neither_duplicates_nor_skips(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         client, plane = _app(backend, tmp_path)
         pid = uuid4()
-        _register(backend, pid)
-        plane.project_config.save_draft(
-            pid, name="x", codename="x", config={}, create_if_absent=True
-        )
+        _register(plane, pid)
         base = datetime(2026, 7, 30, 12, 0, 0, tzinfo=UTC)
         stamps = [
             base,
@@ -351,10 +340,7 @@ def test_bad_and_stale_cursors_surface_the_documented_codes(tmp_path: Path) -> N
     with duckdb_backend(tmp_path) as backend:
         client, plane = _app(backend, tmp_path)
         pid = uuid4()
-        _register(backend, pid)
-        plane.project_config.save_draft(
-            pid, name="x", codename="x", config={}, create_if_absent=True
-        )
+        _register(plane, pid)
         url = f"/api/v1/projects/{pid}/incidents"
 
         garbage = client.get(url, params={"page_token": "not-a-cursor"})

@@ -211,33 +211,27 @@ class ProjectFixture(NamedTuple):
 
 
 def open_project(backend: Any, project_id: Any | None = None) -> ProjectFixture:
-    """Register a project and freeze one snapshot, then open the project handle.
+    """Anchor a project, then open the project handle.
 
     Most contract fixtures used to call ``open_project_backend(ProjectId(uuid4()))``
     directly, which works on DuckDB because opening a project there CREATES its
     database file — an unknown id is simply a new file. The Postgres edition has
     no per-project database (ADR 0008 D1): project data lives in one shared
-    schema keyed by ``project_id``, with real foreign keys onto ``projects`` and
-    ``project_config_snapshot``, so rows written for a project that was never
-    registered are refused.
+    schema keyed by ``project_id``, with real foreign keys onto ``projects``, so
+    rows written for a project that was never anchored are refused.
 
     Registering first is the more faithful setup on every backend, not a
     concession to one: a project handle whose project does not exist describes a
     state no production path can reach, and the rows it writes are unreachable
     from any read that starts at a project.
     """
-    from ghsci.storage.ids import ProjectId
-    from ghsci.testing import make_project_config
+    from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 
     pid = ProjectId(uuid4()) if project_id is None else project_id
-    # The tail of the id, not the head: row ids are UUIDv7 and their leading bits
-    # are a millisecond timestamp, so ids minted together share a prefix and
-    # would collide on the per-owner codename index.
-    config = make_project_config(codename=f"contract-{str(pid)[-12:]}")
-    backend.project_config.save_intent(pid, config)
-    snapshot = backend.project_config.create_snapshot(
-        pid, config, source="api", code_version="ghsci/0.1.0"
-    )
+    _register(backend, pid)
+    # A lineage token: the project tier's `config_snapshot_id` columns carry no
+    # foreign key on either edition, and snapshots live in the control plane.
+    snapshot_id = ConfigSnapshotId(uuid4())
     handle = backend.open_project_backend(pid)
     # Test scaffolding hung on the handle, so a fixture that yields only the
     # project backend can still reach what a shared schema requires.
@@ -250,7 +244,7 @@ def open_project(backend: Any, project_id: Any | None = None) -> ProjectFixture:
     # is itself the tenant; under ADR 0008 D1 they are a foreign key onto
     # `projects`, so each one has to exist.
     handle.contract_project_id = pid
-    handle.contract_snapshot_id = snapshot.id
+    handle.contract_snapshot_id = snapshot_id
     handle.contract_register_project = lambda other: _register(backend, other)
     # A real ingestion run to hang features and assets off. `feature.ingestion_run_id`
     # is a foreign key under a shared schema, where the DuckDB baseline leaves it
@@ -258,18 +252,27 @@ def open_project(backend: Any, project_id: Any | None = None) -> ProjectFixture:
     # "use any UUID" in a comment and mean it. Unlike config_snapshot_id, this
     # reference stays inside one project, and production always holds a run
     # returned by `start_ingestion_run`.
-    handle.contract_ingestion_run_id = _default_ingestion_run(handle, snapshot.id)
-    return ProjectFixture(backend=handle, project_id=pid, snapshot_id=snapshot.id)
+    handle.contract_ingestion_run_id = _default_ingestion_run(handle, snapshot_id)
+    return ProjectFixture(backend=handle, project_id=pid, snapshot_id=snapshot_id)
 
 
 def _register(backend: Any, project_id: Any) -> Any:
-    """Register one more project on the same backend and return its id."""
-    from ghsci.testing import make_project_config
+    """Anchor one more project on the same backend and return its id: the
+    ``projects`` row the Postgres edition's foreign keys need (spec D3)."""
+    from datetime import UTC, datetime
 
-    config = make_project_config(codename=f"contract-{str(project_id)[-12:]}")
-    backend.project_config.save_intent(project_id, config)
-    backend.project_config.create_snapshot(
-        project_id, config, source="api", code_version="ghsci/0.1.0"
+    from ghsci.storage.interfaces.project_config import ProjectRecord
+
+    backend.project_anchor.ensure(
+        ProjectRecord(
+            id=project_id,
+            # The tail of the id, not the head: row ids are UUIDv7 and their
+            # leading bits are a millisecond timestamp, so ids minted together
+            # share a prefix and would collide on the per-owner codename index.
+            codename=f"contract-{str(project_id)[-12:]}",
+            name="Contract",
+            created_at=datetime.now(UTC),
+        )
     )
     return project_id
 
@@ -311,3 +314,20 @@ def _default_ingestion_run(handle: Any, snapshot_id: Any) -> Any:
         parameters_json={},
         config_snapshot_id=snapshot_id,
     ).id
+
+
+def postgres_anchor(backend: Any, project_id: Any) -> tuple[str | None, bool] | None:
+    """A Postgres project's anchor: ``(owner_id, has its feature partition)``,
+    or ``None`` when the ``projects`` row is absent."""
+    with backend._connections.connection() as conn:  # noqa: SLF001 - test probe
+        row = conn.execute(
+            "SELECT owner_id FROM projects WHERE id = %s", (project_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        (partitions,) = conn.execute(
+            "SELECT count(*) FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "
+            "WHERE c.relname = %s",
+            ("feature_p" + str(project_id).replace("-", ""),),
+        ).fetchone()
+    return row[0], partitions == 1

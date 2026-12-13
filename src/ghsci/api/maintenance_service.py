@@ -38,7 +38,7 @@ from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
 from ghsci.storage.interfaces.cache_catalog import CacheCatalogRepository
-from ghsci.storage.sqlite.backend import default_control_db_path
+from ghsci.storage.sqlite.backend import SqliteControlPlane, default_control_db_path
 from ghsci.uploads import user_uploads_root
 from ghsci.workflow.registry import build_default_registry
 
@@ -633,7 +633,7 @@ def repair_curated_integrity(project_backend: ProjectBackend) -> CuratedIntegrit
 
 
 def reset_project_data(
-    backend: GlobalBackend, plane: Any, project_id: ProjectId
+    backend: GlobalBackend, plane: SqliteControlPlane, project_id: ProjectId
 ) -> None:
     """Wipe one project's data, keep its config, and stop serving the wiped phases.
 
@@ -642,8 +642,10 @@ def reset_project_data(
     invalidation the current publications still point at data that is gone,
     and Analysis reads those phases as current. The invalidation runs only
     after the wipe succeeds, so a refused wipe (``ProjectInUseError``) keeps
-    serving data that is still there.
+    serving data that is still there. An unknown project is
+    ``UnknownProjectError`` (404), read from the plane (spec D5).
     """
+    plane.project_config.get_project(project_id)
     backend.reset_project(project_id)
     invalidate_from(
         plane,
@@ -655,7 +657,12 @@ def reset_project_data(
 
 
 def invalidate_from(
-    plane: Any, project_id: str, phase_key: str, *, now: datetime, reason: str
+    plane: SqliteControlPlane,
+    project_id: str,
+    phase_key: str,
+    *,
+    now: datetime,
+    reason: str,
 ) -> None:
     """Stop serving ``phase_key`` and every phase built on it.
 
@@ -670,21 +677,21 @@ def invalidate_from(
 
 
 def clear_indicator_results(
-    backend: GlobalBackend, plane: Any, ids: list[ProjectId] | None
+    backend: GlobalBackend, plane: SqliteControlPlane, ids: list[ProjectId] | None
 ) -> None:
     """Delete the indicator results of the projects ``ids`` (every project for
     ``None``), keeping their features and config.
 
     The projection must not keep promising results the storage no longer holds:
     the indicator phase and every phase built on it go stale first, so the next
-    workflow recomputes them. Caller owns admission (the not-busy check).
+    workflow recomputes them. Caller owns admission (the not-busy check). An
+    unknown project in ``ids`` is ``UnknownProjectError`` (404).
     """
     now = datetime.now(UTC)
-    targets = (
-        ids
-        if ids is not None
-        else [project.id for project in backend.project_config.list_projects()]
-    )
+    if ids is None:
+        targets = [project.id for project in plane.project_config.list_projects()]
+    else:
+        targets = [plane.project_config.get_project(pid).id for pid in ids]
     for pid in targets:
         invalidate_from(
             plane,
@@ -693,11 +700,8 @@ def clear_indicator_results(
             now=now,
             reason="results_deleted",
         )
-    if ids is None:
-        backend.delete_all_indicator_results()
-    else:
-        for pid in ids:
-            backend.delete_indicator_results(pid)
+    for pid in targets:
+        backend.delete_indicator_results(pid)
 
 
 # ---- Per-project disk reclaim (retention + tiles) ---------------------------
@@ -722,7 +726,7 @@ class ProjectReclaimReport(BaseModel):
 
 def reclaim_project_space(
     backend: Any,
-    plane: Any,
+    plane: SqliteControlPlane,
     project_id: UUID,
     *,
     dry_run: bool = True,
@@ -759,7 +763,7 @@ def reclaim_project_space(
     tile_dirs = 0
     tile_bytes = 0
     try:
-        generation = resolve_current_map_generation(backend, plane, pid)
+        generation = resolve_current_map_generation(plane, pid)
     except Exception:  # noqa: BLE001 — no current output = nothing to prune
         generation = None
     if generation is not None:

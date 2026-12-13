@@ -36,15 +36,15 @@ def client(backend: Any, tmp_path: Path) -> Iterator[TestClient]:
     yield TestClient(create_app(backend, control_plane=make_control_plane(tmp_path)))
 
 
-def _seed_snapshot(backend: Any, project_id: str) -> str:
+def _seed_snapshot(plane: Any, project_id: str) -> str:
     """A snapshot to export. Written straight at the repository: what is under
     test is the export's content negotiation, and running an ingest to obtain a
     row would test the ingest."""
     pid = ProjectId(UUID(project_id))
-    backend.project_config.save_draft(
+    plane.project_config.save_draft(
         pid, name="test", codename="test", config={}, create_if_absent=True
     )
-    snapshot = backend.project_config.create_snapshot(
+    snapshot = plane.project_config.create_snapshot(
         pid,
         ProjectConfig.model_validate(_payload()),
         source="api",
@@ -107,7 +107,7 @@ def test_validate_rejects_unknown_field_with_problem_json(
 @pytest.mark.e2e
 def test_get_snapshot_yaml_export(client: TestClient, backend: Any) -> None:
     pid = str(uuid4())
-    snapshot_id = _seed_snapshot(backend, pid)
+    snapshot_id = _seed_snapshot(client.app.state.control_plane, pid)
     response = client.get(
         f"/api/v1/projects/{pid}/snapshots/{snapshot_id}",
         headers={"Accept": "application/yaml"},
@@ -124,7 +124,7 @@ def test_get_snapshot_json_default_when_accept_omitted(
     client: TestClient, backend: Any
 ) -> None:
     pid = str(uuid4())
-    snapshot_id = _seed_snapshot(backend, pid)
+    snapshot_id = _seed_snapshot(client.app.state.control_plane, pid)
     response = client.get(f"/api/v1/projects/{pid}/snapshots/{snapshot_id}")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("application/json")

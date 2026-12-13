@@ -23,6 +23,7 @@ from ghsci.api.auth_dependencies import require_session
 from ghsci.api.dependencies import (
     DbGateDep,
     get_control_plane,
+    get_maintenance_backend,
     require_shared_maintenance_lease,
 )
 from ghsci.api.errors import (
@@ -362,8 +363,8 @@ async def instantiate_template(
 
     idempotency_key = require_idempotency_key(idempotency_key_header)
     service = TemplateInstantiationService(
-        backend=request.app.state.backend,
         control_plane=get_control_plane(request),
+        anchor=get_maintenance_backend(request).project_anchor,
     )
 
     def _instantiate() -> InstantiateResponse:

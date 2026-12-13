@@ -1,15 +1,10 @@
 """Instantiating a template into a private, user-owned project (§6.4).
 
-Two databases, no cross-database transaction. DuckDB is authoritative and
-SQLite is a mirror, so "atomic" is only ever true within one of them, and the
-order is what makes a crash survivable:
-
 1. validate the client approved the template that is actually live;
-2. insert the project **and its instantiation record** in DuckDB, in one
-   transaction, and commit;
-3. reconcile the mirror, idempotently;
-4. report success only once the mirror verifies — otherwise a retryable 503
-   that preserves the authoritative result.
+2. insert the project **and its instantiation record** in the control plane,
+   in one transaction, and commit;
+3. ensure the project's anchor (spec D3) — after the commit, and again on a
+   replay, so a crash between the two heals on the client's retry.
 
 The idempotency record goes in with the project, not after it. Written
 afterwards, a crash in between would leave a project no replay can find, and
@@ -23,17 +18,15 @@ confirmation.
 from __future__ import annotations
 
 import unicodedata
-from typing import Any
 
 from ghsci._hashing import canonical_digest
 from ghsci.api.errors import (
     IdempotencyKeyConflictError,
-    MirrorReconciliationError,
     TemplateAlreadyInstantiatedError,
     TemplateChangedError,
-    TemplateDeletionInFlightError,
 )
 from ghsci.storage.ids import ProjectId, new_row_id
+from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
     ProjectConfigRepository,
     ProjectRecord,
@@ -80,9 +73,11 @@ def request_fingerprint(
 class TemplateInstantiationService:
     """Creates the private project a template describes."""
 
-    def __init__(self, *, backend: Any, control_plane: SqliteControlPlane) -> None:
-        self._backend = backend
+    def __init__(
+        self, *, control_plane: SqliteControlPlane, anchor: ProjectAnchor
+    ) -> None:
         self._control = control_plane
+        self._anchor = anchor
 
     def instantiate(
         self,
@@ -103,18 +98,18 @@ class TemplateInstantiationService:
         fingerprint = request_fingerprint(
             owner_id=owner_id, template=template, project_name=project_name
         )
-        authoritative: ProjectConfigRepository = self._backend.project_config
+        projects: ProjectConfigRepository = self._control.project_config
 
-        existing = authoritative.find_instantiation(owner_id, idempotency_key)
+        existing = projects.find_instantiation(owner_id, idempotency_key)
         if existing is not None:
             if existing.origin.request_fingerprint != fingerprint:
                 raise IdempotencyKeyConflictError(
                     f"idempotency key {idempotency_key!r} was already used "
                     "for a different instantiation; use a new key"
                 )
-            # A replay. The project is already there; the mirror may not be, if
-            # the original attempt died between the two.
-            self._reconcile_mirror(existing.record, existing.origin, template)
+            # A replay. The project is already there; its anchor may not be, if
+            # the original attempt died between the two (spec D3).
+            self._anchor.ensure(existing.record)
             return existing.record
 
         # One project per template per owner, checked AFTER the replay lookup so
@@ -128,44 +123,13 @@ class TemplateInstantiationService:
         # A unique index on (owner_id, origin_template_id) would close it, but it
         # cannot be added while databases predating this rule still hold
         # duplicates — this refusal is what stops new ones accruing.
-        duplicate = authoritative.find_project_from_template(owner_id, template.id)
+        # A project whose deletion is active is invisible here (spec D4), so
+        # instantiating again while it is deleted creates a fresh project.
+        duplicate = projects.find_project_from_template(owner_id, template.id)
         if duplicate is not None:
             raise TemplateAlreadyInstantiatedError(
                 template.id, str(duplicate.id), duplicate.name
             )
-
-        # The authoritative tier says this owner has no such project; if the
-        # MIRROR still does, a deletion is mid-flight (it drops the mirror row
-        # last). Creating now would commit in DuckDB and then fail the mirror's
-        # `(owner_id, codename)` index — a real project left behind and an error
-        # that reads like corruption. Checking the mirror costs one indexed
-        # lookup and is the same condition the insert would have hit.
-        #
-        # "Mid-flight" has to be VERIFIED, not assumed from the row's presence.
-        # A deletion that died before its last step — a crash, a restart, a
-        # deploy landing mid-delete — leaves exactly the same evidence as one
-        # still running, and nothing afterwards ever removes it. Refusing on the
-        # row alone then makes the template permanently uninstantiable behind a
-        # message that promises the opposite ("try again in a moment"), which is
-        # the state a deployment reached and could not leave.
-        #
-        # `project_deletion` is the authority on whether one is actually
-        # running, so ask it. If it says no, the authoritative tier's answer
-        # stands — this owner has no such project — and the mirror row is
-        # garbage from the failed attempt, cleared here through the same seam
-        # the deletion route uses.
-        lingering = self._control.project_config.find_project_from_template(
-            owner_id, template.id
-        )
-        if lingering is not None:
-            if (
-                self._control.project_deletion.active_deletion_for_project(
-                    str(lingering.id)
-                )
-                is not None
-            ):
-                raise TemplateDeletionInFlightError(template.id)
-            self._control.delete_project_records(str(lingering.id))
 
         origin = TemplateOrigin(
             template_id=template.id,
@@ -176,7 +140,7 @@ class TemplateInstantiationService:
         )
         config = template.config.model_dump(mode="json", by_alias=True)
         config["name"] = project_name
-        record = authoritative.create_from_template(
+        record = projects.create_from_template(
             ProjectId(new_row_id()),
             name=project_name,
             codename=template.config.codename,
@@ -184,42 +148,5 @@ class TemplateInstantiationService:
             owner_id=owner_id,
             origin=origin,
         )
-        self._reconcile_mirror(record, origin, template)
+        self._anchor.ensure(record)
         return record
-
-    def _reconcile_mirror(
-        self,
-        record: ProjectRecord,
-        origin: TemplateOrigin,
-        template: ProjectTemplate,
-    ) -> None:
-        """Bring the control plane into line, then verify it.
-
-        The mirror is lazy elsewhere in this system — a project that never ran
-        a workflow has no row — but instantiation writes one eagerly, because
-        the idempotency index that makes a replay safe has to exist on both
-        sides for either to be authoritative about "already done".
-        """
-
-        config = template.config.model_dump(mode="json", by_alias=True)
-        config["name"] = record.name
-        config["codename"] = record.codename
-        try:
-            self._control.project_config.create_from_template(
-                record.id,
-                name=record.name,
-                codename=record.codename,
-                config=config,
-                owner_id=record.owner_id or "",
-                origin=origin,
-            )
-        except Exception as exc:
-            raise MirrorReconciliationError(str(record.id)) from exc
-        # Verify by the idempotency record rather than by project id: that row
-        # is the one a replay looks up, so its absence is the failure that
-        # actually matters.
-        mirrored = self._control.project_config.find_instantiation(
-            record.owner_id or "", origin.idempotency_key
-        )
-        if mirrored is None or mirrored.record.id != record.id:
-            raise MirrorReconciliationError(str(record.id))

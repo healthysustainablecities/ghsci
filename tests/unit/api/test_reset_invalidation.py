@@ -37,7 +37,10 @@ def test_a_project_reset_stops_serving_its_reports() -> None:
 
     reset_project_data(
         backend,  # type: ignore[arg-type]
-        SimpleNamespace(phase_output=outputs),
+        SimpleNamespace(  # type: ignore[arg-type]
+            phase_output=outputs,
+            project_config=SimpleNamespace(get_project=lambda _pid: None),
+        ),
         ProjectId(uuid4()),
     )
 
@@ -94,14 +97,14 @@ def test_project_http_clear_invalidates_descendants_before_deletion(
     )
     app.dependency_overrides[require_recent_admin_gate] = lambda: None
     app.state.maintenance = MaintenanceCoordinator()
-    app.state.backend = SimpleNamespace(
-        delete_indicator_results=delete,
-        delete_all_indicator_results=lambda: delete(None),
+    app.state.backend = SimpleNamespace(delete_indicator_results=delete)
+    app.state.control_plane = SimpleNamespace(
+        phase_output=outputs,
         project_config=SimpleNamespace(
-            list_projects=lambda: [SimpleNamespace(id=uuid4())]
+            list_projects=lambda: [SimpleNamespace(id=uuid4())],
+            get_project=lambda pid: SimpleNamespace(id=pid),
         ),
     )
-    app.state.control_plane = SimpleNamespace(phase_output=outputs)
     app.state.db_gate = Gate()
     monkeypatch.setattr(indicator_results, "assert_not_busy", lambda *args: None)
     monkeypatch.setattr(system, "assert_not_busy", lambda *args: None)

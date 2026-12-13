@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -88,7 +89,7 @@ def display_status(status: str, deletion_stage: str | None) -> str:
     return "deletion_failed" if deletion_stage == "failed" else "deleting"
 
 
-def project_counts(records: list[object]) -> tuple[Counter[str], int]:
+def project_counts(records: Sequence[object]) -> tuple[Counter[str], int]:
     """Projects per owner, plus the count belonging to nobody.
 
     One scan and a ``Counter`` rather than a ``GROUP BY`` on the repository:

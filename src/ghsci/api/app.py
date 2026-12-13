@@ -19,6 +19,7 @@ import logging
 from contextlib import ExitStack
 from pathlib import Path
 from typing import NoReturn
+from uuid import uuid4
 
 import anyio
 from fastapi import Depends, FastAPI
@@ -35,6 +36,7 @@ from ghsci.api.auth_dependencies import (
 )
 from ghsci.api.auth_errors import auth_store_unavailable_handler
 from ghsci.api.db_gate import DbExecutionGate
+from ghsci.api.deletion_service import ProjectDeletionService
 from ghsci.api.dependencies import (
     require_incident_owner,
     require_project,
@@ -217,6 +219,17 @@ def create_app(
         maintenance_backend if maintenance_backend is not None else backend
     )
     app.state.event_bus = OrchestrationEventBus()
+    # One id per process, so recovery can tell attempts abandoned by a dead
+    # process from ones this process is still running.
+    app.state.process_boot_id = str(uuid4())
+    # Durable project deletion. Always present (spec D5): the route and the
+    # offline cleanup command drive the same stage engine — one returning 202,
+    # the other running it to completion.
+    app.state.deletion_service = ProjectDeletionService(
+        backend=backend,
+        control_plane=control_plane,
+        boot_id=app.state.process_boot_id,
+    )
     # Shared/exclusive coordinator gating mutations against an in-flight factory reset
     # (the DB gate does not serialize filesystem writers or the gate-free FS phase),
     # and — via the marker — against a deploy about to swap the release underneath a

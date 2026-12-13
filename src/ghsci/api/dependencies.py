@@ -64,8 +64,8 @@ def admission_exempt_endpoint(func: Any) -> Any:
 
 
 def get_project_config_repo(request: Request) -> ProjectConfigRepository:
-    """Pull the ``ProjectConfigRepository`` off ``app.state.backend``."""
-    return request.app.state.backend.project_config  # type: ignore[no-any-return]
+    """The control plane's ``ProjectConfigRepository``: the only project store."""
+    return get_control_plane(request).project_config
 
 
 ProjectConfigRepoDep = Annotated[
@@ -219,7 +219,9 @@ def _enforce_project_ownership(record: Any, request: Request) -> None:
 
 def _owned_project(request: Request, project_id: UUID) -> Any:
     """The project record, 404 if it is absent or the caller does not own it."""
-    record = request.app.state.backend.project_config.get_project(ProjectId(project_id))
+    record = get_control_plane(request).project_config.get_project(
+        ProjectId(project_id)
+    )
     _enforce_project_ownership(record, request)
     return record
 

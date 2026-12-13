@@ -13,12 +13,12 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import FastAPI
 
 from ghsci.api.account_deletion import AccountDeletionService
-from ghsci.api.deletion_service import DeletionReconciler, ProjectDeletionService
+from ghsci.api.deletion_service import DeletionReconciler
 from ghsci.api.region_thumbnails import record_region_thumbnail
 from ghsci.auth.key_ring import KeyRing
 from ghsci.diagnostics import FailureEnvelopeFactory
@@ -153,9 +153,6 @@ def install_workflow(
             logging.getLogger("ghsci.cache").exception(
                 "startup cache retention failed; continuing without pruning"
             )
-    # One id per process, so recovery can tell attempts abandoned by a dead
-    # process from ones this process is still running.
-    app.state.process_boot_id = str(uuid4())
 
     def _advance(phase_run_id: str) -> None:
         """Advance the workflow that owns a phase which has just gone terminal."""
@@ -361,7 +358,7 @@ def install_workflow(
                 context=LaunchContext.from_app_state(app.state),
                 backend=manager.open_global_backend(),
                 principal_for=lambda project_id: (
-                    backend.project_config.get_project(project_id).owner_id
+                    control_plane.project_config.get_project(project_id).owner_id
                 ),
                 progress_for=lambda workflow, phase, use_worker: (
                     WorkflowProgressBackend(
@@ -423,14 +420,6 @@ def install_workflow(
         publisher=publisher,
         boot_id=app.state.process_boot_id,
         is_project_busy=_project_db_owned_elsewhere,
-    )
-    # Durable project deletion. The service is also the route's front door, so
-    # an HTTP DELETE and the offline cleanup command drive the same stage
-    # engine — one returning 202, the other running it to completion.
-    app.state.deletion_service = ProjectDeletionService(
-        backend=backend,
-        control_plane=control_plane,
-        boot_id=app.state.process_boot_id,
     )
     # Account deletion delegates project work to the service above rather than
     # reimplementing a stage order that is already load-bearing.

@@ -31,6 +31,7 @@ from ghsci.api.dependencies import (
     GtfsLinkKeysDep,
     ProjectConfigRepoDep,
     get_control_plane,
+    get_maintenance_backend,
     require_project,
 )
 from ghsci.api.downloads import file_response
@@ -65,6 +66,7 @@ from ghsci.launch.gtfs_link_keys import GtfsLinkKeys, LinkKeysNotKept
 from ghsci.settings.examples import is_builtin_fixture
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
+from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
     ProjectConfigRepository,
     ProjectRecord,
@@ -296,10 +298,12 @@ async def save_draft(
     link with a query string is refused (``gtfs_link_key_unkept``)."""
 
     owner_id = request_owner_id(request)
+    anchor = get_maintenance_backend(request).project_anchor
 
     def _save() -> ProjectSummary:
         record = _store_draft(
             repo,
+            anchor,
             link_keys,
             ProjectId(project_id),
             draft.model_dump(),
@@ -342,6 +346,7 @@ async def duplicate_project(
     that names any other project is refused (``project_id_taken``)."""
 
     owner_id = request_owner_id(request)
+    anchor = get_maintenance_backend(request).project_anchor
 
     def _duplicate() -> ProjectSummary:
         source = ProjectId(project_id)
@@ -351,6 +356,7 @@ async def duplicate_project(
         if existing is None:
             record = _store_draft(
                 repo,
+                anchor,
                 link_keys,
                 target,
                 {**settings, "codename": repo.get_project(source).codename},
@@ -383,6 +389,7 @@ def _owned_or_absent(
 
 def _store_draft(
     repo: ProjectConfigRepository,
+    anchor: ProjectAnchor,
     link_keys: GtfsLinkKeys,
     project_id: ProjectId,
     draft: dict[str, Any],
@@ -391,8 +398,12 @@ def _store_draft(
     create_if_absent: bool,
 ) -> ProjectRecord:
     """Save ``draft`` as the caller's project ``project_id``: each pasted link's
-    key sealed apart first, and the keys of links it no longer has dropped."""
-    _owned_or_absent(repo, project_id, owner_id)
+    key sealed apart first, and the keys of links it no longer has dropped.
+
+    The Postgres anchor follows the plane row (spec D3) whenever the save
+    creates it or changes what the anchor holds: its codename is unique per
+    owner there too, so a stale one would refuse the next project to take it."""
+    existing = _owned_or_absent(repo, project_id, owner_id)
     try:
         config = link_keys.keep(
             project_id, draft, stored=lambda: repo.get_draft(project_id)
@@ -407,6 +418,11 @@ def _store_draft(
         create_if_absent=create_if_absent,
         owner_id=owner_id,
     )
+    if existing is None or (existing.codename, existing.name) != (
+        record.codename,
+        record.name,
+    ):
+        anchor.ensure(record)
     link_keys.forget_removed(project_id, config)
     return record
 
@@ -484,11 +500,8 @@ async def delete_project(
             raise ProtectedProjectError(record.codename)
         # The service owns the stage order, including the two parts that are
         # easy to get wrong: the lock sidecars survive the storage wipe because
-        # the claim is still held, and the control-plane mirror rows go LAST so
-        # a project with files still on disk keeps reading as busy. Deleting
-        # the mirror is not left to the FK cascade — that keys off the mirror
-        # row itself, and deletion removes the authoritative DuckDB row, so the
-        # cascade never fires on this path.
+        # the claim is still held, and the control-plane rows go LAST so a
+        # project with files still on disk keeps reading as busy.
         service = request.app.state.deletion_service
         return project_deletion_out(
             service.request_and_start(str(project_id), requested_by=requested_by)

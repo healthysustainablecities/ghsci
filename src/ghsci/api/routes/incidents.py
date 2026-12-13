@@ -34,7 +34,7 @@ from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci._time import as_utc
-from ghsci.api.dependencies import get_backend, get_control_plane, get_db_gate
+from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.pagination import (
     DEFAULT_PAGE_SIZE,
     InvalidCursorError,
@@ -338,10 +338,10 @@ async def list_project_incidents(
     def _list() -> PageEnvelope[IncidentResponse]:
         plane: Any = get_control_plane(request)
         pid = ProjectId(project_id)
-        # 404 for an unknown project (the global store still owns projects), matching the other project-scoped list
+        # 404 for an unknown project, matching the other project-scoped list
         # routes. Safe here: deleting a project deletes its incidents too, so
         # there is never an orphaned incident this would hide.
-        get_backend(request).project_config.get_project(pid)
+        plane.project_config.get_project(pid)
         # One extra row is the has-more probe — cheaper and more honest than a
         # COUNT, which would race the next insert anyway.
         records = plane.incident.list_for_project(

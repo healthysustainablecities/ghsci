@@ -88,13 +88,9 @@ def _build_generation(
         WorkflowRunRow,
     )
 
-    snapshot = backend.project_config.create_snapshot(
+    snapshot = plane.project_config.create_snapshot(
         project_id, _config(), source="api", code_version="t"
     )
-    plane.project_config.save_draft(
-        project_id, name="x", codename="x", config={}, create_if_absent=True
-    )
-    plane.project_config.mirror_snapshot(snapshot)
     now = datetime.now(UTC)
     workflow = plane.workflow.create_workflow(
         WorkflowRunRow(
@@ -200,7 +196,7 @@ def test_layers_manifest_shape_and_etag(tmp_path: Path) -> None:
             create_app(backend, control_plane=make_control_plane(tmp_path))
         )
         pid = ProjectId(uuid4())
-        backend.project_config.save_intent(pid, _config())
+        app.state.control_plane.project_config.save_intent(pid, _config())
         _seed_features(backend, pid)
         client = TestClient(app)
 
@@ -299,7 +295,7 @@ def test_dynamic_tile_version_must_be_the_current_generation(tmp_path: Path) -> 
         cache = _RecordingCache()
         app.state.map_tile_cache = cache
         pid = ProjectId(uuid4())
-        backend.project_config.save_intent(pid, _config())
+        app.state.control_plane.project_config.save_intent(pid, _config())
         _seed_features(backend, pid)
         client = TestClient(app)
         url = f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt"
@@ -360,7 +356,7 @@ def test_a_tile_read_timeout_is_a_retryable_503_that_is_never_cached(
         cache = _RecordingCache()
         app.state.map_tile_cache = cache
         pid = ProjectId(uuid4())
-        backend.project_config.save_intent(pid, _config())
+        app.state.control_plane.project_config.save_intent(pid, _config())
         _seed_features(backend, pid)
         client = TestClient(app)
         generation = _build_generation(backend, app.state.control_plane, pid)
@@ -406,7 +402,7 @@ def test_the_sqlite_tile_store_serves_the_tile_the_file_cache_served(
             create_app(backend, control_plane=make_control_plane(tmp_path))
         )
         pid = ProjectId(uuid4())
-        backend.project_config.save_intent(pid, _config())
+        app.state.control_plane.project_config.save_intent(pid, _config())
         _seed_features(backend, pid)
         client = TestClient(app)
         generation = _build_generation(backend, app.state.control_plane, pid)
@@ -465,7 +461,7 @@ def test_an_overview_grid_tile_reads_the_stored_pyramid(
             create_app(backend, control_plane=make_control_plane(tmp_path))
         )
         pid = ProjectId(uuid4())
-        backend.project_config.save_intent(pid, _config())
+        app.state.control_plane.project_config.save_intent(pid, _config())
         _seed_features(backend, pid)
         client = TestClient(app)
         project_backend = backend.open_project_backend(pid)
@@ -579,7 +575,7 @@ def test_a_grid_tile_carries_an_indicator_it_is_asked_for(tmp_path: Path) -> Non
         cache = _RecordingCache()
         app.state.map_tile_cache = cache
         pid = ProjectId(uuid4())
-        backend.project_config.save_intent(pid, _config())
+        app.state.control_plane.project_config.save_intent(pid, _config())
         _seed_features(backend, pid)
         pb = backend.open_project_backend(pid)
         walk = _seed_indicator(pb, slug="walkability", grain="grid_cell", value=42.0)
@@ -656,7 +652,7 @@ def test_layer_geojson_returns_feature_collection(
             )
         )
         pid = ProjectId(uuid4())
-        backend.project_config.save_intent(pid, _config())
+        app.state.control_plane.project_config.save_intent(pid, _config())
         _seed_features(backend, pid)
         client = TestClient(app)
 
@@ -771,7 +767,9 @@ def test_sample_point_tile_transforms_from_network_metric_crs(tmp_path: Path) ->
             create_app(backend, control_plane=make_control_plane(tmp_path))
         )
         pid = ProjectId(uuid4())
-        backend.project_config.save_intent(pid, _config())  # metric_crs EPSG:32631
+        app.state.control_plane.project_config.save_intent(
+            pid, _config()
+        )  # metric_crs EPSG:32631
         pb = backend.open_project_backend(pid)
 
         net_ft = pb.feature_type.upsert_feature_type(
@@ -893,7 +891,6 @@ def test_layer_geometry_crs_falls_back_to_4326_without_network_sentinel(
     backend = DuckdbBackend(deployment)
     try:
         pid = ProjectId(uuid4())
-        backend.project_config.save_intent(pid, _config())
         pb = backend.open_project_backend(pid)
         # No features at all → no network sentinel.
         assert layer_geometry_crs(pb.feature._con, "sample_point") == "EPSG:4326"
@@ -911,7 +908,7 @@ def test_a_layer_downloads_whole_as_geojson(tmp_path: Path) -> None:
             create_app(backend, control_plane=make_control_plane(tmp_path))
         )
         pid = ProjectId(uuid4())
-        backend.project_config.save_intent(pid, _config())
+        app.state.control_plane.project_config.save_intent(pid, _config())
         _seed_features(backend, pid)
         client = TestClient(app)
 
@@ -939,7 +936,7 @@ def test_the_layer_feed_takes_an_ogc_bbox(tmp_path: Path) -> None:
             create_app(backend, control_plane=make_control_plane(tmp_path))
         )
         pid = ProjectId(uuid4())
-        backend.project_config.save_intent(pid, _config())
+        app.state.control_plane.project_config.save_intent(pid, _config())
         _seed_features(backend, pid)
         client = TestClient(app)
         url = f"/api/v1/projects/{pid}/layers/grid_cell/geojson"

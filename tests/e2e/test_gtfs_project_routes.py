@@ -1048,13 +1048,13 @@ def test_with_a_ring_the_page_is_told_a_link_key_can_be_kept(
 
 
 def _register(plane: Any, pid: str, owner: str | None) -> None:
-    """A project's control-plane row, with its owner."""
+    """A project's control-plane row, with its owner, unless it exists."""
     from ghsci.storage.sqlite._serde import to_timestamp_text
     from ghsci.storage.sqlite.transaction import atomic
 
     with atomic(plane._con):  # noqa: SLF001 - the project's control-plane row
         plane._con.execute(  # noqa: SLF001
-            "INSERT INTO projects (id, codename, name, created_at, owner_id) "
+            "INSERT OR IGNORE INTO projects (id, codename, name, created_at, owner_id) "
             "VALUES (?,?,?,?,?)",
             (pid, pid[:8], "P", to_timestamp_text(datetime.now(UTC)), owner),
         )

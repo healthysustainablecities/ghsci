@@ -195,8 +195,8 @@ def run_real_apply(
             params={"source_path": str(raster_path), "validate_as_cog": False}
         ),
     )
-    global_backend.project_config.save_intent(project_id, cfg)
-    snap = global_backend.project_config.create_snapshot(
+    plane.project_config.save_intent(project_id, cfg)
+    snap = plane.project_config.create_snapshot(
         project_id, cfg, source="api", code_version="test"
     )
     project_backend = global_backend.open_project_backend(project_id)

@@ -38,8 +38,8 @@ from uuid import UUID
 from ghsci.api.layers_service import manifest_schema_version
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
-from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.project_config import ConfigSnapshot
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.workflow.publication import CurrentPublication, current_publication
 
 _VERSION_RE = re.compile(
@@ -82,18 +82,18 @@ class MapGeneration:
 
 
 def _published_snapshot(
-    backend: GlobalBackend, plane: Any, project_id: Any
+    plane: SqliteControlPlane, project_id: Any
 ) -> tuple[CurrentPublication, ConfigSnapshot] | None:
     """The current data-preparation publication and the snapshot its workflow
     pinned, or ``None`` before one is published (or when that snapshot is gone).
-    Reads the control plane and the global tier only."""
+    Reads the control plane only."""
     published = current_publication(
         plane.phase_output, plane.workflow, str(project_id), "data_preparation"
     )
     if published is None or published.workflow.config_snapshot_id is None:
         return None
     try:
-        snapshot = backend.project_config.get_snapshot(
+        snapshot = plane.project_config.get_snapshot(
             ConfigSnapshotId(UUID(published.workflow.config_snapshot_id))
         )
     except NotFoundError:
@@ -102,7 +102,7 @@ def _published_snapshot(
 
 
 def resolve_current_map_generation(
-    backend: GlobalBackend, plane: Any, project_id: ProjectId
+    plane: SqliteControlPlane, project_id: ProjectId
 ) -> MapGeneration | None:
     """The generation the project's live map is built from, or ``None`` when it
     has never been built. Read from the workflow publication chain: current
@@ -110,7 +110,7 @@ def resolve_current_map_generation(
     The phase run id IS the artifact directory key (``tiles/<phase_run_id>/``)
     on the workflow path. Never opens (or waits on) the per-project database.
     """
-    found = _published_snapshot(backend, plane, project_id)
+    found = _published_snapshot(plane, project_id)
     if found is None:
         return None
     published, snapshot = found
@@ -122,7 +122,7 @@ def resolve_current_map_generation(
 
 
 def generation_was_built(
-    plane: Any, project_id: ProjectId, generation: MapGeneration
+    plane: SqliteControlPlane, project_id: ProjectId, generation: MapGeneration
 ) -> bool:
     """Whether this project ever ran the phase the generation names.
 

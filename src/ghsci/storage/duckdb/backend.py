@@ -47,7 +47,6 @@ from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
     ProjectExport,
     ProjectInUseError,
-    UnknownProjectError,
     project_export,
 )
 from ghsci.storage.lifecycle_lock import LifecycleLock
@@ -645,28 +644,25 @@ class DuckdbBackend:
             claim.release()
 
     def delete_project(self, project_id: ProjectId) -> None:
-        """Delete a project across BOTH tiers and the filesystem:
-        global rows (manifest → snapshots → project, in FK order), the
-        cached per-project connection, and the per-project DB + artifacts dirs.
+        """Delete a project's global manifest rows, the cached per-project
+        connection, and the per-project DB + artifacts dirs. Project existence
+        is the caller's check, against the control plane (spec D5); the frozen
+        global ``projects``/``project_config_snapshot`` rows are not touched.
 
-        Raises ``UnknownProjectError`` (→ 404) if the project does not exist, and
-        ``ProjectInUseError`` (→ 409) if another process owns the project's
-        database — deleting it out from under a running worker would corrupt
-        state. That refusal comes from ``_exclusive_project_files``, i.e. from
-        evidence rather than from a ledger row.
+        Raises ``ProjectInUseError`` (→ 409) if another process owns the
+        project's database — deleting it out from under a running worker would
+        corrupt state. That refusal comes from ``_exclusive_project_files``,
+        i.e. from evidence rather than from a ledger row.
 
         The claim is taken FIRST, around everything. It used to be taken last,
         after both tiers had already been mutated — so a project that turned out
         to be busy was refused *and* left with its rows deleted, which then read
         as a 404 on the retry. Refusing before touching anything is the only
         version of this that is safe to retry."""
-        self.project_config.get_project(project_id)  # → UnknownProjectError if absent
-
         with self._exclusive_project_files(project_id):
             # Drop the materialized Explore manifest (all build versions) so
             # the global DB keeps no orphaned serving rows for the project.
             self.project_layers_manifest.delete(project_id)
-            self.project_config.delete_project(project_id)  # internally atomic
             # Full wipe, diagnostics included: the project itself is being
             # deleted, so nothing is left for its incident records to explain.
             # Contrast ``reset_project``, which keeps runs/ because the project
@@ -679,10 +675,8 @@ class DuckdbBackend:
 
     # --- Resumable deletion primitives (PR 1A) ------------------------
     #
-    # `delete_project` above is one orchestration guarded by an existence
-    # check, which makes it unusable as a resumable stage: after the
-    # authoritative row is gone a retry raises `UnknownProjectError` and never
-    # reaches the files still on disk. These are the same work, split so each
+    # `delete_project` above is one orchestration under one claim, which makes
+    # it unusable as a resumable stage. These are the same work, split so each
     # piece is independently re-runnable and treats an absent target as done.
     #
     # The claim is deliberately NOT taken inside each one — the service holds
@@ -753,17 +747,20 @@ class DuckdbBackend:
         return before, after
 
     def delete_project_records_if_present(self, project_id: ProjectId) -> bool:
-        """Global-tier rows for one project. Returns whether anything existed.
+        """Global-tier rows for one project: its layers manifest. Returns
+        whether one existed.
 
-        Two writes: a crash between them leaves the project row behind, and
-        re-running finishes the job — which is exactly what this variant
-        exists to allow.
+        The frozen ``projects``/``project_config_snapshot`` rows are left
+        alone: the control plane owns projects (spec D5), the one-time import
+        never runs again, and pre-cutover ``runs`` rows reference those
+        snapshots through a real foreign key.
 
         Caller holds the claim.
         """
 
+        existed = self.project_layers_manifest.get(project_id) is not None
         self.project_layers_manifest.delete(project_id)
-        return self.project_config.delete_project_if_present(project_id)
+        return existed
 
     def remove_project_storage_if_present(self, project_id: ProjectId) -> None:
         """The project's database contents and artifacts.
@@ -795,12 +792,6 @@ class DuckdbBackend:
         """
 
         remaining: list[str] = []
-        try:
-            self.project_config.get_project(project_id)
-        except UnknownProjectError:
-            pass
-        else:
-            remaining.append("projects row")
         if self.project_lifecycle.project_dir(project_id).exists():
             remaining.append("project directory")
         if self.project_lifecycle.artifacts_dir(project_id).exists():
@@ -816,11 +807,9 @@ class DuckdbBackend:
         DB file on the next open). The data-only counterpart to
         ``delete_project``; used by Settings → Maintenance "Reset project data".
 
-        Raises ``UnknownProjectError`` (→ 404) if the project does not exist, and
-        ``ProjectInUseError`` (→ 409) if another process owns the project's
-        database (see ``delete_project``)."""
-        self.project_config.get_project(project_id)  # → UnknownProjectError if absent
-
+        Raises ``ProjectInUseError`` (→ 409) if another process owns the
+        project's database (see ``delete_project``). Project existence is the
+        caller's check (spec D5)."""
         # Claim first, for the same reason ``delete_project`` does: a reset that
         # wiped the global rows and *then* discovered the project was busy left
         # a project pointing at data it no longer had.
@@ -837,26 +826,12 @@ class DuckdbBackend:
     def delete_indicator_results(self, project_id: ProjectId) -> int:
         """Delete every indicator result for one project (features, observations,
         and config are kept) — the data-only "recompute from scratch" cleanup.
-        Raises ``UnknownProjectError`` (→404). Returns the result-set count
-        removed; 0 (no-op) when the project's DB was never materialized (so we
-        never create an empty DB)."""
-        self.project_config.get_project(project_id)  # → UnknownProjectError (404)
+        Project existence is the caller's check (spec D5). Returns the
+        result-set count removed; 0 (no-op) when the project's DB was never
+        materialized (so we never create an empty DB)."""
         if not _resolve_project_path(self._deployment, project_id).exists():
             return 0
         return int(self.open_project_backend(project_id).indicator_result.delete_all())
-
-    def delete_all_indicator_results(self) -> int:
-        """Delete indicator results across ALL projects (features + config kept).
-        Skips never-materialized projects (no results, and must not get an empty
-        DB). Returns the total result-set count removed. Idempotent."""
-        total = 0
-        for record in self.project_config.list_projects():
-            if not _resolve_project_path(self._deployment, record.id).exists():
-                continue
-            total += int(
-                self.open_project_backend(record.id).indicator_result.delete_all()
-            )
-        return total
 
     def close_all_project_backends(self) -> None:
         """Close + evict EVERY cached per-project handle (release all project-DB file
@@ -914,10 +889,11 @@ class DuckdbBackend:
         from ghsci.storage.duckdb.transactions import atomic
 
         self.close_all_project_backends()
+        # Not the frozen ``projects``/``project_config_snapshot`` tables: the
+        # control plane owns projects (spec D5) and pre-cutover ``runs`` rows
+        # reference those snapshots through a real foreign key.
         with atomic(self._global_con):
             self._global_con.execute("DELETE FROM project_layers_manifest")
-            self._global_con.execute("DELETE FROM project_config_snapshot")
-            self._global_con.execute("DELETE FROM projects")
         try:
             self._global_con.execute("CHECKPOINT")
         except Exception:  # noqa: BLE001 - checkpoint is best-effort

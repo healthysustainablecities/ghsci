@@ -164,7 +164,7 @@ def served(tmp_path: Path) -> Iterator[_Served]:
         )
         app.state.deployment = DeploymentConfig(storage={"data_dir": str(tmp_path)})
         project_id = ProjectId(uuid4())
-        backend.project_config.save_intent(project_id, _config())
+        app.state.control_plane.project_config.save_intent(project_id, _config())
         _seed_features(backend, project_id)
         yield _Served(
             client=TestClient(app),

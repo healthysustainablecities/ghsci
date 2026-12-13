@@ -28,9 +28,7 @@ def published_generation(
 ) -> tuple[str, ProjectConfig] | None:
     """The current data generation and the settings it was computed with, or
     None before one is published."""
-    found = _published_snapshot(
-        request.app.state.backend, get_control_plane(request), project_id
-    )
+    found = _published_snapshot(get_control_plane(request), project_id)
     if found is None:
         return None
     published, snapshot = found

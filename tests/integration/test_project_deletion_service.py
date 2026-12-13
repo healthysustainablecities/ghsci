@@ -24,6 +24,7 @@ from ghsci.storage.duckdb.backend import _resolve_project_path
 from ghsci.storage.project_lease import ProjectDbLease
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
+from tests._support.backends import CONTRACT_BACKENDS
 
 
 @pytest.fixture
@@ -275,3 +276,84 @@ def test_deletion_parks_while_the_plane_has_a_running_workflow(
     assert operation.stage == "pending"
     assert phase.workflow_run_id in (operation.error_message or "")
     assert (tmp_path / "projects" / str(pid)).exists()
+
+
+@pytest.mark.integration
+def test_a_project_being_deleted_is_invisible(tmp_path: Path) -> None:
+    """Spec D4: a parked deletion hides the project from every list and
+    lookup, yet its codename stays taken; a terminal failure shows it again."""
+
+    from fastapi.testclient import TestClient
+
+    from tests._support.duckdb_backend import duckdb_backend
+    from tests._support.workflow_plane import app_over, open_running_phase
+
+    with duckdb_backend(tmp_path / "backend") as backend:
+        app = app_over(backend, tmp_path)
+        plane = app.state.control_plane
+        client = TestClient(app)
+        pid = str(uuid4())
+        client.put(
+            f"/api/v1/projects/{pid}/draft?create_if_absent=true",
+            json={"name": "X", "codename": "x"},
+        )
+        open_running_phase(plane, pid, "data_preparation")
+        operation = app.state.deletion_service.request_and_start(pid)
+        assert operation.error_category == "blocked"
+
+        def listed() -> set[str]:
+            return {p["project_id"] for p in client.get("/api/v1/projects").json()}
+
+        assert pid not in listed()
+        assert client.get(f"/api/v1/projects/{pid}/draft").status_code == 404
+        other = str(uuid4())
+        created = client.put(
+            f"/api/v1/projects/{other}/draft?create_if_absent=true",
+            json={"name": "X", "codename": "x"},
+        )
+        assert created.json()["codename"] == "x_2"
+
+        plane.project_deletion.record_failure(
+            operation.id,
+            category="terminal",
+            message="gave up",
+            next_attempt_at=None,
+            at=datetime.now(UTC),
+        )
+        assert pid in listed()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("backend_kind", CONTRACT_BACKENDS)
+def test_a_workflow_cannot_start_on_a_project_being_deleted(
+    backend_kind: str, tmp_path: Path
+) -> None:
+    """Spec D4: workflow start and deletion are serialised in the plane. Once
+    the deletion removed the global records, a start is a 404 and the Postgres
+    anchor is not re-created."""
+
+    from fastapi.testclient import TestClient
+
+    from tests._support.backends import open_backend, postgres_anchor
+    from tests._support.workflow_plane import app_over
+
+    with open_backend(backend_kind, tmp_path / "backend") as backend:
+        app = app_over(backend, tmp_path)
+        client = TestClient(app)
+        pid = str(uuid4())
+        client.put(
+            f"/api/v1/projects/{pid}/draft?create_if_absent=true",
+            json={"name": "X", "codename": "x"},
+        )
+        operation = app.state.deletion_service.request_and_start(pid)
+        assert operation.stage == "global_records"
+
+        response = client.post(
+            f"/api/v1/projects/{pid}/workflow-runs",
+            json={"target_phase": "data_preparation"},
+        )
+
+        assert response.status_code == 404, response.text
+        assert app.state.control_plane.workflow.list_non_terminal_workflows() == []
+        if backend_kind == "postgres":
+            assert postgres_anchor(backend, pid) is None
