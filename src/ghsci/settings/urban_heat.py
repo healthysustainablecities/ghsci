@@ -1,7 +1,8 @@
 """The urban-heat section: the heat vulnerability index and its inputs (ADR 0019).
 
 Every project measures it, as every project measures green space: there is no switch.
-The resolver wires the region refs into ``UrbanHeatLoader``.
+The resolver wires the method into every heat loader, and the year into
+``HeatSeasonLoader``, which decides the season the others read.
 """
 
 from __future__ import annotations
@@ -18,6 +19,23 @@ class UrbanHeatConfig(BaseModel):
 
     model_config = _CONFIG
 
+    # Both run legacy's method (ADR 0025): ``legacy_ee`` on Earth Engine, legacy's own
+    # data; ``legacy_open`` formula for formula on open copies of it.
+    method: Literal["legacy_ee", "legacy_open"] = Field(
+        default="legacy_ee",
+        title="Method",
+        json_schema_extra={
+            "x-ui": {
+                "advanced": True,
+                "enumNames": [
+                    "Legacy method on Earth Engine",
+                    "Legacy method on open data",
+                ],
+            }
+        },
+    )
+    """The Earth Engine method needs the server's Earth Engine credential."""
+
     year: int | None = Field(
         default=None,
         ge=2017,
@@ -25,59 +43,4 @@ class UrbanHeatConfig(BaseModel):
         title="Season year",
         json_schema_extra={"x-ui": {"advanced": True}},
     )
-    """Empty: the target year, or the year before if that hot season has not ended."""
-
-    season: Literal["chelsa_tasmax", "fixed"] = Field(
-        default="chelsa_tasmax",
-        title="Hot season",
-        json_schema_extra={
-            "x-ui": {
-                "advanced": True,
-                "enumNames": ["Hottest four months", "Four months from a set month"],
-            }
-        },
-    )
-    """Read from the local climate, or fixed by the month below."""
-
-    season_start_month: int = Field(
-        default=6,
-        ge=1,
-        le=12,
-        title="First month of a fixed season",
-        json_schema_extra={"x-ui": {"advanced": True}},
-    )
-    """A number from 1 to 12, used only with a fixed season."""
-
-    # 1000 is the published scale.
-    scale_m: float = Field(
-        default=1000.0,
-        ge=100,
-        le=10000,
-        title="Averaging square (m)",
-        json_schema_extra={"x-ui": {"advanced": True}},
-    )
-    """Each input is averaged over squares of this side."""
-
-    # ``min_max`` is the published method; ``robust`` is the 5th to 95th percentile.
-    normalisation: Literal["min_max", "robust"] = Field(
-        default="min_max",
-        title="Scoring range",
-        json_schema_extra={
-            "x-ui": {
-                "advanced": True,
-                "enumNames": ["Lowest to highest", "Without the extremes"],
-            }
-        },
-    )
-    """Each input scores 0 to 100 over this range of the city's values."""
-
-    # Under this share a square does not set the range, as a sliver of coast would; it
-    # still scores.
-    min_land_share: float = Field(
-        default=0.5,
-        ge=0,
-        le=1,
-        title="Minimum land",
-        json_schema_extra={"x-ui": {"advanced": True}},
-    )
-    """Squares with less land than this share, from 0 to 1, do not set the range."""
+    """Empty: the latest hot season that has ended, up to the target year."""

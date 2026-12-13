@@ -93,7 +93,7 @@ def _seed_layer(backend: Any) -> list[str]:
             for index, (x, y) in enumerate(_CORNERS)
         ]
     )
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=feature.id,

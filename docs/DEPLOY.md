@@ -171,11 +171,14 @@ registry, so a new administrative route outside them fails the build.
 
 ## Notes
 
-- **Earth Engine for green space.** The default green method (`legacy_ee`, ADR
-  0023) asks Google Earth Engine for the year's NDVI. Set
-  `GHSCI_EARTH_ENGINE__PROJECT` and `GHSCI_EARTH_ENGINE__SERVICE_ACCOUNT_KEY_FILE`
-  before deploying it, or every project's "NDVI, year" step fails and says which
-  setting is missing (the run ends partial; no fallback to open data). Use a Cloud
+- **Earth Engine for green space and urban heat.** The default green method
+  (`legacy_ee`, ADR 0023) asks Google Earth Engine for the year's NDVI, and the
+  default heat method (`legacy_ee`, ADR 0025) for the hot season, both composites and heat's
+  inputs. Set `GHSCI_EARTH_ENGINE__PROJECT` and
+  `GHSCI_EARTH_ENGINE__SERVICE_ACCOUNT_KEY_FILE` before deploying it, or every
+  project's "NDVI, year" and hot-season steps fail and say which setting is missing
+  (the run ends partial; no fallback to open data; a project can set
+  `urban_heat.method: legacy_open` to measure heat without Earth Engine). Use a Cloud
   project registered for Earth Engine as noncommercial with **no billing account
   linked**: then nothing can be charged, and over quota Earth Engine only slows
   down. The service account needs the roles Earth Engine Resource Viewer and
@@ -184,6 +187,14 @@ registry, so a new administrative route outside them fails the build.
   `sudo install -d -o ghsci -g ghsci -m 700 /opt/ghsci/secrets` then
   `sudo install -o ghsci -g ghsci -m 600 ee-key.json /opt/ghsci/secrets/`, and delete
   the copy. `.env` survives deploys, so this is done once.
+- **USGS account for heat's open route (optional).** `GHSCI_USGS__USERNAME` and
+  `GHSCI_USGS__M2M_TOKEN` (an application token with the Machine-to-Machine scope,
+  https://m2m.cr.usgs.gov) let heat's `legacy_open` route read from USGS the
+  Landsat 8 scenes Planetary Computer lacks and legacy's top-of-atmosphere albedo.
+  Without both, the route names the missing scenes and uses surface-reflectance
+  albedo instead. Only projects that set `urban_heat.method: legacy_open` use it.
+  The token is masked in every dump but the hand-off to the worker; keep it in
+  `.env` only.
 - **Same origin ⇒ no CORS.** The browser only ever talks to one origin; client
   code uses relative `/api/...`, so nothing changes moving local → remote.
   `CorsSettings.allow_origins` therefore ships **empty**. CORS governs what
@@ -785,7 +796,8 @@ deploy/install-report-fonts.sh /path/to/fonts
 
 Then set `GHSCI_REPORTING__FONTS_DIR=/path/to/fonts`.
 
-**GRDI is copied by hand, once.** The urban heat index reads SHDI and IMR from CIESIN's
+**GRDI is copied by hand, once.** Under `urban_heat.method: legacy_open` the urban heat
+index reads SHDI and IMR from CIESIN's
 [GRDI v1](https://doi.org/10.7927/3xxe-ap97), which NASA serves behind a login, so a run
 does not fetch it. Download `povmap-grdi-v1_SHDI.tif` and `povmap-grdi-v1_IMR.tif` (110 MB
 together, from the two GeoTIFF zips), and put them in `/opt/ghsci/reference/grdi`, readable by
@@ -794,7 +806,10 @@ outside `data_dir` so that no reset takes it. The next run reads them without an
 restart or re-import, and a file with the wrong sha256 fails that run. Without them the run
 skips SHDI and IMR and names the missing files in its details. Keep this copy on the server:
 the Global Data Lab's terms for the SHDI layer allow non-commercial use, and publishing a copy
-needs its own decision (ADR 0019).
+needs its own decision (ADR 0019). The default `legacy_ee` reads legacy's own copies of
+SHDI and IMR on Earth Engine and needs none of this. `legacy_open` also keeps the
+OpenStreetMap water polygons (864 MB) in the download store, so it needs the cache on
+(`GHSCI_CACHE__ENABLED`, the default).
 
 ### The drain barrier
 

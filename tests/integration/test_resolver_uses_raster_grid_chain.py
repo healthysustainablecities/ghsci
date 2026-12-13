@@ -104,6 +104,7 @@ FULL_CHAIN = [
     "OpenSpaceLoader",
     "NdviYearLoader",
     "GreennessLoader",
+    "HeatSeasonLoader",
     "LandsatHotSeasonLoader",
     "S2HotSeasonLoader",
     "UrbanHeatLoader",
@@ -175,6 +176,7 @@ def test_resolved_sources_keys_cover_the_full_chain(
         "open_space",
         "ndvi_year",
         "greenness",
+        "heat_season",
         "landsat_hot_season",
         "s2_hot_season",
         "urban_heat",
@@ -762,6 +764,7 @@ def test_resolver_extends_chain_when_osm_source_configured(
         "OpenSpaceLoader",
         "NdviYearLoader",
         "GreennessLoader",
+        "HeatSeasonLoader",
         "LandsatHotSeasonLoader",
         "S2HotSeasonLoader",
         "UrbanHeatLoader",
@@ -903,6 +906,7 @@ def test_resolver_wires_gtfs_when_feed_configured(
         "OpenSpaceLoader",
         "NdviYearLoader",
         "GreennessLoader",
+        "HeatSeasonLoader",
         "LandsatHotSeasonLoader",
         "S2HotSeasonLoader",
         "UrbanHeatLoader",
@@ -1526,3 +1530,16 @@ def test_gtfs_window_knobs_that_mean_the_same_thing_do_not_block_apply() -> None
     assert _comparable_knob("date_range", ["20230405", "20230605"]) != _comparable_knob(
         "date_range", ["20230405", "20230606"]
     )
+
+
+@pytest.mark.integration
+def test_heat_season_is_provisioned_and_run(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """Every project runs heat's season: its feature type and source are provisioned."""
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    args = resolve_apply_args(_project_config(raster), pb)
+    assert pb.feature_type.get_by_slug("heat_season").type_slug == "heat_season"
+    assert "heat_season" in args.sources

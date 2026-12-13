@@ -697,3 +697,29 @@ def test_the_areas_read_the_methodology_the_results_were_computed_with(
     )
     runner._context()
     assert seen == [expected]
+
+
+def test_the_report_phase_passes_the_run_s_heat_method(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report credits heat by the method its run recorded."""
+    import ghsci.reports.about as about
+    import ghsci.reports.build as B
+    import ghsci.spatial.snapshots as snapshots
+
+    monkeypatch.setattr(snapshots, "materialize_generation_snapshots", lambda **_: None)
+    root = write_snapshot(
+        tmp_path / "artifacts", REGION_VALUES | {"region_population": 1000.0}
+    )
+    seen: list[Any] = []
+    build_context = B.build_context
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs.get("heat_method"))
+        return build_context(*args, **kwargs)
+
+    monkeypatch.setattr(B, "build_context", spy)
+    monkeypatch.setattr(about, "heat_run_method", lambda b, g: "legacy_open")
+    runner, *_ = _phase(root)
+    runner._context()
+    assert seen == ["legacy_open"]

@@ -73,7 +73,7 @@ def test_rollup_catalog_is_classified_by_shared_execution_pattern() -> None:
     # (``city_profile.RATIOS``), not direct grid kernels.
     # ... + the green space destination's grid access and the grid green cover (2).
     # ... + the 10 heat inputs and the 3 sub-indices, which read observations.
-    assert len(inventory["kernel.direct.grid_cell"]) == 40
+    assert len(inventory["kernel.direct.grid_cell"]) == 38
     assert "grid_sample_point_count" in inventory["relational_feature.count"]
 
 

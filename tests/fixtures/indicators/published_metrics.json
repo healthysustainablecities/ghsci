@@ -1284,10 +1284,10 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "urban_heat_ndbi_cell",
+        "slug": "urban_heat_ndbi",
         "label": "Map grid",
         "unit_label": "NDBI (-1 to 1)",
-        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1311,7 +1311,7 @@
         "slug": "urban_heat_child_dependency_ratio",
         "label": "Map grid",
         "unit_label": "children per 100",
-        "basis_note": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1335,7 +1335,7 @@
         "slug": "urban_heat_exposure_index",
         "label": "Map grid",
         "unit_label": "score (0 to 100)",
-        "basis_note": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1359,7 +1359,7 @@
         "slug": "urban_heat_sensitivity_index",
         "label": "Map grid",
         "unit_label": "score (0 to 100)",
-        "basis_note": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1383,7 +1383,7 @@
         "slug": "urban_heat_guhvi_class",
         "label": "Map grid",
         "unit_label": "class (1 to 5)",
-        "basis_note": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
       }
     ]
   },
@@ -1400,7 +1400,7 @@
         "slug": "urban_heat_local_climate_zone_ordered",
         "label": "Map grid",
         "unit_label": "rank (1 to 17)",
-        "basis_note": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1424,7 +1424,7 @@
         "slug": "urban_heat_infant_mortality_rate",
         "label": "Map grid",
         "unit_label": "deprivation (0 to 100)",
-        "basis_note": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1445,10 +1445,10 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "urban_heat_ndvi_cell",
+        "slug": "urban_heat_ndvi",
         "label": "Map grid",
         "unit_label": "NDVI (-1 to 1)",
-        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1469,10 +1469,10 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "urban_heat_land_surface_temp_c_cell",
+        "slug": "urban_heat_land_surface_temp_c",
         "label": "Map grid",
         "unit_label": "\u00b0C",
-        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1496,7 +1496,7 @@
         "slug": "urban_heat_adaptive_capability_index",
         "label": "Map grid",
         "unit_label": "score (0 to 100)",
-        "basis_note": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1520,7 +1520,7 @@
         "slug": "urban_heat_subnational_hdi",
         "label": "Map grid",
         "unit_label": "deprivation (0 to 100)",
-        "basis_note": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1544,7 +1544,7 @@
         "slug": "pct_urban_heat_guhvi_class_5_most_vulnerable",
         "label": "Map grid",
         "unit_label": "most vulnerable (0 or 100)",
-        "basis_note": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1568,7 +1568,7 @@
         "slug": "pct_urban_heat_guhvi_measured",
         "label": "Map grid",
         "unit_label": "measured (0 or 100)",
-        "basis_note": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1592,7 +1592,7 @@
         "slug": "urban_heat_population_density_per_sqkm",
         "label": "Map grid",
         "unit_label": "people per km\u00b2",
-        "basis_note": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1613,10 +1613,10 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "urban_heat_land_surface_albedo_cell",
+        "slug": "urban_heat_land_surface_albedo",
         "label": "Map grid",
         "unit_label": "albedo (0 to 1)",
-        "basis_note": "Measured directly for this area, not averaged from smaller ones."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1640,7 +1640,7 @@
         "slug": "urban_heat_guhvi",
         "label": "Map grid",
         "unit_label": "score (0 to 100)",
-        "basis_note": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1664,7 +1664,7 @@
         "slug": "urban_heat_vulnerable_pop_pct",
         "label": "Map grid",
         "unit_label": "% of people",
-        "basis_note": "Measured at the scale of the heat method, 1 km unless the project sets another, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
       },
       {
         "grain": "region",

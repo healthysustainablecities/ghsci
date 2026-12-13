@@ -206,6 +206,7 @@ def _item(
             "proj:code": crs,
             "eo:cloud_cover": 10.0,
             "datetime": "2025-06-01T10:00:00Z",
+            "s2:product_uri": product_uri(name),
         },
         "assets": {
             "scl": asset("scl", scl[::2, ::2].astype(np.uint8), 20),
@@ -227,6 +228,55 @@ def clear_strip(
     item = _item(tmp, name, scl, nir * full, 0.1 * full, full)
     item["properties"]["s2:datatake_id"] = "take"
     return item
+
+
+def product_uri(name: str) -> str:
+    return f"S2A_MSIL2A_20250601T100000_N0511_R022_T32TQM_{name}.SAFE"
+
+
+def classi(west_flagged: bool) -> bytes:
+    """A 60 m ``MSK_CLASSI_B00.jp2`` of the square: opaque, cirrus and snow bands; cloud
+    over its west half when ``west_flagged``. 60 m pixels straddle the 200 m line, so
+    the last flagged column ends at 180 m."""
+    size = 7  # 420 m
+    opaque, cirrus = np.zeros((2, size, size), np.uint8)
+    if west_flagged:
+        opaque[:, :2] = 1  # 0-120 m
+        cirrus[:, 2] = 1  # 120-180 m
+    with rasterio.MemoryFile() as memory:
+        with memory.open(
+            driver="JP2OpenJPEG",
+            width=size,
+            height=size,
+            count=3,
+            dtype="uint8",
+            crs=CRS,
+            transform=from_origin(WEST, NORTH, 60, 60),
+            QUALITY=100,
+            REVERSIBLE=True,
+        ) as dst:
+            dst.write(np.stack([opaque, cirrus, np.zeros_like(opaque)]))
+        return bytes(memory.read())
+
+
+def classi_key(name: str) -> str:
+    """Where the public bucket holds a scene's ``MSK_CLASSI``."""
+    granule = "GRANULE/L2A_T32TQM/QI_DATA/MSK_CLASSI_B00.jp2"
+    return f"L2/tiles/32/T/QM/{product_uri(name)}/{granule}"
+
+
+def fake_bucket(objects: dict[str, bytes]) -> Any:
+    """``httpx.get`` against the public bucket holding ``objects`` by key."""
+
+    def get(url: str, *, timeout: float, params: Any = None) -> httpx.Response:
+        request = httpx.Request("GET", url)
+        if params is None:
+            key = url.split("gcp-public-data-sentinel-2/")[1]
+            return httpx.Response(200, content=objects[key], request=request)
+        names = [{"name": k} for k in objects if k.startswith(params["prefix"])]
+        return httpx.Response(200, json={"items": names}, request=request)
+
+    return get
 
 
 def scenes(tmp: Path) -> list[dict[str, Any]]:
@@ -386,7 +436,10 @@ def worldpop_download(urls: list[str]) -> Any:
     def download(url: str, dest: Path, *, timeout_s: float) -> None:
         urls.append(url)
         age = re.search(r"_t_(\d\d)_", url)
-        assert age is not None
+        if age is None:  # the total population
+            assert "_pop_" in url
+            _west_pixel(dest, sum(AGE_PEOPLE.values()))
+            return
         _west_pixel(dest, AGE_PEOPLE[int(age[1])])
 
     return download
@@ -438,6 +491,7 @@ def landsat_scene(
     north: float = NORTH,
     crs: str = CRS,
     size: int = LANDSAT_SIZE,
+    platform: str = "landsat-9",
 ) -> dict[str, Any]:
     """A Landsat scene of the square, by default clear, one temperature and one
     reflectance everywhere; its grid on the item, as Planetary Computer gives it."""
@@ -453,9 +507,11 @@ def landsat_scene(
             for band in ("blue", "red", "nir08", "swir16", "swir22")
         },
     }
+    scene = f"LC0{platform[-1]}_{category}"
     return {
-        "id": f"LC09_{category}",
+        "id": scene,
         "properties": {
+            "platform": platform,
             "proj:code": crs,
             "proj:transform": [30, 0, west, 0, -30, north],
             "proj:shape": [size, size],
@@ -465,7 +521,7 @@ def landsat_scene(
         "assets": {
             band: {
                 "href": _tif(
-                    tmp / f"{category}_{band}.tif",
+                    tmp / f"{scene}_{band}.tif",
                     pixels.astype(np.uint16),
                     30,
                     west=west,
@@ -476,29 +532,6 @@ def landsat_scene(
             for band, pixels in bands.items()
         },
     }
-
-
-def chelsa_months(tmp: Path, hottest_first: int) -> str:
-    """Twelve months of a world of one temperature each, warmest in the four months
-    from ``hottest_first``, and a nodata sea west of 0°; the URL template to read them."""
-    for month in range(1, 13):
-        warm = (month - hottest_first) % 12 < 4
-        pixels = np.full((180, 360), 3100 if warm else 2900, np.int16)
-        pixels[:, :180] = -32768
-        with rasterio.open(
-            tmp / f"tasmax_{month:02d}.tif",
-            "w",
-            driver="GTiff",
-            width=360,
-            height=180,
-            count=1,
-            dtype="int16",
-            crs="EPSG:4326",
-            transform=from_origin(-180, 90, 1, 1),
-            nodata=-32768,
-        ) as dst:
-            dst.write(pixels, 1)
-    return str(tmp / "tasmax_{month:02d}.tif")
 
 
 # ---- Shared set-ups and the value pins (tests/unit/test_imagery_value_pins.py) ----
@@ -685,46 +718,6 @@ def run_green(
     return run_green_with_layer(tmp_path, upstreams, cache_dir=cache_dir, **params)[1]
 
 
-def run_heat_with_layers(
-    tmp_path: Path,
-    upstreams: dict[str, Any],
-    *,
-    cache_dir: Path | None = None,
-    update: dict[str, Any] | None = None,
-    **params: Any,
-) -> tuple[dict[str, CuratedWriteBatch], CuratedWriteBatch]:
-    """The two hot-season layers, then heat on them: each loader gets its own
-    parameters out of ``params``, and every context ``update`` (a forced refresh,
-    an update mode). Returns the layers' batches by role, and heat's."""
-    from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader, UrbanHeatLoaderParams
-
-    loaders = hot_season_loaders()
-    own, *of_layers = split(
-        params, UrbanHeatLoaderParams, *(loader.PARAMS for loader in loaders.values())
-    )
-    layers = {
-        role: loader().derive(
-            hot_season_context(
-                tmp_path, role, cache_dir=cache_dir, **of_layer
-            ).model_copy(update=update or {}),
-            {"region": upstreams["region"]},
-        )
-        for (role, loader), of_layer in zip(loaders.items(), of_layers, strict=True)
-    }
-    heat = UrbanHeatLoader().derive(
-        context(tmp_path, cache_dir=cache_dir, **own).model_copy(update=update or {}),
-        upstreams | {role: layer_upstream(batch) for role, batch in layers.items()},
-    )
-    return layers, heat
-
-
-def run_heat(
-    tmp_path: Path, upstreams: dict[str, Any], **params: Any
-) -> CuratedWriteBatch:
-    """Heat's observations for ``upstreams``: the one call the pins go through."""
-    return run_heat_with_layers(tmp_path, upstreams, **params)[1]
-
-
 def pinned(
     batch: CuratedWriteBatch,
     upstreams: dict[str, Any],
@@ -826,46 +819,3 @@ HOT_SEASON_TYPE_IDS = {
     "landsat_hot_season": FeatureTypeId(UUID(int=0x4C414E44)),
     "s2_hot_season": FeatureTypeId(UUID(int=0x53324853)),
 }
-
-
-def hot_season_loaders() -> dict[str, Any]:
-    from ghsci.loaders.builtins.hot_season import (
-        LandsatHotSeasonLoader,
-        S2HotSeasonLoader,
-    )
-
-    return {
-        "landsat_hot_season": LandsatHotSeasonLoader,
-        "s2_hot_season": S2HotSeasonLoader,
-    }
-
-
-def hot_season_context(
-    tmp_path: Path,
-    role: str,
-    *,
-    cache_dir: Path | None = None,
-    cache_catalog_path: Path | None = None,
-    **params: Any,
-) -> LoaderContext:
-    """``context`` for one hot-season layer loader: its feature type is a parameter."""
-    return context(
-        tmp_path,
-        cache_dir=cache_dir,
-        cache_catalog_path=cache_catalog_path,
-        feature_type_id=str(HOT_SEASON_TYPE_IDS[role]),
-        **params,
-    )
-
-
-def run_hot_season(
-    tmp_path: Path, upstreams: dict[str, Any], **params: Any
-) -> dict[str, CuratedWriteBatch]:
-    """Both hot-season layers, by role, on parameters both take."""
-    return {
-        role: loader().derive(
-            hot_season_context(tmp_path, role, **params),
-            {"region": upstreams["region"]},
-        )
-        for role, loader in hot_season_loaders().items()
-    }

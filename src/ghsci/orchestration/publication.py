@@ -50,6 +50,21 @@ if TYPE_CHECKING:
 _log = logging.getLogger("ghsci.orchestration")
 
 
+def _tile_attributions(project: Any, data_generation: str) -> list[str]:
+    """The data credits a generation's tile archives carry: each source row's
+    attribution (or title), urban heat's by the method its run used."""
+    from ghsci.catalog.attribution import generation_sources
+
+    try:
+        rows = generation_sources(project, data_generation)
+    except Exception:  # noqa: BLE001 - never fail a tile build over metadata
+        return []
+    return [
+        str(getattr(r, "attribution", None) or getattr(r, "title", None) or "").strip()
+        for r in rows
+    ]
+
+
 @dataclass(frozen=True)
 class ServingArtifactConfig:
     """Operator knobs for serving-artifact publication, as one value.
@@ -257,6 +272,7 @@ class RunArtifactPublisher:
             started = time.perf_counter()
             try:
                 materialize_pmtiles(
+                    attributions=_tile_attributions(self._project, data_generation),
                     project_backend=self._project,
                     artifact_root=artifact_root,
                     data_generation=data_generation,

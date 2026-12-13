@@ -71,7 +71,7 @@ def _seed_grid(
             for handle, lon, lat, _ in cells
         ]
     )
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             _obs_write(feature_id=feature.id, src_id=src, run_id=run, value_numeric=pop)
             for feature, (_, _, _, pop) in zip(features, cells, strict=True)
@@ -167,7 +167,7 @@ def test_a_changed_population_replaces_the_pyramid(project_backend: Any) -> None
     assert before is not None
 
     _, src, run = _seed(project_backend)
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [
             _obs_write(
                 feature_id=features[0].id, src_id=src, run_id=run, value_numeric=99.0

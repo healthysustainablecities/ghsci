@@ -397,6 +397,7 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
     online = {
         "ndvi_year",
         "greenness",
+        "heat_season",
         "landsat_hot_season",
         "s2_hot_season",
         "urban_heat",

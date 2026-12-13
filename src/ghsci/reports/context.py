@@ -227,11 +227,13 @@ class ReportImagery(BaseModel):
     landsat_scenes: int | None = None
     sentinel2_scenes: int | None = None
     climate_zones: str | None = None
-    """The local climate zone map's version."""
+    """The local climate zone map's version, or "Earth Engine"."""
     age_structure: str | None = None
-    """WorldPop's release and year."""
+    """WorldPop's release and year, or "Earth Engine"."""
     deprivation: str | None = None
-    """GRDI's version; None where the deployment has no copy."""
+    """Where SHDI and IMR were read: "GRDI <version>" under ``legacy_open``, legacy's
+    GUHVI assets on Earth Engine under ``legacy_ee``; None where ``legacy_open``'s
+    deployment has no GRDI copy."""
 
 
 class ReportAbout(BaseModel):

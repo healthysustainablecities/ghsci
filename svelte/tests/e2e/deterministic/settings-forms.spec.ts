@@ -23,25 +23,19 @@ async function sentDrafts(page: Page, section: string): Promise<() => unknown> {
 test('urban heat shows its defaults and an edit reaches the draft', async ({ page }) => {
 	const last = await sentDrafts(page, 'urban_heat');
 	// what the draft leaves to the backend shows the backend's default
-	await expect(page.getByLabel('Minimum land')).toHaveValue('0.5');
-	await expect(page.getByLabel('Averaging square (m)')).toHaveValue('1000');
-	await expect(page.getByRole('combobox', { name: 'Scoring range' })).toContainText(
-		'Lowest to highest'
+	await expect(page.getByRole('combobox', { name: 'Method' })).toContainText(
+		'Legacy method on Earth Engine'
 	);
+	await expect(page.getByLabel('Season year')).toHaveValue('');
 	// every project measures it: no switch, and with no other field to fold the
 	// rest behind, no Advanced settings either
 	await expect(page.getByRole('checkbox', { name: 'Measure urban heat' })).toHaveCount(0);
 	await expect(page.getByText('Advanced settings')).toHaveCount(0);
 	await expectNoViolations(page, 'urban heat');
 
-	await page.getByLabel('Minimum land').fill('0.25');
-	await expect.poll(last).toEqual({
-		season: 'chelsa_tasmax',
-		season_start_month: 6,
-		scale_m: 1000,
-		normalisation: 'min_max',
-		min_land_share: 0.25
-	});
+	await page.getByRole('combobox', { name: 'Method' }).click();
+	await page.getByRole('option', { name: 'Legacy method on open data' }).click();
+	await expect.poll(last).toMatchObject({ method: 'legacy_open' });
 });
 
 test('green space shows its defaults and every edit reaches the draft', async ({ page }) => {

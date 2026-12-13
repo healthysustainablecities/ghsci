@@ -11,6 +11,7 @@ suite's ``[postgres]`` leg is the completeness check.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from typing import Any
 
@@ -125,7 +126,7 @@ class PostgresProjectBackend:
         """Nothing to close. The connections belong to the pool, which belongs
         to the global backend."""
 
-    def apply_curated_write_batch(self, batch: Any) -> dict[str, list[Any]]:
+    def apply_curated_write_batch(self, batch: Any) -> Mapping[str, list[Any]]:
         """Features, observations and relationships from one loader step, applied
         as one unit.
 
@@ -142,6 +143,7 @@ class PostgresProjectBackend:
         from ghsci.storage.curated_batch import apply_row_batch
         from ghsci_server.storage_postgres.columnar_apply import apply_columnar_batch
 
+        applied: Mapping[str, list[Any]]
         try:
             if isinstance(batch, ColumnarCuratedBatch):
                 applied = apply_columnar_batch(self, batch)

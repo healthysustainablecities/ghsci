@@ -271,6 +271,8 @@ extend-exclude = [
     ".venv",
     "build",
     "dist",
+    # The parity study's frozen statistics, byte for byte: a test holds its sha256.
+    "src/ghsci/testing/parity_stats.py",
 ]
 
 [tool.ruff.lint]
@@ -299,6 +301,8 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+# The testing notebooks report what they find: printing is their output.
+"testing/*.ipynb" = ["T20"]
 # Tests may use prints during debugging. The security rules they trip are
 # fixtures: test passwords and keys, seeded random data, /tmp paths in asserted
 # strings, a bare `git`, a server bound to every interface on purpose, SQL built
@@ -615,6 +619,26 @@ source_modules = ["ghsci.loaders.builtins"]
 forbidden_modules = ["ghsci.orchestration"]
 allow_indirect_imports = true
 
+# Heat's imagery is pixel and grid arithmetic: the loaders call it, never the reverse
+# (imagery.layers is the loaders' glue). Indirect is allowed: modis -> chelsa reaches
+# the artifact cache lazily.
+[[tool.importlinter.contracts]]
+name = "heat imagery does not import the loaders"
+type = "forbidden"
+source_modules = [
+    "ghsci.imagery.ee_emulation",
+    "ghsci.imagery.heat_ee",
+    "ghsci.imagery.heat_inputs",
+    "ghsci.imagery.legacy_grid",
+    "ghsci.imagery.legacy_heat",
+    "ghsci.imagery.legacy_heat_index",
+    "ghsci.imagery.legacy_heat_inputs",
+    "ghsci.imagery.modis",
+    "ghsci.imagery.usgs",
+]
+forbidden_modules = ["ghsci.loaders", "ghsci.imagery.layers"]
+allow_indirect_imports = true
+
 [tool.mypy]
 python_version = "3.12"
 strict = true
@@ -660,3 +684,14 @@ module = [
     "httplib2.*",
 ]
 ignore_missing_imports = true
+
+# The parity study's own statistics file, kept byte for byte (its sha256 is checked in
+# tests/unit/test_parity_stats.py): it is not typed, and typing it would change it.
+[[tool.mypy.overrides]]
+module = ["ghsci.testing.parity_stats"]
+ignore_errors = true
+
+# Its one caller, the comparison with legacy, calls those untyped functions.
+[[tool.mypy.overrides]]
+module = ["ghsci.testing.legacy_reference"]
+disallow_untyped_calls = false

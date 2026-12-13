@@ -22,7 +22,8 @@ The sources are the project's ``catalog.data_source`` rows, by role:
   catalog holds a single GTFS row for all the feeds, frozen with the first feed
   the project registered, so the feeds are read from the settings the
   generation was computed with; without them none is credited.
-- **satellite imagery** (green space, urban heat): as registered.
+- **satellite imagery** (green space, urban heat): as registered; urban heat by
+  the method its run used (``imagery_datasets.heat_citation``).
 - **reference benchmarks** (the 25-city walkability reference): as registered.
 
 Region and the derived chain links (network, sample points, POIs, open space)
@@ -258,6 +259,31 @@ def project_credits(
     return list(dict.fromkeys(credits))
 
 
+def generation_sources(
+    project_backend: Any, data_generation: str | None
+) -> list[DataSourceRow]:
+    """The project's source rows as the figures of ``data_generation`` were made:
+    urban heat's row follows the settings, so it is credited by the method its run
+    used (a method this release does not know keeps the row as registered)."""
+    from ghsci.catalog.imagery_datasets import HEAT_METHOD_DATASETS, heat_citation
+
+    rows = list(project_backend.source_catalog.list())
+    for i, row in enumerate(rows):
+        if row.slot_name != "urban_heat":
+            continue
+        heat = run_of(project_backend, row, data_generation)
+        method = (heat.details_json or {}).get("method") if heat is not None else None
+        if method in HEAT_METHOD_DATASETS:
+            cited = heat_citation(str(method))
+            rows[i] = row.model_copy(
+                update={
+                    "attribution": cited["attribution"],
+                    "license": cited["license"],
+                }
+            )
+    return rows
+
+
 def read_credits(
     project_backend: Any,
     *,
@@ -270,7 +296,7 @@ def read_credits(
     The population run is :func:`run_of` the population slot."""
     from ghsci.catalog.resolution import resolve_source_selection
 
-    rows = project_backend.source_catalog.list()
+    rows = generation_sources(project_backend, data_generation)
     population = next((r for r in rows if r.integration_role == "population"), None)
     run = run_of(project_backend, population, data_generation) if population else None
     return project_credits(
@@ -337,6 +363,7 @@ __all__ = [
     "Credit",
     "CreditRole",
     "credits_metadata",
+    "generation_sources",
     "doi_in",
     "generation_runs",
     "osm_replication_timestamp",

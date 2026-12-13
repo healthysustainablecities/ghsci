@@ -84,7 +84,7 @@ def _seed(backend: Any) -> list[Any]:
             for index in range(len(_POPULATIONS))
         ]
     )
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=feature.id,

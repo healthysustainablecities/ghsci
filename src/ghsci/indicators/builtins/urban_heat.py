@@ -1,29 +1,21 @@
-"""The urban heat vulnerability index, GUHVI (ADR 0019): from ``UrbanHeatLoader``'s
-inputs to scores, sub-indices, the index, classes and the most vulnerable fifth.
+"""The urban heat vulnerability index, GUHVI (ADR 0019), as ``UrbanHeatLoader``
+computes it by legacy's method (branch ``earth-engine``): its ten inputs on each grid
+cell, the three sub-indices, the index and its class, each published as the loader
+wrote it. Only the share of people in the most vulnerable class and the share with an
+index are computed here.
 
-Each row of :data:`HEAT_INPUTS` is one input and how it scores, so the table is the
-method. An input scores 0 to 100 within the city, over a range taken from the cells
-inside the region whose squares are mostly land (``heat_min_land_share``): a sliver of
-coast would otherwise set the city's coolest value and squeeze every other cell. Every
-cell still scores, clamped to that range. Three inputs have a fixed range of 0 to 100.
-
-A sub-index is the mean of its pillar's scores, the index is the mean of the three
-sub-indices, and classes are the city's quintiles of the index. A cell without all three
-sub-indices has no index. Nobody living in a cell scores 0 where the input describes
-people. The directions and equal weights are legacy's (branch ``earth-engine``).
+The loader does the scoring; this module reads observations only, and imports nothing
+of the loaders but ``_heat_keys`` (the indicators' code hash follows their imports).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal
-
-import numpy as np
+from typing import Any
 
 from ghsci.indicators._analysed_cells import PLANAR_FRACTION_ATTRIBUTE
 from ghsci.indicators._metric_labels import MetricLabel, Topic
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
-from ghsci.indicators.builtins._params import HeatIndexParams
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     FeatureAttributeInput,
@@ -32,20 +24,15 @@ from ghsci.indicators.idl import (
     IndicatorResultInput,
     ObservationInput,
 )
-from ghsci.loaders.builtins._heat_keys import OWN_PIXELS
+from ghsci.loaders.builtins._heat_keys import INPUT_COLUMNS, LEGACY_RESULT_KEYS
 
-Pillar = Literal["exposure", "sensitivity", "adaptive_capability"]
-
-_LAND_SHARE = "heat_land_share"
 _SCORE = "score (0 to 100)"
-_ROBUST_PERCENTILES = (5, 95)
-_QUINTILES = (20, 40, 60, 80)
 _MOST_VULNERABLE_CLASS = 5
 
 
 @dataclass(frozen=True)
 class HeatInput:
-    """One input of the index, its published form and how it scores."""
+    """One input of the index and its published form."""
 
     key: str
     """The ``UrbanHeatLoader`` observation."""
@@ -53,30 +40,13 @@ class HeatInput:
     name: str
     unit: str
     publication: MetricLabel
-    pillar: Pillar
     valid_min: float | None = None
     valid_max: float | None = None
-    reversed: bool = False
-    """A higher value lowers the score: reflective, vegetated ground stays cooler."""
-    fixed_range: bool = False
-    """Scores on 0 to 100 as it stands, not on the city's range."""
-    nobody_is_zero: bool = False
-    """A cell with no value has nobody in it, so it scores 0."""
-    own_pixels: bool = False
-    """A satellite layer, finer than the squares the index is defined on: its
-    published map is the cell's own pixels (``own_slug``), while the index, the city
-    figure and the custom areas' go on reading the squares' value, under ``slug``.
-    Both are one metric (``slug`` is its family)."""
-
-    @property
-    def own_slug(self) -> str:
-        return f"{self.slug}{OWN_PIXELS}"
 
 
 HEAT_INPUTS = (
     HeatInput(
-        key="lst_c",
-        own_pixels=True,
+        key=INPUT_COLUMNS["lst"][0],
         slug="urban_heat_land_surface_temp_c",
         name="Grid cell land surface temperature",
         unit="celsius",
@@ -85,11 +55,9 @@ HEAT_INPUTS = (
             summary="How hot the ground gets in the hottest four months.",
             unit_label="°C",
         ),
-        pillar="exposure",
     ),
     HeatInput(
-        key="albedo",
-        own_pixels=True,
+        key=INPUT_COLUMNS["lsa"][0],
         slug="urban_heat_land_surface_albedo",
         name="Grid cell land surface albedo",
         unit="fraction",
@@ -98,12 +66,9 @@ HEAT_INPUTS = (
             summary="How much sunlight the ground reflects.",
             unit_label="albedo (0 to 1)",
         ),
-        pillar="sensitivity",
-        reversed=True,
     ),
     HeatInput(
-        key="ndvi_hot",
-        own_pixels=True,
+        key=INPUT_COLUMNS["ndvi"][0],
         slug="urban_heat_ndvi",
         name="Grid cell hot-season NDVI",
         unit="index",
@@ -112,14 +77,11 @@ HEAT_INPUTS = (
             summary="How green the land is in the hottest four months.",
             unit_label="NDVI (-1 to 1)",
         ),
-        pillar="sensitivity",
         valid_min=-1.0,
         valid_max=1.0,
-        reversed=True,
     ),
     HeatInput(
-        key="ndbi",
-        own_pixels=True,
+        key=INPUT_COLUMNS["ndbi"][0],
         slug="urban_heat_ndbi",
         name="Grid cell hot-season NDBI",
         unit="index",
@@ -128,12 +90,11 @@ HEAT_INPUTS = (
             summary="How built-up the land looks from above.",
             unit_label="NDBI (-1 to 1)",
         ),
-        pillar="sensitivity",
         valid_min=-1.0,
         valid_max=1.0,
     ),
     HeatInput(
-        key="lcz_rank",
+        key=INPUT_COLUMNS["lcz"][0],
         slug="urban_heat_local_climate_zone_ordered",
         name="Grid cell local climate zone rank",
         unit="index",
@@ -142,12 +103,11 @@ HEAT_INPUTS = (
             summary="How much heat the local climate zone keeps.",
             unit_label="rank (1 to 17)",
         ),
-        pillar="sensitivity",
         valid_min=1.0,
         valid_max=17.0,
     ),
     HeatInput(
-        key="pop_density",
+        key=INPUT_COLUMNS["popd"][0],
         slug="urban_heat_population_density_per_sqkm",
         name="Grid cell population density at the heat scale",
         unit="people_per_km2",
@@ -156,11 +116,10 @@ HEAT_INPUTS = (
             summary="How many people live in and around an area.",
             unit_label="people per km²",
         ),
-        pillar="sensitivity",
         valid_min=0.0,
     ),
     HeatInput(
-        key="popv_pct",
+        key=INPUT_COLUMNS["popv"][0],
         slug="urban_heat_vulnerable_pop_pct",
         name="Grid cell share of people under 5 or 65 and over",
         unit="percent_0_100",
@@ -169,13 +128,11 @@ HEAT_INPUTS = (
             summary="People under 5 or aged 65 and over.",
             unit_label="% of people",
         ),
-        pillar="sensitivity",
         valid_min=0.0,
         valid_max=100.0,
-        nobody_is_zero=True,
     ),
     HeatInput(
-        key="cdr",
+        key=INPUT_COLUMNS["cdr"][0],
         slug="urban_heat_child_dependency_ratio",
         name="Grid cell child dependency ratio",
         unit="percent",
@@ -184,13 +141,10 @@ HEAT_INPUTS = (
             summary="Children under 15 for every 100 people of working age.",
             unit_label="children per 100",
         ),
-        pillar="adaptive_capability",
         valid_min=0.0,
-        fixed_range=True,
-        nobody_is_zero=True,
     ),
     HeatInput(
-        key="shdi",
+        key=INPUT_COLUMNS["shdi"][0],
         slug="urban_heat_subnational_hdi",
         name="Grid cell subnational human development deprivation",
         unit="score_0_100",
@@ -199,13 +153,11 @@ HEAT_INPUTS = (
             summary="How far the area falls short on health, schooling and income.",
             unit_label="deprivation (0 to 100)",
         ),
-        pillar="adaptive_capability",
         valid_min=0.0,
         valid_max=100.0,
-        fixed_range=True,
     ),
     HeatInput(
-        key="imr",
+        key=INPUT_COLUMNS["imr"][0],
         slug="urban_heat_infant_mortality_rate",
         name="Grid cell infant mortality deprivation",
         unit="score_0_100",
@@ -214,27 +166,29 @@ HEAT_INPUTS = (
             summary="How high infant mortality is in the area.",
             unit_label="deprivation (0 to 100)",
         ),
-        pillar="adaptive_capability",
         valid_min=0.0,
         valid_max=100.0,
-        fixed_range=True,
     ),
 )
 
 
 @dataclass(frozen=True)
 class HeatIndex:
-    """A sub-index: the mean of its pillar's scores."""
+    """One of legacy's results: a sub-index, the index or its class."""
 
-    pillar: Pillar
+    key: str
+    """The ``UrbanHeatLoader`` observation (``LEGACY_RESULT_KEYS``)."""
     slug: str
     name: str
     publication: MetricLabel
+    unit: str = "score_0_100"
+    valid_min: float = 0.0
+    valid_max: float = 100.0
 
 
 HEAT_SUB_INDICES = (
     HeatIndex(
-        pillar="exposure",
+        key=LEGACY_RESULT_KEYS["hei"],
         slug="urban_heat_exposure_index",
         name="Grid cell heat exposure index",
         publication=MetricLabel(
@@ -244,7 +198,7 @@ HEAT_SUB_INDICES = (
         ),
     ),
     HeatIndex(
-        pillar="sensitivity",
+        key=LEGACY_RESULT_KEYS["hsi"],
         slug="urban_heat_sensitivity_index",
         name="Grid cell heat sensitivity index",
         publication=MetricLabel(
@@ -254,7 +208,7 @@ HEAT_SUB_INDICES = (
         ),
     ),
     HeatIndex(
-        pillar="adaptive_capability",
+        key=LEGACY_RESULT_KEYS["aci"],
         slug="urban_heat_adaptive_capability_index",
         name="Grid cell limited adaptive capability index",
         publication=MetricLabel(
@@ -270,94 +224,31 @@ CLASS_SLUG = "urban_heat_guhvi_class"
 MOST_VULNERABLE_SLUG = "pct_urban_heat_guhvi_class_5_most_vulnerable"
 MEASURED_SLUG = "pct_urban_heat_guhvi_measured"
 
-
-def _is_inside(share: float | None, ctx: IndicatorContext) -> bool:
-    """Whether a cell counts as the city: unknown is not small, as in
-    ``_analysed_cells``, and a methodology with no minimum takes any share."""
-    if share is None:
-        return True
-    minimum = ctx.methodology.grid_cell_min_inside
-    return share > 0 if minimum is None else share >= minimum
-
-
-def _range(
-    values: np.ndarray, reference: np.ndarray, params: HeatIndexParams
-) -> tuple[float, float] | None:
-    """The city's range of an input, from the cells in ``reference``; ``None`` without
-    two different values, which an input cannot score on."""
-    held = values[reference & np.isfinite(values)]
-    if held.size == 0:
-        return None
-    if params.heat_normalisation == "robust":
-        low, high = np.percentile(held, _ROBUST_PERCENTILES)
-    else:
-        low, high = held.min(), held.max()
-    return (float(low), float(high)) if high > low else None
-
-
-def heat_scores(
-    spec: HeatInput,
-    values: np.ndarray,
-    bounds: tuple[float, float] | None,
-) -> np.ndarray:
-    """``values`` on 0 to 100 over ``bounds``, reversed if the input asks, clamped; NaN
-    where an input has no value, or 0 if that means nobody lives there."""
-    if bounds is None:
-        scores = np.full(values.shape, np.nan)
-    else:
-        low, high = bounds
-        scale = (high - values if spec.reversed else values - low) / (high - low)
-        scores = np.clip(scale * 100, 0, 100)
-    return np.where(np.isnan(values), 0.0, scores) if spec.nobody_is_zero else scores
-
-
-def _pillar_kernel(index: HeatIndex) -> KernelBody:
-    specs = [s for s in HEAT_INPUTS if s.pillar == index.pillar]
-
-    def kernel(
-        ctx: IndicatorContext, inputs: dict[str, Any], params: Any
-    ) -> IndicatorResultBatch:
-        cells = sorted({cell for spec in specs for cell in inputs[spec.key]}, key=str)
-        scored = any(not spec.fixed_range for spec in specs)
-        reference = np.ones(len(cells), bool)
-        if scored:
-            inside, valid = inputs["inside"], inputs[_LAND_SHARE]
-            reference = np.array(
-                [
-                    _is_inside(inside.get(cell), ctx)
-                    and (valid.get(cell) or 0.0) >= params.heat_min_land_share
-                    for cell in cells
-                ],
-                bool,
-            )
-        scores = []
-        ranges: dict[str, tuple[float, float] | None] = {}
-        for spec in specs:
-            rows = inputs[spec.key]
-            values = np.array(
-                [np.nan if rows.get(c) is None else rows[c] for c in cells], float
-            )
-            bounds = (
-                (0.0, 100.0) if spec.fixed_range else _range(values, reference, params)
-            )
-            ranges[spec.key] = bounds
-            scores.append(heat_scores(spec, values, bounds))
-        stack = np.stack(scores)
-        with_score = np.isfinite(stack).any(axis=0)
-        means = (
-            np.nansum(stack, axis=0)[with_score]
-            / np.isfinite(stack).sum(axis=0)[with_score]
-        )
-        return IndicatorResultBatch(
-            feature_ids=[c for c, kept in zip(cells, with_score, strict=True) if kept],
-            values=[float(v) for v in means],
-            lineage_json={
-                "ranges": ranges,
-                "cells_setting_the_range": int(reference.sum()),
-            },
-        )
-
-    return kernel
+_INDEX = (
+    HeatIndex(
+        key=LEGACY_RESULT_KEYS["guhvi"],
+        slug=GUHVI_SLUG,
+        name="Grid cell urban heat vulnerability index",
+        publication=MetricLabel(
+            label="Urban heat vulnerability",
+            summary="How vulnerable an area is to heat compared with the rest of the city.",
+            unit_label=_SCORE,
+        ),
+    ),
+    HeatIndex(
+        key=LEGACY_RESULT_KEYS["guhvi_class"],
+        slug=CLASS_SLUG,
+        name="Grid cell urban heat vulnerability class",
+        publication=MetricLabel(
+            label="Heat vulnerability class",
+            summary="The city's areas in five equal groups, 5 being the most vulnerable.",
+            unit_label="class (1 to 5)",
+        ),
+        unit="index",
+        valid_min=1.0,
+        valid_max=5.0,
+    ),
+)
 
 
 def _raw_kernel(key: str) -> KernelBody:
@@ -375,13 +266,18 @@ def _raw_kernel(key: str) -> KernelBody:
     return kernel
 
 
-def _observed(
-    spec: HeatInput, key: str, **spec_fields: Any
-) -> tuple[dict[str, Any], KernelBody]:
+def _build(spec: HeatInput | HeatIndex) -> tuple[dict[str, Any], KernelBody]:
     """One observation of ``UrbanHeatLoader`` on each grid cell, as it was written."""
     return dict(
+        publication=spec.publication,
+        slug=spec.slug,
+        name=spec.name,
+        description=(
+            f"The {spec.key!r} observation of ``UrbanHeatLoader`` on each grid cell, "
+            "by legacy's method."
+        ),
         category=Topic.URBAN_HEAT,
-        version="1",
+        version="2",
         computation_kind="direct",
         result_grain="grid_cell",
         value_type="numeric",
@@ -391,193 +287,17 @@ def _observed(
         aggregation_method="weighted_mean",
         inputs={
             "value": ObservationInput(
-                attribute_key=key,
+                attribute_key=spec.key,
                 feature_type_slug="grid_cell",
                 projection="values",
             ),
         },
-        **spec_fields,
-    ), _raw_kernel(key)
+    ), _raw_kernel(spec.key)
 
 
-def _build_raw(spec: HeatInput) -> tuple[dict[str, Any], KernelBody]:
-    return _observed(
-        spec,
-        spec.key,
-        # a satellite layer is published on the cell's own pixels (``_build_own``)
-        publication=None if spec.own_pixels else spec.publication,
-        slug=spec.slug,
-        name=spec.name,
-        description=(
-            f"The {spec.key!r} observation of ``UrbanHeatLoader`` on each grid cell, "
-            "one input of the urban heat vulnerability index"
-            + (", on the squares of the index." if spec.own_pixels else ".")
-        ),
-    )
-
-
-def _build_own(spec: HeatInput) -> tuple[dict[str, Any], KernelBody]:
-    """The map of a satellite input: what the layer shows in each cell itself. The
-    index does not read it; the squares' value (``_build_raw``) is the method's."""
-    key = f"{spec.key}{OWN_PIXELS}"
-    return _observed(
-        spec,
-        key,
-        publication=spec.publication,
-        slug=spec.own_slug,
-        # one metric with the squares' value: this is its map, that its city figure
-        metric_family=spec.slug,
-        name=f"{spec.name}, on the cell's own pixels",
-        description=(
-            f"The {key!r} observation of ``UrbanHeatLoader``: the layer's land "
-            "pixels averaged over each grid cell itself. For looking at the input; "
-            f"the index reads {spec.slug!r}, on its squares."
-        ),
-    )
-
-
-def _build_index(index: HeatIndex) -> tuple[dict[str, Any], KernelBody]:
-    specs = [s for s in HEAT_INPUTS if s.pillar == index.pillar]
-    scored = any(not spec.fixed_range for spec in specs)
-    inputs: dict[str, Any] = {
-        spec.key: ObservationInput(
-            attribute_key=spec.key,
-            feature_type_slug="grid_cell",
-            projection="values_with_nulls" if spec.nobody_is_zero else "values",
-        )
-        for spec in specs
-    }
-    if scored:
-        inputs[_LAND_SHARE] = ObservationInput(
-            attribute_key=_LAND_SHARE,
-            feature_type_slug="grid_cell",
-            projection="values",
-        )
-        inputs["inside"] = FeatureAttributeInput(
-            feature_type_slug="grid_cell", attribute_key=PLANAR_FRACTION_ATTRIBUTE
-        )
-    return dict(
-        publication=index.publication,
-        slug=index.slug,
-        name=index.name,
-        description=(
-            "The mean of the 0 to 100 scores of: "
-            f"{', '.join(spec.key for spec in specs)}. Higher is more vulnerable."
-        ),
-        category=Topic.URBAN_HEAT,
-        version="1",
-        computation_kind="direct",
-        result_grain="grid_cell",
-        value_type="numeric",
-        unit="score_0_100",
-        valid_min=0.0,
-        valid_max=100.0,
-        aggregation_method="weighted_mean",
-        **({"parameters": HeatIndexParams} if scored else {}),
-        inputs=inputs,
-    ), _pillar_kernel(index)
-
-
-_RAW = register_from_table(HEAT_INPUTS, _build_raw, module=__name__)
-_OWN = register_from_table(
-    [spec for spec in HEAT_INPUTS if spec.own_pixels], _build_own, module=__name__
+_REGISTERED = register_from_table(
+    (*HEAT_INPUTS, *HEAT_SUB_INDICES, *_INDEX), _build, module=__name__
 )
-_SUB_INDICES = register_from_table(HEAT_SUB_INDICES, _build_index, module=__name__)
-
-
-@indicator(
-    publication=MetricLabel(
-        label="Urban heat vulnerability",
-        summary="How vulnerable an area is to heat compared with the rest of the city.",
-        unit_label=_SCORE,
-    ),
-    slug=GUHVI_SLUG,
-    name="Grid cell urban heat vulnerability index",
-    description=(
-        "The mean of the exposure, sensitivity and limited adaptive capability "
-        "sub-indices. A cell without all three has no index."
-    ),
-    category=Topic.URBAN_HEAT,
-    version="1",
-    computation_kind="composite",
-    result_grain="grid_cell",
-    value_type="numeric",
-    unit="score_0_100",
-    valid_min=0.0,
-    valid_max=100.0,
-    aggregation_method="weighted_mean",
-    inputs={
-        index.pillar: IndicatorResultInput(
-            dependency_indicator_slug=index.slug, projection="values"
-        )
-        for index in HEAT_SUB_INDICES
-    },
-)
-def urban_heat_guhvi(
-    ctx: IndicatorContext, inputs: dict[str, Any], params: Any
-) -> IndicatorResultBatch:
-    parts = [inputs[index.pillar] for index in HEAT_SUB_INDICES]
-    cells = sorted(set.intersection(*(set(part) for part in parts)), key=str)
-    return IndicatorResultBatch(
-        feature_ids=cells,
-        values=[float(np.mean([part[c] for part in parts])) for c in cells],
-        lineage_json={"sub_indices": [index.slug for index in HEAT_SUB_INDICES]},
-    )
-
-
-def heat_classes(values: np.ndarray, reference: np.ndarray) -> tuple[np.ndarray, Any]:
-    """Each value's class, 1 to 5, by the quintiles of the values in ``reference``: a
-    value on a cut-off belongs to the lower class. Returns the cut-offs too."""
-    cuts = np.percentile(values[reference], _QUINTILES)
-    return 1 + np.searchsorted(cuts, values, side="left"), cuts
-
-
-@indicator(
-    publication=MetricLabel(
-        label="Heat vulnerability class",
-        summary="The city's areas in five equal groups, 5 being the most vulnerable.",
-        unit_label="class (1 to 5)",
-    ),
-    slug=CLASS_SLUG,
-    name="Grid cell urban heat vulnerability class",
-    description=(
-        "The cell's quintile of the index among the cells inside the region, computed "
-        "exactly; 5 is the most vulnerable."
-    ),
-    category=Topic.URBAN_HEAT,
-    version="1",
-    computation_kind="composite",
-    result_grain="grid_cell",
-    value_type="numeric",
-    unit="index",
-    valid_min=1.0,
-    valid_max=5.0,
-    aggregation_method="weighted_mean",
-    inputs={
-        "index": IndicatorResultInput(
-            dependency_indicator_slug=GUHVI_SLUG, projection="values"
-        ),
-        "inside": FeatureAttributeInput(
-            feature_type_slug="grid_cell", attribute_key=PLANAR_FRACTION_ATTRIBUTE
-        ),
-    },
-)
-def urban_heat_guhvi_class(
-    ctx: IndicatorContext, inputs: dict[str, Any], params: Any
-) -> IndicatorResultBatch:
-    cells = list(inputs["index"])
-    reference = np.array(
-        [_is_inside(inputs["inside"].get(cell), ctx) for cell in cells], bool
-    )
-    if not reference.any():
-        return IndicatorResultBatch(feature_ids=[], values=[], lineage_json={})
-    values = np.array(list(inputs["index"].values()), float)
-    classes, cuts = heat_classes(values, reference)
-    return IndicatorResultBatch(
-        feature_ids=cells,
-        values=[float(c) for c in classes],
-        lineage_json={"quintile_cut_offs": [float(c) for c in cuts]},
-    )
 
 
 @indicator(
@@ -672,6 +392,4 @@ __all__ = [
     "MOST_VULNERABLE_SLUG",
     "HeatIndex",
     "HeatInput",
-    "heat_classes",
-    "heat_scores",
 ]

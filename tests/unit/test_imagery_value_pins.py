@@ -1,8 +1,8 @@
-"""Every observation green and heat write on the synthetic scenes, pinned.
+"""Every observation green writes on the synthetic scenes, pinned.
 
-The reference for moving the composites into layer loaders: the loaders are called
-through ``s2.run_green`` and ``s2.run_heat`` only, so the pins stay as they are while
-what is behind those two calls changes. ``GHSCI_WRITE_PINS=1`` writes the file.
+The reference for moving the composite into a layer loader: the loader is called
+through ``s2.run_green`` only, so the pins stay as they are while what is behind that
+call changes. ``GHSCI_WRITE_PINS=1`` writes the file.
 """
 
 from __future__ import annotations
@@ -21,15 +21,6 @@ pytestmark = pytest.mark.unit
 PINS = Path(__file__).resolve().parents[1] / "fixtures/imagery/value_pins.json"
 CASES: dict[str, tuple[str, dict[str, Any]]] = {
     "green_reviewed": ("green", {}),
-    "heat": (
-        "heat",
-        {
-            "season": "fixed",
-            "season_start_month": 6,
-            "scale_m": 200.0,
-            "metric_crs": s2.CRS,
-        },
-    ),
 }
 DETAILS = {
     "green": (
@@ -43,36 +34,20 @@ DETAILS = {
         "clear_observations_median",
         "outcome",
     ),
-    "heat": (
-        "hot_season",
-        "landsat_scene_ids",
-        "sentinel2_scene_ids",
-        "sentinel2_scenes_with_clear_pixels",
-    ),
 }
 
 
 def _run(case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     index, params = CASES[case]
-    if index == "green":
-        upstreams = s2.green_setup(tmp_path, monkeypatch)["upstreams"]
-        layer, green = s2.run_green_with_layer(tmp_path, upstreams, **params)
-        # the composite is the layer's artifact; its folder is named as before
-        got = s2.pinned(green, upstreams, layers=[layer])
-    else:
-        upstreams = s2.heat_setup(tmp_path, monkeypatch)["upstreams"]
-        layers, heat = s2.run_heat_with_layers(tmp_path, upstreams, **params)
-        got = s2.pinned(heat, upstreams, layers=layers.values())
+    upstreams = s2.green_setup(tmp_path, monkeypatch)["upstreams"]
+    layer, green = s2.run_green_with_layer(tmp_path, upstreams, **params)
+    # the composite is the layer's artifact; its folder is named as before
+    got = s2.pinned(green, upstreams, layers=[layer])
     got["details"] = {
         k: got["details"][k] for k in DETAILS[index] if k in got["details"]
     }
-    # the climate-zone clip is keyed on its map's address, here a temporary folder
-    got["artifacts"] = [
-        # the rasters only: a layer keeps a ``meta.json`` beside its own
-        a
-        for a in got["artifacts"]
-        if ".tif:" in a and not a.startswith("lcz")
-    ]
+    # the rasters only: a layer keeps a ``meta.json`` beside its own
+    got["artifacts"] = [a for a in got["artifacts"] if ".tif:" in a]
     return json.loads(json.dumps(got))  # as the file gives it back
 
 

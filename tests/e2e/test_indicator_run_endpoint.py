@@ -90,7 +90,7 @@ def _seed_population_observations(
     assert cells, "stub ingest produced no grid cells"
     src_id = stub_state["args"]["sources"]["grid_cells"]
     run_id = IngestionRunId(uuid4())
-    pb.observation.bulk_upsert_current_observations(
+    pb.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=cell.id,

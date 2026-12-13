@@ -60,12 +60,14 @@ def test_all_layers_are_visible_at_every_zoom_by_default() -> None:
 
 @pytest.mark.unit
 def test_the_satellite_layers_are_rasters_of_one_named_band() -> None:
-    from ghsci.loaders.builtins import hot_season, ndvi_year
+    from ghsci.imagery import heat_ee, legacy_grid
+    from ghsci.loaders.builtins import ndvi_year
 
     bands = {
         "ndvi_year": ndvi_year.BANDS,
-        "landsat_hot_season": hot_season.LandsatHotSeasonLoader.BANDS,
-        "s2_hot_season": hot_season.S2HotSeasonLoader.BANDS,
+        # legacy's cells.tif, the file the route reads
+        "landsat_hot_season": legacy_grid.band_names(heat_ee.BANDS["landsat"]),
+        "s2_hot_season": legacy_grid.band_names(heat_ee.BANDS["sentinel2"]),
     }
     for slug in _RASTERS:
         style = LAYER_REGISTRY[slug]

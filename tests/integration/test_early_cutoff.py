@@ -285,7 +285,7 @@ def project(tmp_path: Path, plane: SqliteControlPlane) -> Iterator[_Project]:
         _grid_type, _sp_type, grids, sps, src_id, run_id = _seed_minimal_project(
             backend
         )
-        backend.observation.bulk_upsert_current_observations(
+        backend.observation.write_current_observations(
             [
                 ObservationWrite(
                     feature_id=feature.id,

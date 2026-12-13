@@ -304,7 +304,7 @@ def test_composite_reads_upstream_and_fingerprint_changes_on_recompute(
 ) -> None:
     backend, project_id, snap_id = project_backend
     grid_type, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=grids[0].id,
@@ -347,7 +347,7 @@ def test_composite_reads_upstream_and_fingerprint_changes_on_recompute(
     assert values == [21.0, 41.0]
 
     # Recompute upstream with NEW observations (different values).
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=grids[0].id,
@@ -399,7 +399,7 @@ def test_worker_recomputes_stale_running_duplicate_result_set(
     task success; downstream indicators only consume succeeded upstreams."""
     backend, project_id, snap_id = project_backend
     _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=grids[0].id,
@@ -451,7 +451,7 @@ def test_worker_context_uses_persisted_task_id(
 ) -> None:
     backend, project_id, snap_id = project_backend
     _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=grids[0].id,
@@ -509,7 +509,7 @@ def test_worker_failure_records_structured_lineage(
 ) -> None:
     backend, project_id, snap_id = project_backend
     _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=grids[0].id,
@@ -585,7 +585,7 @@ def test_worker_flags_out_of_range_values_instead_of_failing_the_run(
     refusal to persist would not."""
     backend, project_id, snap_id = project_backend
     _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=grids[0].id,
@@ -778,7 +778,7 @@ def test_grouped_by_direct_aggregates_sample_points_to_grid_cells(
     _, _, grids, sps, src_id, run_id = _seed_minimal_project(backend)
     # sps[0,1] in grids[0], sps[2,3] in grids[1].
     # observations: 4, 6 in grid 0 → mean 5; 10, 20 in grid 1 → mean 15.
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=sps[0].id,
@@ -847,7 +847,7 @@ def test_grouped_by_fingerprint_changes_when_relationships_change(
     the duplicate-run guard does not return a stale cached result."""
     backend, project_id, snap_id = project_backend
     _, _, grids, sps, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=sps[i].id,
@@ -908,7 +908,7 @@ def test_grouped_aggregate_fast_path_fingerprint_changes_when_relationships_chan
     containment lineage, not just the upstream result_set identity."""
     backend, project_id, snap_id = project_backend
     _, _, grids, sps, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=sps[i].id,
@@ -1021,7 +1021,7 @@ def test_grouped_by_filters_relationships_to_requested_parent_type(
         ]
     )
 
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=sps[i].id,
@@ -1255,7 +1255,7 @@ def test_family4_5_aggregation_runs_under_scenario(
     _, _, grids, sps, src_id, run_id = _seed_minimal_project(backend)
     # metric: grid0 sps[0,1]=4,6 (mean 5); grid1 sps[2,3]=10,20 (mean 15).
     # weight: grid0 sps[0,1]=1,3; grid1 sps[2,3]=2,2.
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=sps[i].id,
@@ -1479,7 +1479,7 @@ def test_unavailable_optional_upstream_resolves_to_empty_fallback(
     disable/re-enable."""
     backend, project_id, snap_id = project_backend
     _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=grids[i].id,
@@ -1559,7 +1559,7 @@ def test_unavailable_required_upstream_raises_instead_of_serving_stale(
     have prevented scheduling; direct calls must not bypass the guard)."""
     backend, project_id, snap_id = project_backend
     _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=grids[0].id,
@@ -1606,7 +1606,7 @@ def test_worker_recomputes_when_indicator_code_version_changes(
     """
     backend, project_id, snap_id = project_backend
     _, _, _, sps, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=sps[i].id,
@@ -1663,7 +1663,7 @@ def test_weighted_mean_fingerprint_changes_when_weights_change(
     _, _, grids, sps, src_id, run_id = _seed_minimal_project(backend)
     # metric: grid0 sps[0,1]=4,6 ; grid1 sps[2,3]=10,20
     # weight (v1): grid0 sps[0,1]=1,3 ; grid1 sps[2,3]=2,2
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=sps[i].id,
@@ -1713,7 +1713,7 @@ def test_weighted_mean_fingerprint_changes_when_weights_change(
     # Re-ingest ONLY the weights (new values, new ingestion run); leave the
     # upstream m10test_sp_metric result_set + containment untouched.
     new_run = IngestionRunId(uuid4())
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=sps[i].id,
@@ -1747,7 +1747,7 @@ def test_methodology_stamps_only_non_default_versions(
     with the version in parameters_json; kernels see the resolved policy."""
     backend, project_id, snap_id = project_backend
     _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=grids[0].id,

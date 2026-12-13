@@ -46,8 +46,6 @@ class ApplyPaths:
     - ``population_cache_dir``: shared across projects so the (large)
       per-country/tile population download happens once; the subprocess worker
       derives the same via ``deployment.cache.dir_for``.
-    - ``climate_cache_dir``: shared the same way: CHELSA's monthly means, read once
-      per region for the hot-season layers.
     """
 
     uploads_dir: Path | None
@@ -55,7 +53,6 @@ class ApplyPaths:
     staging_dir: Path | None
     population_cache_dir: Path
     gtfs_cache_dir: Path
-    climate_cache_dir: Path
     transitland_api_key: str | None
     cache_root: Path
     cache_catalog_path: Path | None
@@ -105,7 +102,6 @@ def resolve_paths(
             staging_dir=None,
             population_cache_dir=Path("data") / "cache" / "population",
             gtfs_cache_dir=Path("data") / "cache" / "gtfs",
-            climate_cache_dir=Path("data") / "cache" / "climate",
             transitland_api_key=None,
             cache_root=Path("data") / "cache",
             cache_catalog_path=None,
@@ -128,7 +124,6 @@ def resolve_paths(
         staging_dir=data_dir / "staging",
         population_cache_dir=deployment.cache.dir_for("population"),
         gtfs_cache_dir=deployment.cache.dir_for("gtfs"),
-        climate_cache_dir=deployment.cache.dir_for("climate"),
         transitland_api_key=deployment.gtfs.transitland_key(),
         # Cross-project Tier-1 cache root (``cache.dir``); each loader namespaces
         # under it (``cache.dir/osm`` etc.). ``cache.enabled=False`` disables

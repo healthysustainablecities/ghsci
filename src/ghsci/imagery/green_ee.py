@@ -42,7 +42,6 @@ SEARCH_BUFFER_M = 1600.0
 #: Changes whenever the expression does, so a stored raster is not reused across it.
 RECIPE_VERSION = "ee-1"
 
-_NO_DATA = -9999.0
 
 Mask = Literal["qa60", "scl"]
 MASK_OF_METHOD: dict[str, Mask] = {"legacy_ee": "qa60", "legacy_ee_scl": "scl"}
@@ -112,7 +111,8 @@ def images_by_product_id(
     return sorted(earth_engine_client.info(named.aggregate_array("PRODUCT_ID")))
 
 
-def _clear(image: Any, mask: Mask) -> Any:
+def clear(image: Any, mask: Mask) -> Any:
+    """Where ``image`` is clear under ``mask`` (heat's legacy routes use ``qa60``)."""
     if mask == "qa60":
         qa = image.select("QA60")
         return qa.bitwiseAnd(1 << 10).eq(0).And(qa.bitwiseAnd(1 << 11).eq(0))
@@ -137,24 +137,23 @@ def build(
     observations. Band 1 is NaN outside the region and where Earth Engine has no value."""
 
     def ndvi(image: Any) -> Any:
-        masked = image.updateMask(_clear(image, mask))
+        masked = image.updateMask(clear(image, mask))
         return masked.divide(10000).normalizedDifference(["B8", "B4"])
 
     earth_engine_client.connect()  # an expression cannot be built before it
     scenes = _named(year, bounds, scene_ids).map(ndvi)
     image = (
-        ee.Image.cat([scenes.mean().unmask(_NO_DATA), scenes.count().unmask(0)])
+        ee.Image.cat(
+            [
+                scenes.mean().unmask(earth_engine_client.NO_DATA),
+                scenes.count().unmask(0),
+            ]
+        )
         .rename(["ndvi", "count"])
         .toFloat()
     )
-    earth_engine_client.geotiff(
-        image, g.crs, tuple(g.transform)[:6], g.width, g.height, dest
-    )
-    with rasterio.open(dest) as src:
-        values, count = src.read(1), src.read(2)
-    values = np.where(
-        (values == _NO_DATA) | ~inside(region_metric, g), np.nan, values
-    ).astype("float32")
+    values, count = earth_engine_client.pixels(image, g, values=[0])
+    values = np.where(inside(region_metric, g), values, np.nan).astype("float32")
     with rasterio.open(dest, "w", **g.profile(2, "float32", None)) as out:
         out.write(values, 1)
         out.write(np.maximum(count, 0).astype("float32"), 2)

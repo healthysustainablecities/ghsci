@@ -1855,3 +1855,34 @@ def test_every_builtin_dataset_is_cited_with_its_doi_and_its_preset_agrees() -> 
         assert preset_registry.get(preset_id).metadata.citations == [
             get_population_dataset(preset_id).citation
         ], preset_id
+
+
+@pytest.mark.unit
+def test_a_clip_names_the_product_it_was_cut_from(tmp_path: Path) -> None:
+    """Earth Engine reads a product on its own pyramid: the clip carries the product's
+    size and corner, so a reader of the cut can read it the same way."""
+    import rasterio
+
+    from ghsci.imagery.ee_emulation import product_tags
+
+    home = tmp_path / "home.tif"
+    _national(home, lon_range=(0.0, 1.0), value=10.0)
+    pf._window_clip_to_4326([home], (0.4, 0.4, 0.6, 0.6), tmp_path / "wp.tif")
+    with rasterio.open(tmp_path / "wp.tif") as src:
+        assert src.tags().items() >= product_tags(100, (0.0, 1.0)).items()
+
+    x0 = pf._GHSL_GRID_X0 + 16 * pf._GHSL_TILE_M
+    y0 = pf._GHSL_GRID_Y0 - 5 * pf._GHSL_TILE_M
+    tile = write_population_raster(
+        tmp_path / "tile.tif",
+        shape=(4, 4),
+        origin=(x0, y0),
+        pixel=100.0,
+        crs="ESRI:54009",
+    )
+    pf._mosaic_clip([tile], (x0, y0 - 200.0, x0 + 200.0, y0), tmp_path / "g.tif")
+    with rasterio.open(tmp_path / "g.tif") as src:
+        assert (
+            src.tags().items()
+            >= product_tags(360_820, (pf._GHSL_GRID_X0, pf._GHSL_GRID_Y0)).items()
+        )

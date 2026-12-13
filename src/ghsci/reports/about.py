@@ -17,7 +17,9 @@ from typing import Any
 
 from ghsci.catalog.attribution import osm_replication_timestamp, read_credits, run_of
 from ghsci.catalog.resolution import resolve_source_selection
+from ghsci.imagery import lcz
 from ghsci.indicators.methodology import recorded_methodology, resolve_methodology
+from ghsci.loaders.builtins._layer_roles import LANDSAT_HOT_SEASON, S2_HOT_SEASON
 from ghsci.reports.context import (
     ReportAbout,
     ReportImagery,
@@ -25,6 +27,9 @@ from ghsci.reports.context import (
     ReportTimetables,
 )
 from ghsci.settings import ProjectConfig
+
+#: Where ``legacy_ee`` reads the zones, the ages and GRDI.
+_EARTH_ENGINE = "Earth Engine"
 
 
 def about_figures(
@@ -70,20 +75,37 @@ def about_figures(
     )
 
 
-def _imagery(project_backend: Any, data_generation: str) -> ReportImagery | None:
-    """What the green space and urban heat runs read, as they recorded it."""
-    details = {
+def _run_details(project_backend: Any, data_generation: str) -> dict[str, Any]:
+    """The green space and urban heat runs' details, by slot, as they recorded them."""
+    return {
         row.slot_name: run.details_json
         for row in project_backend.source_catalog.list()
         if row.slot_name in ("greenness", "urban_heat")
         and (run := run_of(project_backend, row, data_generation)) is not None
     }
+
+
+def heat_run_method(project_backend: Any, data_generation: str) -> str | None:
+    """The method of the urban heat run behind ``data_generation``; None without
+    one."""
+    method = (
+        _run_details(project_backend, data_generation).get("urban_heat") or {}
+    ).get("method")
+    return str(method) if method is not None else None
+
+
+def _imagery(project_backend: Any, data_generation: str) -> ReportImagery | None:
+    """What the green space and urban heat runs read, as they recorded it."""
+    details = _run_details(project_backend, data_generation)
     if not details:
         return None
     green, heat = details.get("greenness") or {}, details.get("urban_heat") or {}
     season = heat.get("hot_season")
     worldpop = heat.get("worldpop") or {}
     grdi = heat.get("grdi") or {}
+    scenes = heat.get("scene_ids") or {}
+    # ``legacy_ee`` reads the zones, the ages and GRDI on Earth Engine
+    on_ee = heat.get("method") == "legacy_ee"
     return ReportImagery(
         green_year=green.get("year"),
         green_scenes=green.get("scenes_found"),
@@ -95,16 +117,37 @@ def _imagery(project_backend: Any, data_generation: str) -> ReportImagery | None
             if season
             else None
         ),
-        landsat_scenes=len(heat.get("landsat_scene_ids") or ()),
-        sentinel2_scenes=len(heat.get("sentinel2_scene_ids") or ()),
-        climate_zones=heat.get("lcz_version"),
-        age_structure=(
-            f"{worldpop['release']}, {worldpop['year']}" if worldpop else None
+        landsat_scenes=_count(scenes.get(LANDSAT_HOT_SEASON)),
+        sentinel2_scenes=_count(scenes.get(S2_HOT_SEASON)),
+        climate_zones=(
+            _EARTH_ENGINE
+            if on_ee
+            else lcz.VERSION
+            if (heat.get("inputs") or {}).get("lcz")
+            else None
         ),
+        age_structure=(
+            _EARTH_ENGINE
+            if on_ee
+            else f"{worldpop['release']}, {worldpop['year']}"
+            if worldpop
+            else None
+        ),
+        # SHDI and IMR: legacy's GUHVI assets under ``legacy_ee``, else GRDI
         deprivation=(
-            grdi.get("version") if grdi and not grdi.get("missing_files") else None
+            f"GUHVI assets, {_EARTH_ENGINE}"
+            if on_ee
+            else f"GRDI {grdi['version']}"
+            if grdi and not grdi.get("missing_files")
+            else None
         ),
     )
+
+
+def _count(by_collection: dict[str, list[str]] | None) -> int:
+    """Scenes across a layer's collections, each once: ``legacy_ee`` reads a Landsat
+    scene from two collections under one id."""
+    return len({i for ids in (by_collection or {}).values() for i in ids})
 
 
 def _replication(project_backend: Any, run: Any) -> datetime | None:

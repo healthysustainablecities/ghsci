@@ -233,24 +233,23 @@ def test_a_change_of_green_method_updates_the_layer_and_checks_the_index() -> No
     assert moved[loader_node("greenness")].status == "will_check"
 
 
-def test_a_change_of_heat_season_updates_the_layers_and_checks_the_index() -> None:
-    """The season is the two layers' setting: their loaders find another window, and
-    heat is checked, since it recomputes only if a layer came out different."""
+def test_a_change_of_heat_method_updates_every_heat_loader() -> None:
+    """The method is every heat loader's setting: each builds anew."""
     built = make_project_config()
     other = built.model_copy(
-        update={"urban_heat": UrbanHeatConfig(season="fixed", season_start_month=7)}
+        update={"urban_heat": UrbanHeatConfig(method="legacy_open")}
     )
     moved = _listed(impact(other, _built(built), code_version="v1"))
-    for layer in ("landsat_hot_season", "s2_hot_season"):
-        assert moved[loader_node(layer)].status == "will_update"
-    assert moved[loader_node("urban_heat")].status == "will_check"
+    for role in ("heat_season", "landsat_hot_season", "s2_hot_season", "urban_heat"):
+        assert moved[loader_node(role)].status == "will_update"
 
 
-def test_a_change_of_heat_scale_updates_the_index_alone() -> None:
-    """The scale is heat's own: the layers are not read again."""
+def test_a_change_of_heat_year_updates_the_season_and_checks_the_rest() -> None:
+    """The year is the season's setting: the layers and the index are checked, since
+    they recompute only if the season came out different."""
     built = make_project_config()
-    other = built.model_copy(update={"urban_heat": UrbanHeatConfig(scale_m=500)})
+    other = built.model_copy(update={"urban_heat": UrbanHeatConfig(year=2019)})
     moved = _listed(impact(other, _built(built), code_version="v1"))
-    assert moved[loader_node("urban_heat")].status == "will_update"
-    for layer in ("landsat_hot_season", "s2_hot_season"):
-        assert loader_node(layer) not in moved
+    assert moved[loader_node("heat_season")].status == "will_update"
+    for role in ("landsat_hot_season", "s2_hot_season", "urban_heat"):
+        assert moved[loader_node(role)].status == "will_check"

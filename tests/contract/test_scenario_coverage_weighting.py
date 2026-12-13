@@ -117,7 +117,7 @@ def _seed(pb: Any) -> dict[str, Any]:
             )
         ]
     )
-    pb.observation.bulk_upsert_current_observations(
+    pb.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=cell.id,

@@ -91,7 +91,7 @@ def _seed(backend: Any) -> None:
             for index in range(3)
         ]
     )
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=feature.id,

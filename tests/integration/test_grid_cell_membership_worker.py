@@ -167,7 +167,7 @@ def _seed(backend: Any) -> dict[str, Any]:
         ]
     )
     by_name = {c.source_record_ref: c for c in cells}
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=c.id,

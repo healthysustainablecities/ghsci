@@ -31,14 +31,14 @@ from uuid import uuid4
 import geopandas as gpd
 import numpy as np
 import pytest
-import rasterio
 from fastapi.testclient import TestClient
 
 import ghsci.indicators._input_fingerprint as input_fingerprint
 import ghsci.indicators.builtins._accessibility_core as core
-from ghsci.loaders._download import DownloadHTTPError
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.settings.examples import las_palmas_2025_reference_template
+from ghsci.settings.urban_heat import UrbanHeatConfig
+from tests._support.legacy_heat_offline import offline
 from tests._support.workflow_http import (
     seed_draft,
     start_workflow,
@@ -61,29 +61,12 @@ pytestmark = [
 @pytest.fixture(autouse=True)
 def _no_remote_imagery(monkeypatch: pytest.MonkeyPatch) -> None:
     """Green space and urban heat run for every project and read public services. Here
-    every catalogue, Earth Engine's too (the template's green method), finds no scene,
-    the climate is a fixed one, the zone map has no zone and WorldPop has no file for
-    the country: neither loader downloads anything."""
+    green's catalogues, Earth Engine's too (the template's green method), find no
+    scene, and heat runs its open route on constants
+    (``tests._support.legacy_heat_offline``): nothing is downloaded."""
     monkeypatch.setattr("ghsci.imagery.sentinel2.search", lambda *_: [])
     monkeypatch.setattr("ghsci.imagery.green_ee.scene_ids", lambda *_: [])
-    monkeypatch.setattr("ghsci.imagery.landsat.search", lambda *_: [])
-    monkeypatch.setattr(
-        "ghsci.imagery.chelsa.monthly_tasmax",
-        lambda region: [20.0] * 5 + [30.0] * 4 + [20.0] * 3,
-    )
-
-    def no_zone(lattice: Any, out: Path) -> None:
-        with rasterio.open(out, "w", **lattice.profile(1, "uint8", 0)) as zones:
-            zones.write(np.zeros(lattice.shape, np.uint8), 1)
-
-    def not_published(url: str, dest: Path, *, timeout_s: float) -> None:
-        raise DownloadHTTPError("no such file", status_code=404)
-
-    monkeypatch.setattr("ghsci.imagery.lcz.clip", no_zone)
-    monkeypatch.setattr(
-        "ghsci.loaders.builtins._age_structure._download_worldpop_member",
-        not_published,
-    )
+    offline(monkeypatch)
 
 
 @contextmanager
@@ -180,9 +163,12 @@ def test_every_value_is_the_same_on_the_routing_layout(
 ) -> None:
     monkeypatch.setenv("GHSCI_PERSIST_SAMPLE_GRAIN", "1")  # sample points too
     config = las_palmas_2025_reference_template(codename="lp-layout-parity")
-    body = config.model_copy(update={"methodology": methodology}).model_dump(
-        mode="json", by_alias=True
-    )
+    body = config.model_copy(
+        update={
+            "methodology": methodology,
+            "urban_heat": UrbanHeatConfig(method="legacy_open"),
+        }
+    ).model_dump(mode="json", by_alias=True)
     data = tmp_path / "data"
     project = str(uuid4())
 

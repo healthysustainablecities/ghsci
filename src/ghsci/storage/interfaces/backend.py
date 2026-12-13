@@ -18,6 +18,7 @@ per-port contracts (Interface Segregation).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Any, Protocol
@@ -119,7 +120,7 @@ class ProjectBackend(Protocol):
     # that it commits with the database that state lives in.
     phase_output_marker: PhaseOutputMarkerRepository
 
-    def apply_curated_write_batch(self, batch: Any) -> dict[str, list[Any]]:
+    def apply_curated_write_batch(self, batch: Any) -> Mapping[str, list[Any]]:
         """Atomically apply a ``CuratedWriteBatch`` (features + observations +
         relationships); returns the persisted rows keyed by kind."""
         ...

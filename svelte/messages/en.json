@@ -660,6 +660,7 @@
 	"language_saved_browser": "Saved in this browser.",
 	"language_title": "Language",
 	"layer_covered_by": "Covered by {name}",
+	"layer_heat_season": "Hot season",
 	"layer_landsat_hot_season": "Surface temperature, hot season",
 	"layer_legend_for": "Legend of {name}",
 	"layer_ndvi_year": "NDVI, year",

@@ -132,18 +132,18 @@ def test_observation_and_relationship_generations_are_scoped(
                 valid_from=_NOW,
             )
 
-        pb.observation.bulk_upsert_current_observations([observation("a", 1.0)])
+        pb.observation.write_current_observations([observation("a", 1.0)])
         digest_a = pb.observation.digest_current_values(
             attribute_key="a", feature_type_slug="sample_point"
         )
-        pb.observation.bulk_upsert_current_observations([observation("b", 2.0)])
+        pb.observation.write_current_observations([observation("b", 2.0)])
         assert (
             pb.observation.digest_current_values(
                 attribute_key="a", feature_type_slug="sample_point"
             )
             == digest_a
         )
-        pb.observation.bulk_upsert_current_observations([observation("a", 3.0)])
+        pb.observation.write_current_observations([observation("a", 3.0)])
         assert (
             pb.observation.digest_current_values(
                 attribute_key="a", feature_type_slug="sample_point"
@@ -155,7 +155,7 @@ def test_observation_and_relationship_generations_are_scoped(
         lineage_a = pb.observation.digest_current_observations(
             attribute_key="a", feature_type_slug="sample_point"
         )
-        pb.observation.bulk_upsert_current_observations([observation("a", 3.0)])
+        pb.observation.write_current_observations([observation("a", 3.0)])
         assert (
             pb.observation.digest_current_observations(
                 attribute_key="a", feature_type_slug="sample_point"
@@ -242,7 +242,7 @@ def test_retiring_what_depends_on_a_retired_feature_moves_its_generation(
         pb = open_project(backend).backend
         grid, point, point_write, source, run = _seed(pb)
         ops = _GenerationOps(pb, backend_kind)
-        pb.observation.bulk_upsert_current_observations(
+        pb.observation.write_current_observations(
             [
                 ObservationWrite(
                     feature_id=point.id,
@@ -340,7 +340,7 @@ def test_retiring_a_key_moves_its_generations_and_keeps_its_history(
                 valid_from=_NOW,
             )
 
-        pb.observation.bulk_upsert_current_observations(
+        pb.observation.write_current_observations(
             [on(grid, "a"), on(point, "a"), on(point, "b")]
         )
         retired = [
@@ -392,7 +392,7 @@ def test_current_observation_scopes_of_a_source(
         scopes = pb.observation.list_current_observation_scopes
         assert scopes(source_id=source.id) == set()
 
-        pb.observation.bulk_upsert_current_observations(
+        pb.observation.write_current_observations(
             [on(grid, "a"), on(point, "a"), on(point, "b")]
         )
         assert scopes(source_id=source.id) == {

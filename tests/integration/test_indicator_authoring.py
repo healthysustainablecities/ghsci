@@ -82,7 +82,7 @@ def test_examples_schedule_compute_and_reuse_without_engine_changes(examples, tm
         project_id, snapshot_id = ProjectId(uuid4()), ConfigSnapshotId(uuid4())
         pb = backend.open_project_backend(project_id)
         _, _, cells, _, source_id, run_id = _seed_minimal_project(pb)
-        pb.observation.bulk_upsert_current_observations(
+        pb.observation.write_current_observations(
             [
                 ObservationWrite(
                     feature_id=cell.id,

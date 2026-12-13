@@ -53,7 +53,7 @@ from ghsci.loaders.filters import (
 )
 from ghsci.loaders.pins import pinned_sources_for, step_identity
 from ghsci.loaders.registry import LoaderRegistry, LoaderRegistryError
-from ghsci.loaders.result import LazyApplied, LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     BuildFiltersHook,
     CuratedWriteBatch,
@@ -66,6 +66,7 @@ from ghsci.loaders.types import (
     SourceSelectorHook,
 )
 from ghsci.performance import current_task_performance
+from ghsci.storage.curated_batch import LazyApplied
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,

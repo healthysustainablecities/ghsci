@@ -217,7 +217,7 @@ def bootstrap_walkability_benchmark(
     # ``upstream_version`` (e.g. provisional → exact) creates a new
     # row, preserving the version history. The current
     # observations are then upserted under that new source_id;
-    # ``bulk_upsert_current_observations`` retires the prior
+    # ``write_current_observations`` retires the prior
     # is_current rows so consumers always see the version label
     # that matches the current observation values.
     source = project_backend.source_catalog.register_or_get_source(
@@ -292,7 +292,7 @@ def bootstrap_walkability_benchmark(
         component: {"mean": float(stats["mean"]), "sd": float(stats["sd"])}
         for component, stats in components.items()
     }
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=benchmark_feature.id,

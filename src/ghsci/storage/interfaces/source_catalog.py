@@ -84,7 +84,9 @@ class SourceCatalogRepository(Protocol):
         coverage: dict[str, Any] | None = None,
         provenance: dict[str, Any] | None = None,
     ) -> DataSourceRow:
-        """Idempotent upsert keyed by ``(slot_name, upstream_version)``.
+        """Idempotent upsert keyed by ``(slot_name, upstream_version)``: an
+        existing row keeps its id and takes ``citation`` (the credit is the latest
+        apply's).
 
         ``citation`` carries the four required fields (``title``,
         ``citations``, ``attribution``, ``license``); resolution-time

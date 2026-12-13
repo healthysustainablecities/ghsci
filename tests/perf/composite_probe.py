@@ -6,7 +6,7 @@
 ``REGION`` is a city of ``tests/fixtures/legacy_ee`` (``lp``, ``tll``, ...) or a file
 GeoPandas reads. Prints one JSON line. ``green`` is a cold run of the loader's own
 composite (``reviewed``); ``heat`` is urban heat's NDVI and NDBI as that loader built
-them at 10 m, with no block store. ``heat_probe.py`` builds them as it does now.
+them at 10 m, with no block store.
 
 A script, not a test: it reads a year of scenes. Run against an earlier checkout
 (``PYTHONPATH=<checkout>/src:.``), two digests can be compared; before

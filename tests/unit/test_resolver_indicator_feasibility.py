@@ -169,7 +169,7 @@ def test_prior_observation_satisfies_input_when_loader_absent(
             )
         ]
     )
-    empty_backend.observation.bulk_upsert_current_observations(
+    empty_backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=cells[0].id,
@@ -429,7 +429,7 @@ def test_indicator_run_args_schedules_from_prior_ingested_state(
             )
         ]
     )
-    empty_backend.observation.bulk_upsert_current_observations(
+    empty_backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=cells[0].id,

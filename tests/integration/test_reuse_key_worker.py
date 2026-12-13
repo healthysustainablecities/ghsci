@@ -139,7 +139,7 @@ def test_observation_value_change_forces_a_full_recompute(
     )
     assert obs
     target = obs[0]
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [
             target.model_copy(
                 update={"value_numeric": (target.value_numeric or 0.0) + 123.0}

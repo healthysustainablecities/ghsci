@@ -16,11 +16,20 @@ retires what an earlier run wrote for it, since no loader in the plan will.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, HttpUrl
 
+from ghsci.catalog.imagery_datasets import (
+    EARTH_ENGINE_SENTINEL2,
+    HEAT_DATASETS,
+    HEAT_METHOD_DATASETS,
+    LAYER_DATASETS,
+    LAYERS,
+    dataset_citation,
+    heat_citation,
+    layer_dataset,
+)
 from ghsci.catalog.resolution import resolve_source_selection
 from ghsci.settings.metadata import DatasetMetadata
 from ghsci.settings.project_config import ProjectConfig
@@ -34,93 +43,6 @@ _UNKNOWN_CITATION = {
     "attribution": "No attribution recorded",
     "license": "Unknown",
     "citations": [],
-}
-
-
-@dataclass(frozen=True)
-class Dataset:
-    """A dataset a step reads: its name, credit and licence (for a layer loader,
-    what its source row says), and who publishes it where, for the Data page."""
-
-    title: str
-    attribution: str
-    licence: str
-    provider: str
-    url: str
-
-
-_SENTINEL2 = Dataset(
-    title="Sentinel-2 L2A",
-    attribution="Contains modified Copernicus Sentinel data",
-    licence="Copernicus Sentinel data terms",
-    provider="ESA Copernicus, through Earth Search (Element 84)",
-    url="https://earth-search.aws.element84.com/v1/collections/sentinel-2-c1-l2a",
-)
-#: The year's NDVI when Earth Engine built it (ADR 0023): its sentinel's ``method``
-#: says which copy of the scenes was read.
-EARTH_ENGINE_SENTINEL2 = Dataset(
-    title="Sentinel-2 L2A (harmonized)",
-    attribution=_SENTINEL2.attribution,
-    licence=_SENTINEL2.licence,
-    provider="ESA Copernicus, through Google Earth Engine",
-    url="https://developers.google.com/earth-engine/datasets/catalog/"
-    "COPERNICUS_S2_SR_HARMONIZED",
-)
-_LANDSAT = Dataset(
-    title="Landsat Collection 2 Level-2",
-    attribution="Landsat 8-9 courtesy of the U.S. Geological Survey",
-    licence="Public domain (USGS)",
-    provider="U.S. Geological Survey, through Microsoft Planetary Computer",
-    url="https://planetarycomputer.microsoft.com/dataset/landsat-c2-l2",
-)
-#: The raster layers, each a loader of its own: its feature type's name, then the
-#: dataset it reads.
-_LAYERS = {
-    "ndvi_year": ("NDVI, year", _SENTINEL2),
-    "landsat_hot_season": ("Surface temperature, hot season", _LANDSAT),
-    "s2_hot_season": ("Vegetation and built-up, hot season", _SENTINEL2),
-}
-#: What urban heat reads besides the satellite images, for the Data page. Credit,
-#: licence and DOI are the ones each dataset's reader states (``imagery/chelsa``,
-#: ``imagery/lcz``, ``_age_structure``, ``_grdi``) and the ``urban_heat`` source row
-#: below credits; the publisher and CHELSA's address are added here. Credits are
-#: not read from this table: they stay the source row's.
-HEAT_DATASETS: dict[str, Dataset] = {
-    "chelsa": Dataset(
-        title="CHELSA V2.1 monthly maximum temperature, 1981-2010",
-        attribution="CHELSA V2.1 (Karger et al.)",
-        licence="CC0",
-        provider="Swiss Federal Institute for Forest, Snow and Landscape Research WSL",
-        url="https://chelsa-climate.org/",
-    ),
-    "lcz": Dataset(
-        title="Global map of local climate zones",
-        attribution="Global LCZ map v3 (Demuzere et al., 2022)",
-        licence="CC BY 4.0",
-        provider="Demuzere et al., through Zenodo",
-        url="https://doi.org/10.5281/zenodo.8419340",
-    ),
-    "worldpop_age": Dataset(
-        title="WorldPop age structure",
-        attribution="WorldPop R2025A age structure (WorldPop, University of Southampton)",
-        licence="CC BY 4.0",
-        provider="WorldPop, University of Southampton",
-        url="https://doi.org/10.5258/SOTON/WP00842",
-    ),
-    "grdi": Dataset(
-        title="Global Gridded Relative Deprivation Index (GRDI)",
-        attribution=(
-            "GRDI v1 (CIESIN, Columbia University; NASA SEDAC), whose SHDI layer "
-            "derives from Global Data Lab's SHDI v4.0"
-        ),
-        licence="CC BY 4.0; Global Data Lab terms (non-commercial use)",
-        provider="NASA SEDAC",
-        url="https://doi.org/10.7927/3xxe-ap97",
-    ),
-}
-#: The dataset each layer reads, by the layer's role.
-LAYER_DATASETS: dict[str, Dataset] = {
-    slug: dataset for slug, (_, dataset) in _LAYERS.items()
 }
 
 
@@ -229,6 +151,47 @@ class Provisioned(BaseModel):
 
     feature_type_ids: dict[str, FeatureTypeId]
     sources: dict[str, DataSourceId]
+
+
+#: The reviewed method's own-pixel keys: no method writes them now, so a method change
+#: retires them with the rest.
+RETIRED_HEAT_KEYS = ("lst_c_cell", "albedo_cell", "ndvi_hot_cell", "ndbi_cell")
+#: The heat loaders' features: the season and the two hot-season layers.
+HEAT_FEATURE_TYPES = ("heat_season", "landsat_hot_season", "s2_hot_season")
+
+
+def _retire_heat_of_other_method(backend: ProjectBackend, method: str) -> bool:
+    """Retire every current heat value and layer when one was made by another method
+    (spec §6.2): whether the new method's run succeeds or not, no value of the old
+    one stays current beside it. The method is read from the current season's
+    sentinel and from the run that wrote the first current heat observation; a
+    missing one (values from before the legacy methods) counts as another. Returns
+    whether anything was retired."""
+    from ghsci.loaders.builtins.urban_heat import OBSERVATION_KEYS
+
+    keys = tuple(dict.fromkeys((*OBSERVATION_KEYS, *RETIRED_HEAT_KEYS)))
+    layers = {
+        slug: backend.feature.list_current_features(feature_type_slug=slug, limit=1)
+        for slug in HEAT_FEATURE_TYPES
+    }
+    found = [
+        (f.attributes_json or {}).get("method") for f in layers["heat_season"]
+    ] or ([None] if any(layers.values()) else [])
+    for key in keys:
+        rows = backend.observation.list_current_observations(
+            attribute_key=key, feature_type_slug="grid_cell", limit=1
+        )
+        if rows:
+            run = backend.ingestion_run.get(rows[0].ingestion_run_id)
+            found.append((run.details_json or {}).get("method"))
+            break
+    if all(m == method for m in found):
+        return False
+    for key in keys:
+        backend.observation.retire_current_observations_of_key(key)
+    for slug in HEAT_FEATURE_TYPES:
+        backend.feature.retire_current_features_of_type(slug)
+    return True
 
 
 def provision_apply(
@@ -348,10 +311,14 @@ def provision_apply(
     ).id
 
     # A raster layer's one feature, which points to its file.
-    for slug, (name, _) in _LAYERS.items():
+    for slug, (name, _) in LAYERS.items():
         ft[slug] = backend.feature_type.upsert_feature_type(
             type_slug=slug, name=name, geometry_family="polygon"
         ).id
+    # Heat's hot season: one feature, no file, so not a layer of the map.
+    ft["heat_season"] = backend.feature_type.upsert_feature_type(
+        type_slug="heat_season", name="Heat season", geometry_family="polygon"
+    ).id
 
     # Layer A walkability benchmark: the 25-city reference that
     # all_cities_walkability requires (and sp_walkability_index reads under
@@ -417,8 +384,14 @@ def provision_apply(
     # credit for the imagery stays on ``greenness`` and ``urban_heat``, so no
     # project's credits depend on whether it has been run since the layers became
     # loaders. (A tile archive's own record lists every row's attribution, so it
-    # gains these datasets' names; nothing reads that list.)
-    for slug, dataset in LAYER_DATASETS.items():
+    # gains these datasets' names.)
+    for slug in LAYER_DATASETS:
+        dataset = layer_dataset(
+            slug,
+            project_config.green_space.method
+            if slug == "ndvi_year"
+            else project_config.urban_heat.method,
+        )
         src[slug] = backend.source_catalog.register_or_get_source(
             slot_name=slug,
             provider="derived",
@@ -427,12 +400,7 @@ def provision_apply(
             loader=slug,
             upstream_version="v1",
             preset_id=None,
-            citation={
-                "title": dataset.title,
-                "attribution": dataset.attribution,
-                "license": dataset.licence,
-                "citations": [],
-            },
+            citation=dataset_citation(dataset),
         ).id
 
     # ---- Green space imagery (ADR 0019) -------------------------------
@@ -449,7 +417,7 @@ def provision_apply(
             "title": "Sentinel-2 L2A annual NDVI",
             # written once, and the scenes come from Earth Engine or Earth Search
             # by the project's method (ADR 0023): true of both
-            "attribution": _SENTINEL2.attribution,
+            "attribution": EARTH_ENGINE_SENTINEL2.attribution,
             "license": "Copernicus Sentinel data terms",
             "citations": [],
         },
@@ -476,6 +444,21 @@ def provision_apply(
         # would below.
         backend.feature.retire_current_features_of_type("custom_area")
 
+    # Heat's hot season, which every heat loader reads. Not credited, as the layers
+    # above are not: the credit stays on ``urban_heat``.
+    src["heat_season"] = backend.source_catalog.register_or_get_source(
+        slot_name="heat_season",
+        provider="derived",
+        storage_type="raster",
+        integration_role="custom",
+        loader="heat_season",
+        upstream_version="v1",
+        preset_id=None,
+        citation=dataset_citation(
+            HEAT_DATASETS[HEAT_METHOD_DATASETS[project_config.urban_heat.method][0]]
+        ),
+    ).id
+
     # ---- Urban heat imagery (every project; ADR 0019) -----------------
     src["urban_heat"] = backend.source_catalog.register_or_get_source(
         slot_name="urban_heat",
@@ -485,20 +468,8 @@ def provision_apply(
         loader="urban_heat",
         upstream_version="v1",
         preset_id=None,
-        citation={
-            "title": "Landsat and Sentinel-2 hot-season composites",
-            "attribution": "Landsat 8-9 courtesy of the U.S. Geological Survey, "
-            "through Microsoft Planetary Computer. Contains modified Copernicus "
-            "Sentinel data, through Earth Search (Element 84). CHELSA V2.1 "
-            "(Karger et al.). Global LCZ map v3 (Demuzere et al.). WorldPop "
-            "R2025A age structure (WorldPop, University of Southampton). GRDI v1 "
-            "(CIESIN, Columbia University; NASA SEDAC, "
-            "https://doi.org/10.7927/3xxe-ap97), whose SHDI layer derives from "
-            "Global Data Lab's SHDI v4.0 (https://globaldatalab.org)",
-            "license": "USGS public domain; Copernicus Sentinel data terms; CC0; "
-            "CC BY 4.0; Global Data Lab terms (non-commercial use)",
-            "citations": [],
-        },
+        # one row; its credit follows the configured method (refreshed in place)
+        citation=heat_citation(project_config.urban_heat.method),
     ).id
 
     # ---- GTFS source (only when configured) -----------------------
@@ -530,14 +501,14 @@ def provision_apply(
         for type_slug in produced:
             backend.feature.retire_current_features_of_type(type_slug)
 
+    # A method change: the other method's heat goes now, so a failed run of the new
+    # one leaves none of it current.
+    _retire_heat_of_other_method(backend, project_config.urban_heat.method)
+
     return Provisioned(feature_type_ids=ft, sources=src)
 
 
 __all__ = [
-    "EARTH_ENGINE_SENTINEL2",
-    "HEAT_DATASETS",
-    "LAYER_DATASETS",
-    "Dataset",
     "Provisioned",
     "provision_apply",
 ]
