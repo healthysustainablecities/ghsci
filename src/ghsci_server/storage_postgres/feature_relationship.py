@@ -37,6 +37,7 @@ from ghsci.storage.interfaces.feature_relationship import (
 from ghsci.storage.interfaces.scenario import ScenarioRepository
 from ghsci.storage.row_mapping import relationship_row
 from ghsci.storage.scenario_overlay import apply_relationship_overlay
+from ghsci_server.storage_postgres._bulk import insert_rows, windows
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._rows import (
     aware_identity,
@@ -61,6 +62,24 @@ _COLUMNS = (
 )
 _R_COLUMNS = ", ".join(f"r.{c}" for c in _COLUMNS.split(", "))
 
+#: ``feature_relationship``'s columns as ``insert_rows`` writes them.
+_RELATIONSHIP_COLUMNS = (
+    ("id", "uuid"),
+    ("project_id", "uuid"),
+    ("parent_feature_id", "uuid"),
+    ("child_feature_id", "uuid"),
+    ("relationship_kind", "relationship_kind"),
+    ("relationship_metric", "relationship_metric"),
+    ("distance_m", "double precision"),
+    ("derived_from_ingestion_run_id", "uuid"),
+    ("scenario_id", "uuid"),
+    ("is_removal", "boolean"),
+    ("metadata_json", "jsonb"),
+    ("valid_from", "timestamptz"),
+    ("valid_to", "timestamptz"),
+    ("is_current", "boolean"),
+    ("created_at", "timestamptz"),
+)
 _BASELINE = "WHERE project_id = %s AND is_current AND scenario_id IS NULL"
 
 # Both endpoints joined on currency. A relationship row can be current while a
@@ -190,28 +209,31 @@ class PostgresFeatureRelationshipRepository:
     ) -> dict[int, str]:
         """Write index -> id of the baseline edge that is already current
         exactly as written: endpoints, kind, metric, distance and metadata."""
-        rows = conn.execute(
-            "SELECT u.idx, r.id FROM unnest(%s::uuid[], %s::uuid[], "
-            "%s::relationship_kind[], %s::relationship_metric[], "
-            "%s::double precision[], %s::jsonb[]) WITH ORDINALITY "
-            "AS u(parent, child, kind, metric, distance_m, metadata, idx) "
-            "JOIN feature_relationship r ON r.project_id = %s AND r.is_current "
-            "AND r.scenario_id IS NULL AND r.relationship_kind = u.kind "
-            "AND r.child_feature_id = u.child AND r.parent_feature_id = u.parent "
-            "WHERE r.relationship_metric IS NOT DISTINCT FROM u.metric "
-            "AND r.distance_m IS NOT DISTINCT FROM u.distance_m "
-            "AND NOT r.is_removal AND r.metadata_json = u.metadata",
-            (
-                [str(w.parent_feature_id) for w in writes],
-                [str(w.child_feature_id) for w in writes],
-                [w.relationship_kind for w in writes],
-                [w.relationship_metric for w in writes],
-                [w.distance_m for w in writes],
-                [Jsonb(w.metadata_json or {}) for w in writes],
-                self._project_id,
-            ),
-        ).fetchall()
-        return {int(idx) - 1: str(rid) for idx, rid in rows}
+        found: dict[int, str] = {}
+        for start, window in windows(writes):
+            rows = conn.execute(
+                "SELECT u.idx, r.id FROM unnest(%s::uuid[], %s::uuid[], "
+                "%s::relationship_kind[], %s::relationship_metric[], "
+                "%s::double precision[], %s::jsonb[]) WITH ORDINALITY "
+                "AS u(parent, child, kind, metric, distance_m, metadata, idx) "
+                "JOIN feature_relationship r ON r.project_id = %s AND r.is_current "
+                "AND r.scenario_id IS NULL AND r.relationship_kind = u.kind "
+                "AND r.child_feature_id = u.child AND r.parent_feature_id = u.parent "
+                "WHERE r.relationship_metric IS NOT DISTINCT FROM u.metric "
+                "AND r.distance_m IS NOT DISTINCT FROM u.distance_m "
+                "AND NOT r.is_removal AND r.metadata_json = u.metadata",
+                (
+                    [str(w.parent_feature_id) for w in window],
+                    [str(w.child_feature_id) for w in window],
+                    [w.relationship_kind for w in window],
+                    [w.relationship_metric for w in window],
+                    [w.distance_m for w in window],
+                    [Jsonb(w.metadata_json or {}) for w in window],
+                    self._project_id,
+                ),
+            ).fetchall()
+            found.update({start + int(idx) - 1: str(rid) for idx, rid in rows})
+        return found
 
     def retire_current_for_retired_features(self) -> int:
         """Retire baseline edges with a retired endpoint. The generations of what was
@@ -469,26 +491,27 @@ class PostgresFeatureRelationshipRepository:
         NULL metric; the schema's index says the same thing with NULLS NOT
         DISTINCT.
         """
-        conn.execute(
-            "UPDATE feature_relationship SET valid_to = %s, is_current = false "
-            "FROM unnest(%s::uuid[], %s::uuid[], %s::relationship_kind[], "
-            "%s::relationship_metric[]) AS t(parent, child, kind, metric) "
-            "WHERE feature_relationship.project_id = %s "
-            "AND feature_relationship.is_current "
-            "AND feature_relationship.scenario_id IS NULL "
-            "AND feature_relationship.parent_feature_id = t.parent "
-            "AND feature_relationship.child_feature_id = t.child "
-            "AND feature_relationship.relationship_kind = t.kind "
-            "AND feature_relationship.relationship_metric IS NOT DISTINCT FROM t.metric",
-            (
-                now,
-                [str(w.parent_feature_id) for w in writes],
-                [str(w.child_feature_id) for w in writes],
-                [w.relationship_kind for w in writes],
-                [w.relationship_metric for w in writes],
-                self._project_id,
-            ),
-        )
+        for _, window in windows(writes):
+            conn.execute(
+                "UPDATE feature_relationship SET valid_to = %s, is_current = false "
+                "FROM unnest(%s::uuid[], %s::uuid[], %s::relationship_kind[], "
+                "%s::relationship_metric[]) AS t(parent, child, kind, metric) "
+                "WHERE feature_relationship.project_id = %s "
+                "AND feature_relationship.is_current "
+                "AND feature_relationship.scenario_id IS NULL "
+                "AND feature_relationship.parent_feature_id = t.parent "
+                "AND feature_relationship.child_feature_id = t.child "
+                "AND feature_relationship.relationship_kind = t.kind "
+                "AND feature_relationship.relationship_metric IS NOT DISTINCT FROM t.metric",
+                (
+                    now,
+                    [str(w.parent_feature_id) for w in window],
+                    [str(w.child_feature_id) for w in window],
+                    [w.relationship_kind for w in window],
+                    [w.relationship_metric for w in window],
+                    self._project_id,
+                ),
+            )
         new_ids = [str(new_row_id()) for _ in writes]
         self._insert(conn, list(zip(new_ids, writes, strict=True)), now)
         return new_ids
@@ -536,29 +559,29 @@ class PostgresFeatureRelationshipRepository:
     def _insert(
         self, conn: Any, rows: list[tuple[str, RelationshipWrite]], now: datetime
     ) -> None:
-        conn.execute(
-            "INSERT INTO feature_relationship (id, project_id, parent_feature_id, "
-            "child_feature_id, relationship_kind, relationship_metric, distance_m, "
-            "derived_from_ingestion_run_id, scenario_id, is_removal, metadata_json, "
-            "valid_from, valid_to, is_current, created_at) "
-            "SELECT u.id, %s, u.parent, u.child, u.kind, u.metric, u.distance, "
-            "u.run, NULL, false, u.metadata, u.valid_from, NULL, true, %s "
-            "FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[], "
-            "%s::relationship_kind[], %s::relationship_metric[], "
-            "%s::double precision[], %s::uuid[], %s::jsonb[], %s::timestamptz[]) "
-            "AS u(id, parent, child, kind, metric, distance, run, metadata, valid_from)",
+        insert_rows(
+            conn,
+            "feature_relationship",
+            _RELATIONSHIP_COLUMNS,
             (
-                self._project_id,
-                now,
-                [i for i, _ in rows],
-                [str(w.parent_feature_id) for _, w in rows],
-                [str(w.child_feature_id) for _, w in rows],
-                [w.relationship_kind for _, w in rows],
-                [w.relationship_metric for _, w in rows],
-                [w.distance_m for _, w in rows],
-                [str(w.derived_from_ingestion_run_id) for _, w in rows],
-                [Jsonb(w.metadata_json or {}) for _, w in rows],
-                [w.valid_from for _, w in rows],
+                (
+                    relationship_id,
+                    self._project_id,
+                    str(w.parent_feature_id),
+                    str(w.child_feature_id),
+                    w.relationship_kind,
+                    w.relationship_metric,
+                    w.distance_m,
+                    str(w.derived_from_ingestion_run_id),
+                    None,
+                    False,
+                    Jsonb(w.metadata_json or {}),
+                    w.valid_from,
+                    None,
+                    True,
+                    now,
+                )
+                for relationship_id, w in rows
             ),
         )
 

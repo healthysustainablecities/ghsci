@@ -49,6 +49,7 @@ from ghsci.storage.scenario_overlay import (
     feature_overlay_changes,
     paginate_overlaid_rows,
 )
+from ghsci_server.storage_postgres._bulk import insert_rows
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._layer_crs import crs_srid, layer_geometry_crs
 from ghsci_server.storage_postgres._partitions import analyze_project_partition
@@ -61,6 +62,24 @@ from ghsci_server.storage_postgres.input_generation import (
 from ghsci_server.storage_postgres.observation import PostgresObservationRepository
 
 _GEOM_OUT = "upper(encode(ST_AsBinary(geometry), 'hex')) AS geometry_hex"
+
+#: ``feature``'s columns as ``insert_rows`` writes them (the row and columnar paths).
+FEATURE_COLUMNS = (
+    ("id", "uuid"),
+    ("project_id", "uuid"),
+    ("feature_type_id", "uuid"),
+    ("type_slug", "text"),
+    ("source_id", "uuid"),
+    ("ingestion_run_id", "uuid"),
+    ("geometry", "geometry"),
+    ("name", "text"),
+    ("source_record_ref", "text"),
+    ("attributes_json", "jsonb"),
+    ("valid_from", "timestamptz"),
+    ("valid_to", "timestamptz"),
+    ("is_current", "boolean"),
+    ("created_at", "timestamptz"),
+)
 
 _READ_COLUMNS = (
     "id, feature_type_id, type_slug, source_id, ingestion_run_id, "
@@ -792,48 +811,37 @@ class PostgresFeatureRepository:
         return mutated, retired
 
     def _insert(self, conn: Any, inserts: list[tuple[str, FeatureWrite]]) -> None:
-        """One statement for the whole batch, over unnested arrays.
-
-        The Postgres counterpart to the baseline's Arrow registration, and for the
-        same reason: both ship the batch columnar in one shot rather than binding
-        a row at a time. `ST_GeomFromWKB(decode(...))` is applied in the SELECT,
-        which is exactly why a plain multi-row VALUES list is not enough — the
-        geometry needs a function per row.
-        """
-        # Each value is stamped with its layer's true SRID at the door (the
-        # migration CHECK refuses SRID 0), resolved once per distinct slug —
-        # on the transaction's own connection.
+        """Streamed through ``insert_rows`` (COPY, windowed). Geometry travels as
+        ``SRID=<srid>;<hex EWKB>``, PostGIS's own text input form, stamped with
+        its layer's true SRID (the migration CHECK refuses SRID 0), resolved once
+        per distinct slug on the transaction's own connection."""
         srid_of = {
             slug: self._layer_srid(conn, slug)
             for slug in {w.type_slug for _, w in inserts}
         }
-        conn.execute(
-            "INSERT INTO feature (id, project_id, feature_type_id, type_slug, "
-            "source_id, ingestion_run_id, geometry, name, source_record_ref, "
-            "attributes_json, valid_from, valid_to, is_current, created_at) "
-            "SELECT u.id, %s, u.feature_type_id, u.type_slug, u.source_id, "
-            "u.ingestion_run_id, "
-            "ST_SetSRID(ST_GeomFromWKB(decode(u.geometry_hex, 'hex')), u.srid), "
-            "u.name, u.source_record_ref, u.attributes_json, u.valid_from, "
-            "NULL, true, now() "
-            "FROM unnest(%s::uuid[], %s::uuid[], %s::text[], %s::uuid[], "
-            "%s::uuid[], %s::text[], %s::int[], %s::text[], %s::text[], "
-            "%s::jsonb[], %s::timestamptz[]) AS u(id, feature_type_id, "
-            "type_slug, source_id, ingestion_run_id, geometry_hex, srid, name, "
-            "source_record_ref, attributes_json, valid_from)",
+        now = conn.execute("SELECT now()").fetchone()[0]
+        insert_rows(
+            conn,
+            "feature",
+            FEATURE_COLUMNS,
             (
-                self._project_id,
-                [i for i, _ in inserts],
-                [str(w.feature_type_id) for _, w in inserts],
-                [w.type_slug for _, w in inserts],
-                [str(w.source_id) for _, w in inserts],
-                [str(w.ingestion_run_id) for _, w in inserts],
-                [w.geometry_wkb_hex for _, w in inserts],
-                [srid_of[w.type_slug] for _, w in inserts],
-                [w.name for _, w in inserts],
-                [w.source_record_ref for _, w in inserts],
-                [Jsonb(w.attributes_json or {}) for _, w in inserts],
-                [w.valid_from for _, w in inserts],
+                (
+                    feature_id,
+                    self._project_id,
+                    str(w.feature_type_id),
+                    w.type_slug,
+                    str(w.source_id),
+                    str(w.ingestion_run_id),
+                    f"SRID={srid_of[w.type_slug]};{w.geometry_wkb_hex}",
+                    w.name,
+                    w.source_record_ref,
+                    Jsonb(w.attributes_json or {}),
+                    w.valid_from,
+                    None,
+                    True,
+                    now,
+                )
+                for feature_id, w in inserts
             ),
         )
 
