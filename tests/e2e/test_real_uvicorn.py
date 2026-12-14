@@ -31,6 +31,7 @@ from ghsci.api import create_app
 from ghsci.storage.duckdb.transactions import _GLOBAL_LOCK
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
+from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.live_server import DEFAULT_BOUND_S as _BOUND
 from tests._support.live_server import live_server
@@ -51,8 +52,10 @@ def test_real_server_liveness_and_readiness_under_locked_db(tmp_path: Path) -> N
         # Projects live in the control plane (SQLite); the project's assets are
         # DuckDB, so that request is the one that blocks on the DuckDB lock.
         pid = uuid4()
-        app.state.control_plane.project_config.save_intent(
-            ProjectId(pid), make_project_config()
+        seed_project(
+            app.state.control_plane.project_config,
+            ProjectId(pid),
+            make_project_config(),
         )
         hung_started = threading.Event()
         with live_server(app) as client:

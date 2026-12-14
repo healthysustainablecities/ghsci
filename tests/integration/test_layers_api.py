@@ -29,6 +29,7 @@ from ghsci.storage.errors import TileReadTimeout
 from ghsci.storage.ids import DataSourceId, FeatureTypeId, IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.testing import make_project_config
+from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.workflow_plane import attach_workflow_plane, make_control_plane
 
@@ -196,7 +197,7 @@ def test_layers_manifest_shape_and_etag(tmp_path: Path) -> None:
             create_app(backend, control_plane=make_control_plane(tmp_path))
         )
         pid = ProjectId(uuid4())
-        app.state.control_plane.project_config.save_intent(pid, _config())
+        seed_project(app.state.control_plane.project_config, pid, _config())
         _seed_features(backend, pid)
         client = TestClient(app)
 
@@ -295,7 +296,7 @@ def test_dynamic_tile_version_must_be_the_current_generation(tmp_path: Path) -> 
         cache = _RecordingCache()
         app.state.map_tile_cache = cache
         pid = ProjectId(uuid4())
-        app.state.control_plane.project_config.save_intent(pid, _config())
+        seed_project(app.state.control_plane.project_config, pid, _config())
         _seed_features(backend, pid)
         client = TestClient(app)
         url = f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt"
@@ -356,7 +357,7 @@ def test_a_tile_read_timeout_is_a_retryable_503_that_is_never_cached(
         cache = _RecordingCache()
         app.state.map_tile_cache = cache
         pid = ProjectId(uuid4())
-        app.state.control_plane.project_config.save_intent(pid, _config())
+        seed_project(app.state.control_plane.project_config, pid, _config())
         _seed_features(backend, pid)
         client = TestClient(app)
         generation = _build_generation(backend, app.state.control_plane, pid)
@@ -402,7 +403,7 @@ def test_the_sqlite_tile_store_serves_the_tile_the_file_cache_served(
             create_app(backend, control_plane=make_control_plane(tmp_path))
         )
         pid = ProjectId(uuid4())
-        app.state.control_plane.project_config.save_intent(pid, _config())
+        seed_project(app.state.control_plane.project_config, pid, _config())
         _seed_features(backend, pid)
         client = TestClient(app)
         generation = _build_generation(backend, app.state.control_plane, pid)
@@ -461,7 +462,7 @@ def test_an_overview_grid_tile_reads_the_stored_pyramid(
             create_app(backend, control_plane=make_control_plane(tmp_path))
         )
         pid = ProjectId(uuid4())
-        app.state.control_plane.project_config.save_intent(pid, _config())
+        seed_project(app.state.control_plane.project_config, pid, _config())
         _seed_features(backend, pid)
         client = TestClient(app)
         project_backend = backend.open_project_backend(pid)
@@ -575,7 +576,7 @@ def test_a_grid_tile_carries_an_indicator_it_is_asked_for(tmp_path: Path) -> Non
         cache = _RecordingCache()
         app.state.map_tile_cache = cache
         pid = ProjectId(uuid4())
-        app.state.control_plane.project_config.save_intent(pid, _config())
+        seed_project(app.state.control_plane.project_config, pid, _config())
         _seed_features(backend, pid)
         pb = backend.open_project_backend(pid)
         walk = _seed_indicator(pb, slug="walkability", grain="grid_cell", value=42.0)
@@ -652,7 +653,7 @@ def test_layer_geojson_returns_feature_collection(
             )
         )
         pid = ProjectId(uuid4())
-        app.state.control_plane.project_config.save_intent(pid, _config())
+        seed_project(app.state.control_plane.project_config, pid, _config())
         _seed_features(backend, pid)
         client = TestClient(app)
 
@@ -767,8 +768,8 @@ def test_sample_point_tile_transforms_from_network_metric_crs(tmp_path: Path) ->
             create_app(backend, control_plane=make_control_plane(tmp_path))
         )
         pid = ProjectId(uuid4())
-        app.state.control_plane.project_config.save_intent(
-            pid, _config()
+        seed_project(
+            app.state.control_plane.project_config, pid, _config()
         )  # metric_crs EPSG:32631
         pb = backend.open_project_backend(pid)
 
@@ -908,7 +909,7 @@ def test_a_layer_downloads_whole_as_geojson(tmp_path: Path) -> None:
             create_app(backend, control_plane=make_control_plane(tmp_path))
         )
         pid = ProjectId(uuid4())
-        app.state.control_plane.project_config.save_intent(pid, _config())
+        seed_project(app.state.control_plane.project_config, pid, _config())
         _seed_features(backend, pid)
         client = TestClient(app)
 
@@ -936,7 +937,7 @@ def test_the_layer_feed_takes_an_ogc_bbox(tmp_path: Path) -> None:
             create_app(backend, control_plane=make_control_plane(tmp_path))
         )
         pid = ProjectId(uuid4())
-        app.state.control_plane.project_config.save_intent(pid, _config())
+        seed_project(app.state.control_plane.project_config, pid, _config())
         _seed_features(backend, pid)
         client = TestClient(app)
         url = f"/api/v1/projects/{pid}/layers/grid_cell/geojson"

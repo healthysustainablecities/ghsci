@@ -25,7 +25,7 @@ from ghsci.storage.interfaces.project_config import (
     UnknownSnapshotError,
 )
 from ghsci.testing import make_population_source, make_project_config
-from tests._support.control_plane import control_plane
+from tests._support.control_plane import control_plane, seed_project
 
 
 @pytest.fixture
@@ -134,9 +134,9 @@ def test_adoption_leaves_excepted_codenames_unowned(repo: Any) -> None:
 
 
 @pytest.mark.contract
-def test_save_intent_then_create_snapshot(repo: Any) -> None:
+def test_seeded_project_then_create_snapshot(repo: Any) -> None:
     pid = uuid4()
-    record = repo.save_intent(pid, _config())
+    record = seed_project(repo, pid, _config())
     assert record.id == pid
     assert record.codename == "atlas"
 
@@ -152,7 +152,7 @@ def test_save_intent_then_create_snapshot(repo: Any) -> None:
 @pytest.mark.contract
 def test_snapshot_idempotent_on_identical_config(repo: Any) -> None:
     pid = uuid4()
-    repo.save_intent(pid, _config())
+    seed_project(repo, pid, _config())
     cfg = _config()
     a = repo.create_snapshot(pid, cfg, source="api", code_version="abc/0.1.0")
     b = repo.create_snapshot(pid, cfg, source="api", code_version="abc/0.1.0")
@@ -163,7 +163,7 @@ def test_snapshot_idempotent_on_identical_config(repo: Any) -> None:
 @pytest.mark.contract
 def test_distinct_configs_produce_distinct_snapshots(repo: Any) -> None:
     pid = uuid4()
-    repo.save_intent(pid, _config())
+    seed_project(repo, pid, _config())
     a = repo.create_snapshot(pid, _config(), source="api", code_version="abc/0.1.0")
     cfg2 = _config()
     cfg2 = cfg2.model_copy(update={"target_year": 2025})
@@ -192,7 +192,7 @@ def test_snapshot_freezes_resolved_sources_against_catalog_mutation(
     from ghsci.catalog import preset_registry
 
     pid = uuid4()
-    repo.save_intent(pid, _config())
+    seed_project(repo, pid, _config())
     snapshot = repo.create_snapshot(
         pid, _config(), source="api", code_version="abc/0.1.0"
     )
@@ -221,7 +221,7 @@ def test_snapshot_freezes_resolved_sources_against_catalog_mutation(
 @pytest.mark.contract
 def test_list_snapshots_newest_first(repo: Any) -> None:
     pid = uuid4()
-    repo.save_intent(pid, _config())
+    seed_project(repo, pid, _config())
     a = repo.create_snapshot(pid, _config(), source="api", code_version="abc/0.1.0")
     cfg2 = _config().model_copy(update={"target_year": 2025})
     b = repo.create_snapshot(pid, cfg2, source="api", code_version="abc/0.1.0")
@@ -347,26 +347,6 @@ def test_save_draft_uniquifies_default_codename_on_insert(repo: Any) -> None:
 
 
 @pytest.mark.contract
-def test_save_intent_rejects_duplicate_codename(repo: Any) -> None:
-    """``save_intent`` is the COMMITTED (apply) path, where codename is a
-    meaningful identity. A new project whose codename another project already
-    holds is a typed 409 (``PreconditionFailedError``) — not a raw
-    UNIQUE 500 and not a silent overwrite. (Contrast ``save_draft`` above, which
-    uniquifies for the permissive authoring path.) Inside ``open_apply_atomic``
-    the raise rolls back the whole apply, so no orphan project is created."""
-    p1, p2 = uuid4(), uuid4()
-    repo.save_intent(p1, _config(codename="shared"))
-
-    with pytest.raises(PreconditionFailedError):
-        repo.save_intent(p2, _config(codename="shared"))
-
-    # p1 is untouched; p2 was never created.
-    assert repo.get_project(p1).codename == "shared"
-    with pytest.raises(UnknownProjectError):
-        repo.get_project(p2)
-
-
-@pytest.mark.contract
 def test_get_draft_unknown_returns_none(repo: Any) -> None:
     assert repo.get_draft(uuid4()) is None
 
@@ -385,26 +365,17 @@ def test_list_projects_includes_drafted_projects(repo: Any) -> None:
 
 
 @pytest.mark.contract
-def test_save_intent_project_has_no_draft(repo: Any) -> None:
-    """save_intent persists identity only — it must not invent a draft."""
-    pid = uuid4()
-    repo.save_intent(pid, _config())
-    assert repo.get_draft(pid) is None
-
-
-@pytest.mark.contract
-def test_delete_project_unknown_raises(repo: Any) -> None:
-    with pytest.raises(UnknownProjectError):
-        repo.delete_project(uuid4())
+def test_delete_project_unknown_is_false(repo: Any) -> None:
+    assert repo.delete_project_if_present(uuid4()) is False
 
 
 @pytest.mark.contract
 def test_delete_project_removes_project_and_snapshots(repo: Any) -> None:
     pid = uuid4()
-    repo.save_intent(pid, _config())
+    seed_project(repo, pid, _config())
     snap = repo.create_snapshot(pid, _config(), source="api", code_version="v1")
 
-    repo.delete_project(pid)
+    assert repo.delete_project_if_present(pid) is True
 
     with pytest.raises(UnknownProjectError):
         repo.get_project(pid)
@@ -412,9 +383,7 @@ def test_delete_project_removes_project_and_snapshots(repo: Any) -> None:
         repo.get_snapshot(snap.id)
     assert repo.list_snapshots(pid) == []
     assert pid not in {r.id for r in repo.list_projects()}
-    # Re-delete is a clean 404 (no longer present), not a silent no-op.
-    with pytest.raises(UnknownProjectError):
-        repo.delete_project(pid)
+    assert repo.delete_project_if_present(pid) is False
 
 
 @pytest.mark.contract
@@ -429,7 +398,7 @@ def test_delete_project_frees_codename_for_reuse(repo: Any) -> None:
         config=_partial_draft("reuse-me"),
         create_if_absent=True,
     )
-    repo.delete_project(p1)
+    repo.delete_project_if_present(p1)
 
     p2 = uuid4()
     rec = repo.save_draft(
@@ -492,7 +461,7 @@ def test_save_draft_refuses_again_after_the_project_is_deleted(repo: Any) -> Non
         config=_partial_draft(),
         create_if_absent=True,
     )
-    repo.delete_project(pid)
+    repo.delete_project_if_present(pid)
 
     with pytest.raises(NotFoundError):
         repo.save_draft(
@@ -571,7 +540,7 @@ def test_a_repository_mints_uuidv7_ids(repo: Any) -> None:
     about what the repository mints.
     """
     pid = uuid4()
-    repo.save_intent(pid, _config())
+    seed_project(repo, pid, _config())
 
     snapshot = repo.create_snapshot(
         pid, _config(), source="api", code_version="abc/0.1.0"

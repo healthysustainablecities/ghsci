@@ -23,6 +23,8 @@ from uuid import uuid4
 
 import pytest
 
+from tests._support.control_plane import seed_project
+
 pytest.importorskip("psycopg", reason="the server extra is not installed")
 
 from ghsci.indicators.registry import indicator_registry  # noqa: E402
@@ -72,7 +74,8 @@ def _seed_plane_project(deployment: DeploymentConfig, project_id: ProjectId) -> 
 
     plane = SqliteControlPlane.for_deployment(deployment)
     try:
-        plane.project_config.save_intent(
+        seed_project(
+            plane.project_config,
             project_id,
             make_project_config(
                 codename=f"migrated-{str(project_id)[-12:]}", name="Migrated"

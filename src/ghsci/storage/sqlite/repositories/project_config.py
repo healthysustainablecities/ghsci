@@ -3,10 +3,10 @@
 The control plane owns ``projects``, drafts and ``project_config_snapshot`` in
 both editions. Two notes:
 
-* ``save_intent`` skips a no-op UPDATE: codename and name are immutable
-  post-creation in v1, so writing them again is pointless work.
-* ``delete_project`` does not depend on the caller having deleted child rows in
-  a *prior committed* transaction; the deletion is one unit (ADR 0003 D2, D19).
+* ``save_draft`` keeps the ``projects`` identity row and the draft in step.
+* ``delete_project_if_present`` does not depend on the caller having deleted
+  child rows in a *prior committed* transaction; the deletion is one unit
+  (ADR 0003 D2, D19).
 """
 
 from __future__ import annotations
@@ -111,51 +111,6 @@ class SqliteProjectConfigRepository:
         return (int(row["v"]) if row is not None else 0) + 1
 
     # --- Protocol methods -------------------------------------------
-
-    def save_intent(
-        self, project_id: ProjectId, config: ProjectConfig
-    ) -> ProjectRecord:
-        with atomic(self._con):
-            existing = self._project_record(project_id)
-            now = datetime.now(UTC)
-            if existing is None:
-                # Apply is the committed path, so a codename collision is a
-                # typed 409 rather than a raw UNIQUE 500 — and raising inside
-                # the enclosing transaction rolls back the whole apply, leaving
-                # no orphan project/snapshot/run behind.
-                # The INSERT below stamps no owner, so the collision to check
-                # for is one in the unowned namespace.
-                if self._codename_taken_by_other(config.codename, project_id, None):
-                    raise codename_conflict(config.codename)
-                self._con.execute(
-                    "INSERT INTO projects (id, codename, name, created_at) "
-                    "VALUES (?, ?, ?, ?)",
-                    (
-                        to_uuid_text(project_id),
-                        config.codename,
-                        config.name,
-                        to_timestamp_text(now),
-                    ),
-                )
-                return ProjectRecord(
-                    id=project_id,
-                    codename=config.codename,
-                    name=config.name,
-                    created_at=now,
-                )
-            if existing.codename == config.codename and existing.name == config.name:
-                return existing
-            if config.codename != existing.codename and self._codename_taken_by_other(
-                config.codename, project_id, existing.owner_id
-            ):
-                raise codename_conflict(config.codename)
-            self._con.execute(
-                "UPDATE projects SET codename = ?, name = ? WHERE id = ?",
-                (config.codename, config.name, to_uuid_text(project_id)),
-            )
-            return existing.model_copy(
-                update={"codename": config.codename, "name": config.name}
-            )
 
     def create_from_template(
         self,
@@ -528,23 +483,13 @@ class SqliteProjectConfigRepository:
         )
         return [_to_snapshot(r) for r in rows]
 
-    def delete_project(self, project_id: ProjectId) -> None:
-        with atomic(self._con):
-            if self._project_record(project_id) is None:
-                raise UnknownProjectError(str(project_id))
-            self._delete_project_children(project_id)
-            self._con.execute(
-                "DELETE FROM projects WHERE id = ?", (to_uuid_text(project_id),)
-            )
-
     def delete_project_if_present(self, project_id: ProjectId) -> bool:
-        """The same deletion, but an absent project is success, not an error.
+        """Delete the project; an absent project is ``False``, not an error.
 
         Every stage of a resumable deletion must be safe to re-run: a crash
         between stages leaves the row already gone, and a retry that
         raised ``UnknownProjectError`` there would strand the operation with
-        real rows still behind it. ``delete_project`` keeps raising because the
-        port contract and its contract test say so; resumable callers use this.
+        real rows still behind it.
         """
 
         with atomic(self._con):

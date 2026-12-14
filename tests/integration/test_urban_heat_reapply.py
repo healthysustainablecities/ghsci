@@ -33,7 +33,7 @@ from ghsci.storage.ids import ProjectId
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
 from tests._support import sentinel2 as s2
-from tests._support.control_plane import register_project
+from tests._support.control_plane import register_project, seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.progress import phase_tasks, plane_progress, run_status
 from tests._support.real_chain import write_population_raster
@@ -71,7 +71,7 @@ def _apply(
     season: dict[str, Any] | None = None,
 ) -> None:
     global_backend, project_backend, project_id, plane = backends
-    plane.project_config.save_intent(project_id, _ON)
+    seed_project(plane.project_config, project_id, _ON)
     snapshot = plane.project_config.create_snapshot(
         project_id, _ON, source="api", code_version="test"
     )

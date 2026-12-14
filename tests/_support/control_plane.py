@@ -90,3 +90,15 @@ def register_project(catalog_path: Path, project_id: Any) -> None:
             )
     finally:
         plane.close()
+
+
+def seed_project(repo: Any, project_id: Any, config: Any) -> Any:
+    """Create (or re-save) the project row for a validated ``ProjectConfig``,
+    the way a test needs a project to exist before it snapshots or applies."""
+    return repo.save_draft(
+        project_id,
+        name=config.name,
+        codename=config.codename,
+        config=config.model_dump(mode="json", by_alias=True),
+        create_if_absent=True,
+    )

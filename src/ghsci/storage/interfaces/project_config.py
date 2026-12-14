@@ -123,16 +123,7 @@ class ProjectInUseError(RuntimeError):
 
 
 class ProjectConfigRepository(Protocol):
-    """Save intent + create / fetch immutable snapshots."""
-
-    def save_intent(
-        self, project_id: ProjectId, config: ProjectConfig
-    ) -> ProjectRecord:
-        """Upsert the user's current intent for ``project_id``.
-
-        Snapshots are not created here; ``create_snapshot`` is the
-        point at which intent is frozen for an apply.
-        """
+    """Project identity + drafts, and immutable config snapshots."""
 
     def create_snapshot(
         self,
@@ -185,13 +176,14 @@ class ProjectConfigRepository(Protocol):
         ...
 
     def delete_project_if_present(self, project_id: ProjectId) -> bool:
-        """``delete_project`` where an absent project is success, not a 404.
+        """Delete the project's control-plane rows: the ``projects`` identity
+        row and its ``project_config_snapshot`` rows. Does **not** touch the
+        per-project DB/filesystem (the ``Backend`` orchestrates those).
 
-        Every stage of a resumable deletion must re-run cleanly, and the
-        authoritative row is the first thing removed — so on a retry "already
-        gone" is the normal case. ``delete_project`` keeps raising because the
-        route's 404 depends on it; resumable callers use this. Returns whether
-        a row was actually removed."""
+        An absent project is success, not a 404: every stage of a resumable
+        deletion must re-run cleanly, and the authoritative row is the first
+        thing removed, so on a retry "already gone" is the normal case.
+        Returns whether a row was actually removed."""
         ...
 
     def transfer_owner_and_draft(
@@ -277,8 +269,7 @@ class ProjectConfigRepository(Protocol):
         authenticated user in enforced mode (so a create can never mint an
         unowned project) and ``None`` in ``disabled`` mode (legacy).
 
-        Unlike ``save_intent`` (which takes a fully-validated
-        ``ProjectConfig``), the draft is **permissive**: ``config`` is
+        The draft is **permissive**: ``config`` is
         an arbitrary, possibly-incomplete JSON object stored verbatim
         as ``projects.draft_config_json``. This is the incremental
         authoring path — sections are filled over time and the config
@@ -309,11 +300,3 @@ class ProjectConfigRepository(Protocol):
 
     def list_snapshots(self, project_id: ProjectId) -> list[ConfigSnapshot]:
         """Newest-first list of snapshots for ``project_id``."""
-
-    def delete_project(self, project_id: ProjectId) -> None:
-        """Delete the project's rows in the control plane — the ``projects``
-        identity row and all its ``project_config_snapshot`` rows. Raises
-        ``UnknownProjectError`` if the project does not exist. Does **not**
-        touch the per-project DB/filesystem (the ``Backend`` orchestrates
-        those)."""
-        ...

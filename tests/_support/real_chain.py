@@ -21,6 +21,7 @@ from ghsci.indicators import indicator_registry
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.orchestration import Orchestrator
+from tests._support.control_plane import seed_project
 from tests._support.progress import plane_progress
 
 #: ``population_per_sqkm`` and the two stored results it is the ratio of
@@ -176,7 +177,7 @@ def run_real_apply(
     scratch_name: str = "scratch",
     with_indicator: bool = True,
 ) -> tuple[Any, Any, dict[str, Any]]:
-    """Full real apply: save_intent + create_snapshot a valid config, seed the
+    """Full real apply: seed_project + create_snapshot a valid config, seed the
     project backend, then build+run the real chain through the Orchestrator,
     whose progress lands on a fresh phase run in ``plane``.
 
@@ -195,7 +196,7 @@ def run_real_apply(
             params={"source_path": str(raster_path), "validate_as_cog": False}
         ),
     )
-    plane.project_config.save_intent(project_id, cfg)
+    seed_project(plane.project_config, project_id, cfg)
     snap = plane.project_config.create_snapshot(
         project_id, cfg, source="api", code_version="test"
     )

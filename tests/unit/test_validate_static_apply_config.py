@@ -576,7 +576,7 @@ def test_non_empty_custom_data_rejected_at_apply(tmp_path: Path) -> None:
 @pytest.mark.unit
 def test_gtfs_entry_missing_source_path_rejected(tmp_path: Path) -> None:
     """A GTFS entry without ``source_path`` fails static validation (the
-    check moved here from the chain wiring so it runs before save_intent)."""
+    check moved here from the chain wiring so it runs before the project row exists)."""
     pop = tmp_path / "pop.tif"
     _make_pop_raster(pop)
     bad_gtfs = SourceSelection(

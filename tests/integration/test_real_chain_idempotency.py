@@ -34,6 +34,7 @@ from ghsci.settings import RegionFromBounds
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
+from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.progress import plane_progress
 from tests._support.real_chain import (
@@ -67,7 +68,7 @@ def _make_snapshot(
             params={"source_path": str(raster_path), "validate_as_cog": False}
         ),
     )
-    plane.project_config.save_intent(project_id, cfg)
+    seed_project(plane.project_config, project_id, cfg)
     return plane.project_config.create_snapshot(
         project_id, cfg, source="api", code_version="test"
     )

@@ -29,6 +29,7 @@ from ghsci.testing import (
     make_geocode_result,
     make_project_config,
 )
+from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.workflow_plane import make_control_plane
 
@@ -732,7 +733,7 @@ def test_project_current_region_get_and_etag(
 ) -> None:
     app, backend = app_and_backend
     project_id = ProjectId(uuid4())
-    app.state.control_plane.project_config.save_intent(project_id, _project_config())
+    seed_project(app.state.control_plane.project_config, project_id, _project_config())
     _seed_current_region(backend, project_id)
     client = TestClient(app)
 
@@ -764,7 +765,7 @@ def test_project_current_region_404_before_region_exists(
 ) -> None:
     app, backend = app_and_backend
     project_id = ProjectId(uuid4())
-    app.state.control_plane.project_config.save_intent(project_id, _project_config())
+    seed_project(app.state.control_plane.project_config, project_id, _project_config())
 
     response = TestClient(app).get(f"/api/v1/projects/{project_id}/region")
 

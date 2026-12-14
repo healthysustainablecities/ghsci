@@ -15,6 +15,8 @@ from typing import Any
 
 import pytest
 
+from tests._support.control_plane import seed_project
+
 pytest.importorskip("psycopg", reason="the server extra is not installed")
 
 from ghsci.api.deletion_service import ProjectDeletionService  # noqa: E402
@@ -55,8 +57,10 @@ def test_deletion_parks_while_the_plane_has_a_running_workflow(
     backend: Any, control: SqliteControlPlane
 ) -> None:
     pid = ProjectId(new_row_id())
-    record = control.project_config.save_intent(
-        pid, make_project_config(codename=f"busy-{str(pid)[-12:]}")
+    record = seed_project(
+        control.project_config,
+        pid,
+        make_project_config(codename=f"busy-{str(pid)[-12:]}"),
     )
     backend.project_anchor.ensure(record)
     phase = open_running_phase(control, pid, "data_preparation")
@@ -80,8 +84,10 @@ def test_a_finished_workflow_does_not_park_the_deletion(
     from tests._support.workflow_plane import seed_completed_workflow
 
     pid = ProjectId(new_row_id())
-    record = control.project_config.save_intent(
-        pid, make_project_config(codename=f"done-{str(pid)[-12:]}")
+    record = seed_project(
+        control.project_config,
+        pid,
+        make_project_config(codename=f"done-{str(pid)[-12:]}"),
     )
     backend.project_anchor.ensure(record)
     seed_completed_workflow(control, str(pid))
@@ -102,8 +108,10 @@ def test_a_late_anchor_write_is_healed_by_the_verified_stage(
     after `global_records`, re-creates the Postgres anchor. `verified` must
     remove it again rather than fail on it forever."""
     pid = ProjectId(new_row_id())
-    record = control.project_config.save_intent(
-        pid, make_project_config(codename=f"late-{str(pid)[-12:]}")
+    record = seed_project(
+        control.project_config,
+        pid,
+        make_project_config(codename=f"late-{str(pid)[-12:]}"),
     )
     backend.project_anchor.ensure(record)
     service = ProjectDeletionService(

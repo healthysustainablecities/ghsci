@@ -103,7 +103,7 @@ class _CursorHandle:
     ``atomic()`` block sees that transaction's own uncommitted writes
     (read-your-writes). An earlier design used a fresh root cursor here, which
     broke ``open_apply_atomic`` (``create_snapshot``'s existence check couldn't
-    see the in-transaction ``save_intent`` INSERT). Per-call isolation is no
+    see the in-transaction project INSERT). Per-call isolation is no
     longer needed: the global serialization lock already makes every statement
     safe. ``close()`` is a no-op — the per-thread cursor is reused, never the
     handle's to close.

@@ -41,6 +41,7 @@ from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.testing import make_project_config
+from tests._support.control_plane import seed_project
 from tests._support.workflow_plane import make_control_plane
 
 _NOW = datetime.now(UTC)
@@ -87,7 +88,7 @@ def _config() -> Any:
 def _seed_built_project(backend: DuckdbBackend, plane: Any, pid: ProjectId) -> None:
     """A project with a region + grid_cell feature (geometry) — the minimum the
     map read paths (region bbox, grid_cell geojson) need to return 200."""
-    plane.project_config.save_intent(pid, _config())
+    seed_project(plane.project_config, pid, _config())
     pb = backend.open_project_backend(pid)
     region_ft = pb.feature_type.upsert_feature_type(
         type_slug="region", name="Region", geometry_family="polygon"

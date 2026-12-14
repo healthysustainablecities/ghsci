@@ -3,7 +3,7 @@
 The **pure** half of the resolver (no project-DB writes): validate a
 ``ProjectConfig`` for apply, stage operator-supplied source files through the
 uploads sandbox, and compute the canonical per-source params + content hash.
-Run BEFORE ``save_intent`` / ``open_project_backend`` so a rejected config
+Run BEFORE ``open_project_backend`` so a rejected config
 never creates a stranded project DB on disk (Codex M6 review #13).
 
 The side-effecting half (feature-type / source-catalog provisioning) lives in
@@ -215,7 +215,7 @@ def validate_static_apply_config(
     staging_dir: Any | None = None,
 ) -> StaticApplyConfigResult:
     """Backend-free apply-config validation. Run BEFORE
-    ``save_intent`` / ``open_project_backend`` so a rejected config
+    ``open_project_backend`` so a rejected config
     doesn't create a stranded project DB on disk (Codex M6 review
     #13). Returns a named result with canonical source params, staged paths,
     and a content hash for upload-mode identity checks:

@@ -51,7 +51,7 @@ def test_an_ensured_project_takes_data_rows(backend_kind: str, tmp_path: Path) -
     with open_backend(backend_kind, tmp_path) as b:
         pid = ProjectId(uuid4())
         b.project_anchor.ensure(_record(pid))
-        # save_intent finds the row, so any partition here came from ensure.
+        # The control plane holds the row, so any partition here came from ensure.
         handle = open_project(b, pid).backend
         handle.apply_curated_write_batch(_cell_batch(handle, 1))
         with handle._connections.connection() as conn:  # noqa: SLF001
