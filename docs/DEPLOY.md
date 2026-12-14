@@ -1853,8 +1853,8 @@ GHSCI_STORAGE__APP_DSN=postgresql://ghsci_app:<generated>@db.internal:5432/ghsci
 ```
 
 Schema bootstrap keeps using the privileged `GHSCI_STORAGE__DSN` (the
-migrator); the pool and the liveness connection move to `APP_DSN`. Set it on
-the **API process only**, and know the standing limitation before you do:
+migrator); the pool moves to `APP_DSN`. Set it on the **API process only**,
+and know the standing limitation before you do:
 system-context paths — the deletion reconciler, orphan sweeps, account
 deletion — run with no request principal, and under fail-closed RLS their
 reads match zero rows, so deletion stages would silently report success with
@@ -1957,9 +1957,8 @@ the deployed values unless overridden.
 
 Every session identifies itself from the moment it exists — pooled
 connections as `application_name=ghsci-server-api` (or `-worker` in the
-apply worker process), plus one dedicated `…-liveness` session per process —
-so on a shared cluster `pg_stat_activity` attributes load, lock waits and
-runaway queries to this deployment and the process role that caused them,
+apply worker process) — so on a shared cluster `pg_stat_activity` attributes
+load, lock waits and runaway queries to this deployment and the process role that caused them,
 instead of to an anonymous client.
 
 ### Slow-query plans (auto_explain)

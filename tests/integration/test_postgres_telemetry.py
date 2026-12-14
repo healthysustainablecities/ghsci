@@ -60,12 +60,6 @@ def test_pool_checkout_wait_is_attributed(backend: Any) -> None:
     assert metrics.db_wait_seconds > 0
 
 
-def test_pool_stats_reports_the_true_ceiling(backend: Any) -> None:
-    stats = backend._connections.pool_stats()  # noqa: SLF001
-    assert stats["ceiling"] == stats["pool_max"] + 1
-    assert "pool_size" in stats
-
-
 def test_the_health_probe_is_not_a_statement(backend: Any) -> None:
     """check=check_connection probes with execute('') at checkout; the
     recorder must not count it."""

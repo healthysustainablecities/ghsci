@@ -237,8 +237,8 @@ class PostgresConnections:
         migrate_on_start: bool = True,
         runtime_role: str | None = None,
     ) -> None:
-        # The privileged DSN bootstraps (DDL needs ownership); the pool and
-        # the liveness connection use the runtime DSN when one is set —
+        # The privileged DSN bootstraps (DDL needs ownership); the pool uses
+        # the runtime DSN when one is set —
         # migrator/runtime role separation (migration 0006's ghsci_app).
         self._dsn = dsn
         self._migrate_on_start = migrate_on_start
@@ -254,7 +254,6 @@ class PostgresConnections:
         )
         self._app_dsn = app_dsn or dsn
         self._names = schema_names(schema)
-        self._application_name = application_name
         self._idle_in_transaction_timeout_s = idle_in_transaction_timeout_s
         self._statement_timeout_s = statement_timeout_s
         self._tile_statement_timeout_s = tile_statement_timeout_s
@@ -324,41 +323,6 @@ class PostgresConnections:
             with psycopg.connect(self._app_dsn) as runtime:
                 self._check_runtime_role(runtime)
         self._pool.open(wait=True, timeout=self._timeout_s)
-        # The process's liveness token: a random 64-bit key locked as a SESSION
-        # advisory lock on a connection of its own, held for the process's
-        # whole lifetime. On a DEDICATED connection, never the pool — a pooled
-        # connection is recycled, and a session lock that outlives its checkout
-        # is exactly the kind of leak advisory locks are notorious for.
-        # Postgres releases session locks on disconnect, kill -9 included, so
-        # `pg_locks` holding this key IS the evidence this process is alive —
-        # the role the baseline's `flock` sidecars play. Runs opened by this
-        # process are stamped with the key; reconciliation sweeps only rows
-        # whose key nobody holds.
-        #
-        # Exception-safe: from here on this object owns an open pool, so a
-        # failure to establish liveness must close it — a crash-looping
-        # startup otherwise leaks `max_size` server connections per attempt.
-        try:
-            self._liveness_conn = psycopg.connect(
-                self._app_dsn,
-                autocommit=True,
-                application_name=f"{self._application_name}-liveness",
-            )
-            key_row = self._liveness_conn.execute(
-                "SELECT key FROM (SELECT (random() * 9223372036854775807)::bigint "
-                "AS key) k WHERE pg_try_advisory_lock(k.key)"
-            ).fetchone()
-            if key_row is None:  # pragma: no cover - a random 64-bit collision
-                raise RuntimeError("could not acquire a launcher liveness lock")
-            self._launcher_lock_key = int(key_row[0])
-        except BaseException:
-            self.close()
-            raise
-
-    @property
-    def launcher_lock_key(self) -> int:
-        """This process's liveness token, for stamping the rows it launches."""
-        return self._launcher_lock_key
 
     def close(self) -> None:
         # The pool's lifetime counters are the cheapest saturation telemetry
@@ -368,9 +332,6 @@ class PostgresConnections:
         except Exception:  # pragma: no cover - telemetry must never block close
             pass
         self._pool.close()
-        liveness = getattr(self, "_liveness_conn", None)
-        if liveness is not None:
-            liveness.close()  # dropping the session releases the lock
 
     @property
     def names(self) -> dict[str, str]:
@@ -738,12 +699,8 @@ class PostgresConnections:
         return max(1, round(seconds * 1000)) if seconds > 0 else 0
 
     def pool_stats(self) -> dict[str, Any]:
-        """psycopg_pool's counters (requests, waits, usage) plus this
-        adapter's effective connection ceiling — ``max_size`` pooled plus the
-        dedicated liveness session."""
-        stats = dict(self._pool.get_stats())
-        stats["ceiling"] = int(stats.get("pool_max", 0)) + 1
-        return stats
+        """psycopg_pool's counters (requests, waits, usage)."""
+        return dict(self._pool.get_stats())
 
     @contextmanager
     def connection(self) -> Iterator[psycopg.Connection[Any]]:

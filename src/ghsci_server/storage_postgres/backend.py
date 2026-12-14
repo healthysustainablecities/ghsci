@@ -117,9 +117,9 @@ class PostgresBackend:
         # a migration failure leaks nothing and the first pooled connection is
         # born with the enum loaders configured.
         self._connections.open()
-        # From here the object owns an open pool and a liveness connection;
-        # any construction failure must close them (a crash-looping startup
-        # otherwise leaks max_size + 1 server connections per attempt).
+        # From here the object owns an open pool; any construction failure
+        # must close it (a crash-looping startup otherwise leaks max_size
+        # server connections per attempt).
         try:
             # A project's artifacts live on the filesystem whichever engine
             # holds its rows, so this is the same neutral helper the baseline

@@ -360,7 +360,7 @@ def test_restricted_api_factory_uses_explicit_maintenance_dependency(roles, tmp_
     app = create_app_from_deployment(deployment)
     with TestClient(app) as client:
         assert app.state.backend is not app.state.maintenance_backend
-        assert app.state.maintenance_backend._connections.pool_stats()["ceiling"] <= 3
+        assert app.state.maintenance_backend._connections.pool_stats()["pool_max"] <= 2
         assert client.get("/api/v1/health").status_code == 200
         # Startup anchored the built-in fixtures through the maintenance
         # login; an anonymous application connection cannot see those anchors.
