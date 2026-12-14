@@ -318,6 +318,8 @@ def test_replaying_a_key_with_a_different_request_while_its_copy_is_deleted_is_a
     with pytest.raises(IdempotencyKeyConflictError):
         _instantiate(service, name="Another Name")
 
+    assert control.project_config.exists_unfiltered(record.id)
+
 
 @pytest.mark.integration
 def test_factory_reset_purges_the_control_plane_and_allows_a_fresh_copy(

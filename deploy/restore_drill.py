@@ -542,7 +542,9 @@ def plane_project_count(path: Path) -> int | None:
     ``-shm`` exists); it is never the live file.
 
     A project whose deletion is active is hidden from that listing, so it is
-    not counted either; one whose deletion ended (``done``/``failed``) is.
+    not counted either; one whose deletion ended (``done``/``failed``) is. The
+    stage rule is copied, not imported: the drill runs under the host
+    ``python3``, which has no ``ghsci``; a unit test keeps the copy in step.
     """
 
     if not path.is_file():

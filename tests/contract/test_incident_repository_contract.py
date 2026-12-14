@@ -4,7 +4,7 @@ New coverage. Incidents had **no** contract file before ADR 0003 §6.3: the port
 was exercised only end-to-end through ``tests/e2e/test_incidents_endpoints.py``,
 so the three behaviours the workflow engine is about to depend on — idempotent
 record, keyset paging, and the three-tier ``root_for_run`` — were never pinned
-at the repository boundary on any backend.
+at the repository boundary on any plane.
 
 The engine consumes ``retryable`` to classify failures (ADR 0003 §17) rather
 than maintaining a parallel taxonomy, so a drift here would silently change
@@ -17,7 +17,6 @@ incident repositories were removed with the run/task ledger.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -31,14 +30,9 @@ _T0 = datetime(2026, 8, 1, 12, 0, 0, tzinfo=UTC)
 
 
 @pytest.fixture
-def backend(plane: SqliteControlPlane) -> SqliteControlPlane:
-    return plane
-
-
-@pytest.fixture
-def project(backend: Any) -> ProjectId:
+def project(plane: SqliteControlPlane) -> ProjectId:
     pid = ProjectId(uuid4())
-    backend.project_config.save_draft(
+    plane.project_config.save_draft(
         pid,
         name="Incident Host",
         codename="incident-host",
@@ -79,9 +73,11 @@ def _incident(
 
 
 @pytest.mark.contract
-def test_record_round_trips_every_field(backend: Any, project: ProjectId) -> None:
-    written = backend.incident.record(_incident(project, retryable=True))
-    got = backend.incident.get(written.id)
+def test_record_round_trips_every_field(
+    plane: SqliteControlPlane, project: ProjectId
+) -> None:
+    written = plane.incident.record(_incident(project, retryable=True))
+    got = plane.incident.get(written.id)
 
     assert got.project_id == str(project)
     assert got.severity == "error"
@@ -94,40 +90,39 @@ def test_record_round_trips_every_field(backend: Any, project: ProjectId) -> Non
 
 
 @pytest.mark.contract
-def test_record_is_idempotent_on_id(backend: Any, project: ProjectId) -> None:
+def test_record_is_idempotent_on_id(
+    plane: SqliteControlPlane, project: ProjectId
+) -> None:
     """A replayed worker IPC event must not write a second row.
 
     The id is minted by whoever caught the failure, inside the apply worker, so
     the parent can and does replay it.
     """
-    # A UUID, not an arbitrary string: ``IncidentWrite.id`` is typed ``str`` but
-    # the DuckDB column is UUID, so a non-UUID id fails conversion there and
-    # succeeds on SQLite. The port is looser than one of its implementations —
-    # worth knowing, but not something this test should paper over by only
-    # exercising the lenient backend.
     incident = _incident(project, incident_id=str(uuid4()))
-    backend.incident.record(incident)
-    backend.incident.record(incident)
+    plane.incident.record(incident)
+    plane.incident.record(incident)
 
-    assert len(backend.incident.list_for_project(str(project))) == 1
+    assert len(plane.incident.list_for_project(str(project))) == 1
 
 
 @pytest.mark.contract
-def test_get_unknown_raises(backend: Any) -> None:
+def test_get_unknown_raises(plane: SqliteControlPlane) -> None:
     with pytest.raises(NotFoundError):
-        backend.incident.get(str(uuid4()))
+        plane.incident.get(str(uuid4()))
 
 
 @pytest.mark.contract
-def test_list_for_run_is_newest_first(backend: Any, project: ProjectId) -> None:
+def test_list_for_run_is_newest_first(
+    plane: SqliteControlPlane, project: ProjectId
+) -> None:
     run_id = str(uuid4())
     for offset in (0, 1, 2):
-        backend.incident.record(
+        plane.incident.record(
             _incident(
                 project, run_id=run_id, occurred_at=_T0 + timedelta(minutes=offset)
             )
         )
-    got = backend.incident.list_for_run(run_id)
+    got = plane.incident.list_for_run(run_id)
 
     assert [i.occurred_at for i in got] == [
         _T0 + timedelta(minutes=2),
@@ -138,7 +133,7 @@ def test_list_for_run_is_newest_first(backend: Any, project: ProjectId) -> None:
 
 @pytest.mark.contract
 def test_list_for_project_pages_without_gap_or_repeat(
-    backend: Any, project: ProjectId
+    plane: SqliteControlPlane, project: ProjectId
 ) -> None:
     """Keyset paging on ``(occurred_at, created_at, id)``.
 
@@ -147,13 +142,13 @@ def test_list_for_project_pages_without_gap_or_repeat(
     skips one.
     """
     for _ in range(5):
-        backend.incident.record(_incident(project))
+        plane.incident.record(_incident(project))
 
-    first = backend.incident.list_for_project(str(project), limit=2)
+    first = plane.incident.list_for_project(str(project), limit=2)
     assert len(first) == 2
 
     cursor = (first[-1].occurred_at, first[-1].created_at, first[-1].id)
-    second = backend.incident.list_for_project(str(project), limit=2, before=cursor)
+    second = plane.incident.list_for_project(str(project), limit=2, before=cursor)
     assert len(second) == 2
 
     seen = [i.id for i in first + second]
@@ -161,12 +156,14 @@ def test_list_for_project_pages_without_gap_or_repeat(
 
 
 @pytest.mark.contract
-def test_root_for_run_prefers_earliest_fatal(backend: Any, project: ProjectId) -> None:
+def test_root_for_run_prefers_earliest_fatal(
+    plane: SqliteControlPlane, project: ProjectId
+) -> None:
     run_id = str(uuid4())
-    backend.incident.record(
+    plane.incident.record(
         _incident(project, run_id=run_id, task_id=str(uuid4()), occurred_at=_T0)
     )
-    fatal = backend.incident.record(
+    fatal = plane.incident.record(
         _incident(
             project,
             run_id=run_id,
@@ -175,7 +172,7 @@ def test_root_for_run_prefers_earliest_fatal(backend: Any, project: ProjectId) -
             occurred_at=_T0 + timedelta(minutes=1),
         )
     )
-    root = backend.incident.root_for_run(run_id)
+    root = plane.incident.root_for_run(run_id)
 
     assert root is not None
     assert root.id == fatal.id, "a fatal outranks an earlier error"
@@ -183,7 +180,7 @@ def test_root_for_run_prefers_earliest_fatal(backend: Any, project: ProjectId) -
 
 @pytest.mark.contract
 def test_root_for_run_falls_back_to_run_scoped_then_task_scoped(
-    backend: Any, project: ProjectId
+    plane: SqliteControlPlane, project: ProjectId
 ) -> None:
     """A failed run does not always contain a fatal.
 
@@ -191,39 +188,41 @@ def test_root_for_run_falls_back_to_run_scoped_then_task_scoped(
     runs whose incidents are every one of them ``error``.
     """
     run_id = str(uuid4())
-    task_scoped = backend.incident.record(
+    task_scoped = plane.incident.record(
         _incident(project, run_id=run_id, task_id=str(uuid4()), occurred_at=_T0)
     )
-    assert backend.incident.root_for_run(run_id).id == task_scoped.id
+    assert plane.incident.root_for_run(run_id).id == task_scoped.id
 
-    run_scoped = backend.incident.record(
+    run_scoped = plane.incident.record(
         _incident(project, run_id=run_id, occurred_at=_T0 + timedelta(minutes=1))
     )
-    root = backend.incident.root_for_run(run_id)
+    root = plane.incident.root_for_run(run_id)
     assert root is not None
     assert root.id == run_scoped.id, "run-scoped outranks a task-scoped error"
 
 
 @pytest.mark.contract
-def test_root_for_run_none_when_run_has_no_incidents(backend: Any) -> None:
-    assert backend.incident.root_for_run(str(uuid4())) is None
+def test_root_for_run_none_when_run_has_no_incidents(plane: SqliteControlPlane) -> None:
+    assert plane.incident.root_for_run(str(uuid4())) is None
 
 
 @pytest.mark.contract
-def test_delete_for_project_is_scoped(backend: Any, project: ProjectId) -> None:
+def test_delete_for_project_is_scoped(
+    plane: SqliteControlPlane, project: ProjectId
+) -> None:
     other = ProjectId(uuid4())
-    backend.project_config.save_draft(
+    plane.project_config.save_draft(
         other,
         name="Other",
         codename="other-host",
         config={},
         create_if_absent=True,
     )
-    backend.incident.record(_incident(project))
-    backend.incident.record(_incident(other))
+    plane.incident.record(_incident(project))
+    plane.incident.record(_incident(other))
 
-    deleted = backend.incident.delete_for_project(str(project))
+    deleted = plane.incident.delete_for_project(str(project))
 
     assert deleted == 1
-    assert backend.incident.list_for_project(str(project)) == []
-    assert len(backend.incident.list_for_project(str(other))) == 1
+    assert plane.incident.list_for_project(str(project)) == []
+    assert len(plane.incident.list_for_project(str(other))) == 1

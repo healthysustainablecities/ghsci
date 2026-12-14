@@ -101,13 +101,15 @@ def build_documentation_app(scratch_dir: Path | None = None) -> FastAPI:
     from ghsci.storage.sqlite.backend import SqliteControlPlane
 
     plane = SqliteControlPlane(root / "control.sqlite")
+    auth_store = AuthStore(root / "auth.sqlite")
     app = create_app(
         cast("GlobalBackend", _StorageOnFirstUse(deployment)),
         control_plane=plane,
         auth=documentation_auth_settings(sentinel),
-        auth_store=AuthStore(root / "auth.sqlite"),
+        auth_store=auth_store,
     )
-    # Most callers only read the schema and never run a lifespan, so the plane
-    # closes with the app.
+    # Most callers only read the schema and never run a lifespan, so the stores
+    # close with the app.
     weakref.finalize(app, plane.close)
+    weakref.finalize(app, auth_store.close)
     return app

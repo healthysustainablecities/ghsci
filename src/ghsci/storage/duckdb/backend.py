@@ -755,10 +755,10 @@ class DuckdbBackend:
         return remaining
 
     def reset_project(self, project_id: ProjectId) -> None:
-        """Wipe a project's DATA but KEEP its identity. Deletes the project's
-        layers manifest (global tier) and its per-project spatial DB + durable
-        artifacts (filesystem), while leaving the ``projects`` row, draft, and
-        config snapshots intact — so a subsequent apply re-ingests from scratch
+        """Wipe a project's DATA. Deletes the project's layers manifest (global
+        tier) and its per-project spatial DB + durable artifacts (filesystem);
+        the project's identity, draft and snapshots live in the control plane
+        and are not touched — so a subsequent apply re-ingests from scratch
         (``_open_project_backend_locked`` re-creates + re-migrates the dropped
         DB file on the next open). The data-only counterpart to
         project deletion; used by Settings → Maintenance "Reset project data".
@@ -770,13 +770,13 @@ class DuckdbBackend:
         # wiped the global rows and *then* discovered the project was busy left
         # a project pointing at data it no longer had.
         with self._exclusive_project_files(project_id):
-            # Snapshots and the project row are deliberately kept. Drop the
-            # materialized Explore manifest so a wiped-then-not-yet-re-applied
-            # project carries no stale serving rows globally.
+            # Drop the materialized Explore manifest so a wiped-then-not-yet-
+            # re-applied project carries no stale serving rows globally.
             self.project_layers_manifest.delete(project_id)
             # Artifacts are wiped EXCEPT ``runs/``: reset is the recovery action
-            # for exactly the failures those logs explain, and the incident rows
-            # that survive a reset point at these files by URI.
+            # for exactly the failures those logs explain, and the control
+            # plane's incident rows, which a reset leaves alone, point at these
+            # files by URI.
             self.project_lifecycle.remove_data_keeping_diagnostics(project_id)
 
     def delete_indicator_results(self, project_id: ProjectId) -> int:

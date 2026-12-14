@@ -406,9 +406,10 @@ def launch_run(
 
     The route supplies the kind-specific thunks: ``build_job`` returns the
     ``WorkerJob`` (worker path); ``build_orch`` opens/resolves then builds +
-    ``prepare``s the ``Orchestrator`` and returns it (in-process path). The worker handle-release, supervisor spawn, and
-    failure cleanup are identical and owned here. ``progress_backend`` is the
-    phase run a worker's events land in."""
+    ``prepare``s the ``Orchestrator`` and returns it (in-process path). The
+    worker handle-release, supervisor spawn, and failure cleanup are identical
+    and owned here. ``progress_backend`` is the phase run a worker's events
+    land in."""
     if use_worker:
         # Same defensive read the rest of this module uses: a test app wired
         # with create_app has no deployment bound, and no ceiling is
