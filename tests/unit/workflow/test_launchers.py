@@ -79,6 +79,7 @@ def test_an_unregistered_phase_raises_rather_than_declining(
     leave it ready forever with nothing running it.
     """
     launch = make_launcher(
+        progress_for=lambda *_: None,
         context=LaunchContext(worker_supervisor=None),
         backend=object(),
         thunks_for={},
@@ -108,6 +109,7 @@ def test_the_registered_factory_receives_the_workflow_and_phase(
 
     request = _request()
     launch = make_launcher(
+        progress_for=lambda *_: None,
         context=LaunchContext(worker_supervisor=None),
         backend=object(),
         thunks_for={DATA: factory},
@@ -142,6 +144,7 @@ def test_the_launcher_delegates_to_the_shared_launch_run(
     )
 
     launch = make_launcher(
+        progress_for=lambda *_: None,
         context=LaunchContext(worker_supervisor="supervisor"),
         backend="backend",
         thunks_for={DATA: lambda **k: (lambda: "job", lambda: ("orch", "row"))},
@@ -172,6 +175,7 @@ def test_launch_binds_resolved_owner_not_request_actor(
 
     monkeypatch.setattr(run_launcher, "launch_run", start)
     launch = make_launcher(
+        progress_for=lambda *_: None,
         context=LaunchContext(worker_supervisor=None),
         backend=object(),
         principal_for=lambda pid: owner,
@@ -202,6 +206,7 @@ def test_the_worker_decision_comes_from_the_phase_key(
     monkeypatch.setattr(run_launcher, "launch_run", lambda **kwargs: (None, None, None))
 
     launch = make_launcher(
+        progress_for=lambda *_: None,
         context=LaunchContext(worker_supervisor=None),
         backend=object(),
         thunks_for={DATA: lambda **k: (lambda: None, lambda: (None, None))},

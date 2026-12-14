@@ -44,6 +44,7 @@ from ghsci.storage.interfaces.deletion import (
     ProjectDeletionRepository,
     next_stage,
 )
+from ghsci.storage.interfaces.project_config import ProjectInUseError
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 
 #: Consecutive retryable failures before an operation gives up. A permanent
@@ -292,8 +293,6 @@ class ProjectDeletionService:
         not a workflow between phases, and Postgres has no file to claim.
         """
 
-        from ghsci.storage.interfaces.project_config import ProjectInUseError
-
         for workflow in self._control.workflow.list_non_terminal_workflows():
             if workflow.project_id == str(project_id):
                 raise ProjectInUseError(
@@ -447,7 +446,5 @@ class DeletionReconciler:
 def _is_busy(exc: BaseException) -> bool:
     """A project someone else is using — evidence from the file claim, not a
     ledger row, which is why this is a type check rather than a state read."""
-
-    from ghsci.storage.interfaces.project_config import ProjectInUseError
 
     return isinstance(exc, ProjectInUseError)

@@ -108,6 +108,7 @@ def _launcher(orch: _Orchestrator, supervisor: _Supervisor) -> Any:
         context=LaunchContext(worker_supervisor=supervisor, deployment=None),
         backend=_Backend(),
         thunks_for={DATA: factory, INDICATORS: factory},
+        progress_for=lambda *_: None,
     )
 
 
@@ -160,6 +161,7 @@ def test_a_dispatch_that_raises_does_not_kill_the_thread_silently() -> None:
 def test_an_unregistered_phase_refuses_to_launch() -> None:
     """A launcher that quietly declines is a workflow that hangs."""
     launcher = make_launcher(
+        progress_for=lambda *_: None,
         context=LaunchContext(worker_supervisor=_Supervisor(), deployment=None),
         backend=_Backend(),
         thunks_for={},

@@ -11,8 +11,7 @@ import pytest
 
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import ProjectRecord
-from tests._support.backends import open_backend, open_project
-from tests.contract.test_partition_statistics_contract import _cell_batch
+from tests._support.backends import cell_batch, open_backend, open_project
 
 pytestmark = pytest.mark.contract
 
@@ -53,7 +52,7 @@ def test_an_ensured_project_takes_data_rows(backend_kind: str, tmp_path: Path) -
         b.project_anchor.ensure(_record(pid))
         # The control plane holds the row, so any partition here came from ensure.
         handle = open_project(b, pid).backend
-        handle.apply_curated_write_batch(_cell_batch(handle, 1))
+        handle.apply_curated_write_batch(cell_batch(handle, 1))
         with handle._connections.connection() as conn:  # noqa: SLF001
             (table,) = conn.execute(
                 "SELECT tableoid::regclass::text FROM feature WHERE project_id = %s",

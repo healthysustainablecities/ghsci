@@ -42,10 +42,12 @@ and creates the same coupling the legacy conftest had.
 import logging  # noqa: E402
 import pathlib  # noqa: E402
 from collections.abc import Iterator  # noqa: E402
+from typing import TYPE_CHECKING  # noqa: E402
 
 import pytest  # noqa: E402
 
-from ghsci.storage.sqlite.backend import SqliteControlPlane  # noqa: E402
+if TYPE_CHECKING:
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
 
 # Under GitHub Actions a failed test is also written as an annotation, so the
 # checks tab names it: see tests/_support/github_annotations.py.
@@ -271,9 +273,11 @@ _load_hypothesis_profile()
 
 
 @pytest.fixture
-def plane(tmp_path: pathlib.Path) -> Iterator[SqliteControlPlane]:
+def plane(tmp_path: pathlib.Path) -> Iterator["SqliteControlPlane"]:
     """An ephemeral control plane, for tests that drive ``Orchestrator`` through
     ``tests._support.progress.plane_progress``."""
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
+
     control = SqliteControlPlane(tmp_path / "control.sqlite")
     try:
         yield control

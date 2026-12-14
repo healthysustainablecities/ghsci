@@ -16,7 +16,6 @@ incident repositories were removed with the run/task ledger.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -26,15 +25,14 @@ import pytest
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.incident import IncidentWrite
-from tests._support.control_plane import control_plane
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 
 _T0 = datetime(2026, 8, 1, 12, 0, 0, tzinfo=UTC)
 
 
-@pytest.fixture(params=("sqlite",))
-def backend(request: Any, tmp_path: Any) -> Iterator[Any]:
-    with control_plane(request.param, tmp_path) as b:
-        yield b
+@pytest.fixture
+def backend(plane: SqliteControlPlane) -> SqliteControlPlane:
+    return plane
 
 
 @pytest.fixture

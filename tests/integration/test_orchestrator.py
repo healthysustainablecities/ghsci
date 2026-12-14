@@ -109,11 +109,10 @@ def test_orchestrator_runs_apply_end_to_end(
     statuses = [t.status for t in tasks]
     assert all(s == "succeeded" for s in statuses)
 
-    # Upstream first: the plane lists tasks by key, not by plan order.
-    loader_tasks = sorted(
-        (t for t in tasks if t.kind == "loader_step"),
-        key=lambda t: len(t.depends_on_task_ids),
-    )
+    # The plane lists tasks by key, so the plan's loader order is named here
+    # and the edges below assert it.
+    loaders = {t.node_ref.split(".")[1]: t for t in tasks if t.kind == "loader_step"}
+    loader_tasks = [loaders["region"], loaders["raster_grid"]]
     indicator_tasks = {t.node_ref: t for t in tasks if t.kind == "indicator_compute"}
     assert len(loader_tasks) == 2
     assert set(indicator_tasks) == set(POPULATION_DENSITY_SLUGS)

@@ -93,8 +93,11 @@ def register_project(catalog_path: Path, project_id: Any) -> None:
 
 
 def seed_project(repo: Any, project_id: Any, config: Any) -> Any:
-    """Create (or re-save) the project row for a validated ``ProjectConfig``,
-    the way a test needs a project to exist before it snapshots or applies."""
+    """Save ``config`` as the project's draft, creating the project if absent,
+    the way a test needs a project to exist before it snapshots or applies.
+
+    A codename another project holds is not reused: a new project gets a free
+    one (``x_2``) and an existing one keeps its own, with the draft in step."""
     return repo.save_draft(
         project_id,
         name=config.name,

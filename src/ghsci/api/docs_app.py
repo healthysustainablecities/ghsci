@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import tempfile
 import threading
+import weakref
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -99,9 +100,14 @@ def build_documentation_app(scratch_dir: Path | None = None) -> FastAPI:
     from ghsci.api.app import create_app
     from ghsci.storage.sqlite.backend import SqliteControlPlane
 
-    return create_app(
+    plane = SqliteControlPlane(root / "control.sqlite")
+    app = create_app(
         cast("GlobalBackend", _StorageOnFirstUse(deployment)),
-        control_plane=SqliteControlPlane(root / "control.sqlite"),
+        control_plane=plane,
         auth=documentation_auth_settings(sentinel),
         auth_store=AuthStore(root / "auth.sqlite"),
     )
+    # Most callers only read the schema and never run a lifespan, so the plane
+    # closes with the app.
+    weakref.finalize(app, plane.close)
+    return app

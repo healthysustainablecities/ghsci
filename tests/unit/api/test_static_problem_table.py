@@ -9,17 +9,23 @@ wire byte fails here by name.
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 
 import pytest
 from starlette.requests import Request
 
 from ghsci.api.body import JsonParseError
-from ghsci.api.errors import _STATIC_PROBLEMS, _static_problem_handler
+from ghsci.api.errors import (
+    _STATIC_PROBLEMS,
+    _static_problem_handler,
+    project_in_use_handler,
+)
 from ghsci.api.pagination import InvalidCursorError, UnsupportedCursorVersionError
 from ghsci.settings.serialization import YamlParseError
 from ghsci.storage.errors import NotFoundError, UnresolvableConfigError
 from ghsci.storage.interfaces.project_config import (
+    ProjectInUseError,
     UnknownProjectError,
     UnknownSnapshotError,
 )
@@ -44,8 +50,6 @@ def _body(exc: Exception) -> tuple[int, dict[str, Any]]:
     # A loop of its own: once any earlier test on this worker has used
     # ``asyncio.run``, ``get_event_loop`` raises instead of making one.
     response = asyncio.run(_static_problem_handler(spec)(_request(), exc))
-    import json
-
     return response.status_code, json.loads(bytes(response.body))
 
 
@@ -161,3 +165,16 @@ def test_static_problem_bodies_are_unchanged(
     got_status, got = _body(exc)
     assert got_status == status
     assert got == expected
+
+
+def test_the_busy_detail_names_no_operation_the_caller_may_not_be_doing() -> None:
+    """``ProjectInUseError`` is raised by delete, reset, cleanup, compaction and
+    a template replay alike: the detail is the reason, not a guess at which."""
+
+    exc = ProjectInUseError("p-1", reason="the project is being deleted")
+    response = asyncio.run(project_in_use_handler(_request(), exc))
+    detail = json.loads(bytes(response.body))["detail"]
+    assert detail == (
+        "The project is busy: the project is being deleted. "
+        "Wait for it to finish, or cancel it first."
+    )

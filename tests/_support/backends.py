@@ -21,14 +21,22 @@ from __future__ import annotations
 
 import hashlib
 import os
+import struct
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
+import numpy as np
 import pytest
 
+from ghsci.loaders.columnar import (
+    ColumnarCuratedBatch,
+    ColumnarFeatures,
+    ColumnarObservations,
+)
 from ghsci.settings import DeploymentConfig
 
 # The backends every contract test is parametrised over. Test ids gain a
@@ -290,6 +298,48 @@ def ingestion_run(handle: Any) -> Any:
     # it is a lineage token the ports never resolve (see the migration).
     snapshot = getattr(handle, "contract_snapshot_id", None) or uuid4()
     return _default_ingestion_run(handle, snapshot)
+
+
+def cell_batch(handle: Any, n: int) -> ColumnarCuratedBatch:
+    """One uniform grid-cell batch with its population observations."""
+    ftype = handle.feature_type.upsert_feature_type(
+        type_slug="cell", name="Cell", geometry_family="point"
+    )
+    source = handle.source_catalog.register_or_get_source(
+        slot_name="population",
+        provider="contract",
+        storage_type="raster",
+        integration_role="population",
+        loader="contract",
+        upstream_version="v1",
+        citation={"title": "t", "attribution": "a", "license": "l"},
+    )
+    now = datetime.now(UTC)
+    return ColumnarCuratedBatch(
+        features=ColumnarFeatures(
+            ids=[uuid5(NAMESPACE_URL, f"partition-stats/{i}") for i in range(n)],
+            geometry_wkb=[struct.pack("<BIdd", 1, 1, i * 0.001, 0.0) for i in range(n)],
+            source_record_ref=[f"r-{i}" for i in range(n)],
+            attributes_json=[{} for _ in range(n)],
+            feature_type_id=ftype.id,
+            type_slug="cell",
+            source_id=source.id,
+            ingestion_run_id=handle.contract_ingestion_run_id,
+            valid_from=now,
+        ),
+        observations=ColumnarObservations(
+            feature_idx=np.arange(n, dtype=np.int64),
+            value_numeric=[1.0] * n,
+            quality_flag=["ok"] * n,
+            lineage_json=[{"band": 1}] * n,
+            attribute_key="population_total",
+            unit="people",
+            source_id=source.id,
+            ingestion_run_id=handle.contract_ingestion_run_id,
+            valid_from=now,
+        ),
+        materialize_applied_rows=False,
+    )
 
 
 def _default_ingestion_run(handle: Any, snapshot_id: Any) -> Any:

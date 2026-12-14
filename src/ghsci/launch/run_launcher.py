@@ -36,7 +36,7 @@ _log = logging.getLogger("ghsci.launch.run_launcher")
 class ApplyPaths:
     """Every deployment-derived filesystem location the apply/indicator path
     needs, resolved once per request. With no deployment bound (a test app that
-    wires a backend directly via ``create_app(backend)`` without a deployment),
+    wires its stores directly via ``create_app`` without a deployment),
     the OS tempdir stands in and uploads/staging are disabled.
 
     - ``scratch_root``: parent under which the orchestrator materializes a
@@ -264,7 +264,7 @@ class LaunchContext:
         """Read the context off ``app.state``, tolerating a partial test app.
 
         The same defensive read the rest of this module already uses: an app
-        wired via ``create_app(backend)`` binds no deployment, and the right
+        wired via ``create_app`` binds no deployment, and the right
         answer there is "no ceiling", not a made-up one.
         """
 
@@ -302,13 +302,12 @@ class RunLauncher(Protocol):
         *,
         context: LaunchContext,
         backend: GlobalBackend,
-        run_row: Any,
         use_worker: bool,
         project_id: ProjectId,
         build_job: Callable[[], Any],
         build_orch: Callable[[], tuple[Any, Any]],
         cleanup: Callable[[], None] | None = None,
-        progress_backend: PhaseProgressBackend | None = None,
+        progress_backend: PhaseProgressBackend,
     ) -> tuple[Any, Any, Any]:
         """Start the run. See :func:`launch_run` for the argument contract."""
         ...
@@ -326,18 +325,16 @@ class LocalRunLauncher:
         *,
         context: LaunchContext,
         backend: GlobalBackend,
-        run_row: Any,
         use_worker: bool,
         project_id: ProjectId,
         build_job: Callable[[], Any],
         build_orch: Callable[[], tuple[Any, Any]],
         cleanup: Callable[[], None] | None = None,
-        progress_backend: PhaseProgressBackend | None = None,
+        progress_backend: PhaseProgressBackend,
     ) -> tuple[Any, Any, Any]:
         return launch_run(
             context=context,
             backend=backend,
-            run_row=run_row,
             use_worker=use_worker,
             project_id=project_id,
             build_job=build_job,
@@ -392,13 +389,12 @@ def launch_run(
     *,
     context: LaunchContext,
     backend: GlobalBackend,
-    run_row: Any,
     use_worker: bool,
     project_id: ProjectId,
     build_job: Callable[[], Any],
     build_orch: Callable[[], tuple[Any, Any]],
     cleanup: Callable[[], None] | None = None,
-    progress_backend: PhaseProgressBackend | None = None,
+    progress_backend: PhaseProgressBackend,
 ) -> tuple[Any, Any, Any]:
     """Shared launch tail for the apply + indicator-run routes, so the two paths
     can never drift.
@@ -407,18 +403,18 @@ def launch_run(
     prepares an in-process ``Orchestrator``; on a setup/spawn failure it runs
     ``cleanup`` and re-raises (the engine fails the phase). Returns
     ``(orch, handle, run_row)`` to the caller — exactly one of
-    ``orch`` / ``handle`` is non-``None``; ``run_row`` is the (in-process:
-    prepared) row.
+    ``orch`` / ``handle`` is non-``None``; ``run_row`` is the prepared row
+    in-process and ``None`` for a worker.
 
     The route supplies the kind-specific thunks: ``build_job`` returns the
     ``WorkerJob`` (worker path); ``build_orch`` opens/resolves then builds +
     ``prepare``s the ``Orchestrator``, returning ``(orch, prepared_run_row)``
     (in-process path). The worker handle-release, supervisor spawn, and
-    failure cleanup are identical and owned here. The worker path needs
-    ``progress_backend``: it is the phase run the worker's events land in."""
+    failure cleanup are identical and owned here. ``progress_backend`` is the
+    phase run a worker's events land in."""
     if use_worker:
         # Same defensive read the rest of this module uses: a test app wired
-        # with create_app(backend) has no deployment bound, and no ceiling is
+        # with create_app has no deployment bound, and no ceiling is
         # the right default there rather than an arbitrary one.
         _deployment = context.deployment
         _timeout_s = (
@@ -446,11 +442,6 @@ def launch_run(
                 raise RuntimeError(
                     "the subprocess path needs a worker supervisor; this app was "
                     "assembled without one"
-                )
-            if progress_backend is None:
-                raise RuntimeError(
-                    "the subprocess path needs a progress backend to replay the "
-                    "worker's events into"
                 )
             # Built BEFORE the handle is released: it needs no project database,
             # and a job that fails to build should not have cost us the handle.
@@ -515,7 +506,7 @@ def launch_run(
             if cleanup is not None:
                 cleanup()
             raise
-        return None, handle, run_row
+        return None, handle, None
     try:
         orch, run_row = build_orch()
     except Exception:

@@ -892,8 +892,7 @@ async def project_in_use_handler(request: Request, exc: Exception) -> JSONRespon
         code="conflict",
         title="Project busy",
         detail=(
-            f"This operation (delete, reset, or cleanup) cannot proceed: "
-            f"{reason}. Wait for it to finish, or cancel it first."
+            f"The project is busy: {reason}. Wait for it to finish, or cancel it first."
         ),
         context={"project_id": str(exc), "reason": exc.reason or None},
     )

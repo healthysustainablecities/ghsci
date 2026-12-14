@@ -56,7 +56,7 @@ def make_launcher(
     context: LaunchContext,
     backend: Any,
     thunks_for: dict[str, ThunkFactory],
-    progress_for: Callable[[Any, Any, bool], Any] | None = None,
+    progress_for: Callable[[Any, Any, bool], Any],
     principal_for: Callable[[ProjectId], str | None] | None = None,
 ) -> Callable[[LaunchRequest], None]:
     """Build the ``PhaseLauncherFn`` the engine calls.
@@ -109,11 +109,7 @@ def make_launcher(
         # A subprocess phase does NOT advance the workflow when it reports
         # terminal; ``launch_run`` defers that to the supervisor's on_exit,
         # once the process has released the project database.
-        progress = (
-            progress_for(request.workflow, request.phase, use_worker)
-            if progress_for
-            else None
-        )
+        progress = progress_for(request.workflow, request.phase, use_worker)
         build_job, build_orch = factory(
             context=context,
             backend=backend,
@@ -128,7 +124,6 @@ def make_launcher(
         orch, handle, _ = context.launcher().launch(
             context=context,
             backend=backend,
-            run_row=None,
             use_worker=use_worker,
             project_id=project_id,
             build_job=build_job,

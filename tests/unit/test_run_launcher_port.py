@@ -63,7 +63,6 @@ def test_the_launcher_receives_the_launch_arguments_unchanged() -> None:
     result = context.launcher().launch(
         context=context,
         backend=object(),
-        run_row=None,
         use_worker=True,
         project_id="p",
         build_job=lambda: "job",

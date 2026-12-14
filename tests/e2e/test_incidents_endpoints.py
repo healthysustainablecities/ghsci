@@ -156,6 +156,8 @@ def test_diagnostics_joins_the_incident_to_its_failed_step(tmp_path: Path) -> No
         assert step["retryable"] is False
         # Its OWN incident, not the run root's — the fallback did not fire.
         assert step["from_run_root"] is False
+        # The run still has a root: the task's incident is the only one there is.
+        assert body["root_incident"]["id"] == step["incident_id"]
 
 
 def test_diagnostics_falls_back_to_the_run_root_for_a_task_without_one(

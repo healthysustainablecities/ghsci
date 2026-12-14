@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -922,9 +922,14 @@ def _area_summary(
             items=items, methodology=listing_methodology
         ),
     )
-    resp = TestClient(
-        create_app(backend, control_plane=plane_with_project(Path(mkdtemp()), pid))
-    ).get(f"/api/v1/projects/{pid}/area-summary")
+    with TemporaryDirectory() as scratch:
+        plane = plane_with_project(Path(scratch), pid)
+        try:
+            resp = TestClient(create_app(backend, control_plane=plane)).get(
+                f"/api/v1/projects/{pid}/area-summary"
+            )
+        finally:
+            plane.close()
     assert resp.status_code == 200, resp.text
     return resp.json()
 

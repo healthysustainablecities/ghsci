@@ -25,6 +25,7 @@ from ghsci.api.template_instantiation import (
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.interfaces.deletion import ProjectDeletionOperation
+from ghsci.storage.interfaces.project_config import ProjectInUseError
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.templates import PROJECT_TEMPLATES
 
@@ -274,8 +275,6 @@ def test_replaying_the_key_of_a_copy_being_deleted_is_a_conflict(
     neither return it (it is being deleted) nor create another under the same
     key: it is refused as a conflict, not a 500 from the unique index."""
 
-    from ghsci.storage.interfaces.project_config import ProjectInUseError
-
     record = _instantiate(service)
     now = datetime.now(UTC)
     control.project_deletion.start_deletion(
@@ -294,6 +293,30 @@ def test_replaying_the_key_of_a_copy_being_deleted_is_a_conflict(
 
     assert "being deleted" in (refused.value.reason or "")
     assert control.project_config.exists_unfiltered(record.id)
+
+
+@pytest.mark.integration
+def test_replaying_a_key_with_a_different_request_while_its_copy_is_deleted_is_a_key_conflict(
+    service: TemplateInstantiationService, control: SqliteControlPlane
+) -> None:
+    """A reused key for different work is the client's mistake whatever state
+    the key's project is in: the fingerprint is compared first."""
+
+    record = _instantiate(service)
+    now = datetime.now(UTC)
+    control.project_deletion.start_deletion(
+        ProjectDeletionOperation(
+            id=str(uuid.uuid4()),
+            project_id=str(record.id),
+            idempotency_key="delete-alice-template-copy",
+            requested_by=_ALICE,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+
+    with pytest.raises(IdempotencyKeyConflictError):
+        _instantiate(service, name="Another Name")
 
 
 @pytest.mark.integration
