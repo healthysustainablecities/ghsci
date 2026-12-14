@@ -1,0 +1,210 @@
+# 27. Every raster on the map is served as value tiles by the API
+
+- **Status:** Accepted (design), 2026-12-14, revised 2026-12-15. The owner chose this design after the tests below. It is not built, and it is gated on the list under "Not proven yet".
+- **Deciders:** Rossano (owner)
+- **Supersedes:**
+  - [ADR 0015](0015-grid-block-pyramid-and-indicator-tiles.md), except decision 7 (the block rule), which this ADR keeps.
+  - [ADR 0012](0012-metro-results-paint-from-baked-tiles.md) for the grid: the grid archive with baked indicator values.
+- **Amends:** [ADR 0022](0022-raster-layers-are-loaders.md), stage 4. The satellite composites reach the map through the same tiles, read from the loaders' own files, not as one whole band in JSON.
+- **Related:**
+  - **Code being replaced:**
+    - `src/ghsci/spatial/grid_pyramid.py`
+    - `src/ghsci/spatial/pmtiles.py` (`MAX_BAKED_INDICATORS`, `_BAKE_PLAN_VERSION`)
+    - `src/ghsci/api/routes/layers.py` (`?indicator=`)
+    - `src/ghsci/api/layer_raster.py`
+  - **Rules kept:**
+    - `src/ghsci/storage/interfaces/feature.py` (`block_rule`)
+    - `src/ghsci/storage/duckdb/tile.py` (`pop_weighted_block_agg_sql`)
+    - `src/ghsci/api/distributions.py` (`percentile_sample`)
+  - **Infrastructure reused:**
+    - `src/ghsci/api/dependencies.py` (`require_project`)
+    - `src/ghsci/storage/sqlite/tile_cache.py`
+    - `src/ghsci/api/maintenance_service.py`
+  - **Frontend:**
+    - `svelte/src/lib/choropleth/` (`classification.ts`, `fixedScales.ts`)
+    - `svelte/src/lib/components/results/choroplethOpacity.ts`
+    - `svelte/src/lib/components/layers/layerCatalog.ts`
+    - `svelte/src/lib/components/layers/RasterLayer.svelte`
+    - `svelte/src/lib/components/results/ResultsMapImplementation.svelte`
+  - **Other ADRs:**
+    - [ADR 0005](0005-single-worker-api-retained.md): one API process.
+    - [ADR 0008](0008-server-edition-first-cloud-compatible.md) D2: asset locations are relative keys.
+
+## Context
+
+Every grid the app builds is a north-up lattice:
+- **Grid types:** canonical Mollweide, metric UTM, the legacy grid and the WorldPop pixel grid.
+- **No rotation:** a rotated or sheared raster is rejected (`src/ghsci/loaders/builtins/_grid_registry.py:256-264`, `_raster_grid_resample.py:85`).
+- **Cells:** each cell is the square at one column and row of a geotransform. Cells are never clipped, and only the cells that meet the region are stored.
+
+Grid indicator values are therefore a raster with gaps. Each cell already carries its `row` and `col`; the lattice's CRS and geotransform are known to the grid loader (`RasterGridLoader._lattice_transform`, `_lattice_crs`, the canonical `GridDefinition`) but not stored, so the loader records them with its output. The satellite composites are rasters too: small files with NaN for no data, float32 for NDVI and float64 for the hot-season layers (`imagery/composite.py`, `imagery/legacy_grid.py`).
+
+The map draws neither as a raster today:
+- **Grid indicators** paint from polygons.
+  - A baked PMTiles archive carries at most `MAX_BAKED_INDICATORS = 24` values per cell. That is more than its commit measured, which was 13 to 15, with little headroom.
+  - Every other value comes from the dynamic tile route. That route needs a stored overview pyramid per grid (ADR 0015), two more tables per project and a build beside every run.
+- **The Population layer** (`grid_cell` in `layerCatalog.ts`) paints the same polygons through the same pyramid.
+- **Satellite composites** come as one whole band in base64 JSON, drawn on a canvas source that is added by hand.
+
+## Decision
+
+**What a colour says on a raster layer:** the class of the value of the cell under the pixel, inside the reporting scope. Zoomed out, where a pixel covers several cells, the colour is the class of the block rule's value over the in-scope cells whose centres fall in the pixel.
+
+1. **The format follows the data.**
+   - **Rasters:** values on a lattice, that is grid indicators, the Population layer and satellite composites.
+   - **Vectors, on their current paths:** shapes that are the data, that is custom areas, the planned `zones`, network, POIs, open space, region and sample points.
+
+2. **The stored files.**
+   - **Grid rasters:** one float32 COG per result set (and one for the grid's population), in the grid's own CRS, with NaN for no data and no overviews.
+     - **What a cell holds:**
+       - A value, only for cells inside the reporting scope with an `ok` result.
+       - NaN for everything else: the buffer ring, results that are not `ok`, infinite values and cells never stored.
+     - **Bands:** a count or a plain mean has one band. A population-weighted mean has three bands, all sharing one mask:
+       - value × w,
+       - w,
+       - the value,
+
+       where w is the population, with a missing population read as 0, as ADR 0015 does.
+     - **Precision:** float32 is well inside the 1e-4 parity rule, and composites are float32 too.
+   - **Composites:** read from the loaders' own files, band by band. No copy is made: each band shown gets a hard link into the project's raster directory (decision 5).
+   - **One source of facts: the file.** `vmin`, `step`, the CRS, the geotransform and 101 percentiles (`percentile_sample`) are computed from the file when its TileJSON is first asked for. The TileJSON is cached like a tile, and serving it reads no database.
+   - **Empty layers:** a layer with no finite value has no file.
+
+3. **How a tile is made.** Two regimes meet at `exact_zoom`. That is the first zoom whose pixel, in Web Mercator metres, is smaller than the narrowest width of a cell transformed to Web Mercator anywhere on the grid.
+   - **Below `exact_zoom`: whole-cell binning, which is exactly ADR 0015's rule.**
+     - Each in-scope cell's centre goes to one tile pixel.
+     - For each pixel, the server takes the count, sum and max of the cells it holds:
+       - for counts, the max;
+       - for plain means, sum ÷ count;
+       - for population-weighted means, Σ(value × w) ÷ Σw, falling back to the plain mean where Σw = 0.
+     - GDAL's resampling kernels are not used for this: `average` blends cells at the raster's edge and depends on the source extent, and rasterio has no `MAX` overviews.
+   - **From `exact_zoom` up: a `nearest` warp.** Each pixel shows one cell's own value, so no tile pixel ever mixes two cells.
+   - **Composites:** a `nearest` warp at every zoom. They have no counts, and the map has always shown their pixels.
+
+4. **The encoding.** Each value becomes an integer code in an RGB PNG with no alpha:
+   - `code = round((value - vmin) / step) + 1`;
+   - code 0 means no data;
+   - `step = (vmax - vmin) / (2^24 - 2)`, or 1 when `vmax == vmin`.
+
+5. **Files and their lifecycle.**
+   - **Where they live:** every raster the map reads is a file in the project's raster directory, `{artifact root}/rasters/`: a grid COG as `{digest}.tif`, a composite band as a hard link `{layer key}.b{band}.tif` to the loader's file. The directory is the record, as tile generations are: no `file_asset` row, and the route resolves a key with no database read. The names are relative to the artifact root, so ADR 0008 D2 holds.
+   - **The digest:** a hash of the result set, the reporting scope's generation, the grid and `RASTER_FORMAT_VERSION`. The version is bumped whenever the writer, the encoding or the block rule changes.
+   - **Writing:** a file is written atomically and never rewritten.
+   - **Before the file exists:** the API gives the result set no tile URL, and the map says "Not on the map yet".
+   - **Pruning:** a file no current result references is deleted when it is superseded, and by Settings → Maintenance. Deleting or resetting a project removes its files.
+   - **Existing projects:** they get their files on their next run. Breaking them is acceptable.
+
+6. **One tile route in the existing API.**
+   - **Endpoints:**
+     - tiles at `GET /api/v1/projects/{project_id}/rasters/{key}/{z}/{x}/{y}.png`;
+     - a TileJSON at `…/rasters/{key}.json`.
+   - **The key:** the file's name without `.tif`: a grid digest, or a composite's layer key and band.
+   - **Where URLs come from:** the indicator-results API and the layer manifest give the TileJSON URLs. The browser never computes a key.
+   - **Access:**
+     - `require_project` is the gate, as for every layer route.
+     - `ensure_project_readable` is not applied: it answers 409 during a run, and these files do not change.
+     - The key is validated and resolved in the project's store, never taken as a path. A missing file is 404.
+   - **Answers:**
+     - A tile with no value, or outside the bounds, is 204.
+     - Answers are `private, immutable`.
+     - Tiles are kept in the existing map tile cache (`storage/sqlite/tile_cache.py`), keyed by project, key and tile.
+   - **Load:** renders run on threads under a limit of their own, so a burst of tiles leaves the rest of the API responsive.
+   - **TileJSON contents:**
+     - `bounds`;
+     - `tileSize: 256`;
+     - `minzoom`;
+     - `maxzoom = exact_zoom + 2`, beyond which MapLibre overzooms;
+     - `vmin`, `step`, the percentiles, the CRS as a PROJ string, the geotransform and `exact_zoom`.
+
+7. **The browser uses MapLibre's own features only** (pinned `maplibre-gl >=6.17 <6.19`).
+   - **Values:** a `raster-dem` source decodes the integer code with custom encoding: `redFactor = 65536`, `greenFactor = 256`, `blueFactor = 1`, `baseShift = 0`. Codes up to 2^24 are exact in the shader's float32; decoded values would not be.
+   - **Colour:**
+     - A `color-relief` layer draws the codes, with `resampling: 'nearest'`.
+     - Classes and breaks come from `$lib/choropleth`, cut on the TileJSON's percentiles for composites and Population, and on `/values` for indicators.
+     - `color-relief` reads only `interpolate` with strictly ascending stops, so each class becomes a constant run of colour over its code interval, `[code(lower break), code(upper break) - 1]`.
+     - Each interval is clipped to `[1, 2^24 - 1]`, and empty classes are dropped. A value at or above a break therefore takes the upper class, as in `classification.ts`. A fixed scale whose breaks fall outside the data, and a constant layer, still give valid stops.
+     - Code 0, the display floor (`choroplethOpacity.ts`) and the Population threshold are transparent.
+     - Recolouring is a paint change, with no request.
+   - **A new key re-creates the source and the layer.** Swapping tiles under one source would paint old tiles, whose codes belong to the old `vmin` and `step`, with the new stops.
+   - **Hover:**
+     - The pointer is projected into the layer's CRS with proj4js, then rounded down by the geotransform. That gives the cell, drawn as a one-feature highlight.
+     - The value is the code at the cell's centre in the `maxzoom` tile. There a pixel is at most a quarter of a cell, so it lies inside that cell.
+     - This replaces hover on vector features for raster layers.
+
+## Consequences
+
+**Removed:**
+- **The grid overview pyramid:** `grid_pyramid.py`, its build in publication and its contract test. Each edition gets a new migration that drops the pyramid tables; the checksummed migrations stay.
+- **Grid tiles:** grid values on dynamic tiles (`?indicator=`), the grid's baked archive with `MAX_BAKED_INDICATORS`, and the `grid_cell` vector tiles behind the Population layer.
+- **The old raster path:** the whole-band raster route (`layer_raster.py`) and the hand-added canvas source.
+
+`grid_pyramid` alone reaches about 27 files; the plan names every one. Vector tiles for every other layer are unchanged. Reports and exports read grid geometry from the database and are not touched.
+
+**Added:**
+- **Backend:** one grid COG writer and one tile route with its TileJSON. No new dependency: rasterio is already one.
+- **Frontend:** proj4js (2.23.0, MIT).
+
+**Works unchanged for:**
+- **A new indicator:** one more file.
+- **A rerun or a scenario:** another result set, so another file.
+- **A new raster source:** its COG.
+
+**Costs:**
+- **Tile render time:** a whole-city overview tile of a population-weighted indicator is the slowest case. On the largest grid production has seen (1.38M cells, `duckdb/tile.py:280`), a tile at z8–9 takes 33–67 ms, falling to 3–5 ms at z11, and a `nearest` tile from z12 takes 2–4 ms.
+- **Layer switch:** about 100 ms slower than reading the COG in the browser with deck.gl-raster.
+- **Throughput:** one process serves a bounded number of views a second, re-measured on this path before it is built. The owner sizes an instance for fewer than 20 people at once.
+
+## What was measured
+
+**Prototype setup:**
+- **Grids:** real Rome, Milan and Las Palmas grids, and a WorldPop grid of Rome.
+- **Stack:** nginx with HTTP/2 and one uvicorn process, as in production, with Playwright on the real GPU and CDP throttling.
+- **Machine:** an M4 Max. Production hardware may be slower.
+- **Code:** throwaway, none of it in the repo.
+- **What the prototype did:** it used `nearest` tiles and decoded values, not codes, on the GPU.
+
+**Prototype results:**
+- **Colours:** all 50,139 Rome cell centres got the right class, including the 6,006 that sit exactly on a break.
+- **Hover:** the right outline and value in Chromium, WebKit and Firefox. WorldPop scored 283/283, worst corner 0.00 cm.
+- **Speed, Rome (fast machine / phone profile):**
+  - layer switch: 158–192 ms / 357–371 ms;
+  - recolour: 11–14 ms;
+  - hover: 2–16 ms.
+- **Load:** with 25 people changing view without pause, one process served 6–7.5 views a second. With a render limit, other API calls stayed at 9 ms median and 133 ms at worst; without it they took up to 4.2 s.
+
+**Backend checks on synthetic data:**
+- **Block rules:**
+  - a lone count survives every overview zoom (nearest lost it at z8–10);
+  - a weighted block gives Σvp ÷ Σp;
+  - the zero-population fallback works.
+- **Ruled out:** GDAL `average` blends cells at fine zooms (62 non-integer pixels from integer cells) and errs at the raster's edge (up to 9.15 at z8).
+- **Timings:** the tile render times quoted under "Costs".
+
+**Checked against the MapLibre 6.17 and 6.18 source:**
+- **Empty tiles:** a 204 tile loads with no DEM and is skipped.
+- **Nearest:** `resampling: 'nearest'` sets the DEM texture to `NEAREST`.
+- **Precision:** codes and stops decode exactly up to 2^24 − 1, and the shader runs at `highp` on WebGL2.
+- **Stops:** their number is bounded by `MAX_TEXTURE_SIZE`, which is at least 2048.
+
+## Not proven yet
+
+- **The chosen frontend path in a browser:** code decoding, class-run stops and `nearest` sampling.
+- **Views per second** on this path.
+- **A real phone and production hardware.**
+- **The writer and the route inside the pipeline**, on both editions, with real reporting-scope masks and weighted results.
+- **proj4js** on the PROJ strings of every grid CRS.
+- **Scenarios** (parked) and **`zones`** (not built).
+
+## Alternatives considered
+
+- **deck.gl-raster, reading the COG in the browser.**
+  - **For it:** no server work, sharper edges, and a switch about 100 ms faster.
+  - **Against it:** 190 KB of browser code, a worker and shader setup, and a 1–2.5 s first view on slow networks. It is a 0.x library from 2025 with three core contributors, on deck.gl 9 with v10 in alpha.
+  - **Kept as the fallback:** it reads the same files, so it is the path if concurrency outgrows a process, or for static hosting.
+- **rio-tiler or TiTiler.**
+  - On coarse tiles rio-tiler warps at source resolution and then decimates, so it cannot apply the block rule. It differed by up to 41.7 at z8.
+  - TiTiler's generic router reads any file through `url=`, and a TiTiler service is a second process to deploy.
+- **Coloured PNG tiles from the server.** Every recolour and every hover becomes a request: 340 ms and 154 ms on the phone profile.
+- **Value tiles baked into PMTiles.** On Rome at 10 m: a 25-minute build, 1.7 GB of memory and 364 MB on disk.
+- **WebGPU.** Not production-ready in MapLibre GL JS, deck.gl 9.4 or deck.gl-raster.
+- **Cell outlines at close zoom.** Dropped by the owner. Colour changes show where cells meet, and the hovered cell is highlighted.
