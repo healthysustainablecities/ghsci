@@ -530,6 +530,27 @@ def test_a_restored_plane_counts_rows_still_in_its_wal(tmp_path: Path) -> None:
     assert drill.plane_project_count(restored / "global.sqlite") == 1
 
 
+def test_the_plane_is_not_counted_once_the_scratch_api_has_exited(host: Path) -> None:
+    """Root's read-only open could recreate the WAL sidecars, root-owned, once
+    the API no longer holds the file: no API, no count."""
+
+    class Exited(FakeProcess):
+        returncode = 1
+
+        def poll(self) -> int:  # type: ignore[override]
+            return 1
+
+    class ExitingRunner(FakeRunner):
+        def spawn(self, name, argv, *, user, env, log):  # type: ignore[override]
+            super().spawn(name, argv, user=user, env=env, log=log)
+            return Exited()
+
+    evidence = _drill(host, ExitingRunner())
+
+    assert evidence["api"]["projects_counted"] is None
+    assert evidence["checks"]["sample_query"]["ok"] is False
+
+
 def test_the_drill_hides_the_deletions_the_app_hides(tmp_path: Path) -> None:
     from ghsci.storage.interfaces.deletion import (
         ACTIVE_DELETION_STAGES,

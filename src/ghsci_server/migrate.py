@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -73,7 +74,8 @@ from ghsci.storage.duckdb.scenario import DuckdbScenarioRepository
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import ProjectRecord
-from ghsci.storage.sqlite.backend import SqliteControlPlane
+from ghsci.storage.sqlite.backend import default_control_db_path
+from ghsci.storage.sqlite.repositories import SqliteProjectConfigRepository
 from ghsci_server.storage_postgres import PostgresBackend
 from ghsci_server.storage_postgres.backend import _PROJECT_TABLES_CHILD_FIRST
 from ghsci_server.storage_postgres.project_anchor import ensure_anchor
@@ -543,12 +545,20 @@ def migrate_project(
 
 
 def _plane_projects(deployment: DeploymentConfig) -> dict[ProjectId, ProjectRecord]:
-    """Every project in the source deployment's control plane, hidden ones too."""
-    plane = SqliteControlPlane.for_deployment(deployment)
+    """Every project in the source deployment's control plane, hidden ones too.
+
+    Read-only like every other source file: opening it as a ``SqliteControlPlane``
+    would apply pending plane migrations to the source. No plane, no projects.
+    """
+    path = default_control_db_path(deployment)
+    if not path.is_file():
+        return {}
+    con = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
     try:
-        records = plane.project_config.list_projects(visible=False)
+        records = SqliteProjectConfigRepository(con).list_projects(visible=False)
     finally:
-        plane.close()
+        con.close()
     return {record.id: record for record in records}
 
 

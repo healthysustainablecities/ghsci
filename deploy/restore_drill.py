@@ -538,8 +538,9 @@ def plane_project_count(path: Path) -> int | None:
 
     Opened ``mode=ro`` WITHOUT ``immutable=1``: immutable ignores the ``-wal``,
     so a restored plane whose recent rows are still there would undercount. This
-    is the drill's own scratch copy, which the scratch API has open (so its
-    ``-shm`` exists); it is never the live file.
+    is the drill's own scratch copy, never the live file, and the caller counts
+    only while the scratch API still has it open: then its ``-shm`` and ``-wal``
+    exist, and this root open creates no root-owned sidecar.
 
     A project whose deletion is active is hidden from that listing, so it is
     not counted either; one whose deletion ended (``done``/``failed``) is. The
@@ -839,7 +840,12 @@ class Drill:
                 listed = len(json.loads(projects_body))
             except ValueError:
                 listed = None
-        counted = plane_project_count(cfg.api_dir / "data" / "global.sqlite")
+        # Only while the API holds the file: see plane_project_count.
+        counted = (
+            plane_project_count(cfg.api_dir / "data" / "global.sqlite")
+            if self._api.poll() is None
+            else None
+        )
         return {
             "ready_status": ready_status,
             "ready": _json_field(ready_body, "status"),

@@ -174,6 +174,40 @@ def test_the_source_survives_migration_untouched(
     assert source_file.read_bytes() == before
 
 
+def test_the_source_control_plane_is_read_not_migrated(
+    duckdb_city: Any, target: Any
+) -> None:
+    """The source's plane is a source too: a pending plane migration (here the
+    destructive 0015) must not be applied by the port."""
+    import sqlite3
+
+    from ghsci.storage.sqlite.backend import default_control_db_path
+
+    deployment, project_id, _ = duckdb_city
+    plane_path = default_control_db_path(deployment)
+    con = sqlite3.connect(plane_path)
+    con.execute(
+        "CREATE TABLE control_plane_import "
+        "(name TEXT NOT NULL PRIMARY KEY, completed_at TEXT NOT NULL) STRICT"
+    )
+    con.execute("DELETE FROM _migration WHERE id LIKE '0015%'")
+    con.commit()
+    con.close()
+
+    migrate_project(deployment, target, project_id, report=lambda _: None)
+
+    con = sqlite3.connect(plane_path)
+    try:
+        assert con.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'control_plane_import'"
+        ).fetchone()
+        assert not con.execute(
+            "SELECT 1 FROM _migration WHERE id LIKE '0015%'"
+        ).fetchone()
+    finally:
+        con.close()
+
+
 def test_an_unknown_project_fails_before_touching_the_target(
     duckdb_city: Any, target: Any
 ) -> None:
