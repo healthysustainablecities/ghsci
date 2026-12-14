@@ -105,7 +105,7 @@ def test_the_registered_factory_receives_the_workflow_and_phase(
 
     monkeypatch.setattr(launchers, "resolve_paths", lambda *a, **k: "paths")
     monkeypatch.setattr(launchers, "should_use_worker", lambda *a, **k: False)
-    monkeypatch.setattr(run_launcher, "launch_run", lambda **kwargs: (None, None))
+    monkeypatch.setattr(run_launcher, "launch_run", lambda **kwargs: None)
 
     request = _request()
     launch = make_launcher(
@@ -140,7 +140,7 @@ def test_the_launcher_delegates_to_the_shared_launch_run(
     monkeypatch.setattr(
         run_launcher,
         "launch_run",
-        lambda **kwargs: (calls.append(kwargs), (None, "handle"))[1],
+        lambda **kwargs: calls.append(kwargs),
     )
 
     launch = make_launcher(
@@ -171,7 +171,7 @@ def test_launch_binds_resolved_owner_not_request_actor(
 
     def start(**kwargs: Any) -> Any:
         observed.append(kwargs["build_job"]())
-        return None, "worker"
+        return None
 
     monkeypatch.setattr(run_launcher, "launch_run", start)
     launch = make_launcher(
@@ -203,7 +203,7 @@ def test_the_worker_decision_comes_from_the_phase_key(
         "should_use_worker",
         lambda deployment, *, run_kind: asked.append(run_kind) or False,
     )
-    monkeypatch.setattr(run_launcher, "launch_run", lambda **kwargs: (None, None))
+    monkeypatch.setattr(run_launcher, "launch_run", lambda **kwargs: None)
 
     launch = make_launcher(
         progress_for=lambda *_: None,

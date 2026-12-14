@@ -308,7 +308,7 @@ class RunLauncher(Protocol):
         build_orch: Callable[[], Any],
         cleanup: Callable[[], None] | None = None,
         progress_backend: PhaseProgressBackend,
-    ) -> tuple[Any, Any]:
+    ) -> Any:
         """Start the run. See :func:`launch_run` for the argument contract."""
         ...
 
@@ -331,7 +331,7 @@ class LocalRunLauncher:
         build_orch: Callable[[], Any],
         cleanup: Callable[[], None] | None = None,
         progress_backend: PhaseProgressBackend,
-    ) -> tuple[Any, Any]:
+    ) -> Any:
         return launch_run(
             context=context,
             backend=backend,
@@ -395,14 +395,15 @@ def launch_run(
     build_orch: Callable[[], Any],
     cleanup: Callable[[], None] | None = None,
     progress_backend: PhaseProgressBackend,
-) -> tuple[Any, Any]:
+) -> Any:
     """Shared launch tail for the apply + indicator-run routes, so the two paths
     can never drift.
 
     Either spawns + tracks a crash-isolated worker (``use_worker``) or builds +
     prepares an in-process ``Orchestrator``; on a setup/spawn failure it runs
-    ``cleanup`` and re-raises (the engine fails the phase). Returns
-    ``(orch, handle)`` to the caller — exactly one of them is non-``None``.
+    ``cleanup`` and re-raises (the engine fails the phase). Returns the
+    prepared ``Orchestrator`` on the in-process path, ``None`` on the worker
+    path (the supervisor owns the subprocess).
 
     The route supplies the kind-specific thunks: ``build_job`` returns the
     ``WorkerJob`` (worker path); ``build_orch`` opens/resolves then builds +
@@ -466,7 +467,7 @@ def launch_run(
                     # Release any cached project-DB handle so the worker can open
                     # the project DB read-write exclusively (single-writer/file).
                     backend.close_project_backend(project_id)
-                    handle = supervisor.spawn(
+                    supervisor.spawn(
                         job,
                         # Where the worker's replayed events LAND: the phase
                         # run. ``backend`` is used above for project-handle
@@ -504,14 +505,14 @@ def launch_run(
             if cleanup is not None:
                 cleanup()
             raise
-        return None, handle
+        return None
     try:
         orch = build_orch()
     except Exception:
         if cleanup is not None:
             cleanup()
         raise
-    return orch, None
+    return orch
 
 
 __all__ = [

@@ -27,8 +27,6 @@ of this and reports green.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -38,15 +36,6 @@ from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support.workflow_plane import seed_completed_workflow
 
 pytestmark = pytest.mark.contract
-
-
-@pytest.fixture
-def plane(tmp_path: Path) -> Iterator[SqliteControlPlane]:
-    instance = SqliteControlPlane(tmp_path / "global.sqlite")
-    try:
-        yield instance
-    finally:
-        instance.close()
 
 
 def _project(plane: SqliteControlPlane, codename: str = "turin") -> str:

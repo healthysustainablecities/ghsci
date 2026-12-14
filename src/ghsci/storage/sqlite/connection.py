@@ -55,6 +55,15 @@ def open_connection(path: Path | str) -> sqlite3.Connection:
     return con
 
 
+def open_readonly(path: Path | str) -> sqlite3.Connection:
+    """Open an existing database for reading only: no pragmas, no migration,
+    no directory creation. For a file this process must not change."""
+
+    con = sqlite3.connect(f"{Path(path).absolute().as_uri()}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    return con
+
+
 def open_in_memory() -> sqlite3.Connection:
     """An ephemeral control plane, for tests.
 

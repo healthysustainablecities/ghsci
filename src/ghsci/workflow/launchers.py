@@ -122,7 +122,7 @@ def make_launcher(
         # Through the context's launcher rather than calling `launch_run`
         # directly: this is the one place a run is started, so it is the one place
         # an edition that runs applies on a worker pool has to substitute.
-        orch, handle = context.launcher().launch(
+        orch = context.launcher().launch(
             context=context,
             backend=backend,
             use_worker=use_worker,
@@ -137,7 +137,7 @@ def make_launcher(
             "launched phase %s for workflow %s (worker=%s)",
             request.phase.phase_key,
             request.workflow.id,
-            handle is not None,
+            use_worker,
         )
 
     return launch
