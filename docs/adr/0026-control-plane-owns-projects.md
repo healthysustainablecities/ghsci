@@ -26,7 +26,7 @@ every incident a workflow records.
 1. **The control plane is the only store of projects, drafts and snapshots,** in both editions. The
    global stores' project repositories and the mirror are deleted. The plane is a required dependency
    of the app and of every service that reads projects.
-2. **Postgres keeps a project anchor** (`id`, `codename`, `name`, `owner_id` in its `projects` table)
+2. **Postgres keeps a project anchor** (`id`, `codename`, `name`, `owner_id` in its `projects` table; the Follow-up below shrank it to `id`, `owner_id`, `created_at`)
    through a one-method `ProjectAnchor` port (`maintenance_backend.project_anchor.ensure(record)`) written by the privileged role, because its data tables reference `projects(id)` and row-level
    security is keyed on `owner_id`. DuckDB's anchor is a no-op: per-project files reference nothing.
    The plane is written first; the anchor write is idempotent and repeated at workflow start. The DuckDB-to-Postgres port (`ghsci_server.migrate`) writes each project's anchor inside that project's copy transaction and must be run with the owner/maintenance DSN, not `ghsci_app`.

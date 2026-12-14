@@ -23,7 +23,7 @@ Read this table before trusting any section below:
 | Section | Standing |
 |---|---|
 | Why custom in-process; DAG construction; failure propagation; criticality; OpenLineage | **Current.** Cited by ADR 0003. |
-| Run model / Task model (`runs`, `tasks` in the global DuckDB) | **Superseded (ADR 0026).** The tables and the ledger code are deleted; `workflow_runs` / `phase_runs` / `task_runs` in the SQLite control plane own sequencing and durable state. See "Workflow layer" below. |
+| Run model / Task model (`runs`, `tasks` in the global DuckDB) | **Removed (ADR 0026).** The sections, tables and ledger code are deleted; `workflow_runs` / `phase_runs` / `task_runs` in the SQLite control plane own sequencing and durable state. See "Workflow layer" below. |
 | API surface; SSE event stream | **Superseded — every endpoint listed was removed.** See "API surface" below for what replaced them. There is no SSE anywhere in the application; progress is polled. |
 | Legacy-code disposition; Migration sequence | **Historical record** of a completed migration, not a pending plan. The `src/ghsci/api/services/` code they describe is deleted. |
 
@@ -35,7 +35,7 @@ This document defines how a GHSCI project apply executes end-to-end: the run mod
 
 **Architectural rules at a glance:**
 
-- **Run state lives in the global orchestration DB** (`runs` and `tasks` tables); canonical task outputs live in the project spatial DB. Tasks reference their `ingestion_run` or `indicator_result_set` record via foreign key.
+- **Run state lives in the control plane** (`workflow_runs`, `phase_runs`, `task_runs`); canonical task outputs live in the project spatial DB. Tasks reference their `ingestion_run` or `indicator_result_set` record via foreign key.
 - **DAG built at apply time** from typed loader/indicator metadata. Cycles defended in depth (sync should already reject).
 - **Loader DAG runs to completion before indicator DAG** in v1; v2 may interleave.
 - **Bounded concurrency.** As built, this is not a `ProcessPoolExecutor`: a data-preparation phase runs in **one isolated subprocess** (`executor.apply_in_subprocess`, default on — the native geospatial stack corrupted the server's heap when run in-process), and the indicator phase runs over a **bounded in-process thread pool** (`executor.indicator_workers`, default `1`; 4 is the measured operating point on a server backend).
@@ -140,56 +140,6 @@ follows from them:
 The client says what it *wants* ("bring this project up to date"), not which
 phases that means. A client that named the sequence would need updating whenever
 the sequence changed, which is the coupling being removed.
-
-## Run model
-
-> **Superseded by ADR 0003 and ADR 0026.** The `runs` and `tasks` tables below were
-> dropped from the global stores (the code is deleted); they never again own sequencing or durable phase state — `workflow_runs` / `phase_runs` /
-> `task_runs` on the SQLite control plane do. Read the two tables below as a historical
-> description of the per-phase execution record, not as the analysis lifecycle.
-
-`runs` table (global orchestration DB):
-
-| Column | Type | Notes |
-|---|---|---|
-| `id` | uuid | run identifier |
-| `project_id` | uuid → `projects.id` | scope |
-| `config_snapshot_id` | uuid → `project_config_snapshots.id` | reproducibility anchor |
-| `kind` | enum | `data_preparation` (**ingest-only**: the loader chain, no indicator tasks — the ingest half of the single Run analysis command) \| `partial_data_preparation` (reserved: subset re-ingest) \| `indicator_computation` (indicator computation against already-ingested state; launched by `POST …/indicators/run`, referencing the last successful ingest's snapshot — no new snapshot) |
-| `intent_json` | json | the resolved selection of loaders + indicators for this run; audit-only, planner uses the snapshot |
-| `scenario_id` | uuid \| null | baseline = NULL; **active in v1**. References `catalog.scenario.id`. Flows from this column to every task's canonical output record (`ingestion_run.scenario_id`, `indicator_result_set.scenario_id`) and into all repository reads dispatched by the run. |
-| `status` | enum | `pending`, `running`, `succeeded`, `partial_success`, `failed`, `cancelled` |
-| `started_at` | timestamp | |
-| `completed_at` | timestamp \| null | |
-| `error` | text \| null | top-level run error (rare; usually failures are per-task) |
-| `created_by` | text | user identifier or `system` |
-| `code_version` | text | same `<git-sha>[-dirty]/<package-version>` format used elsewhere |
-| `trace_context` | text \| null | W3C `traceparent` from the originating HTTP request; propagates as the parent trace ID for every OpenLineage event the run emits. See [`17_API_DESIGN.md`](17_API_DESIGN.md), "Tracing → OpenLineage". |
-| `created_at` | timestamp | |
-
-A **run is an immutable execution record.** Re-applying the same project with the same config snapshot creates a *new* run; the old run's history is preserved for audit and reporting.
-
-## Task model
-
-`tasks` table (global orchestration DB):
-
-| Column | Type | Notes |
-|---|---|---|
-| `id` | uuid | |
-| `run_id` | uuid → `runs.id` | parent run |
-| `kind` | enum | `loader_step` \| `indicator_compute` \| `materialize` |
-| `node_ref` | text | for `loader_step`: `<integration_role>` or `<provider>.<integration_role>` for the loader invocation. For `indicator_compute`: indicator slug. For `materialize`: indicator slug + materialization kind. |
-| `depends_on_task_ids` | json (array of uuid) | DAG edges within this run |
-| `status` | enum | `pending`, `ready`, `running`, `succeeded`, `failed`, `skipped`, `cancelled` |
-| `ingestion_run_id` | uuid \| null | FK to `catalog.ingestion_run.id` for loader_step / materialize tasks |
-| `indicator_result_set_id` | uuid \| null | FK to `curated.indicator_result_set.id` for indicator_compute tasks |
-| `started_at` | timestamp \| null | |
-| `completed_at` | timestamp \| null | |
-| `error` | text \| null | task-level error (the canonical output record carries the canonical error detail) |
-| `attempt` | int | 1 in v1; reserved for future retry logic |
-| `created_at` | timestamp | |
-
-Critical relationship: **the task is the orchestration object; the linked `ingestion_run` or `indicator_result_set` is the canonical-state object.** They live in different DBs (global orchestration vs project spatial), connected by the FK on the task. This separation is intentional: orchestration history (failed attempts, retries, cancellations) lives in the orchestration DB; canonical state (which observations exist, which result_sets are current) lives in the project spatial DB.
 
 ## Concrete schemas (per-phase execution record)
 
@@ -765,7 +715,7 @@ The orchestration contract is validated when:
 
 ## Cross-references
 
-- `02_DATABASE_ARCHITECTURE.md` — `runs`/`tasks` table schemas in the global orchestration DB.
+- `02_DATABASE_ARCHITECTURE.md` — the control plane and the per-project databases.
 - `06_CANONICAL_DATA_MODEL.md` — canonical output records (`ingestion_run`, `indicator_result_set`) the orchestrator wires to via FK.
 - `05_DATA_PIPELINE.md` — loader DAG semantics; current v1 loader invocations become orchestration tasks.
 - `10_INDICATOR_EXECUTION.md` — indicator planner/worker mechanics; the planner is invoked for indicator orchestration tasks.

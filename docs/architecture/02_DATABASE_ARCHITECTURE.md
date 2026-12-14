@@ -87,7 +87,7 @@ The legacy `jobs` and `artifacts` tables from the pre-rebuild schema are **not p
 
 ## Global orchestration DB
 
-> **Update (ADR 0026).** The projects, drafts and snapshots described below now live in the SQLite control plane (`data/global.sqlite`, both editions). The global DuckDB keeps only the layers manifest ; Postgres keeps a thin `projects` anchor row (`id`, `owner_id`, `created_at`) for foreign keys and row-level security.
+> **Update (ADR 0026).** The projects, drafts and snapshots described below now live in the SQLite control plane (`data/global.sqlite`, both editions). The global DuckDB keeps only the layers manifest; Postgres keeps a thin `projects` anchor row (`id`, `owner_id`, `created_at`) for foreign keys and row-level security.
 
 The control plane owns application execution state (the section name is historical):
 

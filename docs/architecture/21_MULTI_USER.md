@@ -33,7 +33,7 @@
 |---|---|---|---|
 | **Identity** — *new* | **exactly one, global** | `data/auth.sqlite` | users, invites, sessions, OAuth links, personal access tokens |
 | Control plane | one, global | `data/global.sqlite` | projects, drafts, config snapshots (ADR 0026), workflow runs, phases, tasks, cache catalog |
-| Global tier | one, global | `data/global.duckdb` | layers manifest, plus the frozen pre-ADR-0026 project tables the startup import reads once |
+| Global tier | one, global | `data/global.duckdb` | layers manifest only (`project_layers_manifest`) |
 | Project spatial | **one per project** | `data/projects/<uuid>/project.duckdb` | features, observations, indicator results |
 
 Identity is deliberately **its own file**, not tables added to the control plane — see §3 D1.
@@ -70,7 +70,7 @@ It changes two of the existing numbered docs:
 
 **Three things make the delivered scope cheap:**
 
-1. **`projects.owner_id TEXT` already exists**, nullable, in both `projects` tables (`migrations/v1/global/0001_orchestration.sql:33`, `control_sqlite/0001_control_plane.sql:28`) and on the DTO (`storage/interfaces/project_config.py:29`). It is selected on every read and never written. The column we need is already plumbed.
+1. **`projects.owner_id TEXT` already exists**, nullable, in the control plane's `projects` table (`control_sqlite/0001_control_plane.sql:28`) and on the DTO (`storage/interfaces/project_config.py:29`). It is selected on every read and never written. The column we need is already plumbed.
 2. **Isolation is already physical.** Every project is its own DuckDB *file* at `data/projects/<project_uuid>/project.duckdb` (`storage/duckdb/backend.py:113-114`) with its own artifact tree (`storage/project_lifecycle.py:47-55`). There is no shared row-space to partition — ownership is a metadata question, not a data-layout one.
 3. **The check costs nothing.** `_owned_project` (`api/dependencies.py`) already loads the project record — carrying `owner_id` — on every project-scoped request. Ownership is a comparison on data already in hand, **zero extra queries**.
 
@@ -289,7 +289,7 @@ A partially failed first boot must not be able to latch the deployment, and "che
 1. Enable the admission barrier; drain; stop the API.
 2. `LifecycleLock.acquire_exclusive()` — held until activation completes. If the API is still running, this blocks/fails; no race.
 3. Verify no active per-project worker leases (not merely no `running` workflow rows).
-4. Validate: release manifest matches `--expected-release-manifest`; zero `owner_id IS NULL` projects; **every `owner_id` resolves to an existing identity**; the DuckDB and SQLite `projects` mirrors agree; at least one active, TOTP-confirmed administrator exists; the uploads migration (§6.1a) reports complete; the `--backup` file verifies.
+4. Validate: release manifest matches `--expected-release-manifest`; zero `owner_id IS NULL` projects; **every `owner_id` resolves to an existing identity**; at least one active, TOTP-confirmed administrator exists; the uploads migration (§6.1a) reports complete; the `--backup` file verifies.
 5. Write the sentinel and the `auth_meta` mirror; `fsync` the file **and its containing directory**; release the lock.
 
 `deploy/release.sh` stamps each release manifest with `supports_auth_enforcement=true` from phase 6 on; once the sentinel exists, `deploy/switch.sh` refuses to activate a release whose manifest lacks it. Emergency rollback therefore means rolling to another auth-capable release — or putting nginx in deny-all first — never "turn auth off" (§12).
@@ -645,9 +645,9 @@ Requires the invariant **`workflow.created_by == project.owner_id`**, which hold
 
 ### 6.3 The `codename` leak
 
-**Resolved: codenames are unique per OWNER.** `codename` was globally `UNIQUE` in both `projects` tables, so `free_codename()` appended `_2`, `_3` and a user learned *someone* holds `dublin` — and, worse, wore a permanent suffix over a project they could not see.
+**Resolved: codenames are unique per OWNER.** `codename` was globally `UNIQUE`, so `free_codename()` appended `_2`, `_3` and a user learned *someone* holds `dublin` — and, worse, wore a permanent suffix over a project they could not see.
 
-Each tier now enforces per-owner uniqueness differently, because they must. SQLite takes two partial indexes (`owner_id IS NOT NULL` / `IS NULL`, the second because SQL NULLs do not compare equal and unowned legacy rows must still be unique among themselves). DuckDB 1.5.5 **rejects partial indexes** (`NotImplementedException`), so the authoritative tier uses `UNIQUE (COALESCE(owner_id, ''), codename)` plus a length `CHECK` on `owner_id` — without it an `owner_id` of `''` would occupy the slot a genuine unowned row needs, and the first writer would win.
+The control plane enforces it with two partial indexes on its `projects` table (`owner_id IS NOT NULL` / `IS NULL`, the second because SQL NULLs do not compare equal and unowned rows must still be unique among themselves). It is the only place the rule lives: Postgres keeps no codename and DuckDB no projects table.
 
 Every collision call site (`save_draft` create and rename) runs through the one owner-scoped `_codename_taken_by_other`. The suffix now means "you already have one of these", not "somebody invisible does". Transferring a project into an owner who already holds that codename is `409 destination_codename_conflict`, never a silent rename.
 
@@ -699,7 +699,7 @@ Each step is idempotent under the operation's recorded state; a crash resumes or
 
 `data/auth.sqlite` derives from `data_dir` like every other path, alongside `_derive_db_paths_from_data_dir` (`settings/deployment.py:81-93`), overridable via `GHSCI_STORAGE__AUTH_DB_PATH`. Create it `chmod 600`.
 
-**No DuckDB migration needed** — `projects.owner_id TEXT` already exists at `migrations/v1/global/0001_orchestration.sql:33`, and 3 rows need no index.
+**No store migration needed** — `projects.owner_id TEXT` already exists in the control plane (`control_sqlite/0001_control_plane.sql:28`), and 3 rows need no index.
 
 > **Never edit an applied migration in place.** `MigrationRunner` records a checksum in the `_migration` ledger and refuses to open a DB whose ledger disagrees (`MigrationChecksumMismatch`), which 500s every route that opens a project backend. New work is always a new numbered file.
 

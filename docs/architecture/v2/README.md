@@ -831,7 +831,7 @@ for counts); a dual-backend seed+diff harness that lists every divergence for tr
   MVCC removes read-serialization too. The DuckDB MVT path is **already native `ST_AsMVT`/`ST_AsMVTGeom`** (not
   "app-side"); the Postgres delta is only the explicit `ST_Transform(…,3857)`/`ST_TileEnvelope` framing + the
   4326 GiST pre-filter.
-- **`owner_id` is `TEXT` in community / `UUID` in cloud** — the graduation importer maps/validates the
+- **`owner_id` is `TEXT` in community / `UUID` in cloud** — a future graduation importer (not built) would map/validate the
   free-text label to a real user UUID.
 - **Silent-refresh cadence** derives from the TTL (~80% of the 15-min access TTL ≈ 12 min), not a magic 13.
 - **`hooks.server.ts` no longer exists** — the v1 static migration removed it along with the adapter-node
