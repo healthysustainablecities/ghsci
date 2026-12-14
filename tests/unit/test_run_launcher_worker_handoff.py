@@ -64,7 +64,7 @@ def _launch(supervisor: WorkerSupervisor, backend: Any, job: Any) -> Any:
         use_worker=True,
         project_id=ProjectId(uuid4()),
         build_job=lambda: job,
-        build_orch=lambda: (None, None),
+        build_orch=lambda: None,
         progress_backend=_PROGRESS,
     )
 
@@ -98,7 +98,7 @@ def test_a_job_that_cannot_be_built_does_not_cost_the_handle() -> None:
             use_worker=True,
             project_id=ProjectId(uuid4()),
             build_job=_broken_job,
-            build_orch=lambda: (None, None),
+            build_orch=lambda: None,
             progress_backend=_PROGRESS,
         )
 
@@ -144,7 +144,7 @@ def _launch_with_deployment(
         use_worker=True,
         project_id=project_id,
         build_job=lambda: job,
-        build_orch=lambda: (None, None),
+        build_orch=lambda: None,
         progress_backend=_PROGRESS,
         **kwargs,
     )

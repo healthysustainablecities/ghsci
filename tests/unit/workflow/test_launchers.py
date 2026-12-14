@@ -98,14 +98,14 @@ def test_the_registered_factory_receives_the_workflow_and_phase(
 
     def factory(**kwargs: Any) -> tuple[Any, Any]:
         seen.update(kwargs)
-        return (lambda: None, lambda: (None, None))
+        return (lambda: None, lambda: None)
 
     import ghsci.launch.run_launcher as run_launcher
     import ghsci.workflow.launchers as launchers
 
     monkeypatch.setattr(launchers, "resolve_paths", lambda *a, **k: "paths")
     monkeypatch.setattr(launchers, "should_use_worker", lambda *a, **k: False)
-    monkeypatch.setattr(run_launcher, "launch_run", lambda **kwargs: (None, None, None))
+    monkeypatch.setattr(run_launcher, "launch_run", lambda **kwargs: (None, None))
 
     request = _request()
     launch = make_launcher(
@@ -140,14 +140,14 @@ def test_the_launcher_delegates_to_the_shared_launch_run(
     monkeypatch.setattr(
         run_launcher,
         "launch_run",
-        lambda **kwargs: (calls.append(kwargs), (None, "handle", None))[1],
+        lambda **kwargs: (calls.append(kwargs), (None, "handle"))[1],
     )
 
     launch = make_launcher(
         progress_for=lambda *_: None,
         context=LaunchContext(worker_supervisor="supervisor"),
         backend="backend",
-        thunks_for={DATA: lambda **k: (lambda: "job", lambda: ("orch", "row"))},
+        thunks_for={DATA: lambda **k: (lambda: "job", lambda: "orch")},
     )
     launch(_request())
 
@@ -171,7 +171,7 @@ def test_launch_binds_resolved_owner_not_request_actor(
 
     def start(**kwargs: Any) -> Any:
         observed.append(kwargs["build_job"]())
-        return None, "worker", None
+        return None, "worker"
 
     monkeypatch.setattr(run_launcher, "launch_run", start)
     launch = make_launcher(
@@ -179,7 +179,7 @@ def test_launch_binds_resolved_owner_not_request_actor(
         context=LaunchContext(worker_supervisor=None),
         backend=object(),
         principal_for=lambda pid: owner,
-        thunks_for={DATA: lambda **kwargs: (current_principal, lambda: (None, None))},
+        thunks_for={DATA: lambda **kwargs: (current_principal, lambda: None)},
     )
     with acting_as(actor):
         launch(_request())
@@ -203,13 +203,13 @@ def test_the_worker_decision_comes_from_the_phase_key(
         "should_use_worker",
         lambda deployment, *, run_kind: asked.append(run_kind) or False,
     )
-    monkeypatch.setattr(run_launcher, "launch_run", lambda **kwargs: (None, None, None))
+    monkeypatch.setattr(run_launcher, "launch_run", lambda **kwargs: (None, None))
 
     launch = make_launcher(
         progress_for=lambda *_: None,
         context=LaunchContext(worker_supervisor=None),
         backend=object(),
-        thunks_for={DATA: lambda **k: (lambda: None, lambda: (None, None))},
+        thunks_for={DATA: lambda **k: (lambda: None, lambda: None)},
     )
     launch(_request())
 

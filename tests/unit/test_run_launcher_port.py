@@ -22,9 +22,9 @@ class _RecordingLauncher:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
 
-    def launch(self, **kwargs: Any) -> tuple[Any, Any, Any]:
+    def launch(self, **kwargs: Any) -> tuple[Any, Any]:
         self.calls.append(kwargs)
-        return ("orch", None, "run_row")
+        return ("orch", None)
 
 
 def test_an_app_binding_no_launcher_still_starts_runs_locally() -> None:
@@ -66,10 +66,11 @@ def test_the_launcher_receives_the_launch_arguments_unchanged() -> None:
         use_worker=True,
         project_id="p",
         build_job=lambda: "job",
-        build_orch=lambda: ("orch", "row"),
+        build_orch=lambda: "orch",
+        progress_backend=object(),
     )
 
-    assert result == ("orch", None, "run_row")
+    assert result == ("orch", None)
     (call,) = launcher.calls
     assert call["use_worker"] is True
     assert call["build_job"]() == "job"

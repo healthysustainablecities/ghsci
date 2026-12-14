@@ -305,10 +305,10 @@ class RunLauncher(Protocol):
         use_worker: bool,
         project_id: ProjectId,
         build_job: Callable[[], Any],
-        build_orch: Callable[[], tuple[Any, Any]],
+        build_orch: Callable[[], Any],
         cleanup: Callable[[], None] | None = None,
         progress_backend: PhaseProgressBackend,
-    ) -> tuple[Any, Any, Any]:
+    ) -> tuple[Any, Any]:
         """Start the run. See :func:`launch_run` for the argument contract."""
         ...
 
@@ -328,10 +328,10 @@ class LocalRunLauncher:
         use_worker: bool,
         project_id: ProjectId,
         build_job: Callable[[], Any],
-        build_orch: Callable[[], tuple[Any, Any]],
+        build_orch: Callable[[], Any],
         cleanup: Callable[[], None] | None = None,
         progress_backend: PhaseProgressBackend,
-    ) -> tuple[Any, Any, Any]:
+    ) -> tuple[Any, Any]:
         return launch_run(
             context=context,
             backend=backend,
@@ -392,24 +392,21 @@ def launch_run(
     use_worker: bool,
     project_id: ProjectId,
     build_job: Callable[[], Any],
-    build_orch: Callable[[], tuple[Any, Any]],
+    build_orch: Callable[[], Any],
     cleanup: Callable[[], None] | None = None,
     progress_backend: PhaseProgressBackend,
-) -> tuple[Any, Any, Any]:
+) -> tuple[Any, Any]:
     """Shared launch tail for the apply + indicator-run routes, so the two paths
     can never drift.
 
     Either spawns + tracks a crash-isolated worker (``use_worker``) or builds +
     prepares an in-process ``Orchestrator``; on a setup/spawn failure it runs
     ``cleanup`` and re-raises (the engine fails the phase). Returns
-    ``(orch, handle, run_row)`` to the caller — exactly one of
-    ``orch`` / ``handle`` is non-``None``; ``run_row`` is the prepared row
-    in-process and ``None`` for a worker.
+    ``(orch, handle)`` to the caller — exactly one of them is non-``None``.
 
     The route supplies the kind-specific thunks: ``build_job`` returns the
     ``WorkerJob`` (worker path); ``build_orch`` opens/resolves then builds +
-    ``prepare``s the ``Orchestrator``, returning ``(orch, prepared_run_row)``
-    (in-process path). The worker handle-release, supervisor spawn, and
+    ``prepare``s the ``Orchestrator`` and returns it (in-process path). The worker handle-release, supervisor spawn, and
     failure cleanup are identical and owned here. ``progress_backend`` is the
     phase run a worker's events land in."""
     if use_worker:
@@ -506,14 +503,14 @@ def launch_run(
             if cleanup is not None:
                 cleanup()
             raise
-        return None, handle, None
+        return None, handle
     try:
-        orch, run_row = build_orch()
+        orch = build_orch()
     except Exception:
         if cleanup is not None:
             cleanup()
         raise
-    return orch, None, run_row
+    return orch, None
 
 
 __all__ = [

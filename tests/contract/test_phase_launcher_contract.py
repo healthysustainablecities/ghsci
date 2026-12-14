@@ -100,7 +100,7 @@ class _Backend:
 
 def _launcher(orch: _Orchestrator, supervisor: _Supervisor) -> Any:
     def factory(**kwargs: Any) -> tuple[Any, Any]:
-        return (lambda: object(), lambda: (orch, object()))
+        return (lambda: object(), lambda: orch)
 
     return make_launcher(
         # No deployment, so should_use_worker says in-process — the path that
