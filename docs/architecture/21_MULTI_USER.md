@@ -649,7 +649,7 @@ Requires the invariant **`workflow.created_by == project.owner_id`**, which hold
 
 Each tier now enforces per-owner uniqueness differently, because they must. SQLite takes two partial indexes (`owner_id IS NOT NULL` / `IS NULL`, the second because SQL NULLs do not compare equal and unowned legacy rows must still be unique among themselves). DuckDB 1.5.5 **rejects partial indexes** (`NotImplementedException`), so the authoritative tier uses `UNIQUE (COALESCE(owner_id, ''), codename)` plus a length `CHECK` on `owner_id` — without it an `owner_id` of `''` would occupy the slot a genuine unowned row needs, and the first writer would win.
 
-All eight collision call sites — four per adapter, covering `save_intent` and `save_draft` create AND rename — run through the one owner-scoped `_codename_taken_by_other`. The suffix now means "you already have one of these", not "somebody invisible does". Transferring a project into an owner who already holds that codename is `409 destination_codename_conflict`, never a silent rename.
+Every collision call site (`save_draft` create and rename) runs through the one owner-scoped `_codename_taken_by_other`. The suffix now means "you already have one of these", not "somebody invisible does". Transferring a project into an owner who already holds that codename is `409 destination_codename_conflict`, never a silent rename.
 
 ### 6.4 The built-in example: a template, a fixture, and a copy per account
 

@@ -857,8 +857,11 @@ deploy/switch.sh --rollback     # flip current back, restart, health-check
 
 **Projects live in `global.sqlite` (ADR 0026).** Rolling back to a release from before it
 loses every project and draft created or saved since the upgrade, because the old
-code reads the frozen global tables. After that upgrade, roll back by restoring the
-pre-deploy backup of `global.sqlite`, not by flipping the symlink.
+code reads global tables that are now dropped. After that upgrade, roll back by restoring the
+pre-deploy backup of `global.sqlite` (and, on the server edition, of Postgres), not by flipping the symlink.
+The release that dropped those tables carries three destructive migrations (DuckDB global/0005,
+Postgres 0026, SQLite control 0015), so the deploy is **held** until `deploy.sh --approve-destructive`;
+check `backup_config.py status` first.
 
 Both are application only. It never restores or overwrites a database, and it is **safe
 only while every migration in the candidate is purely additive**: migrations apply
@@ -971,7 +974,7 @@ Do not restart merely because every slot is occupied: a full worker pool queues
 new phases intentionally. Follow the decision table in
 [`runbooks/network-pipeline-operations.md`](runbooks/network-pipeline-operations.md).
 
-**Corrupted global DuckDB.** (It now holds only the layers manifest and the frozen old tables. Projects live in `global.sqlite`; restore that from backup, do not delete it.) If the journal shows `database has been invalidated because of a previous fatal
+**Corrupted global DuckDB.** (It holds only the layers manifest. Projects live in `global.sqlite`; restore that from backup, do not delete it.) If the journal shows `database has been invalidated because of a previous fatal
 error ... must be restarted` (every write 500s while reads still work), the on-disk `global.duckdb` is corrupt
 and a plain restart won't fix it — the file must be replaced. Run the committed reset script on the box:
 

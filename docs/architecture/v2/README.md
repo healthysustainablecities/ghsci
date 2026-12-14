@@ -608,8 +608,8 @@ CI stays green throughout — proof the overlay never leaked into core.
 
 - **No forced data migration; DuckDB stays for single-machine.** Community installs keep running on embedded
   DuckDB indefinitely — nothing to migrate. A community project can *optionally* **graduate to the cloud** via
-  a one-time importer that reads its DuckDB through the ports and writes through the Postgres adapter (assigning
-  `owner_id` at import). The importer reuses the port contract, so it's a thin read-one-write-other loop.
+  a future export/import tool (not built) that reads its project through the ports and writes through the Postgres adapter
+  (assigning `owner_id`).
 - **Greenfield cloud tenants** — no migration burden; the SaaS is a new deployment target.
 - **Gates (each suite → its phase):** Tier-3 parity gates **P1**; RLS-isolation + run-uniqueness gate **P2**;
   auth-flow + CSRF gate **P3**; quota + oversize-reconcile gate **P4**; the load test gates **P6**. The edition
