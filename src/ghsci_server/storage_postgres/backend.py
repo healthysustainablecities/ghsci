@@ -71,7 +71,6 @@ _PROJECT_TABLES_CHILD_FIRST: tuple[str, ...] = (
     "feature",
     "feature_type",
     "data_source",
-    "project_config_snapshot",
 )
 
 
@@ -182,11 +181,10 @@ class PostgresBackend:
         """Wipe a project's DATA, keep its identity.
 
         Everything `delete_project_records_if_present` and the storage stage
-        remove except the `projects` row, its
-        config snapshots, and its incidents — so a later apply re-ingests from
-        scratch against the same project. Artifacts go except `runs/`, which
-        the surviving incident rows point at by URI. Project existence is the
-        caller's check (spec D5).
+        remove except the `projects` anchor and its partitions — so a later
+        apply re-ingests from scratch against the same project. Artifacts go
+        except `runs/`, which the control plane's incidents point at by URI.
+        Project existence is the caller's check (spec D5).
         """
         with self.unit_of_work():
             self._delete_project_rows(project_id, keep_identity=True)

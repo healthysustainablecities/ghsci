@@ -157,23 +157,15 @@ def conn(database: str) -> Iterator[Any]:
 
 def _seed(conn: Any) -> dict[str, str]:
     """The smallest graph that satisfies every NOT NULL and foreign key: one
-    project, snapshot, source, ingestion run, feature type and three features."""
+    project, source, ingestion run, feature type and three features. The
+    snapshot id names a control-plane snapshot; no table here holds it."""
     ids = {
         k: _P.format(i)
         for i, k in enumerate(
             ["project", "snapshot", "source", "run", "ftype", "f1", "f2", "f3"], start=1
         )
     }
-    conn.execute(
-        "INSERT INTO projects (id, codename, name) VALUES (%s, 'p', 'P')",
-        (ids["project"],),
-    )
-    conn.execute(
-        "INSERT INTO project_config_snapshot (id, project_id, config_version, "
-        "config_hash, config_json, resolved_sources_json, source, code_version) "
-        "VALUES (%s, %s, 1, 'h', '{}', '{}', 'api', 'v')",
-        (ids["snapshot"], ids["project"]),
-    )
+    conn.execute("INSERT INTO projects (id) VALUES (%s)", (ids["project"],))
     conn.execute(
         "INSERT INTO catalog.data_source (id, project_id, slot_name, provider, "
         "storage_type, integration_role, loader, title, attribution, license) "

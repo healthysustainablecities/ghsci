@@ -65,6 +65,7 @@ _MIGRATIONS = (
     "0023_scoped_partition_creation.sql",
     "0024_runtime_maintenance.sql",
     "0025_pin_legacy_defaults.sql",
+    "0026_drop_frozen_tables.sql",
 )
 
 
@@ -95,7 +96,7 @@ class _RecordingCursor(psycopg.Cursor[Any]):
             )
 
     def executemany(self, *args: Any, **kwargs: Any) -> None:
-        # The task bulk inserts (tasks, catalog sync, scenario deltas) go
+        # The bulk inserts (catalog sync, scenario deltas) go
         # through executemany; without this override they were invisible to
         # the recorder — statement counts and DB time both undercounted.
         recorder = current_task_performance()

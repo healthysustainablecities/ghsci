@@ -1,9 +1,7 @@
-"""Tier 4 — owner-scoped codename uniqueness, on both engines.
+"""Tier 4 — owner-scoped codename uniqueness on the control plane.
 
-The two tiers enforce one rule with different mechanisms, because DuckDB 1.5.5
-rejects partial indexes outright. Both are asserted here, including the case
-that motivated the change: two users may hold ``las-palmas``, and neither is
-renamed over a project they cannot see.
+Including the case that motivated the change: two users may hold
+``las-palmas``, and neither is renamed over a project they cannot see.
 """
 
 from __future__ import annotations
@@ -14,11 +12,8 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-import duckdb
 import pytest
 
-from ghsci.settings import DeploymentConfig
-from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.sqlite._serde import to_timestamp_text
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 
@@ -33,25 +28,6 @@ def control(tmp_path: Path) -> Iterator[SqliteControlPlane]:
         yield plane
     finally:
         plane.close()
-
-
-@pytest.fixture
-def duck(tmp_path: Path) -> Iterator[DuckdbBackend]:
-    backend = DuckdbBackend(
-        DeploymentConfig.model_validate(
-            {
-                "storage": {
-                    "data_dir": str(tmp_path),
-                    "global_db_path": str(tmp_path / "global.duckdb"),
-                    "project_db_dir": str(tmp_path / "projects"),
-                }
-            }
-        )
-    )
-    try:
-        yield backend
-    finally:
-        backend.close()
 
 
 def _insert_sqlite(
@@ -75,16 +51,6 @@ def _insert_sqlite(
         ),
     )
     return project_id
-
-
-def _insert_duckdb(
-    backend: DuckdbBackend, *, owner: str | None, codename: str, key: str | None = None
-) -> None:
-    backend._global_con.execute(  # noqa: SLF001 — asserting on the schema itself
-        "INSERT INTO projects (id, codename, name, owner_id,"
-        " creation_idempotency_key) VALUES (?, ?, ?, ?, ?)",
-        [str(uuid.uuid4()), codename, "n", owner, key],
-    )
 
 
 @pytest.mark.integration
@@ -163,50 +129,3 @@ def test_sqlite_cascade_survives_the_codename_change(
         == 0
     )
     assert control.integrity_check() == []
-
-
-@pytest.mark.integration
-def test_duckdb_enforces_the_same_rule_through_an_expression_index(
-    duck: DuckdbBackend,
-) -> None:
-    """DuckDB 1.5.5 raises ``NotImplementedException`` for a partial index, so
-    the authoritative tier folds unowned rows into a ``''`` namespace instead."""
-
-    with pytest.raises(duckdb.NotImplementedException):
-        duck._global_con.execute(  # noqa: SLF001
-            "CREATE UNIQUE INDEX ux_probe ON projects(owner_id, codename) "
-            "WHERE owner_id IS NOT NULL"
-        )
-
-    _insert_duckdb(duck, owner=_ALICE, codename="las-palmas")
-    _insert_duckdb(duck, owner=_BOB, codename="las-palmas")
-    _insert_duckdb(duck, owner=None, codename="legacy-example")
-
-    for owner, codename in ((_ALICE, "las-palmas"), (None, "legacy-example")):
-        with pytest.raises(duckdb.ConstraintException):
-            _insert_duckdb(duck, owner=owner, codename=codename)
-
-
-@pytest.mark.integration
-def test_duckdb_refuses_an_owner_id_that_could_impersonate_the_sentinel(
-    duck: DuckdbBackend,
-) -> None:
-    """``COALESCE(owner_id, '')`` means an empty-string owner would occupy the
-    slot a genuine unowned row needs, and the first writer would win. The
-    length CHECK makes that unrepresentable rather than merely unlikely."""
-
-    with pytest.raises(duckdb.ConstraintException):
-        _insert_duckdb(duck, owner="", codename="anything")
-    with pytest.raises(duckdb.ConstraintException):
-        _insert_duckdb(duck, owner="not-a-uuid", codename="anything")
-
-
-@pytest.mark.integration
-def test_duckdb_idempotency_key_is_per_owner_and_optional(duck: DuckdbBackend) -> None:
-    _insert_duckdb(duck, owner=_ALICE, codename="a", key="key-1")
-    _insert_duckdb(duck, owner=_ALICE, codename="b")
-    _insert_duckdb(duck, owner=_ALICE, codename="c")
-    _insert_duckdb(duck, owner=_BOB, codename="d", key="key-1")
-
-    with pytest.raises(duckdb.ConstraintException):
-        _insert_duckdb(duck, owner=_ALICE, codename="e", key="key-1")

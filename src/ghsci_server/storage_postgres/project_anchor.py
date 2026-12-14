@@ -15,11 +15,9 @@ def ensure_anchor(conn: Connection[Any], record: ProjectRecord) -> None:
     """The anchor SQL on a caller-owned connection, so a caller can make it
     part of a larger transaction (the DuckDB-to-Postgres port does)."""
     conn.execute(
-        "INSERT INTO projects (id, codename, name, owner_id) "
-        "VALUES (%s, %s, %s, %s) "
-        "ON CONFLICT (id) DO UPDATE SET codename = EXCLUDED.codename, "
-        "name = EXCLUDED.name, owner_id = EXCLUDED.owner_id",
-        (record.id, record.codename, record.name, record.owner_id),
+        "INSERT INTO projects (id, owner_id) VALUES (%s, %s) "
+        "ON CONFLICT (id) DO UPDATE SET owner_id = EXCLUDED.owner_id",
+        (record.id, record.owner_id),
     )
     # Before any curated row can exist (a row in the DEFAULT partition
     # would make the project's own partition impossible later; 0011).

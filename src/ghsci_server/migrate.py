@@ -43,8 +43,7 @@ Differences between the editions, and how each is handled:
   is not copied either — it is a cache the API rebuilds lazily, and copying it
   would only preserve staleness. Nor is the grid block pyramid
   (``grid_cell_block``, ``grid_block``): the next run rebuilds it from the
-  copied grid. Nor is the retired run/task/incident ledger, which nothing
-  reads since run history moved to the control plane.
+  copied grid.
 
 Safety contract: the source is opened **read-only** (the tool cannot damage
 what it migrates from); the target refuses a project that already exists
@@ -81,18 +80,9 @@ from ghsci_server.storage_postgres.project_anchor import ensure_anchor
 
 #: Copied per project, parents before children — the delete order reversed,
 #: which is not a coincidence: both lists answer to the same foreign keys.
-#: The derived tables the module docstring names are excluded on purpose.
-#: ``project_config_snapshot`` is the control plane's now (it travels in
-#: ``global.sqlite``, the same file in both editions), and the target's
-#: ``projects`` anchor row is written by ``project_anchor.ensure``.
-_SKIPPED = frozenset(
-    {
-        "project_layers_manifest",
-        "grid_cell_block",
-        "grid_block",
-        "project_config_snapshot",
-    }
-)
+#: The derived tables the module docstring names are excluded on purpose,
+#: and the target's ``projects`` anchor row is written by ``ensure_anchor``.
+_SKIPPED = frozenset({"project_layers_manifest", "grid_cell_block", "grid_block"})
 _COPY_ORDER: tuple[str, ...] = tuple(
     table for table in reversed(_PROJECT_TABLES_CHILD_FIRST) if table not in _SKIPPED
 )

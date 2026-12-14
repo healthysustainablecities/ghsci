@@ -20,7 +20,7 @@ pytestmark = pytest.mark.contract
 def _record(pid: ProjectId, owner: str | None = None) -> ProjectRecord:
     return ProjectRecord(
         id=pid,
-        codename=f"contract-{str(pid)[-12:]}",
+        codename="contract",
         name="Anchor",
         created_at=datetime.now(UTC),
         owner_id=owner,
@@ -60,3 +60,37 @@ def test_an_ensured_project_takes_data_rows(backend_kind: str, tmp_path: Path) -
                 (pid,),
             ).fetchone()
         assert table.endswith(f"feature_p{str(pid).replace('-', '')}")
+
+
+def test_the_anchor_holds_only_identity_and_owner(
+    backend_kind: str, tmp_path: Path
+) -> None:
+    if backend_kind != "postgres":
+        pytest.skip("the anchor is a Postgres-edition table")
+    with open_backend(backend_kind, tmp_path) as b:
+        with b._connections.connection() as conn:  # noqa: SLF001 - contract probe
+            rows = conn.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND table_name = 'projects'"
+            ).fetchall()
+    assert {r[0] for r in rows} == {"id", "owner_id", "created_at"}
+
+
+def test_a_reused_codename_never_blocks_an_anchor(
+    backend_kind: str, tmp_path: Path
+) -> None:
+    if backend_kind != "postgres":
+        pytest.skip("the anchor is a Postgres-edition table")
+    with open_backend(backend_kind, tmp_path) as b:
+        owner, new_owner = str(uuid4()), str(uuid4())
+        first, second = ProjectId(uuid4()), ProjectId(uuid4())
+        # `_record` gives every project the same codename.
+        for pid in (first, second):
+            b.project_anchor.ensure(_record(pid, owner))
+        b.project_anchor.ensure(_record(first, new_owner))
+        with b._connections.connection() as conn:  # noqa: SLF001 - contract probe
+            rows = conn.execute(
+                "SELECT id, owner_id FROM projects WHERE id = ANY(%s) ORDER BY id",
+                ([first, second],),
+            ).fetchall()
+    assert sorted(rows) == sorted([(first, new_owner), (second, owner)])

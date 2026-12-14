@@ -100,8 +100,7 @@ def test_a_late_anchor_write_is_healed_by_the_verified_stage(
 ) -> None:
     """A plane write committed before the deletion, whose `anchor.ensure` runs
     after `global_records`, re-creates the Postgres anchor. `verified` must
-    remove it again rather than fail on it forever (the orphan would keep the
-    owner's codename taken)."""
+    remove it again rather than fail on it forever."""
     pid = ProjectId(new_row_id())
     record = control.project_config.save_intent(
         pid, make_project_config(codename=f"late-{str(pid)[-12:]}")
