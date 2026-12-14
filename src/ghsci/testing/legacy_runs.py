@@ -196,7 +196,13 @@ def _run(
         # the control-plane row the source pins refer to: the app's apply writes it
         plane = SqliteControlPlane(catalog)
         try:
-            plane.project_config.save_intent(pid, config)
+            plane.project_config.save_draft(
+                pid,
+                name=config.name,
+                codename=config.codename,
+                config=config.model_dump(mode="json", by_alias=True),
+                create_if_absent=True,
+            )
         finally:
             plane.close()
         cache = cache_dir or folder / "cache"
