@@ -504,6 +504,50 @@ def test_identity_databases_are_read_without_creating_sidecars(host: Path) -> No
     assert not Path(f"{live}-shm").exists() and not Path(f"{live}-wal").exists()
 
 
+def _plane(path: Path) -> sqlite3.Connection:
+    con = sqlite3.connect(path, isolation_level=None)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA wal_autocheckpoint=0")
+    con.execute("CREATE TABLE projects (id TEXT PRIMARY KEY)")
+    con.execute("CREATE TABLE project_deletion_operation (project_id TEXT, stage TEXT)")
+    return con
+
+
+def test_a_restored_plane_counts_rows_still_in_its_wal(tmp_path: Path) -> None:
+    """A backup copies the db and its -wal while a writer holds uncheckpointed
+    rows; the count must read them, as the restored API does."""
+    live = tmp_path / "live"
+    live.mkdir()
+    writer = _plane(live / "global.sqlite")
+    writer.execute("INSERT INTO projects VALUES ('p1')")
+    restored = tmp_path / "restored"
+    restored.mkdir()
+    for suffix in ("", "-wal"):
+        (restored / f"global.sqlite{suffix}").write_bytes(
+            (live / f"global.sqlite{suffix}").read_bytes()
+        )
+    writer.close()
+    assert drill.plane_project_count(restored / "global.sqlite") == 1
+
+
+def test_the_drill_hides_the_deletions_the_app_hides(tmp_path: Path) -> None:
+    from ghsci.storage.interfaces.deletion import (
+        ACTIVE_DELETION_STAGES,
+        DELETION_STAGES,
+    )
+
+    ended = (DELETION_STAGES[-1], "failed")
+    con = _plane(tmp_path / "global.sqlite")
+    for stage in (*ACTIVE_DELETION_STAGES, *ended):
+        con.execute("INSERT INTO projects VALUES (?)", (stage,))
+        con.execute(
+            "INSERT INTO project_deletion_operation VALUES (?, ?)", (stage, stage)
+        )
+    counted = drill.plane_project_count(tmp_path / "global.sqlite")
+    con.close()
+    assert counted == len(ended)
+
+
 # --- parsing --------------------------------------------------------------------------
 
 

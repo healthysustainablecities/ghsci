@@ -534,8 +534,12 @@ def sqlite_summary(path: Path) -> dict[str, Any]:
 
 def plane_project_count(path: Path) -> int | None:
     """The projects the restored control plane holds (it owns them) that
-    ``/api/v1/projects`` lists, or ``None`` when it is missing. Opened as
-    ``sqlite_summary`` opens one.
+    ``/api/v1/projects`` lists, or ``None`` when it is missing.
+
+    Opened ``mode=ro`` WITHOUT ``immutable=1``: immutable ignores the ``-wal``,
+    so a restored plane whose recent rows are still there would undercount. This
+    is the drill's own scratch copy, which the scratch API has open (so its
+    ``-shm`` exists); it is never the live file.
 
     A project whose deletion is active is hidden from that listing, so it is
     not counted either; one whose deletion ended (``done``/``failed``) is.
@@ -543,7 +547,7 @@ def plane_project_count(path: Path) -> int | None:
 
     if not path.is_file():
         return None
-    con = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro&immutable=1", uri=True)
+    con = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)
     try:
         return int(
             con.execute(
