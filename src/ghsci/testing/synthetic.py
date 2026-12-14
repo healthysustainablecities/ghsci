@@ -300,7 +300,7 @@ def seed_synthetic_city(
         )
         for cell in cell_feats
     ]
-    pb.observation.bulk_upsert_current_observations(pop_obs)
+    pb.observation.write_current_observations(pop_obs)
 
     # 8. Synthetic network sentinel + destinations. The accessibility
     #    producer indicators (sp_distance_*_m, sp_local_nh_avg_*) read these

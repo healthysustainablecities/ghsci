@@ -111,19 +111,19 @@ repair a lost composite, and rebuilding an output asks for no fresher bytes.
 It keeps what costs the download. Green space reads 40 m pixels (`read_window`,
 `sentinel2.index_pass_on_tiles`): each tile on its own pixels, the bands at their stored 40 m level
 and the scene classification at its own 20 m, all through the store and nothing warped remotely.
-So a rebuild asks only for each file's header, whatever the tile's UTM zone. Urban heat reads the
-same way (2026-11-17): the same 40 m level of `nir` and `red` and the same classification blocks, so
+So a rebuild asks only for each file's header, whatever the tile's UTM zone. Urban heat's reviewed
+method, removed in slice 5, read the same way (2026-11-17): the same 40 m level of `nir` and `red` and the same classification blocks, so
 whichever of the two loaders runs second downloads none of them, plus the 40 m level of `swir16`.
 Its Landsat scenes are read on their own 30 m pixels through the store too (`landsat.scene_reader`):
 the quality band whole, the other seven files where it shows a clear pixel. A second project on a
 city, a rebuilt composite or a repair (`force_refresh`) downloads no image block; a repair also
-leaves WorldPop's age files and the climate zone clip where they are, which only `force_redownload`
+leaves WorldPop's age files where they are, which only `force_redownload`
 fetches again. Green's two Earth Engine methods (`legacy_ee`, `legacy_ee_scl`) do not use the store: Earth Engine returns
 the finished raster, which goes into the durable artifact cache below under a key of the recipe version (`ee-1`), the
 method, the region, the grid and the scene ids Earth Engine returns for the year. A new or reprocessed scene changes the
 key; an identical re-apply reads nothing.
 
-Urban heat's first runs through it (2026-11-17, the hot season of 2025, `tests/perf/heat_probe.py`,
+Urban heat's first runs through it, under the reviewed method since removed (2026-11-17, the hot season of 2025,
 imagery only):
 
 | Region | Sentinel-2 / Landsat scenes | Build | On the wire | Kept in the store |
@@ -259,7 +259,7 @@ Two tiers are chosen by artifact nature (`durable_base(ctx, ns, tier=…)`):
 
 | Tier | What | Location | Key | Examples |
 |---|---|---|---|---|
-| **1 — source downloads** | bytes fetched from an external provider, identified by their **source** (project-independent) | `cache.dir/<ns>` (**cross-project** — one download serves every project in that region) | source identity | OSM region extract (`cache.dir/osm`, key = `extract_id`+upstream md5); population (`cache.dir/population` — the WorldPop country file and the AOI clip are separate artifacts, so the ~90 MB country download is reused across region tweaks; GHSL tiles are staging intermediates of the clip artifact, discarded after the mosaic); GTFS feed zips (`cache.dir/gtfs/<provider>`, identity-addressed by provider + feed id + the server-resolved download URL, also recorded in the manifest); CHELSA's twelve monthly means over a region (`cache.dir/climate`, key = CHELSA's release + the region's exact shape; read once per region by whichever hot-season layer loader runs first, and never refreshed, since a release does not change) |
+| **1 — source downloads** | bytes fetched from an external provider, identified by their **source** (project-independent) | `cache.dir/<ns>` (**cross-project** — one download serves every project in that region) | source identity | OSM region extract (`cache.dir/osm`, key = `extract_id`+upstream md5); population (`cache.dir/population` — the WorldPop country file and the AOI clip are separate artifacts, so the ~90 MB country download is reused across region tweaks; GHSL tiles are staging intermediates of the clip artifact, discarded after the mosaic); GTFS feed zips (`cache.dir/gtfs/<provider>`, identity-addressed by provider + feed id + the server-resolved download URL, also recorded in the manifest); MODIS's twelve monthly day-temperature maxima over a region for heat's open season (`cache.dir/modis/modis_season`, key = collection + year + the region's exact shape + CRS + scale; never refreshed); OpenStreetMap water polygons for heat's open land share (`cache.dir/osm_water_polygons`, one 864 MB download, pinned by the day it was fetched) |
 | **2 — derived computations** | outputs of running code over inputs, identified by their **inputs** (project-dependent) | `artifact_dir/<ns>` (**per-project**) | `ctx.input_fingerprint` (= the runner idempotency material: params + upstream identity + source content + the loader's code identity), **catalog identity additionally project-scoped** by `get_or_build_cached` — a content key alone would make two projects with identical inputs fight over one catalog row | OSM parse (`…/osm/standardized`), network graph (`…/network/graph`), GTFS stats (`…/gtfs/stats`) |
 
 `LoaderContext` carries both durable roots (`cache_dir`, `artifact_dir`) plus the per-loader

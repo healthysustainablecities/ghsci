@@ -32,6 +32,7 @@ import yaml
 from ghsci.loaders.builtins.custom_areas import CustomAreasLoader
 from ghsci.loaders.builtins.greenness import GreennessLoader
 from ghsci.loaders.builtins.gtfs import GtfsLoader
+from ghsci.loaders.builtins.heat_season import HeatSeasonLoader
 from ghsci.loaders.builtins.hot_season import (
     LandsatHotSeasonLoader,
     S2HotSeasonLoader,
@@ -64,6 +65,7 @@ BUILTIN_LOADERS: list[type] = [
     CustomAreasLoader,
     LandsatHotSeasonLoader,
     S2HotSeasonLoader,
+    HeatSeasonLoader,
     UrbanHeatLoader,
 ]
 

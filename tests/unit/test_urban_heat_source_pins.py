@@ -1,17 +1,19 @@
-"""Urban heat's own inputs are pinned, one part per file: the GRDI copy, the climate
-zone map and WorldPop's age structure. The season and its scenes are the hot-season
-layers' pins, and reach heat as their upstream identity."""
+"""Urban heat's own inputs under ``legacy_open`` are pinned, one part per file: the GRDI
+copy, the climate zone map, WorldPop's age structure and the water polygons. The season
+and its scenes are ``heat_season``'s and the hot-season layers' pins, and reach heat as
+their upstream identity."""
 
 from __future__ import annotations
 
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from ghsci._hashing import tagged_digest
-from ghsci.loaders.builtins import _age_structure
+from ghsci.loaders.builtins import _age_structure, _urban_heat_legacy
 from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
 from ghsci.loaders.pins import SourcePinUnavailable
 from ghsci.loaders.types import ResolvedSource
@@ -22,14 +24,32 @@ pytestmark = pytest.mark.unit
 
 @pytest.fixture
 def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """WorldPop's downloads faked, and the water polygons (864 MB) a fixed pin."""
+
+    def water(p: Any, pin: ResolvedSource | None, **_: Any) -> ResolvedSource:
+        return pin or ResolvedSource(
+            source_key=_urban_heat_legacy.selectors(p)["water"],
+            provider="osmdata",
+            source_uri="water",
+            identity_sha256="water",
+            resolved_at=datetime.now(UTC),
+            metadata={},
+        )
+
+    monkeypatch.setattr(_urban_heat_legacy, "water_source", water)
     return s2.heat_setup(tmp_path, monkeypatch)
 
 
 def _params(tmp_path: Path, setup: dict[str, Any]) -> dict[str, Any]:
-    return UrbanHeatLoader.resolve_runtime_params(
-        {"year": 2025, "fetch_cache_dir": str(tmp_path / "cache")},
-        {"region": setup["upstreams"]["region"]},
-    )
+    """What ``resolve_runtime_params`` gives the selectors: the method, the season's
+    year and legacy's scale, and the countries the region reaches."""
+    return {
+        "method": "legacy_open",
+        "year": 2025,
+        "legacy_scale_m": 100.0,
+        "age_countries": ["ITA"],
+        "fetch_cache_dir": str(tmp_path / "cache"),
+    }
 
 
 def _resolve(
@@ -51,11 +71,12 @@ def test_urban_heat_inputs_are_pinned_per_file(
 ) -> None:
     params = _params(tmp_path, setup)
     selectors = UrbanHeatLoader.source_selector(params)
-    assert set(selectors) == {"grdi", "lcz", "age_structure/ITA"}
+    assert set(selectors) == {"grdi", "lcz", "age_structure/ITA", "water"}
     first = _resolve(params)
     assert {part: s.source_key for part, s in first.items()} == selectors
     # no GRDI copy on this deployment: that absence is what is pinned
     assert first["grdi"].identity_sha256 == tagged_digest("grdi_absent", 2025)
+    assert first["grdi"].metadata["missing_files"]
     # a country is its own part: its files are one cached artifact, kept by one
     # of their SHA-256s, and WorldPop replaces them in place
     age = first["age_structure/ITA"]
@@ -114,19 +135,28 @@ def test_grdi_added_later_waits_for_an_update_check(
 def test_the_layers_written_follow_the_pinned_grdi(
     tmp_path: Path, setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A copy put there later writes nothing until the pin moves."""
-    absent = _resolve(_params(tmp_path, setup))
+    """A copy put there later is read by nothing until the pin moves."""
+    from ghsci.imagery import heat_inputs
+    from ghsci.loaders.builtins import _legacy_heat_files
+    from ghsci.loaders.builtins.urban_heat import UrbanHeatLoaderParams
+
+    params = _params(tmp_path, setup)
+    absent = _resolve(params)
     s2.grdi_copy(tmp_path, monkeypatch)
-    batch = s2.run_heat(
-        tmp_path,
-        setup["upstreams"],
-        update={"resolved_sources": absent},
-        age_countries=["ITA"],
-        season="fixed",
-        scale_m=200.0,
-        metric_crs=s2.CRS,
+    read: dict[str, Any] = {}
+    monkeypatch.setattr(_age_structure, "read", lambda *a, **k: (None, {}))
+    monkeypatch.setattr(
+        _legacy_heat_files, "water_identity", lambda ctx: (None, "water")
     )
-    assert not {"shdi", "imr"} & set(batch.details_json["keys_written"])
+    monkeypatch.setattr(heat_inputs, "open_inputs", lambda *a, **k: read.update(k))
+    region = s2.utm_box(0, 400).wkt
+    p = UrbanHeatLoaderParams.model_validate(
+        params | {"region_wkt": region, "buffered_wkt": region}
+    )
+    details: dict[str, Any] = {}
+    _urban_heat_legacy._open(None, p, absent, {}, None, details)  # type: ignore[arg-type]
+    assert read["grdi"] is None
+    assert details["grdi"]["missing_files"]
 
 
 def test_the_cache_budget_keeps_the_pinned_worldpop_files(
@@ -184,7 +214,6 @@ def test_another_projects_update_check_keeps_the_pinned_worldpop_files(
     """WorldPop republishes; project B's update check downloads the new files
     into the shared slot. Project A's pin still finds the files it was prepared
     from, at resolve and when its run reads them."""
-    from ghsci.loaders.builtins import urban_heat
     from ghsci.loaders.builtins.urban_heat import UrbanHeatLoaderParams
 
     catalog_path = tmp_path / "global.sqlite"
@@ -215,23 +244,38 @@ def test_another_projects_update_check_keeps_the_pinned_worldpop_files(
     assert moved[part].identity_sha256 != first[part].identity_sha256
     assert resolve(first, "use_available") == first
     # the run reads the pinned files too
-    files = urban_heat._age_files(
-        UrbanHeatLoaderParams.model_validate(params),
+    resolved = UrbanHeatLoaderParams.model_validate(params)
+    files = _age_structure.country_files(
+        resolved.age_countries,
+        resolved.year,
         tmp_path / "cache" / _age_structure.NAMESPACE,
         cache_catalog_path=catalog_path,
         cache_enabled=True,
         force=False,
         pinned=first,
     )
-    assert urban_heat._age_identity(files["ITA"])[0] == first[part].identity_sha256
+    assert _age_structure.identity(files["ITA"])[0] == first[part].identity_sha256
 
 
 def test_heat_pins_are_named_as_the_data_page_names_them() -> None:
-    from ghsci.loaders.builtins import urban_heat
-    from ghsci.orchestration.resolver.apply_provisioning import HEAT_DATASETS
+    from ghsci.catalog.imagery_datasets import HEAT_DATASETS
+    from ghsci.loaders.pins import URBAN_HEAT_DATASETS
 
-    assert urban_heat._DATASETS == {
+    parts = ("grdi", "lcz", "age_structure")
+    assert {k: URBAN_HEAT_DATASETS[k] for k in parts} == {
         "grdi": HEAT_DATASETS["grdi"].title,
         "lcz": HEAT_DATASETS["lcz"].title,
         "age_structure": HEAT_DATASETS["worldpop_age"].title,
     }
+
+
+def test_without_the_download_store_the_error_says_how_to_fix(tmp_path: Path) -> None:
+    """``legacy_open`` keeps the water polygons in the download store: with the cache
+    off the run stops and names the setting that turns it on."""
+    from ghsci.loaders.builtins.urban_heat import UrbanHeatLoaderParams
+
+    p = UrbanHeatLoaderParams.model_validate(_params(tmp_path, {}))
+    with pytest.raises(ValueError, match="GHSCI_CACHE__ENABLED"):
+        _urban_heat_legacy.water_source(
+            p, None, cache_catalog_path=None, cache_enabled=False, force=False
+        )

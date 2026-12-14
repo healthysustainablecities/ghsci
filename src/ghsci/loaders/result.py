@@ -12,7 +12,7 @@ cycle).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, SkipValidation
@@ -21,32 +21,6 @@ from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.decorator import LoaderSpec
 from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.storage.ids import IngestionRunId
-
-
-class LazyApplied(Mapping[str, list[Any]]):
-    """A reused loader's ``applied``: each kind of row read from canonical state
-    the first time a downstream loader asks for it, not when the loader is
-    reused.
-
-    Most reuses have no reader at all (a GTFS-only change reuses the grid, and
-    the sample points that read it reuse too), and the rows of a city's grid
-    and population are the bulk of a reused data preparation's time. Read once,
-    then kept: a second reader gets the same list."""
-
-    def __init__(self, loaders: Mapping[str, Callable[[], list[Any]]]) -> None:
-        self._loaders = dict(loaders)
-        self._rows: dict[str, list[Any]] = {}
-
-    def __getitem__(self, key: str) -> list[Any]:
-        if key not in self._rows:
-            self._rows[key] = self._loaders[key]()
-        return self._rows[key]
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._loaders)
-
-    def __len__(self) -> int:
-        return len(self._loaders)
 
 
 class LoaderRunResult(BaseModel):
@@ -65,7 +39,8 @@ class LoaderRunResult(BaseModel):
     spec: LoaderSpec
     ingestion_run_id: IngestionRunId
     batch: CuratedWriteBatch | ColumnarCuratedBatch
-    # Not validated: a ``LazyApplied`` must not be iterated into a dict here.
+    # Not validated: a ``LazyApplied`` (``ghsci.storage.curated_batch``) must not be
+    # iterated into a dict here.
     applied: SkipValidation[Mapping[str, list[Any]]]
     standardized_asset: Any | None = None
     """The ``StandardizedAsset`` produced by this loader's ``standardize``
@@ -105,4 +80,4 @@ class LoaderRunResult(BaseModel):
     changed can store the same rows, so a consumer of those bytes keys on this."""
 
 
-__all__ = ["LazyApplied", "LoaderRunResult"]
+__all__ = ["LoaderRunResult"]

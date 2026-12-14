@@ -8,21 +8,22 @@ came out different.
 
 from __future__ import annotations
 
+from typing import Any, Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.storage.ids import FeatureTypeId
 
 #: Each layer's integration role, feature type, source slot and durable folder.
 NDVI_YEAR = "ndvi_year"
 LANDSAT_HOT_SEASON = "landsat_hot_season"
 S2_HOT_SEASON = "s2_hot_season"
-
-#: Moves every cached hot-season composite when the way one is built changes, and the
-#: climate-zone clip ``UrbanHeatLoader`` keeps beside them.
-HOT_SEASON_RECIPE_VERSION = "3"
-#: The pixels Sentinel-2 is read at for the hot season: the average each file keeps,
-#: the green index's (ADR 0019). Not a setting.
-HOT_SEASON_SENTINEL2_RES_M = 40.0
+#: Legacy's hot season, which the composites read under heat's legacy methods.
+HEAT_SEASON = "heat_season"
+#: Heat's methods, both legacy's (ADR 0025): on open data, or on Earth Engine. The
+#: composites and the index loader share it.
+HeatMethod = Literal["legacy_open", "legacy_ee"]
 
 
 class LayerParams(BaseModel):
@@ -55,3 +56,21 @@ class Sentinel2Search(BaseModel):
     max_scene_cloud_pct: float = Field(default=90.0, ge=0, le=100)
     """Scenes with at least this much cloud over their whole tile are skipped
     (``eo:cloud_cover``; legacy's 90)."""
+
+
+def _season_feature(result: LoaderRunResult) -> Any:
+    found = [
+        f for f in result.applied.get("features", []) if f.type_slug == HEAT_SEASON
+    ]
+    if len(found) != 1:
+        raise ValueError(
+            f"expected one {HEAT_SEASON} feature, found {len(found)}: "
+            f"{HEAT_SEASON} did not run"
+        )
+    return found[0]
+
+
+def season_of(result: LoaderRunResult) -> dict[str, Any]:
+    """What ``heat_season`` found: its ``window`` (first day, day after the last),
+    ``scale_m`` (legacy's grid side), ``metric_crs`` and ``year``."""
+    return dict(_season_feature(result).attributes_json)

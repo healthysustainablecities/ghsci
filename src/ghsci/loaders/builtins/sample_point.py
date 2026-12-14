@@ -66,7 +66,11 @@ from shapely.geometry.base import BaseGeometry
 
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._geometry import wkb_hex
-from ghsci.loaders.builtins._upstreams import decode_wkb_hex
+from ghsci.loaders.builtins._upstreams import (
+    decode_wkb_hex,
+    grid_cells,
+    population_by_cell,
+)
 from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.filters import (
@@ -946,10 +950,7 @@ class SamplePointLoader:
         raster-global identity — the ``grid`` origin model keys each
         cell-centroid sample point off it so re-applies are
         deterministic."""
-        feats = grid_result.applied.get("features", [])
-        for feat in feats:
-            if feat.type_slug != "grid_cell":
-                continue
+        for feat in grid_cells(grid_result):
             polygon = decode_wkb_hex(feat.geometry_wkb_hex)
             yield feat.id, feat.source_record_ref, polygon
 
@@ -960,11 +961,7 @@ class SamplePointLoader:
         from ghsci.spatial.cell_bounds import exact_cell_polygons
 
         return exact_cell_polygons(
-            [
-                feat.attributes_json
-                for feat in grid_result.applied.get("features", [])
-                if feat.type_slug == "grid_cell"
-            ],
+            [feat.attributes_json for feat in grid_cells(grid_result)],
             network_crs,
         )
 
@@ -983,13 +980,7 @@ class SamplePointLoader:
 
         Keyed on the fixed ``population_total`` v1 curated-population contract
         (CLAUDE.md)."""
-        out: dict[Any, float] = {}
-        for obs in grid_result.applied.get("observations", []):
-            if obs.attribute_key != "population_total":
-                continue
-            if obs.value_numeric is not None:
-                out[obs.feature_id] = float(obs.value_numeric)
-        return out
+        return population_by_cell(grid_result)
 
     def _open_space_surface(
         self,

@@ -123,6 +123,9 @@ _GHSL_PIXEL_M = 100.0
 _GHSL_TILE_M = 1_000_000.0
 _GHSL_GRID_X0 = -18_041_000.0  # west edge of column 1
 _GHSL_GRID_Y0 = 9_000_000.0  # north edge of row 1
+_GHSL_ORIGIN = (_GHSL_GRID_X0, _GHSL_GRID_Y0)
+#: The product's longer side: 36 columns, the last 1,082 km wide.
+_GHSL_SIZE_PX = 360_820
 
 # The tiles that EXIST: 375 of the 18 x 36 = 648 slots, one bit per column (bit 0 =
 # C1) per row (R1 first). The rest are ocean and 404. Probed on the live server on
@@ -175,7 +178,9 @@ def ghsl_tile_exists(row: int, col: int) -> bool:
 #   worldpop 3: a neighbour WorldPop publishes no raster for is left out instead of
 #     failing the fetch; the clip reaches past a national raster's edge as NoData
 #     instead of stopping at it; and NoData buffer cells now read as unpopulated.
-_FETCH_REVISION: dict[str, int] = {"ghsl": 2, "worldpop": 3}
+#   ghsl 3, worldpop 4: the clip names the product it was cut from (its size and
+#     corner), so a reader can read it on the product's own pyramid.
+_FETCH_REVISION: dict[str, int] = {"ghsl": 3, "worldpop": 4}
 
 
 def fetch_revision(provider: str | None) -> int:
@@ -410,9 +415,12 @@ def _window_clip_to_4326(
     reach the AOI is left out; raises ``ValueError`` if none does."""
     import rasterio
 
+    from ghsci.imagery.ee_emulation import product_tags
+
     def _write(part: Path) -> None:
         parts: list[tuple[Any, Any, float | None]] = []
         profile: dict[str, Any] = {}
+        tags: dict[str, str] = {}
         for src_path in src_paths:
             with rasterio.open(src_path) as src:
                 window = _padded_window(src, bbox)
@@ -420,6 +428,11 @@ def _window_clip_to_4326(
                     continue
                 if not parts:
                     profile = src.profile.copy()
+                    # ponytail: a mosaic of countries names the first; Earth Engine
+                    # holds one image per country, so a border cell may differ.
+                    tags = product_tags(
+                        max(src.width, src.height), (src.transform.c, src.transform.f)
+                    )
                 fill = float("nan") if src.nodata is None else src.nodata
                 parts.append(
                     (
@@ -443,6 +456,7 @@ def _window_clip_to_4326(
         )
         with rasterio.open(part, "w", **profile) as dst:
             dst.write(data)
+            dst.update_tags(**tags)
 
     atomic_write(out_path, _write)
 
@@ -779,6 +793,8 @@ def _mosaic_clip(
     import rasterio
     from rasterio.merge import merge
 
+    from ghsci.imagery.ee_emulation import product_tags
+
     _require_tiles_on_the_lattice(tif_paths)
     srcs = [rasterio.open(p) for p in tif_paths]
     try:
@@ -797,6 +813,7 @@ def _mosaic_clip(
         def _write(part: Path) -> None:
             with rasterio.open(part, "w", **profile) as dst:
                 dst.write(mosaic)
+                dst.update_tags(**product_tags(_GHSL_SIZE_PX, _GHSL_ORIGIN))
 
         atomic_write(out_path, _write)
     finally:
@@ -842,6 +859,7 @@ def _fetch_ghsl(
     # now names (a corrected index) must not be served for the same bbox.
     clip_key = ac.fingerprint(
         "population_ghsl_54009_100_clip",
+        fetch_revision("ghsl"),
         epoch,
         bbox_key(bbox),
         *(f"R{row}_C{col}" for row, col in tiles),

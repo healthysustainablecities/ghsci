@@ -53,3 +53,32 @@ def test_layer_pool_binds_only_the_publishers_principal(
         finally:
             transaction.reset(token)
     assert observed == [(principal, None)] * 3
+
+
+def test_the_archive_credits_the_generation_s_sources(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The tile archive's credits are the rows as the generation's figures were made
+    (``catalog.attribution.generation_sources``), not the rows as Settings left them."""
+    from ghsci.orchestration import publication
+
+    asked: list[str] = []
+
+    def sources(backend: object, generation: str) -> list[object]:
+        asked.append(generation)
+        return [
+            SimpleNamespace(attribution="Landsat", title="x"),
+            SimpleNamespace(title="OSM"),
+        ]
+
+    monkeypatch.setattr("ghsci.catalog.attribution.generation_sources", sources)
+    assert publication._tile_attributions(object(), "g1") == ["Landsat", "OSM"]  # noqa: SLF001
+    assert asked == ["g1"]
+
+
+def test_the_spatial_core_does_not_read_the_catalogue() -> None:
+    """``ghsci.spatial`` is hashed into every indicator's code identity, so it must
+    not import the loader catalogue (credits are passed in by the caller)."""
+    from ghsci.spatial import pmtiles
+
+    assert "ghsci.catalog" not in Path(pmtiles.__file__).read_text()

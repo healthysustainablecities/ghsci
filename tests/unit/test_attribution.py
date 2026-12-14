@@ -254,3 +254,56 @@ def test_a_hot_season_layers_source_row_adds_no_credit(slot: str) -> None:
         attribution="Landsat 8-9 courtesy of the U.S. Geological Survey",
     ).model_copy(update={"slot_name": slot})
     assert project_credits([layer]) == []
+
+
+def test_urban_heat_is_credited_by_the_method_its_run_used() -> None:
+    """Settings say ``legacy_open`` but the generation's heat ran ``legacy_ee``: the
+    credit is the run's, as the report's caption is."""
+    from ghsci.catalog.imagery_datasets import heat_citation
+
+    cited = {k: v for k, v in heat_citation("legacy_open").items() if k != "citations"}
+    heat = _row("custom", **cited).model_copy(update={"slot_name": "urban_heat"})
+    generation = uuid4()
+    ran = SimpleNamespace(
+        id=IngestionRunId(uuid4()),
+        source_id=heat.id,
+        status="succeeded",
+        phase_run_id=generation,
+        details_json={"method": "legacy_ee"},
+    )
+    backend = SimpleNamespace(
+        source_catalog=SimpleNamespace(list=lambda: [heat]),
+        ingestion_run=SimpleNamespace(
+            list_by_phase_run=lambda phase: [ran],
+            list_by_source=lambda source, status: [ran],
+        ),
+    )
+    [credit] = read_credits(backend, data_generation=str(generation))
+    assert credit.attribution == heat_citation("legacy_ee")["attribution"]
+    assert credit.licence == heat_citation("legacy_ee")["license"]
+    # no heat run yet: the row as registered
+    backend.ingestion_run = SimpleNamespace(
+        list_by_phase_run=lambda phase: [], list_by_source=lambda source, status: []
+    )
+    [credit] = read_credits(backend, data_generation=str(generation))
+    assert credit.attribution == heat_citation("legacy_open")["attribution"]
+
+
+def test_a_heat_method_this_release_does_not_know_keeps_the_registered_row() -> None:
+    """A run recorded under a method since removed: the row as registered, no error."""
+    from ghsci.catalog.attribution import generation_sources
+
+    heat = _row("custom", attribution="as registered").model_copy(
+        update={"slot_name": "urban_heat"}
+    )
+    ran = SimpleNamespace(
+        source_id=heat.id, status="succeeded", details_json={"method": "reviewed"}
+    )
+    backend = SimpleNamespace(
+        source_catalog=SimpleNamespace(list=lambda: (heat,)),
+        ingestion_run=SimpleNamespace(
+            list_by_phase_run=lambda phase: [ran],
+            list_by_source=lambda source, status: [ran],
+        ),
+    )
+    assert generation_sources(backend, str(uuid4())) == [heat]

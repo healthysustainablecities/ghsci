@@ -97,6 +97,7 @@ def _resolved(methodology: str, feed: Path, **entry: Any) -> dict[str, Any]:
                 *slugs,
                 "pt_stop",
                 "ndvi_year",
+                "heat_season",
                 "landsat_hot_season",
                 "s2_hot_season",
             ]

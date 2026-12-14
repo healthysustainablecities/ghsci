@@ -57,7 +57,6 @@ PRELOAD: dict[Phase, tuple[str, ...]] = {
         "pyrosm.graph_simplify",
         "quackosm",
         "rasterio",
-        "rasterio.enums",
         "rasterio.errors",
         "rasterio.io",
         "rasterio.merge",

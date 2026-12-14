@@ -1,6 +1,7 @@
 """The one Earth Engine client: credentials from the server settings, retried requests.
 
-Earth Engine is reached only through ``info`` and ``geotiff``. Both start the session
+Earth Engine is reached only through ``info`` (and ``cells`` on it), ``asset`` and
+``computed`` (read by ``pixels``). Each starts the session
 on first use from ``DeploymentConfig().earth_engine``; without it they raise
 ``EarthEngineUnavailable`` naming the settings to fill in. The key file is read by
 Earth Engine's own library, and nothing here puts its contents, or the text of an
@@ -11,15 +12,21 @@ from __future__ import annotations
 
 import re
 import threading
-from collections.abc import Callable
-from pathlib import Path
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import ee
 import httplib2
+import numpy as np
+import numpy.typing as npt
+from rasterio.io import MemoryFile
 
+from ghsci.imagery.grid import Grid
 from ghsci.retrying import RetryPolicy, retry_transient
 from ghsci.settings.deployment import DeploymentConfig
+
+#: What an image holds where it has no value, once unmasked for export.
+NO_DATA = -9999.0
 
 #: Whole requests are retried: a quota blip or a dropped connection would otherwise
 #: fail a city-year that the next attempt serves.
@@ -30,6 +37,9 @@ _TRANSIENT = re.compile(
     r"internal error|connection",
     re.IGNORECASE,
 )
+
+#: Earth Engine's metres per degree, to give a scale for a grid in degrees.
+_M_PER_DEGREE = 111319.49079327357
 
 _lock = threading.Lock()
 _connected = False
@@ -116,22 +126,23 @@ def info(obj: Any) -> Any:
     return _request(obj.getInfo)
 
 
-def geotiff(
-    image: Any,
-    crs: str,
-    transform: tuple[float, float, float, float, float, float],
-    width: int,
-    height: int,
-    dest: Path,
-) -> None:
-    """Write ``image`` on the given grid (rasterio's affine order) to ``dest`` as GeoTIFF."""
+def asset(asset_id: str) -> dict[str, Any]:
+    """``ee.data.getAsset(asset_id)`` on the connected session: an asset's metadata."""
     connect()
-    scale_x, shear_x, translate_x, shear_y, scale_y, translate_y = transform
+    return dict(_request(lambda: ee.data.getAsset(asset_id)))
+
+
+def computed(image: Any, grid: Grid) -> bytes:
+    """``image`` computed on ``grid``, as GeoTIFF bytes."""
+    connect()
+    scale_x, shear_x, translate_x, shear_y, scale_y, translate_y = tuple(
+        grid.transform
+    )[:6]
     request = {
         "expression": image,
         "fileFormat": "GEO_TIFF",
         "grid": {
-            "dimensions": {"width": width, "height": height},
+            "dimensions": {"width": grid.width, "height": grid.height},
             "affineTransform": {
                 "scaleX": scale_x,
                 "shearX": shear_x,
@@ -140,7 +151,67 @@ def geotiff(
                 "scaleY": scale_y,
                 "translateY": translate_y,
             },
-            "crsCode": crs,
+            "crsCode": grid.crs,
         },
     }
-    dest.write_bytes(_request(lambda: ee.data.computePixels(request)))
+    return bytes(_request(lambda: ee.data.computePixels(request)))
+
+
+def cells(image: Any, grid: Grid, bands: Sequence[str]) -> npt.NDArray[np.float64]:
+    """``image``'s ``bands`` on ``grid``, float64, (bands, rows, columns), as legacy
+    reads its cells (``legacy:2121``): ``reduceRegions`` with the mean over each of
+    the grid's squares, at its scale in metres on its CRS's own lattice (where the
+    grid must lie); NaN where a band has no value. Earth Engine can answer a stated
+    pixel transform differently for the same cells (Djibouti's Sentinel-2 season),
+    so none is given."""
+    from pyproj import CRS
+
+    for corner in (grid.west, grid.north):
+        if abs(corner / grid.res - round(corner / grid.res)) > 1e-6:
+            raise ValueError(f"{grid} is off its CRS's own lattice")
+    metres = grid.res * (_M_PER_DEGREE if CRS(grid.crs).is_geographic else 1.0)
+    connect()
+    rows, columns = grid.shape
+    squares = [
+        ee.Feature(
+            ee.Geometry.Rectangle(
+                [
+                    grid.west + c * grid.res,
+                    grid.north - (r + 1) * grid.res,
+                    grid.west + (c + 1) * grid.res,
+                    grid.north - r * grid.res,
+                ],
+                grid.crs,
+                False,
+            ),
+            {"i": r * columns + c},
+        )
+        for r in range(rows)
+        for c in range(columns)
+    ]
+    found = info(
+        image.reduceRegions(
+            collection=ee.FeatureCollection(squares),
+            reducer=ee.Reducer.mean().forEach(list(bands)),
+            crs=grid.crs,
+            scale=metres,
+        )
+    )
+    read = np.full((len(bands), rows * columns), np.nan)
+    for feature in found["features"]:
+        values = feature["properties"]
+        for b, band in enumerate(bands):
+            if values.get(band) is not None:
+                read[b, values["i"]] = values[band]
+    return read.reshape(len(bands), rows, columns)
+
+
+def pixels(image: Any, grid: Grid, *, values: Sequence[int]) -> npt.NDArray[np.float64]:
+    """``image``'s bands on ``grid``, float64, (bands, rows, columns): the bands at
+    ``values`` (0-based) are NaN where they hold ``NO_DATA``; the others, masks and
+    counts, are as Earth Engine wrote them."""
+    with MemoryFile(computed(image, grid)) as memory, memory.open() as src:
+        read: npt.NDArray[np.float64] = src.read().astype(np.float64)
+    for band in values:
+        read[band][read[band] == NO_DATA] = np.nan
+    return read

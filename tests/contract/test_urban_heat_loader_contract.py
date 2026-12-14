@@ -1,7 +1,8 @@
-"""Tier 3 — UrbanHeatLoader against project_backend.
+"""Tier 3 — UrbanHeatLoader's batch against project_backend.
 
 Its batch mixes numeric observations on grid cells with text ones on the region: both
-must land on both engines and replace, not add to, its own earlier rows.
+must land on both engines and replace, not add to, its own earlier rows. The batch is
+the loader's own (``_batch``), from columns as legacy's method gives them.
 """
 
 from __future__ import annotations
@@ -12,12 +13,12 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-import httpx
+import numpy as np
 import pytest
 import shapely.wkb
 
-from ghsci.imagery import planetary
-from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
+from ghsci.loaders.builtins._heat_keys import LEGACY_RESULT_KEYS
+from ghsci.loaders.builtins.urban_heat import _batch
 from ghsci.loaders.decorator import LoaderSpec
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
@@ -87,6 +88,15 @@ def _upstream(backend: Any, role: str, slug: str, refs: dict[str, Any]) -> Any:
     )
 
 
+#: Legacy's columns on the two cells: an input with a cell that has no value, and
+#: two results.
+COLUMNS = {
+    "lst_c": ("degC", np.array([30.5, np.nan])),
+    LEGACY_RESULT_KEYS["guhvi"]: ("score_0_100", np.array([41.0, 60.0])),
+    LEGACY_RESULT_KEYS["guhvi_class"]: ("index", np.array([2.0, 5.0])),
+}
+
+
 def _derive(
     backend: Any, project_id: ProjectId, tmp_path: Path, upstreams: dict[str, Any]
 ) -> CuratedWriteBatch:
@@ -100,31 +110,19 @@ def _derive(
         standardized_dir=tmp_path / "std",
         work_dir=tmp_path / "work",
         artifact_dir=tmp_path / "art",
-        params={"year": 2025, "scale_m": 200.0, "metric_crs": s2.CRS},
+        params={"method": "legacy_open"},
         started_at=datetime.now(UTC),
     )
-    # the two layers heat measures, built by their own loaders
-    layers = s2.run_hot_season(tmp_path, upstreams, season="fixed")
-    return UrbanHeatLoader().derive(
-        ctx,
-        upstreams | {role: s2.layer_upstream(batch) for role, batch in layers.items()},
-    )
+    (region,) = upstreams["region"].applied["features"]
+    return _batch(ctx, region, upstreams, COLUMNS, {}, ["2025-06-01", "2025-10-01"])
 
 
 @pytest.mark.contract
 def test_observations_land_and_a_rerun_replaces_them(
     project_backend: tuple[Any, ProjectId],
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     backend, project_id = project_backend
-    scenes = {
-        "sentinel-2-c1-l2a": s2.scenes(tmp_path),
-        "landsat-c2-l2": [s2.landsat_scene(tmp_path)],
-    }
-    monkeypatch.setattr(httpx, "post", s2.fake_search([], [], scenes))
-    monkeypatch.setattr(planetary, "signed", lambda href: href)
-    s2.static_layers(tmp_path, monkeypatch)
     upstreams = {
         "region": _upstream(
             backend, "region", "region", {"project_region": s2.utm_box(0, 400)}
@@ -143,7 +141,9 @@ def test_observations_land_and_a_rerun_replaces_them(
 
     cells = backend.observation.list_current_observations(feature_type_slug="grid_cell")
     season = backend.observation.list_current_observations(feature_type_slug="region")
-    assert len(cells) == 2 * (9 + 4)  # not doubled
+    assert len(cells) == 2 * len(COLUMNS)  # not doubled
+    held = {(o.attribute_key, o.value_numeric) for o in cells}
+    assert ("lst_c", 30.5) in held and ("lst_c", None) in held
     assert {o.attribute_key: o.value_text for o in season} == {
         "hot_season_start": "2025-06-01",
         "hot_season_end": "2025-10-01",

@@ -36,6 +36,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.storage.interfaces.scenario import ScenarioDelta
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.observations import written_rows
 
 _POLY_WKB_HEX = "0103000000010000000500000000000000000000000000000000000000000000000000F03F0000000000000000000000000000F03F000000000000F03F0000000000000000000000000000F03F00000000000000000000000000000000"
 
@@ -194,8 +195,8 @@ def test_feature_remove_filters_in_scenario(project_backend: Any) -> None:
 def test_observation_override_supersedes(project_backend: Any) -> None:
     ftype, src, run = _seed(project_backend)
     [feat] = project_backend.feature.bulk_insert_features([_feat(ftype, src, run)])
-    [base_obs] = project_backend.observation.bulk_upsert_current_observations(
-        [_obs(feat.id, src, run, value=10.0)]
+    [base_obs] = written_rows(
+        project_backend.observation, [_obs(feat.id, src, run, value=10.0)]
     )
     sid = project_backend.scenario.create_scenario(
         project_id=project_backend.contract_project_id,
@@ -227,9 +228,7 @@ def test_observation_override_supersedes(project_backend: Any) -> None:
 def test_observation_remove_filters_in_scenario(project_backend: Any) -> None:
     ftype, src, run = _seed(project_backend)
     [feat] = project_backend.feature.bulk_insert_features([_feat(ftype, src, run)])
-    project_backend.observation.bulk_upsert_current_observations(
-        [_obs(feat.id, src, run)]
-    )
+    project_backend.observation.write_current_observations([_obs(feat.id, src, run)])
     sid = project_backend.scenario.create_scenario(
         project_id=project_backend.contract_project_id,
         name="orm",
@@ -257,7 +256,7 @@ def test_chain_leaf_supersedes_ancestor(project_backend: Any) -> None:
     The scenario read returns the leaf's value."""
     ftype, src, run = _seed(project_backend)
     [feat] = project_backend.feature.bulk_insert_features([_feat(ftype, src, run)])
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [_obs(feat.id, src, run, value=10.0)]
     )
     project_id = project_backend.contract_project_id

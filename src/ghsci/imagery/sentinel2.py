@@ -51,7 +51,7 @@ _FILES_A_READER = 6
 _FILES_FOR_THE_REST = 128
 
 
-def _readers() -> int:
+def readers() -> int:
     """How many threads read for a build: four for each pass read at once, fewer where
     the process may not hold their files open. More is asked for first: a macOS shell
     starts a process with 256 and lets it take more. Out of files a read fails and is
@@ -137,7 +137,7 @@ def covering_grid(
     return common_grid([_lattice(item, res) for item in items], bounds, res)
 
 
-def _level(item: dict[str, Any], asset: str, res: float) -> int | None:
+def stored_level(item: dict[str, Any], asset: str, res: float) -> int | None:
     """The smaller copy of ``asset`` whose pixels are ``res``: none for the band's own
     pixels, the first for twice them, the second for four times."""
     transform = item["assets"][asset].get("proj:transform")
@@ -165,14 +165,14 @@ def _pass(
 
     A pass observes a pixel once, however many of its tiles hold it: the pixel comes
     from the tile that sees most of the grid clear. Its tiles are seen together, and
-    so are the assets of a tile read: with a thread for each (``_readers``), each waits
+    so are the assets of a tile read: with a thread for each (``readers``), each waits
     on the network, not on the others.
     """
     # in one order every time, so a pass that cannot be read fails the same way
     assets = sorted({asset for pair in indices for asset in pair})
     # Kept from pass to pass, and ended when the function returned is let go: a thread
     # keeps its connection, so a pass opens none and its first bytes come at full speed.
-    pool = ThreadPoolExecutor(_readers())
+    pool = ThreadPoolExecutor(readers())
 
     def band(
         tile: dict[str, Any], new: npt.NDArray[np.bool_], asset: str
@@ -310,7 +310,7 @@ def index_pass_on_tiles(
             tile["assets"][asset]["href"],
             win,
             wanted,
-            level=_level(tile, asset, grid.res),
+            level=stored_level(tile, asset, grid.res),
             blocks=blocks,
         )
         # ponytail: index arrays for every tile; slices for tiles on the grid's own

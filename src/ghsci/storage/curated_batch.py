@@ -21,6 +21,7 @@ Columnar batches stay adapter-side: their apply IS engine tuning
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
 from ghsci.storage._batch_resolver import (
@@ -32,7 +33,34 @@ from ghsci.storage._batch_resolver import (
 __all__ = ["apply_row_batch"]
 
 
-def apply_row_batch(backend: Any, batch: Any) -> dict[str, list[Any]]:
+class LazyApplied(Mapping[str, list[Any]]):
+    """A loader's ``applied``: each kind of row read from canonical state the
+    first time a downstream loader asks for it, not when the loader is reused or
+    its batch saved (nearly every saved observation has no reader: a city's heat
+    values were 3.8 s of reading back, unread).
+
+    Most reuses have no reader at all (a GTFS-only change reuses the grid, and
+    the sample points that read it reuse too), and the rows of a city's grid
+    and population are the bulk of a reused data preparation's time. Read once,
+    then kept: a second reader gets the same list."""
+
+    def __init__(self, loaders: Mapping[str, Callable[[], list[Any]]]) -> None:
+        self._loaders = dict(loaders)
+        self._rows: dict[str, list[Any]] = {}
+
+    def __getitem__(self, key: str) -> list[Any]:
+        if key not in self._rows:
+            self._rows[key] = self._loaders[key]()
+        return self._rows[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._loaders)
+
+    def __len__(self) -> int:
+        return len(self._loaders)
+
+
+def apply_row_batch(backend: Any, batch: Any) -> LazyApplied:
     """Apply a row-form ``CuratedWriteBatch`` atomically through ``backend``'s
     ports. See the module docstring for why the ordering is load-bearing."""
     with backend.unit_of_work():
@@ -49,14 +77,18 @@ def apply_row_batch(backend: Any, batch: Any) -> dict[str, list[Any]]:
         backend.feature.retire_dependents_of(retired)
         for attribute_key in {key for _, key in batch.retired_observation_scopes}:
             backend.observation.retire_current_observations_of_key(attribute_key)
-        observations = backend.observation.bulk_upsert_current_observations(
+        observation_ids = backend.observation.write_current_observations(
             resolve_observation_writes(batch.observations, ref_map)
         )
         relationships = backend.feature_relationship.bulk_upsert_current_relationships(
             resolve_relationship_writes(batch.relationships, ref_map)
         )
-    return {
-        "features": features,
-        "observations": observations,
-        "relationships": relationships,
-    }
+    return LazyApplied(
+        {
+            "features": lambda: features,
+            "observations": lambda: backend.observation.list_observations_by_ids(
+                observation_ids
+            ),
+            "relationships": lambda: relationships,
+        }
+    )

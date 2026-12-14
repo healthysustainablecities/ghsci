@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -328,3 +329,84 @@ def test_tier1_catalog_identity_stays_shared_across_projects(
         assert plane.cache_catalog.get_artifact(key) is not None
     finally:
         plane.close()
+
+
+def _kept(tmp_path: Path, read: Any, **kw: Any) -> list[float]:
+    args: dict[str, Any] = {
+        "cache_dir": tmp_path / "kept",
+        "catalog_path": tmp_path / "catalog.sqlite",
+        "cache_enabled": True,
+        "key": "k" * 64,
+        "kind": "test_values",
+        "member": "values.json",
+        "producer": "tests",
+        "version": "1",
+        "input_manifest": {"v": 1},
+        "read": read,
+        "count": 2,
+    } | kw
+    return ac.kept_values(**args)
+
+
+def _counting(values: list[float]) -> tuple[list[int], Any]:
+    calls: list[int] = []
+
+    def read() -> list[float]:
+        calls.append(1)
+        return values
+
+    return calls, read
+
+
+@pytest.mark.unit
+def test_kept_values_read_once(tmp_path: Path) -> None:
+    calls, read = _counting([1.0, 2.0])
+    assert _kept(tmp_path, read) == _kept(tmp_path, read) == [1.0, 2.0]
+    assert len(calls) == 1
+
+
+@pytest.mark.unit
+def test_kept_values_cache_off_writes_nothing(tmp_path: Path) -> None:
+    calls, read = _counting([1.0, 2.0])
+    _kept(tmp_path, read, cache_enabled=False)
+    _kept(tmp_path, read, cache_enabled=False)
+    assert len(calls) == 2
+    assert not (tmp_path / "kept").exists()
+
+
+@pytest.mark.unit
+def test_kept_values_no_cache_dir_reads_each_time(tmp_path: Path) -> None:
+    calls, read = _counting([1.0, 2.0])
+    _kept(tmp_path, read, cache_dir=None)
+    _kept(tmp_path, read, cache_dir=None)
+    assert len(calls) == 2
+
+
+@pytest.mark.unit
+def test_a_damaged_kept_file_is_read_again(tmp_path: Path) -> None:
+    calls, read = _counting([1.0, 2.0])
+    _kept(tmp_path, read)
+    (kept,) = (tmp_path / "kept").rglob("values.json")
+    kept.write_text("{not json")
+    assert _kept(tmp_path, read) == [1.0, 2.0]
+    assert len(calls) == 2
+
+
+@pytest.mark.unit
+def test_a_failing_read_is_not_retried(tmp_path: Path) -> None:
+    calls: list[int] = []
+
+    def read() -> list[float]:
+        calls.append(1)
+        raise ValueError("an empty month")
+
+    with pytest.raises(ValueError, match="an empty month"):
+        _kept(tmp_path, read)
+    assert len(calls) == 1
+
+
+@pytest.mark.unit
+def test_kept_values_refuse_the_wrong_count(tmp_path: Path) -> None:
+    _, read = _counting([1.0, 2.0, 3.0])
+    with pytest.raises(ValueError, match="test_values: 3 values, not 2"):
+        _kept(tmp_path, read)

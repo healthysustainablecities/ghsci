@@ -1,7 +1,8 @@
-"""Tier 3 — the heat index through the real resolver and worker, on both engines.
+"""Tier 3 — the heat slugs through the real worker, on both engines.
 
-Its sub-indices read observations with and without nulls, a feature attribute and the
-valid share, and the index, the classes and the flag read one another's results.
+The inputs, sub-indices, index and class publish ``UrbanHeatLoader``'s legacy
+observations as written; the most vulnerable share and the measured share read the
+class's and the index's results.
 """
 
 from __future__ import annotations
@@ -23,27 +24,24 @@ from ghsci.indicators.builtins.urban_heat import (
     CLASS_SLUG,
     GUHVI_SLUG,
     HEAT_SUB_INDICES,
+    MEASURED_SLUG,
     MOST_VULNERABLE_SLUG,
 )
+from ghsci.loaders.builtins._heat_keys import LEGACY_RESULT_KEYS
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
 
-#: Cells from coolest and greenest to hottest, the first mostly water.
+#: Cells from coolest to hottest; the first has no index (legacy wrote none).
 CELLS = 6
 OBSERVATIONS: dict[str, list[float | None]] = {
     "lst_c": [20.0, 30.0, 32.0, 34.0, 36.0, 40.0],
-    "heat_land_share": [0.04, 1.0, 1.0, 1.0, 1.0, 1.0],
-    "albedo": [0.3, 0.3, 0.25, 0.2, 0.15, 0.1],
-    "ndvi_hot": [0.6, 0.6, 0.5, 0.4, 0.3, 0.1],
-    "ndbi": [-0.3, -0.3, -0.1, 0.0, 0.1, 0.2],
-    "lcz_rank": [1.0, 4.0, 8.0, 12.0, 14.0, 16.0],
-    "pop_density": [0.0, 100.0, 1000.0, 2000.0, 4000.0, 8000.0],
-    "popv_pct": [None, 10.0, 12.0, 14.0, 16.0, 20.0],
-    "cdr": [None, 20.0, 22.0, 24.0, 26.0, 30.0],
-    "shdi": [10.0, 10.0, 20.0, 30.0, 40.0, 50.0],
-    "imr": [5.0, 5.0, 10.0, 20.0, 30.0, 40.0],
+    LEGACY_RESULT_KEYS["hei"]: [None, 10.0, 20.0, 40.0, 60.0, 100.0],
+    LEGACY_RESULT_KEYS["hsi"]: [None, 12.0, 22.0, 32.0, 42.0, 52.0],
+    LEGACY_RESULT_KEYS["aci"]: [None, 5.0, 15.0, 25.0, 35.0, 40.0],
+    LEGACY_RESULT_KEYS["guhvi"]: [None, 9.0, 19.0, 32.3, 45.7, 64.0],
+    LEGACY_RESULT_KEYS["guhvi_class"]: [None, 1.0, 2.0, 3.0, 4.0, 5.0],
 }
 
 
@@ -95,7 +93,7 @@ def _seed(backend: Any) -> list[Any]:
             for i in range(CELLS)
         ]
     )
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=row.id,
@@ -137,16 +135,16 @@ def test_from_the_inputs_to_the_most_vulnerable_cells(
             for row in backend.indicator_result.list_results(result_set.id)
         }
 
-    subs = [run(index.slug) for index in HEAT_SUB_INDICES]
-    hot, sliver = rows[-1].id, rows[0].id
-    assert subs[0][hot] == pytest.approx(100.0)
-    assert subs[0][sliver] == 0.0  # 20 degrees set no range: 30 does, and it clamps
-    assert subs[0][rows[3].id] == pytest.approx(40.0)
-    assert subs[2][hot] == pytest.approx((30 + 50 + 40) / 3)
-    index = run(GUHVI_SLUG)
-    assert len(index) == CELLS
-    assert index[hot] == pytest.approx(sum(sub[hot] for sub in subs) / 3)
-    classes = run(CLASS_SLUG)
-    assert classes[hot] == 5.0 and classes[sliver] == 1.0
-    flags = run(MOST_VULNERABLE_SLUG)
-    assert [flags[row.id] for row in rows] == [0, 0, 0, 0, 0, 100.0]
+    for index, key in zip(HEAT_SUB_INDICES, ("hei", "hsi", "aci"), strict=True):
+        assert _by_cell(run(index.slug), rows) == OBSERVATIONS[LEGACY_RESULT_KEYS[key]]
+    assert _by_cell(run(GUHVI_SLUG), rows) == OBSERVATIONS[LEGACY_RESULT_KEYS["guhvi"]]
+    assert _by_cell(run(CLASS_SLUG), rows) == [None, 1.0, 2.0, 3.0, 4.0, 5.0]
+    assert (
+        _by_cell(run("urban_heat_land_surface_temp_c"), rows) == OBSERVATIONS["lst_c"]
+    )
+    assert _by_cell(run(MOST_VULNERABLE_SLUG), rows) == [None, 0, 0, 0, 0, 100.0]
+    assert _by_cell(run(MEASURED_SLUG), rows) == [0, 100.0, 100.0, 100.0, 100.0, 100.0]
+
+
+def _by_cell(values: dict[Any, float], rows: list[Any]) -> list[float | None]:
+    return [values.get(row.id) for row in rows]

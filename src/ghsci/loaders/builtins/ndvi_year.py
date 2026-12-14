@@ -289,7 +289,7 @@ class NdviYearLoader:
                 type_slug=NDVI_YEAR,
                 geometry=acquisition,
                 cached=cached,
-                tif=TIF,
+                tifs=(TIF,),
                 run=run | more,
                 details=details | {"outcome": outcome},
             )
@@ -306,7 +306,7 @@ class NdviYearLoader:
             ctx,
             namespace=NDVI_YEAR,
             key=key,
-            tif=TIF,
+            tifs=(TIF,),
             bands=BANDS,
             grid=dict(grid.__dict__),
             scene_ids=route.scene_ids,

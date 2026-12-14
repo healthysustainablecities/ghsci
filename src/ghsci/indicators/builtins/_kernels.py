@@ -558,7 +558,7 @@ def z_score_sum_against_benchmark(
             "should have exactly one benchmark feature with one "
             "current composite observation; multiple suggests a "
             "duplicate benchmark feature or stale rows that "
-            "bulk_upsert_current_observations did not retire."
+            "write_current_observations did not retire."
         )
     raw = valid_rows[0].value_json
 

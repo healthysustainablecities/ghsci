@@ -176,11 +176,14 @@ and the table that names each layer's dataset; nothing is stored for it. The
 Data page groups the reads by dataset, one card each. The composite a layer
 builds from the scenes is a processed product and is not listed.
 
-The other data urban heat uses is listed the same way, since it is fetched
-inside the steps, where the file recorder does not see it: CHELSA as a read of
-each hot-season layer that found its season in it, and the map of local climate
-zones, WorldPop's age structure and GRDI as reads of `urban_heat`, each only
-when the observations its run wrote say it was used (`keys_written`).
+Urban heat's chain is `heat_season` (MODIS: the hot season's window, year and
+metric CRS, decided once), then the two hot-season composites on that window, then
+`urban_heat`, under the project's `urban_heat.method` (`legacy_ee` or
+`legacy_open`). The other data it uses is listed the same way, since it is fetched
+inside the steps, where the file recorder does not see it: MODIS as the read of
+`heat_season`, and the map of local climate zones, WorldPop's age structure, GRDI
+or the GUHVI assets, and the water polygons as reads of `urban_heat`, each when
+the run's `inputs` say it was read.
 
 Raw-zone rows also carry the STAC-aligned footprint keys (`crs`, `bbox`,
 `gsd`, `resolution`) on `metadata_json` where the loader can read them —
@@ -698,7 +701,7 @@ Per-project accessibility tuning (reference distances, neighbourhood buffer, gra
 - `upstream_loaders` references must resolve to other registered loaders. Cycles are rejected at sync time, mirroring indicator dependency cycle rejection in `09_INDICATOR_LIFECYCLE.md`.
 - A derivation loader (`provider="derived"`) reads project intent and/or upstream loader outputs. Most derived loaders declare at least one `upstream_loaders` entry; root derived loaders such as `RegionLoader` may declare an empty list because they derive directly from project configuration.
 - Current v1 opens one `ingestion_run` per loader invocation, not one row per declared `transformation_step`. The row records the loader's ordered `transformation_steps`, params, source fingerprint, and upstream `ingestion_run.id` values so reruns against unchanged inputs reuse the same logical loader-run identity via the duplicate-run guard (see `06_CANONICAL_DATA_MODEL.md`, "Ingestion idempotency"). Per-step `ingestion_run` rows remain a compatible finer-grained future split.
-- Loaders never write directly to `curated.*`. They produce a typed `CuratedWriteBatch` and the pipeline calls `FeatureRepository.bulk_insert_features(...)` / `ObservationRepository.bulk_upsert_current_observations(...)` (see `03_STORAGE_ABSTRACTION.md`).
+- Loaders never write directly to `curated.*`. They produce a typed `CuratedWriteBatch` and the pipeline calls `FeatureRepository.bulk_insert_features(...)` / `ObservationRepository.write_current_observations(...)` (see `03_STORAGE_ABSTRACTION.md`).
 - Loaders are scenario-blind. They write baseline only.
 - Adding a loader is one Python module + the typed declaration above; no schema migration required.
 

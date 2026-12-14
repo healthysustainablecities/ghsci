@@ -18,8 +18,14 @@ URBAN_HEAT_DATASETS = {
     "grdi": "Global Gridded Relative Deprivation Index (GRDI)",
     "lcz": "Global map of local climate zones",
     "age_structure": "WorldPop age structure",
+    "heat_assets": "GUHVI assets on Earth Engine (SHDI, IMR, coastlines)",
+    "water": "OpenStreetMap water polygons",
 }
-_ROLE_DATASETS = {"osm": "OpenStreetMap extract", "population": "Population"}
+_ROLE_DATASETS = {
+    "osm": "OpenStreetMap extract",
+    "population": "Population",
+    "heat_season": "MODIS land surface temperature",
+}
 
 
 def dataset_name(loader_role: str, source_part: str) -> str:

@@ -191,7 +191,7 @@ def _seed(backend: Any) -> Any:
             for cell in cells
         ]
     )
-    backend.observation.bulk_upsert_current_observations(
+    backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=cell.id,

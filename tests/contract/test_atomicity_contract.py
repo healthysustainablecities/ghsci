@@ -49,6 +49,7 @@ from ghsci.storage.interfaces.indicator_catalog import (
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.observations import written_rows
 
 # What "the engine refused this" looks like, per backend. The BEHAVIOUR under
 # test — bad WKB is rejected and the batch rolls back — is backend-neutral; the
@@ -222,9 +223,7 @@ def test_observation_bulk_upsert_rolls_back_on_value_constraint(
     backend = project_backend
     ftype, src, run = _seed_ftype_src(backend)
     [feat] = backend.feature.bulk_insert_features([_feat(ftype, src, run)])
-    [orig] = backend.observation.bulk_upsert_current_observations(
-        [_obs(feat.id, src, run, value=10.0)]
-    )
+    [orig] = written_rows(backend.observation, [_obs(feat.id, src, run, value=10.0)])
 
     # Build a malformed write that bypasses Pydantic validation by
     # constructing via model_construct (no value populated, quality_flag
@@ -246,7 +245,7 @@ def test_observation_bulk_upsert_rolls_back_on_value_constraint(
         valid_from=datetime.now(UTC),
     )
     with pytest.raises(_ENGINE_ERRORS):
-        backend.observation.bulk_upsert_current_observations([bad])
+        backend.observation.write_current_observations([bad])
 
     # Original observation must still be current.
     listed = backend.observation.list_current_observations(feature_type_slug="cell")

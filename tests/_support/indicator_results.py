@@ -107,7 +107,7 @@ def seed_grid_result_set(
     )
     fids = [f.id for f in feats]
     if population is not None:
-        pb.observation.bulk_upsert_current_observations(
+        pb.observation.write_current_observations(
             [
                 ObservationWrite(
                     feature_id=fid,

@@ -78,7 +78,12 @@ class PostgresSourceCatalogRepository:
                 "retrieved_at, source_url, storage_uri, expected_update_frequency, "
                 "notes_json, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, "
                 "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
-                "ON CONFLICT (project_id, slot_name, upstream_version) DO NOTHING "
+                # the credit is the latest apply's: a method's datasets change
+                "ON CONFLICT (project_id, slot_name, upstream_version) DO UPDATE SET "
+                "title = EXCLUDED.title, short_name = EXCLUDED.short_name, "
+                "citations_json = EXCLUDED.citations_json, "
+                "attribution = EXCLUDED.attribution, license = EXCLUDED.license, "
+                "methodology_url = EXCLUDED.methodology_url "
                 f"RETURNING {_COLUMNS}",
                 (
                     new_row_id(),
@@ -108,20 +113,9 @@ class PostgresSourceCatalogRepository:
                     datetime.now(UTC),
                 ),
             )
-            inserted = cur.fetchone()
-            if inserted is not None:
-                return _row(inserted)
-            # DO NOTHING fired: the slot is already registered at this version,
-            # which is the "or get" half of the method's name.
-            cur.execute(
-                f"SELECT {_COLUMNS} FROM data_source "
-                "WHERE project_id = %s AND slot_name = %s "
-                "AND upstream_version IS NOT DISTINCT FROM %s",
-                (self._project_id, slot_name, upstream_version),
-            )
-            existing = cur.fetchone()
-        assert existing is not None, "ON CONFLICT fired, so the row exists"
-        return _row(existing)
+            row = cur.fetchone()
+        assert row is not None, "inserted, or the existing row updated"
+        return _row(row)
 
     def get(self, source_id: DataSourceId) -> DataSourceRow:
         with self._connections.connection() as conn, dict_cursor(conn) as cur:

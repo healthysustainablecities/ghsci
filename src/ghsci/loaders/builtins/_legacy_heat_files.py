@@ -1,0 +1,110 @@
+"""The legacy heat method's one large file: OpenStreetMap's water polygons, from which
+it takes each cell's land share (``ghsci.imagery.legacy_heat_inputs.land_share``).
+
+864 MB for the whole world, downloaded once per machine into the shared download cache
+and read by bounding box from inside its zip. The file has no version and is rebuilt
+daily, so the day of the download is kept beside it: two machines that downloaded on
+different days can differ at a coast that was edited in between.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from functools import cache
+from pathlib import Path
+
+import httpx
+
+from ghsci._hashing import sha256_file, tagged_digest
+from ghsci.loaders._download import download_to_file
+from ghsci.loaders.types import LoaderContext
+from ghsci.retrying import RetryPolicy, retry_transient
+
+#: © OpenStreetMap contributors, ODbL 1.0 (https://osmdata.openstreetmap.de/data/water-polygons.html).
+WATER_URL = "https://osmdata.openstreetmap.de/download/water-polygons-split-4326.zip"
+_ZIP = "water-polygons-split-4326.zip"
+_SHAPEFILE = "water-polygons-split-4326/water_polygons.shp"
+_DAY = "downloaded_on.txt"
+KIND = "osm_water_polygons"
+_TIMEOUT_S = 120.0
+_RETRY = RetryPolicy(max_attempts=5, initial_delay_seconds=5.0)
+
+
+def _today() -> str:
+    return datetime.now(UTC).date().isoformat()
+
+
+def water_polygons(ctx: LoaderContext) -> tuple[str, str]:
+    """The water polygons as a path GDAL reads from inside the kept zip, and the day
+    (ISO) they were downloaded. Downloaded when absent, never again here: fresh
+    sources are downloaded when the source is resolved, and the run reads that copy,
+    the one its pin names."""
+    from ghsci.loaders import _artifact_cache as ac
+
+    return water_polygons_at(
+        ac.durable_base(ctx, KIND, tier=1),
+        cache_enabled=ctx.cache_enabled,
+        cache_catalog_path=ctx.cache_catalog_path,
+        force=False,
+    )
+
+
+def water_polygons_at(
+    base: Path, *, cache_enabled: bool, cache_catalog_path: Path | None, force: bool
+) -> tuple[str, str]:
+    """``water_polygons`` kept under ``base``, the shared download store's folder for
+    them: what resolving a source reads, with no run's context."""
+    from ghsci.loaders import _artifact_cache as ac
+
+    def build(staging: Path) -> None:
+        retry_transient(
+            lambda: download_to_file(
+                WATER_URL,
+                staging / _ZIP,
+                timeout_s=_TIMEOUT_S,
+                label="water polygons",
+            ),
+            policy=_RETRY,
+            retry_on=httpx.TransportError,
+        )
+        (staging / _DAY).write_text(_today())
+
+    key = ac.fingerprint(KIND, WATER_URL)
+    cached = ac.get_or_build_cached_at(
+        cache_enabled=cache_enabled,
+        cache_catalog_path=cache_catalog_path,
+        landing_dir=base / key[:16],
+        members=[_ZIP, _DAY],
+        build=build,
+        artifact_key=key,
+        artifact_kind=KIND,
+        producer="ghsci.loaders.urban_heat",
+        producer_version="1",
+        input_manifest={"url": WATER_URL},
+        force=force,
+    )
+    return (
+        f"/vsizip/{cached.root_path / _ZIP}/{_SHAPEFILE}",
+        (cached.root_path / _DAY).read_text(),
+    )
+
+
+@cache
+def _digest(zip_path: Path, size: int, mtime_ns: int) -> str:
+    del size, mtime_ns  # in the key: a file downloaded again is hashed again
+    return sha256_file(zip_path)
+
+
+def water_identity(ctx: LoaderContext) -> tuple[str, str]:
+    """``water_polygons``' path and the identity a pin holds: the day of the download
+    and the SHA-256 of the kept zip, hashed once per process per file."""
+    return identity_of(*water_polygons(ctx))
+
+
+def identity_of(path: str, day: str) -> tuple[str, str]:
+    """``path`` (as ``water_polygons`` gives it) and its identity."""
+    zip_path = Path(path.removeprefix("/vsizip/").split(f"/{_SHAPEFILE}")[0])
+    stat = zip_path.stat()
+    return path, tagged_digest(
+        KIND, day, _digest(zip_path, stat.st_size, stat.st_mtime_ns)
+    )

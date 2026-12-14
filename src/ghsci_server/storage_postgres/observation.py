@@ -13,7 +13,7 @@ features.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -104,9 +104,9 @@ class PostgresObservationRepository:
 
     # -- write -------------------------------------------------------
 
-    def bulk_upsert_current_observations(
+    def write_current_observations(
         self, observations: Iterable[ObservationWrite]
-    ) -> list[ObservationRow]:
+    ) -> list[str]:
         writes = list(observations)
         if not writes:
             return []
@@ -154,14 +154,18 @@ class PostgresObservationRepository:
                         for w in changed
                     ),
                 )
-            ids = [kept.get(i) or new_ids[i] for i in range(len(writes))]
-            with dict_cursor(conn) as cur:
-                cur.execute(
-                    f"SELECT {_COLUMNS} FROM observation o {_LINEAGE_JOIN} "  # noqa: S608 - constant columns
-                    "WHERE o.project_id = %s AND o.id = ANY(%s)",
-                    (self._project_id, ids),
-                )
-                by_id = {str(d["id"]): d for d in cur.fetchall()}
+        return [kept.get(i) or new_ids[i] for i in range(len(writes))]
+
+    def list_observations_by_ids(self, ids: Sequence[str]) -> list[ObservationRow]:
+        if not ids:
+            return []
+        with self._connections.connection() as conn, dict_cursor(conn) as cur:
+            cur.execute(
+                f"SELECT {_COLUMNS} FROM observation o {_LINEAGE_JOIN} "  # noqa: S608 - constant columns
+                "WHERE o.project_id = %s AND o.id = ANY(%s)",
+                (self._project_id, list(ids)),
+            )
+            by_id = {str(d["id"]): d for d in cur.fetchall()}
         return [_row(by_id[i]) for i in ids]
 
     def _current_identical(

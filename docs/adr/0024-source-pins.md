@@ -1,6 +1,7 @@
 # 24. One pin per source part: a project reads the same data until its owner moves it
 
-- **Status:** Accepted — 2026-12-07 (design approved by the owner; built on `feat/unified-source-pins`).
+- **Status:** Accepted — 2026-12-07 (design approved by the owner; built on `feat/unified-source-pins`). Amended by
+  [ADR 0025](0025-urban-heat-legacy-methods.md) (2026-12-12): decision 4.
 - **Deciders:** Rossano (owner)
 - **Related:** `docs/superpowers/specs/2026-12-07-unified-source-pins-design.md` (the design);
   [`CACHING.md`](../architecture/CACHING.md) (source pins, Clear downloads);
@@ -36,6 +37,8 @@ review that followed found three pinning schemes.
    leave the settings; a CHELSA-derived season window and scene ids are the hot-season layers' pin (CHELSA itself by
    its start month in the selector); the climate zone map's identity is its Zenodo address and version;
    population's pin is on the derived clip bytes, the fetch revision in the selector.
+   *Amended by [ADR 0025](0025-urban-heat-legacy-methods.md): the season window's pin is `heat_season`'s; CHELSA is
+   removed.*
 5. **One action moves everything.** "Check for source updates" (`check_for_updates`) resolves every source afresh and
    moves the pins that changed; the step says "Updated" (`source_pin_moved`). The per-timetable "newer copy" and
    "Use the {year} copy" buttons are removed. A card for a timetable fixed to a dated copy offers "Use the latest

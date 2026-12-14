@@ -203,7 +203,7 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         z_index=13,
         transport_hint="raster",
         scenario_aware=False,
-        raster_band="lst_c",
+        raster_band="lst",
         value_unit="celsius",
         value_scale=100,
     ),

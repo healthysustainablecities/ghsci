@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -70,7 +70,7 @@ class ObservationRow(BaseModel):
 
 
 class ObservationWrite(BaseModel):
-    """Input shape for ``bulk_upsert_current_observations``."""
+    """Input shape for ``write_current_observations``."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -92,16 +92,25 @@ class ObservationWrite(BaseModel):
 class ObservationRepository(Protocol):
     """Long-format repository for ``curated.observation``."""
 
-    def bulk_upsert_current_observations(
+    def write_current_observations(
         self,
         observations: Iterable[ObservationWrite],
-    ) -> list[ObservationRow]:
-        """Retire-old + insert-new atomically per ``(feature_id, attribute_key)``.
+    ) -> list[str]:
+        """Retire-old + insert-new atomically per ``(feature_id, attribute_key)``;
+        the ids, in write order. An identical current observation is kept, under
+        its stored id.
 
         The only legal path to flip ``is_current``. Direct UPDATEs are
         forbidden; the contract tier (parameterized over every registered
-        backend) enforces the invariant.
+        backend) enforces the invariant. The rows: :meth:`list_observations_by_ids`.
         """
+        ...
+
+    def list_observations_by_ids(self, ids: Sequence[str]) -> list[ObservationRow]:
+        """The observations of ``ids``, in that order, current or not (a step's
+        rows stay readable after a later step retired them); ``KeyError`` for an
+        id it does not hold."""
+        ...
 
     def retire_current_for_retired_features(self) -> int:
         """Retire current observations whose feature is no longer current;

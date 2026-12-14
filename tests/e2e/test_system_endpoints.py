@@ -84,7 +84,7 @@ def _seed_stale_population_observation(backend: Any, pid: ProjectId) -> None:
             )
         ]
     )
-    project_backend.observation.bulk_upsert_current_observations(
+    project_backend.observation.write_current_observations(
         [
             ObservationWrite(
                 feature_id=old_feature.id,

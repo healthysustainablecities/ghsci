@@ -382,7 +382,7 @@ def _insert_observation(
 
 
 def test_one_current_observation_per_feature_and_attribute(conn: Any) -> None:
-    """[UNMIRROR] Read off `bulk_upsert_current_observations`, which retires by
+    """[UNMIRROR] Read off `write_current_observations`, which retires by
     exactly this pair: one UPDATE per attribute_key filtering feature_id IN (...)."""
     ids = _seed(conn)
     _insert_observation(conn, ids, _P.format(40), ids["f1"], "population")

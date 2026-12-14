@@ -49,7 +49,6 @@ from ghsci.loaders.builtins._grid_allocation import (
     is_split_with_people,
     pixel_people_fractions,
 )
-from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
@@ -138,16 +137,8 @@ def _cell_shares(
     pixel (``population_share_basis == "area"``), holds no people (stored, or on its
     pixels), or lies wholly inside the area takes its area share for people too, as
     does every cell when no piece reaches the raster."""
-    cells = [
-        feature
-        for feature in grid_result.applied.get("features", [])
-        if feature.type_slug == "grid_cell"
-    ]
-    people: dict[Any, float] = {
-        obs.feature_id: float(obs.value_numeric)
-        for obs in grid_result.applied.get("observations", [])
-        if obs.attribute_key == "population_total" and obs.value_numeric is not None
-    }
+    cells = _upstreams.grid_cells(grid_result)
+    people = _upstreams.population_by_cell(grid_result)
     footprints = [_upstreams.decode_wkb_hex(cell.geometry_wkb_hex) for cell in cells]
     tree = shapely.STRtree(footprints)
 
@@ -188,7 +179,7 @@ def _cell_shares(
 
         from ghsci.loaders.builtins._raster_preflight import validate_raster_source
 
-        params = RasterGridLoaderParams.model_validate(grid_result.params)
+        params = _upstreams.grid_raster(grid_result, owner="custom_areas")
         with rasterio.open(params.source_path) as src:
             fractions = pixel_people_fractions(
                 [piece for *_, piece in pieces],

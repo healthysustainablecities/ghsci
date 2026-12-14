@@ -44,6 +44,19 @@ def missing_files(root: Path) -> list[str]:
     return [name for name, _ in LAYERS.values() if not (root / name).is_file()]
 
 
+def verified(root: Path, layer: str) -> Path:
+    """The file of ``layer`` (a key of ``LAYERS``) under ``root``. A file that is not
+    GRDI v1's raises ``ValueError``: its values would pass for deprivation."""
+    name, digest = LAYERS[layer]
+    with (root / name).open("rb") as file:
+        if hashlib.file_digest(file, "sha256").hexdigest() != digest:
+            raise ValueError(
+                f"{root / name} is not GRDI {VERSION}'s file (its sha256 differs); "
+                "copy it again (docs/DEPLOY.md)"
+            )
+    return root / name
+
+
 def read(
     root: Path, bbox: tuple[float, float, float, float]
 ) -> tuple[npt.NDArray[np.float32], dict[str, Any]] | None:

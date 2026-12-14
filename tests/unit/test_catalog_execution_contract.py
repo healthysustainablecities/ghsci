@@ -274,15 +274,17 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +3 (ADR 0021): the ``area_pop_z_*`` twins each read their cell z-score.
         # +1 (results by area): ``area_pop_all_cities_walkability`` reads its cell index.
         # +2 (urban heat): the with-an-index flag reads the index, its area twin the flag.
-        "result_values_pushdown": 137,
+        # -4 (heat on legacy's method): the index no longer reads the three sub-indices
+        # nor the class the index; both read the loader's observations.
+        "result_values_pushdown": 133,
         # +2 (S4.4): the same indicators' containment set (the cells touching the region).
         # -2 (ratios): ``pop_per_sqkm`` and ``intersections_per_sqkm`` read the stored
         # population and count instead; ``region_population`` and
         # ``intersection_count`` keep theirs.
         "feature_attribute_grouped": 2,
-        # Urban heat: which cells count as the city, for the sub-indices that score on
-        # its range and for the classes; and every cell, for the with-an-index flag.
-        "feature_attribute_values": 4,
+        # Urban heat: every cell, for the with-an-index flag. (-3, heat on legacy's
+        # method: the sub-indices and the classes no longer read which cells count.)
+        "feature_attribute_values": 1,
         # The flat observations are the 25-city benchmark reference read by
         # ``sp_walkability_index``, ``all_cities_walkability`` and its three ``z_*``
         # terms (+3, G1) — one row on a singleton feature, where the projection
@@ -306,7 +308,10 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +1 (results by area): ``area_pop_all_cities_walkability`` reads
         # ``population_total``.
         # +1 (urban heat): the people of the area twin of the with-an-index share.
-        "observation_values_pushdown": 76,
+        # -11 (heat on legacy's method): the four own-pixel maps go and the sub-indices
+        # read one legacy result each (3) instead of their scored inputs (12); the
+        # index and the class read one each (+2).
+        "observation_values_pushdown": 65,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
     }, (

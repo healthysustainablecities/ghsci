@@ -1538,71 +1538,21 @@
       "additionalProperties": false,
       "description": "Urban heat vulnerability from satellite imagery.",
       "properties": {
-        "min_land_share": {
-          "default": 0.5,
-          "description": "Squares with less land than this share, from 0 to 1, do not set the range.",
-          "maximum": 1,
-          "minimum": 0,
-          "title": "Minimum land",
-          "type": "number",
-          "x-ui": {
-            "advanced": true
-          }
-        },
-        "normalisation": {
-          "default": "min_max",
-          "description": "Each input scores 0 to 100 over this range of the city's values.",
+        "method": {
+          "default": "legacy_ee",
+          "description": "The Earth Engine method needs the server's Earth Engine credential.",
           "enum": [
-            "min_max",
-            "robust"
+            "legacy_ee",
+            "legacy_open"
           ],
-          "title": "Scoring range",
+          "title": "Method",
           "type": "string",
           "x-ui": {
             "advanced": true,
             "enumNames": [
-              "Lowest to highest",
-              "Without the extremes"
+              "Legacy method on Earth Engine",
+              "Legacy method on open data"
             ]
-          }
-        },
-        "scale_m": {
-          "default": 1000.0,
-          "description": "Each input is averaged over squares of this side.",
-          "maximum": 10000,
-          "minimum": 100,
-          "title": "Averaging square (m)",
-          "type": "number",
-          "x-ui": {
-            "advanced": true
-          }
-        },
-        "season": {
-          "default": "chelsa_tasmax",
-          "description": "Read from the local climate, or fixed by the month below.",
-          "enum": [
-            "chelsa_tasmax",
-            "fixed"
-          ],
-          "title": "Hot season",
-          "type": "string",
-          "x-ui": {
-            "advanced": true,
-            "enumNames": [
-              "Hottest four months",
-              "Four months from a set month"
-            ]
-          }
-        },
-        "season_start_month": {
-          "default": 6,
-          "description": "A number from 1 to 12, used only with a fixed season.",
-          "maximum": 12,
-          "minimum": 1,
-          "title": "First month of a fixed season",
-          "type": "integer",
-          "x-ui": {
-            "advanced": true
           }
         },
         "year": {
@@ -1617,7 +1567,7 @@
             }
           ],
           "default": null,
-          "description": "Empty: the target year, or the year before if that hot season has not ended.",
+          "description": "Empty: the latest hot season that has ended, up to the target year.",
           "title": "Season year",
           "x-ui": {
             "advanced": true
@@ -1908,11 +1858,7 @@
     "urban_heat": {
       "$ref": "#/$defs/UrbanHeatConfig",
       "default": {
-        "min_land_share": 0.5,
-        "normalisation": "min_max",
-        "scale_m": 1000.0,
-        "season": "chelsa_tasmax",
-        "season_start_month": 6,
+        "method": "legacy_ee",
         "year": null
       },
       "description": "Urban heat from Landsat and Sentinel-2 imagery (the inputs of the heat\nvulnerability index), measured for every project."

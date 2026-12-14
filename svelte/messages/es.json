@@ -603,6 +603,7 @@
 	"language_saved_browser": "Se guarda en este navegador.",
 	"language_title": "Idioma",
 	"layer_covered_by": "Cubierta por {name}",
+	"layer_heat_season": "Estación cálida",
 	"layer_landsat_hot_season": "Temperatura de superficie, estación cálida",
 	"layer_legend_for": "Leyenda de {name}",
 	"layer_ndvi_year": "NDVI, anual",

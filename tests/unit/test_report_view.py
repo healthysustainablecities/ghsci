@@ -565,10 +565,9 @@ def test_the_about_page_states_the_imagery_runs_inputs() -> None:
     ]
     assert body.splitlines() == [
         "Sentinel-2 L2A 2025: 98 scenes",
-        "2025-07-01 to 2025-10-31: Landsat 8 and 9, 30 scenes; "
-        "Sentinel-2 L2A, 36 scenes",
+        "2025-07-01 to 2025-10-31: Landsat 8, 30 scenes; Sentinel-2 L2A, 36 scenes",
         "Local climate zones: v3.0.0; WorldPop age structure: R2025A, 2025; "
-        "GRDI: Not recorded",
+        "SHDI and IMR: Not recorded",
     ]
 
 
@@ -833,3 +832,76 @@ def test_a_map_of_overlapping_areas_has_a_note_and_no_colour_bar(name: str) -> N
     assert "<rect" not in figure["layers"][-1]["svg"]
     filled = _area_view(name)["figures"][element]
     assert "<rect" in filled["layers"][-1]["svg"]
+
+
+@pytest.mark.parametrize(
+    ("method", "deprivation"),
+    [("legacy_ee", "GUHVI assets, Earth Engine"), ("legacy_open", "GRDI v1")],
+)
+def test_the_about_page_counts_each_scene_once_and_names_the_deprivation_layers(
+    monkeypatch: pytest.MonkeyPatch, method: str, deprivation: str
+) -> None:
+    """Earth Engine names a Landsat scene once per collection it is read from (surface
+    temperature, top-of-atmosphere); the report counts scenes. SHDI and IMR come from
+    GRDI under ``legacy_open`` and from legacy's GUHVI assets under ``legacy_ee``."""
+    from types import SimpleNamespace
+
+    from ghsci.reports import about
+
+    details = {
+        "method": method,
+        "hot_season": ["2025-07-01", "2025-11-01"],
+        "scene_ids": {
+            "landsat_hot_season": {
+                "lst": ["LC08_a", "LC08_b"],
+                "toa": ["LC08_a", "LC08_b"],
+            },
+            "s2_hot_season": {"s2": ["S2_a"]},
+        },
+        "inputs": {"lcz": "zenodo", "grdi": True},
+        "grdi": {"version": "v1", "missing_files": []},
+    }
+    row = SimpleNamespace(slot_name="urban_heat")
+    backend = SimpleNamespace(source_catalog=SimpleNamespace(list=lambda: [row]))
+    monkeypatch.setattr(
+        about, "run_of", lambda b, r, g: SimpleNamespace(details_json=details)
+    )
+    imagery = about._imagery(backend, "gen")
+    assert imagery is not None
+    assert (imagery.landsat_scenes, imagery.sentinel2_scenes) == (2, 1)
+    assert imagery.deprivation == deprivation
+    view = build_view(
+        las_palmas_context(
+            about=las_palmas_about().model_copy(update={"imagery": imagery})
+        ),
+        "en",
+    )
+    [body] = [
+        item["body"]
+        for item in view["about"]["items"]
+        if item["label"] == "Green space and urban heat inputs"
+    ]
+    assert f"SHDI and IMR: {deprivation}" in body
+
+
+def test_the_heat_run_method_is_what_the_run_recorded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from ghsci.reports import about
+
+    heat = SimpleNamespace(slot_name="urban_heat")
+    green = SimpleNamespace(slot_name="greenness")
+    backend = SimpleNamespace(
+        source_catalog=SimpleNamespace(list=lambda: [green, heat])
+    )
+    details = {"urban_heat": {"method": "legacy_open"}, "greenness": {"year": 2025}}
+    monkeypatch.setattr(
+        about,
+        "run_of",
+        lambda b, r, g: SimpleNamespace(details_json=details[r.slot_name]),
+    )
+    assert about.heat_run_method(backend, "gen") == "legacy_open"
+    monkeypatch.setattr(about, "run_of", lambda b, r, g: None)
+    assert about.heat_run_method(backend, "gen") is None

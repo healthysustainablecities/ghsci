@@ -152,22 +152,8 @@ class WalkabilityParams(BaseModel):
         return v
 
 
-class HeatIndexParams(BaseModel):
-    """How the heat index scores an input over the city's range (``urban_heat``).
-
-    ``heat_normalisation`` is ``"min_max"`` (the published method) or ``"robust"``
-    (the 5th to 95th percentile). Only cells at least ``heat_min_land_share`` land
-    set the range; every cell still scores, clamped to it."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    heat_normalisation: Literal["min_max", "robust"] = "min_max"
-    heat_min_land_share: float = Field(default=0.5, ge=0.0, le=1.0)
-
-
 __all__ = [
     "AccessScoreParams",
     "DailyLivingParams",
-    "HeatIndexParams",
     "WalkabilityParams",
 ]

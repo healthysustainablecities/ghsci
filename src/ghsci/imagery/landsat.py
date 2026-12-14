@@ -29,25 +29,27 @@ if TYPE_CHECKING:
 
 COLLECTION = "landsat-c2-l2"
 PLATFORMS = ("landsat-8", "landsat-9")
+#: Lists every scene USGS published; its files are requester-pays.
+EARTH_SEARCH_URL = "https://earth-search.aws.element84.com/v1"
 #: The pixels of every file of a Level-2 scene, the thermal band included.
 RES_M = 30.0
 
 #: ``QA_PIXEL`` bits 0-4 (fill, dilated cloud, cirrus, cloud, cloud shadow) and 7 (water).
-_NOT_CLEAR = 0b1001_1111
+NOT_CLEAR = 0b1001_1111
 
 #: USGS Collection 2 Level-2 scale factors: Kelvin and surface reflectance.
-_ST_SCALE, _ST_OFFSET = 0.00341802, 149.0
-_SR_SCALE, _SR_OFFSET = 2.75e-05, -0.2
-_KELVIN = 273.15
+ST_SCALE, ST_OFFSET = 0.00341802, 149.0
+SR_SCALE, SR_OFFSET = 2.75e-05, -0.2
+KELVIN = 273.15
 
-_ALBEDO_WEIGHTS = {
+ALBEDO_WEIGHTS = {
     "blue": 0.356,
     "red": 0.130,
     "nir08": 0.373,
     "swir16": 0.085,
     "swir22": 0.072,
 }
-_ALBEDO_CONSTANT, _ALBEDO_DIVISOR = -0.0018, 1.016
+ALBEDO_CONSTANT, ALBEDO_DIVISOR = -0.0018, 1.016
 
 
 def search(bbox: tuple[float, ...], start: str, end: str) -> list[dict[str, Any]]:
@@ -74,6 +76,63 @@ def items_by_id(ids: list[str]) -> list[dict[str, Any]]:
     """The scenes named by ``ids``, in that order; one the catalogue no longer holds
     is absent."""
     return stac.by_id(f"{planetary.STAC_URL}/search", COLLECTION, ids, timeout_s=120)
+
+
+def _landsat_8_scene(item: dict[str, Any]) -> str | None:
+    """A Landsat 8 Tier 1 Level-2 scene by path, row and day; ``None`` for another."""
+    props = item["properties"]
+    if (
+        props.get("platform") != "landsat-8"
+        or props.get("landsat:collection_category") != "T1"
+        or props.get("landsat:correction") != "L2SP"
+    ):
+        return None
+    path, row = props["landsat:wrs_path"], props["landsat:wrs_row"]
+    return f"LC08 {path}/{row} {str(props['datetime'])[:10]}"
+
+
+def _earth_search(
+    bbox: tuple[float, ...], start: str, end: str
+) -> list[dict[str, Any]]:
+    body = {
+        "collections": [COLLECTION],
+        "bbox": list(bbox),
+        "datetime": f"{start}T00:00:00Z/{end}T00:00:00Z",
+        "limit": 200,
+    }
+    return stac.search(f"{EARTH_SEARCH_URL}/search", body, timeout_s=120)
+
+
+def listed_by_usgs(
+    bbox: tuple[float, ...], start: str, end: str
+) -> list[dict[str, Any]]:
+    """Every Landsat 8 Tier 1 scene USGS published from ``start`` to ``end``, with or
+    without surface temperature, by id: Earth Search lists them all, with each scene's
+    grid."""
+    kept = [
+        item
+        for item in _earth_search(bbox, start, end)
+        if item["properties"].get("platform") == "landsat-8"
+        and item["properties"].get("landsat:collection_category") == "T1"
+    ]
+    return sorted(kept, key=lambda item: str(item["id"]))
+
+
+def missing_from_planetary(
+    bbox: tuple[float, ...],
+    start: str,
+    end: str,
+    items: list[dict[str, Any]],
+    listed: list[dict[str, Any]] | None = None,
+) -> list[str]:
+    """The Landsat 8 scenes of ``start`` to ``end`` that USGS published and ``items``
+    (Planetary Computer's) do not hold, each as ``LC08 <path>/<row> <day>``. They are
+    listed from Earth Search's copy of the same collection (``listed``, when already
+    asked), whose files need an account to read."""
+    if listed is None:
+        listed = _earth_search(bbox, start, end)
+    held = {_landsat_8_scene(item) for item in items}
+    return sorted({scene for scene in map(_landsat_8_scene, listed) if scene} - held)
 
 
 def lattice(item: dict[str, Any]) -> Lattice:
@@ -129,18 +188,18 @@ def scene_reader(
             out[inside] = pixels[r, c]
             return out
 
-        clear = (read("qa_pixel") & _NOT_CLEAR) == 0
+        clear = (read("qa_pixel") & NOT_CLEAR) == 0
         if not clear.any():
             return None
         clear &= read("qa_radsat", clear) == 0
         thermal = read("lwir11", clear).astype(np.float64)
         clear &= thermal > 0
-        lst = thermal * _ST_SCALE + _ST_OFFSET - _KELVIN
+        lst = thermal * ST_SCALE + ST_OFFSET - KELVIN
         weighted = sum(
-            weight * (read(asset, clear).astype(np.float64) * _SR_SCALE + _SR_OFFSET)
-            for asset, weight in _ALBEDO_WEIGHTS.items()
+            weight * (read(asset, clear).astype(np.float64) * SR_SCALE + SR_OFFSET)
+            for asset, weight in ALBEDO_WEIGHTS.items()
         )
-        albedo = (weighted + _ALBEDO_CONSTANT) / _ALBEDO_DIVISOR
+        albedo = (weighted + ALBEDO_CONSTANT) / ALBEDO_DIVISOR
         seen = on_grid(clear, False)
         return [(on_grid(lst, np.nan), seen), (on_grid(albedo, np.nan), seen)]
 

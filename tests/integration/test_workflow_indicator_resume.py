@@ -44,7 +44,7 @@ def test_indicator_resume_adopts_a_completed_result_without_a_new_attempt(
             # The density divides the cell's population too, computed fresh on resume.
             siblings = ["grid_population"]
         cells = project.feature.list_current_features(feature_type_slug="grid_cell")
-        project.observation.bulk_upsert_current_observations(
+        project.observation.write_current_observations(
             [
                 ObservationWrite(
                     feature_id=cell.id,

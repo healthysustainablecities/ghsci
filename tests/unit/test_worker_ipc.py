@@ -315,9 +315,9 @@ def test_worker_threads_population_cache_dir_into_resolve(
 
     assert captured["population_cache_dir"] == deployment.cache.dir_for("population")
     assert captured["population_cache_dir"] == tmp_path / "d" / "cache" / "population"
-    # the same for the climate's monthly means: without it the resolver cannot say
-    # where they are kept, and each hot-season layer reads them on every run
-    assert captured["climate_cache_dir"] == deployment.cache.dir_for("climate")
+    # the download store's root, where heat keeps MODIS and WorldPop: without it
+    # they are read on every run
+    assert captured["cache_root"] == deployment.cache.dir
     # The job's pre-staged canonical params are handed over as the WHOLE
     # StaticApplyConfigResult (the single-result signature that removed the
     # per-source re-staging fallback) — not as separate kwargs.

@@ -58,6 +58,7 @@ const STEPS: Record<string, string> = {
 	region: 'Boundary',
 	custom_areas: 'Custom areas',
 	ndvi_year: 'Sentinel-2 images, year',
+	heat_season: 'MODIS temperature, hot season',
 	landsat_hot_season: 'Landsat images, hot season',
 	s2_hot_season: 'Sentinel-2 images, hot season',
 	osm: 'Map features',
@@ -85,6 +86,7 @@ export const FETCHED_ROLES: readonly string[] = [
 	'region',
 	'custom_areas',
 	'ndvi_year',
+	'heat_season',
 	'landsat_hot_season',
 	's2_hot_season'
 ];
@@ -103,6 +105,7 @@ export const LOADER_ORDER = [
 	'open_space',
 	'ndvi_year',
 	'greenness',
+	'heat_season',
 	'landsat_hot_season',
 	's2_hot_season',
 	'urban_heat'
@@ -283,6 +286,7 @@ const LOADER_NOUNS: Record<string, () => string> = {
 	ndvi_year: m.layer_ndvi_year,
 	greenness: m.settings_section_green_space,
 	custom_areas: m.settings_section_custom_areas,
+	heat_season: m.layer_heat_season,
 	landsat_hot_season: m.layer_landsat_hot_season,
 	s2_hot_season: m.layer_s2_hot_season,
 	urban_heat: m.urban_heat_label,
