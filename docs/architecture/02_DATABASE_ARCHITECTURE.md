@@ -26,11 +26,16 @@ Configuration is managed separately from loaded canonical state. YAML, web forms
 
 ```mermaid
 flowchart LR
-    subgraph GlobalDB["Global orchestration DB"]
+    subgraph Plane["SQLite control plane"]
       projects["projects"]
       config["project_config_snapshot"]
-      runs["runs<br/>(scenario_id active)"]
-      tasks["tasks"]
+      wruns["workflow_runs"]
+      pruns["phase_runs"]
+      truns["task_runs<br/>(canonical_output_reference)"]
+    end
+
+    subgraph GlobalDB["Global DuckDB"]
+      manifest["project_layers_manifest"]
     end
 
     subgraph ProjectDB["Per-project spatial DB"]
@@ -54,11 +59,12 @@ flowchart LR
       views["serving views"]
     end
 
-    config -->|snapshots used by| runs
-    runs --> tasks
-    tasks -->|FK| run
-    tasks -->|FK| irs
-    tasks -->|FK| rrun
+    projects --> config
+    config -->|snapshots used by| wruns
+    wruns --> pruns --> truns
+    truns -.app-level ref.-> run
+    truns -.app-level ref.-> irs
+    truns -.app-level ref.-> rrun
     source --> run --> asset
     run --> quar
     ftype --> feature
@@ -97,9 +103,9 @@ The control plane owns application execution state (the section name is historic
   - **Snapshot** (`project_config_snapshot`) — an *immutable, fully-validated* config frozen at **apply**. Completeness is enforced only here. The lifecycle and the draft↔snapshot distinction are owned by `04_CONFIGURATION_MANAGEMENT.md`, "Draft vs snapshot".
 - **Run lifecycle** — `workflow_runs`, `phase_runs` and `task_runs` in the control plane; see `12_ORCHESTRATION.md`, "Workflow layer". The old global `runs`/`tasks` tables are dropped (ADR 0026).
 
-The global DB **must not** become the canonical spatial data store. It may carry application-level identifiers pointing at per-project records (next section) but it does not duplicate curated features, observations, or indicator results.
+The control plane **must not** become the canonical spatial data store. It may carry application-level identifiers pointing at per-project records (see "Cross-DB references" below) but it does not duplicate curated features, observations, or indicator results.
 
-Configuration tables in the global DB are allowed because they represent user intent and run reproducibility, not loaded spatial facts.
+Configuration tables in the control plane are allowed because they represent user intent and run reproducibility, not loaded spatial facts.
 
 ## Per-project ownership
 
@@ -191,13 +197,9 @@ Every DuckDB write path that mutates more than one statement (retire-then-insert
 
 ## Cross-DB references and transaction policy
 
-`tasks` rows in the global DB carry application-level identifiers pointing at per-step canonical-state records in the per-project spatial DB:
+A `task_runs` row in the SQLite control plane carries one application-level identifier, `canonical_output_reference`, pointing at the per-step canonical record the task produced in the per-project spatial DB: a `catalog.ingestion_run.id`, a `curated.indicator_result_set.id` or a `curated.report_run.id`, depending on the task.
 
-- `tasks.ingestion_run_id` references `catalog.ingestion_run.id` in the project DB.
-- `tasks.indicator_result_set_id` references `curated.indicator_result_set.id` in the project DB.
-- `tasks.report_run_id` references `curated.report_run.id` in the project DB.
-
-These are **application-level reference identifiers, not database-enforced foreign keys**. DuckDB enforces foreign keys only within a single database file; references that span two `.duckdb` files (the global file and a per-project file) are not validated by the database. The storage manager *can* `ATTACH` both files in one connection for cross-DB SELECT joins (used by the orchestrator's reconciliation pass), but FK constraints are deliberately not declared across the boundary.
+This is an **application-level reference identifier, not a database-enforced foreign key**. The plane is a SQLite file and the project DB a separate DuckDB file, so no database can validate a reference across the two, and none is declared.
 
 ### Commit-order policy
 
@@ -210,7 +212,7 @@ Every task that produces a per-step canonical record follows the **same commit o
    'succeeded' alongside the curated rows it produces).
 3. Worker COMMITs the per-project transaction.
 4. The orchestrator writes a separate update to the control-plane task row,
-   stamping `ingestion_run_id`, `status='succeeded'`, and
+   stamping `canonical_output_reference`, `status='succeeded'`, and
    `completed_at`. This is a second, independent transaction.
 ```
 
