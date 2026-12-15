@@ -277,8 +277,8 @@ export function createFeatureHover(
 			const hit = hitAt([x, y]);
 			const { picked, pending, retryAt } = hit;
 			const placed = pending || retryAt !== undefined || picked?.layer.at;
-			if (!idle && !pinned.layer.at && !(updating && placed)) return map.triggerRepaint();
 			over = picked && { ...picked, lngLat: pinned.lngLat };
+			if (!idle && !pinned.layer.at && !(updating && placed)) return map.triggerRepaint();
 			const waiting = pinRetry.follow(hit);
 			if (pending) return;
 			if (retryAt !== undefined) {

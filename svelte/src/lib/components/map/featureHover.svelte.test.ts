@@ -799,6 +799,26 @@ describe('createFeatureHover', () => {
 			expect(text(screen, 'pinned')).toBe('none');
 		});
 
+		it('what lies under a card being updated is known before the map settles', async () => {
+			// A park under an area, and no raster there.
+			const park: [string, HoverLayer] = ['park:fill', { tooltip: { fields: [] } }];
+			order = ['park:fill', 'area:fill'];
+			layers = new Map([park, ['area:fill', { tooltip: { fields: [] } }]]);
+			drawn = [hit('area:fill', 'a'), hit('park:fill', 'p')];
+			const screen = await mount();
+			click();
+			move();
+			expect(text(screen, 'pinned')).toMatch(/^area:fill/);
+			// The areas are switched off: the pointer is over the park, whose card would
+			// cover the pinned one.
+			layers = new Map([park]);
+			drawn = [hit('park:fill', 'p')];
+			frame();
+			expect(text(screen, 'updating')).toBe('true');
+			expect(text(screen, 'hovered')).toMatch(/^park:fill/);
+			expect(text(screen, 'over')).toMatch(/^park:fill/);
+		});
+
 		it('a read waiting for a raster that cannot be had is answered', async () => {
 			layers = new Map([['raster:a', { tooltip: { fields: [] }, at: () => undefined }]]);
 			const screen = await mount();
