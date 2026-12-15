@@ -54,6 +54,8 @@
 	// card already says it.
 	const hoverCard = $derived(sameFeature(hover.current, hover.pinned) ? null : card(hover.current));
 	const pinCard = $derived(card(hover.pinned));
+	// A value that could not be loaded is said where it was asked for, as a card.
+	const unavailable = $derived(hover.missed?.why === 'unavailable' ? hover.missed : null);
 
 	// What a screen reader hears when a card is pinned: the card's text in reading order.
 	const pinnedText = $derived(
@@ -62,7 +64,8 @@
 					tooltipTitle(pinCard.tooltip, pinCard.properties),
 					...tooltipRows(pinCard.tooltip, pinCard.properties).map(
 						(row) => `${row.label}: ${row.value}`
-					)
+					),
+					hover.updating && m.map_card_updating()
 				]
 					.filter(Boolean)
 					.join('. ')
@@ -70,11 +73,7 @@
 	);
 
 	const missedText = $derived(
-		hover.missed === 'unavailable'
-			? m.map_read_unavailable()
-			: hover.missed === 'nothing'
-				? m.map_read_nothing()
-				: ''
+		unavailable ? m.map_read_unavailable() : hover.missed ? m.map_read_nothing() : ''
 	);
 
 	// The outlines of the placed hits, hovered and pinned.
@@ -135,6 +134,23 @@
 		<FeatureTooltip
 			descriptor={pinCard.tooltip}
 			properties={pinCard.properties}
+			updating={hover.updating}
+			onclose={hover.unpin}
+		/>
+	</Popup>
+{/if}
+{#if unavailable}
+	<Popup
+		lnglat={unavailable.lngLat}
+		closeButton={false}
+		closeOnClick={false}
+		focusAfterOpen={false}
+		offset={12}
+		class="ghsci-tooltip-popup is-pinned"
+	>
+		<FeatureTooltip
+			descriptor={{ title: m.map_read_unavailable, fields: [] }}
+			properties={{}}
 			onclose={hover.unpin}
 		/>
 	</Popup>

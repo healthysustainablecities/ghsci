@@ -11,10 +11,13 @@
 	let {
 		descriptor,
 		properties,
+		updating = false,
 		onclose
 	}: {
 		descriptor: TooltipDescriptor;
 		properties: FeatureProps;
+		/** The values are old ones, kept until the new ones are read. */
+		updating?: boolean;
 		/** A pinned card closes: given, the card shows a close button. */
 		onclose?: () => void;
 	} = $props();
@@ -52,5 +55,8 @@
 				<dd class="text-right font-medium break-words">{row.value}</dd>
 			{/each}
 		</dl>
+	{/if}
+	{#if updating}
+		<p class="text-muted-foreground">{m.map_card_updating()}</p>
 	{/if}
 </div>

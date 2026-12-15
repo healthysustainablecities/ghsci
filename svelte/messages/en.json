@@ -741,6 +741,7 @@
 	"maintenance_this_project": "this project",
 	"map_behavior_description": "Controls that affect how map geometry responds while you pan and zoom.",
 	"map_behavior_title": "Map behavior",
+	"map_card_updating": "This value is being updated.",
 	"map_credit_licence": "licence",
 	"map_credit_licence_not_stated": "licence not stated",
 	"map_failed": "Could not load this indicator · reload the page to try again",

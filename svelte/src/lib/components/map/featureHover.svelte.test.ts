@@ -90,6 +90,10 @@ describe('createFeatureHover', () => {
 	// What the map draws: a hit-test returns what is drawn on the layers it asks for.
 	let drawn: QueriedFeature[] = [];
 	let sources = new Set<string>();
+	// Registered, and not on the map yet.
+	const absent = new Set<string>();
+	// Whether every tile in view has arrived or failed; off while one hangs.
+	let settled = true;
 	// The style's layers, bottom to top.
 	let order: string[] = [];
 	// Where the map puts a place on screen, and what is at a point: a camera that
@@ -101,7 +105,7 @@ describe('createFeatureHover', () => {
 	const map = {
 		on: (ev: string, cb: (e: unknown) => void) => (handlers[ev] = cb),
 		off: () => {},
-		getLayer: (id: string) => ({ id }),
+		getLayer: (id: string) => (absent.has(id) ? undefined : { id }),
 		queryRenderedFeatures: (point: unknown, { layers }: { layers: string[] }) => {
 			queried = point;
 			return drawn.filter((f) => layers.includes(f.layer.id));
@@ -113,7 +117,12 @@ describe('createFeatureHover', () => {
 			placeAt(Array.isArray(point) ? { x: point[0], y: point[1] } : point),
 		getLayersOrder: () => order,
 		getLayoutProperty: () => 'visible',
-		triggerRepaint: () => handlers.idle({}),
+		// As MapLibre: every frame fires `render`, and only one drawn with every tile
+		// in view settled fires `idle`.
+		triggerRepaint: () => {
+			handlers.render?.({});
+			if (settled) handlers.idle({});
+		},
 		getSource: (id: string) => (sources.has(id) ? { id } : undefined),
 		setFeatureState,
 		removeFeatureState
@@ -121,13 +130,15 @@ describe('createFeatureHover', () => {
 	const at = { point: { x: 1, y: 1 }, lngLat: { lng: 5, lat: 6 } };
 	const move = () => handlers.mousemove(at);
 	const click = () => handlers.click(at);
-	let layers: ReadonlyMap<string, HoverLayer> = LAYERS;
+	// Reactive, as a map's registrations are.
+	let layers = $state.raw<ReadonlyMap<string, HoverLayer>>(LAYERS);
 
 	beforeEach(() => {
 		drawn = [hit('region:line', 'r')];
 		order = ['grid_cell:fill', 'raster', RESULT, 'region:line'];
 		sources = new Set(['region', 'grid_cell', RESULT.split(':')[0]]);
 		layers = LAYERS;
+		settled = true;
 		projected = { x: 1, y: 1 };
 		placeAt = () => ({ lng: 5, lat: 6 });
 		setFeatureState.mockClear();
@@ -564,6 +575,192 @@ describe('createFeatureHover', () => {
 			vi.advanceTimersByTime(20 * RETRY);
 			expect(text(screen, 'pinned')).toBe('raster:a {"v":1}');
 			expect(vi.getTimerCount()).toBe(0);
+		});
+
+		it('the message is for its place, until the value there can be read or it is closed', async () => {
+			layers = new Map([['raster:a', broken(1)]]);
+			const screen = await mount();
+			click();
+			expect(text(screen, 'missedAt')).toBe('[5,6]');
+			// Asked for again, still failing: the message stays.
+			vi.advanceTimersByTime(RETRY);
+			handlers.idle({});
+			expect(text(screen, 'missed')).toBe('unavailable');
+			recovered = true;
+			handlers.idle({});
+			expect(text(screen, 'missed')).toBe('none');
+
+			recovered = false;
+			click();
+			expect(text(screen, 'missed')).toBe('unavailable');
+			(screen.getByTestId('unpin').element() as HTMLElement).click();
+			expect(text(screen, 'missed')).toBe('none');
+		});
+
+		it("a card says it is being updated from the moment its raster is another run's", async () => {
+			layers = new Map([['raster:a', cell(1)]]);
+			const screen = await mount();
+			click();
+			expect(text(screen, 'updating')).toBe('false');
+			layers = new Map([['raster:b', broken(2)]]);
+			expect(text(screen, 'updating')).toBe('true');
+			handlers.idle({});
+			expect(text(screen, 'updating')).toBe('true');
+			recovered = true;
+			vi.advanceTimersByTime(RETRY);
+			expect(text(screen, 'pinned')).toBe('raster:b {"v":2}');
+			expect(text(screen, 'updating')).toBe('false');
+		});
+	});
+
+	describe('while a tile in view hangs, so the map is never idle', () => {
+		// As `rasterHit`: a tile asked for hangs until its request times out, then may
+		// be asked for again.
+		const TIMEOUT = 10_000;
+		const RETRY = 5_000;
+		let asked = 0;
+		let calls = 0;
+		const hanging = (): HoverLayer => {
+			let waiting: (() => void)[] | null = null;
+			let retryAt: number | undefined;
+			return {
+				tooltip: { fields: [] },
+				at: (_lngLat, wake) => {
+					calls += 1;
+					if (retryAt !== undefined && Date.now() < retryAt) return { retryAt };
+					retryAt = undefined;
+					if (!waiting) {
+						asked += 1;
+						waiting = [];
+						setTimeout(() => {
+							const woken = waiting!;
+							waiting = null;
+							retryAt = Date.now() + RETRY;
+							for (const waiter of new Set(woken)) waiter();
+						}, TIMEOUT);
+					}
+					waiting.push(wake);
+					return undefined;
+				}
+			};
+		};
+		const cell = (v: number): HoverLayer => ({
+			tooltip: { fields: [] },
+			at: () => ({ id: 9, properties: { v }, outline: [] })
+		});
+		const text = (screen: Awaited<ReturnType<typeof mount>>, id: string) => {
+			flushSync();
+			return screen.getByTestId(id).element().textContent;
+		};
+		const frame = () => {
+			flushSync();
+			map.triggerRepaint();
+		};
+
+		beforeEach(() => {
+			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+			asked = 0;
+			calls = 0;
+			drawn = [];
+			settled = false;
+			order = ['raster:a', 'raster:b', ...order];
+		});
+		afterEach(() => vi.useRealTimers());
+
+		it('a click is answered once its own tile times out', async () => {
+			layers = new Map([['raster:a', hanging()]]);
+			const screen = await mount();
+			click();
+			vi.advanceTimersByTime(TIMEOUT - 1);
+			expect(text(screen, 'missed')).toBe('none');
+			vi.advanceTimersByTime(1);
+			expect(text(screen, 'missed')).toBe('unavailable');
+		});
+
+		it('a pinned card asks for the new raster at once, and closes when it never comes', async () => {
+			layers = new Map([['raster:a', cell(1)]]);
+			const screen = await mount();
+			click();
+			layers = new Map([['raster:b', hanging()]]);
+			frame();
+			expect(asked).toBe(1);
+			expect(text(screen, 'updating')).toBe('true');
+			// The first ask and three more, each timing out.
+			vi.advanceTimersByTime(4 * TIMEOUT + 3 * RETRY - 1);
+			expect(text(screen, 'pinned')).toBe('raster:a {"v":1}');
+			vi.advanceTimersByTime(1);
+			expect(asked).toBe(4);
+			expect(text(screen, 'pinned')).toBe('none');
+			expect(text(screen, 'missed')).toBe('unavailable');
+			expect(vi.getTimerCount()).toBe(0);
+		});
+
+		it('frames alone ask nothing again', async () => {
+			layers = new Map([['raster:a', cell(1)]]);
+			await mount();
+			click();
+			layers = new Map([['raster:b', hanging()]]);
+			frame();
+			const before = calls;
+			for (let i = 0; i < 10; i += 1) frame();
+			expect(calls).toBe(before);
+		});
+
+		it('a new raster not drawn yet is waited for, not read as nothing', async () => {
+			layers = new Map([['raster:a', cell(1)]]);
+			const screen = await mount();
+			click();
+			layers = new Map([['raster:b', cell(2)]]);
+			absent.add('raster:b');
+			frame();
+			expect(text(screen, 'pinned')).toBe('raster:a {"v":1}');
+			absent.clear();
+			frame();
+			expect(text(screen, 'pinned')).toBe('raster:b {"v":2}');
+		});
+
+		it('a half-loaded frame does not close the card of a hit-tested feature', async () => {
+			let wake: (() => void) | null = null;
+			layers = new Map(LAYERS).set('raster:a', {
+				at: (_lngLat, woken) => (wake ? null : ((wake = woken), undefined))
+			});
+			order = ['raster:a', 'region:line'];
+			drawn = [hit('region:line', 'r')];
+			const screen = await mount();
+			click();
+			expect(text(screen, 'pinned')).toMatch(/^region:line/);
+			// Its tiles are being replaced, and the raster below has nothing there.
+			drawn = [];
+			move();
+			wake!();
+			expect(text(screen, 'pinned')).toMatch(/^region:line/);
+			settled = true;
+			frame();
+			expect(text(screen, 'pinned')).toBe('none');
+		});
+
+		it("another metric's area card gives way to the raster shown instead", async () => {
+			drawn = [hit('region:line', 'r')];
+			const screen = await mount();
+			click();
+			layers = new Map([['raster:a', hanging()]]);
+			drawn = [];
+			frame();
+			expect(text(screen, 'pinned')).toMatch(/^region:line/);
+			expect(text(screen, 'updating')).toBe('true');
+			vi.advanceTimersByTime(4 * TIMEOUT + 3 * RETRY);
+			expect(text(screen, 'pinned')).toBe('none');
+			expect(text(screen, 'missed')).toBe('unavailable');
+		});
+
+		it('an answer after the map is gone does nothing', async () => {
+			layers = new Map([['raster:a', hanging()]]);
+			const screen = await mount();
+			click();
+			await screen.unmount();
+			calls = 0;
+			vi.advanceTimersByTime(TIMEOUT);
+			expect(calls).toBe(0);
 		});
 	});
 });

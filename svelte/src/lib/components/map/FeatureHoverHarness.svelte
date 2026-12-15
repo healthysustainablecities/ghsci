@@ -28,7 +28,10 @@
 
 <output data-testid="hovered">{show(hover.current)}</output>
 <output data-testid="pinned">{show(hover.pinned)}</output>
-<output data-testid="missed">{hover.missed ?? 'none'}</output>
+<output data-testid="missed">{hover.missed?.why ?? 'none'}</output>
+<output data-testid="missedAt">{JSON.stringify(hover.missed?.lngLat)}</output>
+<output data-testid="updating">{hover.updating}</output>
 <output data-testid="reads">{hover.reads}</output>
 <output data-testid="updates">{updates}</output>
 <button data-testid="dismiss" onclick={hover.dismiss}>dismiss</button>
+<button data-testid="unpin" onclick={hover.unpin}>unpin</button>

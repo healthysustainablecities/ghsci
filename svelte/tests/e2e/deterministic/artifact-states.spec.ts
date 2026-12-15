@@ -481,13 +481,71 @@ test('a value that could not be loaded is said so, and a still pointer gets it l
 		'The value here could not be loaded. Try again.'
 	);
 	await page.mouse.move(point.x, point.y);
-	// Asked for again on its own, the server still down.
+	// Asked for again on its own, the server still down: the message is the only card.
 	await page.waitForResponse((response) => down(new URL(response.url())));
-	await expect(page.getByTestId('feature-tooltip')).toHaveCount(0);
+	const card = page.getByTestId('feature-tooltip');
+	await expect(card).toHaveText('The value here could not be loaded. Try again.');
+	await expectNoViolations(page, 'the message that a value could not be loaded');
+	await card.getByRole('button', { name: 'Close' }).click();
+	await expect(card).toHaveCount(0);
+	await page.mouse.move(point.x, point.y);
 
 	// The server is back: the card comes with no move.
 	await page.unroute(down);
 	await expect.poll(() => tooltipValue(page, FRESH_FOOD)).toBe(cell.values.access_to_fresh_food);
+});
+
+test('a click is answered while every value tile hangs', async ({ page }) => {
+	const at = await openGrid(page);
+	await page.route(
+		(url) => GRID_TILE.test(url.pathname),
+		() => {}
+	);
+	await pickMetric(page, TRANSIT);
+	const point = at(gridPoint(SAMPLED[5].col + 0.5, SAMPLED[5].row + 0.5));
+	await page.mouse.click(point.x, point.y);
+	// The value's own timeout (10 s) settles it: the map is never idle.
+	await expect(page.getByTestId('feature-tooltip')).toHaveText(
+		'The value here could not be loaded. Try again.'
+	);
+	await page.keyboard.press('Escape');
+	await expect(page.getByTestId('feature-tooltip')).toHaveCount(0);
+});
+
+test('a pinned card says it is being updated while every value tile hangs, then gives up', async ({
+	page
+}) => {
+	// The value's timeout, ten times shorter: the card waits for four of them.
+	await page.addInitScript(() => {
+		const timeout = AbortSignal.timeout.bind(AbortSignal);
+		AbortSignal.timeout = (ms) => timeout(ms / 10);
+	});
+	const at = await openGrid(page);
+	const cell = SAMPLED[5];
+	const point = at(gridPoint(cell.col + 0.5, cell.row + 0.5));
+	await page.mouse.click(point.x, point.y);
+	await page.mouse.move(0, 0);
+	const card = page.getByTestId('feature-tooltip');
+	const live = page.getByTestId('map-card-live');
+	const updating = 'This value is being updated.';
+	await expect(card).toContainText(FRESH_FOOD);
+	await expect(card).not.toContainText(updating);
+
+	await page.route(
+		(url) => GRID_TILE.test(url.pathname),
+		() => {}
+	);
+	await pickMetric(page, TRANSIT);
+	await expect(card).toContainText(updating);
+	await expect(card).toContainText(FRESH_FOOD);
+	await expect(live).toContainText(updating);
+	await expectNoViolations(page, 'a pinned card being updated');
+
+	// Four tries of 1 s, 5 s apart.
+	await expect(card).toHaveText('The value here could not be loaded. Try again.', {
+		timeout: 30_000
+	});
+	await expect(live).toHaveText('The value here could not be loaded. Try again.');
 });
 
 test('a click pins the card: it stays when the pointer leaves, and Escape or Close shuts it', async ({

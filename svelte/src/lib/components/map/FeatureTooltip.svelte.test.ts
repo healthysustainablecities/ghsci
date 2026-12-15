@@ -43,3 +43,14 @@ test('the minimal descriptor — { fields: [{ key, label }] } — renders (the e
 	await expect.element(screen.getByText('Population')).toBeInTheDocument();
 	await expect.element(screen.getByText('1,234')).toBeInTheDocument();
 });
+
+test('a card whose value is being updated says so', async () => {
+	const props = {
+		descriptor: { fields: [{ key: 'pop', label: 'Population' }] },
+		properties: { pop: 1 }
+	};
+	const screen = await render(FeatureTooltip, props);
+	expect(screen.getByText('This value is being updated.').query()).toBeNull();
+	await screen.rerender({ ...props, updating: true });
+	await expect.element(screen.getByText('This value is being updated.')).toBeVisible();
+});
