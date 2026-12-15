@@ -754,7 +754,6 @@ def reclaim_project_space(
     from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
     from ghsci.orchestration.rasters import current_raster_keys, prune_rasters
     from ghsci.spatial.pmtiles import prune_tile_generations
-    from ghsci.storage.project_lifecycle import ProjectLifecycle
 
     pid = ProjectId(project_id)
     project_backend = backend.open_project_backend(pid)
@@ -762,7 +761,7 @@ def reclaim_project_space(
         ephemeral_slugs_to_grain=ephemeral_slugs_to_grain(), dry_run=dry_run
     )
 
-    artifacts = ProjectLifecycle(backend._deployment).artifacts_dir(pid)  # noqa: SLF001
+    artifacts = backend.project_lifecycle.artifacts_dir(pid)
     raster_bytes = prune_rasters(
         artifacts,
         current_raster_keys(project_backend),

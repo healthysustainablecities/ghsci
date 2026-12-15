@@ -19,7 +19,7 @@ import pytest
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, TaskId
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from ghsci.storage.interfaces.project_config import ProjectInUseError
-from tests._support.backends import open_backend, open_project
+from tests._support.backends import CONTRACT_BACKENDS, open_backend, open_project
 
 pytestmark = pytest.mark.integration
 
@@ -226,22 +226,20 @@ def test_reclaim_project_space_end_to_end(tmp_path: Path) -> None:
         assert after < before
 
 
-def test_reclaim_reports_raster_bytes(tmp_path: Path) -> None:
+@pytest.mark.parametrize("backend_kind", CONTRACT_BACKENDS)
+def test_reclaim_reports_raster_bytes(backend_kind: str, tmp_path: Path) -> None:
     """A raster no current result set names is reclaimed, and counted, while every
     current one stays; the dry run reports the same bytes and removes nothing."""
     from ghsci.api.maintenance_service import reclaim_project_space
     from ghsci.orchestration.rasters import publish_rasters
-    from ghsci.storage.project_lifecycle import ProjectLifecycle
     from tests._support.workflow_plane import make_control_plane
     from tests.integration.test_raster_publication import _seed_grid, _seed_results
 
     plane = make_control_plane(tmp_path)
 
-    with open_backend("duckdb", tmp_path) as backend:
+    with open_backend(backend_kind, tmp_path) as backend:
         opened = open_project(backend)
-        artifacts = ProjectLifecycle(backend._deployment).artifacts_dir(  # noqa: SLF001
-            ProjectId(opened.project_id)
-        )
+        artifacts = backend.project_lifecycle.artifacts_dir(opened.project_id)
         _seed_grid(opened.backend, tmp_path)
         _seed_results(opened.backend)
         current = publish_rasters(opened.backend, artifacts).keys
