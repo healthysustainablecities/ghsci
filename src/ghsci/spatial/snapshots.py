@@ -27,7 +27,9 @@ Shape, and the reasons for it:
   hard-linked (``_publish.durable_link``), so a data preparation that left a
   layer alone, or a report phase following the indicator run's own pass,
   exports nothing. ``observations.parquet`` has no identity (the store keeps
-  none across every attribute) and is rewritten each results pass.
+  none across every attribute) and is rewritten each results pass. Its entry
+  lists the grid layers it had to leave out, when there are any
+  (``missing_layers``).
 * **The long tables are long, not pivoted.** Attribute keys and indicator
   slugs are open-ended, so a wide file would need columns discovered at write
   time and would change shape between generations of the same project.
@@ -76,6 +78,7 @@ from ghsci.spatial.geoparquet import (
     PARQUET_ROW_GROUP_SIZE,
 )
 from ghsci.spatial.pmtiles import layer_inputs
+from ghsci.storage.errors import GridLayerUnavailable
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.file_asset import FileAssetRow
 from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
@@ -212,18 +215,19 @@ def _write(
     }
 
 
-def _export_observations(project_backend: ProjectBackend, output: Path) -> None:
-    """The current observation rows, then each grid layer as a row group. A layer
-    that cannot be read fails the export."""
+def _export_observations(project_backend: ProjectBackend, output: Path) -> list[str]:
+    """The current observation rows, then each grid layer as a row group. Returns the
+    keys of the layers left out: missing, or not of the current grid."""
     export_rows = project_backend.observation.export_current_observations_parquet
     layers = project_backend.grid_layers
     keys = layers.keys()
     if not keys:
         export_rows(output_path=output)
-        return
+        return []
     import pyarrow as pa
     import pyarrow.parquet as pq
 
+    missing: list[str] = []
     # Parquet cannot be appended to: the rows are copied.
     rows = output.with_name(f"{output.name}.rows")
     try:
@@ -240,9 +244,16 @@ def _export_observations(project_backend: ProjectBackend, output: Path) -> None:
                 for group in range(source.num_row_groups):
                     writer.write_table(source.read_row_group(group).cast(schema))
                 for key in keys:
-                    writer.write_table(layers.table(key))
+                    try:
+                        table = layers.table(key)
+                    except GridLayerUnavailable:
+                        _log.warning("grid layer %s left out of the snapshot", key)
+                        missing.append(key)
+                        continue
+                    writer.write_table(table)
     finally:
         rows.unlink(missing_ok=True)
+    return missing
 
 
 def _scope_table(project_backend: ProjectBackend) -> Any:
@@ -429,11 +440,16 @@ def materialize_generation_snapshots(
                 identity,
             )
     else:
+        missing: list[str] = []
         files[OBSERVATIONS_NAME] = _write(
             generation_dir,
             OBSERVATIONS_NAME,
-            lambda staged: _export_observations(project_backend, staged),
+            lambda staged: missing.extend(
+                _export_observations(project_backend, staged)
+            ),
         )
+        if missing:
+            files[OBSERVATIONS_NAME]["missing_layers"] = missing
         identity = _results_identity(project_backend)
         if not reuse(RESULTS_NAME, identity):
             files[RESULTS_NAME] = _write(

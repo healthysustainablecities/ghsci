@@ -14,7 +14,9 @@ from uuid import UUID, uuid4
 
 import pyarrow.parquet as pq
 import pytest
+from rasterio.errors import RasterioIOError
 
+from ghsci.analytics.snapshots import open_generation_snapshot
 from ghsci.catalog.attribution import credits_metadata, read_credits
 from ghsci.loaders.builtins.region import (
     REGION_BUFFERED_SOURCE_RECORD_REF,
@@ -31,7 +33,6 @@ from ghsci.spatial.snapshots import (
     prune_old_generations,
     snapshots_root,
 )
-from ghsci.storage.errors import GridLayerUnavailable
 from ghsci.storage.ids import ConfigSnapshotId, IndicatorResultGenerationId, RunId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
@@ -583,24 +584,92 @@ def test_a_grid_without_layers_exports_its_rows_alone(
     assert exported.read_bytes() == rows.read_bytes()
 
 
+def _exported(root: Path) -> tuple[set[str], dict[str, Any]]:
+    """The keys ``observations.parquet`` holds, and its manifest entry."""
+    directory = snapshots_root(root) / _GENERATION
+    keys = _observations(root).read(["attribute_key"]).column(0).to_pylist()
+    manifest = json.loads((directory / MANIFEST_NAME).read_text())
+    return set(keys), manifest["files"][OBSERVATIONS_NAME]
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("lost", ["file", "squares"])
-def test_a_layer_that_cannot_be_read_fails_the_pass(
-    project_backend: Any, tmp_path: Path, lost: str
+def test_a_layer_that_cannot_be_read_is_left_out_and_named(
+    project_backend: Any,
+    tmp_path: Path,
+    lost: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Never a file that silently lacks a key the project has."""
     a, *_ = write_grid(project_backend, {"a": (0, 0)}).values()
+    region, _ = _seed_regions(project_backend)
+    _observe(project_backend, "green_share", {region.id: 0.4})
     write_layer(project_backend, "lst_c", {a: 1.0})
     write_layer(project_backend, "ndvi_mean", {a: 2.0})
     if lost == "file":
         digest = project_backend.grid_layers.digest("lst_c")
         (path,) = (tmp_path / "home").rglob(f"{digest}.tif")
         path.unlink()
+        missing = ["lst_c"]
     else:
         project_backend.feature.retire_current_features_of_type("grid_cell")
         project_backend.grid_layers._index = None  # as a new process reads it
+        missing = ["lst_c", "ndvi_mean"]
 
-    with pytest.raises(GridLayerUnavailable):
+    _build(project_backend, tmp_path, "results")
+
+    keys, entry = _exported(tmp_path)
+    assert keys == {"green_share", "lst_c", "ndvi_mean"} - set(missing)
+    assert entry["missing_layers"] == missing
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert all(any(key in message for message in warned) for key in missing)
+    # its reader opens it
+    with open_generation_snapshot(tmp_path, _GENERATION).session() as con:
+        read = con.execute("SELECT DISTINCT attribute_key FROM observations")
+        assert {key for (key,) in read.fetchall()} == keys
+
+
+@pytest.mark.integration
+def test_a_layer_that_is_back_is_exported_again(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """In the same generation and in a later one: the incomplete file is not reused."""
+    a, *_ = write_grid(project_backend, {"a": (0, 0)}).values()
+    write_layer(project_backend, "lst_c", {a: 1.0})
+    (path,) = (tmp_path / "home").rglob("*.tif")
+    content = path.read_bytes()
+    path.unlink()
+    _build(project_backend, tmp_path, "results")
+    assert _exported(tmp_path)[1]["missing_layers"] == ["lst_c"]
+
+    path.write_bytes(content)
+    later = "22222222-2222-2222-2222-222222222222"
+    materialize_generation_snapshots(
+        project_backend=project_backend,
+        artifact_root=tmp_path,
+        data_generation=later,
+        phase="results",
+    )
+    _build(project_backend, tmp_path, "results")
+
+    keys, entry = _exported(tmp_path)
+    assert keys == {"lst_c"} and "missing_layers" not in entry
+    other = snapshots_root(tmp_path) / later
+    assert pq.read_metadata(other / OBSERVATIONS_NAME).num_rows == 1
+    files = json.loads((other / MANIFEST_NAME).read_text())["files"]
+    assert "missing_layers" not in files[OBSERVATIONS_NAME]
+
+
+@pytest.mark.integration
+def test_any_other_read_error_of_a_layer_fails_the_pass(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """A damaged file is an error, not a layer that was never computed."""
+    a, *_ = write_grid(project_backend, {"a": (0, 0)}).values()
+    write_layer(project_backend, "lst_c", {a: 1.0})
+    (path,) = (tmp_path / "home").rglob("*.tif")
+    path.write_bytes(b"damaged")
+
+    with pytest.raises(RasterioIOError):
         _build(project_backend, tmp_path, "results")
 
     assert not list((snapshots_root(tmp_path) / _GENERATION).iterdir())

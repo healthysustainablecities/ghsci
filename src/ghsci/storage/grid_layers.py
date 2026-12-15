@@ -175,7 +175,7 @@ class GridLayers:
 
     def keys(self) -> list[str]:
         """Every key with a row, sorted. One whose layer cannot be read is here too,
-        so a reader of them all fails on it."""
+        so a reader of them all can name it."""
         return sorted(r.attribute_key for r in self._records.inputs())
 
     def values(

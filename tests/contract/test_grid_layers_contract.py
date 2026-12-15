@@ -275,7 +275,7 @@ def test_a_missing_file_is_not_a_layer(backend: Any, directory: Path) -> None:
     path.unlink()
 
     layers = backend.grid_layers
-    # It stays a key of the project, so a reader of every layer fails on it.
+    # It stays a key of the project, so a reader of every layer can name it.
     assert layers.digest("lst_c") is None and layers.keys() == ["lst_c"]
     with pytest.raises(GridLayerUnavailable):
         layers.values("lst_c")
