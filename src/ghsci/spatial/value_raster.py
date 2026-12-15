@@ -9,6 +9,7 @@ composites at every zoom, it holds the value of the one cell under it.
 from __future__ import annotations
 
 import math
+import threading
 import warnings
 from pathlib import Path
 from typing import Literal, cast
@@ -17,11 +18,9 @@ import numpy as np
 import rasterio
 from pydantic import BaseModel
 from pyproj import CRS, Transformer
-from rasterio.enums import Resampling
 from rasterio.errors import NotGeoreferencedWarning
 from rasterio.io import MemoryFile
 from rasterio.transform import Affine
-from rasterio.warp import reproject, transform_bounds
 from rasterio.windows import Window, from_bounds
 
 from ghsci.distributions import percentile_sample
@@ -35,6 +34,19 @@ _HALF = 20037508.342789244
 _MERCATOR = "EPSG:3857"
 # cells sampled along each axis to find the narrowest one in Web Mercator
 _ZOOM_SAMPLES = 65
+_transformers = threading.local()
+
+
+def _transformer(src: object, dst: object) -> Transformer:
+    """One ``Transformer`` per CRS pair and thread: building one costs ~6 ms with the
+    GIL held, and one is not safe to share between threads."""
+    key = (str(src), str(dst))
+    cache: dict[tuple[str, str], Transformer] = _transformers.__dict__.setdefault(
+        "cache", {}
+    )
+    if key not in cache:
+        cache[key] = Transformer.from_crs(src, dst, always_xy=True)
+    return cache[key]
 
 
 class RasterFacts(BaseModel):
@@ -78,7 +90,7 @@ def raster_facts(path: Path, band: int = 1) -> RasterFacts | None:
             transform=list(src.transform)[:6],
             width=src.width,
             height=src.height,
-            bounds=transform_bounds(src.crs, "EPSG:4326", *src.bounds),
+            bounds=_transformer(src.crs, "EPSG:4326").transform_bounds(*src.bounds),
             exact_zoom=exact,
             minzoom=0,
             maxzoom=exact + 2,
@@ -96,7 +108,7 @@ def _exact_zoom(crs: object, transform: Affine, width: int, height: int) -> int:
     rr, cc = np.meshgrid(np.union1d(rows, rows + 1), np.union1d(cols, cols + 1))
     xs = transform.c + cc * transform.a
     ys = transform.f + rr * transform.e
-    mx, my = Transformer.from_crs(crs, _MERCATOR, always_xy=True).transform(xs, ys)
+    mx, my = _transformer(crs, _MERCATOR).transform(xs, ys)
     # corner grids are (col, row); neighbours along each axis are cell edges
     along_rows = np.hypot(np.diff(mx, axis=1), np.diff(my, axis=1))
     along_cols = np.hypot(np.diff(mx, axis=0), np.diff(my, axis=0))
@@ -127,7 +139,7 @@ def render_tile(
     minx, maxy = -_HALF + x * size, _HALF - y * size
     tile_bounds = (minx, maxy - size, minx + size, maxy)
     with rasterio.open(path) as src:
-        footprint = transform_bounds(_MERCATOR, src.crs, *tile_bounds)
+        footprint = _transformer(_MERCATOR, src.crs).transform_bounds(*tile_bounds)
         # whole cells, and one more on every side: a densified footprint can miss
         # a bulge
         span = from_bounds(*footprint, transform=src.transform)
@@ -139,7 +151,8 @@ def render_tile(
             return None
         window = Window(col0, row0, col1 - col0, row1 - row0)
         if facts.rule == "nearest" or z >= facts.exact_zoom:
-            values = _nearest(src, 3 if facts.rule == "weighted" else band, tile_bounds)
+            value_band = 3 if facts.rule == "weighted" else band
+            values = _nearest(src, value_band, minx, maxy, size / TILE)
         else:
             values = _binned(src, window, facts.rule, minx, maxy, size / TILE)
     if not np.isfinite(values).any():
@@ -155,20 +168,25 @@ def render_tile(
 
 
 def _nearest(
-    src: rasterio.DatasetReader, band: int, bounds: tuple[float, float, float, float]
+    src: rasterio.DatasetReader, band: int, minx: float, maxy: float, res: float
 ) -> np.ndarray:
-    """Each pixel takes the cell under its centre; NaN is no data even in a file that
-    declares none (the float64 hot-season composites)."""
+    """Each pixel takes the cell under its centre, NaN outside the lattice; NaN is
+    no data even in a file that declares none (the float64 hot-season composites)."""
+    centres = (np.arange(TILE) + 0.5) * res
+    mx, my = np.meshgrid(minx + centres, maxy - centres)
+    sx, sy = _transformer(_MERCATOR, src.crs).transform(mx, my)
+    col, row = ~src.transform * (np.asarray(sx), np.asarray(sy))
+    on = np.isfinite(col) & np.isfinite(row)
+    col = np.floor(np.where(on, col, -1)).astype(np.int64)
+    row = np.floor(np.where(on, row, -1)).astype(np.int64)
+    on &= (col >= 0) & (col < src.width) & (row >= 0) & (row < src.height)
     out = np.full((TILE, TILE), np.nan, dtype=np.float64)
-    reproject(
-        source=rasterio.band(src, band),
-        destination=out,
-        src_nodata=np.nan,
-        dst_transform=rasterio.transform.from_bounds(*bounds, TILE, TILE),
-        dst_crs=_MERCATOR,
-        dst_nodata=np.nan,
-        resampling=Resampling.nearest,
-    )
+    if on.any():
+        row0, col0 = int(row[on].min()), int(col[on].min())
+        window = Window(
+            col0, row0, int(col[on].max()) + 1 - col0, int(row[on].max()) + 1 - row0
+        )
+        out[on] = src.read(band, window=window)[row[on] - row0, col[on] - col0]
     return out
 
 
@@ -189,7 +207,7 @@ def _binned(
     transform = src.window_transform(window)
     xs = transform.c + (cols + 0.5) * transform.a
     ys = transform.f + (rows + 0.5) * transform.e
-    mx, my = Transformer.from_crs(src.crs, _MERCATOR, always_xy=True).transform(xs, ys)
+    mx, my = _transformer(src.crs, _MERCATOR).transform(xs, ys)
     px = np.floor((np.asarray(mx) - minx) / res).astype(np.int64)
     py = np.floor((maxy - np.asarray(my)) / res).astype(np.int64)
     inside = (px >= 0) & (px < TILE) & (py >= 0) & (py < TILE)

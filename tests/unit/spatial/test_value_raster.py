@@ -10,12 +10,15 @@ import numpy as np
 import pytest
 import rasterio
 from pyproj import Transformer
+from rasterio.enums import Resampling
 from rasterio.errors import NotGeoreferencedWarning
 from rasterio.io import MemoryFile
-from rasterio.transform import Affine
+from rasterio.transform import Affine, from_bounds
+from rasterio.warp import reproject
 
 from ghsci.spatial.value_raster import (
     RasterFacts,
+    _nearest,
     encode_codes,
     raster_facts,
     render_tile,
@@ -227,6 +230,41 @@ def test_nearest_from_exact_zoom_never_mixes_cells(tmp_path: Path) -> None:
     painted = decoded[np.isfinite(decoded)]
     assert painted.size > 0
     assert np.abs(painted - np.round(painted)).max() <= facts.step
+
+
+def test_nearest_equals_gdal_nearest_warp(tmp_path: Path) -> None:
+    """The numpy lookup picks the same cell as GDAL's ``nearest`` warp, kept here
+    as the reference only."""
+    rng = np.random.default_rng(6)
+    values = rng.uniform(0, 50, (1, 300, 300)).astype(np.float32)
+    values[0, :40, :] = np.nan
+    transform = _lattice()
+    path = _write(tmp_path / "n.tif", values, transform, rule="mean")
+    facts = raster_facts(path)
+    assert facts is not None
+    compared = 0
+    with rasterio.open(path) as src:
+        for z in (facts.exact_zoom, facts.exact_zoom + 1, facts.exact_zoom + 2):
+            for row, col in [(0, 0), (40, 150), (150, 150), (299, 299)]:
+                x, y = _tile_of(transform, row, col, z)
+                size = 2 * HALF / 2**z
+                minx, maxy = -HALF + x * size, HALF - y * size
+                ours = _nearest(src, 1, minx, maxy, size / 256)
+                gdal = np.full((256, 256), np.nan)
+                reproject(
+                    source=rasterio.band(src, 1),
+                    destination=gdal,
+                    src_nodata=np.nan,
+                    dst_transform=from_bounds(
+                        minx, maxy - size, minx + size, maxy, 256, 256
+                    ),
+                    dst_crs="EPSG:3857",
+                    dst_nodata=np.nan,
+                    resampling=Resampling.nearest,
+                )
+                np.testing.assert_array_equal(ours, gdal)
+                compared += int(np.isfinite(gdal).sum())
+    assert compared > 0
 
 
 def test_block_rule_has_no_raster_edge_error(tmp_path: Path) -> None:
