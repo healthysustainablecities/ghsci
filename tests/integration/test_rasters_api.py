@@ -25,6 +25,7 @@ from rasterio.transform import Affine
 from ghsci.api import create_app
 from ghsci.api.etag import PRIVATE_IMMUTABLE
 from ghsci.api.routes import rasters as rasters_route
+from ghsci.orchestration.rasters import composite_raster_key
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.ids import ProjectId
 from tests._support.duckdb_backend import duckdb_backend
@@ -152,7 +153,15 @@ def test_malformed_key_is_422_or_404_without_touching_disk(
     monkeypatch.setattr(rasters_route, "raster_facts", untouchable)
     monkeypatch.setattr(rasters_route, "render_tile", untouchable)
     monkeypatch.setattr(Path, "exists", untouchable)
-    for key in ["ABC", "a" * 63, "a" * 65, "a" * 15 + ".b1", KEY + ".b0", "..x"]:
+    for key in [
+        "ABC",
+        "a" * 63,
+        "a" * 65,
+        "a" * 15 + ".v2.b1",
+        KEY + ".v2.b0",
+        KEY + ".b1",
+        "..x",
+    ]:
         assert served["client"].get(f"{_base(served, key)}.json").status_code == 404
         tile = served["client"].get(f"{_base(served, key)}/3/1/1.png")
         assert tile.status_code == 404
@@ -185,7 +194,7 @@ def test_tile_misses_read_the_facts_once(
 
 
 def test_composite_key_renders_its_band(served: dict[str, Any]) -> None:
-    key = "cd" * 32 + ".b1"
+    key = composite_raster_key("cd" * 32, 1)
     _write(_raster_path(served["tmp"], served["pid"], key))
     assert served["client"].get(f"{_base(served, key)}.json").status_code == 200
 

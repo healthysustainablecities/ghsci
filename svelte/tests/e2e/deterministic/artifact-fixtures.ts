@@ -546,7 +546,7 @@ const NDVI_URL = (() => {
 		const [row, column] = [Math.floor(index / size), index % size];
 		return row < 8 && column < 8 ? NaN : (column / (size - 1)) * 0.9;
 	});
-	return publishRaster('00000000000000ab.b1', {
+	return publishRaster('00000000000000ab.v2.b1', {
 		crs: UTM_32N,
 		transform: [pixel, 0, west, 0, -pixel, north],
 		width: size,

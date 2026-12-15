@@ -409,8 +409,13 @@ def test_key_changes_with_format_version(
     before = grid_raster_key(city["pb"], rsid)
     population = grid_raster_key(city["pb"], None, attribute="population_total")
 
-    monkeypatch.setattr(rasters, "RASTER_FORMAT_VERSION", 2)
+    composite = composite_raster_key(_LAYER_KEY, 2)
 
+    monkeypatch.setattr(
+        rasters, "RASTER_FORMAT_VERSION", rasters.RASTER_FORMAT_VERSION + 1
+    )
+
+    assert composite_raster_key(_LAYER_KEY, 2) != composite
     assert grid_raster_key(city["pb"], rsid) != before
     assert grid_raster_key(city["pb"], None, attribute="population_total") != population
 
@@ -820,10 +825,17 @@ def test_a_grid_with_no_lattice_prunes_nothing(
     before = set(rasters_dir(root).glob("*.tif"))
     monkeypatch.setattr(rasters, "grid_lattice", lambda _: None)
 
-    for keep in (publish_rasters(pb, root), current_raster_keys(pb)):
+    # A read is asked on every page load: it says nothing.
+    assert grid_raster_key(pb, city["sets"]["t_mean"]) is None
+    assert grid_raster_key(pb, None, attribute="population_total") is None
+    assert "no grid lattice recorded" not in caplog.text
+
+    for keys in (lambda: publish_rasters(pb, root), lambda: current_raster_keys(pb)):
+        caplog.clear()
+        keep = keys()
+        assert caplog.text.count("no grid lattice recorded") == 1
         assert prune_rasters(root, keep) == 0
     assert set(rasters_dir(root).glob("*.tif")) == before != set()
-    assert "no grid lattice recorded" in caplog.text
 
 
 def test_a_scene_found_under_the_same_generation_joins_the_cached_manifest(

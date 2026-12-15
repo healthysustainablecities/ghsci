@@ -20,7 +20,7 @@ import pytest
 
 from ghsci.api.layers_service import build_layers_manifest, served_manifest
 from ghsci.api.map_generation import MapGeneration
-from ghsci.orchestration.rasters import rasters_dir
+from ghsci.orchestration.rasters import composite_raster_key, rasters_dir
 from ghsci.spatial.layer_registry import MAX_TILE_ZOOM
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -322,7 +322,7 @@ def test_manifest_lists_a_raster_layer_only_when_it_has_a_file(
             "bands": ["ndvi_count", "ndvi"],
         },
     )
-    linked = rasters_dir(tmp_path) / f"{'ab' * 32}.b2.tif"
+    linked = rasters_dir(tmp_path) / f"{composite_raster_key('ab' * 32, 2)}.tif"
     linked.parent.mkdir(parents=True)
     linked.write_bytes(b"")
     # built, but its band never linked: still nothing to draw
@@ -348,7 +348,7 @@ def test_manifest_lists_a_raster_layer_only_when_it_has_a_file(
     assert ndvi.default_visible is False
     # the TileJSON of the shown band's file: a rebuilt layer is a new address
     assert ndvi.raster_url == (
-        f"/api/v1/projects/{project_id}/rasters/{'ab' * 32}.b2.json"
+        f"/api/v1/projects/{project_id}/rasters/{composite_raster_key('ab' * 32, 2)}.json"
     )
     assert ndvi.geojson_url is None and ndvi.tile_url_template is None
     # drawn under the cells, the lines and the points

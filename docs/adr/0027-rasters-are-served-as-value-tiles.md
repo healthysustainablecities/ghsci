@@ -82,13 +82,13 @@ The map draws neither as a raster today:
    - **Composites:** a `nearest` warp at every zoom. They have no counts, and the map has always shown their pixels.
 
 4. **The encoding.** Each value becomes an integer code in an RGB PNG with no alpha:
-   - `code = floor((value - vmin) / step + 0.5) + 1`, of the value's float32. The browser gives a class break its code by the same rule, so a cell whose value is the break is in the class above it. Two values with one code are one value on the map;
+   - `code = floor((value - vmin) / step + 0.5) + 1`, of the value's float32. The browser gives a class break its code by the same rule, so a cell whose value is the break is in the class above it. Two values with one code are one value on the map. The legend's counts compare the same float32 (`class_totals`);
    - code 0 means no data;
    - `step = (vmax - vmin) / (2^24 - 2)`, or 1 when `vmax == vmin`.
 
 5. **Files and their lifecycle.**
-   - **Where they live:** every raster the map reads is a file in the project's raster directory, `{artifact root}/rasters/`: a grid raster as `{digest}.tif`, a composite band as a hard link `{layer key}.b{band}.tif` to the loader's file. The directory is the record, as tile generations are: no `file_asset` row, and the route resolves a key with no database read. The names are relative to the artifact root, so ADR 0008 D2 holds.
-   - **The digest:** a hash of the result set, the reporting scope's generation, the grid and `RASTER_FORMAT_VERSION`. The version is bumped whenever the writer, the encoding or the block rule changes.
+   - **Where they live:** every raster the map reads is a file in the project's raster directory, `{artifact root}/rasters/`: a grid raster as `{digest}.tif`, a composite band as a hard link `{layer key}.v{RASTER_FORMAT_VERSION}.b{band}.tif` to the loader's file. The directory is the record, as tile generations are: no `file_asset` row, and the route resolves a key with no database read. The names are relative to the artifact root, so ADR 0008 D2 holds.
+   - **The digest:** a hash of the result set, the reporting scope's generation, the grid and `RASTER_FORMAT_VERSION`. The version is bumped whenever the writer, the encoding or the block rule changes. A composite's key carries it too, so a bump is a new address for every raster.
    - **Writing:** a file is written atomically and never rewritten.
    - **Before the file exists:** the API gives the result set no tile URL, and the map says "Not on the map yet".
    - **Pruning:** a file no current result references is deleted when it is superseded, and by Settings → Maintenance. Deleting or resetting a project removes its files.
@@ -98,7 +98,7 @@ The map draws neither as a raster today:
    - **Endpoints:**
      - tiles at `GET /api/v1/projects/{project_id}/rasters/{key}/{z}/{x}/{y}.png`;
      - a TileJSON at `…/rasters/{key}.json`.
-   - **The key:** the file's name without `.tif`: a grid digest, or a composite's layer key and band.
+   - **The key:** the file's name without `.tif`: a grid digest, or a composite's layer key, format version and band.
    - **Where URLs come from:** the indicator-results API and the layer manifest give the TileJSON URLs. The browser never computes a key.
    - **Access:**
      - `require_project` is the gate, as for every layer route.

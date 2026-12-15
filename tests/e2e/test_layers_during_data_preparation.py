@@ -305,7 +305,7 @@ def test_a_composite_the_cache_does_not_know_rebuilds_it_once_the_db_is_free(
 ) -> None:
     from ghsci.api.layers_service import MaterializedLayersManifest
     from ghsci.launch.run_launcher import resolve_paths
-    from ghsci.orchestration.rasters import rasters_dir
+    from ghsci.orchestration.rasters import composite_raster_key, rasters_dir
     from ghsci.settings.deployment import DeploymentConfig
 
     with _seeded(tmp_path) as (client, backend, pid):
@@ -320,7 +320,7 @@ def test_a_composite_the_cache_does_not_know_rebuilds_it_once_the_db_is_free(
                 _materialized_blob(pid, version)
             ).model_dump(mode="json"),
         )
-        composite = "cd" * 32 + ".b2"
+        composite = composite_raster_key("cd" * 32, 2)
         linked = rasters_dir(resolve_paths(client, pid).artifact_root)
         linked.mkdir(parents=True)
         (linked / f"{composite}.tif").write_bytes(b"")

@@ -3,8 +3,9 @@
 Every current ``grid_cell`` result set, and the grid's population, is one float32
 GeoTIFF in ``{artifact root}/rasters/{key}.tif``, the key a digest of everything the
 file is written from. Each composite band the map shows is a hard link to its
-loader's file, ``{layer key}.b{band}.tif``. The directory is the record: a file is
-written atomically, never rewritten, and the tile route finds it by its key alone.
+loader's file, ``{layer key}.v{version}.b{band}.tif``. The directory is the record: a
+file is written atomically, never rewritten, and the tile route finds it by its key
+alone.
 """
 
 from __future__ import annotations
@@ -37,14 +38,15 @@ from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.feature import BlockRule, block_rule
 
 #: Bump whenever the writer, the encoding or the block rule changes: every key moves.
-RASTER_FORMAT_VERSION = 1
+RASTER_FORMAT_VERSION = 2
 
 GRID = "grid_cell"
 POPULATION = "population_total"
 #: An attribute raster is a count (the population): its blocks take the busiest cell.
 _ATTRIBUTE_RULE: BlockRule = "peak"
 _LAYER_KEY = re.compile(r"[0-9a-f]{16,64}")
-_COMPOSITE_KEY = re.compile(rf"{_LAYER_KEY.pattern}\.b\d+")
+#: A composite band's key (``composite_raster_key``); its one group is the band.
+COMPOSITE_KEY = re.compile(rf"{_LAYER_KEY.pattern}\.v[0-9]+\.b([1-9][0-9]?)")
 
 _log = logging.getLogger(__name__)
 
@@ -56,7 +58,7 @@ def rasters_dir(artifact_root: Path) -> Path:
 
 def composite_raster_key(layer_key: str, band: int) -> str:
     """The key of band ``band`` (1-based) of the composite layer ``layer_key``."""
-    return f"{layer_key}.b{band}"
+    return f"{layer_key}.v{RASTER_FORMAT_VERSION}.b{band}"
 
 
 @dataclass(frozen=True)
@@ -74,13 +76,20 @@ class _KeyBase:
     def read(cls, project_backend: ProjectBackend) -> _KeyBase | None:
         lattice = grid_lattice(project_backend)
         if lattice is None:
-            _log.warning("no grid lattice recorded: the grid has no rasters")
             return None
         return cls(
             lattice=lattice,
             scope=scope_digest(project_backend, GRID),
             digest=cache(partial(_attribute_digest, project_backend)),
         )
+
+    @classmethod
+    def read_for_files(cls, project_backend: ProjectBackend) -> _KeyBase | None:
+        """``read`` for the files' own upkeep, which says why it does nothing."""
+        base = cls.read(project_backend)
+        if base is None:
+            _log.warning("no grid lattice recorded: the grid has no rasters")
+        return base
 
     def key(self, identity: Any, rule: BlockRule) -> str:
         return tagged_digest(
@@ -363,7 +372,7 @@ def current_raster_keys(project_backend: ProjectBackend) -> RasterKeys:
     (maintenance) can still tell a current file from a superseded one."""
     sources, complete = _composite_sources(project_backend)
     keys = {key for _, key, _ in sources}
-    base = _KeyBase.read(project_backend)
+    base = _KeyBase.read_for_files(project_backend)
     if base is None:
         return RasterKeys(keys, complete=False)
     wanted, grid_complete = _grid_wanted(project_backend, base)
@@ -388,7 +397,7 @@ def publish_rasters(project_backend: ProjectBackend, artifact_root: Path) -> Ras
             _log.exception("composite raster %s not published", slug)
             continue
         keys.add(key)
-    base = _KeyBase.read(project_backend)
+    base = _KeyBase.read_for_files(project_backend)
     if base is None:
         return RasterKeys(keys, complete=False)
 
@@ -420,7 +429,7 @@ def publish_rasters(project_backend: ProjectBackend, artifact_root: Path) -> Ras
 def published_composites(artifact_root: Path) -> set[str]:
     """The keys of the composite rasters on disk."""
     stems = (path.stem for path in rasters_dir(artifact_root).glob("*.tif"))
-    return {stem for stem in stems if _COMPOSITE_KEY.fullmatch(stem)}
+    return {stem for stem in stems if COMPOSITE_KEY.fullmatch(stem)}
 
 
 def prune_rasters(
@@ -455,6 +464,7 @@ def _remove(path: Path, dry_run: bool) -> int:
 
 
 __all__ = [
+    "COMPOSITE_KEY",
     "RASTER_FORMAT_VERSION",
     "RasterKeys",
     "composite_raster_key",

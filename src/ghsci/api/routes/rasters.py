@@ -1,10 +1,10 @@
 """Value tiles of a project's lattice rasters, and their TileJSON (ADR 0027).
 
 A key names a file in the project's raster directory: a grid digest, or a composite
-layer key and band. The route reads that file and nothing else — no database — so it
-answers while a worker holds the project database. Renders run on threads under
-``app.state.raster_render_limiter``, so a burst of tiles leaves the rest of the API
-responsive.
+layer key, format version and band. The route reads that file and nothing else — no
+database — so it answers while a worker holds the project database. Renders run on
+threads under ``app.state.raster_render_limiter``, so a burst of tiles leaves the rest
+of the API responsive.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from ghsci.api.etag import PRIVATE_IMMUTABLE
 from ghsci.api.map_tile_cache import cached, cached_or_produced
 from ghsci.api.openapi import content, problem_responses
 from ghsci.launch.run_launcher import resolve_paths
-from ghsci.orchestration.rasters import rasters_dir
+from ghsci.orchestration.rasters import COMPOSITE_KEY, rasters_dir
 from ghsci.spatial.layer_registry import MAX_TILE_ZOOM
 from ghsci.spatial.value_raster import RasterFacts, raster_facts, render_tile
 from ghsci.storage.errors import NotFoundError
@@ -33,7 +33,6 @@ from ghsci.storage.ids import ProjectId
 router = APIRouter(prefix="/api/v1/projects", tags=["rasters"])
 
 _GRID_KEY = re.compile(r"[0-9a-f]{64}")
-_COMPOSITE_KEY = re.compile(r"[0-9a-f]{16,64}\.b([1-9][0-9]?)")
 _HEADERS = {"Cache-Control": PRIVATE_IMMUTABLE}
 #: Facts by ``{project}:{key}``. A key's file is never rewritten, so they never go
 #: stale and a tile miss reads them once per process, not from the cache each time.
@@ -58,7 +57,7 @@ def _raster(request: Request, project_id: UUID, key: str) -> tuple[Path, int]:
     a key is matched, never taken as a path."""
     if _GRID_KEY.fullmatch(key):
         band = 1
-    elif composite := _COMPOSITE_KEY.fullmatch(key):
+    elif composite := COMPOSITE_KEY.fullmatch(key):
         band = int(composite[1])
     else:
         raise _missing(project_id)
