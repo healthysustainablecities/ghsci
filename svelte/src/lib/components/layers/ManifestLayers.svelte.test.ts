@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/svelte-query';
 import { tick } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import { render } from 'vitest-browser-svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
@@ -9,6 +10,7 @@ vi.mock('svelte-maplibre-gl', async () => {
 });
 
 import type { LayerManifestEntry } from '#lib/api/layers.js';
+import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
 import Harness from '#lib/test/EditorQueryHarness.svelte';
 import ManifestLayers from './ManifestLayers.svelte';
 
@@ -74,4 +76,17 @@ test('a raster layer whose file is written mounts once its url arrives', async (
 	live.layers = [population(URL) as never];
 	await vi.waitFor(() => expect(relief()).not.toBeNull());
 	expect(relief()?.getAttribute('data-layer')).toContain(URL);
+});
+
+test("a raster layer answers the hover from its url on, before its TileJSON's classes", async () => {
+	vi.mocked(fetch).mockImplementation(() => new Promise(() => {}));
+	const hover = new SvelteMap<string, HoverLayer>();
+	render(Harness, {
+		props: {
+			client: new QueryClient(),
+			editor: ManifestLayers as never,
+			props: { projectId: 'p', layers: [population(URL) as never], hover }
+		}
+	});
+	await vi.waitFor(() => expect([...hover.keys()]).toEqual([`value-raster:${URL}:relief`]));
 });

@@ -51,11 +51,15 @@
 	const card = (f: HoveredFeature | null) =>
 		f?.layer.tooltip ? { ...f, tooltip: f.layer.tooltip } : null;
 	// No hover card on the pinned feature: a tap is a move and a click, and the pinned
-	// card already says it.
-	const hoverCard = $derived(sameFeature(hover.current, hover.pinned) ? null : card(hover.current));
+	// card already says it. Nor on the one under that message.
 	const pinCard = $derived(card(hover.pinned));
 	// A value that could not be loaded is said where it was asked for, as a card.
 	const unavailable = $derived(hover.missed?.why === 'unavailable' ? hover.missed : null);
+	const hoverCard = $derived(
+		sameFeature(hover.current, hover.pinned ?? unavailable?.over ?? null)
+			? null
+			: card(hover.current)
+	);
 
 	// What a screen reader hears when a card is pinned: the card's text in reading order.
 	const pinnedText = $derived(

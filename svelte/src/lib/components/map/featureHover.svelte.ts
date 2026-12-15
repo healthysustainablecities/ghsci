@@ -8,6 +8,7 @@
 // `hover`, painted by `layers/paint.ts`; `MapHover` outlines a placed one), and is
 // the only writer of the cursor.
 import type { Map as MlMap, MapMouseEvent, PointLike } from 'maplibre-gl';
+import { untrack } from 'svelte';
 
 import type { TooltipDescriptor } from './tooltip';
 
@@ -18,8 +19,12 @@ export interface HoverLayer {
 	/** For a layer MapLibre cannot hit-test (a value raster): what is at a place,
 	 *  null for nothing, undefined while the answer is not ready, and then `wake` is
 	 *  called when it is, or `Unavailable` when it could not be loaded. It takes its
-	 *  turn in draw order with the hit-tested layers. */
+	 *  turn in draw order with the hit-tested layers. It registers from the moment it is
+	 *  to be shown: until it is on the map, its answer is not ready. */
 	at?: (lngLat: [number, number], wake: () => void) => PlacedHit | Unavailable | null | undefined;
+	/** The layer a placed one goes under: its turn while it is not on the map yet, and
+	 *  what tells the raster that takes its place from one that is hidden. */
+	beforeId?: string;
 	/** What a hit reports, or null for a miss so the layer below gets its turn:
 	 *  an unpainted result cell must not hide the input layer under it. Defaults
 	 *  to the feature's own properties. */
@@ -81,8 +86,13 @@ export interface FeatureHover {
 	readonly updating: boolean;
 	/** Why the last read gave no card, and where it was made: Enter found `nothing` at
 	 *  the centre of the map, or the value there (or of the pinned card) was
-	 *  `unavailable`, which a tap is told too, until it can be read. */
-	readonly missed: { why: 'nothing' | 'unavailable'; lngLat: [number, number] } | null;
+	 *  `unavailable`, which a tap is told too, until it can be read; `over` is the
+	 *  feature below that one, whose hover card would cover the message. */
+	readonly missed: {
+		why: 'nothing' | 'unavailable';
+		lngLat: [number, number];
+		over?: HoveredFeature | null;
+	} | null;
 	/** How many times the map has answered Enter, or said a value was unavailable:
 	 *  the same answer again is news. */
 	readonly reads: number;
@@ -133,8 +143,16 @@ export function createFeatureHover(
 	// The registrations changed, and the placed ones have not been read since.
 	let changed = false;
 	$effect(() => {
-		void [...opts.layers()];
+		const registered = [...opts.layers().values()];
 		changed = true;
+		untrack(() => {
+			// A raster hidden, or that could not be had, and none in its place: nothing
+			// is coming for its card.
+			const slot = pinned?.layer.at && updating ? pinned.layer : null;
+			if (slot && !registered.some((layer) => layer.at && layer.beforeId === slot.beforeId))
+				pinned = null;
+			getMap()?.triggerRepaint();
+		});
 	});
 	// Where the pointer rests, for a hit-test with no move: none while it is off the
 	// map, the camera is moving under it, or the cards were dismissed.
@@ -173,18 +191,23 @@ export function createFeatureHover(
 			const tested = ids.filter((id) => !layers.get(id)!.at);
 			const hits = tested.length ? map.queryRenderedFeatures(point, { layers: tested }) : [];
 			const picked = pickTopmost(hits, layers);
-			// A placed layer registers only while it shows.
-			const placed = ids.filter((id) => layers.get(id)!.at);
+			// A placed layer registers only while it shows, or is about to.
+			const placed = placedIds();
 			let pending = false;
 			let retryAt: number | undefined;
 			// Draw order decides between the two kinds: topmost first.
 			const order = map.getLayersOrder();
 			const floor = picked ? order.indexOf(picked.layerId) : -1;
+			const turn = (id: string) => {
+				if (map.getLayer(id)) return order.indexOf(id);
+				const above = order.indexOf(layers.get(id)!.beforeId ?? '');
+				return above < 0 ? Infinity : above - 0.5;
+			};
 			const { lng, lat } = placed.length ? map.unproject(point) : { lng: 0, lat: 0 };
-			for (const id of placed.sort((a, b) => order.indexOf(b) - order.indexOf(a))) {
-				if (order.indexOf(id) < floor) break;
+			for (const id of placed.sort((a, b) => turn(b) - turn(a))) {
+				if (turn(id) < floor) break;
 				const layer = layers.get(id)!;
-				const hit = layer.at!([lng, lat], retestPlaced);
+				const hit = map.getLayer(id) ? layer.at!([lng, lat], retestPlaced) : undefined;
 				if (hit === undefined) pending = true;
 				else if (hit && 'retryAt' in hit) retryAt = Math.min(hit.retryAt, retryAt ?? Infinity);
 				else if (hit)
@@ -259,7 +282,11 @@ export function createFeatureHover(
 			if (pending) return;
 			if (retryAt !== undefined) {
 				if (waiting || !updating) return;
-				missed = { why: 'unavailable', lngLat: pinned.lngLat };
+				missed = {
+					why: 'unavailable',
+					lngLat: pinned.lngLat,
+					over: picked && { ...picked, lngLat: pinned.lngLat }
+				};
 				pinned = null;
 				reads += 1;
 				return;
@@ -298,7 +325,8 @@ export function createFeatureHover(
 			const unavailable = retryAt !== undefined;
 			pinned = !unavailable && picked?.layer.tooltip ? { ...picked, lngLat } : null;
 			pinRetry.reset();
-			if (unavailable) missed = { why: 'unavailable', lngLat };
+			if (unavailable)
+				missed = { why: 'unavailable', lngLat, over: picked && { ...picked, lngLat } };
 			else if (enter && !pinned) missed = { why: 'nothing', lngLat };
 			if (enter || unavailable) reads += 1;
 		};
@@ -330,13 +358,17 @@ export function createFeatureHover(
 		// again, or a new registration's. It is not read off the screen, so it does not
 		// wait for `idle`, which never comes while any tile in view hangs.
 		const retestPlaced = () => {
-			if (!attached || !placedIds().some((id) => map.getLayer(id))) return;
+			if (!attached) return;
 			retest();
 			pinTest(false);
 		};
+		// Once per change, and again as each new raster comes onto the map.
+		let coming = 0;
 		const onRender = () => {
-			if (!changed || !placedIds().every((id) => map.getLayer(id))) return;
+			const missing = placedIds().filter((id) => !map.getLayer(id)).length;
+			if (!changed && missing === coming) return;
 			changed = false;
+			coming = missing;
 			retestPlaced();
 		};
 		// The camera moved: a read waiting for its answer would land somewhere else.

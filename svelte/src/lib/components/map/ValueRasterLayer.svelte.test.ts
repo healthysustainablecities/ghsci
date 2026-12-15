@@ -79,7 +79,11 @@ afterEach(() => vi.restoreAllMocks());
 const mount = (props: Record<string, unknown>) => {
 	const live = $state<Record<string, unknown>>({ url: urlOf('a'), scale, ...props });
 	render(Harness, {
-		props: { client: new QueryClient(), editor: ValueRasterLayer as never, props: live }
+		props: {
+			client: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+			editor: ValueRasterLayer as never,
+			props: live
+		}
 	});
 	return live;
 };
@@ -142,7 +146,7 @@ test('hover reports the cell value at its centre', async () => {
 	const hover = new SvelteMap<string, HoverLayer>();
 	const tooltip = { fields: [{ key: 'v', label: 'Value' }] };
 	mount({ hover, tooltip });
-	await vi.waitFor(() => expect(hover.size).toBe(1));
+	await vi.waitFor(() => expect(relief()).not.toBeNull());
 	const [layer] = hover.values();
 	expect(layer.tooltip).toEqual(tooltip);
 	// Cell row 30, col 40: west 10.40, north 49.70; its centre is 10.405, 49.695.
@@ -162,13 +166,27 @@ test('hover reports the cell value at its centre', async () => {
 test('a cell left transparent reports nothing', async () => {
 	const hover = new SvelteMap<string, HoverLayer>();
 	mount({ hover, tooltip: { fields: [] }, transparentBelow: PAINTED + 1 });
-	await vi.waitFor(() => expect(hover.size).toBe(1));
+	await vi.waitFor(() => expect(relief()).not.toBeNull());
 	const [layer] = hover.values();
 	// Another tile than the test above read: the cache keeps tiles between tests.
 	const wake = vi.fn();
 	expect(layer.at!([10.9071, 49.6912], wake)).toBeUndefined();
 	await vi.waitFor(() => expect(wake).toHaveBeenCalled());
 	expect(layer.at!([10.9071, 49.6912], wake)).toBeNull();
+});
+
+test('it takes its place in the hover before its TileJSON is in, and leaves if that fails', async () => {
+	let answer = (_response: Response) => {};
+	vi.mocked(fetch).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+	const hover = new SvelteMap<string, HoverLayer>();
+	mount({ hover, tooltip: { fields: [] }, beforeId: 'mark' });
+	await vi.waitFor(() => expect(hover.size).toBe(1));
+	const [layer] = hover.values();
+	expect(layer.beforeId).toBe('mark');
+	expect(layer.at!([10.4071, 49.6912], () => {})).toBeUndefined();
+	await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+	answer(new Response('{}', { status: 404 }));
+	await vi.waitFor(() => expect(hover.size).toBe(0));
 });
 
 test('a hidden layer takes no hover', async () => {

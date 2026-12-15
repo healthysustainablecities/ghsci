@@ -79,6 +79,8 @@ export function layerGeojsonQuery(
  *  init. */
 export function useRasterTileJson(url: () => string | null): {
 	readonly data: RasterTileJson | undefined;
+	/** Asked for and not to be had. */
+	readonly failed: boolean;
 } {
 	const queryClient = useQueryClient();
 	const query = createQuery(() => ({
@@ -100,6 +102,9 @@ export function useRasterTileJson(url: () => string | null): {
 			return current
 				? queryClient.getQueryData<RasterTileJson>(queryKeys.rasterTileJson(current))
 				: undefined;
+		},
+		get failed() {
+			return query.isError;
 		}
 	};
 }

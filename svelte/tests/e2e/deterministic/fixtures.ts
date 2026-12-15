@@ -108,6 +108,10 @@ const EXPECTED_CONSOLE_ERRORS: { pattern: RegExp; reason: string }[] = [
 		reason: 'the refused-layer journey refuses the open-space layer, and the map says so'
 	},
 	{
+		pattern: /status of 404 .*\/rasters\/[0-9a-f]{64}\.json\)$/,
+		reason: 'the failed-raster journey answers a TileJSON with 404'
+	},
+	{
 		pattern: /status of 503 .*\/rasters\/[0-9a-f]{64}\/\d+\/\d+\/\d+\.png\)$/,
 		reason: 'the unavailable-value journey answers the value tiles with 503'
 	}

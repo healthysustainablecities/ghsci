@@ -29,19 +29,18 @@
 		tileJson.data &&
 			rasterLayerPaint(layer, tileJson.data.percentiles, prefsStore.prefs, projectStore.config)
 	);
+	const tooltip = $derived(rasterTooltip(layer));
 	const opacity = $derived(
 		resolveLayerStyle(layer.type_slug, layer.color, prefsStore.prefs).opacity
 	);
 </script>
 
-{#if paint?.scale}
-	<ValueRasterLayer
-		{url}
-		scale={paint.scale}
-		transparentBelow={paint.transparentBelow}
-		{opacity}
-		{beforeId}
-		tooltip={rasterTooltip(layer)}
-		{hover}
-	/>
-{/if}
+<ValueRasterLayer
+	{url}
+	scale={paint?.scale ?? null}
+	transparentBelow={paint?.transparentBelow}
+	{opacity}
+	{beforeId}
+	{tooltip}
+	{hover}
+/>

@@ -104,7 +104,9 @@ describe('createFeatureHover', () => {
 	const removeFeatureState = vi.fn();
 	const map = {
 		on: (ev: string, cb: (e: unknown) => void) => (handlers[ev] = cb),
-		off: () => {},
+		off: (ev: string, cb: (e: unknown) => void) => {
+			if (handlers[ev] === cb) delete handlers[ev];
+		},
 		getLayer: (id: string) => (absent.has(id) ? undefined : { id }),
 		queryRenderedFeatures: (point: unknown, { layers }: { layers: string[] }) => {
 			queried = point;
@@ -121,7 +123,7 @@ describe('createFeatureHover', () => {
 		// in view settled fires `idle`.
 		triggerRepaint: () => {
 			handlers.render?.({});
-			if (settled) handlers.idle({});
+			if (settled) handlers.idle?.({});
 		},
 		getSource: (id: string) => (sources.has(id) ? { id } : undefined),
 		setFeatureState,
@@ -139,6 +141,7 @@ describe('createFeatureHover', () => {
 		sources = new Set(['region', 'grid_cell', RESULT.split(':')[0]]);
 		layers = LAYERS;
 		settled = true;
+		absent.clear();
 		projected = { x: 1, y: 1 };
 		placeAt = () => ({ lng: 5, lat: 6 });
 		setFeatureState.mockClear();
@@ -489,6 +492,8 @@ describe('createFeatureHover', () => {
 			enter();
 			expect(text(screen, 'pinned')).toBe('none');
 			expect(text(screen, 'missed')).toBe('unavailable');
+			// What it covers is known, so its hover card can be left out.
+			expect(text(screen, 'missedOver')).toMatch(/^grid_cell:fill/);
 		});
 
 		it('a still pointer gets its card once the tile can be had again', async () => {
@@ -717,6 +722,71 @@ describe('createFeatureHover', () => {
 			absent.clear();
 			frame();
 			expect(text(screen, 'pinned')).toBe('raster:b {"v":2}');
+		});
+
+		it('in the gap before it is drawn, nothing under it is read in its place', async () => {
+			// Registered at once, its place known by the layer it goes under.
+			const coming: HoverLayer = { ...cell(2), beforeId: 'mark' };
+			order = ['ndvi', 'raster:a', 'mark'];
+			layers = new Map([
+				['ndvi', cell(7)],
+				['raster:a', cell(1)]
+			]);
+			settled = true;
+			const screen = await mount();
+			click();
+			move();
+			layers = new Map([
+				['ndvi', cell(7)],
+				['raster:b', coming]
+			]);
+			absent.add('raster:b');
+			order = ['ndvi', 'mark'];
+			frame();
+			expect(text(screen, 'pinned')).toBe('raster:a {"v":1}');
+			expect(text(screen, 'updating')).toBe('true');
+			// A hover is never an old value.
+			expect(text(screen, 'hovered')).toBe('ndvi {"v":7}');
+			absent.clear();
+			order = ['ndvi', 'raster:b', 'mark'];
+			settled = false;
+			frame();
+			expect(text(screen, 'pinned')).toBe('raster:b {"v":2}');
+		});
+
+		it('a raster still to come under the one shown does not hold a read back', async () => {
+			order = ['under', 'raster:a', 'mark'];
+			absent.add('ndvi');
+			layers = new Map([
+				['ndvi', { ...cell(7), beforeId: 'under' }],
+				['raster:a', cell(1)]
+			]);
+			const screen = await mount();
+			click();
+			expect(text(screen, 'pinned')).toBe('raster:a {"v":1}');
+		});
+
+		it('a card whose layer is hidden closes, whatever hangs under it', async () => {
+			const under = { ...hanging(), beforeId: 'under' };
+			order = ['ndvi', 'under', 'raster:a', 'mark'];
+			layers = new Map([
+				['ndvi', under],
+				['raster:a', { ...cell(1), beforeId: 'mark' }]
+			]);
+			const screen = await mount();
+			click();
+			expect(text(screen, 'pinned')).toBe('raster:a {"v":1}');
+			layers = new Map([['ndvi', under]]);
+			expect(text(screen, 'pinned')).toBe('none');
+		});
+
+		it('a read waiting for a raster that cannot be had is answered', async () => {
+			layers = new Map([['raster:a', { tooltip: { fields: [] }, at: () => undefined }]]);
+			const screen = await mount();
+			keys.keydown({ key: 'Enter', defaultPrevented: false, preventDefault: () => {} });
+			expect(text(screen, 'missed')).toBe('none');
+			layers = new Map();
+			expect(text(screen, 'missed')).toBe('nothing');
 		});
 
 		it('a half-loaded frame does not close the card of a hit-tested feature', async () => {

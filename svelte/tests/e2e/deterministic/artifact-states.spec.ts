@@ -351,9 +351,9 @@ async function projector(page: Page): Promise<(lngLat: [number, number]) => Poin
 /** The analysis page on the grid, once the map has framed it and painted fresh
  *  food over it, class by class: where `at` puts each cell is where it is drawn,
  *  and a pointer moved now is not lost to the camera's landing. */
-async function openGrid(page: Page, requests?: string[]) {
+async function openGrid(page: Page, requests?: string[], scenario = ARTIFACT_SCENARIOS.current) {
 	await preserveDrawing(page);
-	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current, requests);
+	await installArtifactFixture(page, scenario, requests);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 	const at = await projector(page);
 	const colours = await legendColours(page, FRESH_FOOD);
@@ -546,6 +546,121 @@ test('a pinned card says it is being updated while every value tile hangs, then 
 		timeout: 30_000
 	});
 	await expect(live).toHaveText('The value here could not be loaded. Try again.');
+});
+
+const isTileJson = (url: URL) => /\/rasters\/[0-9a-f]{64}\.json$/.test(url.pathname);
+
+for (const ndvi of [false, true])
+	test(`a pinned card waits for the new metric's raster${ndvi ? ', not reading the one under it' : ''}`, async ({
+		page
+	}) => {
+		const at = await openGrid(page, undefined, ARTIFACT_SCENARIOS.current_satellite);
+		if (ndvi) {
+			await page.getByRole('button', { name: 'Input layers' }).click();
+			const idles = await mapIdles(page);
+			await page.getByRole('checkbox', { name: 'Show NDVI, year' }).check();
+			await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
+			await page.getByRole('button', { name: 'Indicators' }).click();
+		}
+		const cell = GRID_FIXTURE.cells.find(({ row, col }) => row === 4 && col === 5)!;
+		const point = at(gridPoint(cell.col + 0.5, cell.row + 0.5));
+		await page.mouse.click(point.x, point.y);
+		await page.mouse.move(0, 0);
+		const card = page.getByTestId('feature-tooltip');
+		await expect(card).toContainText(FRESH_FOOD);
+
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		await page.route(isTileJson, async (route) => {
+			await held;
+			await route.fallback();
+		});
+		await pickMetric(page, TRANSIT);
+		// The old raster goes, and the map settles without the new one.
+		await expect(card).toContainText('This value is being updated.');
+		await page.waitForTimeout(1_000);
+		await expect(card).toContainText('This value is being updated.');
+		await expect(card).toContainText(FRESH_FOOD);
+		release();
+		await expect
+			.poll(() => tooltipValue(page, TRANSIT))
+			.toBe(cell.values.access_to_public_transport);
+		await expect(card).not.toContainText('This value is being updated.');
+	});
+
+test("a pinned card closes when the new metric's raster cannot be had", async ({ page }) => {
+	const at = await openGrid(page);
+	const point = at(gridPoint(SAMPLED[5].col + 0.5, SAMPLED[5].row + 0.5));
+	await page.mouse.click(point.x, point.y);
+	await page.mouse.move(0, 0);
+	const card = page.getByTestId('feature-tooltip');
+	await expect(card).toContainText(FRESH_FOOD);
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(isTileJson, async (route) => {
+		await held;
+		await route.fulfill({ status: 404, json: { detail: 'No such raster.' } });
+	});
+	await pickMetric(page, TRANSIT);
+	await page.waitForTimeout(1_000);
+	await expect(card).toContainText('This value is being updated.');
+	release();
+	await expect(card).toHaveCount(0);
+});
+
+test('hiding the result closes its card, though its tiles hang', async ({ page }) => {
+	const at = await openGrid(page);
+	const point = at(gridPoint(SAMPLED[5].col + 0.5, SAMPLED[5].row + 0.5));
+	await page.mouse.click(point.x, point.y);
+	await page.mouse.move(0, 0);
+	const card = page.getByTestId('feature-tooltip');
+	await expect(card).toContainText(FRESH_FOOD);
+	await page.route(
+		(url) => GRID_TILE.test(url.pathname),
+		() => {}
+	);
+	await pickMetric(page, TRANSIT);
+	await expect(card).toContainText('This value is being updated.');
+	await page
+		.getByTestId('results-legend')
+		.getByRole('button', { name: 'Hide indicator layer' })
+		.click();
+	await expect(card).toHaveCount(0);
+	// Shown again for the page's accessibility audit: a hidden legend is dimmed.
+	await page
+		.getByTestId('results-legend')
+		.getByRole('button', { name: 'Show indicator layer' })
+		.click();
+});
+
+test('the message that a value could not be loaded is the only card, over a park too', async ({
+	page
+}) => {
+	const at = await openGrid(page, undefined, {
+		...ARTIFACT_SCENARIOS.current,
+		openSpaces: 4
+	});
+	await page.getByRole('button', { name: 'Input layers' }).click();
+	await page.getByRole('checkbox', { name: 'Show Open spaces' }).check();
+	// Switched on later it is drawn on top; after a reload it is under the result.
+	await page.reload();
+	await expect(page.getByTestId('results-legend')).toBeVisible();
+	await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
+	const point = at(gridPoint(1.5, 2.5));
+	const card = page.getByTestId('feature-tooltip');
+
+	await page.route(
+		(url) => GRID_TILE.test(url.pathname),
+		(route) => route.fulfill({ status: 503 })
+	);
+	await page.mouse.click(point.x, point.y);
+	const message = 'The value here could not be loaded. Try again.';
+	await expect(card.filter({ hasText: message })).toHaveCount(1);
+	await expect(card).toHaveCount(1);
+	// Still over the same park.
+	await page.mouse.move(point.x + 4, point.y + 4);
+	await page.waitForTimeout(300);
+	await expect(card).toHaveText(message);
 });
 
 test('a pointer that slides onto its own hover card reads the cell under it', async ({ page }) => {

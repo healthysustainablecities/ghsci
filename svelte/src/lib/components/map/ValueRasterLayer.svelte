@@ -34,7 +34,8 @@
 	}: {
 		/** The raster's TileJSON. */
 		url: string;
-		scale: ChoroplethScale;
+		/** Null until it is known: nothing is painted. */
+		scale: ChoroplethScale | null;
 		/** Values below this are not painted. */
 		transparentBelow?: number | null;
 		opacity?: number;
@@ -55,16 +56,20 @@
 	const tj = $derived(tileJson.data);
 	const id = $derived(`value-raster:${url}`);
 
-	// A cell left transparent has no value to report: the card never disagrees
-	// with the colour under the pointer.
+	// Registered as soon as it is to be shown, so nothing under it is read in its
+	// place while its TileJSON is fetched: until then its answer is not ready. A cell
+	// left transparent has no value to report: the card never disagrees with the colour
+	// under the pointer.
 	$effect(() => {
 		const facts = tj;
 		const layerId = `${id}:relief`;
-		if (!hover || !tooltip || !facts || !visible) return;
-		const floor = transparentBelow == null ? 1 : codeOf(transparentBelow, facts);
+		if (!hover || !tooltip || !visible || tileJson.failed || (facts && !scale)) return;
+		const floor = facts && transparentBelow != null ? codeOf(transparentBelow, facts) : 1;
 		hover.set(layerId, {
 			tooltip,
+			beforeId,
 			at: (lngLat, wake) => {
+				if (!facts) return undefined;
 				const hit = rasterHit(facts, lngLat, wake);
 				if (!hit || 'retryAt' in hit) return hit;
 				if (hit.code < floor) return null;
@@ -80,7 +85,7 @@
 </script>
 
 {#key url}
-	{#if tj}
+	{#if tj && scale}
 		<RasterDEMTileSource
 			{id}
 			tiles={tj.tiles.map((tile) => window.location.origin + tile)}
