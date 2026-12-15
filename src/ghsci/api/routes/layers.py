@@ -187,7 +187,10 @@ async def get_layers_manifest(
             if scenario_id is None and built is not None:
                 cached = backend.project_layers_manifest.get(pid)
                 miss = manifest_cache_miss(
-                    cached, built, _published_tile_archives(request, pid, built)
+                    cached,
+                    built,
+                    _published_tile_archives(request, pid, built),
+                    artifact_root=resolve_paths(request, pid).artifact_root,
                 )
                 if cached is not None and miss is None:
                     return respond(
@@ -243,7 +246,10 @@ async def get_layers_manifest(
         if scenario_id is None and generation is not None:
             cached = backend.project_layers_manifest.get(pid)
             miss = manifest_cache_miss(
-                cached, generation, _published_tile_archives(request, pid, generation)
+                cached,
+                generation,
+                _published_tile_archives(request, pid, generation),
+                artifact_root=resolve_paths(request, pid).artifact_root,
             )
             if cached is not None and miss is None:
                 payload = {

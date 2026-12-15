@@ -4357,6 +4357,11 @@ export interface components {
              */
             data_state: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
             last_run?: components["schemas"]["LastRun"] | null;
+            /**
+             * Raster Keys
+             * @default []
+             */
+            raster_keys: string[];
         };
         /** LoginRequest */
         LoginRequest: {

@@ -166,6 +166,9 @@ class LayersManifestResponse(BaseModel):
     last_run: LastRun | None = None
     """The in-flight run while ``running``; otherwise the most recent run —
     powers the failed-state error text and the building-step display."""
+    raster_keys: list[str] = []
+    """The value raster each raster layer shows, whether or not its file is
+    written yet: what the manifest cache looks for on disk (``rasters_match``)."""
 
 
 class LayerFeatureCollection(BaseModel):
@@ -248,14 +251,39 @@ def tile_coverage_matches(
     }
 
 
+def _raster_key(raster_url: str) -> str:
+    """The key a manifest ``raster_url`` names (``.../rasters/{key}.json``)."""
+    return raster_url.rsplit("/", 1)[1].removesuffix(".json")
+
+
+def rasters_match(cached: Mapping[str, Any], artifact_root: Path) -> bool:
+    """Whether a cached manifest advertises exactly the raster layers whose files
+    are written. Rasters land and go under one generation: an indicator-only run
+    publishes them and a prune removes superseded ones (ADR 0027)."""
+    advertised = {
+        _raster_key(layer["raster_url"])
+        for layer in cached.get("layers", [])
+        if layer.get("raster_url")
+    }
+    directory = rasters_dir(artifact_root)
+    return advertised == {
+        key
+        for key in cached.get("raster_keys", [])
+        if (directory / f"{key}.tif").exists()
+    }
+
+
 def manifest_cache_miss(
     cached: Mapping[str, Any] | None,
     generation: MapGeneration,
     published: Mapping[str, str | None] | None,
+    *,
+    artifact_root: Path,
 ) -> str | None:
     """Why the materialized manifest ``cached`` cannot serve ``generation``, or
     ``None`` when it can. ``published`` is the generation's archives on disk
-    (``published_archives``); ``None`` skips the coverage check.
+    (``published_archives``); ``None`` skips the coverage check. The value
+    rasters in ``artifact_root`` are checked the same way (``rasters_match``).
 
     The version folds in ``manifest_schema_version``, the primary invalidation;
     re-validating the blob against the current schema is only a cheap backstop for
@@ -275,6 +303,8 @@ def manifest_cache_miss(
         return "shape_invalid"
     if published is not None and not tile_coverage_matches(cached, published):
         return "tile_coverage_changed"
+    if not rasters_match(cached, artifact_root):
+        return "rasters_changed"
     return None
 
 
@@ -342,26 +372,23 @@ def raster_tilejson_url(
     return f"/api/v1/projects/{project_id}/rasters/{key}.json"
 
 
-def _raster_url(
+def _raster_key_of(
     project_backend: ProjectBackend,
     *,
-    project_id: ProjectId,
-    artifact_root: Path,
     slug: str,
     style: LayerStyle,
     scenario_id: ScenarioId | None,
 ) -> str | None:
-    """A raster layer's TileJSON: the composite band it shows, or the grid's
+    """The value raster a raster layer shows: the composite band, or the grid's
     choropleth attribute (baseline only: the rasters are)."""
-    key: str | None = None
     if style.raster_band is not None:
         source = composite_raster_source(project_backend, slug, style.raster_band)
-        key = source[0] if source is not None else None
-    elif slug == "grid_cell" and style.choropleth_attribute and scenario_id is None:
-        key = grid_raster_key(
+        return source[0] if source is not None else None
+    if slug == "grid_cell" and style.choropleth_attribute and scenario_id is None:
+        return grid_raster_key(
             project_backend, None, attribute=style.choropleth_attribute
         )
-    return raster_tilejson_url(project_id, artifact_root, key)
+    return None
 
 
 def resolve_transport(style: LayerStyle, count: int) -> TransportHint:
@@ -423,6 +450,7 @@ def build_layers_manifest(
                 pmtiles_layers[slug_revision] = metadata
 
     layers: list[LayerManifestEntry] = []
+    raster_keys: list[str] = []
     for slug, style in LAYER_REGISTRY.items():
         count = counts.get(slug, 0)
         if count == 0:
@@ -436,18 +464,16 @@ def build_layers_manifest(
             if rows:
                 count = int(rows[0].attributes_json.get("n_edges") or count)
         transport = resolve_transport(style, count)
-        raster_url = (
-            _raster_url(
-                project_backend,
-                project_id=project_id,
-                artifact_root=artifact_root,
-                slug=slug,
-                style=style,
-                scenario_id=scenario_id,
+        raster_key = (
+            _raster_key_of(
+                project_backend, slug=slug, style=style, scenario_id=scenario_id
             )
             if transport == "raster"
             else None
         )
+        if raster_key is not None:
+            raster_keys.append(raster_key)
+        raster_url = raster_tilejson_url(project_id, artifact_root, raster_key)
         if style.raster_band is not None and raster_url is None:
             # A composite that found no scene, or whose band is not linked yet,
             # has nothing to draw. Population stays listed: its counts and stats.
@@ -519,6 +545,7 @@ def build_layers_manifest(
         layers=layers,
         data_state=data_state,
         last_run=last_run,
+        raster_keys=raster_keys,
     )
 
 
@@ -553,6 +580,7 @@ __all__ = [
     "feature_collection",
     "manifest_cache_miss",
     "raster_tilejson_url",
+    "rasters_match",
     "resolve_transport",
     "tile_coverage_matches",
 ]

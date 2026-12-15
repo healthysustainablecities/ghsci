@@ -13,6 +13,7 @@ tiles were generated per viewport from then on).
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -180,23 +181,25 @@ def test_a_revision_counts_only_while_its_archive_exists(
 
 
 def test_cache_miss_names_the_first_check_that_fails(
-    generation: MapGeneration,
+    generation: MapGeneration, tmp_path: Path
 ) -> None:
-    """no_row, then version_mismatch, shape_invalid, tile_coverage_changed; no
-    archive listing (``None``) skips the coverage check."""
+    """no_row, then version_mismatch, shape_invalid, tile_coverage_changed,
+    rasters_changed; no archive listing (``None``) skips the coverage check."""
     hit = LayersManifestResponse(
         project_id="p", version=generation.version, has_data=True, layers=[]
     ).model_dump(mode="json")
+    miss = partial(manifest_cache_miss, artifact_root=tmp_path)
 
-    assert manifest_cache_miss(None, generation, {}) == "no_row"
-    assert manifest_cache_miss({"version": "old"}, generation, {}) == "version_mismatch"
-    assert manifest_cache_miss({**hit, "bogus": 1}, generation, {}) == "shape_invalid"
-    assert (
-        manifest_cache_miss(hit, generation, {"sample_point": None})
-        == "tile_coverage_changed"
-    )
-    assert manifest_cache_miss(hit, generation, {}) is None
-    assert manifest_cache_miss(hit, generation, None) is None
+    assert miss(None, generation, {}) == "no_row"
+    assert miss({"version": "old"}, generation, {}) == "version_mismatch"
+    assert miss({**hit, "bogus": 1}, generation, {}) == "shape_invalid"
+    assert miss(hit, generation, {"sample_point": None}) == "tile_coverage_changed"
+    assert miss({**hit, "raster_keys": ["k"]}, generation, {}) is None
+    (tmp_path / "rasters").mkdir()
+    (tmp_path / "rasters" / "k.tif").write_bytes(b"")
+    assert miss({**hit, "raster_keys": ["k"]}, generation, {}) == "rasters_changed"
+    assert miss(hit, generation, {}) is None
+    assert miss(hit, generation, None) is None
 
 
 def test_an_archive_the_build_does_not_make_is_not_compared(

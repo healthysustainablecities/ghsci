@@ -12019,6 +12019,14 @@
                 "type": "null"
               }
             ]
+          },
+          "raster_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Raster Keys",
+            "default": []
           }
         },
         "additionalProperties": false,

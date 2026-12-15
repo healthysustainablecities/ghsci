@@ -20,7 +20,8 @@ import numpy as np
 import pytest
 import rasterio
 
-from ghsci.api.layers_service import build_layers_manifest
+from ghsci.api.layers_service import build_layers_manifest, manifest_cache_miss
+from ghsci.api.map_generation import MapGeneration
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.loaders import LoaderRunner
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
@@ -224,7 +225,7 @@ def _cell_values(city: dict[str, Any], path: Path, band: int) -> dict[Any, float
     return out
 
 
-def test_each_grid_result_set_gets_one_cog_named_by_its_key(
+def test_each_grid_result_set_gets_one_geotiff_named_by_its_key(
     city: dict[str, Any],
 ) -> None:
     keys = publish_rasters(city["pb"], city["root"])
@@ -455,6 +456,45 @@ def test_population_and_composites_carry_tilejson_urls(city: dict[str, Any]) -> 
     assert by_slug["ndvi_year"].raster_url == (
         f"/api/v1/projects/{pid}/rasters/{composite}.json"
     )
+
+
+def test_cached_manifest_follows_the_rasters_on_disk(city: dict[str, Any]) -> None:
+    """The manifest cache is keyed by data-prep generation, but rasters land and go
+    under it: an indicator-only run publishes them, a prune removes them."""
+    _seed_composite(city)
+    root, pid = city["root"], city["project_id"]
+    generation = MapGeneration(
+        config_hash="a" * 64, apply_run_id=uuid4(), schema_version="b" * 12
+    )
+
+    def cache() -> dict[str, Any]:
+        return build_layers_manifest(
+            city["pb"], project_id=pid, artifact_root=root, generation=generation
+        ).model_dump(mode="json")
+
+    def miss(cached: dict[str, Any]) -> str | None:
+        return manifest_cache_miss(cached, generation, None, artifact_root=root)
+
+    before = cache()
+    assert miss(before) is None
+    keys = publish_rasters(city["pb"], city["root"])
+    assert miss(before) == "rasters_changed"
+
+    after = cache()
+    assert miss(after) is None
+    population = grid_raster_key(city["pb"], None, attribute="population_total")
+    by_slug = {layer["type_slug"]: layer for layer in after["layers"]}
+    assert by_slug["grid_cell"]["raster_url"].endswith(f"/{population}.json")
+    assert by_slug["ndvi_year"]["raster_url"] is not None
+
+    assert population is not None
+    prune_rasters(root, keys - {population})
+    assert miss(after) == "rasters_changed"
+    rebuilt = cache()
+    assert miss(rebuilt) is None
+    assert {layer["type_slug"]: layer for layer in rebuilt["layers"]}["grid_cell"][
+        "raster_url"
+    ] is None
 
 
 def _map_indicators(

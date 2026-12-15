@@ -225,7 +225,12 @@ def _layers(
     manifest: LayersManifestResponse | None = None
     if generation is not None:
         cached = backend.project_layers_manifest.get(project_id)
-        if manifest_cache_miss(cached, generation, published) is None:
+        if (
+            manifest_cache_miss(
+                cached, generation, published, artifact_root=artifact_root
+            )
+            is None
+        ):
             manifest = LayersManifestResponse.model_validate(cached)
 
     if (
