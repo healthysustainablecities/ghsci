@@ -12,9 +12,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, InstanceOf
 
 from ghsci.domain import SourceUpdateMode
+from ghsci.storage.grid_layers import GridLayerWrite
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -107,8 +108,8 @@ class StandardizedAsset(BaseModel):
 class CuratedWriteBatch(BaseModel):
     """Output of a loader's ``to_curated`` / ``derive_*`` step.
 
-    Carries features, observations, and relationships that must be
-    written **atomically** to ``curated.*``. Per
+    Carries features, observations, relationships and grid layers that
+    must be written **atomically** to ``curated.*``. Per
     ``05_DATA_PIPELINE.md`` "CuratedWriteBatch with relationships":
     grid_cell features and their containment relationships to the
     parent region land in one batch so the closure table stays
@@ -120,6 +121,8 @@ class CuratedWriteBatch(BaseModel):
     features: list[FeatureWrite] = []
     observations: list[ObservationWrite] = []
     relationships: list[RelationshipWrite] = []
+    grid_layers: list[InstanceOf[GridLayerWrite]] = []
+    """The values on the grid, one write per key (ADR 0028)."""
     retired_observation_scopes: list[tuple[str, str]] = []
     """``(feature type, attribute key)`` this run leaves with no current value. An
     empty batch replaces nothing, so a loader whose rows sit on features other loaders

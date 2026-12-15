@@ -8,7 +8,8 @@ composition lives here once, over the ports plus ``unit_of_work()``.
 The ordering IS the domain logic: features first, then the two
 retire-orphans sweeps, then the dependent rows — because an observation or
 edge whose feature was just retired must not outlive it, and the sweeps can
-only see which features survived after they are written. The resolver maps a
+only see which features survived after they are written. The grid layers come
+last, on the grid recorded by an earlier step. The resolver maps a
 batch's PROVISIONAL feature ids to the ids actually persisted, so dependent
 rows point at the right rows even when a feature was replaced under a fresh
 id. ``unit_of_work()`` makes it one transaction on either engine (DuckDB's
@@ -30,6 +31,7 @@ from ghsci.storage._batch_resolver import (
     resolve_observation_writes,
     resolve_relationship_writes,
 )
+from ghsci.storage.grid_layers import is_grid_layer
 
 __all__ = ["apply_row_batch", "record_grid", "writes_grid"]
 
@@ -101,6 +103,11 @@ def apply_row_batch(backend: Any, batch: Any) -> LazyApplied:
         relationships = backend.feature_relationship.bulk_upsert_current_relationships(
             resolve_relationship_writes(batch.relationships, ref_map)
         )
+        backend.grid_layers.retire(
+            [k for t, k in batch.retired_observation_scopes if is_grid_layer(t, k)]
+        )
+        for layer in batch.grid_layers:
+            backend.grid_layers.put(layer)
     return LazyApplied(
         {
             "features": lambda: features,

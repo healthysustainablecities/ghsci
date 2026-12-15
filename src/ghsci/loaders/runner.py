@@ -67,6 +67,7 @@ from ghsci.loaders.types import (
 )
 from ghsci.performance import current_task_performance
 from ghsci.storage.curated_batch import LazyApplied
+from ghsci.storage.grid_layers import is_grid_layer
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -80,9 +81,11 @@ _log = logging.getLogger(__name__)
 # Observation and relationship digests ride in the manifest's digest map (no schema
 # change, so both storage engines get them): ``observation:<feature type>:<attribute
 # key>`` and ``relationship:<child feature type>:<kind>``. A key may itself contain
-# ":", so parse with ``split(":", 2)``.
+# ":", so parse with ``split(":", 2)``. ``grid_layer:<attribute key>`` is the digest
+# of a layer the step wrote, "" for one it left absent.
 _OBSERVATION_DIGEST_PREFIX = "observation:"
 _RELATIONSHIP_DIGEST_PREFIX = "relationship:"
+_GRID_LAYER_DIGEST_PREFIX = "grid_layer:"
 
 
 def _observation_pairs(batch: Any, columnar: bool) -> set[tuple[str, str]] | None:
@@ -163,10 +166,10 @@ def _output_identity(
 ) -> str | None:
     """What a loader stored, as its consumers' reuse keys read it: the digests
     of its output manifest (one per produced feature type, observation and
-    relationship scope), which move only when its stored rows do.
+    relationship scope, and grid layer), which move only when what it stored does.
 
     ``None`` when there is no such answer, and its consumers key on its run:
-    nothing was digested (no rows, or the manifest write failed), or it also
+    nothing was digested (an empty batch, or the manifest write failed), or it also
     wrote files its consumers read by path (osm's PBF and GeoParquet), which no
     digest describes."""
     if not digests or std_asset is not None or raw_asset is not None:
@@ -717,10 +720,9 @@ class LoaderRunner:
         """Persist what this succeeded run produced (see migration 0011), and
         return its digests (``None`` when the write failed).
 
-        The per-type feature digests and the per-(type, attribute) observation
-        digests are computed AFTER persist, so they describe exactly the
+        The digests are read AFTER persist, so they describe exactly the
         canonical state a later identical apply must find to trust the
-        manifest."""
+        manifest. A layer that cannot be read back leaves no manifest."""
         try:
             from ghsci.loaders.columnar import ColumnarCuratedBatch as _Col
             from ghsci.storage.interfaces.loader_manifest import LoaderOutputManifest
@@ -771,6 +773,8 @@ class LoaderRunner:
                         relationship_kind=cast(Any, kind), child_type_slug=type_slug
                     )
                 )
+            if isinstance(batch, CuratedWriteBatch):
+                digests |= self._grid_layer_digests(batch)
             self._backend.loader_manifest.commit_manifest(
                 LoaderOutputManifest(
                     ingestion_run_id=str(ingestion_run_id),
@@ -802,6 +806,22 @@ class LoaderRunner:
                 exc_info=True,
             )
             return None
+        return digests
+
+    def _grid_layer_digests(self, batch: CuratedWriteBatch) -> dict[str, str]:
+        """The store's digest of each layer ``batch`` wrote, "" for each it retired.
+        Raises when a written layer is not there."""
+        digests = {
+            f"{_GRID_LAYER_DIGEST_PREFIX}{key}": ""
+            for type_slug, key in batch.retired_observation_scopes
+            if is_grid_layer(type_slug, key)
+        }
+        for layer in batch.grid_layers:
+            key = layer.attribute_key
+            digest = self._backend.grid_layers.digest(key)
+            if digest is None:
+                raise RuntimeError(f"the grid layer {key!r} was not stored")
+            digests[f"{_GRID_LAYER_DIGEST_PREFIX}{key}"] = digest
         return digests
 
     # Sole ``batch.features`` consumer downstream is the region bbox helper
@@ -1169,6 +1189,10 @@ class LoaderRunner:
                 current = self._backend.feature_relationship.digest_current_relationship_lineage(
                     relationship_kind=cast(Any, kind), child_type_slug=type_slug
                 )
+            elif key.startswith(_GRID_LAYER_DIGEST_PREFIX):
+                # A missing file is a mismatch, as a missing row is.
+                layer_key = key.removeprefix(_GRID_LAYER_DIGEST_PREFIX)
+                current = self._backend.grid_layers.digest(layer_key) or ""
             else:
                 type_slug = key
                 current = self._backend.feature.digest_current_features(
