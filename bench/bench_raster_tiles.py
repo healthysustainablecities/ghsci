@@ -17,8 +17,9 @@ runs it) and, for each N in ``--users``, runs N simulated users for
            and repeats with the next layer. Every layer is a new hard link of
            the mean or weighted file under a new key, so every tile is a cold
            render (no tile cache hit), the worst case.
-  other  — one more client calls ``GET /api/v1/projects`` every 100 ms; its
-           latency p50 and max is the "rest of the API stays responsive" number.
+  other  — one more client, on its own thread, calls ``GET /api/v1/projects``
+           every 100 ms; its latency p50 and max is the "rest of the API stays
+           responsive" number.
 
 Prints one JSON line per N, and a table. Nothing is kept: the data dir is
 deleted and the server stopped on exit.
@@ -174,14 +175,17 @@ async def _user(
             stats.tiles += len(tiles)
 
 
-async def _other(client: httpx.AsyncClient, stop: float, stats: Stats) -> None:
-    while time.monotonic() < stop:
-        t0 = time.perf_counter()
-        response = await client.get("/api/v1/projects")
-        stats.other_ms.append((time.perf_counter() - t0) * 1000)
-        if response.status_code != 200:
-            stats.errors += 1
-        await asyncio.sleep(0.1)
+def _other(url: str, stop: float, stats: Stats) -> None:
+    """On its own thread and connection, so the users' load on this client's event
+    loop does not count as server latency."""
+    with httpx.Client(base_url=url, timeout=120) as client:
+        while time.monotonic() < stop:
+            t0 = time.perf_counter()
+            response = client.get("/api/v1/projects")
+            stats.other_ms.append((time.perf_counter() - t0) * 1000)
+            if response.status_code != 200:
+                stats.errors += 1
+            time.sleep(0.1)
 
 
 async def _run(
@@ -189,20 +193,21 @@ async def _run(
 ) -> dict[str, float | int]:
     project = str(uuid.uuid4())  # disabled auth: no project row is consulted
     stats = Stats()
-    limits = httpx.Limits(max_connections=users * PER_USER + 1)
+    limits = httpx.Limits(max_connections=max(users * PER_USER, 1))
     async with httpx.AsyncClient(base_url=url, limits=limits, timeout=120) as client:
         mine = artifacts / project / "rasters"
         mine.mkdir(parents=True)
         t0 = time.monotonic()
         stop = t0 + seconds
         await asyncio.gather(
-            _other(client, stop, stats),
+            asyncio.to_thread(_other, url, stop, stats),
             *(
                 _user(client, project, sources, mine, stop, stats, random.Random(i))  # noqa: S311
                 for i in range(users)
             ),
         )
         elapsed = time.monotonic() - t0
+    other = stats.other_ms or [math.nan]  # a run too short for one call
     return {
         "users": users,
         "seconds": round(elapsed, 1),
@@ -210,8 +215,8 @@ async def _run(
         "views_per_s": round(stats.views / elapsed, 2),
         "tiles_per_s": round(stats.tiles / elapsed, 1),
         "empty_tiles": stats.empty,
-        "other_p50_ms": round(statistics.median(stats.other_ms), 1),
-        "other_max_ms": round(max(stats.other_ms), 1),
+        "other_p50_ms": round(statistics.median(other), 1),
+        "other_max_ms": round(max(other), 1),
         "other_calls": len(stats.other_ms),
         "errors": stats.errors,
     }

@@ -150,9 +150,11 @@ The map draws neither as a raster today:
 - **A new raster source:** its COG.
 
 **Costs:**
-- **Tile render time:** a whole-city overview tile of a population-weighted indicator is the slowest case. On the largest grid production has seen (1.38M cells, `duckdb/tile.py:280`), a tile at z8–9 takes 33–67 ms, falling to 3–5 ms at z11, and a `nearest` tile from z12 takes 2–4 ms.
+- **Tile render time:** a whole-city overview tile of a population-weighted indicator is the slowest case. On the largest grid production has seen (1.38M cells, `duckdb/tile.py:280`):
+  - **prototype:** a tile at z8–9 takes 33–67 ms, falling to 3–5 ms at z11, and a `nearest` tile from z12 takes 2–4 ms;
+  - **built** (one thread, synthetic grid of that size): 8–15 ms at z10, 17–22 ms at z11 (`exact_zoom`), 9–15 ms at z12–13, `mean` to `weighted`. About 6 ms of a `nearest` tile is projecting its 65,536 pixel centres; the rest is reading and decoding the blocks.
 - **Layer switch:** about 100 ms slower than reading the COG in the browser with deck.gl-raster.
-- **Throughput:** one process serves about 2.4 cold views a second, whatever the number of people (see "On the built path"). The owner sizes an instance for fewer than 20 people at once.
+- **Throughput:** one process serves about 6 cold views a second at 5–10 people and 5 at 25 (see "On the built path"). The owner sizes an instance for fewer than 20 people at once.
 
 ## What was measured
 
@@ -183,16 +185,20 @@ The map draws neither as a raster today:
 **On the built path** (`bench/bench_raster_tiles.py`, 2026-12-15):
 - **Setup:** one uvicorn process of the real app, auth disabled, on the M4 Max. A synthetic 1175 × 1175 grid of 100 m Mollweide cells (1.38M) with a round city mask, written as publication writes it, once `mean` and once `weighted`.
 - **A view:** a 1280 × 800 viewport, 6 requests at a time. Each person opens a new layer (TileJSON), then views z10, z11, z12 and z13 at random centres. Every tile is a cold render.
-- **Other call:** `GET /api/v1/projects` every 100 ms.
+- **Other call:** `GET /api/v1/projects` every 100 ms, from its own thread and connection.
+- **Not the prototype's method:** httpx over HTTP/1.1 with no nginx, all clients in one Python process, z10 tiles binned by the block rule, and a TileJSON on every layer switch.
+- **First run:** 2.3–2.5 views a second at 5–25 people. Each tile built the Mollweide → Web Mercator PROJ pipeline about three times, ~6 ms each with the GIL held, and the `nearest` tiles went through a GDAL warp.
+- **Fix:** one cached `Transformer` per CRS pair and thread, keyed by WKT, and `nearest` tiles as a numpy lookup of the projected pixel centres. A unit test holds the lookup equal to GDAL's `nearest` warp.
+- **After the fix:**
 
   | people | views/s | tiles/s | other call p50 / max |
   |---|---|---|---|
-  | 0 | – | – | 7.0 / 18.9 ms |
-  | 5 | 2.47 | 61.3 | 39.7 / 113.5 ms |
-  | 10 | 2.47 | 60.5 | 38.0 / 101.4 ms |
-  | 25 | 2.34 | 58.3 | 37.8 / 94.5 ms |
+  | 0 | – | – | 5.8 / 41.1 ms |
+  | 5 | 5.98 | 148.3 | 5.4 / 127.5 ms |
+  | 10 | 5.83 | 143.7 | 5.7 / 108.0 ms |
+  | 25 | 4.97 | 122.8 | 7.1 / 120.4 ms |
 
-- **Reading:** the render limit saturates at 5 people; more people only wait longer. The other call slows from 7 to about 38 ms at the median, and never passes 114 ms. One tile renders in 14–28 ms on one thread (z10–z13), more than the prototype's 2–5 ms, and TileJSON facts take 96–131 ms. Cached tiles are not measured.
+- **Reading:** the other call stays near its idle median, and its worst case is 128 ms. Views a second fall at 25 people; the bench does not separate the server from its own single-process client. TileJSON facts take 97–127 ms. Cached tiles are not measured.
 
 **Checked against the MapLibre 6.17 and 6.18 source:**
 - **Empty tiles:** a 204 tile loads with no DEM and is skipped.
@@ -202,10 +208,10 @@ The map draws neither as a raster today:
 
 **Proven since the build:**
 - **The frontend path in Chromium:** code decoding, class-run stops and `nearest` sampling. The e2e reads 20 cell centres covering 7 classes, and hovers 10, on generated value tiles.
-- **Views per second** on this path, on synthetic data and this machine only (above).
 
 ## Not proven yet
 
+- **Views per second:** the design's ~6 a second is met at 5 and 10 people (5.98, 5.83) and not at 25 (4.97), on synthetic data and this machine only (above).
 - **A real phone and production hardware.**
 - **WebKit and Firefox** on the built path.
 - **The writer and the route inside the pipeline** on real Rome and Las Palmas, on both editions, with real reporting-scope masks and weighted results: classes of every cell centre against `/values`, 200 hovered cells, one weighted indicator.
