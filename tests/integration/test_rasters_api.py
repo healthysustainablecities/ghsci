@@ -1,0 +1,247 @@
+"""The raster value-tile route and its TileJSON read files only (ADR 0027, route)."""
+
+from __future__ import annotations
+
+import threading
+import time
+import warnings
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import numpy as np
+import pytest
+import rasterio
+from cachelib import SimpleCache
+from fastapi.testclient import TestClient
+from pyproj import Transformer
+from rasterio.errors import NotGeoreferencedWarning
+from rasterio.io import MemoryFile
+from rasterio.transform import Affine
+
+from ghsci.api import create_app
+from ghsci.api.etag import PRIVATE_IMMUTABLE
+from ghsci.api.routes import rasters as rasters_route
+from ghsci.settings import DeploymentConfig
+from ghsci.storage.ids import ProjectId
+from tests._support.duckdb_backend import duckdb_backend
+from tests._support.workflow_plane import (
+    attach_workflow_plane,
+    make_control_plane,
+    open_running_data_preparation,
+)
+
+pytestmark = pytest.mark.integration
+
+MOLLWEIDE = "ESRI:54009"
+HALF = 20037508.342789244
+KEY = "ab" * 32
+VALUES = np.arange(1.0, 21.0, dtype=np.float32).reshape(1, 4, 5)
+
+
+def _transform() -> Affine:
+    x, y = Transformer.from_crs("EPSG:4326", MOLLWEIDE, always_xy=True).transform(
+        10.0, 42.0
+    )
+    return Affine(100.0, 0.0, round(x, -2), 0.0, -100.0, round(y, -2))
+
+
+def _write(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=5,
+        height=4,
+        count=1,
+        dtype="float32",
+        crs=MOLLWEIDE,
+        transform=_transform(),
+    ) as dst:
+        dst.write(VALUES)
+        dst.update_tags(GHSCI_RULE="peak")
+    return path
+
+
+def _raster_path(tmp_path: Path, pid: UUID, key: str = KEY) -> Path:
+    return tmp_path / "artifacts" / str(pid) / "rasters" / f"{key}.tif"
+
+
+@pytest.fixture
+def served(tmp_path: Path) -> Iterator[dict[str, Any]]:
+    with duckdb_backend(tmp_path) as backend:
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
+        app.state.deployment = DeploymentConfig(storage={"data_dir": str(tmp_path)})
+        app.state.map_tile_cache = SimpleCache()
+        pid = ProjectId(uuid4())
+        _write(_raster_path(tmp_path, pid))
+        with TestClient(app) as client:
+            yield {"app": app, "client": client, "pid": pid, "tmp": tmp_path}
+
+
+def _base(served: dict[str, Any], key: str = KEY) -> str:
+    return f"/api/v1/projects/{served['pid']}/rasters/{key}"
+
+
+def _cell_tile(row: int, col: int, z: int) -> tuple[int, int, int, int]:
+    """Tile x, y and pixel column, row of the centre of cell ``(row, col)``."""
+    t = _transform()
+    mx, my = Transformer.from_crs(MOLLWEIDE, "EPSG:3857", always_xy=True).transform(
+        t.c + (col + 0.5) * t.a, t.f + (row + 0.5) * t.e
+    )
+    res = 2 * HALF / (256 * 2**z)
+    px, py = int((mx + HALF) // res), int((HALF - my) // res)
+    return px // 256, py // 256, px % 256, py % 256
+
+
+def test_tilejson_lists_tiles_bounds_and_facts(served: dict[str, Any]) -> None:
+    response = served["client"].get(f"{_base(served)}.json")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["tilejson"] == "3.0.0"
+    assert body["tiles"] == [f"{_base(served)}/{{z}}/{{x}}/{{y}}.png"]
+    assert body["tileSize"] == 256
+    assert body["minzoom"] == 0 and body["maxzoom"] == body["exact_zoom"] + 2
+    assert body["vmin"] == 1.0 and body["rule"] == "peak"
+    assert body["width"] == 5 and body["height"] == 4
+    assert len(body["bounds"]) == 4 and len(body["percentiles"]) == 101
+    assert body["crs"].startswith("+proj=moll")
+    cache = served["app"].state.map_tile_cache
+    assert cache.get(f"raster-json:{served['pid']}:{KEY}")
+
+
+def test_tile_png_decodes_to_the_cell_values(served: dict[str, Any]) -> None:
+    facts = served["client"].get(f"{_base(served)}.json").json()
+    z = facts["exact_zoom"]
+    for row, col in [(0, 0), (2, 3), (3, 4)]:
+        x, y, px, py = _cell_tile(row, col, z)
+        response = served["client"].get(f"{_base(served)}/{z}/{x}/{y}.png")
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"] == "image/png"
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", NotGeoreferencedWarning)
+            with MemoryFile(response.content) as memfile, memfile.open() as src:
+                rgb = src.read().astype(np.int64)
+        code = (rgb[0, py, px] << 16) | (rgb[1, py, px] << 8) | rgb[2, py, px]
+        value = facts["vmin"] + (code - 1) * facts["step"]
+        assert value == pytest.approx(float(VALUES[0, row, col]), abs=facts["step"])
+
+
+def test_empty_tile_is_204_and_cached(served: dict[str, Any]) -> None:
+    z = 14
+    response = served["client"].get(f"{_base(served)}/{z}/0/0.png")
+    assert response.status_code == 204
+    cache = served["app"].state.map_tile_cache
+    assert cache.get(f"raster:{served['pid']}:{KEY}:{z}:0:0") == b""
+    # out of the XYZ pyramid: 204 without a render
+    assert served["client"].get(f"{_base(served)}/1/2/0.png").status_code == 204
+
+
+def test_malformed_key_is_422_or_404_without_touching_disk(
+    served: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def untouchable(*_: Any, **__: Any) -> Any:
+        raise AssertionError("a malformed key reached the disk")
+
+    monkeypatch.setattr(rasters_route, "raster_facts", untouchable)
+    monkeypatch.setattr(rasters_route, "render_tile", untouchable)
+    monkeypatch.setattr(Path, "exists", untouchable)
+    for key in ["ABC", "a" * 63, "a" * 65, "a" * 15 + ".b1", KEY + ".b0", "..x"]:
+        assert served["client"].get(f"{_base(served, key)}.json").status_code == 404
+        tile = served["client"].get(f"{_base(served, key)}/3/1/1.png")
+        assert tile.status_code == 404
+
+
+def test_composite_key_renders_its_band(served: dict[str, Any]) -> None:
+    key = "cd" * 32 + ".b1"
+    _write(_raster_path(served["tmp"], served["pid"], key))
+    assert served["client"].get(f"{_base(served, key)}.json").status_code == 200
+
+
+def test_key_of_another_project_is_404(served: dict[str, Any]) -> None:
+    other = f"/api/v1/projects/{uuid4()}/rasters/{KEY}"
+    assert served["client"].get(f"{other}.json").status_code == 404
+    assert served["client"].get(f"{other}/3/1/1.png").status_code == 404
+
+
+def test_tile_served_while_project_db_is_locked(served: dict[str, Any]) -> None:
+    app, pid = served["app"], served["pid"]
+    phase = open_running_data_preparation(app.state.control_plane, pid)
+    app.state.worker_supervisor._workers[UUID(phase.id)] = object()  # noqa: SLF001
+    client = served["client"]
+    assert client.get(f"/api/v1/projects/{pid}/region").status_code == 409
+    facts = client.get(f"{_base(served)}.json")
+    assert facts.status_code == 200
+    x, y, _, _ = _cell_tile(1, 1, facts.json()["exact_zoom"])
+    tile = client.get(f"{_base(served)}/{facts.json()['exact_zoom']}/{x}/{y}.png")
+    assert tile.status_code == 200
+
+
+def test_answers_are_private_immutable(served: dict[str, Any]) -> None:
+    client = served["client"]
+    facts = client.get(f"{_base(served)}.json")
+    z = facts.json()["exact_zoom"]
+    x, y, _, _ = _cell_tile(0, 0, z)
+    answers = [
+        facts,
+        client.get(f"{_base(served)}/{z}/{x}/{y}.png"),  # rendered
+        client.get(f"{_base(served)}/{z}/{x}/{y}.png"),  # cached
+        client.get(f"{_base(served)}/{z}/0/0.png"),  # empty
+        client.get(f"{_base(served)}/{z}/0/0.png"),  # cached empty
+        client.get(f"{_base(served)}/1/5/0.png"),  # outside the pyramid
+    ]
+    assert [a.status_code for a in answers] == [200, 200, 200, 204, 204, 204]
+    assert {a.headers["cache-control"] for a in answers} == {PRIVATE_IMMUTABLE}
+
+
+def test_renders_never_exceed_the_limiter(
+    served: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = served["client"]
+    assert client.get(f"{_base(served)}.json").status_code == 200
+    lock = threading.Lock()
+    state = {"now": 0, "max": 0}
+
+    def slow_render(*_: Any) -> bytes | None:
+        with lock:
+            state["now"] += 1
+            state["max"] = max(state["max"], state["now"])
+        time.sleep(0.2)
+        with lock:
+            state["now"] -= 1
+        return None
+
+    monkeypatch.setattr(rasters_route, "render_tile", slow_render)
+    with ThreadPoolExecutor(10) as pool:
+        codes = list(
+            pool.map(
+                lambda x: client.get(f"{_base(served)}/10/{x}/0.png").status_code,
+                range(10),
+            )
+        )
+    assert codes == [204] * 10
+    assert state["max"] == 4
+
+
+def test_disconnected_client_does_not_render(
+    served: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def never(*_: Any) -> Any:
+        raise AssertionError("rendered for a client that left")
+
+    async def gone(_: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(rasters_route, "raster_facts", never)
+    monkeypatch.setattr(rasters_route, "render_tile", never)
+    monkeypatch.setattr("starlette.requests.Request.is_disconnected", gone)
+    served["client"].get(f"{_base(served)}.json")
+    served["client"].get(f"{_base(served)}/3/1/1.png")
+    cache = served["app"].state.map_tile_cache
+    assert cache.get(f"raster-json:{served['pid']}:{KEY}") is None
+    assert cache.get(f"raster:{served['pid']}:{KEY}:3:1:1") is None

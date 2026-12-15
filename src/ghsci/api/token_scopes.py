@@ -58,6 +58,8 @@ _PROJECTS_READ: Final[tuple[str, ...]] = (
     f"{_PROJECT}/layers/{{type_slug}}/export",
     f"{_PROJECT}/layers/{{type_slug}}/geojson",
     f"{_PROJECT}/layers/{{type_slug}}/raster",
+    f"{_PROJECT}/rasters/{{key}}.json",
+    f"{_PROJECT}/rasters/{{key}}/{{z}}/{{x}}/{{y}}.png",
     f"{_PROJECT}/region",
     f"{_PROJECT}/reports/{{report_run_id}}",
     f"{_PROJECT}/snapshots",

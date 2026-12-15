@@ -59,6 +59,7 @@ from ghsci.api.map_generation import (
     generation_was_built,
     resolve_current_map_generation,
 )
+from ghsci.api.map_tile_cache import cached, cached_or_produced
 from ghsci.api.openapi import content, problem_responses
 from ghsci.api.project_db import (
     ensure_project_readable,
@@ -686,8 +687,6 @@ async def get_layer_tile(
     # Scenario overlays are mutable independently of the baseline build version,
     # so they intentionally bypass this cache. Baseline URLs emitted by the
     # manifest carry `v=<build-version>` and are immutable/cacheable.
-    cache = request.app.state.map_tile_cache
-    limiter = request.app.state.map_tile_cache_limiter
     cache_key: str | None = None
     if requested is not None and scenario_id is None:
         cache_key = _tile_cache_key(
@@ -702,13 +701,9 @@ async def get_layer_tile(
         # A HIT is bytes generated earlier under a version that passed validation
         # then — its own version — so serving it needs no revalidation. Only the
         # MISS path pays for the currency lookup, keeping it off the hot path.
-        # Every cache call blocks on a file, so none runs on the event loop: a
-        # write that evicts would hold every request this process is serving.
-        cached = await anyio.to_thread.run_sync(cache.get, cache_key, limiter=limiter)
-        if isinstance(cached, bytes):
-            return _tile_response(
-                cached or None, versioned=True, timing=_CACHE_HIT_TIMING
-            )
+        hit = await cached(request, cache_key)
+        if hit is not None:
+            return _tile_response(hit or None, versioned=True, timing=_CACHE_HIT_TIMING)
         await _require_current_generation(request, project_id, requested)
 
     # Coordinates outside the XYZ pyramid are empty by definition. Reject them
@@ -774,24 +769,17 @@ async def get_layer_tile(
         tile, db_ms = await _read_gated()
         return _tile_response(tile, versioned=False, timing=f"db;dur={db_ms:.1f}")
 
-    locks = request.app.state.map_tile_locks
-    stripe = locks[int(cache_key[:8], 16) % len(locks)]
-    async with stripe:
-        # Another request for this tile may have populated the cache while this
-        # request waited. Recheck before entering the DuckDB execution gate.
-        cached = await anyio.to_thread.run_sync(cache.get, cache_key, limiter=limiter)
-        if isinstance(cached, bytes):
-            return _tile_response(
-                cached or None, versioned=True, timing=_CACHE_HIT_TIMING
-            )
-        # A timeout raises before the set below, so it is never cached. The set
-        # completes before the stripe is released, so a request waiting on it
-        # finds the tile rather than reading it again.
+    db_ms = 0.0
+
+    async def _produce() -> bytes:
+        # A timeout raises, so it is never cached.
+        nonlocal db_ms
         tile, db_ms = await _read_gated()
-        await anyio.to_thread.run_sync(
-            cache.set, cache_key, tile if tile is not None else b"", limiter=limiter
-        )
-        return _tile_response(tile, versioned=True, timing=f"db;dur={db_ms:.1f}")
+        return tile or b""
+
+    tile, was_hit = await cached_or_produced(request, cache_key, _produce)
+    timing = _CACHE_HIT_TIMING if was_hit else f"db;dur={db_ms:.1f}"
+    return _tile_response(tile or None, versioned=True, timing=timing)
 
 
 __all__ = ["router"]

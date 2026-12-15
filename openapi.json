@@ -6721,6 +6721,187 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/rasters/{key}.json": {
+      "get": {
+        "tags": [
+          "rasters"
+        ],
+        "summary": "Get Raster Tilejson",
+        "operationId": "get_raster_tilejson",
+        "security": [
+          {
+            "APIKeyCookie": []
+          },
+          {
+            "PersonalAccessToken": [
+              "projects:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RasterTileJson"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/rasters/{key}/{z}/{x}/{y}.png": {
+      "get": {
+        "tags": [
+          "rasters"
+        ],
+        "summary": "Get Raster Tile",
+        "operationId": "get_raster_tile",
+        "security": [
+          {
+            "APIKeyCookie": []
+          },
+          {
+            "PersonalAccessToken": [
+              "projects:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "z",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 22,
+              "minimum": 0,
+              "title": "Z"
+            }
+          },
+          {
+            "name": "x",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "title": "X"
+            }
+          },
+          {
+            "name": "y",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "title": "Y"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No cell of the raster holds a value in this tile"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/workspace": {
       "get": {
         "tags": [
@@ -13796,6 +13977,123 @@
         ],
         "title": "QuickCheck",
         "description": "What one feed offers a study area. A null field could not be read\nwithin the size or time limit."
+      },
+      "RasterTileJson": {
+        "properties": {
+          "vmin": {
+            "type": "number",
+            "title": "Vmin"
+          },
+          "step": {
+            "type": "number",
+            "title": "Step"
+          },
+          "rule": {
+            "type": "string",
+            "enum": [
+              "peak",
+              "mean",
+              "weighted",
+              "nearest"
+            ],
+            "title": "Rule"
+          },
+          "crs": {
+            "type": "string",
+            "title": "Crs"
+          },
+          "transform": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Transform"
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          },
+          "bounds": {
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array",
+            "maxItems": 4,
+            "minItems": 4,
+            "title": "Bounds"
+          },
+          "exact_zoom": {
+            "type": "integer",
+            "title": "Exact Zoom"
+          },
+          "minzoom": {
+            "type": "integer",
+            "title": "Minzoom"
+          },
+          "maxzoom": {
+            "type": "integer",
+            "title": "Maxzoom"
+          },
+          "percentiles": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Percentiles"
+          },
+          "tilejson": {
+            "type": "string",
+            "const": "3.0.0",
+            "title": "Tilejson",
+            "default": "3.0.0"
+          },
+          "tiles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tiles"
+          },
+          "tileSize": {
+            "type": "integer",
+            "const": 256,
+            "title": "Tilesize",
+            "default": 256
+          }
+        },
+        "type": "object",
+        "required": [
+          "vmin",
+          "step",
+          "rule",
+          "crs",
+          "transform",
+          "width",
+          "height",
+          "bounds",
+          "exact_zoom",
+          "minzoom",
+          "maxzoom",
+          "percentiles",
+          "tiles"
+        ],
+        "title": "RasterTileJson",
+        "description": "A TileJSON 3.0.0 document carrying the raster's facts."
       },
       "RegionFromBounds": {
         "properties": {

@@ -318,6 +318,16 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
         "/api/v1/projects/{project_id}/layers/{type_slug}/raster",
         RoutePolicy.PROJECT_READ,
     ),
+    (
+        "GET",
+        "/api/v1/projects/{project_id}/rasters/{key}.json",
+        RoutePolicy.PROJECT_READ,
+    ),
+    (
+        "GET",
+        "/api/v1/projects/{project_id}/rasters/{key}/{z}/{x}/{y}.png",
+        RoutePolicy.PROJECT_READ,
+    ),
     ("GET", "/api/v1/projects/{project_id}/region", RoutePolicy.PROJECT_READ),
     ("GET", "/api/v1/projects/{project_id}/gtfs/candidates", RoutePolicy.PROJECT_READ),
     ("GET", "/api/v1/projects/{project_id}/gtfs/days", RoutePolicy.PROJECT_READ),
