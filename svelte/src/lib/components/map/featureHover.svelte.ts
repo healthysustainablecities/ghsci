@@ -179,13 +179,14 @@ export function createFeatureHover(
 
 		// The topmost hit, and whether a placed layer above it had no answer yet, or one
 		// that could not be loaded: the hover shows what is known meanwhile, a read
-		// waits for the answer or says there is none to be had.
+		// waits for the answer or says there is none to be had. With a `slot`, nothing is
+		// looked for under that slot's raster once it has no value there.
 		interface Hit {
 			picked: Omit<HoveredFeature, 'lngLat'> | null;
 			pending: boolean;
 			retryAt?: number;
 		}
-		const hitAt = (point: PointLike): Hit => {
+		const hitAt = (point: PointLike, slot?: string): Hit => {
 			const layers = opts.layers();
 			const ids = [...layers.keys()].filter((id) => map.getLayer(id));
 			const tested = ids.filter((id) => !layers.get(id)!.at);
@@ -212,6 +213,7 @@ export function createFeatureHover(
 				else if (hit && 'retryAt' in hit) retryAt = Math.min(hit.retryAt, retryAt ?? Infinity);
 				else if (hit)
 					return { picked: { layerId: id, layer, source: '', ...hit }, pending, retryAt };
+				else if (slot && layer.slot === slot) return { picked: null, pending, retryAt };
 			}
 			return { picked, pending, retryAt };
 		};
@@ -260,11 +262,12 @@ export function createFeatureHover(
 			if (!sameHover(current, next)) current = next;
 		};
 
-		// The pinned feature, looked up again where it was pinned: a click there now
-		// would pick this. Off-screen it is left as it was (nothing is drawn there to
-		// read); a miss closes the card. One whose value cannot be loaded waits for it;
-		// when it never comes the card stays only if its own layer is still the one
-		// shown, not as another run's value passed off as this one's.
+		// The pinned feature, looked up again where it was pinned. A raster's card stays
+		// that raster's (`slot`): no value there now, or another layer drawn over it, is a
+		// miss, never the other layer's card. Off-screen it is left as it was (nothing is
+		// drawn there to read); a miss closes the card. One whose value cannot be loaded
+		// waits for it; when it never comes the card stays only if its own layer is still
+		// the one shown, not as another run's value passed off as this one's.
 		// Before `idle` only a placed answer counts, and not for a hit-tested pin still
 		// shown: its layer may be half drawn, and a miss would close it. Then the frame
 		// asked for decides, at its `idle`.
@@ -274,11 +277,12 @@ export function createFeatureHover(
 			const canvas = map.getCanvas();
 			if (x < 0 || y < 0 || x > canvas.clientWidth || y > canvas.clientHeight)
 				return pinRetry.reset();
-			const hit = hitAt([x, y]);
+			const { at, slot } = pinned.layer;
+			const hit = hitAt([x, y], slot);
 			const { picked, pending, retryAt } = hit;
 			const placed = pending || retryAt !== undefined || picked?.layer.at;
 			over = picked && { ...picked, lngLat: pinned.lngLat };
-			if (!idle && !pinned.layer.at && !(updating && placed)) return map.triggerRepaint();
+			if (!idle && !at && !(updating && placed)) return map.triggerRepaint();
 			const waiting = pinRetry.follow(hit);
 			if (pending) return;
 			if (retryAt !== undefined) {
@@ -288,7 +292,8 @@ export function createFeatureHover(
 				reads += 1;
 				return;
 			}
-			const next = picked?.layer.tooltip ? { ...picked, lngLat: pinned.lngLat } : null;
+			const same = !at || picked?.layer.slot === slot;
+			const next = same && picked?.layer.tooltip ? { ...picked, lngLat: pinned.lngLat } : null;
 			if (!sameHover(pinned, next)) pinned = next;
 		};
 

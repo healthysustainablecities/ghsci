@@ -588,6 +588,37 @@ for (const ndvi of [false, true])
 		await expect(card).not.toContainText('This value is being updated.');
 	});
 
+test('a pinned card closes when the new metric has no value there, over an input too', async ({
+	page
+}) => {
+	const at = await openGrid(page, undefined, ARTIFACT_SCENARIOS.current_satellite);
+	await page.getByRole('button', { name: 'Input layers' }).click();
+	const idles = await mapIdles(page);
+	await page.getByRole('checkbox', { name: 'Show NDVI, year' }).check();
+	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
+	await page.getByRole('button', { name: 'Indicators' }).click();
+	const point = at(gridPoint(5.5, 4.5));
+	await page.mouse.click(point.x, point.y);
+	await page.mouse.move(0, 0);
+	const card = page.getByTestId('feature-tooltip');
+	await expect(card).toContainText(FRESH_FOOD);
+
+	// The next metric has no value anywhere: an empty tile.
+	await page.route(
+		(url) => GRID_TILE.test(url.pathname),
+		(route) => route.fulfill({ status: 204 })
+	);
+	await pickMetric(page, TRANSIT);
+	await expect(card).toHaveCount(0);
+	await page.waitForTimeout(500);
+	await expect(card).toHaveCount(0);
+	await expect(page.getByTestId('map-card-live')).toBeEmpty();
+
+	// Asked again, the place reads what is drawn there.
+	await page.mouse.click(point.x, point.y);
+	await expect(card).toContainText('NDVI, year');
+});
+
 test("a pinned card being updated keeps its own unit, not the new metric's", async ({ page }) => {
 	const at = await openGrid(page, undefined, {
 		...ARTIFACT_SCENARIOS.current,

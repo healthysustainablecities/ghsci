@@ -819,6 +819,55 @@ describe('createFeatureHover', () => {
 			expect(text(screen, 'over')).toMatch(/^park:fill/);
 		});
 
+		describe("a pinned result card closes, and never becomes another layer's", () => {
+			const none: HoverLayer = { tooltip: { fields: [] }, at: () => null };
+			const result = (layer: HoverLayer) => ({ ...layer, slot: 'result', beforeId: 'mark' });
+			const ndvi = (layer: HoverLayer) => ({ ...layer, slot: 'ndvi_year', beforeId: 'under' });
+
+			beforeEach(() => {
+				order = ['ndvi', 'under', 'raster:a', 'raster:b', 'mark', 'region:line'];
+			});
+
+			it.each([
+				['has a value', () => cell(7)],
+				['hangs', hanging]
+			])(
+				'when the new metric has no value there and the input under it %s',
+				async (_name, under) => {
+					const input = ndvi(under());
+					layers = new Map([
+						['ndvi', input],
+						['raster:a', result(cell(1))]
+					]);
+					const screen = await mount();
+					click();
+					expect(text(screen, 'pinned')).toBe('raster:a {"v":1}');
+					layers = new Map([
+						['ndvi', input],
+						['raster:b', result(none)]
+					]);
+					frame();
+					expect(text(screen, 'pinned')).toBe('none');
+					expect(text(screen, 'missed')).toBe('none');
+				}
+			);
+
+			it('when another layer is drawn over it', async () => {
+				const region = LAYERS.get('region:line')!;
+				layers = new Map([['raster:a', result(cell(1))]]);
+				const screen = await mount();
+				click();
+				expect(text(screen, 'pinned')).toBe('raster:a {"v":1}');
+				layers = new Map([
+					['raster:a', result(cell(1))],
+					['region:line', region]
+				]);
+				drawn = [hit('region:line', 'r')];
+				frame();
+				expect(text(screen, 'pinned')).toBe('none');
+			});
+		});
+
 		it('a read waiting for a raster that cannot be had is answered', async () => {
 			layers = new Map([['raster:a', { tooltip: { fields: [] }, at: () => undefined }]]);
 			const screen = await mount();
