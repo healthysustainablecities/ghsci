@@ -470,6 +470,11 @@ def test_values_classes_count_cells_and_people_per_class(
     assert floored["cells"] == [0, 0, 1]
     assert floored["population"] == [0.0, 0.0, 300.0]
 
+    # The floor is the map's, of float32 values: 10 is painted under this one.
+    for fmt, count in (("classes", "cells"), ("summary", "finite_count")):
+        painted = client.get(url, params={"format": fmt, "minimum": 10.0000000001})
+        assert painted.json()[count] == ([2] if fmt == "classes" else 2)
+
     # A scale with no breaks is one class.
     single = client.get(url, params={"format": "classes"}).json()
     assert single["breaks"] == []

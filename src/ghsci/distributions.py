@@ -32,6 +32,11 @@ def percentile_sample(
     return sample
 
 
+def painted(value: float) -> float:
+    """``value`` as the map compares it: the float32 its raster code is of."""
+    return float(np.float32(value))
+
+
 def class_totals[K](
     values: Mapping[K, float],
     breaks: Sequence[float],
@@ -40,14 +45,15 @@ def class_totals[K](
     """Count the values in each class ``breaks`` divide them into, and sum their
     ``weights``: ``len(breaks) + 1`` classes, low to high.
 
-    A value at a break is in the class above it, as a MapLibre ``step`` paints it,
-    so the counts are those of the colours on the map. A value with no weight adds
+    Both are compared as ``painted``, and a value at a break is in the class above
+    it, as on the map, so the counts are those of the map's colours. A value with no weight adds
     nothing to its class's sum; ``weights=None`` sums nothing.
     """
     cells = [0] * (len(breaks) + 1)
     sums = None if weights is None else [0.0] * (len(breaks) + 1)
+    cuts = [painted(stop) for stop in breaks]
     for key, value in values.items():
-        index = bisect_right(breaks, value)
+        index = bisect_right(cuts, painted(value))
         cells[index] += 1
         if sums is not None and weights is not None:
             weight = weights.get(key)
@@ -56,4 +62,4 @@ def class_totals[K](
     return cells, sums
 
 
-__all__ = ["PERCENTILE_SAMPLE_SIZE", "class_totals", "percentile_sample"]
+__all__ = ["PERCENTILE_SAMPLE_SIZE", "class_totals", "painted", "percentile_sample"]

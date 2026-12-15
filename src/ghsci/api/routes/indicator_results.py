@@ -43,7 +43,7 @@ from ghsci.api.project_db import (
     ensure_project_readable,
     open_project_backend_or_404,
 )
-from ghsci.distributions import class_totals, percentile_sample
+from ghsci.distributions import class_totals, painted, percentile_sample
 from ghsci.indicators.methodology import recorded_methodology
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId, ProjectId
@@ -333,7 +333,7 @@ async def get_indicator_result_values(
                 for fid, value in _in_scope(values, reporting_scope).items()
                 if value is not None
                 and math.isfinite(value)
-                and (minimum is None or value >= minimum)
+                and (minimum is None or painted(value) >= painted(minimum))
             }
             if fmt == "classes":
                 people = project_backend.observation.list_current_values(

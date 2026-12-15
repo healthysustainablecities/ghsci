@@ -56,3 +56,10 @@ def test_class_totals_count_as_a_step_paints_and_sum_the_weights() -> None:
     assert class_totals(values, [20.0, 50.0]) == ([1, 2, 1], None)
     assert class_totals(values, []) == ([4], None)
     assert class_totals({}, [1.0], {}) == ([0, 0], [0.0, 0.0])
+
+
+def test_class_totals_compare_the_float32_the_map_paints() -> None:
+    """The map's codes are of float32 values, so two that round to one are one value:
+    0.3 is painted in the class above a break at 0.30000000000000004."""
+    values = dict(enumerate([0.0, 0.3, 0.30000000000000004, 10.0]))
+    assert class_totals(values, [0.30000000000000004]) == ([1, 3], None)
