@@ -13,7 +13,7 @@ import errno
 import logging
 import math
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cache, partial
 from pathlib import Path
@@ -241,24 +241,6 @@ def _link_composite(source: Path, destination: Path) -> None:
         raise
 
 
-def _publish_composites(project_backend: Any, directory: Path) -> set[str]:
-    """Hard-link the band each composite layer shows; the keys linked."""
-    keys: set[str] = set()
-    for slug, style in LAYER_REGISTRY.items():
-        if style.raster_band is None:
-            continue
-        try:
-            key = _publish_composite(
-                project_backend, directory, slug, style.raster_band
-            )
-        except Exception:  # noqa: BLE001 - one layer never blocks the others
-            _log.exception("composite raster %s not published", slug)
-            continue
-        if key is not None:
-            keys.add(key)
-    return keys
-
-
 def composite_raster_source(
     project_backend: Any, slug: str, raster_band: str
 ) -> tuple[str, Path] | None:
@@ -281,53 +263,40 @@ def composite_raster_source(
     return composite_raster_key(str(layer_key), band), Path(path)
 
 
-def _publish_composite(
-    project_backend: Any, directory: Path, slug: str, raster_band: str
-) -> str | None:
-    source = composite_raster_source(project_backend, slug, raster_band)
-    if source is None:
-        return None
-    key, path = source
-    destination = directory / f"{key}.tif"
-    if not destination.exists():
-        _link_composite(path, destination)
-    return key
+def _composite_sources(project_backend: Any) -> Iterator[tuple[str, str, Path]]:
+    """``(layer, key, loader file)`` of each composite band the map shows. A layer
+    that cannot be read is logged and skipped: one never blocks the others."""
+    for slug, style in LAYER_REGISTRY.items():
+        if style.raster_band is None:
+            continue
+        try:
+            source = composite_raster_source(project_backend, slug, style.raster_band)
+        except Exception:  # noqa: BLE001 - one layer never blocks the others
+            _log.exception("composite raster %s not found", slug)
+            continue
+        if source is not None:
+            yield slug, *source
 
 
-def publish_rasters(project_backend: Any, artifact_root: Path) -> set[str]:
-    """Write the missing grid rasters, link the composite bands, and return every
-    current key. A layer with no finite in-scope value has no file and no key."""
-    directory = rasters_dir(artifact_root)
-    directory.mkdir(parents=True, exist_ok=True)
-    keys = _publish_composites(project_backend, directory)
-    base = _KeyBase.read(project_backend)
-    if base is None:
-        return keys
+def _read_population(project_backend: Any) -> dict[Any, float | None]:
+    values: dict[Any, float | None] = project_backend.observation.list_current_values(
+        attribute_key=POPULATION, feature_type_slug=GRID
+    )
+    return values
 
-    def read_population() -> dict[Any, float | None]:
-        values: dict[Any, float | None] = (
-            project_backend.observation.list_current_values(
-                attribute_key=POPULATION, feature_type_slug=GRID
-            )
-        )
-        return values
 
-    @cache
-    def cells() -> _Cells:
-        return _Cells.read(project_backend, base.lattice)
+_Wanted = tuple[str, str, BlockRule, Callable[[], dict[Any, float | None]]]
 
-    @cache
-    def population() -> np.ndarray:
-        return cells().band(read_population())
 
-    # (what it is, key, rule, how to read the values) of every grid raster: the
-    # values are read only if the file is missing
-    wanted: list[tuple[str, str, BlockRule, Callable[[], dict[Any, float | None]]]] = [
+def _grid_wanted(project_backend: Any, base: _KeyBase) -> list[_Wanted]:
+    """(what it is, key, rule, how to read the values) of every grid raster the map
+    shows; the values are read only for a file that is missing."""
+    wanted: list[_Wanted] = [
         (
             POPULATION,
             base.key(_attribute_identity(project_backend, POPULATION), _ATTRIBUTE_RULE),
             _ATTRIBUTE_RULE,
-            read_population,
+            partial(_read_population, project_backend),
         )
     ]
     for result_set in published_baseline_result_sets(project_backend):
@@ -352,7 +321,49 @@ def publish_rasters(project_backend: Any, artifact_root: Path) -> set[str]:
                 ),
             )
         )
-    for what, key, rule, read in wanted:
+    return wanted
+
+
+def current_raster_keys(project_backend: Any) -> set[str]:
+    """Every key the map may draw: the files of ``publish_rasters`` and those of a
+    layer with no value yet. Writes nothing, so a caller that must not publish
+    (maintenance) can still tell a current file from a superseded one."""
+    keys = {key for _, key, _ in _composite_sources(project_backend)}
+    base = _KeyBase.read(project_backend)
+    if base is not None:
+        keys |= {key for _, key, _, _ in _grid_wanted(project_backend, base)}
+    return keys
+
+
+def publish_rasters(project_backend: Any, artifact_root: Path) -> set[str]:
+    """Write the missing grid rasters, link the composite bands, and return every
+    current key with a file. A layer with no finite in-scope value has no file and
+    no key."""
+    directory = rasters_dir(artifact_root)
+    directory.mkdir(parents=True, exist_ok=True)
+    keys: set[str] = set()
+    for slug, key, source in _composite_sources(project_backend):
+        try:
+            destination = directory / f"{key}.tif"
+            if not destination.exists():
+                _link_composite(source, destination)
+        except Exception:  # noqa: BLE001 - one layer never blocks the others
+            _log.exception("composite raster %s not published", slug)
+            continue
+        keys.add(key)
+    base = _KeyBase.read(project_backend)
+    if base is None:
+        return keys
+
+    @cache
+    def cells() -> _Cells:
+        return _Cells.read(project_backend, base.lattice)
+
+    @cache
+    def population() -> np.ndarray:
+        return cells().band(_read_population(project_backend))
+
+    for what, key, rule, read in _grid_wanted(project_backend, base):
         path = directory / f"{key}.tif"
         try:
             if not path.exists():
@@ -368,12 +379,35 @@ def publish_rasters(project_backend: Any, artifact_root: Path) -> set[str]:
     return keys
 
 
+def prune_rasters(artifact_root: Path, keep: set[str], *, dry_run: bool = False) -> int:
+    """Remove the rasters not in ``keep``, and the temporary files of a write that
+    died; the bytes freed. A composite is a hard link: removing it frees nothing
+    while its loader's file stands, and never touches that file."""
+    freed = 0
+    for path in rasters_dir(artifact_root).glob("*.tif"):
+        if path.stem in keep:
+            continue
+        freed += _remove(path, dry_run)
+    for path in rasters_dir(artifact_root).glob(".*.tmp"):
+        freed += _remove(path, dry_run)
+    return freed
+
+
+def _remove(path: Path, dry_run: bool) -> int:
+    stat = path.stat()
+    if not dry_run:
+        path.unlink()
+    return stat.st_size if stat.st_nlink == 1 else 0
+
+
 __all__ = [
     "RASTER_FORMAT_VERSION",
     "composite_raster_key",
     "composite_raster_source",
+    "current_raster_keys",
     "grid_raster_key",
     "grid_raster_keys",
+    "prune_rasters",
     "publish_rasters",
     "rasters_dir",
 ]

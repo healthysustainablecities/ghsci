@@ -224,3 +224,33 @@ def test_reclaim_project_space_end_to_end(tmp_path: Path) -> None:
         assert report.tile_generations_pruned == 0  # nothing published, no guessing
         before, after = backend.compact_project_storage(project_id)
         assert after < before
+
+
+def test_reclaim_reports_raster_bytes(tmp_path: Path) -> None:
+    """A raster no current result set names is reclaimed, and counted; the dry run
+    reports the same bytes and removes nothing."""
+    from ghsci.api.maintenance_service import reclaim_project_space
+    from ghsci.storage.project_lifecycle import ProjectLifecycle
+    from tests._support.workflow_plane import make_control_plane
+
+    plane = make_control_plane(tmp_path)
+
+    with open_backend("duckdb", tmp_path) as backend:
+        opened = open_project(backend)
+        directory = (
+            ProjectLifecycle(backend._deployment).artifacts_dir(  # noqa: SLF001
+                ProjectId(opened.project_id)
+            )
+            / "rasters"
+        )
+        directory.mkdir(parents=True)
+        stale = directory / f"{'0' * 64}.tif"
+        stale.write_bytes(b"x" * 100)
+
+        preview = reclaim_project_space(backend, plane, opened.project_id, dry_run=True)
+        assert preview.raster_bytes_pruned == 100
+        assert stale.exists()
+
+        report = reclaim_project_space(backend, plane, opened.project_id, dry_run=False)
+        assert report.raster_bytes_pruned == 100
+        assert not stale.exists()

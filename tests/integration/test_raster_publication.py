@@ -28,7 +28,9 @@ from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.orchestration import rasters
 from ghsci.orchestration.rasters import (
     composite_raster_key,
+    current_raster_keys,
     grid_raster_key,
+    prune_rasters,
     publish_rasters,
     rasters_dir,
 )
@@ -576,7 +578,11 @@ def test_runs_publish_rasters_after_data_preparation_and_indicators(
         population = grid_raster_key(pb, None, attribute="population_total")
         assert {p.stem for p in rasters_dir(root).glob("*.tif")} == {population}
 
+        stale = rasters_dir(root) / f"{'0' * 64}.tif"
+        stale.write_bytes(b"superseded")
+
         run(with_indicator=True)
+        assert not stale.exists()
         grid_sets = [
             s
             for s in pb.indicator_result.current_succeeded_sets_by_slug(
@@ -587,3 +593,46 @@ def test_runs_publish_rasters_after_data_preparation_and_indicators(
         assert grid_sets
         for result_set in grid_sets:
             assert _path({"root": root}, grid_raster_key(pb, result_set.id)).exists()
+
+
+def _stray_files(city: dict[str, Any]) -> tuple[Path, Path]:
+    """A superseded raster and the temporary file of a write that died."""
+    directory = rasters_dir(city["root"])
+    stale = directory / f"{'0' * 64}.tif"
+    stale.write_bytes(b"x" * 100)
+    leftover = directory / f".{'1' * 32}-{'2' * 64}.tif.tmp"
+    leftover.write_bytes(b"y" * 10)
+    return stale, leftover
+
+
+def test_superseded_raster_is_pruned_after_rerun(city: dict[str, Any]) -> None:
+    keys = publish_rasters(city["pb"], city["root"])
+    stale, leftover = _stray_files(city)
+
+    assert prune_rasters(city["root"], keys, dry_run=True) == 110
+    assert stale.exists() and leftover.exists()
+
+    assert prune_rasters(city["root"], keys) == 110
+    assert not stale.exists() and not leftover.exists()
+    assert {p.stem for p in rasters_dir(city["root"]).iterdir()} == keys
+
+
+def test_current_keys_cover_every_published_file(city: dict[str, Any]) -> None:
+    _seed_composite(city)
+    published = publish_rasters(city["pb"], city["root"])
+
+    assert published <= current_raster_keys(city["pb"])
+
+
+def test_pruning_a_composite_link_keeps_the_loader_file(city: dict[str, Any]) -> None:
+    loader_file = _seed_composite(city)
+    inode = os.stat(loader_file).st_ino
+    keys = publish_rasters(city["pb"], city["root"])
+    link = _path(city, composite_raster_key(_LAYER_KEY, 2))
+    assert link.exists()
+
+    freed = prune_rasters(city["root"], keys - {composite_raster_key(_LAYER_KEY, 2)})
+
+    assert not link.exists()
+    assert freed == 0  # the loader's file still holds the bytes
+    assert os.stat(loader_file).st_ino == inode

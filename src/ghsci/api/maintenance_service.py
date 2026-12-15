@@ -720,6 +720,7 @@ class ProjectReclaimReport(BaseModel):
     orphan_generations_deleted: int
     tile_generations_pruned: int
     tile_bytes_pruned: int
+    raster_bytes_pruned: int
     db_bytes_before: int
     db_bytes_after: int
 
@@ -731,7 +732,7 @@ def reclaim_project_space(
     *,
     dry_run: bool = True,
 ) -> ProjectReclaimReport:
-    """Retention prune + stale tile generations.
+    """Retention prune + stale tile generations + superseded value rasters.
 
     The measured shape this addresses: 53–67 % of result rows in superseded
     sets, most of the rest pre-#341 sample-grain intermediates, and every tile
@@ -751,6 +752,7 @@ def reclaim_project_space(
     """
     from ghsci.api.map_generation import resolve_current_map_generation
     from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
+    from ghsci.orchestration.rasters import current_raster_keys, prune_rasters
     from ghsci.spatial.pmtiles import prune_tile_generations
     from ghsci.storage.project_lifecycle import ProjectLifecycle
 
@@ -760,6 +762,13 @@ def reclaim_project_space(
         ephemeral_slugs_to_grain=ephemeral_slugs_to_grain(), dry_run=dry_run
     )
 
+    artifacts = ProjectLifecycle(backend._deployment).artifacts_dir(pid)  # noqa: SLF001
+    raster_bytes = prune_rasters(
+        artifacts,
+        current_raster_keys(project_backend),
+        dry_run=dry_run,
+    )
+
     tile_dirs = 0
     tile_bytes = 0
     try:
@@ -767,12 +776,8 @@ def reclaim_project_space(
     except Exception:  # noqa: BLE001 — no current output = nothing to prune
         generation = None
     if generation is not None:
-        tiles_root = (
-            ProjectLifecycle(backend._deployment).artifacts_dir(pid)  # noqa: SLF001
-            / "tiles"
-        )
         tile_dirs, tile_bytes = prune_tile_generations(
-            tiles_root,
+            artifacts / "tiles",
             current=generation.data_generation,
             dry_run=dry_run,
         )
@@ -786,6 +791,7 @@ def reclaim_project_space(
         orphan_generations_deleted=retention.orphan_generations_deleted,
         tile_generations_pruned=tile_dirs,
         tile_bytes_pruned=tile_bytes,
+        raster_bytes_pruned=raster_bytes,
         db_bytes_before=0,
         db_bytes_after=0,
     )

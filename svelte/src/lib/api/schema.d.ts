@@ -4842,6 +4842,8 @@ export interface components {
             tile_generations_pruned: number;
             /** Tile Bytes Pruned */
             tile_bytes_pruned: number;
+            /** Raster Bytes Pruned */
+            raster_bytes_pruned: number;
             /** Db Bytes Before */
             db_bytes_before: number;
             /** Db Bytes After */

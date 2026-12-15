@@ -13354,6 +13354,10 @@
             "type": "integer",
             "title": "Tile Bytes Pruned"
           },
+          "raster_bytes_pruned": {
+            "type": "integer",
+            "title": "Raster Bytes Pruned"
+          },
           "db_bytes_before": {
             "type": "integer",
             "title": "Db Bytes Before"
@@ -13374,6 +13378,7 @@
           "orphan_generations_deleted",
           "tile_generations_pruned",
           "tile_bytes_pruned",
+          "raster_bytes_pruned",
           "db_bytes_before",
           "db_bytes_after"
         ],

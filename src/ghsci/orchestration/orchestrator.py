@@ -894,16 +894,19 @@ class Orchestrator:
         return "succeeded"
 
     def _publish_rasters(self) -> None:
-        """Write the value rasters the map reads (``rasters.publish_rasters``).
+        """Write the value rasters the map reads (``rasters.publish_rasters``), then
+        drop the superseded ones.
 
         Best-effort like every serving artifact: a failure leaves the layer "not on
-        the map yet" and never touches the run status or canonical data."""
+        the map yet" and never touches the run status or canonical data. A failed
+        publication prunes nothing: its key set is unknown."""
         if self._artifact_root is None:
             return
-        from ghsci.orchestration.rasters import publish_rasters
+        from ghsci.orchestration.rasters import prune_rasters, publish_rasters
 
         try:
-            publish_rasters(self._project, self._artifact_root)
+            keep = publish_rasters(self._project, self._artifact_root)
+            prune_rasters(self._artifact_root, keep)
         except Exception:  # noqa: BLE001 - serving artifacts are fail-open
             _log.exception("value raster publication failed; run unaffected")
 
