@@ -1,6 +1,6 @@
 # 28. Every value on the grid is stored once, as a raster file
 
-- **Status:** Proposed, 2026-12-15. Nothing is built. The owner chose one raster file per layer after the comparison below. Revised the same day after a check against the code; awaits approval.
+- **Status:** Accepted, 2026-12-15. Nothing is built. The owner chose one raster file per layer after the comparison below. Revised the same day after a check against the code.
 - **Deciders:** Rossano (owner)
 - **Amends:**
   - [ADR 0027](0027-rasters-are-served-as-value-tiles.md), decisions 2 to 5: the map reads the stored layers, so the map's own copies of the grid values go. The tiles, their encoding, the block rule and the browser side stay.
@@ -82,7 +82,7 @@ Almost every reader wants only "the value of each square". The grid is a regular
 
 9. **Loaders hand over layers.** A loader's batch carries, per grid key, a unit, one provenance note, the feature ids, the values and the states. Urban heat and greenness already compute arrays, and stop building an `ObservationWrite` per square.
    - **Population is no longer copied into the squares' attributes.** The code names the loader's own filter as that copy's only use.
-   - **Provenance is one note per layer.** The notes that differ per square are dropped (owner's question 1).
+   - **Provenance is one note per layer.** The notes that differ per square are dropped (owner's decision 1).
 
 10. **The population-weighted city average moves from SQL to Python.** `aggregate_weighted_by_parent` goes from both editions (about 300 lines). One function computes it from the value layer, the population layer, the overlap fraction and the containment edges, under the same policies: whole or shared border squares, and missing values left out or counted in the weight. State 2 counts as missing; state 0 is not there at all. Scenarios already use a Python version; the two become one.
     - Sums run in feature id order, so a result does not depend on a query plan.
@@ -115,10 +115,10 @@ Almost every reader wants only "the value of each square". The grid is a regular
 
 18. **Existing projects are run again.** The migration removes the results and the values on the grid. Downloads are kept, so the run that follows does not fetch them again. The owner has accepted that projects are recomputed.
 
-## Questions for the owner
+## Decided by the owner
 
-1. **May the notes that differ from square to square go?** They are: how many source pixels were valid, empty or outside (population, on metric and canonical grids); how many sample points a percentage comes from, which `grid_sample_point_count` already gives; and, in Las Palmas, whether an access value is 0 because nothing was within reach. Nothing in the app reads them and no export contains them. *Proposed: yes.* If not, each becomes a layer of its own.
-2. **What should the map show after the grid changes, until the indicators run again?** *Proposed: "not available", with the project marked as needing a run.* Showing the old results means keeping the old grid beside the new one.
+1. **The notes that differ from square to square are dropped.** They are: how many source pixels were valid, empty or outside (population, on metric and canonical grids); how many sample points a percentage comes from, which `grid_sample_point_count` already gives; and, in Las Palmas, whether an access value is 0 because nothing was within reach. Nothing in the app reads them and no export contains them.
+2. **After the grid changes, and until the indicators run again, the map says "not available"** and the project is marked as needing a run. The old results are not shown.
 
 ## What was measured
 
