@@ -191,7 +191,8 @@ def test_a_rotated_raster_carries_no_bounds(tmp_path: Path) -> None:
         exact_cell_bounds=True,
     )
     attrs = [{"col": 0, "row": 0}]
-    loader._stamp_cell_bounds(attrs, params, None)  # noqa: SLF001
+    lattice = loader._lattice(params, None, None)  # noqa: SLF001
+    loader._stamp_cell_bounds(attrs, params, lattice)  # noqa: SLF001
     assert "cell_bounds_m" not in attrs[0]
 
 
