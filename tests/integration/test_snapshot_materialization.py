@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+import pyarrow.parquet as pq
 import pytest
 
 from ghsci.catalog.attribution import credits_metadata, read_credits
@@ -30,6 +31,7 @@ from ghsci.spatial.snapshots import (
     prune_old_generations,
     snapshots_root,
 )
+from ghsci.storage.errors import GridLayerUnavailable
 from ghsci.storage.ids import ConfigSnapshotId, IndicatorResultGenerationId, RunId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
@@ -40,6 +42,7 @@ from tests._support.backends import (
     open_backend,
     open_project,
 )
+from tests._support.grid import grid_source, write_grid, write_layer
 from tests._support.indicator_results import seed_grid_result_set
 
 _POLY_WKB_HEX = (
@@ -492,6 +495,115 @@ def test_a_failed_pass_leaves_no_manifest(
     assert not (directory / MANIFEST_NAME).exists()
     # The staged temp is cleaned up rather than left to look like an artifact.
     assert not list(directory.glob(".*"))
+
+
+def _observe(backend: Any, key: str, values: dict[Any, float | None]) -> None:
+    """``values`` as observation rows, with the unit ``write_layer`` gives."""
+    backend.observation.write_current_observations(
+        [
+            ObservationWrite(
+                feature_id=feature_id,
+                source_id=grid_source(backend).id,
+                ingestion_run_id=ingestion_run(backend),
+                attribute_key=key,
+                value_type="numeric",
+                value_numeric=value,
+                quality_flag="null" if value is None else "ok",
+                unit="u",
+                valid_from=datetime.now(UTC),
+            )
+            for feature_id, value in values.items()
+        ]
+    )
+
+
+def _observations(root: Path) -> pq.ParquetFile:
+    return pq.ParquetFile(snapshots_root(root) / _GENERATION / OBSERVATIONS_NAME)
+
+
+@pytest.mark.integration
+def test_the_export_holds_layers_as_rows_did(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """The same values, as rows and then as layers, are the same file content."""
+    squares = write_grid(project_backend, {"a": (0, 0), "b": (0, 1), "c": (1, 0)})
+    a, b, _ = squares.values()
+    region, _ = _seed_regions(project_backend)
+    on_grid = {"ndvi_mean": {b: None, a: 1.5}, "green_share": {a: 0.1 + 0.2}}
+    _observe(project_backend, "population_total", {a: 7.0})
+    _observe(project_backend, "green_share", {region.id: 0.4})
+    for key, values in on_grid.items():
+        _observe(project_backend, key, values)
+    _build(project_backend, tmp_path / "rows", "results")
+
+    for key in on_grid:
+        project_backend.observation.retire_current_observations_of_key(key)
+    _observe(project_backend, "green_share", {region.id: 0.4})
+    for key, values in on_grid.items():
+        write_layer(project_backend, key, values)
+    _build(project_backend, tmp_path / "layers", "results")
+
+    order = [("attribute_key", "ascending"), ("feature_id", "ascending")]
+    before, after = (_observations(tmp_path / n) for n in ("rows", "layers"))
+    # names and types: whether DuckDB declares NOT NULL depends on the data
+    columns = [[(f.name, f.type) for f in x.schema_arrow] for x in (before, after)]
+    assert columns[0] == columns[1]
+    assert (
+        after.read().sort_by(order).to_pylist()
+        == before.read().sort_by(order).to_pylist()
+    )
+    ndvi = [r for r in after.read().to_pylist() if r["attribute_key"] == "ndvi_mean"]
+    assert [
+        (r["feature_id"], r["value_type"], r["value_numeric"], r["quality_flag"])
+        for r in ndvi
+    ] == sorted([(str(a), "numeric", 1.5, "ok"), (str(b), "numeric", None, "null")])
+    # the rows, then a row group per layer
+    groups = [
+        set(after.read_row_group(i).column("attribute_key").to_pylist())
+        for i in range(after.num_row_groups)
+    ]
+    assert groups == [
+        {"population_total", "green_share"},
+        {"green_share"},
+        {"ndvi_mean"},
+    ]
+
+
+@pytest.mark.integration
+def test_a_grid_without_layers_exports_its_rows_alone(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    a, *_ = write_grid(project_backend, {"a": (0, 0)}).values()
+    _observe(project_backend, "population_total", {a: 7.0})
+    _build(project_backend, tmp_path, "results")
+
+    rows = tmp_path / "rows.parquet"
+    project_backend.observation.export_current_observations_parquet(output_path=rows)
+    exported = snapshots_root(tmp_path) / _GENERATION / OBSERVATIONS_NAME
+    assert exported.read_bytes() == rows.read_bytes()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("lost", ["file", "squares"])
+def test_a_layer_that_cannot_be_read_fails_the_pass(
+    project_backend: Any, tmp_path: Path, lost: str
+) -> None:
+    """Never a file that silently lacks a key the project has."""
+    a, *_ = write_grid(project_backend, {"a": (0, 0)}).values()
+    write_layer(project_backend, "lst_c", {a: 1.0})
+    write_layer(project_backend, "ndvi_mean", {a: 2.0})
+    if lost == "file":
+        digest = project_backend.grid_layers.digest("lst_c")
+        (path,) = (tmp_path / "home").rglob(f"{digest}.tif")
+        path.unlink()
+    else:
+        project_backend.feature.retire_current_features_of_type("grid_cell")
+        project_backend.grid_layers._index = None  # as a new process reads it
+
+    with pytest.raises(GridLayerUnavailable):
+        _build(project_backend, tmp_path, "results")
+
+    assert not list((snapshots_root(tmp_path) / _GENERATION).iterdir())
 
 
 @pytest.mark.integration

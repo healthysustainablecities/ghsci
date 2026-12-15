@@ -68,6 +68,13 @@ report phase's pass after the indicator run's own one writes nothing new.
 `observations.parquet` carries no identity (the store has none across every
 attribute) and is rewritten by each results pass.
 
+**`observations.parquet` holds the grid layers too.** A grid layer is a raster
+file in the store (ADR 0028); here its values are rows like any other. First
+come the store's rows, ordered by attribute key and feature id, then each layer,
+ordered by feature id, in a row group of its own. A square with no record has no
+row. A layer that cannot be read (its file is missing, or it is not of the
+current grid) fails the pass.
+
 **The long tables are long, not pivoted**, because attribute keys and indicator
 slugs are open-ended. A wide file would need columns discovered at write time
 and would change shape between generations of the same project. Consumers pivot

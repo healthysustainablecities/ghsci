@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 import numpy as np
 from rasterio.errors import RasterioIOError
@@ -24,6 +24,9 @@ from ghsci.spatial.lattice import Lattice
 from ghsci.storage.errors import GridLayerUnavailable
 from ghsci.storage.ids import DataSourceId, FeatureId, IngestionRunId
 from ghsci.storage.interfaces.feature import FeatureRepository
+
+if TYPE_CHECKING:
+    import pyarrow as pa
 
 _GRID = "grid_cell"
 
@@ -171,8 +174,9 @@ class GridLayers:
         return None if row is None else row.digest
 
     def keys(self) -> list[str]:
-        """The keys with a digest, sorted."""
-        return sorted(r.attribute_key for r in self._current())
+        """Every key with a row, sorted. One whose layer cannot be read is here too,
+        so a reader of them all fails on it."""
+        return sorted(r.attribute_key for r in self._records.inputs())
 
     def values(
         self, key: str, *, include_nulls: bool = False
@@ -207,20 +211,51 @@ class GridLayers:
             context={"attribute_key": key},
         )
 
-    def _current(self) -> list[GridInputRow]:
-        """The rows of the current grid whose file is there."""
-        grid, directory = self._records.grid(), self._directory
-        if grid is None or directory is None:
-            return []
-        return [
-            row
-            for row in self._records.inputs()
-            if row.grid_digest == grid.grid_digest
-            and (directory / f"{row.digest}.tif").is_file()
-        ]
+    def table(self, key: str) -> pa.Table:
+        """The layer as rows of ``observations.parquet``, by feature id. Raises as
+        ``values`` does."""
+        import pyarrow as pa
+
+        values = self.values(key, include_nulls=True)
+        row = self.input(key)
+        assert row is not None  # its values were just read
+        n = len(values)
+        text = pa.string()
+        return pa.table(
+            {
+                "feature_id": pa.array([str(fid) for fid in values], text),
+                "attribute_key": pa.array([key] * n, text),
+                "value_type": pa.array(["numeric"] * n, text),
+                "value_numeric": pa.array(values.values(), pa.float64()),
+                "value_text": pa.nulls(n, text),
+                "value_json": pa.nulls(n, text),
+                "unit": pa.array([row.unit] * n, text),
+                "quality_flag": pa.array(
+                    ["null" if v is None else "ok" for v in values.values()], text
+                ),
+            }
+        )
+
+    def prune(self) -> int:
+        """Remove the files no row names and the temporary files of a write that
+        died; how many. Never beside a writer: it may be about to name an old file."""
+        if self._directory is None:
+            return 0
+        named = {f"{row.digest}.tif" for row in self._records.inputs()}
+        stale = [p for p in self._directory.glob("*.tif") if p.name not in named]
+        stale += self._directory.glob(".*.tmp")
+        for path in stale:
+            path.unlink(missing_ok=True)
+        return len(stale)
 
     def _layer(self, key: str) -> GridInputRow | None:
-        return next((r for r in self._current() if r.attribute_key == key), None)
+        """The row of ``key`` if it is of the current grid and its file is there."""
+        grid, row, directory = self._records.grid(), self.input(key), self._directory
+        if grid is None or row is None or directory is None:
+            return None
+        if row.grid_digest != grid.grid_digest:
+            return None
+        return row if (directory / f"{row.digest}.tif").is_file() else None
 
     def _current_index(self) -> _GridIndex | None:
         """The index of the stored grid, kept while its digest stands. ``None`` with no

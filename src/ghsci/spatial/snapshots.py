@@ -212,6 +212,39 @@ def _write(
     }
 
 
+def _export_observations(project_backend: ProjectBackend, output: Path) -> None:
+    """The current observation rows, then each grid layer as a row group. A layer
+    that cannot be read fails the export."""
+    export_rows = project_backend.observation.export_current_observations_parquet
+    layers = project_backend.grid_layers
+    keys = layers.keys()
+    if not keys:
+        export_rows(output_path=output)
+        return
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    # Parquet cannot be appended to: the rows are copied.
+    rows = output.with_name(f"{output.name}.rows")
+    try:
+        export_rows(output_path=rows)
+        with pq.ParquetFile(rows) as source:
+            # DuckDB declares a column without nulls NOT NULL; a layer may have some.
+            schema = pa.schema([f.with_nullable(True) for f in source.schema_arrow])
+            with pq.ParquetWriter(
+                output,
+                schema,
+                compression=PARQUET_COMPRESSION,
+                compression_level=PARQUET_COMPRESSION_LEVEL,
+            ) as writer:
+                for group in range(source.num_row_groups):
+                    writer.write_table(source.read_row_group(group).cast(schema))
+                for key in keys:
+                    writer.write_table(layers.table(key))
+    finally:
+        rows.unlink(missing_ok=True)
+
+
 def _scope_table(project_backend: ProjectBackend) -> Any:
     """The reporting scope as a table (``feature_id``, ``type_slug``), or None
     when the project has no explicit analysis region (then no scope is
@@ -399,11 +432,7 @@ def materialize_generation_snapshots(
         files[OBSERVATIONS_NAME] = _write(
             generation_dir,
             OBSERVATIONS_NAME,
-            lambda staged: (
-                project_backend.observation.export_current_observations_parquet(
-                    output_path=staged
-                )
-            ),
+            lambda staged: _export_observations(project_backend, staged),
         )
         identity = _results_identity(project_backend)
         if not reuse(RESULTS_NAME, identity):

@@ -258,3 +258,38 @@ def test_reclaim_reports_raster_bytes(backend_kind: str, tmp_path: Path) -> None
         report = reclaim_project_space(backend, plane, opened.project_id, dry_run=False)
         assert report.raster_bytes_pruned == 100
         assert on_disk() == current
+
+
+@pytest.mark.parametrize("backend_kind", CONTRACT_BACKENDS)
+def test_reclaim_removes_the_grid_files_nothing_names(
+    backend_kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The dry run removes nothing; a failed prune does not fail the reclaim."""
+    from ghsci.api.maintenance_service import reclaim_project_space
+    from ghsci.storage.grid_layers import GridLayers
+    from tests._support.grid import write_grid, write_layer
+    from tests._support.workflow_plane import make_control_plane
+
+    plane = make_control_plane(tmp_path)
+    with open_backend(backend_kind, tmp_path) as backend:
+        opened = open_project(backend)
+        (square,) = write_grid(opened.backend, {"a": (0, 0)}).values()
+        write_layer(opened.backend, "lst_c", {square: 1.0})
+        directory = backend.project_lifecycle.grid_dir(opened.project_id)
+        (current,) = directory.iterdir()
+        orphan = directory / f"{'0' * 64}.tif"
+        orphan.write_bytes(b"x")
+
+        def reclaim(*, dry_run: bool) -> set[Path]:
+            reclaim_project_space(backend, plane, opened.project_id, dry_run=dry_run)
+            return set(directory.iterdir())
+
+        assert reclaim(dry_run=True) == {current, orphan}
+        with monkeypatch.context() as patch:
+            patch.setattr(GridLayers, "prune", _fail)
+            assert reclaim(dry_run=False) == {current, orphan}
+        assert reclaim(dry_run=False) == {current}
+
+
+def _fail(*_: object) -> int:
+    raise RuntimeError("unreadable")

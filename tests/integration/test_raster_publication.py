@@ -560,8 +560,9 @@ def test_descriptor_has_no_raster_url_before_the_file_exists(
 
 
 def test_runs_publish_rasters_after_data_preparation_and_indicators(
-    plane: Any, tmp_path: Path
+    plane: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """And each run removes the superseded files, the map's and the grid's."""
     from ghsci.settings import RegionFromBounds
     from ghsci.testing import make_population_source, make_project_config
     from tests._support.duckdb_backend import duckdb_backend
@@ -605,9 +606,13 @@ def test_runs_publish_rasters_after_data_preparation_and_indicators(
 
         stale = rasters_dir(root) / f"{'0' * 64}.tif"
         stale.write_bytes(b"superseded")
+        grid_dir = global_backend.project_lifecycle.grid_dir(project_id)
+        grid_dir.mkdir(parents=True)
+        orphan = grid_dir / f"{'0' * 64}.tif"
+        orphan.write_bytes(b"superseded")
 
         run(with_indicator=True)
-        assert not stale.exists()
+        assert not stale.exists() and not orphan.exists()
         grid_sets = [
             s
             for s in pb.indicator_result.current_succeeded_sets_by_slug(
@@ -618,6 +623,12 @@ def test_runs_publish_rasters_after_data_preparation_and_indicators(
         assert grid_sets
         for result_set in grid_sets:
             assert _path({"root": root}, grid_raster_key(pb, result_set.id)).exists()
+
+        def unreadable() -> int:
+            raise RuntimeError("no database")
+
+        monkeypatch.setattr(pb.grid_layers, "prune", unreadable)
+        run(with_indicator=False)  # succeeds
 
 
 def _stray_files(city: dict[str, Any]) -> tuple[Path, Path]:

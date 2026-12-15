@@ -732,7 +732,8 @@ def reclaim_project_space(
     *,
     dry_run: bool = True,
 ) -> ProjectReclaimReport:
-    """Retention prune + stale tile generations + superseded value rasters.
+    """Retention prune + stale tile generations + superseded value rasters and grid
+    layers (the report does not count the last).
 
     The measured shape this addresses: 53–67 % of result rows in superseded
     sets, most of the rest pre-#341 sample-grain intermediates, and every tile
@@ -767,6 +768,12 @@ def reclaim_project_space(
         current_raster_keys(project_backend),
         dry_run=dry_run,
     )
+
+    if not dry_run:
+        try:
+            project_backend.grid_layers.prune()
+        except Exception:  # noqa: BLE001 - the rest is still worth reclaiming
+            _log.exception("superseded grid layers not removed")
 
     tile_dirs = 0
     tile_bytes = 0

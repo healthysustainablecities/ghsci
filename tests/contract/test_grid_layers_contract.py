@@ -275,7 +275,8 @@ def test_a_missing_file_is_not_a_layer(backend: Any, directory: Path) -> None:
     path.unlink()
 
     layers = backend.grid_layers
-    assert layers.digest("lst_c") is None and layers.keys() == []
+    # It stays a key of the project, so a reader of every layer fails on it.
+    assert layers.digest("lst_c") is None and layers.keys() == ["lst_c"]
     with pytest.raises(GridLayerUnavailable):
         layers.values("lst_c")
 
@@ -366,6 +367,51 @@ def test_retire_removes_the_named_keys_alone(backend: Any) -> None:
 
     assert layers.keys() == ["y", "z"] and layers.input("x") is None
     assert layers.values("y") == {a: 2.0}
+
+
+def _leftovers(directory: Path) -> None:
+    """A file no row names, and the temporary file of a write that died."""
+    orphan = directory / f"{'0' * 64}.tif"
+    temporary = directory / f".{'1' * 32}-{'2' * 64}.tif.tmp"
+    for path in (orphan, temporary):
+        path.write_bytes(b"x")
+
+
+def test_prune_keeps_the_files_in_use(backend: Any, directory: Path) -> None:
+    a, *_ = write_grid(backend, CELLS).values()
+    layers = backend.grid_layers
+    assert layers.prune() == 0  # before any layer there is no folder
+    write_layer(backend, "ndvi_mean", {a: 1.0})
+    write_layer(backend, "lst_c", {a: 1.5})
+    write_layer(backend, "lst_c", {a: 2.0})
+    _leftovers(directory)
+
+    assert layers.prune() == 3
+
+    assert {p.stem for p in directory.iterdir()} == {
+        layers.digest("ndvi_mean"),
+        layers.digest("lst_c"),
+    }
+    assert layers.values("lst_c") == {a: 2.0}
+    assert layers.prune() == 0
+
+
+def test_prune_removes_nothing_when_the_rows_cannot_be_read(
+    backend: Any, directory: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, *_ = write_grid(backend, CELLS).values()
+    write_layer(backend, "k", {a: 1.0})
+    _leftovers(directory)
+    before = set(directory.iterdir())
+
+    def unreadable() -> Any:
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(backend.grid_layers._records, "inputs", unreadable)
+    with pytest.raises(RuntimeError, match="no database"):
+        backend.grid_layers.prune()
+
+    assert set(directory.iterdir()) == before
 
 
 def test_two_projects_do_not_see_each_other(home: Any, backend: Any) -> None:
@@ -579,6 +625,7 @@ def test_a_handle_without_a_deployment_refuses_to_write(
     monkeypatch.setattr(backend.grid_layers, "_directory", None)
 
     assert backend.grid_layers.digest("k") is None
+    assert backend.grid_layers.prune() == 0
     with pytest.raises(RuntimeError, match="artifact folder"):
         write_layer(backend, "k", {a: 1.0})
 
