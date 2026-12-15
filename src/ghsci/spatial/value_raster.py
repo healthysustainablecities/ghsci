@@ -9,7 +9,6 @@ composites at every zoom, it holds the value of the one cell under it.
 from __future__ import annotations
 
 import math
-import threading
 import warnings
 from pathlib import Path
 from typing import Literal, cast
@@ -17,7 +16,7 @@ from typing import Literal, cast
 import numpy as np
 import rasterio
 from pydantic import BaseModel
-from pyproj import CRS, Transformer
+from pyproj import CRS
 from rasterio.crs import CRS as RioCRS
 from rasterio.errors import NotGeoreferencedWarning
 from rasterio.io import MemoryFile
@@ -25,30 +24,16 @@ from rasterio.transform import Affine
 from rasterio.windows import Window, from_bounds
 
 from ghsci.distributions import percentile_sample
+from ghsci.spatial.geo import transformer
 
 Rule = Literal["peak", "mean", "weighted", "nearest"]
 
 TILE = 256
 TOP_CODE = 2**24 - 1
-_WORLD = 40075016.686
 _HALF = 20037508.342789244
 _MERCATOR = "EPSG:3857"
 # cells sampled along each axis to find the narrowest one in Web Mercator
 _ZOOM_SAMPLES = 65
-_transformers = threading.local()
-
-
-def _transformer(src: str | RioCRS, dst: str | RioCRS) -> Transformer:
-    """One ``Transformer`` per CRS pair and thread: building one costs ~6 ms with the
-    GIL held, and one is not safe to share between threads. A file's CRS is keyed by
-    its WKT: ``str`` of it searches the EPSG database, ~1 ms."""
-    key = tuple(c if isinstance(c, str) else c.to_wkt() for c in (src, dst))
-    cache: dict[tuple[str, ...], Transformer] = _transformers.__dict__.setdefault(
-        "cache", {}
-    )
-    if key not in cache:
-        cache[key] = Transformer.from_crs(src, dst, always_xy=True)
-    return cache[key]
 
 
 class RasterFacts(BaseModel):
@@ -92,7 +77,7 @@ def raster_facts(path: Path, band: int = 1) -> RasterFacts | None:
             transform=list(src.transform)[:6],
             width=src.width,
             height=src.height,
-            bounds=_transformer(src.crs, "EPSG:4326").transform_bounds(*src.bounds),
+            bounds=transformer(src.crs, "EPSG:4326").transform_bounds(*src.bounds),
             exact_zoom=exact,
             minzoom=0,
             maxzoom=exact + 2,
@@ -110,13 +95,13 @@ def _exact_zoom(crs: RioCRS, transform: Affine, width: int, height: int) -> int:
     rr, cc = np.meshgrid(np.union1d(rows, rows + 1), np.union1d(cols, cols + 1))
     xs = transform.c + cc * transform.a
     ys = transform.f + rr * transform.e
-    mx, my = _transformer(crs, _MERCATOR).transform(xs, ys)
+    mx, my = transformer(crs, _MERCATOR).transform(xs, ys)
     # corner grids are (col, row); neighbours along each axis are cell edges
     along_rows = np.hypot(np.diff(mx, axis=1), np.diff(my, axis=1))
     along_cols = np.hypot(np.diff(mx, axis=0), np.diff(my, axis=0))
     narrowest = float(min(along_rows.min(), along_cols.min()))
     zoom = 0
-    while _WORLD / (TILE * 2**zoom) >= narrowest:
+    while 2 * _HALF / (TILE * 2**zoom) >= narrowest:
         zoom += 1
     return zoom
 
@@ -141,7 +126,7 @@ def render_tile(
     minx, maxy = -_HALF + x * size, _HALF - y * size
     tile_bounds = (minx, maxy - size, minx + size, maxy)
     with rasterio.open(path) as src:
-        footprint = _transformer(_MERCATOR, src.crs).transform_bounds(*tile_bounds)
+        footprint = transformer(_MERCATOR, src.crs).transform_bounds(*tile_bounds)
         # whole cells, and one more on every side: a densified footprint can miss
         # a bulge
         span = from_bounds(*footprint, transform=src.transform)
@@ -176,7 +161,7 @@ def _nearest(
     no data even in a file that declares none (the float64 hot-season composites)."""
     centres = (np.arange(TILE) + 0.5) * res
     mx, my = np.meshgrid(minx + centres, maxy - centres)
-    sx, sy = _transformer(_MERCATOR, src.crs).transform(mx, my)
+    sx, sy = transformer(_MERCATOR, src.crs).transform(mx, my)
     col, row = ~src.transform * (np.asarray(sx), np.asarray(sy))
     on = np.isfinite(col) & np.isfinite(row)
     col = np.floor(np.where(on, col, -1)).astype(np.int64)
@@ -209,7 +194,7 @@ def _binned(
     transform = src.window_transform(window)
     xs = transform.c + (cols + 0.5) * transform.a
     ys = transform.f + (rows + 0.5) * transform.e
-    mx, my = _transformer(src.crs, _MERCATOR).transform(xs, ys)
+    mx, my = transformer(src.crs, _MERCATOR).transform(xs, ys)
     px = np.floor((np.asarray(mx) - minx) / res).astype(np.int64)
     py = np.floor((maxy - np.asarray(my)) / res).astype(np.int64)
     inside = (px >= 0) & (px < TILE) & (py >= 0) & (py < TILE)

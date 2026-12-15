@@ -951,9 +951,9 @@ def test_transform_densified_matches_shapely_ops_transform() -> None:
     import shapely.ops as sops
 
     from ghsci.roi._geometry import transform_densified
-    from ghsci.spatial.geo import _transformer
+    from ghsci.spatial.geo import transformer
 
-    to_utm = _transformer(_MOLLWEIDE, "EPSG:32628").transform
+    to_utm = transformer(_MOLLWEIDE, "EPSG:32628").transform
     cells = _mollweide_lattice()
     scalar = [
         sops.transform(to_utm, shapely.segmentize(c, max_segment_length=12.5))

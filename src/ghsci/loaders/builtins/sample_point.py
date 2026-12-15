@@ -693,9 +693,9 @@ class SamplePointLoader:
             # where the footprint's projection round trip does.
             cell_geoms = exact_boxes
         elif params.grid_crs != network_crs:
-            from ghsci.spatial.geo import _transformer
+            from ghsci.spatial.geo import transformer
 
-            tf = _transformer(params.grid_crs, network_crs)
+            tf = transformer(params.grid_crs, network_crs)
             coords = sh.get_coordinates(cell_geoms_src)
             new_coords = np.column_stack(tf.transform(coords[:, 0], coords[:, 1]))
             cell_geoms = sh.set_coordinates(cell_geoms_src.copy(), new_coords)

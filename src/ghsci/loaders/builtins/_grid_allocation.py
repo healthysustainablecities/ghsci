@@ -896,9 +896,9 @@ def _transform_to(source_crs: str, target_crs: Any) -> Any:
     """Transform callable via the shared per-pair Transformer cache in
     ``spatial.geo`` — building a PROJ pipeline per call would dominate the
     runtime of a lattice with thousands of cells."""
-    from ghsci.spatial.geo import _transformer
+    from ghsci.spatial.geo import transformer
 
-    return _transformer(source_crs, str(target_crs)).transform
+    return transformer(source_crs, str(target_crs)).transform
 
 
 __all__ = [

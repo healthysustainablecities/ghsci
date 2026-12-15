@@ -9,25 +9,32 @@ CRS. It lives here once so the CRS semantics can't drift between the population
 
 from __future__ import annotations
 
-from functools import lru_cache
+import threading
 from typing import Any
 
 import numpy as np
 import shapely
 import shapely.ops
+from pyproj import Transformer
+
+_transformers = threading.local()
 
 
-@lru_cache(maxsize=64)
-def _transformer(src_crs: str, dst_crs: str) -> Any:
-    """Return a (cached) pyproj Transformer for the CRS pair.
+def transformer(src_crs: Any, dst_crs: Any) -> Transformer:
+    """The pyproj ``Transformer`` for the CRS pair, one per pair and thread.
 
-    ``Transformer.from_crs`` is expensive (PROJ pipeline construction); the
-    hot loops (per-destination / per-sample-point reprojection) hit the same
-    handful of CRS pairs tens of thousands of times per apply, so cache the
-    Transformer per pair instead of rebuilding it per geometry."""
-    from pyproj import Transformer
-
-    return Transformer.from_crs(src_crs, dst_crs, always_xy=True)
+    ``Transformer.from_crs`` is expensive (PROJ pipeline construction, ~6 ms with
+    the GIL held) and the hot loops hit the same handful of pairs tens of thousands
+    of times, so it is built once per pair; a ``Transformer`` is not safe to share
+    between threads, so once per thread. A CRS that is not a string (a rasterio or
+    pyproj CRS) is keyed by its WKT: ``str`` of one searches the EPSG database."""
+    key = tuple(c if isinstance(c, str) else c.to_wkt() for c in (src_crs, dst_crs))
+    cache: dict[tuple[str, ...], Transformer] = _transformers.__dict__.setdefault(
+        "cache", {}
+    )
+    if key not in cache:
+        cache[key] = Transformer.from_crs(src_crs, dst_crs, always_xy=True)
+    return cache[key]
 
 
 def reproject_coordinates(
@@ -36,7 +43,7 @@ def reproject_coordinates(
     """Reproject coordinate arrays with one PROJ call, through the cached Transformer
     (the call ``GeoSeries.to_crs`` makes on a geometry array's coordinates, so the
     result has the same bits)."""
-    out_x, out_y = _transformer(src_crs, dst_crs).transform(
+    out_x, out_y = transformer(src_crs, dst_crs).transform(
         np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64)
     )
     return np.asarray(out_x, dtype=np.float64), np.asarray(out_y, dtype=np.float64)
@@ -49,7 +56,7 @@ def reproject(geom: Any, *, src_crs: str, dst_crs: str) -> Any:
     call repeatedly — the Transformer is cached per CRS pair."""
     if src_crs == dst_crs:
         return geom
-    return shapely.ops.transform(_transformer(src_crs, dst_crs).transform, geom)
+    return shapely.ops.transform(transformer(src_crs, dst_crs).transform, geom)
 
 
 def reproject_many(geometries: Any, *, src_crs: str, dst_crs: str) -> np.ndarray:
@@ -69,8 +76,6 @@ def reproject_many(geometries: Any, *, src_crs: str, dst_crs: str) -> np.ndarray
     coordinates = shapely.get_coordinates(result, include_z=True)
     if coordinates.size == 0:
         return result
-    x, y = _transformer(src_crs, dst_crs).transform(
-        coordinates[:, 0], coordinates[:, 1]
-    )
+    x, y = transformer(src_crs, dst_crs).transform(coordinates[:, 0], coordinates[:, 1])
     transformed = np.column_stack((x, y, coordinates[:, 2]))
     return shapely.set_coordinates(result, transformed)

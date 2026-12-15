@@ -309,9 +309,9 @@ def emit_canonical_grid_columnar(
         # Never "close enough": a half-pixel-off source passes a global conservation
         # check while assigning every total to the wrong cell.
         congruence = grid.congruence(src.crs, src.transform)
-        from ghsci.spatial.geo import _transformer
+        from ghsci.spatial.geo import transformer
 
-        to_grid = _transformer("EPSG:4326", grid.crs).transform
+        to_grid = transformer("EPSG:4326", grid.crs).transform
         region_grid = sops.transform(
             to_grid,
             shapely.segmentize(
