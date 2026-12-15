@@ -1,6 +1,6 @@
 # 27. Every raster on the map is served as value tiles by the API
 
-- **Status:** Accepted (design), 2026-12-14, revised 2026-12-15. The owner chose this design after the tests below. It is not built, and it is gated on the list under "Not proven yet".
+- **Status:** Accepted, built (real-city gate pending), 2026-12-14, revised 2026-12-15. The owner chose this design after the tests below. It is built; the checks on real cities under "Not proven yet" are still open.
 - **Deciders:** Rossano (owner)
 - **Supersedes:**
   - [ADR 0015](0015-grid-block-pyramid-and-indicator-tiles.md), except decision 7 (the block rule), which this ADR keeps.
@@ -152,7 +152,7 @@ The map draws neither as a raster today:
 **Costs:**
 - **Tile render time:** a whole-city overview tile of a population-weighted indicator is the slowest case. On the largest grid production has seen (1.38M cells, `duckdb/tile.py:280`), a tile at z8–9 takes 33–67 ms, falling to 3–5 ms at z11, and a `nearest` tile from z12 takes 2–4 ms.
 - **Layer switch:** about 100 ms slower than reading the COG in the browser with deck.gl-raster.
-- **Throughput:** one process serves a bounded number of views a second, re-measured on this path before it is built. The owner sizes an instance for fewer than 20 people at once.
+- **Throughput:** one process serves about 2.4 cold views a second, whatever the number of people (see "On the built path"). The owner sizes an instance for fewer than 20 people at once.
 
 ## What was measured
 
@@ -180,19 +180,37 @@ The map draws neither as a raster today:
 - **Ruled out:** GDAL `average` blends cells at fine zooms (62 non-integer pixels from integer cells) and errs at the raster's edge (up to 9.15 at z8).
 - **Timings:** the tile render times quoted under "Costs".
 
+**On the built path** (`bench/bench_raster_tiles.py`, 2026-12-15):
+- **Setup:** one uvicorn process of the real app, auth disabled, on the M4 Max. A synthetic 1175 × 1175 grid of 100 m Mollweide cells (1.38M) with a round city mask, written as publication writes it, once `mean` and once `weighted`.
+- **A view:** a 1280 × 800 viewport, 6 requests at a time. Each person opens a new layer (TileJSON), then views z10, z11, z12 and z13 at random centres. Every tile is a cold render.
+- **Other call:** `GET /api/v1/projects` every 100 ms.
+
+  | people | views/s | tiles/s | other call p50 / max |
+  |---|---|---|---|
+  | 0 | – | – | 7.0 / 18.9 ms |
+  | 5 | 2.47 | 61.3 | 39.7 / 113.5 ms |
+  | 10 | 2.47 | 60.5 | 38.0 / 101.4 ms |
+  | 25 | 2.34 | 58.3 | 37.8 / 94.5 ms |
+
+- **Reading:** the render limit saturates at 5 people; more people only wait longer. The other call slows from 7 to about 38 ms at the median, and never passes 114 ms. One tile renders in 14–28 ms on one thread (z10–z13), more than the prototype's 2–5 ms, and TileJSON facts take 96–131 ms. Cached tiles are not measured.
+
 **Checked against the MapLibre 6.17 and 6.18 source:**
 - **Empty tiles:** a 204 tile loads with no DEM and is skipped.
 - **Nearest:** `resampling: 'nearest'` sets the DEM texture to `NEAREST`.
 - **Precision:** codes and stops decode exactly up to 2^24 − 1, and the shader runs at `highp` on WebGL2.
 - **Stops:** their number is bounded by `MAX_TEXTURE_SIZE`, which is at least 2048.
 
+**Proven since the build:**
+- **The frontend path in Chromium:** code decoding, class-run stops and `nearest` sampling. The e2e reads 20 cell centres covering 7 classes, and hovers 10, on generated value tiles.
+- **Views per second** on this path, on synthetic data and this machine only (above).
+
 ## Not proven yet
 
-- **The chosen frontend path in a browser:** code decoding, class-run stops and `nearest` sampling.
-- **Views per second** on this path.
 - **A real phone and production hardware.**
-- **The writer and the route inside the pipeline**, on both editions, with real reporting-scope masks and weighted results.
-- **proj4js** on the PROJ strings of every grid CRS.
+- **WebKit and Firefox** on the built path.
+- **The writer and the route inside the pipeline** on real Rome and Las Palmas, on both editions, with real reporting-scope masks and weighted results: classes of every cell centre against `/values`, 200 hovered cells, one weighted indicator.
+- **Composites on real data:** NDVI and LST.
+- **proj4js** on the PROJ strings of every grid CRS. Tested: UTM 28N, Mollweide, EPSG:4326.
 - **Scenarios** (parked) and **`zones`** (not built).
 
 ## Alternatives considered
