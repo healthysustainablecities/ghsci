@@ -548,6 +548,24 @@ test('a pinned card says it is being updated while every value tile hangs, then 
 	await expect(live).toHaveText('The value here could not be loaded. Try again.');
 });
 
+test('a pointer that slides onto its own hover card reads the cell under it', async ({ page }) => {
+	const at = await openGrid(page);
+	// The card stands above its cell, over the next one up.
+	const [from, to] = [5, 4].map((row) =>
+		GRID_FIXTURE.cells.find((cell) => cell.row === row && cell.col === 3)!
+	);
+	const [start, end] = [from, to].map((cell) => at(gridPoint(cell.col + 0.5, cell.row + 0.5)));
+	await page.mouse.move(start.x, start.y);
+	await expect.poll(() => tooltipValue(page, FRESH_FOOD)).toBe(from.values.access_to_fresh_food);
+	const card = (await page.getByTestId('feature-tooltip').boundingBox())!;
+	expect(end.x > card.x && end.x < card.x + card.width).toBe(true);
+	expect(end.y > card.y && end.y < card.y + card.height).toBe(true);
+
+	// One move, then at rest.
+	await page.mouse.move(end.x, end.y);
+	await expect.poll(() => tooltipValue(page, FRESH_FOOD)).toBe(to.values.access_to_fresh_food);
+});
+
 test('a click pins the card: it stays when the pointer leaves, and Escape or Close shuts it', async ({
 	page
 }) => {

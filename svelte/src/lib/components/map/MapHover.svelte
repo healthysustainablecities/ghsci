@@ -164,15 +164,12 @@
 <div class="ghsci-map-reticle" data-testid="map-reticle" aria-hidden="true"></div>
 
 <style>
-	/* The hover tooltip must not eat pointer events, or moving onto it fires the
-	   map's mouseout and the tooltip flickers. */
-	:global(.ghsci-tooltip-popup) {
+	/* The hover card must not take the pointer, or moving onto it fires the map's
+	   mouseout: the card goes and the cell under it is not read. MapLibre gives the
+	   pointer to a popup's content, not its wrapper. A pinned card keeps it: it is
+	   read, selected and closed. */
+	:global(.ghsci-tooltip-popup:not(.is-pinned) .maplibregl-popup-content) {
 		pointer-events: none;
-	}
-
-	/* A pinned card is read, selected and closed: it takes the pointer. */
-	:global(.ghsci-tooltip-popup.is-pinned) {
-		pointer-events: auto;
 	}
 
 	/* Neutralize MapLibre's default popup chrome. The tooltip card owns its theme,
