@@ -39,7 +39,7 @@ from ghsci.orchestration.rasters import (
     publish_rasters,
     rasters_dir,
 )
-from ghsci.spatial.lattice import cell_square, grid_lattice
+from ghsci.spatial.lattice import cell_square
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     IndicatorResultGenerationId,
@@ -187,7 +187,7 @@ def _path(city: dict[str, Any], key: str | None) -> Path:
 def _cell_values(city: dict[str, Any], path: Path, band: int) -> dict[Any, float]:
     """Each current cell's pixel in band ``band`` of ``path``."""
     pb = city["pb"]
-    lattice = grid_lattice(pb)
+    lattice = pb.grid_layers.lattice()
     assert lattice is not None
     attribute = pb.feature.list_current_feature_attribute
     rows = attribute(feature_type_slug="grid_cell", attribute_key="row")
@@ -823,7 +823,7 @@ def test_a_grid_with_no_lattice_prunes_nothing(
     pb, root = city["pb"], city["root"]
     publish_rasters(pb, root)
     before = set(rasters_dir(root).glob("*.tif"))
-    monkeypatch.setattr(rasters, "grid_lattice", lambda _: None)
+    monkeypatch.setattr(pb.grid_layers, "lattice", lambda: None)
 
     # A read is asked on every page load: it says nothing.
     assert grid_raster_key(pb, city["sets"]["t_mean"]) is None

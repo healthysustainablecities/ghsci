@@ -28,7 +28,7 @@ from rasterio.transform import Affine
 from ghsci._hashing import tagged_digest
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.spatial._publish import durable_link, durable_replace
-from ghsci.spatial.lattice import Lattice, grid_lattice
+from ghsci.spatial.lattice import Lattice
 from ghsci.spatial.layer_registry import LAYER_REGISTRY
 from ghsci.spatial.pmtiles import scope_digest
 from ghsci.spatial.snapshots import published_baseline_result_sets
@@ -74,7 +74,7 @@ class _KeyBase:
 
     @classmethod
     def read(cls, project_backend: ProjectBackend) -> _KeyBase | None:
-        lattice = grid_lattice(project_backend)
+        lattice = project_backend.grid_layers.lattice()
         if lattice is None:
             return None
         return cls(

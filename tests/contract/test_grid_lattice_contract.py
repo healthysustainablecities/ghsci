@@ -22,7 +22,7 @@ import shapely
 from ghsci.loaders import LoaderRunner
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
-from ghsci.spatial.lattice import cell_square, grid_lattice
+from ghsci.spatial.lattice import cell_square
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from tests._support.backends import open_backend, open_project
 from tests._support.real_chain import seed_real_chain_backend, write_population_raster
@@ -128,7 +128,7 @@ def test_every_grid_strategy_records_a_lattice_matching_its_cells(
         },
     )
 
-    lattice = grid_lattice(project_backend)
+    lattice = project_backend.grid_layers.lattice()
     assert lattice is not None
     cells = project_backend.feature.list_current_features(feature_type_slug="grid_cell")
     assert len(cells) > 3

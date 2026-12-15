@@ -54,6 +54,11 @@ class ProjectLifecycle:
 
         return Path(self._deployment.storage.data_dir) / "artifacts" / str(project_id)
 
+    def grid_dir(self, project_id: ProjectId) -> Path:
+        """The files of the project's grid layers (ADR 0028)."""
+
+        return self.artifacts_dir(project_id) / "grid"
+
     # --- Removal ----------------------------------------------------
 
     def remove_all(self, project_id: ProjectId) -> None:

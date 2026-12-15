@@ -68,6 +68,8 @@ _PROJECT_TABLES_CHILD_FIRST: tuple[str, ...] = (
     "phase_output_marker",
     "project_layers_manifest",
     "report_run",
+    "grid_input",
+    "grid",
     # Then the rows those referenced.
     "indicator_result_generation",
     "indicator_result_set",
@@ -155,7 +157,12 @@ class PostgresBackend:
         repositories over the shared pool — so a cache would add eviction bugs
         and save an object allocation.
         """
-        return PostgresProjectBackend(self._connections, project_id)
+        lifecycle = self.project_lifecycle
+        return PostgresProjectBackend(
+            self._connections,
+            project_id,
+            grid_dir=None if lifecycle is None else lifecycle.grid_dir(project_id),
+        )
 
     def close_project_backend(self, project_id: ProjectId) -> bool:
         """Nothing to release: under D1 a project handle owns no connection and

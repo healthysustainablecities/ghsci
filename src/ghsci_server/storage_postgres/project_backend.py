@@ -13,9 +13,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from contextlib import AbstractContextManager
+from pathlib import Path
 from typing import Any
 
 from ghsci.storage.errors import PreconditionFailedError
+from ghsci.storage.grid_layers import GridLayers
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.feature import FeatureRepository
 from ghsci.storage.interfaces.feature_relationship import FeatureRelationshipRepository
@@ -39,6 +41,7 @@ from ghsci_server.storage_postgres.feature_relationship import (
 )
 from ghsci_server.storage_postgres.feature_type import PostgresFeatureTypeRepository
 from ghsci_server.storage_postgres.file_asset import PostgresFileAssetRepository
+from ghsci_server.storage_postgres.grid_records import PostgresGridRecords
 from ghsci_server.storage_postgres.indicator_catalog import (
     PostgresIndicatorCatalogRepository,
 )
@@ -66,7 +69,12 @@ from ghsci_server.storage_postgres.source_catalog import (
 
 
 class PostgresProjectBackend:
-    def __init__(self, connections: PostgresConnections, project_id: ProjectId) -> None:
+    def __init__(
+        self,
+        connections: PostgresConnections,
+        project_id: ProjectId,
+        grid_dir: Path | None = None,
+    ) -> None:
         self.project_id = project_id
         self._connections = connections
 
@@ -100,6 +108,9 @@ class PostgresProjectBackend:
         )
         self.observation: ObservationRepository = PostgresObservationRepository(
             connections, project_id, self.scenario
+        )
+        self.grid_layers = GridLayers(
+            PostgresGridRecords(connections, project_id), self.feature, grid_dir
         )
         self.feature_relationship: FeatureRelationshipRepository = (
             PostgresFeatureRelationshipRepository(
@@ -143,15 +154,22 @@ class PostgresProjectBackend:
         from psycopg.errors import UniqueViolation
 
         from ghsci.loaders.columnar import ColumnarCuratedBatch
-        from ghsci.storage.curated_batch import apply_row_batch
+        from ghsci.storage.curated_batch import (
+            apply_row_batch,
+            record_grid,
+            writes_grid,
+        )
         from ghsci_server.storage_postgres.columnar_apply import apply_columnar_batch
 
         applied: Mapping[str, list[Any]]
         try:
-            if isinstance(batch, ColumnarCuratedBatch):
-                applied = apply_columnar_batch(self, batch)
-            else:
-                applied = apply_row_batch(self, batch)
+            with self.unit_of_work():
+                if isinstance(batch, ColumnarCuratedBatch):
+                    applied = apply_columnar_batch(self, batch)
+                else:
+                    applied = apply_row_batch(self, batch)
+                if writes_grid(batch):
+                    record_grid(self, batch)
         except UniqueViolation as exc:
             # Migration 0016. A partition reports its own index name, so the
             # key in the detail is what identifies the invariant.

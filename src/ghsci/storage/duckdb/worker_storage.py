@@ -28,6 +28,7 @@ from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 from ghsci.storage.errors import DbLockedError
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.project_lease import LEASE_ACQUIRE_POLICY, ProjectDbBusy
+from ghsci.storage.project_lifecycle import ProjectLifecycle
 
 _log = logging.getLogger("ghsci.storage.worker")
 
@@ -71,7 +72,12 @@ def open_project_backend_standalone(
     con = cast("duckdb.DuckDBPyConnection", ThreadSafeConnection(raw))
     # The lease rides on the backend so its descriptor stays open for the life of
     # the process; the kernel drops it when the worker exits, however it exits.
-    backend = DuckdbProjectBackend(project_id, con, lease=lease)
+    backend = DuckdbProjectBackend(
+        project_id,
+        con,
+        lease=lease,
+        grid_dir=ProjectLifecycle(deployment).grid_dir(project_id),
+    )
     if deployment.executor.reconcile_orphaned_at_startup:
         backend.ingestion_run.reconcile_orphaned()
         backend.indicator_result.reconcile_orphaned()

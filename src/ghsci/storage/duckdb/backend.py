@@ -270,6 +270,7 @@ class DuckdbProjectBackend:
         project_id: ProjectId,
         connection: duckdb.DuckDBPyConnection,
         lease: ProjectDbLease | None = None,
+        grid_dir: Path | None = None,
     ) -> None:
         self.project_id: ProjectId = project_id
         self._con: duckdb.DuckDBPyConnection = connection
@@ -283,6 +284,7 @@ class DuckdbProjectBackend:
         )
         from ghsci.storage.duckdb.feature_type import DuckdbFeatureTypeRepository
         from ghsci.storage.duckdb.file_asset import DuckdbFileAssetRepository
+        from ghsci.storage.duckdb.grid_records import DuckdbGridRecords
         from ghsci.storage.duckdb.indicator_catalog import (
             DuckdbIndicatorCatalogRepository,
         )
@@ -301,6 +303,7 @@ class DuckdbProjectBackend:
         from ghsci.storage.duckdb.scenario import DuckdbScenarioRepository
         from ghsci.storage.duckdb.serving import DuckdbServingRepository
         from ghsci.storage.duckdb.source_catalog import DuckdbSourceCatalogRepository
+        from ghsci.storage.grid_layers import GridLayers
 
         self.source_catalog: SourceCatalogRepository = DuckdbSourceCatalogRepository(
             connection
@@ -337,6 +340,9 @@ class DuckdbProjectBackend:
         self.observation: ObservationRepository = DuckdbObservationRepository(
             connection, self.scenario
         )
+        self.grid_layers = GridLayers(
+            DuckdbGridRecords(connection), self.feature, grid_dir
+        )
         self.indicator_catalog: IndicatorCatalogRepository = (
             DuckdbIndicatorCatalogRepository(connection)
         )
@@ -356,27 +362,27 @@ class DuckdbProjectBackend:
         owns the outer commit/rollback.
         """
         from ghsci.loaders.columnar import ColumnarCuratedBatch
-        from ghsci.storage.curated_batch import apply_row_batch
+        from ghsci.storage.curated_batch import (
+            apply_row_batch,
+            record_grid,
+            writes_grid,
+        )
         from ghsci.storage.duckdb.columnar_apply import apply_columnar_batch
         from ghsci.storage.duckdb.transactions import atomic
 
         columnar = isinstance(batch, ColumnarCuratedBatch)
-        writes_cells = (
-            batch.features.type_slug == "grid_cell"
-            if columnar
-            else any(f.type_slug == "grid_cell" for f in batch.features)
-        )
         # The shared row composer runs under unit_of_work(), which delegates to
         # the same reentrant atomic() as the columnar apply, so the cell check
-        # below rolls back with the write it refuses.
+        # below rolls back with the write it refuses, and the grid's record with both.
         with atomic(self._con):
             applied = (
                 apply_columnar_batch(self._con, batch)
                 if columnar
                 else apply_row_batch(self, batch)
             )
-            if writes_cells:
+            if writes_grid(batch):
                 _refuse_two_current_cells_per_key(self._con)
+                record_grid(self, batch)
         return applied
 
     def unit_of_work(self) -> AbstractContextManager[None]:
@@ -551,7 +557,12 @@ class DuckdbBackend:
                 _PROJECT_MIGRATIONS
             )
             con = cast("duckdb.DuckDBPyConnection", ThreadSafeConnection(raw))
-            backend = DuckdbProjectBackend(project_id, con, lease=lease)
+            backend = DuckdbProjectBackend(
+                project_id,
+                con,
+                lease=lease,
+                grid_dir=self.project_lifecycle.grid_dir(project_id),
+            )
             # Per-project ingestion_run / indicator_result_set reconciliation
             # pairs with the global-tier pass in ``api.app.create_app``. Gated on
             # the SAME deployment setting (Codex M6 review #10): in a

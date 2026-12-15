@@ -24,13 +24,14 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
+from ghsci.spatial.lattice import Lattice
 from ghsci.storage._batch_resolver import (
     build_feature_reference_map,
     resolve_observation_writes,
     resolve_relationship_writes,
 )
 
-__all__ = ["apply_row_batch"]
+__all__ = ["apply_row_batch", "record_grid", "writes_grid"]
 
 
 class LazyApplied(Mapping[str, list[Any]]):
@@ -58,6 +59,23 @@ class LazyApplied(Mapping[str, list[Any]]):
 
     def __len__(self) -> int:
         return len(self._loaders)
+
+
+def writes_grid(batch: Any) -> bool:
+    """Whether a batch of either form holds grid squares."""
+    if isinstance(batch.features, list):
+        return any(f.type_slug == "grid_cell" for f in batch.features)
+    return bool(batch.features.type_slug == "grid_cell")
+
+
+def record_grid(backend: Any, batch: Any) -> None:
+    """Record the grid a batch of squares was written for, in its transaction."""
+    recorded = batch.details_json.get("lattice")
+    lattice = None
+    if recorded is not None:
+        a, b, c, d, e, f = (float(v) for v in recorded["transform"])
+        lattice = Lattice(str(recorded["crs"]), (a, b, c, d, e, f))
+    backend.grid_layers.record_grid(lattice)
 
 
 def apply_row_batch(backend: Any, batch: Any) -> LazyApplied:

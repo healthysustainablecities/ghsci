@@ -21,7 +21,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from datetime import datetime
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from ghsci.performance import TaskPerformanceMetrics
 from ghsci.storage.ids import (
@@ -69,6 +69,10 @@ from ghsci.storage.interfaces.task import (
     TaskStatus,
 )
 
+if TYPE_CHECKING:
+    # It reads the ports itself, so a runtime import would be a cycle.
+    from ghsci.storage.grid_layers import GridLayers
+
 
 class ProjectBackend(Protocol):
     """Per-project handle: the curated/catalog/serving repository ports plus
@@ -111,6 +115,8 @@ class ProjectBackend(Protocol):
     feature: FeatureRepository
     feature_relationship: FeatureRelationshipRepository
     observation: ObservationRepository
+    # The values on the grid (ADR 0028); ``observation`` has those of every other place.
+    grid_layers: GridLayers
     indicator_catalog: IndicatorCatalogRepository
     indicator_result: IndicatorResultRepository
     report_run: ReportRunRepository

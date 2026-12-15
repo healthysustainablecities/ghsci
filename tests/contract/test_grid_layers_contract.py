@@ -1,0 +1,546 @@
+"""The store of grid layers (ADR 0028): one file per key, one row that names it."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import shutil
+from collections.abc import Iterator
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import numpy as np
+import pytest
+
+from ghsci.storage.errors import GridLayerUnavailable
+from ghsci.storage.grid_layers import is_grid_layer
+from ghsci.storage.ids import FeatureId, ProjectId
+from ghsci.storage.project_lifecycle import ProjectLifecycle
+from tests._support.backends import (
+    POSTGRES_DSN_ENV,
+    _unique_schema,
+    open_backend,
+    open_project,
+)
+from tests._support.grid import (
+    LATTICE,
+    grid_batch,
+    layer_write,
+    write_grid,
+    write_layer,
+)
+
+pytestmark = pytest.mark.contract
+
+# Negative rows and a gap: the raster starts at the smallest of each. The rows are
+# past the raster's height, as -3 to -1 would index a raster 3 high unshifted.
+CELLS = {"a": (-9, 7), "b": (-9, 8), "c": (-7, 7), "d": (-7, 9)}
+
+
+@pytest.fixture
+def home(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
+    with open_backend(backend_kind, tmp_path) as b:
+        yield b
+
+
+@pytest.fixture
+def backend(home: Any) -> Any:
+    return open_project(home).backend
+
+
+@pytest.fixture
+def directory(home: Any, backend: Any) -> Path:
+    path: Path = home.project_lifecycle.artifacts_dir(backend.project_id) / "grid"
+    return path
+
+
+def test_a_layer_reads_back_with_and_without_nulls(backend: Any) -> None:
+    a, b, c, _ = write_grid(backend, CELLS).values()
+    write_layer(backend, "lst_c", {a: 31.5, b: None, c: 0.1 + 0.2})
+
+    layers = backend.grid_layers
+    assert layers.values("lst_c") == {a: 31.5, c: 0.1 + 0.2}
+    assert layers.values("lst_c", include_nulls=True) == {
+        a: 31.5,
+        b: None,
+        c: 0.1 + 0.2,
+    }
+    assert layers.keys() == ["lst_c"]
+
+
+def test_values_land_by_id_whatever_the_order(backend: Any) -> None:
+    ids = list(write_grid(backend, CELLS).values())
+    values = {fid: float(i) for i, fid in enumerate(ids)}
+    layers = backend.grid_layers
+    write_layer(backend, "k", values)
+    before = layers.values("k"), layers.digest("k")
+    assert before[0] == values
+
+    write_layer(backend, "k", dict(reversed(values.items())))
+
+    assert (layers.values("k"), layers.digest("k")) == before
+
+
+def test_another_handle_reads_the_same_squares(backend: Any, home: Any) -> None:
+    """The index is built from what is stored, not from what the writer held."""
+    a, b, c, d = write_grid(backend, CELLS).values()
+    values = {d: 4.0, b: 2.0, a: 1.0, c: 3.0}
+    write_layer(backend, "k", values)
+    home.close_project_backend(backend.project_id)
+
+    other = home.open_project_backend(backend.project_id)
+
+    assert other is not backend
+    assert other.grid_layers.lattice() == LATTICE
+    assert other.grid_layers.values("k") == values
+
+
+def test_an_identical_write_changes_nothing(backend: Any, directory: Path) -> None:
+    a, *_ = write_grid(backend, CELLS).values()
+    layers = backend.grid_layers
+    write_layer(backend, "k", {a: 1.0})
+    first_run = layers.input("k").ingestion_run_id
+
+    write_layer(backend, "k", {a: 1.0})
+
+    assert layers.input("k").ingestion_run_id == first_run
+    assert len(list(directory.glob("*.tif"))) == 1
+
+
+def test_other_facts_replace_the_row_and_keep_the_file(
+    backend: Any, directory: Path
+) -> None:
+    a, *_ = write_grid(backend, CELLS).values()
+    layers = backend.grid_layers
+    write_layer(backend, "k", {a: 1.0})
+    digest = layers.digest("k")
+
+    for change in ({"unit": "degC"}, {"lineage_json": {"method": "other"}}):
+        write = replace(layer_write(backend, "k", {a: 1.0}), **change)
+        layers.put(write)
+        row = layers.input("k")
+        assert row.ingestion_run_id == write.ingestion_run_id
+        assert (row.unit, row.lineage_json) == (write.unit, write.lineage_json)
+        assert row.digest == digest
+    assert [p.stem for p in directory.iterdir()] == [digest]
+
+
+def test_a_changed_grid_drops_its_layers(backend: Any) -> None:
+    a, *_ = write_grid(backend, CELLS).values()
+    write_layer(backend, "lst_c", {a: 1.0})
+
+    write_grid(backend, {**CELLS, "e": (5, 5)})
+
+    layers = backend.grid_layers
+    assert layers.input("lst_c") is None and layers.digest("lst_c") is None
+    with pytest.raises(GridLayerUnavailable):
+        layers.values("lst_c")
+
+
+def test_the_same_grid_again_keeps_its_layers(backend: Any) -> None:
+    a, *_ = write_grid(backend, CELLS).values()
+    write_layer(backend, "lst_c", {a: 1.0})
+    digest = backend.grid_layers.digest("lst_c")
+
+    write_grid(backend, dict(reversed(CELLS.items())))
+
+    assert digest is not None
+    assert backend.grid_layers.digest("lst_c") == digest
+    assert backend.grid_layers.values("lst_c") == {a: 1.0}
+
+
+def test_the_order_the_squares_are_listed_in_is_not_the_grid(
+    backend: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = write_grid(backend, CELLS).values()
+    values = {fid: float(i) for i, fid in enumerate(ids)}
+    write_layer(backend, "k", values)
+    listed = backend.feature.list_current_feature_attribute
+    monkeypatch.setattr(
+        backend.feature,
+        "list_current_feature_attribute",
+        lambda **kw: dict(reversed(listed(**kw).items())),
+    )
+    backend.grid_layers._index = None  # as a new process reads it
+
+    assert backend.grid_layers.values("k") == values
+
+
+@pytest.mark.parametrize("columnar", [True, False])
+def test_either_batch_form_records_the_grid(backend: Any, columnar: bool) -> None:
+    def apply(lattice: Any) -> None:
+        batch = grid_batch(backend, CELLS, lattice)
+        backend.apply_curated_write_batch(batch if columnar else batch.materialize())
+
+    apply(LATTICE)
+    layers = backend.grid_layers
+    assert layers.lattice() == LATTICE
+    a = backend.feature.list_current_feature_ids(feature_type_slug="grid_cell")[0]
+    write_layer(backend, "k", {a: 1.0})
+
+    # The same squares on another lattice are another grid.
+    moved = LATTICE._replace(crs="EPSG:3857")
+    apply(moved)
+    assert layers.lattice() == moved and layers.input("k") is None
+
+    write_layer(backend, "k", {a: 1.0})
+    apply(None)
+    assert layers.lattice() is None and layers.input("k") is None
+    with pytest.raises(GridLayerUnavailable):
+        layers.values("k")
+
+
+def test_a_failed_apply_records_no_grid(backend: Any) -> None:
+    with pytest.raises(RuntimeError), backend.unit_of_work():
+        write_grid(backend, CELLS)
+        raise RuntimeError("stop")
+    assert backend.grid_layers.lattice() is None
+
+
+def test_two_squares_at_one_place_are_refused(backend: Any) -> None:
+    with pytest.raises(ValueError, match="row and column"):
+        write_grid(backend, {"a": (0, 0), "b": (0, 0)})
+    assert backend.grid_layers.lattice() is None
+
+
+def test_squares_changed_behind_the_grid_hide_its_layers(backend: Any) -> None:
+    """A layer is shown only on the squares it was written for."""
+    a, *_ = write_grid(backend, CELLS).values()
+    write_layer(backend, "k", {a: 1.0})
+    backend.feature.retire_current_features_of_type("grid_cell")
+    backend.grid_layers._index = None  # as a new process reads it
+
+    with pytest.raises(GridLayerUnavailable):
+        backend.grid_layers.values("k")
+
+
+def test_a_missing_file_is_not_a_layer(backend: Any, directory: Path) -> None:
+    a, *_ = write_grid(backend, CELLS).values()
+    write_layer(backend, "lst_c", {a: 1.0})
+    (path,) = directory.iterdir()
+    path.unlink()
+
+    layers = backend.grid_layers
+    assert layers.digest("lst_c") is None and layers.keys() == []
+    with pytest.raises(GridLayerUnavailable):
+        layers.values("lst_c")
+
+    # The same values again bring the file back.
+    write_layer(backend, "lst_c", {a: 1.0})
+    assert layers.values("lst_c") == {a: 1.0}
+
+
+def test_a_file_gone_between_row_and_read_is_looked_up_again(
+    backend: Any, directory: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ghsci.storage import grid_layers
+
+    a, *_ = write_grid(backend, CELLS).values()
+    write_layer(backend, "k", {a: 1.0})
+    read = grid_layers.read_grid_file
+
+    def replaced(path: Path) -> Any:
+        monkeypatch.setattr(grid_layers, "read_grid_file", read)
+        path.unlink()
+        write_layer(backend, "k", {a: 2.0})
+        return read(path)
+
+    monkeypatch.setattr(grid_layers, "read_grid_file", replaced)
+    assert backend.grid_layers.values("k") == {a: 2.0}
+
+    def removed(path: Path) -> Any:
+        path.unlink(missing_ok=True)
+        return read(path)
+
+    monkeypatch.setattr(grid_layers, "read_grid_file", removed)
+    with pytest.raises(GridLayerUnavailable):
+        backend.grid_layers.values("k")
+
+
+@pytest.mark.parametrize("bad", ["unknown id", "repeated id", "length", "infinity"])
+def test_a_bad_layer_is_refused_and_leaves_nothing(
+    backend: Any, directory: Path, bad: str
+) -> None:
+    a, b, *_ = write_grid(backend, CELLS).values()
+    ids, values = {
+        "unknown id": ([a, FeatureId(uuid4())], [1.0, 2.0]),
+        "repeated id": ([a, a], [1.0, 2.0]),
+        "length": ([a, b], [1.0]),
+        "infinity": ([a, b], [1.0, math.inf]),
+    }[bad]
+    write = replace(
+        layer_write(backend, "k", {}), feature_ids=ids, values=np.array(values)
+    )
+
+    with pytest.raises(ValueError):
+        backend.grid_layers.put(write)
+
+    assert backend.grid_layers.input("k") is None
+    assert not directory.exists() or list(directory.iterdir()) == []
+
+
+def test_a_layer_needs_a_grid(backend: Any) -> None:
+    with pytest.raises(ValueError, match="no grid"):
+        write_layer(backend, "k", {})
+
+
+def test_a_rollback_keeps_the_previous_layer(backend: Any) -> None:
+    a, *_ = write_grid(backend, CELLS).values()
+    old = {a: 1.0}
+    write_layer(backend, "k", old)
+    layers = backend.grid_layers
+
+    with pytest.raises(RuntimeError), backend.unit_of_work():
+        write_layer(backend, "k", {a: 2.0})
+        assert layers.values("k") == {a: 2.0}
+        raise RuntimeError("stop")
+
+    assert layers.values("k") == old
+
+
+def test_retire_removes_the_named_keys_alone(backend: Any) -> None:
+    a, *_ = write_grid(backend, CELLS).values()
+    for key in ("x", "y", "z"):
+        write_layer(backend, key, {a: 1.0})
+    layers = backend.grid_layers
+
+    layers.retire([])
+    assert layers.keys() == ["x", "y", "z"]
+    with backend.unit_of_work():
+        layers.retire(["x", "y", "never stored"])
+        write_layer(backend, "y", {a: 2.0})
+
+    assert layers.keys() == ["y", "z"] and layers.input("x") is None
+    assert layers.values("y") == {a: 2.0}
+
+
+def test_two_projects_do_not_see_each_other(home: Any, backend: Any) -> None:
+    other = open_project(home).backend
+    a, *_ = write_grid(backend, CELLS).values()
+    z, *_ = write_grid(other, {"z": (0, 0)}).values()
+    write_layer(backend, "k", {a: 1.0})
+    write_layer(other, "k", {z: 2.0})
+
+    assert backend.grid_layers.values("k") == {a: 1.0}
+    assert other.grid_layers.values("k") == {z: 2.0}
+    other.grid_layers.retire(["k"])
+    other.grid_layers.record_grid(None)
+    assert backend.grid_layers.values("k") == {a: 1.0}
+
+
+def test_the_population_is_not_a_grid_layer_yet() -> None:
+    assert is_grid_layer("grid_cell", "lst_c")
+    assert not is_grid_layer("grid_cell", "population_total")
+    assert not is_grid_layer("region", "lst_c")
+    assert not is_grid_layer(None, "lst_c")
+
+
+# ---- the migration ---------------------------------------------------------
+
+_KEPT = {("population_total", "grid_cell"), ("green_share", "region")}
+
+
+def test_the_migration_clears_grid_rows_and_manifests(
+    backend_kind: str, tmp_path: Path
+) -> None:
+    upgrade = _upgraded_duckdb if backend_kind == "duckdb" else _upgraded_postgres
+    kept, notes, manifests = upgrade(tmp_path)
+
+    assert kept == _KEPT
+    assert notes == len(_KEPT)
+    assert manifests == 0
+
+
+def _seed(execute: Any, curated: str, catalog: str, project: str | None) -> None:
+    """``lst_c`` and the population on a square (and a retired ``lst_c``),
+    ``green_share`` on the region, one manifest; a lineage note each."""
+
+    def insert(table: str, **row: Any) -> None:
+        if project is not None:
+            row["project_id"] = project
+        execute(
+            f"INSERT INTO {table} ({', '.join(row)}) "  # noqa: S608 - test names
+            f"VALUES ({', '.join(['%s'] * len(row))})",
+            list(row.values()),
+        )
+
+    ids = {
+        name: str(uuid4())
+        for name in ("source", "run", "grid_cell", "region", "grid_type", "region_type")
+    }
+    now = "2026-01-01T00:00:00"
+    insert(
+        f"{catalog}.data_source",
+        id=ids["source"],
+        slot_name="s",
+        provider="p",
+        storage_type="raster",
+        integration_role="custom",
+        loader="l",
+        title="t",
+        attribution="a",
+        license="l",
+    )
+    insert(
+        f"{catalog}.ingestion_run",
+        id=ids["run"],
+        source_id=ids["source"],
+        orchestrator="o",
+        phase_run_id=str(uuid4()),
+        transformation_step="standardize",
+        code_version="v",
+        idempotency_key="k",
+        status="succeeded",
+        started_at=now,
+        config_snapshot_id=str(uuid4()),
+    )
+    insert(
+        f"{catalog}.loader_output_manifest",
+        ingestion_run_id=ids["run"],
+        integration_role="urban_heat",
+    )
+    for slug in ("grid_cell", "region"):
+        type_id = str(uuid4())
+        insert(
+            f"{curated}.feature_type",
+            id=type_id,
+            type_slug=slug,
+            name=slug,
+            geometry_family="polygon",
+        )
+        point = "ST_GeomFromText('POINT(0 0)')"
+        if project is not None:
+            point = "ST_GeomFromText('POINT(0 0)', 4326)"
+        tenant = ("", "") if project is None else (", project_id", f", '{project}'")
+        execute(
+            f"INSERT INTO {curated}.feature (id, feature_type_id, type_slug, "  # noqa: S608
+            "source_id, ingestion_run_id, source_record_ref, valid_from, "
+            f"is_current, geometry{tenant[0]}) "
+            f"VALUES (%s, %s, %s, %s, %s, 'r', %s, TRUE, {point}{tenant[1]})",
+            [ids[slug], type_id, slug, ids["source"], ids["run"], now],
+        )
+    for key, slug, current in (
+        ("lst_c", "grid_cell", True),
+        ("lst_c", "grid_cell", False),
+        ("population_total", "grid_cell", True),
+        ("green_share", "region", True),
+    ):
+        observation = str(uuid4())
+        insert(
+            f"{curated}.observation",
+            id=observation,
+            feature_id=ids[slug],
+            source_id=ids["source"],
+            ingestion_run_id=ids["run"],
+            attribute_key=key,
+            value_type="numeric",
+            value_numeric=1.0,
+            valid_from=now,
+            valid_to=None if current else now,
+            is_current=current,
+        )
+        insert(
+            f"{curated}.observation_lineage",
+            observation_id=observation,
+            lineage_json=json.dumps({"n": 1}),
+        )
+
+
+def _stored(query: Any, curated: str, catalog: str) -> tuple[set[Any], int, int]:
+    kept = query(
+        f"SELECT o.attribute_key, f.type_slug FROM {curated}.observation o "  # noqa: S608
+        f"JOIN {curated}.feature f ON f.id = o.feature_id"
+    )
+    notes = query(f"SELECT count(*) FROM {curated}.observation_lineage")  # noqa: S608
+    manifests = query(
+        f"SELECT count(*) FROM {catalog}.loader_output_manifest"  # noqa: S608
+    )
+    return {tuple(r) for r in kept}, notes[0][0], manifests[0][0]
+
+
+def _upgraded_duckdb(tmp_path: Path) -> tuple[set[Any], int, int]:
+    import duckdb  # noqa: TID251 - this test builds the earlier schema itself
+
+    from ghsci.storage.duckdb.backend import _PROJECT_MIGRATIONS
+    from ghsci.storage.duckdb.migrations import MigrationRunner
+
+    before = tmp_path / "before"
+    before.mkdir()
+    for path in _PROJECT_MIGRATIONS.glob("*.sql"):
+        if path.name < "0020":
+            shutil.copy(path, before)
+    con = duckdb.connect(":memory:")
+    MigrationRunner(con).apply_directory(before)
+    _seed(
+        lambda sql, params: con.execute(sql.replace("%s", "?"), params),
+        "curated",
+        "catalog",
+        None,
+    )
+    MigrationRunner(con).apply_directory(_PROJECT_MIGRATIONS)
+    return _stored(lambda sql: con.execute(sql).fetchall(), "curated", "catalog")
+
+
+def _upgraded_postgres(tmp_path: Path) -> tuple[set[Any], int, int]:
+    """One release behind: the tables 0027 adds are dropped and its ledger row
+    with them, then the deployment boots again."""
+    dsn = os.environ.get(POSTGRES_DSN_ENV)
+    if not dsn:
+        pytest.skip(f"{POSTGRES_DSN_ENV} is not set")
+    import psycopg
+
+    from ghsci_server.storage_postgres import PostgresBackend
+
+    schema = _unique_schema(tmp_path)
+    curated, catalog = f"{schema}_curated", f"{schema}_catalog"
+    handle = PostgresBackend(dsn=dsn, schema=schema)
+    try:
+        project = str(open_project(handle, ProjectId(uuid4())).project_id)
+        with psycopg.connect(dsn) as conn:
+            extension = conn.execute(
+                "SELECT extnamespace::regnamespace::text FROM pg_extension "
+                "WHERE extname = 'postgis'"
+            ).fetchone()
+            assert extension is not None
+            conn.execute(f"SET search_path TO {schema}, {extension[0]}")
+            conn.execute(f"DROP TABLE {curated}.grid, {curated}.grid_input")
+            conn.execute(
+                f"DELETE FROM {schema}._migration WHERE name = '0027_grid_layers.sql'"  # noqa: S608
+            )
+            _seed(conn.execute, curated, catalog, project)
+        handle.close()
+        handle = PostgresBackend(dsn=dsn, schema=schema)
+        with psycopg.connect(dsn) as conn:
+            return _stored(lambda sql: conn.execute(sql).fetchall(), curated, catalog)
+    finally:
+        handle.drop_schemas()
+        handle.close()
+
+
+def test_a_handle_without_a_deployment_refuses_to_write(
+    backend: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, *_ = write_grid(backend, CELLS).values()
+    write_layer(backend, "k", {a: 1.0})
+    monkeypatch.setattr(backend.grid_layers, "_directory", None)
+
+    assert backend.grid_layers.digest("k") is None
+    with pytest.raises(RuntimeError, match="artifact folder"):
+        write_layer(backend, "k", {a: 1.0})
+
+
+def test_the_folder_goes_with_the_project(home: Any, backend: Any) -> None:
+    a, *_ = write_grid(backend, CELLS).values()
+    write_layer(backend, "k", {a: 1.0})
+    project = backend.project_id
+    lifecycle: ProjectLifecycle = home.project_lifecycle
+
+    home.close_project_backend(project)
+    home.reset_project(project)
+
+    again = home.open_project_backend(project).grid_layers
+    assert again.lattice() is None and again.input("k") is None
+    assert not (lifecycle.artifacts_dir(project) / "grid").exists()

@@ -60,6 +60,8 @@ _BASELINE_TABLES = {
     "curated.observation_lineage",
     "curated.observation",
     "curated.feature_relationship",
+    "curated.grid",
+    "curated.grid_input",
     "curated.scenario_delta",
     "curated.indicator_definition",
     "curated.indicator_input",

@@ -232,6 +232,14 @@ class DatabaseInvalidatedError(StorageError):
     status = 500
 
 
+class GridLayerUnavailable(StorageError):
+    """A grid layer was asked for that is not stored for the current grid, or whose
+    file is missing: not computed, never an empty result (ADR 0028)."""
+
+    code = "grid_layer_unavailable"
+    status = 409
+
+
 class TileReadTimeout(StorageError):
     """A dynamic map-tile read ran past its statement timeout.
 
@@ -302,6 +310,7 @@ __all__ = [
     "DuplicateIngestionError",
     "DuplicateRunError",
     "ExpectationSuiteFailed",
+    "GridLayerUnavailable",
     "IndicatorDefinitionError",
     "LoaderDefinitionError",
     "NotFoundError",

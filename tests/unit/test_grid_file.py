@@ -82,6 +82,12 @@ def test_the_digest_names_the_content():
     )
 
 
+def test_the_digest_names_the_shape():
+    v, s = _arrays()
+    turned = layer_digest("g", v.reshape(270, 300), s.reshape(270, 300))
+    assert turned != layer_digest("g", v, s)
+
+
 def test_a_nan_of_other_bits_gives_the_same_digest():
     v, s = _arrays()
     other = v.copy()
