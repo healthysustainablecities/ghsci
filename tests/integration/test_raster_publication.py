@@ -7,6 +7,7 @@ sets for each block rule, and one whose only values sit in the ring.
 
 from __future__ import annotations
 
+import errno
 import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -301,10 +302,14 @@ def test_a_layer_with_no_finite_value_writes_no_file(city: dict[str, Any]) -> No
     assert not _path(city, key).exists()
 
 
-def test_composite_band_is_a_hard_link(city: dict[str, Any]) -> None:
+_LAYER_KEY = "ab" * 32
+
+
+def _seed_composite(city: dict[str, Any], **attributes: Any) -> Path:
+    """An ``ndvi_year`` layer's file and sentinel feature (``attributes`` over the
+    sentinel's own); the file's path."""
     pb, root = city["pb"], city["root"]
-    layer_key = "ab" * 32
-    loader_file = root / "ndvi_year" / "ndvi_year" / layer_key[:16] / "ndvi.tif"
+    loader_file = root / "ndvi_year" / "ndvi_year" / _LAYER_KEY[:16] / "ndvi.tif"
     loader_file.parent.mkdir(parents=True)
     with rasterio.open(
         loader_file,
@@ -322,6 +327,11 @@ def test_composite_band_is_a_hard_link(city: dict[str, Any]) -> None:
     ftype = pb.feature_type.upsert_feature_type(
         type_slug="ndvi_year", name="NDVI", geometry_family="polygon"
     )
+    facts = {
+        "path": str(loader_file),
+        "layer_key": _LAYER_KEY,
+        "bands": ["ndvi_count", "ndvi"],
+    }
     pb.feature.bulk_insert_features(
         [
             FeatureWrite(
@@ -332,21 +342,75 @@ def test_composite_band_is_a_hard_link(city: dict[str, Any]) -> None:
                 geometry_wkb_hex=cell.geometry_wkb_hex,
                 source_record_ref="ndvi_year",
                 attributes_json={
-                    "path": str(loader_file),
-                    "layer_key": layer_key,
-                    "bands": ["ndvi_count", "ndvi"],
+                    k: v for k, v in (facts | attributes).items() if v is not None
                 },
                 valid_from=_NOW,
             )
         ]
     )
+    return loader_file
 
-    keys = publish_rasters(pb, root)
 
-    key = composite_raster_key(layer_key, 2)
+def _grid_keys(city: dict[str, Any]) -> set[str | None]:
+    return {
+        grid_raster_key(city["pb"], city["sets"][slug])
+        for slug in ("t_count", "t_weighted", "t_mean")
+    } | {grid_raster_key(city["pb"], None, attribute="population_total")}
+
+
+def test_composite_band_is_a_hard_link(city: dict[str, Any]) -> None:
+    loader_file = _seed_composite(city)
+
+    keys = publish_rasters(city["pb"], city["root"])
+
+    key = composite_raster_key(_LAYER_KEY, 2)
     assert key in keys
     linked = _path(city, key)
     assert os.stat(linked).st_ino == os.stat(loader_file).st_ino
+
+
+def test_a_broken_composite_never_blocks_the_grid(city: dict[str, Any]) -> None:
+    _seed_composite(city, bands=None)  # a sentinel that lacks ``bands``
+
+    keys = publish_rasters(city["pb"], city["root"])
+
+    assert keys == _grid_keys(city)
+    assert {p.stem for p in rasters_dir(city["root"]).iterdir()} == keys
+
+
+def test_a_failed_link_never_blocks_the_grid(
+    city: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_composite(city)
+
+    def other_filesystem(source: Any, destination: Any) -> None:
+        raise OSError(errno.EXDEV, "cross-device link")
+
+    monkeypatch.setattr(os, "link", other_filesystem)
+
+    keys = publish_rasters(city["pb"], city["root"])
+
+    assert keys == _grid_keys(city)
+    assert {p.stem for p in rasters_dir(city["root"]).glob("*.tif")} == keys
+
+
+def test_a_failed_grid_raster_never_blocks_the_others(
+    city: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = grid_raster_key(city["pb"], city["sets"]["t_mean"])
+    write = rasters._write
+
+    def failing(path: Path, *args: Any) -> None:
+        if path.stem == broken:
+            raise OSError("disk full")
+        write(path, *args)
+
+    monkeypatch.setattr(rasters, "_write", failing)
+
+    keys = publish_rasters(city["pb"], city["root"])
+
+    assert keys == _grid_keys(city) - {broken}
+    assert {p.stem for p in rasters_dir(city["root"]).glob("*.tif")} == keys
 
 
 def test_key_changes_with_format_version(

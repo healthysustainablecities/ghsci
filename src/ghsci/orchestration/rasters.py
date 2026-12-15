@@ -10,6 +10,7 @@ written atomically, never rewritten, and the tile route finds it by its key alon
 from __future__ import annotations
 
 import errno
+import logging
 import math
 import re
 from collections.abc import Callable
@@ -42,6 +43,8 @@ POPULATION = "population_total"
 #: An attribute raster is a count (the population): its blocks take the busiest cell.
 _ATTRIBUTE_RULE: BlockRule = "peak"
 _LAYER_KEY = re.compile(r"[0-9a-f]{16,64}")
+
+_log = logging.getLogger(__name__)
 
 
 def rasters_dir(artifact_root: Path) -> Path:
@@ -230,20 +233,34 @@ def _publish_composites(project_backend: Any, directory: Path) -> set[str]:
     for slug, style in LAYER_REGISTRY.items():
         if style.raster_band is None:
             continue
-        rows = project_backend.feature.list_current_features(
-            feature_type_slug=slug, limit=1
-        )
-        facts = rows[0].attributes_json if rows else {}
-        layer_key, path = facts.get("layer_key"), facts.get("path")
-        if not (layer_key and path and _LAYER_KEY.fullmatch(str(layer_key))):
-            continue  # a layer that found no scene has no file
-        band = list(facts["bands"]).index(style.raster_band) + 1
-        key = composite_raster_key(str(layer_key), band)
-        destination = directory / f"{key}.tif"
-        if not destination.exists():
-            _link_composite(Path(path), destination)
-        keys.add(key)
+        try:
+            key = _publish_composite(
+                project_backend, directory, slug, style.raster_band
+            )
+        except Exception:  # noqa: BLE001 - one layer never blocks the others
+            _log.exception("composite raster %s not published", slug)
+            continue
+        if key is not None:
+            keys.add(key)
     return keys
+
+
+def _publish_composite(
+    project_backend: Any, directory: Path, slug: str, raster_band: str
+) -> str | None:
+    rows = project_backend.feature.list_current_features(
+        feature_type_slug=slug, limit=1
+    )
+    facts = rows[0].attributes_json if rows else {}
+    layer_key, path = facts.get("layer_key"), facts.get("path")
+    if not (layer_key and path and _LAYER_KEY.fullmatch(str(layer_key))):
+        return None  # a layer that found no scene has no file
+    band = list(facts["bands"]).index(raster_band) + 1
+    key = composite_raster_key(str(layer_key), band)
+    destination = directory / f"{key}.tif"
+    if not destination.exists():
+        _link_composite(Path(path), destination)
+    return key
 
 
 def publish_rasters(project_backend: Any, artifact_root: Path) -> set[str]:
@@ -272,21 +289,30 @@ def publish_rasters(project_backend: Any, artifact_root: Path) -> set[str]:
     def population() -> np.ndarray:
         return cells().band(read_population())
 
-    # (key, rule, how to read the values) of every grid raster: read only if missing
-    wanted: list[tuple[str, BlockRule, Callable[[], dict[Any, float | None]]]] = [
+    # (what it is, key, rule, how to read the values) of every grid raster: the
+    # values are read only if the file is missing
+    wanted: list[tuple[str, str, BlockRule, Callable[[], dict[Any, float | None]]]] = [
         (
+            POPULATION,
             base.key(_attribute_identity(project_backend, POPULATION), _ATTRIBUTE_RULE),
             _ATTRIBUTE_RULE,
             read_population,
         )
     ]
     for result_set in published_baseline_result_sets(project_backend):
-        definition = project_backend.indicator_catalog.get(result_set.indicator_slug)
+        try:
+            definition = project_backend.indicator_catalog.get(
+                result_set.indicator_slug
+            )
+        except Exception:  # noqa: BLE001 - one layer never blocks the others
+            _log.exception("no definition for %s", result_set.indicator_slug)
+            continue
         if definition.result_grain != GRID:
             continue
         rule = block_rule(definition.unit, definition.aggregation_method)
         wanted.append(
             (
+                f"{result_set.indicator_slug} ({result_set.id})",
                 base.key(str(result_set.id), rule),
                 rule,
                 partial(
@@ -295,14 +321,18 @@ def publish_rasters(project_backend: Any, artifact_root: Path) -> set[str]:
                 ),
             )
         )
-    for key, rule, read in wanted:
+    for what, key, rule, read in wanted:
         path = directory / f"{key}.tif"
-        if not path.exists():
-            value = cells().band(read())
-            if not np.isfinite(value).any():
-                continue
-            bands = _grid_bands(value, rule, population)
-            _write(path, base.lattice.crs, cells(), rule, bands)
+        try:
+            if not path.exists():
+                value = cells().band(read())
+                if not np.isfinite(value).any():
+                    continue
+                bands = _grid_bands(value, rule, population)
+                _write(path, base.lattice.crs, cells(), rule, bands)
+        except Exception:  # noqa: BLE001 - one layer never blocks the others
+            _log.exception("grid raster of %s not published", what)
+            continue
         keys.add(key)
     return keys
 
