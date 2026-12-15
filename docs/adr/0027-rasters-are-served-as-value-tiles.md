@@ -130,7 +130,9 @@ The map draws neither as a raster today:
      - The pointer is projected into the layer's CRS with proj4js, then rounded down by the geotransform. That gives the cell, drawn as a one-feature highlight.
      - The value is the code at the cell's centre in the `maxzoom` tile. There a pixel is at most a quarter of a cell, so it lies inside that cell.
      - This replaces hover on vector features for raster layers.
-     - A tile that fails or times out means the value is unavailable, never that there is none: a read says so, a pinned card waits, and the tile is asked for again up to three times.
+     - A tile that fails or times out means the value is unavailable, never that there is none: a read says so in a card at the place asked, a pinned card waits, and the tile is asked for again up to three times.
+     - None of this waits for MapLibre's `idle`, which never comes while any tile in view hangs. Only hit-tested layers do.
+     - A pinned card whose raster is no longer the one shown says its value is being updated, until the new value is read or the card closes.
 
 ## Consequences
 
