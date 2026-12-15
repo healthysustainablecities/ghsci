@@ -117,7 +117,6 @@ class PostgresTileReader:
         extent: int = 4096,
         buffer: int = 64,
         simplify_tolerance_m: float | None = None,
-        include_observation: str | None = None,
     ) -> bytes | None:
         if type_slug == "network":
             return self._network_layer_tile(
@@ -128,18 +127,6 @@ class PostgresTileReader:
                 buffer=buffer,
                 simplify_tolerance_m=simplify_tolerance_m,
             )
-
-        obs_join = ""
-        obs_field = ""
-        obs_params: list[Any] = []
-        if include_observation is not None:
-            if not _IDENT_RE.match(include_observation):
-                raise ValueError(
-                    f"invalid observation attribute: {include_observation!r}"
-                )
-            obs_join = _OBS_JOIN
-            obs_field = f", o.value_numeric AS {include_observation}"
-            obs_params = [include_observation]
 
         from ghsci.spatial.pmtiles import MAX_DYNAMIC_TILE_FEATURES
 
@@ -156,10 +143,8 @@ class PostgresTileReader:
             "         ST_Transform(f.geometry, 3857),"
             "          ST_TileEnvelope(%s, %s, %s), %s, %s, true) AS geom,"
             "       f.id::text AS id, f.name AS name"
-            + obs_field
-            + " FROM feature f"
-            + obs_join
-            + " WHERE f.project_id = %s AND f.is_current AND f.type_slug = %s"
+            " FROM feature f"
+            " WHERE f.project_id = %s AND f.is_current AND f.type_slug = %s"
             "  AND f.geometry && ST_Transform(ST_TileEnvelope(%s, %s, %s,"
             "      margin => %s), %s)"
             # Deterministic, spatially unbiased sampling, as on the
@@ -175,7 +160,6 @@ class PostgresTileReader:
             y,
             extent,
             buffer,
-            *obs_params,
             self._project_id,
             type_slug,
             z,
@@ -220,21 +204,19 @@ class PostgresTileReader:
         *,
         type_slug: str,
         output_path: Path,
-        include_observation: str | None = None,
     ) -> None:
         """Stream a current baseline layer to EPSG:4326 FlatGeobuf.
 
         PostGIS has no FlatGeobuf writer, so the work splits along what
         each engine owns — the way the standard ogr2ogr-from-PostGIS
         pipeline splits it: Postgres does ALL the relational and spatial
-        work (the observation join, the CRS transform) and returns pure
-        columns with EPSG:4326 WKB; GDAL — via pyogrio, the binding the project already
-        uses for vector I/O — writes the FlatGeobuf from those raw WKB
-        arrays. No domain rows and no Python geometry objects are
-        materialised, the same contract the interface demands of the
-        baseline. The network artifact alone still goes through the shared
-        DuckDB function, because its source of truth is a GeoParquet file —
-        DuckDB's native lane, not Postgres's.
+        work (the CRS transform) and returns pure columns with EPSG:4326
+        WKB; GDAL — via pyogrio, the binding the project already uses for
+        vector I/O — writes the FlatGeobuf from those raw WKB arrays. No
+        domain rows and no Python geometry objects are materialised, the same
+        contract the interface demands of the baseline. The network artifact
+        alone still goes through the shared DuckDB function, because its source
+        of truth is a GeoParquet file — DuckDB's native lane, not Postgres's.
         """
         output_path.parent.mkdir(parents=True, exist_ok=True)
         if output_path.exists():
@@ -270,14 +252,9 @@ class PostgresTileReader:
                 )
             return
 
-        if include_observation is not None and not _IDENT_RE.match(include_observation):
-            raise ValueError(f"invalid observation attribute: {include_observation!r}")
-
         src_srid = _srid(self._layer_crs(type_slug))
         columns, sql, params = self._export_sql(
-            type_slug=type_slug,
-            src_srid=src_srid,
-            include_observation=include_observation,
+            type_slug=type_slug, src_srid=src_srid, include_observation=None
         )
         # Bounded batches through GDAL's Arrow write path: each server-side
         # fetch becomes one RecordBatch, so peak memory is the batch, never

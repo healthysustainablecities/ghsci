@@ -856,7 +856,6 @@ class DuckdbFeatureRepository:
         extent: int = 4096,
         buffer: int = 64,
         simplify_tolerance_m: float | None = None,
-        include_observation: str | None = None,
     ) -> bytes | None:
         """One MVT for a ``(z, x, y)`` slippy tile, or ``None`` for an empty tile.
 
@@ -873,21 +872,12 @@ class DuckdbFeatureRepository:
             extent=extent,
             buffer=buffer,
             simplify_tolerance_m=simplify_tolerance_m,
-            include_observation=include_observation,
         )
 
-    def export_layer_flatgeobuf(
-        self,
-        *,
-        type_slug: str,
-        output_path: Path,
-        include_observation: str | None = None,
-    ) -> None:
+    def export_layer_flatgeobuf(self, *, type_slug: str, output_path: Path) -> None:
         """Database-native, streaming build-plane export for PMTiles."""
         self._tiles.export_layer_flatgeobuf(
-            type_slug=type_slug,
-            output_path=output_path,
-            include_observation=include_observation,
+            type_slug=type_slug, output_path=output_path
         )
 
     def export_layer_geoparquet(

@@ -55,24 +55,12 @@ budgets with densest-first dropping; never for anything a choropleth is painted
 from.
 """
 
-MAX_CONCURRENT_LAYER_BUILDS = 2
-"""How many layers build at once.
-
-Each in-flight layer holds a DuckDB export AND a tippecanoe process, and on a
-metro region that is gigabytes apiece. The build already shares a machine with
-the indicator computation that started it, so three simultaneous peaks buy a
-little wall-clock at a real memory cost — London's indicator worker died at
-13.4 GB with swap exhausted. Two keeps most of the overlap. Raise it only with
-measured headroom.
-"""
-
 
 @dataclass(frozen=True)
 class TileBuildSpec:
     type_slug: str
     minzoom: int
     maxzoom: int
-    include_observation: str | None = None
     feature_policy: FeaturePolicy = "adaptive_drop"
     max_tile_bytes: int = 1_250_000
     """Uncompressed per-tile budget for ``adaptive_drop`` (~350-500 KB gzipped
@@ -274,7 +262,7 @@ def _archive_inputs(project_backend: Any, spec: TileBuildSpec) -> dict[str, Any]
         "maxzoom": spec.maxzoom,
         "max_tile_bytes": spec.max_tile_bytes,
         "feature_policy": spec.feature_policy,
-        **layer_inputs(project_backend, spec.type_slug, spec.include_observation),
+        **layer_inputs(project_backend, spec.type_slug, None),
     }
 
 
@@ -482,7 +470,6 @@ def _build_archive(
         project_backend.feature.export_layer_flatgeobuf(
             type_slug=spec.type_slug,
             output_path=source,
-            include_observation=spec.include_observation,
         )
         export_s = time.perf_counter() - started
         started = time.perf_counter()
@@ -517,8 +504,8 @@ def materialize_pmtiles(
     the caller reads them (``catalog.attribution``), so the spatial core the
     indicator code hash covers never imports the loader catalogue.
 
-    Up to ``MAX_CONCURRENT_LAYER_BUILDS`` layers build at once (subprocesses
-    overlap; DuckDB exports serialize on the backend's connection). A failure
+    Every layer builds at once (subprocesses overlap; DuckDB exports serialize
+    on the backend's connection). A failure
     in one optional layer is logged and leaves the dynamic MVT fallback
     available; successfully published siblings remain usable.
     """
@@ -652,7 +639,7 @@ def materialize_pmtiles(
             return None
 
     with ThreadPoolExecutor(
-        max_workers=max(1, min(MAX_CONCURRENT_LAYER_BUILDS, len(specs))),
+        max_workers=max(1, len(specs)),
         thread_name_prefix="pmtiles-build",
         # Layer exports use the database too; this private pool must retain
         # the publisher's identity without copying its active connection.
@@ -666,7 +653,6 @@ def materialize_pmtiles(
 
 __all__ = [
     "DEFAULT_TILE_BUILDS",
-    "MAX_CONCURRENT_LAYER_BUILDS",
     "REVISION_RE",
     "FeaturePolicy",
     "TileBuildSpec",

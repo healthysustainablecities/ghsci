@@ -467,18 +467,13 @@ def test_flatgeobuf_export_streams_current_layer(
     project_backend: Any, tmp_path: Path
 ) -> None:
     ftype, src, run = _seed(project_backend)
-    [feature] = project_backend.feature.bulk_insert_features(
+    project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
-    )
-    project_backend.observation.write_current_observations(
-        [_obs_write(feature_id=feature.id, src_id=src, run_id=run)]
     )
     output = tmp_path / "grid.fgb"
 
     project_backend.feature.export_layer_flatgeobuf(
-        type_slug="grid_cell",
-        output_path=output,
-        include_observation="population_total",
+        type_slug="grid_cell", output_path=output
     )
 
     assert output.read_bytes().startswith(b"fgb")

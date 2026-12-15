@@ -35,6 +35,7 @@ from ghsci.spatial.layer_registry import (
     TransportHint,
     ValueUnit,
 )
+from ghsci.spatial.pmtiles import DEFAULT_TILE_BUILDS
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import ProjectBackend
 
@@ -207,6 +208,12 @@ def _choropleth_stats(
     )
 
 
+ARCHIVED_LAYERS = frozenset(spec.type_slug for spec in DEFAULT_TILE_BUILDS)
+"""The layers the map reads from a PMTiles archive: those the build makes. An
+archive of any other layer on disk (left by an older build in a generation
+directory a later run reuses) is never advertised."""
+
+
 def _pmtiles_url(
     project_id: ProjectId, slug: str, version: str | None, revision: str | None
 ) -> str:
@@ -228,13 +235,17 @@ def tile_coverage_matches(
     """Whether a cached manifest advertises exactly the archives that are
     published — the same layers, each at the revision on disk. The manifest cache
     is keyed by generation, and a generation's archives change under it: layers
-    land one at a time."""
+    land one at a time. Only ``ARCHIVED_LAYERS`` count."""
     advertised = {
         layer.get("type_slug"): _archive_revision(layer["pmtiles_url"])
         for layer in cached.get("layers", [])
         if layer.get("pmtiles_url")
     }
-    return advertised == dict(published)
+    return advertised == {
+        slug: revision
+        for slug, revision in published.items()
+        if slug in ARCHIVED_LAYERS
+    }
 
 
 def manifest_cache_miss(
@@ -450,7 +461,9 @@ def build_layers_manifest(
         # the honest answer. Inert for input layers: ManifestLayers picks
         # GeoJsonLayer/MvtLayer on ``transport``, and GeoJsonLayer ignores these.
         revision = (tile_revisions or {}).get(slug)
-        archive = pmtiles_layers.get((slug, revision))
+        archive = (
+            pmtiles_layers.get((slug, revision)) if slug in ARCHIVED_LAYERS else None
+        )
         tiles_available = transport == "mvt" or archive is not None
         base = f"/api/v1/projects/{project_id}/layers/{slug}"
         layers.append(

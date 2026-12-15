@@ -65,11 +65,12 @@ BlockRule = Literal["mean", "weighted", "peak"]
 
 def block_rule(unit: str | None, aggregation_method: str | None) -> BlockRule:
     """How an overview block shows its members' values: the rule a grid's value
-    raster is drawn by below its exact zoom. It stays on the per-cell scale the map's classes are cut
-    on. A count takes its busiest cell: the mean of a sparse count is a fraction
-    under every class, so a block holding restaurants would read as empty, and a
-    sum would leave the scale as the blocks grow. A slug declaring
-    ``weighted_mean`` is averaged over residents; the rest over cells."""
+    raster is drawn by below its exact zoom. It stays on the per-cell scale the
+    map's classes are cut on. A count takes its busiest cell: the mean of a
+    sparse count is a fraction under every class, so a block holding restaurants
+    would read as empty, and a sum would leave the scale as the blocks grow. A
+    slug declaring ``weighted_mean`` is averaged over residents; the rest over
+    cells."""
     if unit == "count":
         return "peak"
     return "weighted" if aggregation_method == "weighted_mean" else "mean"
@@ -318,15 +319,9 @@ class FeatureRepository(Protocol):
         extent: int = 4096,
         buffer: int = 64,
         simplify_tolerance_m: float | None = None,
-        include_observation: str | None = None,
     ) -> bytes | None:
         """One Mapbox Vector Tile (MVT) for a ``(z, x, y)`` slippy tile, or
         ``None`` when the tile contains no features (HTTP 204).
-
-        ``include_observation`` bakes that ``curated.observation``
-        ``attribute_key``'s current numeric value into each tile feature (the
-        MVT-transport counterpart of ``list_current_features_geojson``'s
-        ``include_observations``) so choropleth layers colour by it at any zoom.
 
         DuckDB-native (``ST_AsMVT`` / ``ST_AsMVTGeom`` / ``ST_TileEnvelope``);
         a non-spatial backend would implement its own tiling. The MVT
@@ -341,7 +336,6 @@ class FeatureRepository(Protocol):
         *,
         type_slug: str,
         output_path: Path,
-        include_observation: str | None = None,
     ) -> None:
         """Stream a current baseline layer to EPSG:4326 FlatGeobuf.
 

@@ -606,10 +606,6 @@ async def get_layer_tile(
     if x >= 2**z or y >= 2**z:
         return _tile_response(None, versioned=cache_key is not None)
     ensure_project_readable(request, project_id)
-    # A choropleth layer (e.g. grid_cell by population_total) bakes its observation
-    # value into each tile feature so the client colours by it at any zoom — the
-    # MVT counterpart of the geojson path's include_observations.
-    choropleth_attr = style.choropleth_attribute
     # Half a Web-Mercator pixel: enough to remove invisible line vertices while
     # retaining viewport detail. Applied only to the network line artifact;
     # polygon boundaries and points stay exact.
@@ -627,7 +623,6 @@ async def get_layer_tile(
             y=y,
             scenario_id=ScenarioId(scenario_id) if scenario_id is not None else None,
             simplify_tolerance_m=simplify_tolerance_m,
-            include_observation=choropleth_attr,
         )
         elapsed_ms = (time.perf_counter() - started) * 1000
         return (bytes(tile) if tile is not None else None), elapsed_ms

@@ -185,7 +185,6 @@ class DuckdbTileReader:
         extent: int = 4096,
         buffer: int = 64,
         simplify_tolerance_m: float | None = None,
-        include_observation: str | None = None,
     ) -> bytes | None:
         # Network edges live in an on-disk GeoParquet referenced by the sentinel
         # feature, not in curated.feature — a separate read path.
@@ -198,14 +197,14 @@ class DuckdbTileReader:
                 buffer=buffer,
                 simplify_tolerance_m=simplify_tolerance_m,
             )
-        # Choropleth: bake a per-feature observation value into the tile so the
-        # client can colour by it (the geojson path does the same via
-        # ``include_observations``). Source CRS of the stored geometry:
-        # canonically EPSG:4326, but ``sample_point`` is stored in the network's
-        # metric CRS — transform FROM that, or the tile-intersect (UTM metres vs
-        # a 4326 envelope) matches nothing and every sample_point tile 204s.
-        p = self._layer_projection(type_slug, include_observation)
-        obs_join, obs_field, src_crs = p.obs_join, p.obs_field, p.src_crs
+        # Reads go through ``self._con`` (a ``ThreadSafeConnection`` — per-thread
+        # cursor + process-wide serialization), so concurrent tile reads from
+        # FastAPI's threadpool are safe with no per-call cursor.
+        # Source CRS of the stored geometry: canonically EPSG:4326, but
+        # ``sample_point`` is stored in the network's metric CRS — transform FROM
+        # that, or the tile-intersect (UTM metres vs a 4326 envelope) matches
+        # nothing and every sample_point tile 204s.
+        src_crs = layer_geometry_crs(self._con, type_slug)
         # ``always_xy := true`` keeps lon/lat (x,y) order — without it
         # ST_Transform emits EPSG:4326 authority order (lat,lon) and the
         # tile-intersect never matches. ST_TileEnvelope → ST_Extent gives the
@@ -213,11 +212,6 @@ class DuckdbTileReader:
         # own CRS) uses the rt_feature_geometry RTREE. COUNT(*) distinguishes
         # a truly-empty tile (ST_AsMVT over 0 rows still returns a ~22-byte
         # empty-layer blob) → None → HTTP 204.
-        mvt_struct = "{geom: mvtgeom, id: id, name: name" + (
-            f", {include_observation}: {include_observation}}}"
-            if include_observation is not None
-            else "}"
-        )
         # A dynamic tile is capped: unbounded, this path serves every feature in
         # the region — 36.7 MB and 11.7 s for one z8 grid tile on a 1.38M-cell
         # region, measured in production while archives were missing.
@@ -231,8 +225,8 @@ class DuckdbTileReader:
             "           ST_Transform(f.geometry, ?, 'EPSG:3857',"
             "                        always_xy := true),"
             "           (SELECT b FROM bounds), ?, ?, true) AS mvtgeom,"
-            "         f.id::VARCHAR AS id, f.name AS name" + obs_field + " "
-            "  FROM curated.feature f" + obs_join + " "
+            "         f.id::VARCHAR AS id, f.name AS name "
+            "  FROM curated.feature f "
             "  WHERE f.is_current = TRUE AND f.type_slug = ? "
             "    AND ST_Intersects("
             "          f.geometry,"
@@ -243,7 +237,7 @@ class DuckdbTileReader:
             # of the region and call it a map.
             f"  ORDER BY hash(f.id) LIMIT {MAX_DYNAMIC_TILE_FEATURES}"
             ") "
-            f"SELECT ST_AsMVT({mvt_struct}, ?, ?, 'geom') "
+            "SELECT ST_AsMVT({geom: mvtgeom, id: id, name: name}, ?, ?, 'geom') "
             "AS tile, COUNT(*) AS nfeat FROM src WHERE mvtgeom IS NOT NULL"
         )
         params: list[Any] = [
@@ -253,7 +247,6 @@ class DuckdbTileReader:
             src_crs,
             extent,
             buffer,
-            *p.obs_params,
             type_slug,
             src_crs,
             type_slug,
@@ -268,7 +261,7 @@ class DuckdbTileReader:
     def _layer_projection(
         self, type_slug: str, include_observation: str | None
     ) -> _LayerProjection:
-        """The SELECT scaffolding both layer exports share.
+        """The SELECT scaffolding the GeoParquet export uses.
 
         Identifier validation lives here rather than at each call site because
         the observation attribute reaches SQL by interpolation — it names a
@@ -350,7 +343,6 @@ class DuckdbTileReader:
         *,
         type_slug: str,
         output_path: Path,
-        include_observation: str | None = None,
     ) -> None:
         """Stream a layer from DuckDB/GeoParquet to EPSG:4326 FlatGeobuf."""
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -371,19 +363,17 @@ class DuckdbTileReader:
             )
             return
 
-        p = self._layer_projection(type_slug, include_observation)
         sql = (
             'COPY (SELECT f.id::VARCHAR AS id, f.name AS "name"'
-            + p.obs_field
-            + ", ST_Transform(f.geometry, ?, 'EPSG:4326', "
+            ", ST_Transform(f.geometry, ?, 'EPSG:4326', "
             "always_xy := true) AS geometry "
             "FROM curated.feature f"
-            + p.obs_join
-            + " WHERE f.is_current = TRUE AND f.type_slug = ?"
+            " WHERE f.is_current = TRUE AND f.type_slug = ?"
             f") TO {quote_literal(str(output_path))} "
             "WITH (FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326')"
         )
-        self._con.execute(sql, [p.src_crs, *p.obs_params, type_slug])
+        src_crs = layer_geometry_crs(self._con, type_slug)
+        self._con.execute(sql, [src_crs, type_slug])
 
     def _network_source(self) -> tuple[Path, str, str] | None:
         """Resolve the network GeoParquet path, CRS, and geometry SQL."""

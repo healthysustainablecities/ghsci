@@ -197,3 +197,17 @@ def test_cache_miss_names_the_first_check_that_fails(
     )
     assert manifest_cache_miss(hit, generation, {}) is None
     assert manifest_cache_miss(hit, generation, None) is None
+
+
+def test_an_archive_the_build_does_not_make_is_not_compared(
+    patched_paths: Path, generation: MapGeneration
+) -> None:
+    """A grid archive left by an older build in a reused generation directory is
+    never advertised, so its presence must not miss the cache forever."""
+    pid = ProjectId(uuid4())
+    directory = _tiles_dir(patched_paths, pid, generation)
+    (directory / "grid_cell.pmtiles").write_bytes(b"PMTiles\x03")
+    (directory / "network.pmtiles").write_bytes(b"PMTiles\x03")
+
+    assert _coverage_ok(pid, generation, _cached("network"))
+    assert not _coverage_ok(pid, generation, _cached())

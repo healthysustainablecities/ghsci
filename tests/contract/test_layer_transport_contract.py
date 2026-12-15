@@ -505,6 +505,46 @@ def test_grid_cell_has_no_vector_tile_url(
 
 
 @pytest.mark.contract
+def test_an_archive_the_build_does_not_make_is_never_advertised(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """An indicator-only rerun reuses its generation directory, so a grid archive
+    an older build left there is still published on disk. The map reads archives
+    only for the layers the build makes; anything else would hand out a tile URL
+    that 404s."""
+    backend = project_backend
+    _seed(backend)
+    generation = MapGeneration(
+        config_hash="a" * 64, apply_run_id=uuid4(), schema_version="b" * 12
+    )
+    revision = "1" * 12
+    backend.file_asset.register_file_asset(
+        source_id=None,
+        ingestion_run_id=None,
+        zone="serving",
+        storage_uri=(Path("/tmp") / f"grid_cell.{revision}.pmtiles").as_uri(),
+        format="pmtiles",
+        metadata_json={
+            "type_slug": "grid_cell",
+            "data_generation": generation.data_generation,
+            "revision": revision,
+            "maxzoom": 14,
+        },
+    )
+
+    manifest = build_layers_manifest(
+        backend,
+        project_id=ProjectId(uuid4()),
+        generation=generation,
+        tile_revisions={"grid_cell": revision},
+        artifact_root=tmp_path,
+    )
+    grid = {entry.type_slug: entry for entry in manifest.layers}["grid_cell"]
+    assert grid.pmtiles_url is None
+    assert grid.tile_url_template is None
+
+
+@pytest.mark.contract
 def test_manifest_zoom_ceiling_without_an_archive(
     project_backend: Any, tmp_path: Path
 ) -> None:
@@ -610,29 +650,6 @@ def test_read_layer_tile(project_backend: Any) -> None:
     # A far NW tile contains no feature → None (HTTP 204).
     empty = backend.feature.read_layer_tile(type_slug="grid_cell", z=5, x=0, y=0)
     assert empty is None
-    # Choropleth: include_observation bakes the value into the tile so the client
-    # colours by it. After seeding an observation, the key appears in the MVT.
-    grid = backend.feature.list_current_features(feature_type_slug="grid_cell")
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=grid[0].id,
-                source_id=_source(backend, slot="population", role="population"),
-                ingestion_run_id=ingestion_run(project_backend),
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=42.0,
-                unit="people",
-                valid_from=datetime.now(UTC),
-            )
-        ]
-    )
-    choro_tile = backend.feature.read_layer_tile(
-        type_slug="grid_cell", z=0, x=0, y=0, include_observation="population_total"
-    )
-    assert isinstance(choro_tile, bytes)
-    # The property key is encoded as a string in the MVT layer's key table.
-    assert b"population_total" in choro_tile
 
 
 @pytest.mark.contract
