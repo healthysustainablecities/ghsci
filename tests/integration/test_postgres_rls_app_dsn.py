@@ -30,8 +30,10 @@ pytest.importorskip("psycopg", reason="the server extra is not installed")
 
 
 from ghsci.principal import acting_as  # noqa: E402
+from ghsci.settings import DeploymentConfig  # noqa: E402
 from ghsci.storage.ids import ProjectId, new_row_id  # noqa: E402
 from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
+from tests._support.grid import write_grid, write_layer  # noqa: E402
 
 APP_DSN_ENV = "GHSCI_TEST_POSTGRES_APP_DSN"
 
@@ -54,7 +56,18 @@ def backend(tmp_path: Any) -> Iterator[Any]:
 
     worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
     schema = f"ghsci_appdsn_{worker}_{abs(hash(str(tmp_path))) % 10**8}"
-    handle = PostgresBackend(dsn=dsn, schema=schema, app_dsn=app_dsn)
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "global.duckdb"),
+                "project_db_dir": str(tmp_path / "projects"),
+            }
+        }
+    )
+    handle = PostgresBackend(
+        dsn=dsn, schema=schema, app_dsn=app_dsn, deployment=deployment
+    )
     try:
         yield handle
     finally:
@@ -108,3 +121,23 @@ def test_the_pool_runs_as_the_app_role_and_scopes_by_principal(
         assert backend.project_layers_manifest.get(bob_pid) is None
     with acting_as(BOB):
         assert backend.project_layers_manifest.get(alice_pid) is None
+
+
+def test_prune_removes_nothing_from_a_project_the_user_cannot_see(
+    backend: Any,
+) -> None:
+    """The policies hide the rows without an error, so no row does not mean that
+    no row names the files."""
+    pid = _seed_owned_project(backend, ALICE)
+    with acting_as(ALICE):
+        project = backend.open_project_backend(pid)
+        a, _ = write_grid(project, {"a": (0, 0), "b": (0, 1)}).values()
+        write_layer(project, "k", {a: 1.0})
+    layers = project.grid_layers
+
+    assert layers.prune() == 0  # no user
+    with acting_as(BOB):
+        assert layers.prune() == 0
+
+    with acting_as(ALICE):
+        assert layers.values("k") == {a: 1.0}

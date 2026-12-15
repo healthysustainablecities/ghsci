@@ -240,7 +240,8 @@ class ObservationRepository(Protocol):
 
         Ordered by ``(attribute_key, feature_id)``: a re-export of unchanged
         data is byte-identical, and the file merges against an id-sorted layer
-        export without a sort.
+        export without a sort. The published file appends the grid layers to
+        these rows: see ``docs/architecture/25_ANALYTICS_SNAPSHOTS.md``.
         """
 
 

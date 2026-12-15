@@ -414,6 +414,19 @@ def test_prune_removes_nothing_when_the_rows_cannot_be_read(
     assert set(directory.iterdir()) == before
 
 
+def test_prune_removes_nothing_without_a_grid_record(
+    backend: Any, directory: Path
+) -> None:
+    a, *_ = write_grid(backend, CELLS).values()
+    write_layer(backend, "k", {a: 1.0})
+    backend.grid_layers.record_grid(None)
+    before = set(directory.iterdir())
+
+    assert backend.grid_layers.prune() == 0
+
+    assert before and set(directory.iterdir()) == before
+
+
 def test_two_projects_do_not_see_each_other(home: Any, backend: Any) -> None:
     other = open_project(home).backend
     a, *_ = write_grid(backend, CELLS).values()

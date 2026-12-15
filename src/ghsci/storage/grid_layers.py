@@ -238,8 +238,10 @@ class GridLayers:
 
     def prune(self) -> int:
         """Remove the files no row names and the temporary files of a write that
-        died; how many. Never beside a writer: it may be about to name an old file."""
-        if self._directory is None:
+        died; how many. Never beside a writer: it may be about to name an old file.
+        Nothing goes without a grid record: Postgres answers a user who may not see
+        the project with no rows, not with an error."""
+        if self._directory is None or self._records.grid() is None:
             return 0
         named = {f"{row.digest}.tif" for row in self._records.inputs()}
         stale = [p for p in self._directory.glob("*.tif") if p.name not in named]
