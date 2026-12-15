@@ -366,6 +366,8 @@ async function openGrid(page: Page, requests?: string[]) {
 			)
 		)
 		.toEqual(SAMPLED.map((cell) => classOf(cell.values.access_to_fresh_food)));
+	// The curtain takes pointer events until the first idle; a move before that never reaches the map.
+	await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
 	return at;
 }
 
