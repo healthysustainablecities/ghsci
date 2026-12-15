@@ -42,6 +42,7 @@ from ghsci.storage.interfaces.incident import FailureEnvelope
 from ghsci.storage.interfaces.indicator_catalog import IndicatorCatalogRepository
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRepository
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRepository
+from ghsci.storage.interfaces.loader_manifest import LoaderManifestRepository
 from ghsci.storage.interfaces.observation import ObservationRepository
 from ghsci.storage.interfaces.phase_output_marker import (
     PhaseOutputMarkerRepository,
@@ -104,6 +105,7 @@ class ProjectBackend(Protocol):
 
     source_catalog: SourceCatalogRepository
     ingestion_run: IngestionRunRepository
+    loader_manifest: LoaderManifestRepository
     file_asset: FileAssetRepository
     feature_type: FeatureTypeRepository
     feature: FeatureRepository

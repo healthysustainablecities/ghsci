@@ -225,7 +225,9 @@ def layer_log_extra(
 
 
 def layer_inputs(
-    project_backend: Any, type_slug: str, include_observation: str | None
+    project_backend: ProjectBackend,
+    type_slug: str,
+    include_observation: str | None = None,
 ) -> dict[str, Any]:
     """The identity of one layer's exported rows: its features' input
     generation and, when it carries one, its observation's. Each moves on every
@@ -249,7 +251,9 @@ def layer_inputs(
     }
 
 
-def _archive_inputs(project_backend: Any, spec: TileBuildSpec) -> dict[str, Any]:
+def _archive_inputs(
+    project_backend: ProjectBackend, spec: TileBuildSpec
+) -> dict[str, Any]:
     """Everything an archive's contents depend on, as a comparable dict. Its
     digest is the archive's revision, so its name.
 
@@ -262,11 +266,11 @@ def _archive_inputs(project_backend: Any, spec: TileBuildSpec) -> dict[str, Any]
         "maxzoom": spec.maxzoom,
         "max_tile_bytes": spec.max_tile_bytes,
         "feature_policy": spec.feature_policy,
-        **layer_inputs(project_backend, spec.type_slug, None),
+        **layer_inputs(project_backend, spec.type_slug),
     }
 
 
-def scope_digest(project_backend: Any, grain: str) -> str:
+def scope_digest(project_backend: ProjectBackend, grain: str) -> str:
     """Identity of ``grain``'s reporting scope (``reporting_scope_feature_ids``):
     the analysis region and the containment edges that put features inside it."""
     return tagged_digest(

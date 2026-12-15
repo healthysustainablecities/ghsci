@@ -24,6 +24,7 @@ from ghsci.storage.interfaces.file_asset import FileAssetRepository
 from ghsci.storage.interfaces.indicator_catalog import IndicatorCatalogRepository
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRepository
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRepository
+from ghsci.storage.interfaces.loader_manifest import LoaderManifestRepository
 from ghsci.storage.interfaces.observation import ObservationRepository
 from ghsci.storage.interfaces.phase_output_marker import PhaseOutputMarkerRepository
 from ghsci.storage.interfaces.report_run import ReportRunRepository
@@ -84,7 +85,9 @@ class PostgresProjectBackend:
         self.ingestion_run: IngestionRunRepository = PostgresIngestionRunRepository(
             connections, project_id
         )
-        self.loader_manifest = PostgresLoaderManifestRepository(connections, project_id)
+        self.loader_manifest: LoaderManifestRepository = (
+            PostgresLoaderManifestRepository(connections, project_id)
+        )
         self.report_run: ReportRunRepository = PostgresReportRunRepository(
             connections, project_id
         )

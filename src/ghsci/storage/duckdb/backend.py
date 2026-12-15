@@ -41,6 +41,7 @@ from ghsci.storage.duckdb.project_layers_manifest import (
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.loader_manifest import LoaderManifestRepository
 from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
     EXPORT_PROJECT_COLUMNS,
@@ -319,7 +320,9 @@ class DuckdbProjectBackend:
         )
         # Per-loader durable output manifests (migration 0011): the reuse
         # no-op path's rehydration source.
-        self.loader_manifest = DuckdbLoaderManifestRepository(connection)
+        self.loader_manifest: LoaderManifestRepository = DuckdbLoaderManifestRepository(
+            connection
+        )
         # The reports this project has rendered (migration 0008).
         self.report_run: ReportRunRepository = DuckdbReportRunRepository(connection)
 

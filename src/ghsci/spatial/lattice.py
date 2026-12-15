@@ -7,9 +7,10 @@ reader never has to infer it from the cells.
 
 from __future__ import annotations
 
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
-from ghsci._time import as_utc
+from ghsci.storage.interfaces.backend import ProjectBackend
+from ghsci.storage.interfaces.ingestion_run import settled_at
 
 Transform = tuple[float, float, float, float, float, float]
 
@@ -33,7 +34,7 @@ def cell_square(
     return (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
 
 
-def grid_lattice(project_backend: Any) -> Lattice | None:
+def grid_lattice(project_backend: ProjectBackend) -> Lattice | None:
     """The lattice of the grid in the store: the one the current ``raster_grid`` run
     (the succeeded run that settled last) recorded; ``None`` before any grid."""
     runs = [
@@ -46,7 +47,7 @@ def grid_lattice(project_backend: Any) -> Lattice | None:
     ]
     if not runs:
         return None
-    current = max(runs, key=lambda run: as_utc(run.completed_at or run.started_at))
+    current = max(runs, key=settled_at)
     manifest = project_backend.loader_manifest.get_manifest(str(current.id))
     recorded = manifest.batch_details_json.get("lattice") if manifest else None
     if recorded is None:

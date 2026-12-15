@@ -253,9 +253,7 @@ class PostgresTileReader:
             return
 
         src_srid = _srid(self._layer_crs(type_slug))
-        columns, sql, params = self._export_sql(
-            type_slug=type_slug, src_srid=src_srid, include_observation=None
-        )
+        columns, sql, params = self._export_sql(type_slug=type_slug, src_srid=src_srid)
         # Bounded batches through GDAL's Arrow write path: each server-side
         # fetch becomes one RecordBatch, so peak memory is the batch, never
         # the layer. The WKB stays raw binary end to end — GDAL parses it;
@@ -341,7 +339,7 @@ class PostgresTileReader:
         *,
         type_slug: str,
         src_srid: int,
-        include_observation: str | None,
+        include_observation: str | None = None,
         include_attributes: tuple[str, ...] = (),
     ) -> tuple[list[str], str, list[Any]]:
         """One Postgres query returning the export's attribute columns plus

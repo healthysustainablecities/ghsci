@@ -14,6 +14,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci._time import as_utc
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -44,6 +45,12 @@ class IngestionRunRow(BaseModel):
     details_json: dict[str, Any] = {}
     error: str | None = None
     config_snapshot_id: ConfigSnapshotId
+
+
+def settled_at(run: IngestionRunRow) -> datetime:
+    """When ``run`` last settled (its start while it runs), always aware: the order
+    that picks a source's current run."""
+    return as_utc(run.completed_at or run.started_at)
 
 
 class IngestionRunRepository(Protocol):
@@ -133,4 +140,5 @@ __all__ = [
     "IngestionRunRepository",
     "IngestionRunRow",
     "IngestionStatus",
+    "settled_at",
 ]

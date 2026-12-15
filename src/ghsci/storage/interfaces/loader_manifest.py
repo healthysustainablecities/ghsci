@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
@@ -57,3 +57,11 @@ class LoaderOutputManifest(BaseModel):
     raw_asset_json: dict[str, Any] | None = None
     manifest_version: int = 2
     required_artifacts: list[RequiredArtifact] = []
+
+
+class LoaderManifestRepository(Protocol):
+    """``catalog.loader_output_manifest``: one manifest per ingestion run."""
+
+    def commit_manifest(self, manifest: LoaderOutputManifest) -> None: ...
+
+    def get_manifest(self, ingestion_run_id: str) -> LoaderOutputManifest | None: ...
