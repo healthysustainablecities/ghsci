@@ -34,7 +34,7 @@
 
 Every grid the app builds is a north-up lattice:
 - **Grid types:** canonical Mollweide, metric UTM, the legacy grid and the WorldPop pixel grid.
-- **No rotation:** a rotated or sheared raster is rejected (`src/ghsci/loaders/builtins/_grid_registry.py:256-264`, `_raster_grid_resample.py:85`).
+- **No rotation:** a rotated or sheared raster is rejected (`src/ghsci/loaders/builtins/_grid_registry.py:256-264`, and for every strategy `validate_raster_source` in `_raster_preflight.py:50-90`).
 - **Cells:** each cell is the square at one column and row of a geotransform. Cells are never clipped, and only the cells that meet the region are stored.
 
 Grid indicator values are therefore a raster with gaps. Each cell already carries its `row` and `col`; the lattice's CRS and geotransform are known to the grid loader (`RasterGridLoader._lattice_transform`, `_lattice_crs`, the canonical `GridDefinition`) but not stored, so the loader records them with its output. The satellite composites are rasters too: small files with NaN for no data, float32 for NDVI and float64 for the hot-season layers (`imagery/composite.py`, `imagery/legacy_grid.py`).

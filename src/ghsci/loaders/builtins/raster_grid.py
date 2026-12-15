@@ -1199,7 +1199,9 @@ class RasterGridLoader:
                 batch.features.attributes_json,
                 batch.features.geometry_wkb,
                 analysis_region_polygon_4326,
-                self._lattice_crs(params, analysis_region_polygon_4326),
+                self._lattice_crs(
+                    params, region_polygon_4326, analysis_region_polygon_4326
+                ),
             )
         if params.planar_cell_area:
             self._stamp_planar_cell_area(batch.features.attributes_json, params)
@@ -1319,18 +1321,8 @@ class RasterGridLoader:
         import rasterio
         from pyproj import CRS
 
-        from ghsci.roi._geometry import resolve_metric_crs
-
-        if params.grid_method in ("canonical", "metric_regular"):
-            if params.grid_method == "canonical":
-                assert params.active_grid_name is not None  # params validator
-                grid = get_grid(params.active_grid_name)
-            else:
-                assert params.grid_size_m is not None  # params validator
-                grid = GridDefinition(
-                    crs=resolve_metric_crs(region_polygon_4326, params.grid_crs),
-                    cell_size_m=params.grid_size_m,
-                )
+        grid = RasterGridLoader._grid_definition(params, region_polygon_4326)
+        if grid is not None:
             size = grid.cell_size_m
             return Lattice(
                 CRS.from_user_input(grid.crs).to_string(),
@@ -1377,7 +1369,30 @@ class RasterGridLoader:
             attrs["area_km2"] = area
 
     @staticmethod
-    def _lattice_crs(params: RasterGridLoaderParams, analysis_polygon_4326: Any) -> str:
+    def _grid_definition(
+        params: RasterGridLoaderParams, region_polygon_4326: Any
+    ) -> GridDefinition | None:
+        """The canonical grid, or the fishnet in the CRS its strategy builds it in;
+        ``None`` for a raster's own pixels."""
+        from ghsci.roi._geometry import resolve_metric_crs
+
+        if params.grid_method == "canonical":
+            assert params.active_grid_name is not None  # params validator
+            return get_grid(params.active_grid_name)
+        if params.grid_method == "metric_regular":
+            assert params.grid_size_m is not None  # params validator
+            return GridDefinition(
+                crs=resolve_metric_crs(region_polygon_4326, params.grid_crs),
+                cell_size_m=params.grid_size_m,
+            )
+        return None
+
+    @staticmethod
+    def _lattice_crs(
+        params: RasterGridLoaderParams,
+        region_polygon_4326: Any,
+        analysis_polygon_4326: Any,
+    ) -> str:
         """The metric CRS the grid's cells are straight-sided boxes in.
 
         ``resample_crs`` (the project's ``metric_crs``) when the raster is resampled,
@@ -1390,13 +1405,9 @@ class RasterGridLoader:
 
         from ghsci.roi._geometry import resolve_metric_crs
 
-        if params.grid_method == "canonical":
-            assert params.active_grid_name is not None  # params validator guarantees it
-            return str(
-                CRS.from_user_input(get_grid(params.active_grid_name).crs).to_string()
-            )
-        if params.grid_method == "metric_regular":
-            return resolve_metric_crs(analysis_polygon_4326, params.grid_crs)
+        grid = RasterGridLoader._grid_definition(params, region_polygon_4326)
+        if grid is not None:
+            return str(CRS.from_user_input(grid.crs).to_string())
         if params.resample_m is None and params.source_path is not None:
             with rasterio.open(params.source_path) as src:
                 if src.crs is not None and src.crs.is_projected:

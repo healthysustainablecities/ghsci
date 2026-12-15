@@ -895,10 +895,11 @@ def _decoded_source(
 def _transform_to(source_crs: str, target_crs: Any) -> Any:
     """Transform callable via the shared per-pair Transformer cache in
     ``spatial.geo`` — building a PROJ pipeline per call would dominate the
-    runtime of a lattice with thousands of cells."""
+    runtime of a lattice with thousands of cells. ``target_crs`` is the raster's
+    own CRS object: the cache keys it by WKT, never an EPSG database search."""
     from ghsci.spatial.geo import transformer
 
-    return transformer(source_crs, str(target_crs)).transform
+    return transformer(source_crs, target_crs).transform
 
 
 __all__ = [

@@ -165,17 +165,61 @@ def test_a_geographic_raster_and_a_fishnet_carry_no_bounds(tmp_path: Path) -> No
         assert attrs and not any("cell_bounds_m" in a for a in attrs)
 
 
+_STRATEGIES = {
+    "raster_pixels": {"grid_method": "raster_pixels"},
+    "resample": {
+        "grid_method": "raster_pixels",
+        "value_semantics": "count",
+        "resample_m": 100.0,
+        "resample_crs": "EPSG:32628",
+    },
+    "metric_regular": {
+        "grid_method": "metric_regular",
+        "value_semantics": "count",
+        "grid_size_m": 100.0,
+        "grid_crs": "EPSG:32628",
+    },
+    "canonical": {
+        "grid_method": "canonical",
+        "value_semantics": "count",
+        "active_grid_name": "g1_mollweide_100m",
+        "dataset_id": "ghs_pop_2023a",
+    },
+}
+
+
+@pytest.mark.parametrize("strategy", sorted(_STRATEGIES))
 @pytest.mark.parametrize(
-    "transform",
+    ("transform", "crs", "error"),
     [
-        (100.0, 5.0, 456000.0, 5.0, -100.0, 3100300.0),  # rotated / sheared
-        (100.0, 0.0, 456000.0, 0.0, 100.0, 3100000.0),  # south-up
+        (
+            (100.0, 5.0, 456000.0, 5.0, -100.0, 3100300.0),
+            "EPSG:32628",
+            "rotated/sheared",
+        ),
+        (
+            (100.0, 0.0, 456000.0, 0.0, 100.0, 3100000.0),
+            "EPSG:32628",
+            "east-positive, north-up",
+        ),
+        (
+            (-100.0, 0.0, 456300.0, 0.0, -100.0, 3100300.0),
+            "EPSG:32628",
+            "east-positive, north-up",
+        ),
+        ((100.0, 0.0, 456000.0, 0.0, -100.0, 3100300.0), None, "has no CRS"),
     ],
-    ids=["rotated", "south_up"],
+    ids=["rotated", "south_up", "west_positive", "no_crs"],
 )
-def test_a_raster_that_is_not_north_up_is_rejected(
-    tmp_path: Path, transform: tuple[float, ...]
+def test_every_strategy_refuses_a_source_the_lattice_cannot_index(
+    tmp_path: Path,
+    strategy: str,
+    transform: tuple[float, ...],
+    crs: str | None,
+    error: str,
 ) -> None:
+    """Every strategy runs the one source preflight first, so a raster that is not
+    north-up, or has no CRS, fails with its clear error and never later."""
     from rasterio.transform import Affine
 
     src = tmp_path / "not_north_up.tif"
@@ -187,26 +231,25 @@ def test_a_raster_that_is_not_north_up_is_rejected(
         width=3,
         count=1,
         dtype="float64",
-        crs="EPSG:32628",
+        crs=crs,
         transform=Affine(*transform),
     ) as dst:
         dst.write(np.ones((3, 3)), 1)
-        footprint = box(*dst.bounds)
     to_4326 = pyproj.Transformer.from_crs(
         "EPSG:32628", "EPSG:4326", always_xy=True
     ).transform
+    footprint = box(456000.0, 3100000.0, 456300.0, 3100300.0)
     params = RasterGridLoaderParams(
         source_path=str(src),
         feature_type_id=str(uuid4()),
         attribute_key="population_total",
         unit="people",
-        grid_method="raster_pixels",
         nodata_policy="zero",
         validate_as_cog=False,
+        **_STRATEGIES[strategy],
     )
     region = _make_region_upstream(shapely.ops.transform(to_4326, footprint))
-    # The source preflight refuses it before any lattice is recorded.
-    with pytest.raises(ValueError, match="rotated/sheared|east-positive, north-up"):
+    with pytest.raises(ValueError, match=error):
         RasterGridLoader().derive_columnar(
             _make_ctx(params.model_dump(), tmp_path), {"region": region}
         )

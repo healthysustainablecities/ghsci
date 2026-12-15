@@ -72,6 +72,7 @@ def resampled_source(
     from rasterio.warp import Resampling, calculate_default_transform, reproject
     from rasterio.windows import bounds as window_bounds
 
+    from ghsci.loaders.builtins._raster_preflight import validate_raster_source
     from ghsci.roi._geometry import resolve_metric_crs
 
     if params.source_path is None:
@@ -79,12 +80,10 @@ def resampled_source(
     # Legacy resamples into the project CRS, where it also builds the buffer.
     dst_crs = resolve_metric_crs(analysis_polygon_4326, params.resample_crs)
     with rasterio.open(params.source_path) as src:
+        validate_raster_source(
+            src, band=params.band, source_path=str(params.source_path)
+        )
         t = src.transform
-        if t.b != 0 or t.d != 0 or t.e >= 0:
-            raise ValueError(
-                "resample_m needs a north-up raster (no rotation, rows running "
-                f"south); got transform {tuple(t)[:6]}."
-            )
         if (src.scales[params.band - 1], src.offsets[params.band - 1]) != (1.0, 0.0):
             raise ValueError(
                 "resample_m sums stored pixel values, so the band must be unscaled; "
