@@ -1,0 +1,77 @@
+import { QueryClient } from '@tanstack/svelte-query';
+import { tick } from 'svelte';
+import { render } from 'vitest-browser-svelte';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+
+vi.mock('svelte-maplibre-gl', async () => {
+	const stub = (await import('#lib/test/MapLayerStub.svelte')).default;
+	return { RasterDEMTileSource: stub, ColorReliefLayer: stub };
+});
+
+import type { LayerManifestEntry } from '#lib/api/layers.js';
+import Harness from '#lib/test/EditorQueryHarness.svelte';
+import ManifestLayers from './ManifestLayers.svelte';
+
+const URL = '/api/v1/projects/p/rasters/k.json';
+const population = (raster_url: string | null) => ({
+	type_slug: 'population',
+	name: 'Population',
+	role: 'input',
+	theme: 'population',
+	surface: true,
+	transport: 'raster',
+	count: 1,
+	render_as: 'fill',
+	color: '#000000',
+	z_index: 0,
+	minzoom: 0,
+	cluster: false,
+	default_visible: true,
+	scenario_aware: false,
+	choropleth_attribute: 'population_total',
+	geojson_url: null,
+	tile_url_template: null,
+	raster_url,
+	visible: true
+});
+
+beforeEach(() => {
+	vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+		Response.json({
+			vmin: 0,
+			step: 1,
+			rule: 'sum',
+			crs: '+proj=longlat +datum=WGS84 +no_defs',
+			transform: [0.01, 0, 10, 0, -0.01, 50],
+			width: 100,
+			height: 100,
+			bounds: [10, 49, 11, 50],
+			exact_zoom: 10,
+			minzoom: 0,
+			maxzoom: 12,
+			percentiles: [0, 5, 10, 50, 100],
+			tilejson: '3.0.0',
+			tiles: ['/api/v1/projects/p/rasters/k/{z}/{x}/{y}.png'],
+			tileSize: 256
+		})
+	);
+});
+afterEach(() => vi.restoreAllMocks());
+
+test('a raster layer whose file is written mounts once its url arrives', async () => {
+	// The manifest lists the layer before its file is on disk: no url, nothing drawn.
+	const live = $state<{ projectId: string; layers: (LayerManifestEntry & { visible: boolean })[] }>(
+		{ projectId: 'p', layers: [population(null) as never] }
+	);
+	render(Harness, {
+		props: { client: new QueryClient(), editor: ManifestLayers as never, props: live }
+	});
+	const relief = () => document.querySelector('[data-layer$=":relief"]');
+	await tick();
+	expect(relief()).toBeNull();
+	expect(fetch).not.toHaveBeenCalled();
+	// The next manifest names the file.
+	live.layers = [population(URL) as never];
+	await vi.waitFor(() => expect(relief()).not.toBeNull());
+	expect(relief()?.getAttribute('data-layer')).toContain(URL);
+});

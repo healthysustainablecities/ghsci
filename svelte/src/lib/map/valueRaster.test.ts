@@ -180,6 +180,13 @@ describe('cellAt', () => {
 				expect(cell?.col).toBe(col);
 				expect(cell?.ring).toHaveLength(5);
 				expect(cell?.ring[0]).toEqual(cell?.ring[4]);
+				// the corners bracket the place they were found from
+				const lngs = cell!.ring.map(([lng]) => lng);
+				const lats = cell!.ring.map(([, lat]) => lat);
+				expect(Math.min(...lngs)).toBeLessThan(centre[0]);
+				expect(Math.max(...lngs)).toBeGreaterThan(centre[0]);
+				expect(Math.min(...lats)).toBeLessThan(centre[1]);
+				expect(Math.max(...lats)).toBeGreaterThan(centre[1]);
 				expect(cell?.centre[0]).toBeCloseTo(centre[0], 9);
 				expect(cell?.centre[1]).toBeCloseTo(centre[1], 9);
 			}
@@ -199,9 +206,13 @@ describe('cellAt', () => {
 
 describe('tilePixel', () => {
 	it('finds the tile and pixel of a place', () => {
-		expect(tilePixel([0, 0], 0)).toEqual({ x: 0, y: 0, px: 128, py: 128 });
-		expect(tilePixel([-180, 85.05], 1)).toEqual({ x: 0, y: 0, px: 0, py: 0 });
+		expect(tilePixel([0, 0], 0, 256)).toEqual({ x: 0, y: 0, px: 128, py: 128 });
+		expect(tilePixel([-180, 85.05], 1, 256)).toEqual({ x: 0, y: 0, px: 0, py: 0 });
 		// Las Palmas at z12: x 1872.6298, y 1714.3355 (slippy-map numbering).
-		expect(tilePixel([-15.4134, 28.1235], 12)).toEqual({ x: 1872, y: 1714, px: 161, py: 85 });
+		expect(tilePixel([-15.4134, 28.1235], 12, 256)).toEqual({ x: 1872, y: 1714, px: 161, py: 85 });
+	});
+
+	it("counts the pixel in the TileJSON's tile size", () => {
+		expect(tilePixel([0, 0], 0, 512)).toEqual({ x: 0, y: 0, px: 256, py: 256 });
 	});
 });

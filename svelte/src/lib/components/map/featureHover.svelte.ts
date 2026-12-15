@@ -147,9 +147,8 @@ export function createFeatureHover(
 			const tested = ids.filter((id) => !layers.get(id)!.at);
 			const hits = tested.length ? map.queryRenderedFeatures(point, { layers: tested }) : [];
 			const picked = pickTopmost(hits, layers);
-			const placed = ids.filter(
-				(id) => layers.get(id)!.at && map.getLayoutProperty(id, 'visibility') !== 'none'
-			);
+			// A placed layer registers only while it shows.
+			const placed = ids.filter((id) => layers.get(id)!.at);
 			let pending = false;
 			// Draw order decides between the two kinds: topmost first.
 			const order = map.getLayersOrder();
@@ -200,11 +199,12 @@ export function createFeatureHover(
 		};
 
 		// A click or Enter whose answer is not ready is made again once it is
-		// (`wake` → idle), and only then pins and is said: never "nothing" first.
-		let deferred: { point: PointLike; lngLat: [number, number]; enter: boolean } | null = null;
+		// (`wake` → idle), and only then pins and is said: never "nothing" first. It is
+		// made at the place it was asked about, wherever inertia has carried that since.
+		let deferred: { lngLat: [number, number]; enter: boolean } | null = null;
 		const read = (point: PointLike, lngLat: [number, number], enter: boolean) => {
 			const { picked, pending } = hitAt(point);
-			deferred = pending ? { point, lngLat, enter } : null;
+			deferred = pending ? { lngLat, enter } : null;
 			if (pending) return;
 			pinned = picked?.layer.tooltip ? { ...picked, lngLat } : null;
 			missed = enter && !pinned;
@@ -228,7 +228,7 @@ export function createFeatureHover(
 		// hit-tests read what is on screen.
 		const onIdle = () => {
 			hitTest();
-			if (deferred) read(deferred.point, deferred.lngLat, deferred.enter);
+			if (deferred) read(map.project(deferred.lngLat), deferred.lngLat, deferred.enter);
 			pinTest();
 		};
 		// The camera moved: a read waiting for its answer would land somewhere else.

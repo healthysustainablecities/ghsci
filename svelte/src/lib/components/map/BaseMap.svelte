@@ -169,7 +169,7 @@
 	});
 
 	function fitContent(): void {
-		fitMapToBbox(map, contentBounds, { padding: 40, maxZoom: 14, animate: true, ...fitOptions });
+		fitMapToBbox(map, contentBounds, { animate: true, ...fitOptions });
 	}
 
 	function chooseStyle(url: string): void {

@@ -38,16 +38,25 @@ describe('rasterHit', () => {
 	afterEach(() => {
 		fetchTile.mockReset();
 		vi.unstubAllGlobals();
+		vi.useRealTimers();
 	});
 
-	it('a tile that failed to arrive is asked for again, without waking a loop', async () => {
+	it('a tile that did not arrive wakes the read that waited once, as no value', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
 		const tj = tileJson('failed');
 		const wake = vi.fn();
-		fetchTile.mockRejectedValueOnce(new TypeError('network down'));
+		fetchTile.mockRejectedValueOnce(new DOMException('timed out', 'TimeoutError'));
 		expect(rasterHit(tj, HERE, wake)).toBeUndefined();
 		await settle();
-		expect(wake).not.toHaveBeenCalled();
-
+		// The held read is made again, and answered: nothing to read there.
+		expect(wake).toHaveBeenCalledTimes(1);
+		expect(rasterHit(tj, HERE, wake)).toBeNull();
+		await settle();
+		// No loop: the failure is the answer for a while, not a new request.
+		expect(fetchTile).toHaveBeenCalledTimes(1);
+		expect(wake).toHaveBeenCalledTimes(1);
+		// Later, it is asked for again.
+		vi.setSystemTime(Date.now() + 60_000);
 		fetchTile.mockResolvedValueOnce(new Response(null, { status: 204 }));
 		expect(rasterHit(tj, HERE, wake)).toBeUndefined();
 		await settle();
@@ -55,14 +64,23 @@ describe('rasterHit', () => {
 		expect(rasterHit(tj, HERE, wake)).toBeNull();
 	});
 
-	it('a server error is not kept either', async () => {
+	it('a server error is answered the same way', async () => {
 		const tj = tileJson('error');
+		const wake = vi.fn();
 		fetchTile.mockResolvedValueOnce(new Response(null, { status: 503 }));
-		rasterHit(tj, HERE, () => {});
+		rasterHit(tj, HERE, wake);
 		await settle();
+		expect(wake).toHaveBeenCalledTimes(1);
+		expect(rasterHit(tj, HERE, wake)).toBeNull();
+		expect(fetchTile).toHaveBeenCalledTimes(1);
+	});
+
+	it('a tile request that hangs is given up', async () => {
 		fetchTile.mockResolvedValueOnce(new Response(null, { status: 204 }));
-		rasterHit(tj, HERE, () => {});
-		expect(fetchTile).toHaveBeenCalledTimes(2);
+		rasterHit(tileJson('hung'), HERE, () => {});
+		expect(fetchTile).toHaveBeenCalledWith(expect.any(String), {
+			signal: expect.any(AbortSignal)
+		});
 	});
 
 	it('an empty tile and one that cannot be decoded are kept: no value there', async () => {

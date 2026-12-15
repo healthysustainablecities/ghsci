@@ -32,10 +32,11 @@ import { formatNumber } from '#lib/utils.js';
 import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
 
 /** The resolved display cutoff for a choropleth layer: show cells whose value is
- *  `> min` (inclusive=false) or `>= min` (inclusive=true). Produced by
+ *  `>= min`, as a value raster leaves the codes below it transparent. Produced by
  *  `resolveDisplayCutoff`, consumed identically by the data twin (`displayedValues`)
- *  and the render twin (`layerFilter`) — one object, so the two can never drift. */
-type DisplayCutoff = { min: number; inclusive: boolean };
+ *  and the render twins (`layerFilter`, `rasterLayerPaint`) — one object, so they can
+ *  never drift. */
+type DisplayCutoff = { min: number };
 
 interface LayerCatalogEntry {
 	slug: string;
@@ -521,8 +522,8 @@ const CHOROPLETH_DISPLAY_FILTERS: Record<string, DisplayFilterPolicy> = {
 		// Keep empty (0) cells visible by default so the population raster presents a
 		// continuous grid. An explicit positive threshold remains an inclusive floor.
 		const t = config.population?.threshold;
-		if (t?.enabled && t.value != null && t.value > 0) return { min: t.value, inclusive: true };
-		return { min: 0, inclusive: true };
+		if (t?.enabled && t.value != null && t.value > 0) return { min: t.value };
+		return { min: 0 };
 	}
 };
 
@@ -546,7 +547,7 @@ export function resolveDisplayCutoff(
  *  and the rendered domain always agree. */
 export function displayedValues(values: number[], cutoff: DisplayCutoff | null): number[] {
 	if (!cutoff) return values;
-	return values.filter((v) => (cutoff.inclusive ? v >= cutoff.min : v > cutoff.min));
+	return values.filter((v) => v >= cutoff.min);
 }
 
 /** MapLibre `filter` (the render twin) for a choropleth layer given its resolved
@@ -560,7 +561,7 @@ export function layerFilter(
 ): FilterSpecification | undefined {
 	const attr = layer.choropleth_attribute;
 	if (!attr || !cutoff) return undefined;
-	return [cutoff.inclusive ? '>=' : '>', ['get', attr], cutoff.min];
+	return ['>=', ['get', attr], cutoff.min];
 }
 
 /** The tile-URL template(s) for a tiled layer — ONE list, never a `url` + `tiles` pair.

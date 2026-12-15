@@ -8,6 +8,7 @@ import {
 	STUDY_AREA
 } from './artifact-fixtures';
 import type { Page } from '@playwright/test';
+import { MAP_FIT } from '../../../src/lib/components/map/mapCamera';
 import { expect, expectNoViolations, test } from './fixtures';
 
 for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
@@ -231,6 +232,79 @@ test('a metric left and chosen again paints again (A→B→A)', async ({ page },
 	await expect.poll(() => tooltipValue(page, FRESH_FOOD)).toBe(cell.values.access_to_fresh_food);
 });
 
+test("a metric switch never draws a frame of one metric's tiles in the other's classes", async ({
+	page
+}) => {
+	// Each cell may show its fresh-food class, its transport class, or nothing while
+	// the new tiles come: any other colour is one raster's codes under the other's
+	// stops. Every frame drawn during the switch is read, not just the last.
+	const at = await openGrid(page);
+	const cells = SAMPLED.filter(
+		(cell) =>
+			classOf(cell.values.access_to_fresh_food) !== classOf(cell.values.access_to_public_transport)
+	);
+	expect(cells.length).toBeGreaterThan(3);
+	const points = cells.map((cell) => at(gridPoint(cell.col + 0.5, cell.row + 0.5)));
+	const fresh = await legendColours(page, FRESH_FOOD);
+	await page.evaluate((points) => {
+		const canvas = document.querySelector<HTMLCanvasElement>('canvas.maplibregl-canvas')!;
+		const gl = canvas.getContext('webgl2')!;
+		const rect = canvas.getBoundingClientRect();
+		const scale = canvas.width / rect.width;
+		const frames: number[][][] = [];
+		const record = { frames, on: true };
+		Object.assign(window, { __switchFrames: record });
+		const pixel = new Uint8Array(4);
+		const sample = () => {
+			if (!record.on) return;
+			frames.push(
+				points.map(({ x, y }) => {
+					gl.readPixels(
+						Math.round((x - rect.left) * scale),
+						Math.round(canvas.height - (y - rect.top) * scale),
+						1,
+						1,
+						gl.RGBA,
+						gl.UNSIGNED_BYTE,
+						pixel
+					);
+					return [...pixel];
+				})
+			);
+			requestAnimationFrame(sample);
+		};
+		requestAnimationFrame(sample);
+	}, points);
+	await pickMetric(page, TRANSIT);
+	const transit = await legendColours(page, TRANSIT);
+	await expect
+		.poll(() => classesAt(page, points, transit))
+		.toEqual(cells.map((cell) => classOf(cell.values.access_to_public_transport)));
+	const frames = await page.evaluate(() => {
+		const record = (window as unknown as { __switchFrames: { frames: number[][][]; on: boolean } })
+			.__switchFrames;
+		record.on = false;
+		return record.frames;
+	});
+	expect(frames.length).toBeGreaterThan(1);
+	const rgb = (swatch: string) => swatch.match(/\d+/g)!.map(Number);
+	const near = (colour: number[], swatch: string) =>
+		rgb(swatch).every((c, k) => Math.abs(c - colour[k]) <= 3);
+	const wrong = frames.flatMap((frame, index) =>
+		frame.flatMap(([r, g, b, a], k) => {
+			// Nothing painted there yet: the basemap shows through.
+			if (a === 0) return [];
+			const colour = [r, g, b].map((c) => (c * 255) / a);
+			const cell = cells[k].values;
+			const own =
+				near(colour, fresh[classOf(cell.access_to_fresh_food)]) ||
+				near(colour, transit[classOf(cell.access_to_public_transport)]);
+			return own ? [] : [{ frame: index, cell: k, colour }];
+		})
+	);
+	expect(wrong).toEqual([]);
+});
+
 /** The fresh-food result set, the one the map paints first. */
 const FRESH_FOOD_SET = '00000000-0000-4000-8000-000000000002';
 
@@ -248,8 +322,8 @@ async function pickMetric(page: Page, name: string): Promise<void> {
 type Point = { x: number; y: number };
 
 /** Where the map draws a lng/lat on the page. The map frames the study area as
- *  `BaseMap` fits it (40 px of padding, zoom at most 14) and stays there, so the
- *  camera is known without reading it: Web Mercator, 512-px world tiles. */
+ *  `BaseMap` fits it (`MAP_FIT`) and stays there, so the camera is known without
+ *  reading it: Web Mercator, 512-px world tiles. */
 async function projector(page: Page): Promise<(lngLat: [number, number]) => Point> {
 	await expect(page.getByTestId('results-legend')).toBeVisible();
 	const box = (await page.locator('canvas.maplibregl-canvas').boundingBox())!;
@@ -261,9 +335,9 @@ async function projector(page: Page): Promise<(lngLat: [number, number]) => Poin
 	const [west, north] = mercator(ring[3]);
 	const [east, south] = mercator(ring[1]);
 	const scale = Math.min(
-		(box.width - 80) / (east - west),
-		(box.height - 80) / (south - north),
-		512 * 2 ** 14
+		(box.width - 2 * MAP_FIT.padding) / (east - west),
+		(box.height - 2 * MAP_FIT.padding) / (south - north),
+		512 * 2 ** MAP_FIT.maxZoom
 	);
 	return (lngLat) => {
 		const [x, y] = mercator(lngLat);

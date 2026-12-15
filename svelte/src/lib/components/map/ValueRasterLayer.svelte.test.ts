@@ -149,7 +149,7 @@ test('hover reports the cell value at its centre', async () => {
 	const wake = vi.fn();
 	expect(layer.at!([10.4071, 49.6912], wake)).toBeUndefined();
 	await vi.waitFor(() => expect(wake).toHaveBeenCalled());
-	const { x, y } = tilePixel([10.405, 49.695], 12);
+	const { x, y } = tilePixel([10.405, 49.695], 12, 256);
 	expect(requests).toContain(`${location.origin}/api/v1/projects/p/rasters/a/12/${x}/${y}.png`);
 	const hit = layer.at!([10.4071, 49.6912], wake);
 	expect(hit?.id).toBe(30 * 100 + 40);

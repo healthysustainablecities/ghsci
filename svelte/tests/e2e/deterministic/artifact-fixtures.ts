@@ -404,7 +404,9 @@ export const GRID_FIXTURE = {
 			population_total: 10 + index,
 			values: {
 				access_to_fresh_food: fresh,
-				[TRANSIT.slug]: 100 - fresh,
+				// Another range than fresh food's, so the two rasters' codes mean
+				// different values: one's tiles under the other's stops paint wrong.
+				[TRANSIT.slug]: 40 + Math.round(0.6 * (100 - fresh)),
 				[HEALTHCARE.slug]: outside ? NaN : scaled((index * 37) % (SIDE * SIDE))
 			} as Record<string, number>
 		};

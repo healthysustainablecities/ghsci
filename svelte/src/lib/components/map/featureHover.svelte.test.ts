@@ -91,6 +91,10 @@ describe('createFeatureHover', () => {
 	let sources = new Set<string>();
 	// The style's layers, bottom to top.
 	let order: string[] = [];
+	// Where the map puts a place on screen, and what is at a point: a camera that
+	// drifts (inertia, with no movestart of its own) moves the one from the other.
+	let projected = { x: 1, y: 1 };
+	let placeAt = (_point: { x: number; y: number }) => ({ lng: 5, lat: 6 });
 	const setFeatureState = vi.fn();
 	const removeFeatureState = vi.fn();
 	const map = {
@@ -103,8 +107,9 @@ describe('createFeatureHover', () => {
 		},
 		getCenter: () => ({ lng: 5, lat: 6 }),
 		getCanvas: () => canvas,
-		project: () => ({ x: 1, y: 1 }),
-		unproject: () => ({ lng: 5, lat: 6 }),
+		project: () => projected,
+		unproject: (point: { x: number; y: number } | [number, number]) =>
+			placeAt(Array.isArray(point) ? { x: point[0], y: point[1] } : point),
 		getLayersOrder: () => order,
 		getLayoutProperty: () => 'visible',
 		triggerRepaint: () => handlers.idle({}),
@@ -122,6 +127,8 @@ describe('createFeatureHover', () => {
 		order = ['grid_cell:fill', 'raster', RESULT, 'region:line'];
 		sources = new Set(['region', 'grid_cell', RESULT.split(':')[0]]);
 		layers = LAYERS;
+		projected = { x: 1, y: 1 };
+		placeAt = () => ({ lng: 5, lat: 6 });
 		setFeatureState.mockClear();
 		removeFeatureState.mockClear();
 		// Run the rAF callback at once, and return 0 so the per-frame coalescing
@@ -363,5 +370,74 @@ describe('createFeatureHover', () => {
 		wakeLater();
 		await expect.element(pinned).toHaveTextContent('raster {"v":1}');
 		await expect.element(screen.getByTestId('missed')).toHaveTextContent('false');
+	});
+
+	it('a held read is made where it was clicked, however far the map drifted since', async () => {
+		let ready = false;
+		let wakeLater = () => {};
+		const at = vi.fn((lngLat: [number, number], wake: () => void) => {
+			if (!ready) {
+				wakeLater = wake;
+				return undefined;
+			}
+			return lngLat[0] === 5 ? { id: 9, properties: { v: 1 }, outline: [] } : null;
+		});
+		layers = new Map(LAYERS).set('raster', { tooltip: { fields: [] }, at });
+		drawn = [];
+		const screen = await mount();
+		click(); // at (1, 1), which is (5, 6) now
+		// Inertia carries the map on: (5, 6) is now at (40, 2), and (1, 1) elsewhere.
+		projected = { x: 40, y: 2 };
+		placeAt = (point) => (point.x === 40 ? { lng: 5, lat: 6 } : { lng: 0, lat: 0 });
+		ready = true;
+		wakeLater();
+		await expect.element(screen.getByTestId('pinned')).toHaveTextContent('raster {"v":1}');
+	});
+
+	it("a pinned cell re-keyed to another run's raster shows that run's value", async () => {
+		const cell = (v: number) => ({
+			tooltip: { fields: [] },
+			at: () => ({ id: 9, properties: { v }, outline: [] as [number, number][] })
+		});
+		layers = new Map(LAYERS).set('raster', cell(1));
+		drawn = [];
+		const screen = await mount();
+		click();
+		const pinned = screen.getByTestId('pinned');
+		await expect.element(pinned).toHaveTextContent('raster {"v":1}');
+		// A rerun is a new URL: a new registration, the same cell, its new value.
+		layers = new Map(LAYERS).set('raster', cell(2));
+		handlers.idle({});
+		await expect.element(pinned).toHaveTextContent('raster {"v":2}');
+	});
+
+	it('a pinned cell whose new tile did not arrive is closed once that is known', async () => {
+		let wakeLater = () => {};
+		let failed = false;
+		layers = new Map(LAYERS).set('raster', {
+			tooltip: { fields: [] },
+			at: () => ({ id: 9, properties: { v: 1 }, outline: [] as [number, number][] })
+		});
+		drawn = [];
+		const screen = await mount();
+		click();
+		const pinned = screen.getByTestId('pinned');
+		await expect.element(pinned).toHaveTextContent('raster {"v":1}');
+		// A rerun: its tile is coming; the card waits for it...
+		layers = new Map(LAYERS).set('raster', {
+			tooltip: { fields: [] },
+			at: (_lngLat, wake) => {
+				if (failed) return null;
+				wakeLater = wake;
+				return undefined;
+			}
+		});
+		handlers.idle({});
+		await expect.element(pinned).toHaveTextContent('raster {"v":1}');
+		// ...and the tile failing (no value there, woken once) closes it, with no
+		// other frame needed.
+		failed = true;
+		wakeLater();
+		await expect.element(pinned).toHaveTextContent('none');
 	});
 });

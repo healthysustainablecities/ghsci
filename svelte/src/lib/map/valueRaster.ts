@@ -4,7 +4,7 @@
 // `ChoroplethScale` into class-run stops over codes and project a pointer into the
 // lattice for hover.
 import type { ExpressionSpecification } from 'maplibre-gl';
-import proj4 from 'proj4';
+import proj4, { type Converter } from 'proj4';
 
 import type { components } from '#lib/api/schema.js';
 import type { ChoroplethScale } from '#lib/choropleth/index.js';
@@ -45,13 +45,21 @@ export function classRunStops(
 	return ['interpolate', ['linear'], ['elevation'], ...stops] as ExpressionSpecification;
 }
 
+// One converter per lattice CRS: a hover reads a cell per pointer move.
+const converters = new Map<string, Converter>();
+const latticeOf = (crs: string): Converter => {
+	let converter = converters.get(crs);
+	if (!converter) converters.set(crs, (converter = proj4('WGS84', crs)));
+	return converter;
+};
+
 /** The lattice cell under `lngLat`, with its outline as a closed lng/lat ring and
  *  its centre, or `null` outside the lattice. */
 export function cellAt(
 	lngLat: [number, number],
 	tj: RasterTileJson
 ): { row: number; col: number; ring: [number, number][]; centre: [number, number] } | null {
-	const toLattice = proj4('WGS84', tj.crs);
+	const toLattice = latticeOf(tj.crs);
 	const [a, b, c, d, e, f] = tj.transform;
 	const [x, y] = toLattice.forward(lngLat);
 	const det = a * e - b * d;
@@ -71,10 +79,12 @@ export function cellAt(
 	return { row, col, ring, centre: corner(col + 0.5, row + 0.5) };
 }
 
-/** The 256-px Web Mercator tile at zoom `z` under `lngLat`, and the pixel in it. */
+/** The Web Mercator tile at zoom `z` under `lngLat`, and the pixel in it, for tiles
+ *  `tileSize` px wide (the TileJSON's). */
 export function tilePixel(
 	[lng, lat]: [number, number],
-	z: number
+	z: number,
+	tileSize: number
 ): { x: number; y: number; px: number; py: number } {
 	const n = 2 ** z;
 	const sin = Math.sin((lat * Math.PI) / 180);
@@ -82,5 +92,5 @@ export function tilePixel(
 	const fy = (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * n;
 	const x = Math.floor(fx);
 	const y = Math.floor(fy);
-	return { x, y, px: Math.floor((fx - x) * 256), py: Math.floor((fy - y) * 256) };
+	return { x, y, px: Math.floor((fx - x) * tileSize), py: Math.floor((fy - y) * tileSize) };
 }

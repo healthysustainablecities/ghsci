@@ -8,14 +8,19 @@ import { apiFetch } from '#lib/api/client.js';
 import { cellAt, type RasterTileJson, tilePixel, valueOf } from './valueRaster';
 
 const TILE_CACHE = 16;
+// A tile request that hangs is given up after this; one that failed is no value
+// until RETRY_MS later, then asked for again.
+const FETCH_TIMEOUT_MS = 10_000;
+const RETRY_MS = 5_000;
 
-type Tile = { data?: Uint8ClampedArray | null; waiting: Set<() => void> };
+// `retryAt`: the time a failed tile is asked for again.
+type Tile = { data?: Uint8ClampedArray | null; waiting: Set<() => void>; retryAt?: number };
 const tiles = new Map<string, Tile>();
 
 /** The tile's pixels; `null` for an empty tile (204) or one that cannot be decoded.
  *  Rejects when the tile did not arrive: that is not an answer to keep. */
 async function decode(url: string): Promise<Uint8ClampedArray | null> {
-	const response = await apiFetch(url);
+	const response = await apiFetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
 	if (response.status === 204) return null;
 	if (!response.ok) throw new Error(`raster tile ${url}: ${response.status}`);
 	try {
@@ -33,7 +38,8 @@ async function decode(url: string): Promise<Uint8ClampedArray | null> {
 
 function tile(url: string, wake: () => void): Tile {
 	const cached = tiles.get(url);
-	if (cached) {
+	if (cached?.retryAt !== undefined && Date.now() >= cached.retryAt) tiles.delete(url);
+	else if (cached) {
 		// Most recently used last: the first key is the one to drop.
 		tiles.delete(url);
 		tiles.set(url, cached);
@@ -43,20 +49,19 @@ function tile(url: string, wake: () => void): Tile {
 	const fresh: Tile = { waiting: new Set([wake]) };
 	tiles.set(url, fresh);
 	if (tiles.size > TILE_CACHE) tiles.delete(tiles.keys().next().value!);
-	// A tile that cannot be decoded reads as no value. One that did not arrive is
-	// dropped, unanswered: the next read asks again. Waking its waiters would ask
-	// again at once, in a loop while the server is down.
-	void decode(url).then(
-		(data) => {
-			fresh.data = data;
-			for (const waiter of fresh.waiting) waiter();
-			fresh.waiting.clear();
-		},
-		() => {
-			if (tiles.get(url) === fresh) tiles.delete(url);
-			fresh.waiting.clear();
-		}
-	);
+	// A tile that cannot be decoded reads as no value. One that did not arrive, or
+	// hung, reads as no value too, so the read held for it is answered, until a
+	// read after `retryAt` asks again: waking into a new request at once would loop
+	// while the server is down.
+	const settle = (data: Uint8ClampedArray | null) => {
+		fresh.data = data;
+		for (const waiter of fresh.waiting) waiter();
+		fresh.waiting.clear();
+	};
+	void decode(url).then(settle, () => {
+		fresh.retryAt = Date.now() + RETRY_MS;
+		settle(null);
+	});
 	return fresh;
 }
 
@@ -72,7 +77,7 @@ export function rasterHit(
 	| undefined {
 	const cell = cellAt(lngLat, tj);
 	if (!cell) return null;
-	const { x, y, px, py } = tilePixel(cell.centre, tj.maxzoom);
+	const { x, y, px, py } = tilePixel(cell.centre, tj.maxzoom, tj.tileSize);
 	const template = tj.tiles[0]
 		.replace('{z}', String(tj.maxzoom))
 		.replace('{x}', String(x))

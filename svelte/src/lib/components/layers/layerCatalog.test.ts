@@ -290,17 +290,17 @@ describe('resolveDisplayCutoff (per-layer policy → cutoff)', () => {
 	const grid = manifestLayer('grid_cell', 'population_total');
 
 	it('population default includes empty (0) cells', () => {
-		expect(resolveDisplayCutoff(grid, cfg())).toEqual({ min: 0, inclusive: true });
+		expect(resolveDisplayCutoff(grid, cfg())).toEqual({ min: 0 });
 	});
 
-	it('an enabled threshold > 0 becomes an inclusive floor', () => {
+	it('an enabled threshold > 0 becomes the floor', () => {
 		const c = cfg({ enabled: true, value: 50 } as ThresholdCfg);
-		expect(resolveDisplayCutoff(grid, c)).toEqual({ min: 50, inclusive: true });
+		expect(resolveDisplayCutoff(grid, c)).toEqual({ min: 50 });
 	});
 
 	it('a threshold of 0 keeps empty cells visible', () => {
 		const c = cfg({ enabled: true, value: 0 } as ThresholdCfg);
-		expect(resolveDisplayCutoff(grid, c)).toEqual({ min: 0, inclusive: true });
+		expect(resolveDisplayCutoff(grid, c)).toEqual({ min: 0 });
 	});
 
 	it('a choropleth attribute with no registered policy → null (unfiltered)', () => {
@@ -317,12 +317,8 @@ describe('displayedValues (generic filter stage — layer/config-blind)', () => 
 		expect(displayedValues([0, 1, 2, 3], null)).toEqual([0, 1, 2, 3]);
 	});
 
-	it('an exclusive cutoff drops values at the floor', () => {
-		expect(displayedValues([0, 0, 5, 10], { min: 0, inclusive: false })).toEqual([5, 10]);
-	});
-
-	it('an inclusive cutoff keeps the floor and drops below it', () => {
-		expect(displayedValues([10, 50, 120], { min: 50, inclusive: true })).toEqual([50, 120]);
+	it('a cutoff keeps the floor and drops below it', () => {
+		expect(displayedValues([10, 50, 120], { min: 50 })).toEqual([50, 120]);
 	});
 });
 
@@ -330,7 +326,7 @@ describe('cutoff-aware classification', () => {
 	const grid = manifestLayer('grid_cell', 'population_total');
 	const zerosThenPopulated = [0, 0, 0, 0, 0, 0, 10, 50, 120, 300, 554];
 
-	it('the default inclusive cutoff retains the complete non-negative domain', () => {
+	it('the default cutoff retains the complete non-negative domain', () => {
 		const cutoff = resolveDisplayCutoff(grid, cfg());
 		const filtered = buildChoroplethScale(
 			grid,
@@ -350,25 +346,13 @@ describe('cutoff-aware classification', () => {
 describe('layerFilter + displayedValues agree (one cutoff, two representations)', () => {
 	const grid = manifestLayer('grid_cell', 'population_total');
 
-	it('exclusive cutoff → `>` expression, matching the data-side drop', () => {
-		expect(layerFilter(grid, { min: 0, inclusive: false })).toEqual([
-			'>',
-			['get', 'population_total'],
-			0
-		]);
-	});
-
-	it('inclusive cutoff → `>=` expression, matching the data-side floor', () => {
-		expect(layerFilter(grid, { min: 50, inclusive: true })).toEqual([
-			'>=',
-			['get', 'population_total'],
-			50
-		]);
+	it('a cutoff → `>=` expression, matching the data-side floor', () => {
+		expect(layerFilter(grid, { min: 50 })).toEqual(['>=', ['get', 'population_total'], 50]);
 	});
 
 	it('null cutoff or non-choropleth layer → no filter (show all)', () => {
 		expect(layerFilter(grid, null)).toBeUndefined();
-		expect(layerFilter(manifestLayer('region'), { min: 0, inclusive: false })).toBeUndefined();
+		expect(layerFilter(manifestLayer('region'), { min: 0 })).toBeUndefined();
 	});
 });
 
