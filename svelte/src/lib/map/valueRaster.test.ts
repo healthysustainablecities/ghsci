@@ -85,6 +85,22 @@ describe('codes', () => {
 		expect(codeOf(1234.25, tj)).toBe(TOP);
 		expect(valueOf(0, tj)).toBeNull();
 	});
+
+	// The same cases as the server's `test_value_raster.py`: a break and the cells
+	// that hold its value must share a code, or those cells fall one class low.
+	it.each([
+		[4, 3, 12582912],
+		[4, 1, 4194305],
+		[10, 0.1, 167773]
+	])('in 0..%d, %d has the code the server sends', (top, value, code) => {
+		expect(codeOf(value, tileJson(0, top))).toBe(code);
+	});
+
+	it('a float64 break has the code of the float32 the raster stores', () => {
+		const stored = Math.fround(20.74343451);
+		const tj = tileJson(stored, stored + 2 ** -19);
+		expect(codeOf(20.74343451, tj)).toBe(codeOf(stored, tj));
+	});
 });
 
 describe('classRunStops', () => {

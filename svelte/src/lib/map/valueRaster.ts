@@ -15,8 +15,9 @@ export type RasterTileJson = components['schemas']['RasterTileJson'];
 const TOP_CODE = 2 ** 24 - 1;
 const CLEAR = 'rgba(0,0,0,0)';
 
+/** The code the server gives `value` (`encode_codes`): of its float32, a half up. */
 export const codeOf = (value: number, tj: RasterTileJson): number =>
-	Math.round((value - tj.vmin) / tj.step) + 1;
+	Math.floor((Math.fround(value) - tj.vmin) / tj.step + 0.5) + 1;
 
 export const valueOf = (code: number, tj: RasterTileJson): number | null =>
 	code === 0 ? null : tj.vmin + (code - 1) * tj.step;

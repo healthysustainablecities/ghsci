@@ -120,6 +120,23 @@ def test_codes_round_trip_within_half_a_step(tmp_path: Path) -> None:
     assert codes.ravel()[0] == 1 and codes.ravel()[-1] == TOP_CODE
 
 
+@pytest.mark.parametrize(
+    ("top", "value", "code"),
+    [(4.0, 3.0, 12582912), (4.0, 1.0, 4194305), (10.0, 0.1, 167773)],
+)
+def test_a_value_has_the_code_the_map_gives_it_as_a_break(
+    tmp_path: Path, top: float, value: float, code: int
+) -> None:
+    """The same cases as ``valueRaster.test.ts``: a half goes up, and the code is that
+    of the value's float32. A cell coded below its own value's break is painted one
+    class too low."""
+    values = np.array([[[0.0, value], [top, top]]], dtype=np.float64)
+    facts = raster_facts(_write(tmp_path / "b.tif", values, _lattice(), rule="mean"))
+    assert facts is not None
+    r, g, b = encode_codes(values[0], facts)[:, 0, 1].astype(int)
+    assert (r << 16 | g << 8 | b) == code
+
+
 def test_constant_layer_uses_step_one(tmp_path: Path) -> None:
     values = np.full((1, 4, 4), 5.0, dtype=np.float32)
     facts = raster_facts(_write(tmp_path / "c.tif", values, _lattice(), rule="peak"))
@@ -378,16 +395,16 @@ def test_png_has_no_alpha(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
-def test_facts_are_the_float64_summary_of_the_band(
+def test_facts_are_the_summary_of_the_bands_float32_values(
     tmp_path: Path, dtype: type[np.floating]
 ) -> None:
-    """Read in the file's own dtype, summarised in float64: the facts of a float32
-    grid raster or a float64 composite are those of its exact values."""
+    """The codes are of float32 values, so are the facts they count from: of a
+    float32 grid raster and of a float64 composite alike."""
     rng = np.random.default_rng(7)
     values = rng.gamma(2.0, 3.0, size=(1, 60, 70)).astype(dtype)
     values[0, :5] = np.nan
     facts = raster_facts(_write(tmp_path / "v.tif", values, _lattice(), rule="mean"))
     assert facts is not None
-    finite = values[np.isfinite(values)].astype(np.float64)
+    finite = values[np.isfinite(values)].astype(np.float32).astype(np.float64)
     assert facts.vmin == float(finite.min())
     assert facts.percentiles == np.quantile(finite, np.linspace(0, 1, 101)).tolist()

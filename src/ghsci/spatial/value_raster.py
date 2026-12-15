@@ -59,9 +59,9 @@ def raster_facts(path: Path, band: int = 1) -> RasterFacts | None:
     composite: ``nearest``."""
     with rasterio.open(path) as src:
         rule = cast(Rule, src.tags().get("GHSCI_RULE", "nearest"))
-        # the file's own dtype: float32 for a grid raster; only its finite values are
-        # widened, by ``percentile_sample``, whose quantiles are float64's
-        values = src.read(3 if rule == "weighted" else band)
+        # float32, as the codes are; only the finite values are widened, by
+        # ``percentile_sample``, whose quantiles are float64's
+        values = src.read(3 if rule == "weighted" else band, out_dtype=np.float32)
         finite = values[np.isfinite(values)]
         if finite.size == 0:
             return None
@@ -109,12 +109,15 @@ def _exact_zoom(crs: RioCRS, transform: Affine, width: int, height: int) -> int:
 
 
 def encode_codes(values: np.ndarray, facts: RasterFacts) -> np.ndarray:
-    """The RGB bytes, shape ``(3, h, w)``, of each value's code: ``round((value -
-    vmin) / step) + 1``, and 0 for no data."""
-    values = values.astype(np.float64)  # float32 arithmetic would lose codes
+    """The RGB bytes, shape ``(3, h, w)``, of each value's code: ``floor((value -
+    vmin) / step + 0.5) + 1`` of its float32, and 0 for no data. The client gives a
+    class break its code by the same rule (``codeOf``), so a cell whose value is the
+    break is in the class above it."""
+    # float32 arithmetic would lose codes
+    values = values.astype(np.float32).astype(np.float64)
     finite = np.isfinite(values)
     scaled = np.where(finite, (values - facts.vmin) / facts.step, 0.0)
-    codes = np.where(finite, np.clip(np.round(scaled) + 1, 1, TOP_CODE), 0)
+    codes = np.where(finite, np.clip(np.floor(scaled + 0.5) + 1, 1, TOP_CODE), 0)
     codes = codes.astype(np.uint32)
     return np.stack([codes >> 16, (codes >> 8) & 255, codes & 255]).astype(np.uint8)
 

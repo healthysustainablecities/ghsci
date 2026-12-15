@@ -82,7 +82,7 @@ The map draws neither as a raster today:
    - **Composites:** a `nearest` warp at every zoom. They have no counts, and the map has always shown their pixels.
 
 4. **The encoding.** Each value becomes an integer code in an RGB PNG with no alpha:
-   - `code = round((value - vmin) / step) + 1`;
+   - `code = floor((value - vmin) / step + 0.5) + 1`, of the value's float32. The browser gives a class break its code by the same rule, so a cell whose value is the break is in the class above it. Two values with one code are one value on the map;
    - code 0 means no data;
    - `step = (vmax - vmin) / (2^24 - 2)`, or 1 when `vmax == vmin`.
 
