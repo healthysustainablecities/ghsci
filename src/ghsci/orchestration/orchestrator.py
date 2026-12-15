@@ -777,14 +777,12 @@ class Orchestrator:
         #   ``materialize_pmtiles`` makes an unchanged-generation rebuild a
         #   near-no-op, so indicator-only reruns don't pay tippecanoe again.
         #
-        # Split by what the layer CARRIES, not by cost. A geometry-only layer is
-        # independent of the indicator phase and overlaps it as before. A layer that
-        # bakes indicator values onto its features is not: the export reads
-        # ``is_current = TRUE`` results, which during the overlap are still the
-        # PREVIOUS run's. Baking under that overlap published tiles holding last
-        # run's numbers while ``/values`` served this run's — the client then
-        # classified new values and painted them onto old ones, silently wrong with
-        # no error and no blank. Baked layers therefore build after the join below.
+        # Split by what the artifact CARRIES, not by cost. The archives are
+        # geometry only, independent of the indicator phase, so they overlap it.
+        # Anything that carries indicator values (the results snapshot, the value
+        # rasters) is not: it reads ``is_current = TRUE`` results, which during the
+        # overlap are still the PREVIOUS run's. Value artifacts therefore follow
+        # the join below.
         publisher = RunArtifactPublisher(
             project_backend=self._project,
             artifact_root=self._artifact_root,
@@ -856,8 +854,8 @@ class Orchestrator:
                 published_at=datetime.now(UTC),
             )
 
-        # Value-carrying artifacts (baked tiles, results snapshots) — the
-        # publisher owns the ordering rule (strictly after atomic publication).
+        # Value-carrying artifacts (results snapshots) — the publisher owns the
+        # ordering rule (strictly after atomic publication).
         publisher.finish(cancelled=cancelled)
         # The map's value rasters: this run's results and, after data preparation,
         # its population and composites. Unlike the archives above, every

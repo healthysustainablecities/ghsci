@@ -90,6 +90,9 @@ BEGIN
     EXECUTE format('ANALYZE %I.%I', '@curated@', target_name);
 END $$;
 
+-- Only these fixed lifecycle operations run with ownership. The caller cannot
+-- choose a relation, schema, statement or owner. All DDL and row deletion share
+-- the caller's transaction; no success is inferred from RLS-hidden rows.
 CREATE OR REPLACE FUNCTION @global@.delete_project_data(requested_project uuid, keep_identity boolean, if_present boolean)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp

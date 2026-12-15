@@ -55,7 +55,7 @@ The map draws neither as a raster today:
    - **Vectors, on their current paths:** shapes that are the data, that is custom areas, the planned `zones`, network, POIs, open space, region and sample points.
 
 2. **The stored files.**
-   - **Grid rasters:** one float32 COG per result set (and one for the grid's population), in the grid's own CRS, with NaN for no data and no overviews.
+   - **Grid rasters:** one tiled float32 GeoTIFF per result set (and one for the grid's population), in the grid's own CRS: 256 px blocks, DEFLATE with `PREDICTOR=3`, NaN for no data, no overviews. Without overviews it is not a COG; the tile route reads its blocks from local disk.
      - **What a cell holds:**
        - A value, only for cells inside the reporting scope with an `ok` result.
        - NaN for everything else: the buffer ring, results that are not `ok`, infinite values and cells never stored.
@@ -87,7 +87,7 @@ The map draws neither as a raster today:
    - `step = (vmax - vmin) / (2^24 - 2)`, or 1 when `vmax == vmin`.
 
 5. **Files and their lifecycle.**
-   - **Where they live:** every raster the map reads is a file in the project's raster directory, `{artifact root}/rasters/`: a grid COG as `{digest}.tif`, a composite band as a hard link `{layer key}.b{band}.tif` to the loader's file. The directory is the record, as tile generations are: no `file_asset` row, and the route resolves a key with no database read. The names are relative to the artifact root, so ADR 0008 D2 holds.
+   - **Where they live:** every raster the map reads is a file in the project's raster directory, `{artifact root}/rasters/`: a grid raster as `{digest}.tif`, a composite band as a hard link `{layer key}.b{band}.tif` to the loader's file. The directory is the record, as tile generations are: no `file_asset` row, and the route resolves a key with no database read. The names are relative to the artifact root, so ADR 0008 D2 holds.
    - **The digest:** a hash of the result set, the reporting scope's generation, the grid and `RASTER_FORMAT_VERSION`. The version is bumped whenever the writer, the encoding or the block rule changes.
    - **Writing:** a file is written atomically and never rewritten.
    - **Before the file exists:** the API gives the result set no tile URL, and the map says "Not on the map yet".
@@ -141,7 +141,7 @@ The map draws neither as a raster today:
 `grid_pyramid` alone reaches about 27 files; the plan names every one. Vector tiles for every other layer are unchanged. Reports and exports read grid geometry from the database and are not touched.
 
 **Added:**
-- **Backend:** one grid COG writer and one tile route with its TileJSON. No new dependency: rasterio is already one.
+- **Backend:** one grid GeoTIFF writer and one tile route with its TileJSON. No new dependency: rasterio is already one.
 - **Frontend:** proj4js (2.23.0, MIT).
 
 **Works unchanged for:**

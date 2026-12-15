@@ -173,8 +173,8 @@
 			const phase = indicatorPhase;
 			if (phase?.status !== 'running' || !phase.stepsTotal) return null;
 			const done = phase.stepsDone ?? 0;
-			// Every step done: the set publishes now, while the phase still bakes
-			// the map's tiles, and from then on it can be opened.
+			// Every step done: the set publishes now, while the phase still writes
+			// the map's value rasters, and from then on it can be opened.
 			if (done === phase.stepsTotal && results.metrics.length) return null;
 			return { done, total: phase.stepsTotal };
 		},
