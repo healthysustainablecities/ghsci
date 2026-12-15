@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from ghsci._hashing import canonical_digest, sha256_file
+from ghsci._hashing import canonical_digest, sha256_file, tagged_digest
 from ghsci.principal import current_principal, set_request_principal
 from ghsci.spatial._publish import durable_link as _durable_link
 from ghsci.spatial._publish import durable_replace as _durable_replace
@@ -390,14 +390,20 @@ def _archive_inputs(
         "result_sets": feature.baked_result_set_ids(baked),
     }
     if baked:
-        inputs["scope"] = [
-            feature.digest_current_features(feature_type_slug="region"),
-            project_backend.feature_relationship.digest_current_relationship_lineage(
-                relationship_kind="spatial_containment",
-                child_type_slug=spec.type_slug,
-            ),
-        ]
+        inputs["scope"] = scope_digest(project_backend, spec.type_slug)
     return inputs
+
+
+def scope_digest(project_backend: Any, grain: str) -> str:
+    """Identity of ``grain``'s reporting scope (``reporting_scope_feature_ids``):
+    the analysis region and the containment edges that put features inside it."""
+    return tagged_digest(
+        "reporting_scope",
+        project_backend.feature.digest_current_features(feature_type_slug="region"),
+        project_backend.feature_relationship.digest_current_relationship_lineage(
+            relationship_kind="spatial_containment", child_type_slug=grain
+        ),
+    )
 
 
 REVISION_RE = re.compile(r"[0-9a-f]{12}")
@@ -985,4 +991,5 @@ __all__ = [
     "materialize_pmtiles",
     "published_archives",
     "pyramid_block_m",
+    "scope_digest",
 ]

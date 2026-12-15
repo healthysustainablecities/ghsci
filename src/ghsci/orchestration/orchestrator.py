@@ -859,6 +859,11 @@ class Orchestrator:
         # Value-carrying artifacts (baked tiles, results snapshots) — the
         # publisher owns the ordering rule (strictly after atomic publication).
         publisher.finish(cancelled=cancelled)
+        # The map's value rasters: this run's results and, after data preparation,
+        # its population and composites. Unlike the archives above, every
+        # deployment draws from them, so no serving switch gates them.
+        if not cancelled:
+            self._publish_rasters()
         if indicators_failed:
             any_failed = True
 
@@ -887,6 +892,20 @@ class Orchestrator:
                 return "failed"
             return "partial_success"
         return "succeeded"
+
+    def _publish_rasters(self) -> None:
+        """Write the value rasters the map reads (``rasters.publish_rasters``).
+
+        Best-effort like every serving artifact: a failure leaves the layer "not on
+        the map yet" and never touches the run status or canonical data."""
+        if self._artifact_root is None:
+            return
+        from ghsci.orchestration.rasters import publish_rasters
+
+        try:
+            publish_rasters(self._project, self._artifact_root)
+        except Exception:  # noqa: BLE001 - serving artifacts are fail-open
+            _log.exception("value raster publication failed; run unaffected")
 
     def _prune_superseded_results(self, *, persist_intermediates: bool) -> None:
         """Drop result history no reader can reach, now that this run published.

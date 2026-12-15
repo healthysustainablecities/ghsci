@@ -1,0 +1,419 @@
+"""The value rasters written at publication (ADR 0027).
+
+A seeded city: the real region and grid loaders, with an edge-effect buffer, so the
+grid holds a ring of cells outside the reporting scope; then published grid result
+sets for each block rule, and one whose only values sit in the ring.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import numpy as np
+import pytest
+import rasterio
+
+from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
+from ghsci.loaders import LoaderRunner
+from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+from ghsci.loaders.builtins.region import RegionLoader
+from ghsci.orchestration import rasters
+from ghsci.orchestration.rasters import (
+    composite_raster_key,
+    grid_raster_key,
+    publish_rasters,
+    rasters_dir,
+)
+from ghsci.spatial.lattice import cell_square, grid_lattice
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    IndicatorResultGenerationId,
+    ProjectId,
+    RunId,
+    TaskId,
+)
+from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.storage.interfaces.indicator_catalog import (
+    CatalogManifest,
+    IndicatorDefinitionRow,
+)
+from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
+from tests._support.backends import CONTRACT_BACKENDS, open_backend, open_project
+from tests._support.real_chain import seed_real_chain_backend, write_population_raster
+
+pytestmark = pytest.mark.integration
+
+_NOW = datetime.now(UTC)
+_MODE = "ghsci_pedestrian"
+# slug -> (unit, aggregation_method, rule)
+_RULES = {
+    "t_count": ("count", None, "peak"),
+    "t_weighted": ("ratio", "weighted_mean", "weighted"),
+    "t_mean": ("ratio", "mean", "mean"),
+    "t_ring_only": ("ratio", "mean", "mean"),
+}
+
+
+@pytest.fixture(params=CONTRACT_BACKENDS)
+def city(request: Any, tmp_path: Path) -> Iterator[dict[str, Any]]:
+    with open_backend(request.param, tmp_path / "home") as backend:
+        pb = open_project(backend, ProjectId(uuid4())).backend
+        _seed_grid(pb, tmp_path)
+        sets = _seed_results(pb)
+        yield {"pb": pb, "sets": sets, "root": tmp_path / "artifacts"}
+
+
+def _seed_grid(pb: Any, tmp_path: Path) -> None:
+    raster = str(
+        write_population_raster(
+            tmp_path / "pop.tif", shape=(20, 20), origin=(0.0, 1.0), pixel=0.05
+        )
+    )
+    seeded = seed_real_chain_backend(pb)
+    LoaderRunner(
+        project_backend=pb,
+        project_id=ProjectId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        phase_run_id=RunId(uuid4()),
+        scratch_dir=tmp_path / "scratch",
+    ).run(
+        [RegionLoader, RasterGridLoader],
+        sources={
+            "region": seeded["region_src"],
+            "raster_grid": seeded["raster_grid_src"],
+        },
+        params_by_role={
+            "region": {
+                "bounds": {"bbox": (0.2, 0.2, 0.3, 0.3)},
+                "feature_type_id": str(seeded["region_ftype"]),
+                "buffer_m": 3000.0,
+            },
+            "raster_grid": {
+                "feature_type_id": str(seeded["grid_ftype"]),
+                "attribute_key": "population_total",
+                "unit": "people",
+                "validate_as_cog": False,
+                "source_path": raster,
+                "grid_method": "metric_regular",
+                "grid_size_m": 1000.0,
+                "region_record_ref": "project_region_buffered",
+                "analysis_region_record_ref": "project_region",
+                "value_semantics": "count",
+                "nodata_policy": "zero",
+            },
+        },
+    )
+
+
+def _seed_results(pb: Any) -> dict[str, Any]:
+    """A published set per slug: each in-scope cell its index (the first one none),
+    each ring cell 1000; ``t_ring_only`` has ring values only."""
+    pb.indicator_catalog.sync(
+        CatalogManifest(
+            definitions=[
+                IndicatorDefinitionRow(
+                    slug=slug,
+                    name=slug,
+                    version="v1",
+                    status="active",
+                    computation_kind="direct",
+                    implementation_ref="tests:fake",
+                    result_grain="grid_cell",
+                    value_type="numeric",
+                    unit=unit,
+                    aggregation_method=method,
+                    synced_at=_NOW,
+                )
+                for slug, (unit, method, _) in _RULES.items()
+            ],
+            inputs=[],
+            dependencies=[],
+            manifest_hash="raster_publication",
+        )
+    )
+    cells = sorted(pb.feature.list_current_feature_ids(feature_type_slug="grid_cell"))
+    scope = reporting_scope_feature_ids(pb, "grid_cell")
+    assert scope is not None and 0 < len(scope) < len(cells)
+    sets: dict[str, Any] = {}
+    for slug in _RULES:
+        rs = pb.indicator_result.open_result_set(
+            indicator_slug=slug,
+            task_run_id=TaskId(uuid4()),
+            scenario_id=None,
+            network_mode=_MODE,
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            parameters_hash="h",
+            parameters_json={},
+            input_fingerprint=f"fp-{slug}",
+            code_version="v1",
+        )
+        values = {
+            fid: (
+                1000.0
+                if fid not in scope
+                else None
+                if slug == "t_ring_only" or i == 0
+                else float(i)
+            )
+            for i, fid in enumerate(cells)
+        }
+        pb.indicator_result.write_results_and_complete(
+            rs.id,
+            [
+                IndicatorResultRow(
+                    result_set_id=rs.id,
+                    feature_id=fid,
+                    value_type="numeric",
+                    value_numeric=value,
+                    quality_flag="ok" if value is not None else "null",
+                    computed_at=_NOW,
+                )
+                for fid, value in values.items()
+            ],
+            completed_at=_NOW,
+        )
+        sets[slug] = rs.id
+    pb.indicator_result.publish_generation(
+        generation_id=IndicatorResultGenerationId(uuid4()),
+        scenario_id=None,
+        network_mode=_MODE,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        result_set_ids=list(sets.values()),
+        published_at=_NOW,
+    )
+    return sets
+
+
+def _path(city: dict[str, Any], key: str | None) -> Path:
+    assert key is not None
+    return rasters_dir(city["root"]) / f"{key}.tif"
+
+
+def _cell_values(city: dict[str, Any], path: Path, band: int) -> dict[Any, float]:
+    """Each current cell's pixel in band ``band`` of ``path``."""
+    pb = city["pb"]
+    lattice = grid_lattice(pb)
+    assert lattice is not None
+    attribute = pb.feature.list_current_feature_attribute
+    rows = attribute(feature_type_slug="grid_cell", attribute_key="row")
+    cols = attribute(feature_type_slug="grid_cell", attribute_key="col")
+    with rasterio.open(path) as src:
+        pixels = src.read(band)
+        out = {}
+        for fid, row in rows.items():
+            minx, miny, maxx, maxy = cell_square(lattice, int(row), int(cols[fid]))
+            r, c = src.index((minx + maxx) / 2, (miny + maxy) / 2)
+            out[fid] = float(pixels[r, c])
+    return out
+
+
+def test_each_grid_result_set_gets_one_cog_named_by_its_key(
+    city: dict[str, Any],
+) -> None:
+    keys = publish_rasters(city["pb"], city["root"])
+
+    expected = {
+        grid_raster_key(city["pb"], city["sets"][slug])
+        for slug in ("t_count", "t_weighted", "t_mean")
+    } | {grid_raster_key(city["pb"], None, attribute="population_total")}
+    assert keys == expected
+    files = {p.stem for p in rasters_dir(city["root"]).iterdir()}
+    assert files == keys
+    for key in keys:
+        with rasterio.open(_path(city, key)) as src:
+            assert src.dtypes[0] == "float32"
+            assert src.block_shapes[0] == (256, 256)
+            assert src.compression is not None
+            assert src.compression.value == "DEFLATE"
+            assert src.overviews(1) == []
+
+
+def test_buffer_ring_cells_are_nan(city: dict[str, Any]) -> None:
+    publish_rasters(city["pb"], city["root"])
+    scope = reporting_scope_feature_ids(city["pb"], "grid_cell")
+    assert scope is not None
+
+    for slug in ("t_mean", "t_count"):
+        path = _path(city, grid_raster_key(city["pb"], city["sets"][slug]))
+        stored = city["pb"].indicator_result.list_values_for_set(city["sets"][slug])
+        for fid, value in _cell_values(city, path, 1).items():
+            if fid in scope and fid in stored:
+                assert value == pytest.approx(stored[fid])
+            else:
+                assert np.isnan(value), fid
+
+
+def test_weighted_indicator_has_three_bands_with_one_mask(
+    city: dict[str, Any],
+) -> None:
+    publish_rasters(city["pb"], city["root"])
+    path = _path(city, grid_raster_key(city["pb"], city["sets"]["t_weighted"]))
+
+    with rasterio.open(path) as src:
+        assert src.count == 3
+        vw, w, v = (src.read(i).astype(np.float64) for i in (1, 2, 3))
+    mask = np.isnan(v)
+    assert (np.isnan(w) == mask).all() and (np.isnan(vw) == mask).all()
+    assert np.isfinite(v).any()
+    assert vw[~mask] == pytest.approx((v * w)[~mask], rel=1e-6)
+    population = city["pb"].observation.list_current_values(
+        attribute_key="population_total", feature_type_slug="grid_cell"
+    )
+    weights = _cell_values(city, path, 2)
+    for fid, weight in weights.items():
+        if not np.isnan(weight):
+            assert weight == pytest.approx(population.get(fid) or 0.0, rel=1e-6)
+
+
+def test_rule_tag_follows_block_rule(city: dict[str, Any]) -> None:
+    publish_rasters(city["pb"], city["root"])
+
+    for slug in ("t_count", "t_weighted", "t_mean"):
+        path = _path(city, grid_raster_key(city["pb"], city["sets"][slug]))
+        with rasterio.open(path) as src:
+            assert src.tags()["GHSCI_RULE"] == _RULES[slug][2]
+    population = grid_raster_key(city["pb"], None, attribute="population_total")
+    with rasterio.open(_path(city, population)) as src:
+        assert src.tags()["GHSCI_RULE"] == "peak"
+        assert src.count == 1
+
+
+def test_an_existing_file_is_not_rewritten(city: dict[str, Any]) -> None:
+    first = publish_rasters(city["pb"], city["root"])
+    stamps = {key: os.stat(_path(city, key)).st_mtime_ns for key in first}
+
+    second = publish_rasters(city["pb"], city["root"])
+
+    assert second == first
+    assert {key: os.stat(_path(city, key)).st_mtime_ns for key in second} == stamps
+
+
+def test_a_layer_with_no_finite_value_writes_no_file(city: dict[str, Any]) -> None:
+    keys = publish_rasters(city["pb"], city["root"])
+
+    key = grid_raster_key(city["pb"], city["sets"]["t_ring_only"])
+    assert key not in keys
+    assert not _path(city, key).exists()
+
+
+def test_composite_band_is_a_hard_link(city: dict[str, Any]) -> None:
+    pb, root = city["pb"], city["root"]
+    layer_key = "ab" * 32
+    loader_file = root / "ndvi_year" / "ndvi_year" / layer_key[:16] / "ndvi.tif"
+    loader_file.parent.mkdir(parents=True)
+    with rasterio.open(
+        loader_file,
+        "w",
+        driver="GTiff",
+        width=2,
+        height=2,
+        count=2,
+        dtype="float32",
+        crs="EPSG:32631",
+        transform=rasterio.transform.from_origin(0, 0, 10, 10),
+    ) as dst:
+        dst.write(np.ones((2, 2, 2), dtype=np.float32))
+    [cell] = pb.feature.list_current_features(feature_type_slug="grid_cell", limit=1)
+    ftype = pb.feature_type.upsert_feature_type(
+        type_slug="ndvi_year", name="NDVI", geometry_family="polygon"
+    )
+    pb.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=ftype.id,
+                type_slug="ndvi_year",
+                source_id=cell.source_id,
+                ingestion_run_id=cell.ingestion_run_id,
+                geometry_wkb_hex=cell.geometry_wkb_hex,
+                source_record_ref="ndvi_year",
+                attributes_json={
+                    "path": str(loader_file),
+                    "layer_key": layer_key,
+                    "bands": ["ndvi_count", "ndvi"],
+                },
+                valid_from=_NOW,
+            )
+        ]
+    )
+
+    keys = publish_rasters(pb, root)
+
+    key = composite_raster_key(layer_key, 2)
+    assert key in keys
+    linked = _path(city, key)
+    assert os.stat(linked).st_ino == os.stat(loader_file).st_ino
+
+
+def test_key_changes_with_format_version(
+    city: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rsid = city["sets"]["t_mean"]
+    before = grid_raster_key(city["pb"], rsid)
+    population = grid_raster_key(city["pb"], None, attribute="population_total")
+
+    monkeypatch.setattr(rasters, "RASTER_FORMAT_VERSION", 2)
+
+    assert grid_raster_key(city["pb"], rsid) != before
+    assert grid_raster_key(city["pb"], None, attribute="population_total") != population
+
+
+def test_runs_publish_rasters_after_data_preparation_and_indicators(
+    plane: Any, tmp_path: Path
+) -> None:
+    from ghsci.settings import RegionFromBounds
+    from ghsci.testing import make_population_source, make_project_config
+    from tests._support.duckdb_backend import duckdb_backend
+    from tests._support.progress import plane_progress
+    from tests._support.real_chain import build_real_orchestrator
+
+    project_id = ProjectId(uuid4())
+    config = make_project_config(
+        region=RegionFromBounds(bbox=(0.0, 0.0, 1.0, 1.0)),
+        population=make_population_source(),
+    )
+    plane.project_config.save_intent(project_id, config)
+    snap = plane.project_config.create_snapshot(
+        project_id, config, source="api", code_version="test"
+    )
+    root = tmp_path / "artifacts"
+    with duckdb_backend(tmp_path) as global_backend:
+        pb = global_backend.open_project_backend(project_id)
+        seeded = seed_real_chain_backend(pb)
+        raster = write_population_raster(
+            tmp_path / "pop.tif", shape=(20, 20), origin=(0.0, 1.0), pixel=0.05
+        )
+
+        def run(*, with_indicator: bool) -> None:
+            outcome = build_real_orchestrator(
+                global_backend=plane_progress(plane, project_id),
+                project_backend=pb,
+                project_id=project_id,
+                config_snapshot_id=snap.id,
+                seeded=seeded,
+                raster_path=raster,
+                scratch_dir=tmp_path / "scratch",
+                with_indicator=with_indicator,
+                artifact_dir=root,
+            ).run()
+            assert outcome.status == "succeeded"
+
+        run(with_indicator=False)
+        population = grid_raster_key(pb, None, attribute="population_total")
+        assert {p.stem for p in rasters_dir(root).glob("*.tif")} == {population}
+
+        run(with_indicator=True)
+        grid_sets = [
+            s
+            for s in pb.indicator_result.current_succeeded_sets_by_slug(
+                network_mode=None
+            ).values()
+            if pb.indicator_catalog.get(s.indicator_slug).result_grain == "grid_cell"
+        ]
+        assert grid_sets
+        for result_set in grid_sets:
+            assert _path({"root": root}, grid_raster_key(pb, result_set.id)).exists()
