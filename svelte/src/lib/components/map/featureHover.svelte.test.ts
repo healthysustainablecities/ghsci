@@ -493,7 +493,7 @@ describe('createFeatureHover', () => {
 			expect(text(screen, 'pinned')).toBe('none');
 			expect(text(screen, 'missed')).toBe('unavailable');
 			// What it covers is known, so its hover card can be left out.
-			expect(text(screen, 'missedOver')).toMatch(/^grid_cell:fill/);
+			expect(text(screen, 'over')).toMatch(/^grid_cell:fill/);
 		});
 
 		it('a still pointer gets its card once the tile can be had again', async () => {
@@ -745,13 +745,16 @@ describe('createFeatureHover', () => {
 			frame();
 			expect(text(screen, 'pinned')).toBe('raster:a {"v":1}');
 			expect(text(screen, 'updating')).toBe('true');
-			// A hover is never an old value.
+			// A hover is never an old value: what is under the pin is known, so its
+			// hover card can be left out.
 			expect(text(screen, 'hovered')).toBe('ndvi {"v":7}');
+			expect(text(screen, 'over')).toBe('ndvi {"v":7}');
 			absent.clear();
 			order = ['ndvi', 'raster:b', 'mark'];
 			settled = false;
 			frame();
 			expect(text(screen, 'pinned')).toBe('raster:b {"v":2}');
+			expect(text(screen, 'over')).toBe('none');
 		});
 
 		it('a raster still to come under the one shown does not hold a read back', async () => {
@@ -780,9 +783,6 @@ describe('createFeatureHover', () => {
 			expect(text(screen, 'pinned')).toBe('none');
 		});
 
-		it('a read waiting for a raster that cannot be had is answered', async () => {
-			layers = new Map([['raster:a', { tooltip: { fields: [] }, at: () => undefined }]]);
-			const screen = await mount();
 		it('a card whose layer gives way to another input raster closes', async () => {
 			// Every input raster goes under the same layer: only the slot tells them apart.
 			const input = (slot: string, layer: HoverLayer) => ({ ...layer, slot, beforeId: 'mark' });
@@ -799,6 +799,9 @@ describe('createFeatureHover', () => {
 			expect(text(screen, 'pinned')).toBe('none');
 		});
 
+		it('a read waiting for a raster that cannot be had is answered', async () => {
+			layers = new Map([['raster:a', { tooltip: { fields: [] }, at: () => undefined }]]);
+			const screen = await mount();
 			keys.keydown({ key: 'Enter', defaultPrevented: false, preventDefault: () => {} });
 			expect(text(screen, 'missed')).toBe('none');
 			layers = new Map();

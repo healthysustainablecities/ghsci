@@ -669,9 +669,8 @@ test('hiding the result closes its card, though its tiles hang', async ({ page }
 		.click();
 });
 
-test('the message that a value could not be loaded is the only card, over a park too', async ({
-	page
-}) => {
+/** The grid with the open spaces drawn under the result, and a point on one. */
+async function openGridOverParks(page: Page): Promise<Point> {
 	const at = await openGrid(page, undefined, {
 		...ARTIFACT_SCENARIOS.current,
 		openSpaces: 4
@@ -682,7 +681,36 @@ test('the message that a value could not be loaded is the only card, over a park
 	await page.reload();
 	await expect(page.getByTestId('results-legend')).toBeVisible();
 	await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
-	const point = at(gridPoint(1.5, 2.5));
+	return at(gridPoint(1.5, 2.5));
+}
+
+test('a pinned card being updated is the only card, over a park too', async ({ page }) => {
+	const point = await openGridOverParks(page);
+	const card = page.getByTestId('feature-tooltip');
+	await page.mouse.click(point.x, point.y);
+	await expect(card).toContainText(FRESH_FOOD);
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(isTileJson, async (route) => {
+		await held;
+		await route.fallback();
+	});
+	await page.getByRole('button', { name: 'Indicators' }).click();
+	await pickMetric(page, TRANSIT);
+	await expect(card).toContainText('This value is being updated.');
+	// Back over the same park, beside the pin.
+	await page.mouse.move(point.x + 4, point.y + 4);
+	await page.waitForTimeout(300);
+	await expect(card).toHaveCount(1);
+	await expect(card).toContainText(FRESH_FOOD);
+	release();
+	await expect(card).toContainText(TRANSIT);
+});
+
+test('the message that a value could not be loaded is the only card, over a park too', async ({
+	page
+}) => {
+	const point = await openGridOverParks(page);
 	const card = page.getByTestId('feature-tooltip');
 
 	await page.route(

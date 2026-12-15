@@ -88,13 +88,11 @@ export interface FeatureHover {
 	readonly updating: boolean;
 	/** Why the last read gave no card, and where it was made: Enter found `nothing` at
 	 *  the centre of the map, or the value there (or of the pinned card) was
-	 *  `unavailable`, which a tap is told too, until it can be read; `over` is the
-	 *  feature below that one, whose hover card would cover the message. */
-	readonly missed: {
-		why: 'nothing' | 'unavailable';
-		lngLat: [number, number];
-		over?: HoveredFeature | null;
-	} | null;
+	 *  `unavailable`, which a tap is told too, until it can be read. */
+	readonly missed: { why: 'nothing' | 'unavailable'; lngLat: [number, number] } | null;
+	/** What lies under a card being updated, or under the message that a value was
+	 *  `unavailable`: its hover card would cover that one. */
+	readonly over: HoveredFeature | null;
 	/** How many times the map has answered Enter, or said a value was unavailable:
 	 *  the same answer again is news. */
 	readonly reads: number;
@@ -140,6 +138,7 @@ export function createFeatureHover(
 	let current = $state.raw<HoveredFeature | null>(null);
 	let pinned = $state.raw<HoveredFeature | null>(null);
 	let missed = $state.raw<FeatureHover['missed']>(null);
+	let over = $state.raw<HoveredFeature | null>(null);
 	let reads = $state(0);
 	const updating = $derived(!!pinned && !opts.layers().has(pinned.layerId));
 	// The registrations changed, and the placed ones have not been read since.
@@ -279,15 +278,12 @@ export function createFeatureHover(
 			const { picked, pending, retryAt } = hit;
 			const placed = pending || retryAt !== undefined || picked?.layer.at;
 			if (!idle && !pinned.layer.at && !(updating && placed)) return map.triggerRepaint();
+			over = picked && { ...picked, lngLat: pinned.lngLat };
 			const waiting = pinRetry.follow(hit);
 			if (pending) return;
 			if (retryAt !== undefined) {
 				if (waiting || !updating) return;
-				missed = {
-					why: 'unavailable',
-					lngLat: pinned.lngLat,
-					over: picked && { ...picked, lngLat: pinned.lngLat }
-				};
+				missed = { why: 'unavailable', lngLat: pinned.lngLat };
 				pinned = null;
 				reads += 1;
 				return;
@@ -326,8 +322,8 @@ export function createFeatureHover(
 			const unavailable = retryAt !== undefined;
 			pinned = !unavailable && picked?.layer.tooltip ? { ...picked, lngLat } : null;
 			pinRetry.reset();
-			if (unavailable)
-				missed = { why: 'unavailable', lngLat, over: picked && { ...picked, lngLat } };
+			over = picked && { ...picked, lngLat };
+			if (unavailable) missed = { why: 'unavailable', lngLat };
 			else if (enter && !pinned) missed = { why: 'nothing', lngLat };
 			if (enter || unavailable) reads += 1;
 		};
@@ -437,6 +433,9 @@ export function createFeatureHover(
 		},
 		get missed() {
 			return missed;
+		},
+		get over() {
+			return updating || missed?.why === 'unavailable' ? over : null;
 		},
 		get reads() {
 			return reads;
