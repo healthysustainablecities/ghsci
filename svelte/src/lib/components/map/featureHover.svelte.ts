@@ -180,7 +180,8 @@ export function createFeatureHover(
 		// The topmost hit, and whether a placed layer above it had no answer yet, or one
 		// that could not be loaded: the hover shows what is known meanwhile, a read
 		// waits for the answer or says there is none to be had. With a `slot`, nothing is
-		// looked for under that slot's raster once it has no value there.
+		// looked for under that slot's raster once it has no value there, nor waited for
+		// above it.
 		interface Hit {
 			picked: Omit<HoveredFeature, 'lngLat'> | null;
 			pending: boolean;
@@ -213,7 +214,7 @@ export function createFeatureHover(
 				else if (hit && 'retryAt' in hit) retryAt = Math.min(hit.retryAt, retryAt ?? Infinity);
 				else if (hit)
 					return { picked: { layerId: id, layer, source: '', ...hit }, pending, retryAt };
-				else if (slot && layer.slot === slot) return { picked: null, pending, retryAt };
+				else if (slot && layer.slot === slot) return { picked: null, pending: false };
 			}
 			return { picked, pending, retryAt };
 		};

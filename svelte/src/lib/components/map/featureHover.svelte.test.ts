@@ -819,7 +819,7 @@ describe('createFeatureHover', () => {
 			expect(text(screen, 'over')).toMatch(/^park:fill/);
 		});
 
-		describe("a pinned result card closes, and never becomes another layer's", () => {
+		describe("a pinned raster card closes, and never becomes another layer's", () => {
 			const none: HoverLayer = { tooltip: { fields: [] }, at: () => null };
 			const result = (layer: HoverLayer) => ({ ...layer, slot: 'result', beforeId: 'mark' });
 			const ndvi = (layer: HoverLayer) => ({ ...layer, slot: 'ndvi_year', beforeId: 'under' });
@@ -851,6 +851,21 @@ describe('createFeatureHover', () => {
 					expect(text(screen, 'missed')).toBe('none');
 				}
 			);
+
+			it('an input card closes when its new run has no value, though the result over it hangs', async () => {
+				layers = new Map([['ndvi', ndvi(cell(7))]]);
+				const screen = await mount();
+				click();
+				expect(text(screen, 'pinned')).toBe('ndvi {"v":7}');
+				order = ['ndvi:b', ...order];
+				layers = new Map([
+					['ndvi:b', ndvi(none)],
+					['raster:b', result(hanging())]
+				]);
+				frame();
+				expect(text(screen, 'pinned')).toBe('none');
+				expect(text(screen, 'missed')).toBe('none');
+			});
 
 			it('when another layer is drawn over it', async () => {
 				const region = LAYERS.get('region:line')!;
