@@ -264,7 +264,9 @@ def test_a_reused_loader_reads_its_rows_only_when_a_consumer_asks(
     # read here is the lazy path reading early.
     cap = LoaderRunner._BATCH_REHYDRATE_MAX_FEATURES
     monkeypatch.setattr(LoaderRunner, "_BATCH_REHYDRATE_MAX_FEATURES", 0)
-    assert _orchestrator(backends, tmp_path, "scratch-2").run().status == "succeeded"
+    second = _orchestrator(backends, tmp_path, "scratch-2")
+    listed.clear()  # provisioning reads the walkability benchmark
+    assert second.run().status == "succeeded"
     assert listed == [], "both loaders reused, so nothing downstream read a row"
     monkeypatch.setattr(LoaderRunner, "_BATCH_REHYDRATE_MAX_FEATURES", cap)
 

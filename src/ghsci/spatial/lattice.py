@@ -35,12 +35,13 @@ def cell_square(
 
 
 def grid_lattice(project_backend: ProjectBackend) -> Lattice | None:
-    """The lattice of the grid in the store: the one the current ``raster_grid`` run
-    (the succeeded run that settled last) recorded; ``None`` before any grid."""
+    """The lattice of the grid in the store: the one the population slot's current run
+    (the succeeded run that settled last) recorded; ``None`` before any grid. The slot
+    is the grid's one source, whatever loader name the project configured for it."""
     runs = [
         run
         for source in project_backend.source_catalog.list()
-        if source.loader == "raster_grid"
+        if source.slot_name == "population"
         for run in project_backend.ingestion_run.list_by_source(
             source.id, status="succeeded"
         )

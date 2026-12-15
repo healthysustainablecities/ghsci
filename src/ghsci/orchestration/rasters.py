@@ -74,6 +74,7 @@ class _KeyBase:
     def read(cls, project_backend: ProjectBackend) -> _KeyBase | None:
         lattice = grid_lattice(project_backend)
         if lattice is None:
+            _log.warning("no grid lattice recorded: the grid has no rasters")
             return None
         return cls(
             lattice=lattice,
@@ -363,11 +364,11 @@ def current_raster_keys(project_backend: ProjectBackend) -> RasterKeys:
     sources, complete = _composite_sources(project_backend)
     keys = {key for _, key, _ in sources}
     base = _KeyBase.read(project_backend)
-    if base is not None:
-        wanted, grid_complete = _grid_wanted(project_backend, base)
-        keys |= {key for _, key, _, _ in wanted}
-        complete &= grid_complete
-    return RasterKeys(keys, complete)
+    if base is None:
+        return RasterKeys(keys, complete=False)
+    wanted, grid_complete = _grid_wanted(project_backend, base)
+    keys |= {key for _, key, _, _ in wanted}
+    return RasterKeys(keys, complete and grid_complete)
 
 
 def publish_rasters(project_backend: ProjectBackend, artifact_root: Path) -> RasterKeys:
@@ -389,7 +390,7 @@ def publish_rasters(project_backend: ProjectBackend, artifact_root: Path) -> Ras
         keys.add(key)
     base = _KeyBase.read(project_backend)
     if base is None:
-        return RasterKeys(keys, complete)
+        return RasterKeys(keys, complete=False)
 
     @cache
     def cells() -> _Cells:

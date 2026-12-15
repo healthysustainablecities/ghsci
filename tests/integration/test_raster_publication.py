@@ -787,6 +787,45 @@ def test_a_failed_population_digest_stops_only_the_rasters_that_need_it(
     assert stale.exists()
 
 
+def test_a_failed_population_key_alone_prunes_nothing(
+    city: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no weighted raster, only Population's own key is missing."""
+    pb, root = city["pb"], city["root"]
+    published_sets = rasters.published_baseline_result_sets
+    unweighted = {city["sets"][name] for name in ("t_count", "t_mean")}
+    monkeypatch.setattr(
+        rasters,
+        "published_baseline_result_sets",
+        lambda backend: [s for s in published_sets(backend) if s.id in unweighted],
+    )
+
+    def unreadable(**_: Any) -> str:
+        raise RuntimeError("digest unreadable")
+
+    monkeypatch.setattr(pb.observation, "digest_current_observations", unreadable)
+
+    assert not publish_rasters(pb, root).complete
+    assert not current_raster_keys(pb).complete
+
+
+def test_a_grid_with_no_lattice_prunes_nothing(
+    city: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """No lattice means no key can be computed, not that no raster is current."""
+    pb, root = city["pb"], city["root"]
+    publish_rasters(pb, root)
+    before = set(rasters_dir(root).glob("*.tif"))
+    monkeypatch.setattr(rasters, "grid_lattice", lambda _: None)
+
+    for keep in (publish_rasters(pb, root), current_raster_keys(pb)):
+        assert prune_rasters(root, keep) == 0
+    assert set(rasters_dir(root).glob("*.tif")) == before != set()
+    assert "no grid lattice recorded" in caplog.text
+
+
 def test_a_scene_found_under_the_same_generation_joins_the_cached_manifest(
     city: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
