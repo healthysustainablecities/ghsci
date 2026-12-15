@@ -110,6 +110,22 @@ def test_an_identical_write_changes_nothing(backend: Any, directory: Path) -> No
     assert len(list(directory.glob("*.tif"))) == 1
 
 
+def test_the_same_lineage_in_other_types_changes_nothing(backend: Any) -> None:
+    """A stored lineage comes back as JSON: a tuple as a list."""
+    a, *_ = write_grid(backend, CELLS).values()
+    lineage = {"years": (2020, 2021), "method": "contract"}
+    first, second = (
+        replace(layer_write(backend, "k", {a: 1.0}), lineage_json=lineage)
+        for _ in range(2)
+    )
+    backend.grid_layers.put(first)
+    backend.grid_layers.put(second)
+
+    row = backend.grid_layers.input("k")
+    assert first.ingestion_run_id != second.ingestion_run_id
+    assert row.ingestion_run_id == first.ingestion_run_id
+
+
 def test_other_facts_replace_the_row_and_keep_the_file(
     backend: Any, directory: Path
 ) -> None:
@@ -204,6 +220,8 @@ def test_two_squares_at_one_place_are_refused(backend: Any) -> None:
     with pytest.raises(ValueError, match="row and column"):
         write_grid(backend, {"a": (0, 0), "b": (0, 0)})
     assert backend.grid_layers.lattice() is None
+    # The squares went with the refusal: one transaction holds both.
+    assert not backend.feature.list_current_feature_ids(feature_type_slug="grid_cell")
 
 
 def test_squares_changed_behind_the_grid_hide_its_layers(backend: Any) -> None:
@@ -215,6 +233,39 @@ def test_squares_changed_behind_the_grid_hide_its_layers(backend: Any) -> None:
 
     with pytest.raises(GridLayerUnavailable):
         backend.grid_layers.values("k")
+    with pytest.raises(ValueError, match="squares changed"):
+        write_layer(backend, "k", {a: 1.0})
+
+
+@pytest.mark.parametrize("written", [True, False])
+def test_a_grid_replaced_between_row_and_col_is_looked_up_again(
+    backend: Any, monkeypatch: pytest.MonkeyPatch, written: bool
+) -> None:
+    """``row`` and ``col`` are two queries: a new grid can land between them."""
+    a, *_ = write_grid(backend, CELLS).values()
+    write_layer(backend, "k", {a: 1.0})
+    backend.grid_layers._index = None  # as a new process reads it
+    listed = backend.feature.list_current_feature_attribute
+    new: dict[FeatureId, float | None] = {}
+
+    def swapped(**kw: Any) -> Any:
+        found = listed(**kw)
+        monkeypatch.setattr(backend.feature, "list_current_feature_attribute", listed)
+        z, *_ = write_grid(backend, {"z": (0, 0), "y": (0, 1)}).values()
+        if written:
+            new[z] = 2.0
+            write_layer(backend, "k", new)
+            backend.grid_layers._index = None
+        return found
+
+    monkeypatch.setattr(backend.feature, "list_current_feature_attribute", swapped)
+
+    if written:
+        assert backend.grid_layers.values("k") == new
+    else:
+        with pytest.raises(GridLayerUnavailable):
+            backend.grid_layers.values("k")
+    assert backend.feature.list_current_feature_attribute == listed
 
 
 def test_a_missing_file_is_not_a_layer(backend: Any, directory: Path) -> None:

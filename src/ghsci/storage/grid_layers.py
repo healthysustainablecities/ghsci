@@ -12,7 +12,7 @@ from typing import Any, NamedTuple, Protocol
 import numpy as np
 from rasterio.errors import RasterioIOError
 
-from ghsci._hashing import tagged_digest
+from ghsci._hashing import canonical_json, tagged_digest
 from ghsci.spatial.grid_file import (
     STATE_OF,
     GridWindow,
@@ -131,7 +131,9 @@ class GridLayers:
             raise RuntimeError("this handle has no artifact folder for grid layers")
         index = self._current_index()
         if index is None:
-            raise ValueError("the project has no grid to place the values on")
+            raise ValueError(
+                "the project has no grid, or its squares changed after it was recorded"
+            )
         value, state = _place(write, index)
         row = GridInputRow(
             attribute_key=write.attribute_key,
@@ -147,8 +149,12 @@ class GridLayers:
             self._directory.mkdir(parents=True, exist_ok=True)
             write_grid_file(path, index.window, value, state)
         old = self.input(write.attribute_key)
-        if old is None or old._replace(ingestion_run_id=row.ingestion_run_id) != row:
-            self._records.put_input(row)
+        if old is not None:
+            # As JSON, which is how a stored lineage comes back.
+            old = old._replace(ingestion_run_id=row.ingestion_run_id)
+            if canonical_json(old) == canonical_json(row):
+                return
+        self._records.put_input(row)
 
     def retire(self, keys: Collection[str]) -> None:
         """Leave ``keys`` with no layer."""
@@ -224,14 +230,19 @@ class GridLayers:
             return None
         index = self._index
         if index is None or index.digest != grid.grid_digest:
-            index = self._read_index(grid.lattice)
+            try:
+                index = self._read_index(grid.lattice)
+            except ValueError:
+                # The squares were replaced between its two queries.
+                return None
             if index is None or index.digest != grid.grid_digest:
                 return None
             self._index = index
         return index
 
     def _read_index(self, lattice: Lattice) -> _GridIndex | None:
-        """The current squares in ``lattice``; ``None`` when there are none."""
+        """The current squares in ``lattice``; ``None`` when there are none. Raises
+        ``ValueError`` when they cannot be a raster."""
         row_of, col_of = (
             self._feature.list_current_feature_attribute(
                 feature_type_slug=_GRID, attribute_key=key
