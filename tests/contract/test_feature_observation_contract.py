@@ -998,35 +998,9 @@ def test_list_current_observations_filters_by_feature_type(
 
 
 def _seed_indicator_value(
-    backend: Any,
-    *,
-    feature_id: Any,
-    slug: str,
-    value: float | None,
-    unit: str | None = None,
+    backend: Any, *, feature_id: Any, slug: str, value: float
 ) -> None:
-    """One-feature convenience over :func:`_seed_indicator_values`."""
-    _seed_indicator_values(backend, slug=slug, values=[(feature_id, value)], unit=unit)
-
-
-def _seed_indicator_values(
-    backend: Any,
-    *,
-    slug: str,
-    values: list[tuple[Any, float | None]],
-    unit: str | None = None,
-    aggregation_method: str | None = None,
-) -> None:
-    """Give features one succeeded, current, baseline result set for ``slug``.
-
-    One result set for all rows — the slug's ``(fingerprint, scenario, mode)``
-    key is unique, so per-feature sets would collide. ``unit`` and
-    ``aggregation_method`` are what the pyramid export reads (``block_rule``):
-    a ``count`` block takes its largest member, a ``weighted_mean`` one the
-    population-weighted mean, and anything else the plain mean. A ``None``
-    value seeds a row the exports must treat like ``avg()`` does (excluded from
-    the block mean).
-    """
+    """Give a feature one succeeded, current, baseline result set for ``slug``."""
     backend.indicator_catalog.sync(
         CatalogManifest(
             definitions=[
@@ -1039,8 +1013,6 @@ def _seed_indicator_values(
                     implementation_ref=f"ghsci.indicators:{slug}",
                     result_grain="feature",
                     value_type="numeric",
-                    unit=unit,
-                    aggregation_method=aggregation_method,
                     synced_at=datetime.now(UTC),
                 )
             ],
@@ -1068,13 +1040,9 @@ def _seed_indicator_values(
                 feature_id=feature_id,
                 value_type="numeric",
                 value_numeric=value,
-                # The row model forbids an all-None value triple; a no-value
-                # row is encoded as quality_flag='null' (value stays NULL in
-                # the pivot, which is the case the block mean must skip).
-                quality_flag="ok" if value is not None else "null",
+                quality_flag="ok",
                 computed_at=datetime.now(UTC),
             )
-            for feature_id, value in values
         ],
         completed_at=datetime.now(UTC),
     )
@@ -1090,375 +1058,6 @@ def _seed_indicator_values(
         result_set_ids=[item.id for item in published.values()],
         published_at=datetime.now(UTC),
     )
-
-
-@pytest.mark.contract
-def test_baked_indicator_slugs_lists_numeric_baseline_results(
-    project_backend: Any,
-) -> None:
-    ftype, src, run = _seed(project_backend)
-    [feature] = project_backend.feature.bulk_insert_features(
-        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
-    )
-    assert project_backend.feature.baked_indicator_slugs("grid_cell") == ()
-
-    _seed_indicator_value(
-        project_backend, feature_id=feature.id, slug="walkability", value=7.5
-    )
-
-    assert project_backend.feature.baked_indicator_slugs("grid_cell") == (
-        "walkability",
-    )
-    # A different grain must not pick it up: baking the wrong layer's metric
-    # would advertise an attribute its tiles never carry.
-    assert project_backend.feature.baked_indicator_slugs("sample_point") == ()
-
-
-@pytest.mark.contract
-def test_baked_indicator_slugs_skip_null_and_retired_values(
-    project_backend: Any,
-) -> None:
-    """Only a non-null value on a CURRENT feature makes a slug bakeable: a
-    column that is NULL on every tile feature would advertise a paint the tiles
-    cannot carry."""
-    import shapely.geometry
-    import shapely.wkb
-
-    ftype, src, run = _seed(project_backend)
-    retired, kept = project_backend.feature.bulk_insert_features(
-        [
-            _feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref="old"),
-            _feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref="new"),
-        ]
-    )
-    _seed_indicator_values(
-        project_backend, slug="on_retired", values=[(retired.id, 1.0)]
-    )
-    _seed_indicator_values(project_backend, slug="all_null", values=[(kept.id, None)])
-    _seed_indicator_values(project_backend, slug="kept_value", values=[(kept.id, 2.0)])
-    # Re-inserting "old" with new geometry retires the feature its value is on.
-    project_backend.feature.bulk_insert_features(
-        [
-            _feature_write(
-                ftype_id=ftype, src_id=src, run_id=run, record_ref="old"
-            ).model_copy(
-                update={
-                    "geometry_wkb_hex": shapely.wkb.dumps(
-                        shapely.geometry.box(2.0, 2.0, 3.0, 3.0)
-                    ).hex()
-                }
-            )
-        ]
-    )
-
-    assert project_backend.feature.baked_indicator_slugs("grid_cell") == ("kept_value",)
-
-
-@pytest.mark.contract
-def test_flatgeobuf_export_bakes_indicator_values_as_attributes(
-    project_backend: Any, tmp_path: Path
-) -> None:
-    """The whole point: the value rides in the tile, so the choropleth never
-    needs feature-state (maplibre-gl-js#6633)."""
-    ftype, src, run = _seed(project_backend)
-    [feature] = project_backend.feature.bulk_insert_features(
-        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
-    )
-    _seed_indicator_value(
-        project_backend, feature_id=feature.id, slug="walkability", value=7.5
-    )
-    output = tmp_path / "grid_baked.fgb"
-
-    project_backend.feature.export_layer_flatgeobuf(
-        type_slug="grid_cell",
-        output_path=output,
-        include_indicators=("walkability",),
-    )
-
-    assert output.read_bytes().startswith(b"fgb")
-    import duckdb as _duckdb
-
-    con = _duckdb.connect()
-    con.execute("INSTALL spatial; LOAD spatial")
-    row = con.execute(
-        f"SELECT walkability FROM st_read('{output}')"  # noqa: S608 - tmp path
-    ).fetchone()
-    assert row is not None
-    assert row[0] == pytest.approx(7.5)
-
-
-@pytest.mark.contract
-def test_flatgeobuf_export_aggregates_into_blocks(
-    project_backend: Any, tmp_path: Path
-) -> None:
-    """The overview representation the pyramid archive is built from — and
-    until now the one export path with NO coverage on either engine (its only
-    caller is the pmtiles builder). Two cells in one Web-Mercator block must
-    collapse to one feature keeping a REAL member id, the averaged observation
-    on the per-feature scale, and the unioned geometry."""
-    ftype, src, run = _seed(project_backend)
-    features = project_backend.feature.bulk_insert_features(
-        [
-            _feature_write(
-                ftype_id=ftype, src_id=src, run_id=run, record_ref=f"cell-{i}"
-            )
-            for i in range(2)
-        ]
-    )
-    project_backend.observation.write_current_observations(
-        [
-            _obs_write(
-                feature_id=feature.id, src_id=src, run_id=run, value_numeric=value
-            )
-            for feature, value in zip(features, (10.0, 30.0), strict=True)
-        ]
-    )
-    output = tmp_path / "grid_blocks.fgb"
-
-    project_backend.feature.export_layer_overviews_flatgeobuf(
-        type_slug="grid_cell",
-        finest_block_m=1_000_000.0,  # one block swallows both unit squares
-        output_paths=[output],
-        include_observation="population_total",
-    )
-
-    import duckdb as _duckdb
-
-    con = _duckdb.connect()
-    con.execute("INSTALL spatial; LOAD spatial")
-    rows = con.execute(
-        f"SELECT id, population_total FROM st_read('{output}')"  # noqa: S608
-    ).fetchall()
-    assert len(rows) == 1
-    assert rows[0][0] in {str(f.id) for f in features}
-    assert rows[0][1] == pytest.approx(20.0)
-
-
-@pytest.mark.contract
-def test_pyramid_blocks_population_weight_the_weighted_mean_slugs(
-    project_backend: Any, tmp_path: Path
-) -> None:
-    """Overview blocks average ``aggregation_method='weighted_mean'`` slugs
-    over residents.
-
-    Four cells in one block: populations (0, 10, 30, 50); a score_0_100 slug
-    valued (100, 0, 100, NULL) and a unit-less slug valued (10, 20, 30, 40).
-    The weighted mean is (10*0 + 30*100) / (10 + 30) = 75 — the NULL member is
-    excluded from BOTH sums (avg() semantics; its population 50 must not
-    dilute), and the pop-0 member contributes nothing. The unit-less slug
-    keeps the plain mean 25, in the same export.
-    """
-    ftype, src, run = _seed(project_backend)
-    features = project_backend.feature.bulk_insert_features(
-        [
-            _feature_write(
-                ftype_id=ftype, src_id=src, run_id=run, record_ref=f"cell-{i}"
-            )
-            for i in range(4)
-        ]
-    )
-    project_backend.observation.write_current_observations(
-        [
-            _obs_write(feature_id=feature.id, src_id=src, run_id=run, value_numeric=pop)
-            for feature, pop in zip(features, (0.0, 10.0, 30.0, 50.0), strict=True)
-        ]
-    )
-    _seed_indicator_values(
-        project_backend,
-        slug="score_a",
-        values=[
-            (f.id, v) for f, v in zip(features, (100.0, 0.0, 100.0, None), strict=True)
-        ],
-        aggregation_method="weighted_mean",
-    )
-    _seed_indicator_values(
-        project_backend,
-        slug="plain_b",
-        values=[
-            (f.id, v) for f, v in zip(features, (10.0, 20.0, 30.0, 40.0), strict=True)
-        ],
-    )
-    # The retired unit token alone must select nothing.
-    _seed_indicator_values(
-        project_backend,
-        slug="unit_only_c",
-        values=[
-            (f.id, v) for f, v in zip(features, (10.0, 20.0, 30.0, 40.0), strict=True)
-        ],
-        unit="score_0_100",
-    )
-    output = tmp_path / "grid_weighted.fgb"
-
-    project_backend.feature.export_layer_overviews_flatgeobuf(
-        type_slug="grid_cell",
-        finest_block_m=1_000_000.0,
-        output_paths=[output],
-        include_observation="population_total",
-        include_indicators=("plain_b", "score_a", "unit_only_c"),
-    )
-
-    import duckdb as _duckdb
-
-    con = _duckdb.connect()
-    con.execute("INSTALL spatial; LOAD spatial")
-    rows = con.execute(
-        f"SELECT score_a, plain_b, unit_only_c FROM st_read('{output}')"  # noqa: S608
-    ).fetchall()
-    assert len(rows) == 1
-    assert rows[0][0] == pytest.approx(75.0)
-    assert rows[0][1] == pytest.approx(25.0)
-    assert rows[0][2] == pytest.approx(25.0)
-
-
-@pytest.mark.contract
-def test_pyramid_blocks_fall_back_to_plain_mean_without_population(
-    project_backend: Any, tmp_path: Path
-) -> None:
-    """A block whose members carry no (or zero) population cannot be weighted;
-    the score column falls back to the plain mean rather than going NULL."""
-    ftype, src, run = _seed(project_backend)
-    features = project_backend.feature.bulk_insert_features(
-        [
-            _feature_write(
-                ftype_id=ftype, src_id=src, run_id=run, record_ref=f"cell-{i}"
-            )
-            for i in range(2)
-        ]
-    )
-    _seed_indicator_values(
-        project_backend,
-        slug="score_a",
-        values=[(f.id, v) for f, v in zip(features, (100.0, 0.0), strict=True)],
-        aggregation_method="weighted_mean",
-    )
-    output = tmp_path / "grid_weighted_nopop.fgb"
-
-    project_backend.feature.export_layer_overviews_flatgeobuf(
-        type_slug="grid_cell",
-        finest_block_m=1_000_000.0,
-        output_paths=[output],
-        include_observation="population_total",
-        include_indicators=("score_a",),
-    )
-
-    import duckdb as _duckdb
-
-    con = _duckdb.connect()
-    con.execute("INSTALL spatial; LOAD spatial")
-    rows = con.execute(
-        f"SELECT score_a FROM st_read('{output}')"  # noqa: S608
-    ).fetchall()
-    assert len(rows) == 1
-    assert rows[0][0] == pytest.approx(50.0)
-
-
-@pytest.mark.contract
-def test_overview_levels_average_members_not_blocks(
-    project_backend: Any, tmp_path: Path
-) -> None:
-    """A coarser level aggregates the MEMBERS of its blocks, whatever an engine
-    builds it from.
-
-    Three cells near the equator: A and B share a 100 km block, C sits in the
-    next one, and all three share the 200 km block above. Averaging the two
-    fine blocks instead of the members would give 3.75 rather than 3 for the
-    plain slug, 40 rather than 33.3 for the population, and 37.5 rather than 40
-    for the weighted slug (populations 10, 30 and 60)."""
-    import shapely.geometry
-    import shapely.wkb
-
-    ftype, src, run = _seed(project_backend)
-    degree_m = 40_075_016.686 / 360  # Web-Mercator metres per degree of longitude
-    writes = [
-        _feature_write(
-            ftype_id=ftype, src_id=src, run_id=run, record_ref=f"cell-{ref}"
-        ).model_copy(
-            update={
-                "geometry_wkb_hex": shapely.wkb.dumps(
-                    shapely.geometry.box(
-                        x_m / degree_m - 0.005, 0.085, x_m / degree_m + 0.005, 0.095
-                    )
-                ).hex()
-            }
-        )
-        for ref, x_m in (("a", 10_000.0), ("b", 50_000.0), ("c", 150_000.0))
-    ]
-    features = project_backend.feature.bulk_insert_features(writes)
-    project_backend.observation.write_current_observations(
-        [
-            _obs_write(feature_id=feature.id, src_id=src, run_id=run, value_numeric=pop)
-            for feature, pop in zip(features, (10.0, 30.0, 60.0), strict=True)
-        ]
-    )
-    _seed_indicator_values(
-        project_backend,
-        slug="plain_b",
-        values=[(f.id, v) for f, v in zip(features, (1.0, 2.0, 6.0), strict=True)],
-    )
-    _seed_indicator_values(
-        project_backend,
-        slug="score_a",
-        values=[(f.id, v) for f, v in zip(features, (100.0, 0.0, 50.0), strict=True)],
-        aggregation_method="weighted_mean",
-    )
-    fine, coarse = tmp_path / "fine.fgb", tmp_path / "coarse.fgb"
-
-    project_backend.feature.export_layer_overviews_flatgeobuf(
-        type_slug="grid_cell",
-        finest_block_m=100_000.0,
-        output_paths=[fine, coarse],
-        include_observation="population_total",
-        include_indicators=("plain_b", "score_a"),
-    )
-
-    import duckdb as _duckdb
-
-    con = _duckdb.connect()
-    con.execute("INSTALL spatial; LOAD spatial")
-
-    def read(path: Path) -> list[tuple[Any, ...]]:
-        return con.execute(
-            "SELECT id, population_total, plain_b, score_a "  # noqa: S608
-            f"FROM st_read('{path}') ORDER BY plain_b"
-        ).fetchall()
-
-    ids = sorted(str(f.id) for f in features)
-    first_of_ab = min(str(f.id) for f in features[:2])
-    fine_rows = read(fine)
-    assert [row[0] for row in fine_rows] == [first_of_ab, str(features[2].id)]
-    assert fine_rows[0][1:] == pytest.approx((20.0, 1.5, 25.0))
-    assert fine_rows[1][1:] == pytest.approx((60.0, 6.0, 50.0))
-    [coarse_row] = read(coarse)
-    assert coarse_row[0] == ids[0]
-    assert coarse_row[1:] == pytest.approx((100.0 / 3, 3.0, 40.0))
-
-
-@pytest.mark.contract
-def test_overview_levels_need_fresh_paths(project_backend: Any, tmp_path: Path) -> None:
-    _seed(project_backend)
-    taken = tmp_path / "taken.fgb"
-    taken.write_bytes(b"")
-    with pytest.raises(FileExistsError):
-        project_backend.feature.export_layer_overviews_flatgeobuf(
-            type_slug="grid_cell",
-            finest_block_m=1_000.0,
-            output_paths=[tmp_path / "free.fgb", taken],
-        )
-
-
-@pytest.mark.contract
-def test_flatgeobuf_export_rejects_an_unsafe_indicator_slug(
-    project_backend: Any, tmp_path: Path
-) -> None:
-    """Slugs become column identifiers in generated SQL, so they are validated
-    rather than interpolated on trust."""
-    _seed(project_backend)
-    with pytest.raises(ValueError, match="invalid indicator slug"):
-        project_backend.feature.export_layer_flatgeobuf(
-            type_slug="grid_cell",
-            output_path=tmp_path / "bad.fgb",
-            include_indicators=('x"; DROP TABLE curated.feature; --',),
-        )
 
 
 # ---- GeoParquet export (the analytics lane) -------------------------
@@ -1621,90 +1220,6 @@ def test_geoparquet_export_is_geoparquet_2_in_hilbert_order(
 
 
 @pytest.mark.contract
-def test_baked_values_stop_at_the_indicator_scope(
-    project_backend: Any, tmp_path: Path
-) -> None:
-    """Tiles carry exactly what ``/values`` serves. Indicators compute over the
-    buffered region, so a cell outside the reporting scope has a value; baked,
-    it would paint a cell the legend never classified, and pull its overview
-    block's average toward it."""
-    ftype, src, run = _seed(project_backend)
-    inside, outside = project_backend.feature.bulk_insert_features(
-        [
-            _feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref=ref)
-            for ref in ("inside", "outside")
-        ]
-    )
-    _seed_indicator_values(
-        project_backend,
-        slug="walkability",
-        values=[(inside.id, 7.5), (outside.id, 3.0)],
-    )
-    native = tmp_path / "grid_scoped.parquet"
-    blocks = tmp_path / "grid_scoped_blocks.fgb"
-
-    project_backend.feature.export_layer_geoparquet(
-        type_slug="grid_cell",
-        output_path=native,
-        include_indicators=("walkability",),
-        indicator_scope={inside.id},
-    )
-    project_backend.feature.export_layer_overviews_flatgeobuf(
-        type_slug="grid_cell",
-        finest_block_m=1_000_000.0,  # one block swallows both cells
-        output_paths=[blocks],
-        include_indicators=("walkability",),
-        indicator_scope={inside.id},
-    )
-
-    import duckdb as _duckdb
-
-    con = _duckdb.connect()
-    con.execute("INSTALL spatial; LOAD spatial")
-    values = dict(
-        con.execute(
-            "SELECT id, walkability FROM read_parquet(?)", [str(native)]
-        ).fetchall()
-    )
-    assert values[str(inside.id)] == pytest.approx(7.5)
-    assert values[str(outside.id)] is None
-    [(block_value,)] = con.execute(
-        f"SELECT walkability FROM st_read('{blocks}')"  # noqa: S608 - tmp path
-    ).fetchall()
-    assert block_value == pytest.approx(7.5)
-
-
-@pytest.mark.contract
-def test_geoparquet_export_bakes_indicator_values(
-    project_backend: Any, tmp_path: Path
-) -> None:
-    ftype, src, run = _seed(project_backend)
-    [feature] = project_backend.feature.bulk_insert_features(
-        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
-    )
-    _seed_indicator_value(
-        project_backend, feature_id=feature.id, slug="walkability", value=7.5
-    )
-    output = tmp_path / "grid_baked.parquet"
-
-    project_backend.feature.export_layer_geoparquet(
-        type_slug="grid_cell",
-        output_path=output,
-        include_indicators=("walkability",),
-    )
-
-    import duckdb as _duckdb
-
-    row = (
-        _duckdb.connect()
-        .execute("SELECT walkability FROM read_parquet(?)", [str(output)])
-        .fetchone()
-    )
-    assert row is not None
-    assert row[0] == pytest.approx(7.5)
-
-
-@pytest.mark.contract
 def test_geoparquet_export_refuses_to_overwrite(
     project_backend: Any, tmp_path: Path
 ) -> None:
@@ -1719,23 +1234,16 @@ def test_geoparquet_export_refuses_to_overwrite(
 
 
 @pytest.mark.contract
-def test_geoparquet_export_rejects_network_and_unsafe_slugs(
+def test_geoparquet_export_rejects_network(
     project_backend: Any, tmp_path: Path
 ) -> None:
     """`network` is snapshot-by-reference — its geometry is already an
     immutable GeoParquet artifact, so copying it per generation is refused
-    rather than silently duplicated. Slugs become column identifiers, so they
-    are validated rather than interpolated on trust."""
+    rather than silently duplicated."""
     _seed(project_backend)
     with pytest.raises(ValueError, match="network is not exported"):
         project_backend.feature.export_layer_geoparquet(
             type_slug="network", output_path=tmp_path / "net.parquet"
-        )
-    with pytest.raises(ValueError, match="invalid indicator slug"):
-        project_backend.feature.export_layer_geoparquet(
-            type_slug="grid_cell",
-            output_path=tmp_path / "bad.parquet",
-            include_indicators=('x"; DROP TABLE curated.feature; --',),
         )
 
 

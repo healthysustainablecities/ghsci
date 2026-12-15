@@ -8,7 +8,7 @@ project-scoped (see ``StorageManager.open_project_backend``), so no
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -20,7 +20,6 @@ from ghsci.storage.ids import (
     DataSourceId,
     FeatureId,
     FeatureTypeId,
-    IndicatorResultSetId,
     IngestionRunId,
     ScenarioId,
 )
@@ -61,25 +60,12 @@ class SpatialFeature(NamedTuple):
     attributes_json: dict[str, Any]
 
 
-class GridBlock(NamedTuple):
-    """One stored overview block of the grid block pyramid: its zoom and
-    Web-Mercator block key, its first member's real id and name, and the mean
-    population of its members."""
-
-    z: int
-    kx: int
-    ky: int
-    id: str
-    name: str | None
-    population_total: float | None
-
-
 BlockRule = Literal["mean", "weighted", "peak"]
 
 
 def block_rule(unit: str | None, aggregation_method: str | None) -> BlockRule:
-    """How an overview block shows its members' values: the one rule of the bake
-    and of dynamic tiles. It stays on the per-cell scale the map's classes are cut
+    """How an overview block shows its members' values: the rule a grid's value
+    raster is drawn by below its exact zoom. It stays on the per-cell scale the map's classes are cut
     on. A count takes its busiest cell: the mean of a sparse count is a fraction
     under every class, so a block holding restaurants would read as empty, and a
     sum would leave the scale as the blocks grow. A slug declaring
@@ -87,23 +73,6 @@ def block_rule(unit: str | None, aggregation_method: str | None) -> BlockRule:
     if unit == "count":
         return "peak"
     return "weighted" if aggregation_method == "weighted_mean" else "mean"
-
-
-class TileIndicator(NamedTuple):
-    """One indicator result set a dynamic grid tile carries, as an attribute
-    named by its slug — the same name the baked archive gives it, so one paint
-    expression reads either. ``block`` is the slug's :func:`block_rule`."""
-
-    result_set_id: IndicatorResultSetId
-    slug: str
-    block: BlockRule
-
-
-class GridPyramidBuild(NamedTuple):
-    """What one grid pyramid build stored: grid cells keyed, and blocks."""
-
-    cells: int
-    blocks: int
 
 
 @dataclass(frozen=True)
@@ -350,24 +319,9 @@ class FeatureRepository(Protocol):
         buffer: int = 64,
         simplify_tolerance_m: float | None = None,
         include_observation: str | None = None,
-        pyramid_key: str | None = None,
-        indicator: TileIndicator | None = None,
     ) -> bytes | None:
         """One Mapbox Vector Tile (MVT) for a ``(z, x, y)`` slippy tile, or
         ``None`` when the tile contains no features (HTTP 204).
-
-        ``pyramid_key`` names a stored grid block pyramid (see
-        ``build_grid_pyramid``): a grid overview tile then reads its blocks
-        instead of building them from the cells. Pass only a key
-        ``grid_pyramid_exists`` confirms; ignored for any other tile.
-
-        ``indicator`` (grid tiles only, with a ``pyramid_key``) adds that
-        result set's values exactly as the bake does: a native cell carries its
-        own value, an overview block the sum over count of its members — the
-        population-weighted mean for a weighted slug, falling back to the plain
-        mean when the block's weight is zero, or the largest member's value for
-        a count (:func:`block_rule`). Only ``ok`` values of cells inside
-        the reporting scope count; a cell or block with none carries no value.
 
         ``include_observation`` bakes that ``curated.observation``
         ``attribute_key``'s current numeric value into each tile feature (the
@@ -382,98 +336,18 @@ class FeatureRepository(Protocol):
         line generalization before MVT encoding.
         """
 
-    def grid_pyramid_exists(self, *, pyramid_key: str) -> bool:
-        """Whether the grid block pyramid ``pyramid_key`` names is stored."""
-        ...
-
-    def build_grid_pyramid(
-        self, *, pyramid_key: str, scope: Collection[FeatureId] | None
-    ) -> GridPyramidBuild | None:
-        """Store the current grid's block pyramid under ``pyramid_key`` and
-        drop any other this project held, in one transaction.
-
-        Every current grid cell is keyed to its finest overview block (zoom
-        ``PYRAMID_NATIVE_Z - 1``) with its population and whether it is in
-        ``scope`` (``None``: every cell is); every overview block, zooms 0 to
-        ``PYRAMID_NATIVE_Z - 1``, is stored dissolved in EPSG:3857 with its
-        first member's real id, exactly the blocks the PMTiles bake builds.
-        Idempotent: ``None`` when the key is already stored, which is checked
-        again under the build's lock so two concurrent builds store one."""
-        ...
-
-    def grid_block_rows(self, *, pyramid_key: str, z: int) -> list[GridBlock]:
-        """The stored blocks of one overview zoom, ordered by block key — the
-        value-level agreement surface between the pyramid, the bake's overview
-        export and the two engines."""
-        ...
-
-    def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
-        """Indicator slugs whose current baseline values a layer can bake into
-        its tiles as attributes, all of them, by slug. Empty when the layer has
-        no numeric results. How many to bake, and which first, is the caller's
-        (``ghsci.spatial.pmtiles.bakeable_slugs``)."""
-        ...
-
-    def baked_result_set_ids(self, slugs: tuple[str, ...]) -> dict[str, list[str]]:
-        """Current succeeded baseline result_set ids per slug (all network
-        modes, sorted) — the exact rows ``/values`` serves. The bake-key
-        material: any supersession of a baked slug's results changes it, so an
-        unchanged key proves an existing baked archive still agrees with
-        ``/values``. Empty input → empty dict."""
-        ...
-
     def export_layer_flatgeobuf(
         self,
         *,
         type_slug: str,
         output_path: Path,
         include_observation: str | None = None,
-        include_indicators: tuple[str, ...] = (),
-        indicator_scope: Collection[FeatureId] | None = None,
     ) -> None:
         """Stream a current baseline layer to EPSG:4326 FlatGeobuf.
-
-        ``include_indicators`` bakes each named indicator's current baseline
-        value onto the feature as its own tile attribute, so the choropleth can
-        paint from the tile instead of MapLibre feature-state.
-        ``indicator_scope`` keeps those values on the listed features only and
-        exports NULL elsewhere, so tiles carry exactly what ``/values`` serves
-        (the reporting scope); ``None`` keeps every feature's value.
 
         This is the build-plane handoff to an external tile materializer. It
         must use database-native export rather than materializing domain rows or
         geometry in Python. ``output_path`` must not already exist.
-        """
-
-    def export_layer_overviews_flatgeobuf(
-        self,
-        *,
-        type_slug: str,
-        finest_block_m: float,
-        output_paths: Sequence[Path],
-        include_observation: str | None = None,
-        include_indicators: tuple[str, ...] = (),
-        indicator_scope: Collection[FeatureId] | None = None,
-    ) -> None:
-        """Stream a layer's overview levels, one EPSG:4326 FlatGeobuf each.
-
-        ``output_paths[i]`` aggregates features into square blocks of side
-        ``finest_block_m * 2**i`` (Web-Mercator meters, keyed on feature
-        centroids). A block's geometry is the union of its members, its
-        ``id``/``name`` come from one member (``min``), the observation is
-        averaged, and each indicator is averaged. Slugs whose definition
-        declares ``aggregation_method = 'weighted_mean'`` are weighted by the
-        members' ``population_total`` instead, falling back to the plain mean
-        where a block has no population, and a count takes its largest member
-        (:func:`block_rule`). These levels feed the pyramid
-        archive's overview zooms, whose per-tile cost is then bounded however
-        large the region is.
-
-        Each block is exactly four blocks of the level below, so an engine may
-        build a level from the one below it (from sums and counts, not from
-        means). Averages may then differ from a direct aggregation in the last
-        bits. The same database-native contract as ``export_layer_flatgeobuf``
-        applies, no path may already exist, and ``network`` is not supported.
         """
 
     def digest_current_features(self, *, feature_type_slug: str) -> str:
@@ -498,8 +372,6 @@ class FeatureRepository(Protocol):
         type_slug: str,
         output_path: Path,
         include_observation: str | None = None,
-        include_indicators: tuple[str, ...] = (),
-        indicator_scope: Collection[FeatureId] | None = None,
         file_metadata: Mapping[str, str] | None = None,
         include_attributes: tuple[str, ...] = (),
     ) -> None:
@@ -515,8 +387,7 @@ class FeatureRepository(Protocol):
         then id, which keeps a re-export of unchanged data byte-identical and
         gives each row group a compact extent.
 
-        No overview blocks: they are a tiling concern, and an analytical
-        reader wants native resolution. ``network`` raises
+        ``network`` raises
         ``ValueError`` — its geometry already lives in an immutable
         GeoParquet artifact, which a snapshot references rather than copies.
 
@@ -539,10 +410,7 @@ __all__ = [
     "FeatureRepository",
     "FeatureRow",
     "FeatureWrite",
-    "GridBlock",
-    "GridPyramidBuild",
     "PointFeatures",
     "SpatialFeature",
-    "TileIndicator",
     "block_rule",
 ]

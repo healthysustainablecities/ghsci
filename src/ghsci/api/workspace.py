@@ -215,8 +215,8 @@ def _layers(
 ) -> WorkspaceLayerArtifacts:
     generation = resolve_current_map_generation(control_plane, project_id)
     # The archives the generation really serves. The cache is keyed by
-    # generation, and a baked archive is republished under the SAME generation
-    # whenever its results are recomputed: this is what tells the two apart.
+    # generation, and archives land under it one layer at a time: this is what
+    # tells a complete manifest from a partial one.
     published = (
         published_archives(artifact_root / "tiles" / generation.data_generation)
         if generation is not None

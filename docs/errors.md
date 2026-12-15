@@ -133,8 +133,6 @@ A token that is unknown, expired or revoked is `invalid_credentials` (401), with
 | --- | --- | --- |
 | <a id="superseded_generation"></a>`superseded_generation` | 410 | The map generation in the URL has been replaced. Read the layers again for the current one. `context.current_generation`. |
 | <a id="tile_read_timeout"></a>`tile_read_timeout` | 503 | A map tile took too long to read. Retry after `Retry-After`. |
-| <a id="indicator_tile_invalid"></a>`indicator_tile_invalid` | 422 | The indicator cannot be drawn on these tiles: another grain, still computing, or a scenario overlay. |
-| <a id="grid_pyramid_unavailable"></a>`grid_pyramid_unavailable` | 409 | The grid cannot carry indicator values until the project's next run. |
 
 ## Timetables (GTFS)
 

@@ -16,7 +16,7 @@ on insert and ``ST_AsHEXWKB`` on read so the Pydantic surface
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -60,11 +60,8 @@ from ghsci.storage.interfaces.feature import (
     FeatureGeoJSONRow,
     FeatureRow,
     FeatureWrite,
-    GridBlock,
-    GridPyramidBuild,
     PointFeatures,
     SpatialFeature,
-    TileIndicator,
 )
 from ghsci.storage.interfaces.scenario import ScenarioRepository
 from ghsci.storage.row_mapping import feature_row
@@ -860,8 +857,6 @@ class DuckdbFeatureRepository:
         buffer: int = 64,
         simplify_tolerance_m: float | None = None,
         include_observation: str | None = None,
-        pyramid_key: str | None = None,
-        indicator: TileIndicator | None = None,
     ) -> bytes | None:
         """One MVT for a ``(z, x, y)`` slippy tile, or ``None`` for an empty tile.
 
@@ -879,31 +874,7 @@ class DuckdbFeatureRepository:
             buffer=buffer,
             simplify_tolerance_m=simplify_tolerance_m,
             include_observation=include_observation,
-            pyramid_key=pyramid_key,
-            indicator=indicator,
         )
-
-    def grid_pyramid_exists(self, *, pyramid_key: str) -> bool:
-        """Whether the grid block pyramid ``pyramid_key`` names is stored."""
-        return self._tiles.grid_pyramid_exists(pyramid_key=pyramid_key)
-
-    def build_grid_pyramid(
-        self, *, pyramid_key: str, scope: Collection[FeatureId] | None
-    ) -> GridPyramidBuild | None:
-        """Store the current grid's block pyramid (see the port)."""
-        return self._tiles.build_grid_pyramid(pyramid_key=pyramid_key, scope=scope)
-
-    def grid_block_rows(self, *, pyramid_key: str, z: int) -> list[GridBlock]:
-        """The stored blocks of one overview zoom, by block key."""
-        return self._tiles.grid_block_rows(pyramid_key=pyramid_key, z=z)
-
-    def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
-        """Indicator slugs available to bake as tile attributes for a layer."""
-        return self._tiles.baked_indicator_slugs(type_slug)
-
-    def baked_result_set_ids(self, slugs: tuple[str, ...]) -> dict[str, list[str]]:
-        """Bake-key material: current succeeded result_set ids per baked slug."""
-        return self._tiles.baked_result_set_ids(slugs)
 
     def export_layer_flatgeobuf(
         self,
@@ -911,35 +882,12 @@ class DuckdbFeatureRepository:
         type_slug: str,
         output_path: Path,
         include_observation: str | None = None,
-        include_indicators: tuple[str, ...] = (),
-        indicator_scope: Collection[FeatureId] | None = None,
     ) -> None:
         """Database-native, streaming build-plane export for PMTiles."""
         self._tiles.export_layer_flatgeobuf(
             type_slug=type_slug,
             output_path=output_path,
             include_observation=include_observation,
-            include_indicators=include_indicators,
-            indicator_scope=indicator_scope,
-        )
-
-    def export_layer_overviews_flatgeobuf(
-        self,
-        *,
-        type_slug: str,
-        finest_block_m: float,
-        output_paths: Sequence[Path],
-        include_observation: str | None = None,
-        include_indicators: tuple[str, ...] = (),
-        indicator_scope: Collection[FeatureId] | None = None,
-    ) -> None:
-        self._tiles.export_layer_overviews_flatgeobuf(
-            type_slug=type_slug,
-            finest_block_m=finest_block_m,
-            output_paths=output_paths,
-            include_observation=include_observation,
-            include_indicators=include_indicators,
-            indicator_scope=indicator_scope,
         )
 
     def export_layer_geoparquet(
@@ -948,8 +896,6 @@ class DuckdbFeatureRepository:
         type_slug: str,
         output_path: Path,
         include_observation: str | None = None,
-        include_indicators: tuple[str, ...] = (),
-        indicator_scope: Collection[FeatureId] | None = None,
         file_metadata: Mapping[str, str] | None = None,
         include_attributes: tuple[str, ...] = (),
     ) -> None:
@@ -958,8 +904,6 @@ class DuckdbFeatureRepository:
             type_slug=type_slug,
             output_path=output_path,
             include_observation=include_observation,
-            include_indicators=include_indicators,
-            indicator_scope=indicator_scope,
             file_metadata=file_metadata,
             include_attributes=include_attributes,
         )

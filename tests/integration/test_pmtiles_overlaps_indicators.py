@@ -5,12 +5,9 @@ chain and the first indicator. These tests pin the replacement contract at
 the orchestrator level (tile *content* is covered by
 ``test_pmtiles_materialization.py`` — the builder itself is unchanged):
 
-- GEOMETRY layers build while indicators run (the build stub refuses to finish
+- the archives build while indicators run (the build stub refuses to finish
   until it has watched the indicator task succeed, so the old inline ordering
   would deadlock-and-fail this test, not flake it);
-- layers that BAKE indicator values do the opposite — they must not start until
-  the indicator phase has committed, because the export reads ``is_current``
-  results and would otherwise publish tiles holding the previous run's numbers;
 - the run does not report terminal status until the build finished;
 - a failing build never fails the analysis run.
 """
@@ -96,18 +93,14 @@ def test_indicators_complete_while_tiles_build_and_run_waits_for_the_build(
     _, _, _, plane = backends
     build_finished_at: list[float] = []
     build_thread_name: list[str] = []
-    # (pass, whether the indicator phase had already committed on ENTRY).
-    entry_state: list[tuple[str, bool]] = []
+    # Whether the indicator phase had already committed on ENTRY.
+    entry_state: list[bool] = []
 
-    def overlap_stub(*, data_generation: str, specs: Any, **_kwargs: Any) -> list[Any]:
-        """Geometry pass: finish ONLY after the indicator task of this run
-        succeeded. Inline (pre-overlap) ordering runs it before indicators
-        start, so the poll below would exhaust its deadline and raise —
-        deterministic failure, not a timing flake.
-
-        Baked pass: record whether indicators were already done on entry. An
-        assertion here would be swallowed by the orchestrator's build-failure
-        guard, so the check is made by the test body instead."""
+    def overlap_stub(*, data_generation: str, **_kwargs: Any) -> list[Any]:
+        """Finish ONLY after the indicator task of this run succeeded. Inline
+        (pre-overlap) ordering runs it before indicators start, so the poll
+        below would exhaust its deadline and raise — deterministic failure, not
+        a timing flake."""
         build_thread_name.append(threading.current_thread().name)
         run_id = RunId(UUID(data_generation))
 
@@ -116,12 +109,7 @@ def test_indicators_complete_while_tiles_build_and_run_waits_for_the_build(
             indicator = [t for t in tasks if t.kind == "indicator_compute"]
             return bool(indicator) and all(t.status == "succeeded" for t in indicator)
 
-        if any(spec.bake_indicators for spec in specs):
-            entry_state.append(("baked", indicators_committed()))
-            build_finished_at.append(time.monotonic())
-            return []
-
-        entry_state.append(("geometry", indicators_committed()))
+        entry_state.append(indicators_committed())
         deadline = time.monotonic() + 30.0
         while time.monotonic() < deadline:
             if indicators_committed():
@@ -140,14 +128,10 @@ def test_indicators_complete_while_tiles_build_and_run_waits_for_the_build(
     run_returned_at = time.monotonic()
 
     assert final.status == "succeeded"
-    assert build_thread_name == ["pmtiles-materialize", "pmtiles-materialize"]
+    assert build_thread_name == ["pmtiles-materialize"]
     assert build_finished_at, "tile build never ran"
-    # Geometry overlapped: it entered before the indicator phase had committed.
-    assert entry_state[0] == ("geometry", False)
-    # Baked did NOT overlap. This is the correctness contract: entering early
-    # means exporting the PREVIOUS run's values into this generation's tiles,
-    # which paints stale numbers under breaks computed from the new ones.
-    assert entry_state[1] == ("baked", True)
+    # It overlapped: it entered before the indicator phase had committed.
+    assert entry_state == [False]
     # Terminal status waited for the build to finish.
     assert run_returned_at >= max(build_finished_at)
 
@@ -189,7 +173,6 @@ def test_indicator_phase_run_builds_tiles_into_the_resolved_generation(
             {
                 "data_generation": kwargs.get("data_generation"),
                 "thread": threading.current_thread().name,
-                "specs": kwargs.get("specs") or (),
             }
         )
         return []
@@ -224,17 +207,7 @@ def test_indicator_phase_run_builds_tiles_into_the_resolved_generation(
 
     assert final.status == "succeeded"
     assert final.kind == "indicator_computation"
-    # Two passes now — geometry (overlapping) then baked (after the join) — both
-    # into the workflow-resolved generation, both on the build thread.
-    assert [s["data_generation"] for s in seen] == [
-        "data-prep-phase-run-id",
-        "data-prep-phase-run-id",
-    ]
-    assert [s["thread"] for s in seen] == [
-        "pmtiles-materialize",
-        "pmtiles-materialize",
-    ]
-    assert [any(spec.bake_indicators for spec in s["specs"]) for s in seen] == [
-        False,
-        True,
+    # One pass, into the workflow-resolved generation, on the build thread.
+    assert seen == [
+        {"data_generation": "data-prep-phase-run-id", "thread": "pmtiles-materialize"}
     ]

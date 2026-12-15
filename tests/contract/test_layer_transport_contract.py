@@ -433,8 +433,8 @@ def test_manifest_prefers_matching_pmtiles_generation(
 def test_manifest_advertises_the_archive_revision_published_on_disk(
     project_backend: Any, tmp_path: Path
 ) -> None:
-    """A baked layer has one registered archive per revision, each describing
-    what IT carries; the manifest advertises the one the disk says is current.
+    """A layer has one registered archive per revision, each describing what
+    IT carries; the manifest advertises the one the disk says is current.
     (The registry is first-write-wins on the URI, so a single row rewritten in
     place kept describing its first build.)"""
     backend = project_backend
@@ -443,7 +443,7 @@ def test_manifest_advertises_the_archive_revision_published_on_disk(
         config_hash="a" * 64, apply_run_id=uuid4(), schema_version="b" * 12
     )
     first, second = "1" * 12, "2" * 12
-    for revision, baked in ((first, ["walkability"]), (second, ["greenspace"])):
+    for revision in (first, second):
         backend.file_asset.register_file_asset(
             source_id=None,
             ingestion_run_id=None,
@@ -454,10 +454,6 @@ def test_manifest_advertises_the_archive_revision_published_on_disk(
                 "type_slug": "sample_point",
                 "data_generation": generation.data_generation,
                 "revision": revision,
-                "baked_indicators": baked,
-                "bake_inputs": {
-                    "result_sets": {slug: [f"rs-{slug}"] for slug in baked}
-                },
                 "maxzoom": 14,
             },
         )
@@ -473,11 +469,10 @@ def test_manifest_advertises_the_archive_revision_published_on_disk(
         [layer] = manifest.layers
         return layer
 
-    for revision, baked in ((first, ["walkability"]), (second, ["greenspace"])):
+    for revision in (first, second):
         layer = advertised({"sample_point": revision})
         assert layer.pmtiles_url is not None
         assert layer.pmtiles_url.endswith(f"?v={generation.version}&r={revision}")
-        assert layer.baked_result_sets == {slug: [f"rs-{slug}"] for slug in baked}
 
     # Neither is a plain archive, and a manifest built without disk knowledge
     # does not guess a revision.
@@ -489,44 +484,24 @@ def test_manifest_advertises_the_archive_revision_published_on_disk(
 def test_grid_cell_has_no_vector_tile_url(
     project_backend: Any, tmp_path: Path, monkeypatch: Any
 ) -> None:
-    """Population is a value raster at every size: no GeoJSON, no vector tiles and
-    no archive, even with a grid archive built and enough cells to promote a
-    GeoJSON layer to tiles (ADR 0027)."""
+    """Population is a value raster at every size: no GeoJSON and no vector
+    tiles, even with enough cells to promote a GeoJSON layer to tiles (ADR
+    0027)."""
     from ghsci.api import layers_service
 
     backend = project_backend
     _seed(backend)
-    generation = MapGeneration(
-        config_hash="a" * 64, apply_run_id=uuid4(), schema_version="b" * 12
-    )
-    backend.file_asset.register_file_asset(
-        source_id=None,
-        ingestion_run_id=None,
-        zone="serving",
-        storage_uri=(Path("/tmp") / "grid_cell.pmtiles").as_uri(),
-        format="pmtiles",
-        metadata_json={
-            "type_slug": "grid_cell",
-            "data_generation": generation.data_generation,
-            "maxzoom": 14,
-        },
-    )
     monkeypatch.setattr(layers_service, "GEOJSON_MAX_FEATURES", 1)
 
     manifest = build_layers_manifest(
-        backend,
-        project_id=ProjectId(uuid4()),
-        generation=generation,
-        tile_revisions={"grid_cell": None},
-        artifact_root=tmp_path,
+        backend, project_id=ProjectId(uuid4()), artifact_root=tmp_path
     )
     grid = {entry.type_slug: entry for entry in manifest.layers}["grid_cell"]
     assert grid.transport == "raster"
     assert grid.geojson_url is None
     assert grid.tile_url_template is None
     assert grid.pmtiles_url is None
-    assert grid.baked_result_sets == {}
-    assert (grid.maxzoom, grid.native_min_zoom) == (None, None)
+    assert grid.maxzoom is None
 
 
 @pytest.mark.contract
@@ -547,8 +522,6 @@ def test_manifest_zoom_ceiling_without_an_archive(
     assert by_slug["sample_point"].maxzoom == MAX_TILE_ZOOM
     assert by_slug["region"].transport == "geojson"
     assert by_slug["region"].maxzoom is None
-    assert by_slug["sample_point"].native_min_zoom is None
-    assert by_slug["region"].native_min_zoom is None
 
 
 @pytest.mark.contract
@@ -705,88 +678,3 @@ def test_read_layer_tile_network(project_backend: Any, tmp_path: Path) -> None:
     assert len(tile) > 0
     empty = backend.feature.read_layer_tile(type_slug="network", z=12, x=0, y=0)
     assert empty is None
-
-
-@pytest.mark.contract
-def test_a_dynamic_grid_tile_aggregates_below_its_native_zoom(
-    project_backend: Any,
-) -> None:
-    """The fallback owes the same bound the archive does.
-
-    Unbounded, this path serves every feature in the region: measured in
-    production while archives were missing, 36.7 MB and 11.7 s for one z8 grid
-    tile. Below ``PYRAMID_NATIVE_Z`` the tile now carries aggregated blocks —
-    the same representation ``export_layer_flatgeobuf`` builds for the archive,
-    so a map looks the same whichever path served it.
-    """
-    from ghsci.spatial.pmtiles import PYRAMID_NATIVE_Z
-
-    backend = project_backend
-    _seed(backend)
-
-    overview = backend.feature.read_layer_tile(type_slug="grid_cell", z=0, x=0, y=0)
-    native = backend.feature.read_layer_tile(
-        type_slug="grid_cell",
-        z=PYRAMID_NATIVE_Z,
-        x=(1 << PYRAMID_NATIVE_Z) // 2,
-        y=(1 << PYRAMID_NATIVE_Z) // 2,
-    )
-
-    assert isinstance(overview, bytes) and overview
-    # The native zoom is untouched by the pyramid — features stay individually
-    # addressable exactly where a user can inspect them.
-    assert native is None or isinstance(native, bytes)
-
-
-@pytest.mark.contract
-def test_an_aggregated_tile_of_disjoint_cells_uses_the_fast_dissolve(
-    project_backend: Any,
-) -> None:
-    """Adjacent-but-disjoint cells — the shape a real grid has.
-
-    Every other aggregate-tile test seeds COINCIDENT cells, which on Postgres
-    always trips ST_CoverageUnion's overlap error into the ST_Union fallback —
-    so the fast path's output had never met the ST_Transform that follows it,
-    and its dropped SRID (ST_CoverageUnion returns 0 where ST_Union preserves
-    the input's) shipped unseen and failed on the first real city. This seed
-    is a valid coverage, so the fast dissolve itself must produce the tile.
-    """
-    backend = project_backend
-    ftype, src, run = _seed_types_only(backend)
-    backend.feature.bulk_insert_features(
-        [
-            _feature_write_at(
-                ftype_id=ftype,
-                src_id=src,
-                run_id=run,
-                record_ref=f"cell-{index}",
-                x0=float(index),
-            )
-            for index in range(2)
-        ]
-    )
-
-    tile = backend.feature.read_layer_tile(type_slug="grid_cell", z=0, x=0, y=0)
-
-    assert isinstance(tile, bytes)
-    assert len(tile) > 0
-
-
-@pytest.mark.contract
-def test_an_aggregated_tile_still_carries_a_real_feature_id(
-    project_backend: Any,
-) -> None:
-    """Blocks keep one member's real id, so the client's feature-state value
-    join and hover keep resolving at overview zooms. A synthetic id would render
-    a choropleth that silently colours nothing."""
-    backend = project_backend
-    _seed(backend)
-    grid = backend.feature.list_current_features(feature_type_slug="grid_cell")
-    real_ids = {str(f.id).encode() for f in grid}
-
-    tile = backend.feature.read_layer_tile(type_slug="grid_cell", z=0, x=0, y=0)
-
-    assert isinstance(tile, bytes)
-    assert any(fid in tile for fid in real_ids), (
-        "no real feature id survived aggregation"
-    )

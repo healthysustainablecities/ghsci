@@ -565,8 +565,7 @@ class AnalysisStateService:
             # started and its indicator phase is still to come. The previous
             # results must not read as current or merely stale meanwhile. The
             # project database is readable again before the indicator phase is
-            # readied (1-6 s measured locally, longer while a large grid's block
-            # pyramid is joined), and a map that paints stale results showed the
+            # readied (1-6 s measured locally), and a map that paints stale results showed the
             # old choropleth there, between a blank one and the new one.
             replacing_indicators = status_of.get(_INDICATOR_PHASE) in (
                 "pending",

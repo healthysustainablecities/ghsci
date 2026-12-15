@@ -299,7 +299,7 @@ def test_dynamic_tile_version_must_be_the_current_generation(tmp_path: Path) -> 
         app.state.control_plane.project_config.save_intent(pid, _config())
         _seed_features(backend, pid)
         client = TestClient(app)
-        url = f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt"
+        url = f"/api/v1/projects/{pid}/tiles/region/0/0/0.mvt"
 
         superseded = _build_generation(backend, app.state.control_plane, pid)
         current = _build_generation(backend, app.state.control_plane, pid)
@@ -361,13 +361,13 @@ def test_a_tile_read_timeout_is_a_retryable_503_that_is_never_cached(
         _seed_features(backend, pid)
         client = TestClient(app)
         generation = _build_generation(backend, app.state.control_plane, pid)
-        url = f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt?v={generation.version}"
+        url = f"/api/v1/projects/{pid}/tiles/region/0/0/0.mvt?v={generation.version}"
 
         feature_repo = backend.open_project_backend(pid).feature
         original_read = feature_repo.read_layer_tile
 
         def _timed_out(**kwargs: Any) -> bytes | None:
-            raise TileReadTimeout("tile grid_cell/0/0/0 exceeded 1 ms")
+            raise TileReadTimeout("tile region/0/0/0 exceeded 1 ms")
 
         monkeypatch.setattr(feature_repo, "read_layer_tile", _timed_out)
         slow = client.get(url)
@@ -408,7 +408,7 @@ def test_the_sqlite_tile_store_serves_the_tile_the_file_cache_served(
         client = TestClient(app)
         generation = _build_generation(backend, app.state.control_plane, pid)
         urls = [
-            f"/api/v1/projects/{pid}/tiles/grid_cell/{tile}.mvt?v={generation.version}"
+            f"/api/v1/projects/{pid}/tiles/region/{tile}.mvt?v={generation.version}"
             for tile in ("0/0/0", "5/0/0")
         ]
 
@@ -446,180 +446,6 @@ def test_the_sqlite_tile_store_serves_the_tile_the_file_cache_served(
         assert statuses == [200, 200, 204, 204]
         assert served["store"][0][1]  # a real, non-empty MVT
         assert [row[5] for row in served["store"]] == ["db", 'cache;desc="hit"'] * 2
-
-
-@pytest.mark.integration
-def test_an_overview_grid_tile_reads_the_stored_pyramid(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Below the native zoom the route hands the read the current grid's stored
-    pyramid, so the blocks are read rather than rebuilt from the cells; with no
-    pyramid stored it hands none, and the read builds them as before."""
-    from ghsci.spatial.grid_pyramid import current_grid_pyramid, ensure_grid_pyramid
-
-    with duckdb_backend(tmp_path) as backend:
-        app = attach_workflow_plane(
-            create_app(backend, control_plane=make_control_plane(tmp_path))
-        )
-        pid = ProjectId(uuid4())
-        app.state.control_plane.project_config.save_intent(pid, _config())
-        _seed_features(backend, pid)
-        client = TestClient(app)
-        project_backend = backend.open_project_backend(pid)
-        feature_repo = project_backend.feature
-        original_read = feature_repo.read_layer_tile
-        keys: list[str | None] = []
-
-        def _recorded(**kwargs: Any) -> bytes | None:
-            keys.append(kwargs.get("pyramid_key"))
-            return original_read(**kwargs)
-
-        monkeypatch.setattr(feature_repo, "read_layer_tile", _recorded)
-        url = f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt"
-
-        assert client.get(url).status_code in (200, 204)
-        ensure_grid_pyramid(project_backend)
-        assert client.get(url).status_code in (200, 204)
-        native = client.get(f"/api/v1/projects/{pid}/tiles/grid_cell/12/0/0.mvt")
-        assert native.status_code in (200, 204)
-
-        assert keys == [None, current_grid_pyramid(project_backend), None]
-
-
-def _seed_indicator(pb: Any, *, slug: str, grain: str, value: float) -> UUID:
-    """One succeeded, published result set giving every current grid cell
-    ``value``; returns its id."""
-    from ghsci.storage.ids import (
-        ConfigSnapshotId,
-        IndicatorResultGenerationId,
-        TaskId,
-    )
-    from ghsci.storage.interfaces.indicator_catalog import (
-        CatalogManifest,
-        IndicatorDefinitionRow,
-    )
-    from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
-
-    pb.indicator_catalog.sync(
-        CatalogManifest(
-            definitions=[
-                IndicatorDefinitionRow(
-                    slug=slug,
-                    name=slug,
-                    version="v1",
-                    status="active",
-                    computation_kind="direct",
-                    implementation_ref=f"ghsci.indicators:{slug}",
-                    result_grain=grain,
-                    value_type="numeric",
-                    synced_at=datetime.now(UTC),
-                )
-            ],
-            inputs=[],
-            dependencies=[],
-            manifest_hash=f"h-{uuid4().hex[:6]}",
-        )
-    )
-    rs = pb.indicator_result.open_result_set(
-        indicator_slug=slug,
-        task_run_id=TaskId(uuid4()),
-        scenario_id=None,
-        network_mode="walking",
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        parameters_hash="h",
-        parameters_json={},
-        input_fingerprint=f"fp-{slug}",
-        code_version="test",
-    )
-    cells = pb.feature.list_current_features(feature_type_slug="grid_cell")
-    pb.indicator_result.write_results_and_complete(
-        rs.id,
-        [
-            IndicatorResultRow(
-                result_set_id=rs.id,
-                feature_id=cell.id,
-                value_type="numeric",
-                value_numeric=value,
-                computed_at=datetime.now(UTC),
-            )
-            for cell in cells
-        ],
-        completed_at=datetime.now(UTC),
-    )
-    published = pb.indicator_result.current_succeeded_sets_by_slug(
-        network_mode="walking"
-    )
-    published[slug] = rs
-    pb.indicator_result.publish_generation(
-        generation_id=IndicatorResultGenerationId(uuid4()),
-        scenario_id=None,
-        network_mode="walking",
-        config_snapshot_id=rs.config_snapshot_id,
-        result_set_ids=[item.id for item in published.values()],
-        published_at=datetime.now(UTC),
-    )
-    return UUID(str(rs.id))
-
-
-@pytest.mark.integration
-def test_a_grid_tile_carries_an_indicator_it_is_asked_for(tmp_path: Path) -> None:
-    """``?indicator=`` paints from the tile: the value rides as an attribute
-    named by the slug, each result set has a cache entry of its own, and what a
-    grid tile cannot carry is refused with the reason rather than drawn blank."""
-    from ghsci.spatial.grid_pyramid import ensure_grid_pyramid
-    from tests._support.mvt import decode
-
-    with duckdb_backend(tmp_path) as backend:
-        app = attach_workflow_plane(
-            create_app(backend, control_plane=make_control_plane(tmp_path))
-        )
-        cache = _RecordingCache()
-        app.state.map_tile_cache = cache
-        pid = ProjectId(uuid4())
-        app.state.control_plane.project_config.save_intent(pid, _config())
-        _seed_features(backend, pid)
-        pb = backend.open_project_backend(pid)
-        walk = _seed_indicator(pb, slug="walkability", grain="grid_cell", value=42.0)
-        food = _seed_indicator(pb, slug="fresh_food", grain="grid_cell", value=7.0)
-        regional = _seed_indicator(pb, slug="city_mean", grain="region", value=1.0)
-        client = TestClient(app)
-        generation = _build_generation(backend, app.state.control_plane, pid)
-        base = (
-            f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt?v={generation.version}"
-        )
-
-        # No stored pyramid yet: the map is told why, and nothing is cached.
-        missing = client.get(f"{base}&indicator={walk}")
-        assert missing.status_code == 409, missing.text
-        assert missing.json()["code"] == "grid_pyramid_unavailable"
-        assert cache.store == {}
-
-        ensure_grid_pyramid(pb)
-        native = f"/api/v1/projects/{pid}/tiles/grid_cell/12/2048/2047.mvt?v={generation.version}"
-        for rsid, slug, value in (
-            (walk, "walkability", 42.0),
-            (food, "fresh_food", 7.0),
-        ):
-            for url in (f"{base}&indicator={rsid}", f"{native}&indicator={rsid}"):
-                response = client.get(url)
-                assert response.status_code == 200, response.text
-                assert response.headers["cache-control"].endswith("immutable")
-                served = decode(response.content)["grid_cell"]
-                assert served and all(p[slug] == value for p in served), (slug, url)
-        # One entry per tile AND result set: a recompute's new id is a new tile.
-        assert len(cache.store) == 4
-
-        unknown = client.get(f"{base}&indicator={uuid4()}")
-        assert unknown.status_code == 404, unknown.text
-        for url in (
-            f"{base}&indicator={regional}",
-            f"/api/v1/projects/{pid}/tiles/region/0/0/0.mvt?indicator={walk}",
-            f"{base}&indicator={walk}&scenario_id={uuid4()}",
-        ):
-            refused = client.get(url)
-            assert refused.status_code == 422, (url, refused.text)
-            assert refused.json()["code"] == "indicator_tile_invalid"
-        assert len(cache.store) == 4
 
 
 @pytest.mark.integration
@@ -687,7 +513,7 @@ def test_layer_geojson_returns_feature_collection(
             return r.status_code
 
         def _tile() -> int:
-            r = client.get(f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt")
+            r = client.get(f"/api/v1/projects/{pid}/tiles/region/0/0/0.mvt")
             assert r.status_code in (200, 204), r.text
             return r.status_code
 
@@ -698,7 +524,7 @@ def test_layer_geojson_returns_feature_collection(
 
         # --- MVT tile endpoint (same backend) ---
         # z0/0/0 covers the whole world → the seeded unit-square cells.
-        tile = client.get(f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt")
+        tile = client.get(f"/api/v1/projects/{pid}/tiles/region/0/0/0.mvt")
         assert tile.status_code == 200, tile.text
         assert tile.headers["content-type"] == "application/vnd.mapbox-vector-tile"
         assert len(tile.content) > 0
@@ -719,7 +545,7 @@ def test_layer_geojson_returns_feature_collection(
         monkeypatch.setattr(feature_repo, "read_layer_tile", _counted_read)
         generation = _build_generation(backend, app.state.control_plane, pid)
         versioned_url = (
-            f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt?v={generation.version}"
+            f"/api/v1/projects/{pid}/tiles/region/0/0/0.mvt?v={generation.version}"
         )
         first_versioned = client.get(versioned_url)
         second_versioned = client.get(versioned_url)
@@ -729,12 +555,16 @@ def test_layer_geojson_returns_feature_collection(
         assert first_versioned.headers["cache-control"].endswith("immutable")
 
         # A far tile has no features → 204.
-        empty = client.get(f"/api/v1/projects/{pid}/tiles/grid_cell/5/0/0.mvt")
+        empty = client.get(f"/api/v1/projects/{pid}/tiles/region/5/0/0.mvt")
         assert empty.status_code == 204
         # Unknown layer → 404 problem+json.
         bad = client.get(f"/api/v1/projects/{pid}/tiles/not_a_layer/0/0/0.mvt")
         assert bad.status_code == 404
         assert bad.json()["code"] == "not_found"
+        # Population is drawn from its value raster, never as vector tiles.
+        raster = client.get(f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt")
+        assert raster.status_code == 404
+        assert raster.json()["code"] == "not_found"
     finally:
         backend.close()
 

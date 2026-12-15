@@ -992,10 +992,10 @@ class PostgresIndicatorResultRepository:
 
         A project's partition is created empty with the project, and the
         planner keeps believing that until an autoanalyze happens to come
-        round. The tile bake reads these rows the moment the indicator phase
+        round. Publication reads these rows the moment the indicator phase
         ends, so it plans against an empty relation and picks a shape that is
         right for zero rows and catastrophic for a city's worth: measured on
-        the deployment, ``baked_indicator_slugs`` was planned at 09:19:32 with
+        the deployment, the former tile bake's slug query was planned at 09:19:32 with
         no statistics for a 149,982-row partition, autoanalyze arrived 32
         seconds too late, and the query was still burning CPU 4m40s later —
         the same statement takes 193 ms once the statistics exist.

@@ -65,6 +65,4 @@ def test_an_interpolated_attribute_is_one_whole_identifier(name: str) -> None:
     let ``"population_total\\n"`` through as a column name."""
     reader = DuckdbTileReader(duckdb.connect())
     with pytest.raises(ValueError, match="invalid observation attribute"):
-        reader._layer_projection("grid_cell", name, ())  # noqa: SLF001
-    with pytest.raises(ValueError, match="invalid indicator slug"):
-        reader._layer_projection("grid_cell", None, (name,))  # noqa: SLF001
+        reader._layer_projection("grid_cell", name)  # noqa: SLF001

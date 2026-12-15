@@ -7,23 +7,19 @@ build that silently drops the densest population cells still produces a valid
 archive that renders beautifully and no longer sums to the region's population.
 
 The contract (see ``FeaturePolicy``): tiles are complete wherever they fit the
-budget; over-budget tiles degrade by representation (aggregate blocks for the
-grid pyramid, densest-first thinning for points) and every emitted feature
+budget; over-budget tiles degrade by representation (densest-first thinning
+for points) and every emitted feature
 keeps its real ``id`` property so hover resolves at every zoom.
 """
 
 from __future__ import annotations
 
-import dataclasses
 from pathlib import Path
 
 import pytest
 
 from ghsci.spatial.pmtiles import (
     DEFAULT_TILE_BUILDS,
-    MAX_CONCURRENT_LAYER_BUILDS,
-    PYRAMID_DIVISOR,
-    PYRAMID_NATIVE_Z,
     TileBuildSpec,
     TippecanoeUnavailableError,
     _publish_revision,
@@ -33,68 +29,25 @@ from ghsci.spatial.pmtiles import (
     archive_name,
     layer_log_extra,
     published_archives,
-    pyramid_block_m,
 )
 
 pytestmark = [pytest.mark.unit]
 
 _DROP_FLAGS = ("--drop-densest-as-needed", "--extend-zooms-if-still-dropping")
 
-# What a pyramid stage must pass: its input was already aggregated to fit, so
-# tippecanoe's own ceilings stay lifted and nothing may be dropped. The first
-# two lift the per-tile ceilings; --drop-rate=1 disarms point thinning, which
-# is independent of any ceiling. Asserting only the ceilings is how a layer
-# once shipped as "complete" while showing 863 of 33,598 points at z10.
-_NO_LOSS_FLAGS = ("--no-feature-limit", "--no-tile-size-limit", "--drop-rate=1")
 
-
-def _command(spec: TileBuildSpec, **kwargs) -> list[str]:
+def _command(spec: TileBuildSpec) -> list[str]:
     return _tippecanoe_command(
         executable="tippecanoe",
         source=Path("in.fgb"),
         output=Path("out.pmtiles"),
         spec=spec,
-        **kwargs,
     )
 
 
 def _spec(type_slug: str) -> TileBuildSpec:
     [spec] = [s for s in DEFAULT_TILE_BUILDS if s.type_slug == type_slug]
     return spec
-
-
-def test_grid_cells_build_as_a_pyramid_with_no_stage_losses() -> None:
-    """Grid overview zooms are fed pre-aggregated blocks, so no tippecanoe
-    stage may drop anything: a dropped block tears a visible hole in the
-    choropleth, and a dropped native cell deletes people from the map.
-
-    Measured on Rome (268,270 cells): coalescing instead of aggregating cannot
-    work — merged features keep their vertices, so the z7 tile bottoms out at
-    3.4 MB over any budget and tippecanoe exits 100.
-    """
-    spec = _spec("grid_cell")
-    assert spec.feature_policy == "pyramid"
-    command = _command(spec, zoom_range=(7, 7))
-    assert not [flag for flag in _DROP_FLAGS if flag in command]
-    assert [flag for flag in _NO_LOSS_FLAGS if flag not in command] == []
-    # A block smaller than a pixel is still a block: the dynamic route serves
-    # it, so the archive must carry it rather than fold it into a square.
-    assert "--no-tiny-polygon-reduction" in command
-    # Shared cell borders must simplify consistently or seams flicker.
-    assert "--detect-shared-borders" in command
-    # The budget is met by aggregation at export, never by a byte ceiling.
-    assert not any(flag.startswith("--maximum-tile-bytes") for flag in command)
-
-
-def test_pyramid_blocks_track_tile_span_and_native_switch_is_city_independent() -> None:
-    """Block side halves per zoom (fixed ~4 px on screen), which is what makes
-    the worst tile city-size independent; native cells take over at a zoom
-    where a 100 m grid fits any tile (z12 tile span ≈ 7.7 km ⇒ ≈3.7k cells)."""
-    assert PYRAMID_DIVISOR == 128
-    assert PYRAMID_NATIVE_Z == 12
-    for zoom in range(0, PYRAMID_NATIVE_Z - 1):
-        assert pyramid_block_m(zoom) == pytest.approx(2 * pyramid_block_m(zoom + 1))
-    assert pyramid_block_m(0) == pytest.approx(40_075_016.686 / 128)
 
 
 def test_sample_points_are_complete_wherever_the_budget_allows() -> None:
@@ -149,14 +102,6 @@ def test_zoom_bounds_reach_the_command() -> None:
     assert "--maximum-zoom=11" in command
 
 
-def test_zoom_range_override_narrows_a_pyramid_stage() -> None:
-    """Pyramid stages build one zoom each; the override must reach the command
-    without touching the spec (whose range the manifest metadata records)."""
-    command = _command(_spec("grid_cell"), zoom_range=(5, 5))
-    assert "--minimum-zoom=5" in command
-    assert "--maximum-zoom=5" in command
-
-
 def test_stale_staged_temps_are_swept_but_published_archives_survive(
     tmp_path: Path,
 ) -> None:
@@ -194,7 +139,7 @@ def test_layer_metrics_actually_survive_the_structured_log_formatter() -> None:
     from ghsci.observability import JsonLogFormatter
 
     extra = layer_log_extra(
-        spec=_spec("grid_cell"),
+        spec=_spec("sample_point"),
         export_s=1.25,
         build_s=8.5,
         archive_bytes=59_662_336,
@@ -213,17 +158,10 @@ def test_layer_metrics_actually_survive_the_structured_log_formatter() -> None:
     payload = json.loads(JsonLogFormatter().format(record))
 
     assert payload["event"] == "pmtiles_layer_built"
-    assert payload["operation"] == "grid_cell"
+    assert payload["operation"] == "sample_point"
     assert payload["duration_ms"] == 9750
     assert payload["stage_seconds"] == {"export": 1.25, "build": 8.5}
     assert payload["output_bytes"] == 59_662_336
-
-
-def test_layer_builds_are_capped_so_peaks_do_not_stack() -> None:
-    """Each in-flight layer holds a DuckDB export and a tippecanoe process, and
-    the build shares the machine with the indicator computation that started
-    it. The cap is what keeps three metro-scale peaks from landing at once."""
-    assert MAX_CONCURRENT_LAYER_BUILDS < len(DEFAULT_TILE_BUILDS)
 
 
 def test_a_tippecanoe_too_old_for_pmtiles_is_named_not_swallowed(tmp_path) -> None:
@@ -259,7 +197,7 @@ def test_an_unreadable_version_banner_does_not_block_a_working_box(tmp_path) -> 
     _require_pmtiles_support(str(fake))  # must not raise
 
 
-# ---- bake keying + generation retention ----
+# ---- archive revisions + generation retention ----
 
 
 def _archive(directory: Path, slug: str, revision: str | None) -> Path:
@@ -272,10 +210,9 @@ def _files(directory: Path) -> list[str]:
     return sorted(p.name for p in directory.iterdir())
 
 
-def test_only_a_baked_archive_carries_a_revision_in_its_name() -> None:
-    """The name is what an immutable URL promises the bytes of. Geometry never
-    changes within a generation, so it keeps one name; derived data gets a new
-    one every time it is derived."""
+def test_an_archive_name_carries_its_revision() -> None:
+    """The name is what an immutable URL promises the bytes of: new inputs are
+    a new name. A plain name is what generations built before revisions hold."""
     assert archive_name("network", None) == "network.pmtiles"
     assert archive_name("grid_cell", "0123456789ab") == "grid_cell.0123456789ab.pmtiles"
 
@@ -316,7 +253,7 @@ def test_returning_to_an_earlier_revision_repoints_without_a_rebuild(
     ]
 
 
-def test_with_nothing_to_bake_the_plain_archive_is_current_again(
+def test_the_plain_archive_can_be_current_again(
     tmp_path: Path,
 ) -> None:
     plain = _archive(tmp_path, "grid_cell", None)
@@ -403,77 +340,3 @@ def test_prune_never_deletes_the_current_generation_even_if_old(
 
     _prune_old_generations(tiles, current="gen-current-but-old", keep=2)
     assert (tiles / "gen-current-but-old").is_dir()
-
-
-# ---- the bake never claims what it did not check ----
-
-
-class _Backend:
-    """Minimal stand-in for the project backend's discovery surface."""
-
-    def __init__(self, slugs: object) -> None:
-        self._slugs = slugs
-        self.feature = self
-
-    def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
-        if isinstance(self._slugs, Exception):
-            raise self._slugs
-        return self._slugs  # type: ignore[return-value]
-
-
-def _bake_spec(bake: bool) -> TileBuildSpec:
-    grid = _spec("grid_cell")
-    return grid if bake else dataclasses.replace(grid, bake_indicators=False)
-
-
-def test_no_bakeable_indicators_is_an_answer_not_a_failure() -> None:
-    """A project that has computed nothing yet bakes nothing, quietly."""
-    from ghsci.spatial.pmtiles import bakeable_slugs
-
-    assert bakeable_slugs(_Backend(()), _bake_spec(bake=True)) == ()
-    # A layer that never bakes does not even ask.
-    assert (
-        bakeable_slugs(_Backend(RuntimeError("must not be called")), _bake_spec(False))
-        == ()
-    )
-
-
-def test_discovery_failure_is_raised_not_reported_as_none() -> None:
-    """The bug behind the 2026-09-11 map: a cancelled discovery query was
-    swallowed and the archive's manifest then stated the project had no
-    bakeable indicators. Downstream that is indistinguishable from the truth,
-    and below the native zoom it paints one cell's value over a whole block.
-    Failing here costs one layer its archive; guessing cost the map its
-    meaning."""
-    from ghsci.spatial.pmtiles import bakeable_slugs
-
-    boom = RuntimeError("canceling statement due to user request")
-    with pytest.raises(RuntimeError, match="canceling statement"):
-        bakeable_slugs(_Backend(boom), _bake_spec(bake=True))
-
-
-def test_the_cap_keeps_the_metrics_the_picker_lists_first() -> None:
-    """The archive holds at most ``MAX_BAKED_INDICATORS`` columns. Taking the first
-    that many by NAME let nine ``grid_dest_count_*`` maps push the access maps and
-    population density out of the archive, onto the slower dynamic route. The cap
-    now follows the picker: topic, then label, so what is left out is what sits
-    furthest down the list; a slug no published metric shows comes last."""
-    from ghsci.indicators import builtins  # noqa: F401
-    from ghsci.indicators.metrics import published_metrics
-    from ghsci.spatial.pmtiles import MAX_BAKED_INDICATORS, bakeable_slugs
-
-    picker = [
-        g.slug for m in published_metrics() for g in m.grains if g.grain == "grid_cell"
-    ]
-    assert len(picker) > MAX_BAKED_INDICATORS
-    discovered = (*sorted(picker), "zz_unpublished")
-    baked = bakeable_slugs(_Backend(discovered), _bake_spec(bake=True))
-
-    assert baked == tuple(picker[:MAX_BAKED_INDICATORS])
-    for headline in (
-        "pct_access_500m_fresh_food_market_score",
-        "pct_access_500m_pt_any_score",
-        "population_per_sqkm",
-    ):
-        assert headline in baked
-    assert "zz_unpublished" not in baked

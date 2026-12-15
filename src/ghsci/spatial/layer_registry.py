@@ -87,8 +87,6 @@ class LayerStyle(BaseModel):
     """For a ``raster`` layer: the band of the layer's file that is drawn, by the
     name the layer's feature lists it under (``bands``)."""
     value_unit: ValueUnit | None = None
-    value_scale: int = 1
-    """A raster's values travel as 16-bit integers: the value times this."""
 
 
 # Paint order via ``z_index``: polygons low, points/lines high so dense point
@@ -187,7 +185,6 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         scenario_aware=False,
         raster_band="ndvi",
         value_unit="ndvi",
-        value_scale=10_000,
     ),
     "landsat_hot_season": LayerStyle(
         name="Surface temperature, hot season",
@@ -200,7 +197,6 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         scenario_aware=False,
         raster_band="lst",
         value_unit="celsius",
-        value_scale=100,
     ),
     "s2_hot_season": LayerStyle(
         name="Built-up, hot season",
@@ -213,7 +209,6 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         scenario_aware=False,
         raster_band="ndbi",
         value_unit="index",
-        value_scale=10_000,
     ),
 }
 

@@ -4,8 +4,6 @@
   counts; data-readiness signal).
 - ``GET /api/v1/projects/{id}/layers/{type_slug}/geojson`` — a GeoJSON
   FeatureCollection for a ``geojson``-transport layer.
-- ``GET /api/v1/projects/{id}/layers/{type_slug}/raster`` — one band's values
-  for a ``raster``-transport layer (a satellite composite).
 
 ``async def`` endpoints: every DuckDB read runs through the app-owned DB
 execution gate (``get_db_gate``), off the event loop and bounded, so a busy
@@ -14,15 +12,12 @@ analysis run can't wedge or starve these reads.
 
 from __future__ import annotations
 
-import functools
 import hashlib
 import logging
 import time
-from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
-import anyio
 from fastapi import APIRouter, Query, Request, Response, status
 from fastapi import Path as PathParameter
 from starlette.responses import FileResponse
@@ -32,27 +27,19 @@ from ghsci.api.attribution import published_credits
 from ghsci.api.bbox import BBoxDep
 from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.downloads import geojson_file, immutable_file
-from ghsci.api.errors import (
-    GridPyramidUnavailableError,
-    IndicatorTileRequestError,
-    SupersededGenerationError,
-    TileUnavailableError,
-)
+from ghsci.api.errors import SupersededGenerationError, TileUnavailableError
 from ghsci.api.etag import (
     PRIVATE_IMMUTABLE,
     PRIVATE_REVALIDATE,
     etagged_json,
 )
-from ghsci.api.layer_raster import LayerRaster, layer_raster
 from ghsci.api.layers_service import (
     DEFAULT_FEATURE_CAP,
-    RASTER_KEY_LENGTH,
     LastRun,
     LayersManifestResponse,
     build_layers_manifest,
     feature_collection,
     manifest_cache_miss,
-    raster_file,
 )
 from ghsci.api.map_generation import (
     MapGeneration,
@@ -69,19 +56,11 @@ from ghsci.api.project_db import (
 )
 from ghsci.api.vocabulary import LocaleDep, localized_layer_names
 from ghsci.launch.run_launcher import resolve_paths
-from ghsci.spatial.grid_pyramid import current_grid_pyramid
 from ghsci.spatial.layer_registry import LAYER_REGISTRY, MAX_TILE_ZOOM, LayerStyle
-from ghsci.spatial.pmtiles import (
-    PYRAMID_LAYERS,
-    PYRAMID_NATIVE_Z,
-    REVISION_RE,
-    archive_name,
-    published_archives,
-)
+from ghsci.spatial.pmtiles import REVISION_RE, archive_name, published_archives
 from ghsci.storage.errors import NotFoundError, TileReadTimeout
-from ghsci.storage.ids import IndicatorResultSetId, ProjectId, ScenarioId
+from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import GlobalBackend
-from ghsci.storage.interfaces.feature import TileIndicator, block_rule
 
 router = APIRouter(prefix="/api/v1/projects", tags=["layers"])
 
@@ -401,54 +380,6 @@ async def get_layer_geojson(
 
 
 @router.get(
-    "/{project_id}/layers/{type_slug}/raster",
-    status_code=status.HTTP_200_OK,
-    response_model=LayerRaster,
-    responses=problem_responses(409),
-)
-async def get_layer_raster(
-    project_id: UUID,
-    type_slug: str,
-    request: Request,
-    version: Annotated[str | None, Query(alias="v", max_length=128)] = None,
-) -> Response:
-    """One band of a raster layer, for drawing: its values, its size and its corners
-    on the map (``layer_raster``). ``v`` is the key of the file the manifest named;
-    while it is still the layer's file the answer can be kept for good."""
-    style = _layer_or_404(type_slug, project_id)
-    if style.raster_band is None or style.value_unit is None:
-        raise NotFoundError(
-            f"layer {type_slug!r} is not a raster",
-            context={"type_slug": type_slug, "project_id": str(project_id)},
-        )
-    ensure_project_readable(request, project_id)
-    band_name, unit, scale = style.raster_band, style.value_unit, style.value_scale
-
-    def _read() -> dict[str, Any] | None:
-        return raster_file(open_project_backend_or_404(request, project_id), type_slug)
-
-    facts = await get_db_gate(request).run(_read, label="layers:raster") or {}
-    path = Path(str(facts.get("path") or ""))
-    bands = list(facts.get("bands") or [])
-    if not path.is_file() or band_name not in bands:
-        raise NotFoundError(
-            f"layer {type_slug!r} has no file to draw",
-            context={"type_slug": type_slug, "project_id": str(project_id)},
-        )
-    band = bands.index(band_name) + 1
-    # the warp is pure computation: off the event loop, and off the database gate
-    raster = await anyio.to_thread.run_sync(
-        functools.partial(layer_raster, path, band, scale=scale, unit=unit)
-    )
-    current = str(facts["layer_key"])[:RASTER_KEY_LENGTH]
-    return etagged_json(
-        raster.model_dump(mode="json"),
-        request,
-        cache_control=PRIVATE_IMMUTABLE if version == current else PRIVATE_REVALIDATE,
-    )
-
-
-@router.get(
     "/{project_id}/layers/{type_slug}/export",
     status_code=status.HTTP_200_OK,
     response_class=Response,
@@ -498,7 +429,6 @@ def _tile_cache_key(
     z: int,
     x: int,
     y: int,
-    indicator: UUID | None = None,
 ) -> str:
     """Fixed-size cache key for one immutable baseline build tile.
 
@@ -506,12 +436,7 @@ def _tile_cache_key(
     be minted from a version that has been validated, or an arbitrary ``?v=``
     would mint an arbitrary key and churn the cache at will.
     """
-    # A result set never changes its values, so its id makes the key exact:
-    # the generation alone does not move when indicators are recomputed.
-    identity = (
-        f"mvt-v2:{project_id}:{generation.version}:{type_slug}:{z}:{x}:{y}"
-        f":{indicator or '-'}"
-    )
+    identity = f"mvt-v2:{project_id}:{generation.version}:{type_slug}:{z}:{x}:{y}"
     return hashlib.sha256(identity.encode()).hexdigest()
 
 
@@ -624,31 +549,6 @@ async def _require_current_generation(
     await get_db_gate(request).run(_check, label="layers:tile-version")
 
 
-def _tile_indicator(project_backend: Any, result_set_id: UUID) -> TileIndicator:
-    """The result set a tile is asked to carry, checked as ``/values`` checks
-    it: it must be this project's (404 otherwise), of the grid's grain, and
-    finished. Its slug names the attribute; its aggregation method decides
-    whether an overview block weighs members by population, as the bake does."""
-    rs = project_backend.indicator_result.get_result_set(
-        IndicatorResultSetId(result_set_id)
-    )
-    definition = project_backend.indicator_catalog.get(rs.indicator_slug)
-    if definition.result_grain != "grid_cell":
-        raise IndicatorTileRequestError(
-            f"{rs.indicator_slug} is a {definition.result_grain} indicator, "
-            "not a grid_cell one"
-        )
-    if rs.status != "succeeded":
-        raise IndicatorTileRequestError(
-            f"result set {result_set_id} is {rs.status}, not succeeded"
-        )
-    return TileIndicator(
-        result_set_id=IndicatorResultSetId(result_set_id),
-        slug=rs.indicator_slug,
-        block=block_rule(definition.unit, definition.aggregation_method),
-    )
-
-
 @router.get(
     "/{project_id}/tiles/{type_slug}/{z}/{x}/{y}.mvt",
     status_code=status.HTTP_200_OK,
@@ -668,18 +568,13 @@ async def get_layer_tile(
     request: Request,
     scenario_id: Annotated[UUID | None, Query()] = None,
     version: Annotated[str | None, Query(alias="v", max_length=128)] = None,
-    indicator: Annotated[
-        UUID | None,
-        Query(
-            description="An indicator result set whose values the grid tile carries, "
-            "as an attribute named by its slug — the name the baked archive uses."
-        ),
-    ] = None,
 ) -> Response:
     style = _layer_or_404(type_slug, project_id)
-    if indicator is not None and (type_slug != "grid_cell" or scenario_id is not None):
-        raise IndicatorTileRequestError(
-            "indicator values ride the baseline grid_cell tiles only",
+    if style.transport_hint == "raster":
+        # drawn from its value raster (ADR 0027), never as vector tiles
+        raise NotFoundError(
+            f"layer {type_slug!r} is a raster",
+            context={"type_slug": type_slug, "project_id": str(project_id)},
         )
     # A versioned request is a claim about WHICH build's bytes are wanted, answered
     # with a year of immutability. Parse it before anything else — a malformed
@@ -697,7 +592,6 @@ async def get_layer_tile(
             z=z,
             x=x,
             y=y,
-            indicator=indicator,
         )
         # A HIT is bytes generated earlier under a version that passed validation
         # then — its own version — so serving it needs no revalidation. Only the
@@ -723,29 +617,9 @@ async def get_layer_tile(
         0.5 * 156_543.033_928_040_97 / (2**z) if type_slug == "network" else None
     )
 
-    # An overview grid tile reads the stored block pyramid when the current grid
-    # has one, instead of building its blocks from the cells.
-    pyramid_read = (
-        type_slug in PYRAMID_LAYERS and z < PYRAMID_NATIVE_Z and scenario_id is None
-    )
-
     def _read() -> tuple[bytes | None, float]:
         started = time.perf_counter()
         project_backend = open_project_backend_or_404(request, project_id)
-        tile_indicator = (
-            _tile_indicator(project_backend, indicator)
-            if indicator is not None
-            else None
-        )
-        pyramid_key = (
-            current_grid_pyramid(project_backend)
-            if pyramid_read or tile_indicator is not None
-            else None
-        )
-        if tile_indicator is not None and pyramid_key is None:
-            raise GridPyramidUnavailableError(
-                "the current grid has no stored block pyramid yet"
-            )
         tile = project_backend.feature.read_layer_tile(
             type_slug=type_slug,
             z=z,
@@ -754,8 +628,6 @@ async def get_layer_tile(
             scenario_id=ScenarioId(scenario_id) if scenario_id is not None else None,
             simplify_tolerance_m=simplify_tolerance_m,
             include_observation=choropleth_attr,
-            pyramid_key=pyramid_key,
-            indicator=tile_indicator,
         )
         elapsed_ms = (time.perf_counter() - started) * 1000
         return (bytes(tile) if tile is not None else None), elapsed_ms

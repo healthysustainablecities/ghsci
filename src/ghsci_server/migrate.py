@@ -41,9 +41,8 @@ Differences between the editions, and how each is handled:
   and friends, ``report_definition``) are NOT copied: they are derived from
   code and the server syncs them itself at startup. ``project_layers_manifest``
   is not copied either — it is a cache the API rebuilds lazily, and copying it
-  would only preserve staleness. Nor is the grid block pyramid
-  (``grid_cell_block``, ``grid_block``): the next run rebuilds it from the
-  copied grid. Nor is the retired run/task/incident ledger, which nothing
+  would only preserve staleness. Nor are the retired grid pyramid tables
+  (``grid_cell_block``, ``grid_block``), which nothing reads. Nor is the retired run/task/incident ledger, which nothing
   reads since run history moved to the control plane.
 
 Safety contract: the source is opened **read-only** (the tool cannot damage

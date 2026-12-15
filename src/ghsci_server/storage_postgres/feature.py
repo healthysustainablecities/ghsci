@@ -16,7 +16,7 @@ compare it to what they wrote.
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -36,8 +36,6 @@ from ghsci.storage.interfaces.feature import (
     FeatureGeoJSONRow,
     FeatureRow,
     FeatureWrite,
-    GridBlock,
-    GridPyramidBuild,
     PointFeatures,
     SpatialFeature,
 )
@@ -614,31 +612,11 @@ class PostgresFeatureRepository:
     def read_layer_tile(self, **kwargs: Any) -> bytes | None:
         return self._tiles.read_layer_tile(**kwargs)
 
-    def grid_pyramid_exists(self, *, pyramid_key: str) -> bool:
-        return self._tiles.grid_pyramid_exists(pyramid_key=pyramid_key)
-
-    def build_grid_pyramid(
-        self, *, pyramid_key: str, scope: Collection[FeatureId] | None
-    ) -> GridPyramidBuild | None:
-        return self._tiles.build_grid_pyramid(pyramid_key=pyramid_key, scope=scope)
-
-    def grid_block_rows(self, *, pyramid_key: str, z: int) -> list[GridBlock]:
-        return self._tiles.grid_block_rows(pyramid_key=pyramid_key, z=z)
-
-    def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
-        return self._tiles.baked_indicator_slugs(type_slug)
-
-    def baked_result_set_ids(self, slugs: tuple[str, ...]) -> dict[str, list[str]]:
-        return self._tiles.baked_result_set_ids(slugs)
-
     def export_layer_geoparquet(self, **kwargs: Any) -> None:
         self._tiles.export_layer_geoparquet(**kwargs)
 
     def export_layer_flatgeobuf(self, **kwargs: Any) -> None:
         self._tiles.export_layer_flatgeobuf(**kwargs)
-
-    def export_layer_overviews_flatgeobuf(self, **kwargs: Any) -> None:
-        self._tiles.export_layer_overviews_flatgeobuf(**kwargs)
 
     # -- internals ---------------------------------------------------
 
