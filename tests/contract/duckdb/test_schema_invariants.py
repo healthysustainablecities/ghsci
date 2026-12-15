@@ -54,8 +54,6 @@ _PROJECT_TABLES = {
     "curated.indicator_dependency",
     "curated.indicator_result_set",
     "curated.indicator_result",
-    "curated.grid_cell_block",
-    "curated.grid_block",
     "curated.indicator_result_generation",
     "curated.indicator_result_generation_member",
     "curated.indicator_result_publication",
@@ -287,24 +285,6 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         "description",
         "parent_type_slug",
         "metadata_json",
-    },
-    ("curated", "grid_cell_block"): {
-        "pyramid_key",
-        "feature_id",
-        "kx",
-        "ky",
-        "population",
-        "in_scope",
-    },
-    ("curated", "grid_block"): {
-        "pyramid_key",
-        "z",
-        "kx",
-        "ky",
-        "id",
-        "name",
-        "population_total",
-        "geometry",
     },
     ("curated", "feature"): {
         "id",
@@ -610,6 +590,27 @@ def test_project_tables_and_views_present(
 
     actual_views = _qualified_views(project_db)
     assert actual_views == _SERVING_VIEWS
+
+
+@pytest.mark.contract
+def test_pyramid_tables_are_gone_after_migration(
+    project_db: duckdb.DuckDBPyConnection,
+) -> None:
+    """0019 drops the grid pyramid 0016 created; value rasters replaced it."""
+    tables = {
+        row[0]
+        for row in project_db.execute(
+            "SELECT table_name FROM duckdb_tables() WHERE schema_name = 'curated'"
+        ).fetchall()
+    }
+    indexes = {
+        row[0]
+        for row in project_db.execute(
+            "SELECT index_name FROM duckdb_indexes()"
+        ).fetchall()
+    }
+    assert not {"grid_block", "grid_cell_block"} & tables
+    assert "rt_grid_block_geometry" not in indexes
 
 
 @pytest.mark.contract

@@ -66,8 +66,6 @@ _BASELINE_TABLES = {
     "curated.indicator_dependency",
     "curated.indicator_result_set",
     "curated.indicator_result",
-    "curated.grid_cell_block",
-    "curated.grid_block",
     "curated.indicator_result_generation",
     "curated.indicator_result_generation_member",
     "curated.indicator_result_publication",
@@ -240,6 +238,20 @@ def test_every_baseline_table_survived_the_port(conn: Any) -> None:
     ).fetchall()
 
     assert {r[0] for r in rows} == _BASELINE_TABLES
+
+
+def test_pyramid_tables_are_gone_after_migration(conn: Any) -> None:
+    """0026 drops the grid pyramid 0019 created, partitions included, and no
+    function still names it."""
+    relations = conn.execute(
+        "SELECT relname FROM pg_class WHERE relname LIKE 'grid%block%'"
+    ).fetchall()
+    functions = conn.execute(
+        "SELECT proname FROM pg_proc WHERE prosrc LIKE '%grid%block%'"
+    ).fetchall()
+
+    assert relations == []
+    assert functions == []
 
 
 def test_every_serving_view_survived_the_port(conn: Any) -> None:

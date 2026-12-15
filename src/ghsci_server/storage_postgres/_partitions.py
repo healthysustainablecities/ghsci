@@ -31,8 +31,6 @@ from ghsci.storage.ids import ProjectId
 #: features in it.
 PARTITIONED_TABLES: tuple[str, ...] = (
     "indicator_result",
-    "grid_cell_block",
-    "grid_block",
     "observation_lineage",
     "observation",
     "feature_relationship",

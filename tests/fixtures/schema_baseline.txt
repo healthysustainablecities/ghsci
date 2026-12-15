@@ -155,24 +155,6 @@
   parent_type_slug	VARCHAR	NULL
   type_slug	VARCHAR	NOT NULL
 
-# TABLE curated.grid_block
-  geometry	GEOMETRY	NOT NULL
-  id	VARCHAR	NOT NULL
-  kx	BIGINT	NOT NULL
-  ky	BIGINT	NOT NULL
-  name	VARCHAR	NULL
-  population_total	DOUBLE	NULL
-  pyramid_key	VARCHAR	NOT NULL
-  z	SMALLINT	NOT NULL
-
-# TABLE curated.grid_cell_block
-  feature_id	UUID	NOT NULL
-  in_scope	BOOLEAN	NOT NULL
-  kx	BIGINT	NOT NULL
-  ky	BIGINT	NOT NULL
-  population	DOUBLE	NULL
-  pyramid_key	VARCHAR	NOT NULL
-
 # TABLE curated.indicator_definition
   aggregation_method	VARCHAR	NULL
   applies_to	JSON	NOT NULL

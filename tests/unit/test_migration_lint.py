@@ -60,6 +60,7 @@ _KNOWN_DESTRUCTIVE = {
         "drop-constraint",
         "drop-index",
     ],
+    "postgres/0026_drop_grid_pyramid.sql": ["drop-table"],
     "embedded/control_sqlite/0008_drop_workflow_events.sql": [
         "drop-column",
         "drop-table",
@@ -67,6 +68,7 @@ _KNOWN_DESTRUCTIVE = {
     "embedded/control_sqlite/0013_unified_source_pins.sql": ["drop-table", "rename"],
     "embedded/project/0013_drop_dataset_preset.sql": ["drop-table"],
     "embedded/project/0015_observation_provenance_side_table.sql": ["drop-column"],
+    "embedded/project/0019_drop_grid_pyramid.sql": ["drop-index", "drop-table"],
 }
 
 

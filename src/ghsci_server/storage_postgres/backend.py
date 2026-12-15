@@ -57,8 +57,6 @@ _PROJECT_TABLES_CHILD_FIRST: tuple[str, ...] = (
     # Leaves: rows nothing else references.
     "scenario_delta",
     "indicator_result",
-    "grid_cell_block",
-    "grid_block",
     "indicator_result_generation_member",
     "indicator_result_publication",
     "observation_lineage",
