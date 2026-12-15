@@ -27,6 +27,7 @@
 		scale,
 		transparentBelow = null,
 		opacity = 1,
+		hoverSlot,
 		beforeId,
 		visible = true,
 		tooltip,
@@ -39,6 +40,8 @@
 		/** Values below this are not painted. */
 		transparentBelow?: number | null;
 		opacity?: number;
+		/** What it shows, whichever its file (`HoverLayer.slot`). */
+		hoverSlot?: string;
 		beforeId?: string;
 		/** Off hides the layer, which keeps its source and takes no hover. */
 		visible?: boolean;
@@ -67,6 +70,7 @@
 		const floor = facts && transparentBelow != null ? codeOf(transparentBelow, facts) : 1;
 		hover.set(layerId, {
 			tooltip,
+			slot: hoverSlot,
 			beforeId,
 			at: (lngLat, wake) => {
 				if (!facts) return undefined;

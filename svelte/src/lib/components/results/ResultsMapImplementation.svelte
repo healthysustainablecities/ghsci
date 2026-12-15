@@ -225,6 +225,7 @@
 			scale={frame.scale}
 			transparentBelow={frame.transparentBelow}
 			opacity={grainStyle.opacity * dim}
+			hoverSlot="result"
 			beforeId={RESULT_SURFACE}
 			{visible}
 			tooltip={tooltipDescriptor}

@@ -22,8 +22,10 @@ export interface HoverLayer {
 	 *  turn in draw order with the hit-tested layers. It registers from the moment it is
 	 *  to be shown: until it is on the map, its answer is not ready. */
 	at?: (lngLat: [number, number], wake: () => void) => PlacedHit | Unavailable | null | undefined;
-	/** The layer a placed one goes under: its turn while it is not on the map yet, and
-	 *  what tells the raster that takes its place from one that is hidden. */
+	/** What a placed layer shows, whichever its file: an input layer's `type_slug`, or
+	 *  `result`. It tells the raster that takes its place from another layer's. */
+	slot?: string;
+	/** The layer a placed one goes under: its turn while it is not on the map yet. */
 	beforeId?: string;
 	/** What a hit reports, or null for a miss so the layer below gets its turn:
 	 *  an unpainted result cell must not hide the input layer under it. Defaults
@@ -148,9 +150,8 @@ export function createFeatureHover(
 		untrack(() => {
 			// A raster hidden, or that could not be had, and none in its place: nothing
 			// is coming for its card.
-			const slot = pinned?.layer.at && updating ? pinned.layer : null;
-			if (slot && !registered.some((layer) => layer.at && layer.beforeId === slot.beforeId))
-				pinned = null;
+			const gone = pinned?.layer.at && updating ? pinned.layer : null;
+			if (gone && !registered.some((layer) => layer.at && layer.slot === gone.slot)) pinned = null;
 			getMap()?.triggerRepaint();
 		});
 	});

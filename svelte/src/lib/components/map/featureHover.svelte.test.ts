@@ -767,11 +767,11 @@ describe('createFeatureHover', () => {
 		});
 
 		it('a card whose layer is hidden closes, whatever hangs under it', async () => {
-			const under = { ...hanging(), beforeId: 'under' };
+			const under = { ...hanging(), slot: 'ndvi_year', beforeId: 'under' };
 			order = ['ndvi', 'under', 'raster:a', 'mark'];
 			layers = new Map([
 				['ndvi', under],
-				['raster:a', { ...cell(1), beforeId: 'mark' }]
+				['raster:a', { ...cell(1), slot: 'result', beforeId: 'mark' }]
 			]);
 			const screen = await mount();
 			click();
@@ -783,6 +783,22 @@ describe('createFeatureHover', () => {
 		it('a read waiting for a raster that cannot be had is answered', async () => {
 			layers = new Map([['raster:a', { tooltip: { fields: [] }, at: () => undefined }]]);
 			const screen = await mount();
+		it('a card whose layer gives way to another input raster closes', async () => {
+			// Every input raster goes under the same layer: only the slot tells them apart.
+			const input = (slot: string, layer: HoverLayer) => ({ ...layer, slot, beforeId: 'mark' });
+			layers = new Map([['raster:a', input('population', cell(1))]]);
+			const screen = await mount();
+			click();
+			// Another run's raster of the same layer is waited for.
+			layers = new Map([['raster:b', input('population', hanging())]]);
+			expect(text(screen, 'pinned')).toBe('raster:a {"v":1}');
+			expect(text(screen, 'updating')).toBe('true');
+			layers = new Map([['ndvi', input('ndvi_year', cell(7))]]);
+			expect(text(screen, 'pinned')).toBe('none');
+			frame();
+			expect(text(screen, 'pinned')).toBe('none');
+		});
+
 			keys.keydown({ key: 'Enter', defaultPrevented: false, preventDefault: () => {} });
 			expect(text(screen, 'missed')).toBe('none');
 			layers = new Map();

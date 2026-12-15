@@ -89,4 +89,6 @@ test("a raster layer answers the hover from its url on, before its TileJSON's cl
 		}
 	});
 	await vi.waitFor(() => expect([...hover.keys()]).toEqual([`value-raster:${URL}:relief`]));
+	// Its slot is the layer's own: every input raster has the same place to be drawn.
+	expect([...hover.values()][0].slot).toBe('population');
 });

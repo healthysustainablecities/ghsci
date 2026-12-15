@@ -40,6 +40,7 @@
 	scale={paint?.scale ?? null}
 	transparentBelow={paint?.transparentBelow}
 	{opacity}
+	hoverSlot={layer.type_slug}
 	{beforeId}
 	{tooltip}
 	{hover}
