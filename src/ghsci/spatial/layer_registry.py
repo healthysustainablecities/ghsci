@@ -13,8 +13,9 @@ Transport is resolved per layer at manifest time:
   ``GEOJSON_MAX_FEATURES`` is promoted to ``mvt`` (logged),
 - ``mvt`` / ``raster`` hints are always honored.
 
-The ``raster`` transport is the three satellite composites (ADR 0022): the
-manifest gives the address of one band's values and the frontend colours them.
+The ``raster`` transport is Population (the grid's ``population_total``) and the
+three satellite composites (ADR 0022): the manifest gives the TileJSON of one value
+raster and the frontend colours it (ADR 0027).
 """
 
 from __future__ import annotations
@@ -113,15 +114,9 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         render_as="fill",
         color="#6366f1",
         z_index=20,
-        transport_hint="geojson",
+        # Served as the value raster of ``population_total`` (ADR 0027).
+        transport_hint="raster",
         default_visible=True,
-        # NOTE: tiled grid_cell serves native cells from PYRAMID_NATIVE_Z (z12)
-        # up and ~4-px aggregate blocks below (see FeaturePolicy in
-        # ghsci/spatial/pmtiles.py). Every block carries its own average of each
-        # attribute under a member cell's `id`, so this choropleth and hover
-        # resolve at every zoom — no `minzoom` floor is needed and the
-        # all-layers-visible rule above stands
-        # (`test_all_layers_are_visible_at_every_zoom_by_default` pins it).
         # Grid cells carry the vectorised population raster as a per-cell
         # ``population_total`` observation; render them as a population choropleth.
         choropleth_attribute="population_total",

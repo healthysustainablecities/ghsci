@@ -11,6 +11,7 @@ from __future__ import annotations
 import functools
 import logging
 from collections.abc import Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -19,6 +20,11 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from ghsci._hashing import canonical_digest
 from ghsci.api.analysis_state import AnalysisStatus
 from ghsci.distributions import percentile_sample
+from ghsci.orchestration.rasters import (
+    composite_raster_source,
+    grid_raster_key,
+    rasters_dir,
+)
 from ghsci.spatial.layer_registry import (
     GEOJSON_MAX_FEATURES,
     LAYER_REGISTRY,
@@ -129,8 +135,9 @@ class LayerManifestEntry(BaseModel):
     tile_url_template: str | None = None
     pmtiles_url: str | None = None
     raster_url: str | None = None
-    """For a ``raster`` layer: where one band's values are served. It names the
-    layer's file, so the answer can be kept for good."""
+    """For a ``raster`` layer (Population and the composites): the TileJSON of the
+    value raster the layer shows, present only once its file is written. It names
+    the file, so the answer can be kept for good (ADR 0027)."""
     value_unit: ValueUnit | None = None
 
 
@@ -268,13 +275,18 @@ def tile_coverage_matches(
     """Whether a cached manifest advertises exactly the archives that are
     published — the same layers, each at the revision on disk. The manifest cache
     is keyed by generation, and a generation's archives change under it: layers
-    land one at a time, and a baked one is republished whenever its results are."""
+    land one at a time, and a baked one is republished whenever its results are.
+    A raster layer's archive is never advertised, so it is not compared."""
     advertised = {
         layer.get("type_slug"): _archive_revision(layer["pmtiles_url"])
         for layer in cached.get("layers", [])
         if layer.get("pmtiles_url")
     }
-    return advertised == dict(published)
+    return advertised == {
+        slug: revision
+        for slug, revision in published.items()
+        if slug not in LAYER_REGISTRY or LAYER_REGISTRY[slug].transport_hint != "raster"
+    }
 
 
 def manifest_cache_miss(
@@ -376,9 +388,36 @@ def raster_file(project_backend: ProjectBackend, slug: str) -> dict[str, Any] | 
     return facts if facts.get("path") and facts.get("layer_key") else None
 
 
-def _raster_key(project_backend: ProjectBackend, slug: str) -> str | None:
-    facts = raster_file(project_backend, slug)
-    return str(facts["layer_key"])[:RASTER_KEY_LENGTH] if facts else None
+def raster_tilejson_url(
+    project_id: ProjectId, artifact_root: Path, key: str | None
+) -> str | None:
+    """The TileJSON address of the value raster ``key``, or ``None`` until its file
+    is written: a key alone (no finite value, a failed publication) is a 404."""
+    if key is None or not (rasters_dir(artifact_root) / f"{key}.tif").exists():
+        return None
+    return f"/api/v1/projects/{project_id}/rasters/{key}.json"
+
+
+def _raster_url(
+    project_backend: ProjectBackend,
+    *,
+    project_id: ProjectId,
+    artifact_root: Path,
+    slug: str,
+    style: LayerStyle,
+    scenario_id: ScenarioId | None,
+) -> str | None:
+    """A raster layer's TileJSON: the composite band it shows, or the grid's
+    choropleth attribute (baseline only: the rasters are)."""
+    key: str | None = None
+    if style.raster_band is not None:
+        source = composite_raster_source(project_backend, slug, style.raster_band)
+        key = source[0] if source is not None else None
+    elif slug == "grid_cell" and style.choropleth_attribute and scenario_id is None:
+        key = grid_raster_key(
+            project_backend, None, attribute=style.choropleth_attribute
+        )
+    return raster_tilejson_url(project_id, artifact_root, key)
 
 
 def resolve_transport(style: LayerStyle, count: int) -> TransportHint:
@@ -398,6 +437,7 @@ def build_layers_manifest(
     project_backend: ProjectBackend,
     *,
     project_id: ProjectId,
+    artifact_root: Path,
     scenario_id: ScenarioId | None = None,
     generation: MapGeneration | None = None,
     data_state: AnalysisStatus = "current",
@@ -412,6 +452,9 @@ def build_layers_manifest(
     ``tile_revisions`` is which archive each layer currently serves, as published
     on disk (``ghsci.spatial.pmtiles.published_archives``): a baked layer has one
     registered archive per revision, and this picks the live one.
+
+    ``artifact_root`` is the project's serving-artifact directory: a raster layer
+    is given its TileJSON only once its file is there.
     """
     counts = {
         row.type_slug: row.count
@@ -448,13 +491,23 @@ def build_layers_manifest(
             )
             if rows:
                 count = int(rows[0].attributes_json.get("n_edges") or count)
-        raster_key: str | None = None
-        if style.raster_band is not None:
-            # A layer that found no scene has a feature and no file: nothing to draw.
-            raster_key = _raster_key(project_backend, slug)
-            if raster_key is None:
-                continue
         transport = resolve_transport(style, count)
+        raster_url = (
+            _raster_url(
+                project_backend,
+                project_id=project_id,
+                artifact_root=artifact_root,
+                slug=slug,
+                style=style,
+                scenario_id=scenario_id,
+            )
+            if transport == "raster"
+            else None
+        )
+        if style.raster_band is not None and raster_url is None:
+            # A composite that found no scene, or whose band is not linked yet,
+            # has nothing to draw. Population stays listed: its counts and stats.
+            continue
         # An archive is advertised whenever one was BUILT, independently of
         # ``transport``. The two answer different questions: ``transport`` is how the
         # input-layer UI should draw this layer, while the tile URLs are whether the
@@ -467,9 +520,11 @@ def build_layers_manifest(
         # For the same reason a pyramid layer always has tiles: with no archive
         # (pmtiles disabled, or its build failed) the dynamic route serves them,
         # and without it a small grid had no results map at all.
+        # A raster layer has no vector tiles, whatever archive was built for it.
+        vector = transport != "raster"
         revision = (tile_revisions or {}).get(slug)
-        archive = pmtiles_layers.get((slug, revision))
-        pyramid = slug in PYRAMID_LAYERS
+        archive = pmtiles_layers.get((slug, revision)) if vector else None
+        pyramid = vector and slug in PYRAMID_LAYERS
         tiles_available = transport == "mvt" or archive is not None or pyramid
         base = f"/api/v1/projects/{project_id}/layers/{slug}"
         layers.append(
@@ -517,9 +572,7 @@ def build_layers_manifest(
                     if archive is not None
                     else None
                 ),
-                raster_url=(
-                    f"{base}/raster?v={raster_key}" if raster_key is not None else None
-                ),
+                raster_url=raster_url,
                 value_unit=style.value_unit,
             )
         )
@@ -568,6 +621,7 @@ __all__ = [
     "manifest_cache_miss",
     "RASTER_KEY_LENGTH",
     "raster_file",
+    "raster_tilejson_url",
     "resolve_transport",
     "tile_coverage_matches",
 ]

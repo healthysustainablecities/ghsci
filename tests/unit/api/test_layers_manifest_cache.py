@@ -60,7 +60,7 @@ def patched_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _cached(*slugs_with_tiles: str, **revisions: str) -> dict[str, Any]:
     """A cached manifest advertising an archive for each of ``slugs_with_tiles``,
-    a baked one (``grid_cell="<revision>"``) at its revision."""
+    a baked one (``sample_point="<revision>"``) at its revision."""
     layers = [
         {"type_slug": "region", "pmtiles_url": None},
         {"type_slug": "grid_cell", "pmtiles_url": None},
@@ -87,9 +87,9 @@ def _coverage_ok(
 
 def _publish_baked(directory: Path, revision: str, *, current: bool = True) -> None:
     """A baked grid archive; ``current`` points the layer at it."""
-    (directory / f"grid_cell.{revision}.pmtiles").write_bytes(b"PMTiles\x03")
+    (directory / f"sample_point.{revision}.pmtiles").write_bytes(b"PMTiles\x03")
     if current:
-        (directory / "grid_cell.revision").write_text(revision)
+        (directory / "sample_point.revision").write_text(revision)
 
 
 def test_manifest_frozen_before_an_archive_landed_is_rejected(
@@ -98,15 +98,13 @@ def test_manifest_frozen_before_an_archive_landed_is_rejected(
     """The Rome failure: cached mid-build, network published afterwards."""
     pid = ProjectId(uuid4())
     directory = _tiles_dir(patched_paths, pid, generation)
-    for slug in ("grid_cell", "sample_point", "network"):
+    for slug in ("sample_point", "network"):
         (directory / f"{slug}.pmtiles").write_bytes(b"PMTiles\x03")
 
-    stale = _cached("grid_cell", "sample_point")
+    stale = _cached("sample_point")
 
     assert not _coverage_ok(pid, generation, stale)
-    assert _coverage_ok(
-        pid, generation, _cached("grid_cell", "sample_point", "network")
-    )
+    assert _coverage_ok(pid, generation, _cached("sample_point", "network"))
 
 
 def test_manifest_advertising_a_deleted_archive_is_rejected(
@@ -116,9 +114,9 @@ def test_manifest_advertising_a_deleted_archive_is_rejected(
     generation whose files were reclaimed."""
     pid = ProjectId(uuid4())
     directory = _tiles_dir(patched_paths, pid, generation)
-    (directory / "grid_cell.pmtiles").write_bytes(b"PMTiles\x03")
+    (directory / "sample_point.pmtiles").write_bytes(b"PMTiles\x03")
 
-    assert not _coverage_ok(pid, generation, _cached("grid_cell", "network"))
+    assert not _coverage_ok(pid, generation, _cached("sample_point", "network"))
 
 
 def test_staged_temps_and_a_missing_directory_are_not_published_archives(
@@ -128,11 +126,11 @@ def test_staged_temps_and_a_missing_directory_are_not_published_archives(
     ones; counting those would call a half-written archive published."""
     pid = ProjectId(uuid4())
     directory = _tiles_dir(patched_paths, pid, generation)
-    (directory / "grid_cell.pmtiles").write_bytes(b"PMTiles\x03")
+    (directory / "sample_point.pmtiles").write_bytes(b"PMTiles\x03")
     (directory / ".network-1234.pmtiles").write_bytes(b"partial")
     (directory / ".sample_point-9999.native.pmtiles").write_bytes(b"partial")
 
-    assert _published_tile_archives(None, pid, generation) == {"grid_cell": None}
+    assert _published_tile_archives(None, pid, generation) == {"sample_point": None}
 
     missing = MapGeneration(
         config_hash="c" * 64, apply_run_id=uuid4(), schema_version="d" * 12
@@ -149,14 +147,14 @@ def test_manifest_naming_a_superseded_revision_is_rejected(
     pid = ProjectId(uuid4())
     directory = _tiles_dir(patched_paths, pid, generation)
     _publish_baked(directory, "a" * 12)
-    assert _coverage_ok(pid, generation, _cached(grid_cell="a" * 12))
+    assert _coverage_ok(pid, generation, _cached(sample_point="a" * 12))
 
     _publish_baked(directory, "b" * 12)  # both stay on disk; b is current
 
-    assert not _coverage_ok(pid, generation, _cached(grid_cell="a" * 12))
-    assert _coverage_ok(pid, generation, _cached(grid_cell="b" * 12))
+    assert not _coverage_ok(pid, generation, _cached(sample_point="a" * 12))
+    assert _coverage_ok(pid, generation, _cached(sample_point="b" * 12))
     # A manifest cached before any revision existed names the plain archive.
-    assert not _coverage_ok(pid, generation, _cached("grid_cell"))
+    assert not _coverage_ok(pid, generation, _cached("sample_point"))
 
 
 def test_a_revision_counts_only_while_its_archive_exists(
@@ -166,17 +164,17 @@ def test_a_revision_counts_only_while_its_archive_exists(
     naming a pruned or never-published file, publishes nothing."""
     pid = ProjectId(uuid4())
     directory = _tiles_dir(patched_paths, pid, generation)
-    (directory / "grid_cell.revision").write_text("c" * 12)  # no such archive
+    (directory / "sample_point.revision").write_text("c" * 12)  # no such archive
     assert _published_tile_archives(None, pid, generation) == {}
 
     _publish_baked(directory, "d" * 12, current=False)
     assert _published_tile_archives(None, pid, generation) == {}  # still unpointed
 
-    (directory / "grid_cell.revision").write_text("../escape")
+    (directory / "sample_point.revision").write_text("../escape")
     assert _published_tile_archives(None, pid, generation) == {}
 
-    (directory / "grid_cell.revision").write_text("d" * 12)
-    assert _published_tile_archives(None, pid, generation) == {"grid_cell": "d" * 12}
+    (directory / "sample_point.revision").write_text("d" * 12)
+    assert _published_tile_archives(None, pid, generation) == {"sample_point": "d" * 12}
 
 
 def test_cache_miss_names_the_first_check_that_fails(
@@ -192,8 +190,21 @@ def test_cache_miss_names_the_first_check_that_fails(
     assert manifest_cache_miss({"version": "old"}, generation, {}) == "version_mismatch"
     assert manifest_cache_miss({**hit, "bogus": 1}, generation, {}) == "shape_invalid"
     assert (
-        manifest_cache_miss(hit, generation, {"grid_cell": None})
+        manifest_cache_miss(hit, generation, {"sample_point": None})
         == "tile_coverage_changed"
     )
     assert manifest_cache_miss(hit, generation, {}) is None
     assert manifest_cache_miss(hit, generation, None) is None
+
+
+def test_a_raster_layers_archive_is_not_compared(
+    patched_paths: Path, generation: MapGeneration
+) -> None:
+    """Population is a value raster: its grid archive, still built, is never
+    advertised, so its presence on disk must not miss the cache forever."""
+    pid = ProjectId(uuid4())
+    directory = _tiles_dir(patched_paths, pid, generation)
+    (directory / "grid_cell.pmtiles").write_bytes(b"PMTiles\x03")
+    (directory / "network.pmtiles").write_bytes(b"PMTiles\x03")
+
+    assert _coverage_ok(pid, generation, _cached("network"))

@@ -12,6 +12,7 @@ import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -19,6 +20,7 @@ import numpy as np
 import pytest
 import rasterio
 
+from ghsci.api.layers_service import build_layers_manifest
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.loaders import LoaderRunner
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
@@ -63,10 +65,17 @@ _RULES = {
 @pytest.fixture(params=CONTRACT_BACKENDS)
 def city(request: Any, tmp_path: Path) -> Iterator[dict[str, Any]]:
     with open_backend(request.param, tmp_path / "home") as backend:
-        pb = open_project(backend, ProjectId(uuid4())).backend
+        project = open_project(backend, ProjectId(uuid4()))
+        pb = project.backend
         _seed_grid(pb, tmp_path)
         sets = _seed_results(pb)
-        yield {"pb": pb, "sets": sets, "root": tmp_path / "artifacts"}
+        yield {
+            "backend": backend,
+            "project_id": project.project_id,
+            "pb": pb,
+            "sets": sets,
+            "root": tmp_path / "artifacts",
+        }
 
 
 def _seed_grid(pb: Any, tmp_path: Path) -> None:
@@ -424,6 +433,103 @@ def test_key_changes_with_format_version(
 
     assert grid_raster_key(city["pb"], rsid) != before
     assert grid_raster_key(city["pb"], None, attribute="population_total") != population
+
+
+def test_population_and_composites_carry_tilejson_urls(city: dict[str, Any]) -> None:
+    _seed_composite(city)
+    publish_rasters(city["pb"], city["root"])
+    pid = city["project_id"]
+
+    manifest = build_layers_manifest(
+        city["pb"], project_id=pid, artifact_root=city["root"]
+    )
+
+    by_slug = {entry.type_slug: entry for entry in manifest.layers}
+    population = grid_raster_key(city["pb"], None, attribute="population_total")
+    composite = composite_raster_key(_LAYER_KEY, 2)  # ``ndvi``, the band shown
+    assert by_slug["grid_cell"].raster_url == (
+        f"/api/v1/projects/{pid}/rasters/{population}.json"
+    )
+    assert by_slug["ndvi_year"].raster_url == (
+        f"/api/v1/projects/{pid}/rasters/{composite}.json"
+    )
+
+
+def _map_indicators(
+    city: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, Any]:
+    """The workspace's map indicators, one computed descriptor per seeded set."""
+    from ghsci.api import workspace
+    from ghsci.api.indicator_service import IndicatorListItem, IndicatorListResponse
+    from tests._support.workflow_plane import (
+        attach_workflow_plane,
+        make_control_plane,
+        register_project,
+    )
+
+    items = [
+        IndicatorListItem(
+            slug=slug,
+            name=slug,
+            result_grain="grid_cell",
+            computation_kind="direct",
+            value_type="numeric",
+            unit=unit,
+            aggregation_method=method,
+            execution_order=0,
+            computed=True,
+            result_set_id=city["sets"][slug],
+            network_mode=_MODE,
+        )
+        for slug, (unit, method, _) in _RULES.items()
+    ]
+    monkeypatch.setattr(
+        workspace,
+        "build_indicator_list",
+        lambda **_: IndicatorListResponse(
+            items=items,
+            indicators_total=len(items),
+            indicators_computed=len(items),
+            ingested=True,
+            network_mode=_MODE,
+        ),
+    )
+    plane = make_control_plane(tmp_path)
+    pid = ProjectId(city["project_id"])
+    register_project(plane, pid)
+    app = attach_workflow_plane(SimpleNamespace(state=SimpleNamespace()))
+    manifest = workspace.build_workspace_manifest(
+        backend=city["backend"],
+        control_plane=plane,
+        registry=app.state.phase_registry,
+        project_id=pid,
+        project_backend_factory=lambda: city["pb"],
+        artifact_root=city["root"],
+    )
+    return {item.slug: item for item in manifest.map_indicators.items}
+
+
+def test_grid_indicator_descriptor_carries_raster_url_when_file_exists(
+    city: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish_rasters(city["pb"], city["root"])
+
+    items = _map_indicators(city, tmp_path, monkeypatch)
+
+    pid = city["project_id"]
+    for slug in ("t_count", "t_weighted", "t_mean"):
+        key = grid_raster_key(city["pb"], city["sets"][slug])
+        assert items[slug].raster_url == f"/api/v1/projects/{pid}/rasters/{key}.json"
+    # a layer with no finite in-scope value has a key and no file
+    assert items["t_ring_only"].raster_url is None
+
+
+def test_descriptor_has_no_raster_url_before_the_file_exists(
+    city: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    items = _map_indicators(city, tmp_path, monkeypatch)
+
+    assert {item.raster_url for item in items.values()} == {None}
 
 
 def test_runs_publish_rasters_after_data_preparation_and_indicators(

@@ -206,9 +206,10 @@ def test_layers_manifest_shape_and_etag(tmp_path: Path) -> None:
         assert body["has_data"] is True
         by_slug = {layer["type_slug"]: layer for layer in body["layers"]}
         assert set(by_slug) == {"region", "grid_cell"}
-        assert by_slug["grid_cell"]["transport"] == "geojson"
+        assert by_slug["region"]["transport"] == "geojson"
+        assert by_slug["region"]["geojson_url"].endswith("/layers/region/geojson")
+        assert by_slug["grid_cell"]["transport"] == "raster"
         assert by_slug["grid_cell"]["count"] == 2
-        assert by_slug["grid_cell"]["geojson_url"].endswith("/layers/grid_cell/geojson")
 
         etag = resp.headers["etag"]
         cached = client.get(

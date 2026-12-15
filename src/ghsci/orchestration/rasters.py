@@ -13,7 +13,7 @@ import errno
 import logging
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import cache, partial
 from pathlib import Path
@@ -109,10 +109,10 @@ def grid_raster_key(
     observation ``attribute``: exactly one is given. ``None`` with no lattice."""
     if (result_set_id is None) == (attribute is None):
         raise ValueError("give exactly one of result_set_id and attribute")
-    base = _KeyBase.read(project_backend)
-    if base is None:
-        return None
     if attribute is not None:
+        base = _KeyBase.read(project_backend)
+        if base is None:
+            return None
         return base.key(
             _attribute_identity(project_backend, attribute), _ATTRIBUTE_RULE
         )
@@ -120,7 +120,21 @@ def grid_raster_key(
     result_set = project_backend.indicator_result.get_result_set(result_set_id)
     definition = project_backend.indicator_catalog.get(result_set.indicator_slug)
     rule = block_rule(definition.unit, definition.aggregation_method)
-    return base.key(str(result_set_id), rule)
+    return grid_raster_keys(project_backend, {result_set_id: rule}).get(result_set_id)
+
+
+def grid_raster_keys(
+    project_backend: Any, rules: Mapping[UUID, BlockRule]
+) -> dict[UUID, str]:
+    """The key of the grid raster of each result set, given its block rule: what
+    every key shares is read once. Empty with no lattice."""
+    base = _KeyBase.read(project_backend)
+    if base is None:
+        return {}
+    return {
+        result_set_id: base.key(str(result_set_id), rule)
+        for result_set_id, rule in rules.items()
+    }
 
 
 @dataclass(frozen=True)
@@ -245,21 +259,38 @@ def _publish_composites(project_backend: Any, directory: Path) -> set[str]:
     return keys
 
 
-def _publish_composite(
-    project_backend: Any, directory: Path, slug: str, raster_band: str
-) -> str | None:
+def composite_raster_source(
+    project_backend: Any, slug: str, raster_band: str
+) -> tuple[str, Path] | None:
+    """The key of band ``raster_band`` of the composite layer ``slug``, and its
+    loader's file; ``None`` when the layer found no scene or lists no such band."""
     rows = project_backend.feature.list_current_features(
         feature_type_slug=slug, limit=1
     )
     facts = rows[0].attributes_json if rows else {}
     layer_key, path = facts.get("layer_key"), facts.get("path")
-    if not (layer_key and path and _LAYER_KEY.fullmatch(str(layer_key))):
-        return None  # a layer that found no scene has no file
-    band = list(facts["bands"]).index(raster_band) + 1
-    key = composite_raster_key(str(layer_key), band)
+    bands = list(facts.get("bands") or [])
+    if not (
+        layer_key
+        and path
+        and _LAYER_KEY.fullmatch(str(layer_key))
+        and raster_band in bands
+    ):
+        return None
+    band = bands.index(raster_band) + 1
+    return composite_raster_key(str(layer_key), band), Path(path)
+
+
+def _publish_composite(
+    project_backend: Any, directory: Path, slug: str, raster_band: str
+) -> str | None:
+    source = composite_raster_source(project_backend, slug, raster_band)
+    if source is None:
+        return None
+    key, path = source
     destination = directory / f"{key}.tif"
     if not destination.exists():
-        _link_composite(Path(path), destination)
+        _link_composite(path, destination)
     return key
 
 
@@ -340,7 +371,9 @@ def publish_rasters(project_backend: Any, artifact_root: Path) -> set[str]:
 __all__ = [
     "RASTER_FORMAT_VERSION",
     "composite_raster_key",
+    "composite_raster_source",
     "grid_raster_key",
+    "grid_raster_keys",
     "publish_rasters",
     "rasters_dir",
 ]

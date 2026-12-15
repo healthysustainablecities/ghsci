@@ -48,11 +48,14 @@ from tests.integration.test_layers_api import (
     _build_generation,
     _config,
     _seed_features,
+    _write,
 )
 
 pytestmark = [pytest.mark.integration]
 
-_GRID = TileBuildSpec("grid_cell", minzoom=0, maxzoom=2, bake_indicators=True)
+# A baked layer the map still draws as vector tiles: the grid is a value raster
+# (ADR 0027), so its archive is never advertised.
+_BAKED = TileBuildSpec("sample_point", minzoom=0, maxzoom=2, bake_indicators=True)
 
 
 @dataclass
@@ -98,7 +101,7 @@ class _Served:
             code_version="test",
         )
         cells = self.project.feature.list_current_features(
-            feature_type_slug="grid_cell", limit=10
+            feature_type_slug=_BAKED.type_slug, limit=10
         )
         self.project.indicator_result.write_results_and_complete(
             result_set.id,
@@ -134,23 +137,27 @@ class _Served:
             project_backend=self.project,
             artifact_root=self.artifact_root,
             data_generation=self.generation.data_generation,
-            specs=(_GRID,),
+            specs=(_BAKED,),
         )
 
-    def grid(self) -> dict[str, Any]:
-        """The grid layer as the layers manifest advertises it."""
+    def layer(self) -> dict[str, Any]:
+        """The baked layer as the layers manifest advertises it."""
         manifest = self.client.get(f"/api/v1/projects/{self.project_id}/layers").json()
         return next(
-            layer for layer in manifest["layers"] if layer["type_slug"] == "grid_cell"
+            layer
+            for layer in manifest["layers"]
+            if layer["type_slug"] == _BAKED.type_slug
         )
 
-    def workspace_grid(self) -> dict[str, Any]:
+    def workspace_layer(self) -> dict[str, Any]:
         """The same layer as the workspace (the analysis page's source) has it."""
         prepared = self.client.get(
             f"/api/v1/projects/{self.project_id}/workspace"
         ).json()["prepared_layers"]
         return next(
-            layer for layer in prepared["items"] if layer["type_slug"] == "grid_cell"
+            layer
+            for layer in prepared["items"]
+            if layer["type_slug"] == _BAKED.type_slug
         )
 
 
@@ -166,6 +173,7 @@ def served(tmp_path: Path) -> Iterator[_Served]:
         project_id = ProjectId(uuid4())
         app.state.control_plane.project_config.save_intent(project_id, _config())
         _seed_features(backend, project_id)
+        _seed_sample_points(backend, project_id)
         yield _Served(
             client=TestClient(app),
             project_id=project_id,
@@ -176,6 +184,25 @@ def served(tmp_path: Path) -> Iterator[_Served]:
         )
 
 
+def _seed_sample_points(backend: Any, project_id: ProjectId) -> None:
+    pb = backend.open_project_backend(project_id)
+    ftype = pb.feature_type.upsert_feature_type(
+        type_slug=_BAKED.type_slug, name="Sample points", geometry_family="polygon"
+    ).id
+    [cell] = pb.feature.list_current_features(feature_type_slug="grid_cell", limit=1)
+    pb.feature.bulk_insert_features(
+        [
+            _write(
+                ftype_id=ftype,
+                slug=_BAKED.type_slug,
+                src_id=cell.source_id,
+                ref=f"point_{i}",
+            )
+            for i in range(2)
+        ]
+    )
+
+
 def _sha(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
@@ -183,7 +210,7 @@ def _sha(content: bytes) -> str:
 def test_recomputed_results_are_served_from_a_new_archive_url(served: _Served) -> None:
     served.recompute("walkability", 1.0)
     served.publish()
-    before = served.grid()
+    before = served.layer()
     first = served.client.get(before["pmtiles_url"])
     assert first.headers["cache-control"].endswith("immutable")
 
@@ -192,7 +219,7 @@ def test_recomputed_results_are_served_from_a_new_archive_url(served: _Served) -
     served.recompute("walkability", 9.0)
     served.recompute("greenspace", 3.0)
     served.publish()
-    after = served.grid()
+    after = served.layer()
     second = served.client.get(after["pmtiles_url"])
 
     # The premise: the version the old design keyed everything by cannot tell
@@ -219,20 +246,20 @@ def test_the_workspace_follows_a_republished_archive(served: _Served) -> None:
     manifest cached under an unchanged generation must not outlive a republish."""
     served.recompute("walkability", 1.0)
     served.publish()
-    before = served.workspace_grid()
+    before = served.workspace_layer()
 
     served.recompute("walkability", 9.0)
     served.publish()
-    after = served.workspace_grid()
+    after = served.workspace_layer()
 
     assert after["pmtiles_url"] != before["pmtiles_url"]
-    assert after["pmtiles_url"] == served.grid()["pmtiles_url"]
+    assert after["pmtiles_url"] == served.layer()["pmtiles_url"]
 
 
 def test_an_unchanged_rerun_keeps_its_archive_and_url(served: _Served) -> None:
     served.recompute("walkability", 1.0)
     served.publish()
-    before = served.grid()
+    before = served.layer()
     built = {
         path: path.stat().st_mtime_ns
         for path in served.artifact_root.rglob("*.pmtiles")
@@ -240,7 +267,7 @@ def test_an_unchanged_rerun_keeps_its_archive_and_url(served: _Served) -> None:
 
     served.publish()
 
-    assert served.grid()["pmtiles_url"] == before["pmtiles_url"]
+    assert served.layer()["pmtiles_url"] == before["pmtiles_url"]
     assert {
         path: path.stat().st_mtime_ns
         for path in served.artifact_root.rglob("*.pmtiles")
@@ -254,7 +281,7 @@ def test_the_previous_archive_stays_until_it_is_two_behind(served: _Served) -> N
     for value in (1.0, 2.0, 3.0):
         served.recompute("walkability", value)
         served.publish()
-        urls.append(served.grid()["pmtiles_url"])
+        urls.append(served.layer()["pmtiles_url"])
 
     oldest, previous, current = (served.client.get(url).status_code for url in urls)
     assert (oldest, previous, current) == (404, 200, 200)
@@ -268,7 +295,7 @@ def test_a_doubtful_build_gets_a_new_name_instead_of_rewriting_one(
     but never over an existing name: that is the promise the URL carries."""
     served.recompute("walkability", 1.0)
     served.publish()
-    before = served.grid()["pmtiles_url"]
+    before = served.layer()["pmtiles_url"]
     original = served.client.get(before).content
 
     if doubt == "forced":
@@ -281,16 +308,16 @@ def test_a_doubtful_build_gets_a_new_name_instead_of_rewriting_one(
         monkeypatch.setattr(pmtiles_module, "_archive_inputs", cannot_key)
     served.publish()
 
-    assert served.grid()["pmtiles_url"] != before
+    assert served.layer()["pmtiles_url"] != before
     assert served.client.get(before).content == original
 
 
 def test_a_revision_is_never_taken_as_a_path(served: _Served) -> None:
     served.recompute("walkability", 1.0)
     served.publish()
-    url = served.grid()["pmtiles_url"].split("&r=")[0]
+    url = served.layer()["pmtiles_url"].split("&r=")[0]
 
-    for junk in ("../grid_cell", "x" * 12, "A" * 12, "0" * 11, ""):
+    for junk in ("../sample_point", "x" * 12, "A" * 12, "0" * 11, ""):
         response = served.client.get(f"{url}&r={junk}")
         assert response.status_code == 404, (junk, response.status_code)
         assert "immutable" not in response.headers.get("cache-control", "")
@@ -302,10 +329,10 @@ def test_an_unbaked_layer_is_named_by_its_geometry_and_keeps_its_name(
     """With nothing baked the archive is named for its rows alone, so a
     re-publish of the same rows is the same URL."""
     served.publish()
-    unbaked = served.grid()
+    unbaked = served.layer()
     assert "&r=" in unbaked["pmtiles_url"]
     assert unbaked["baked_result_sets"] == {}
     assert served.client.get(unbaked["pmtiles_url"]).status_code == 200
 
     served.publish()
-    assert served.grid()["pmtiles_url"] == unbaked["pmtiles_url"]
+    assert served.layer()["pmtiles_url"] == unbaked["pmtiles_url"]

@@ -37,9 +37,9 @@ def test_registry_slugs_are_known() -> None:
 
 @pytest.mark.unit
 def test_slice1_spine_layers_present() -> None:
-    for slug in ("region", "grid_cell"):
-        assert slug in LAYER_REGISTRY
-        assert LAYER_REGISTRY[slug].transport_hint == "geojson"
+    assert LAYER_REGISTRY["region"].transport_hint == "geojson"
+    # Population is a value raster (ADR 0027)
+    assert LAYER_REGISTRY["grid_cell"].transport_hint == "raster"
 
 
 @pytest.mark.unit
@@ -100,14 +100,17 @@ def test_heavy_layers_use_mvt_hint() -> None:
 
 @pytest.mark.unit
 def test_resolve_transport_geojson_below_threshold() -> None:
-    style = LAYER_REGISTRY["grid_cell"]
+    style = LAYER_REGISTRY["region"]
     assert resolve_transport(style, GEOJSON_MAX_FEATURES) == "geojson"
 
 
 @pytest.mark.unit
 def test_resolve_transport_promotes_geojson_to_mvt_over_threshold() -> None:
-    style = LAYER_REGISTRY["grid_cell"]
+    style = LAYER_REGISTRY["region"]
     assert resolve_transport(style, GEOJSON_MAX_FEATURES + 1) == "mvt"
+    # a raster is never promoted
+    population = LAYER_REGISTRY["grid_cell"]
+    assert resolve_transport(population, GEOJSON_MAX_FEATURES + 1) == "raster"
 
 
 @pytest.mark.unit

@@ -28,12 +28,15 @@ from ghsci.api.layers_service import (
     LayersManifestResponse,
     build_layers_manifest,
     manifest_cache_miss,
+    raster_tilejson_url,
 )
 from ghsci.api.map_generation import resolve_current_map_generation
+from ghsci.orchestration.rasters import grid_raster_keys
 from ghsci.settings import ProjectConfig
 from ghsci.spatial.pmtiles import published_archives
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
+from ghsci.storage.interfaces.feature import block_rule
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.workflow.registry import PhaseRegistry
 
@@ -81,6 +84,9 @@ class WorkspaceIndicatorDescriptor(BaseModel):
     result_set_id: UUID
     completed_at: datetime | None = None
     network_mode: str
+    raster_url: str | None = None
+    """For a ``grid_cell`` result: the TileJSON of its value raster, present only
+    once its file is written (ADR 0027)."""
 
 
 class WorkspaceReportDescriptor(BaseModel):
@@ -230,6 +236,7 @@ def _layers(
         manifest = build_layers_manifest(
             project_backend_factory(),
             project_id=project_id,
+            artifact_root=artifact_root,
             generation=generation,
             data_state=component.status,
             tile_revisions=published,
@@ -254,7 +261,7 @@ def _layers(
 
 
 def _indicator_descriptor(
-    item: IndicatorListItem, *, default_network_mode: str
+    item: IndicatorListItem, *, default_network_mode: str, raster_url: str | None
 ) -> WorkspaceIndicatorDescriptor:
     return WorkspaceIndicatorDescriptor.model_validate(
         item.model_dump(
@@ -272,8 +279,27 @@ def _indicator_descriptor(
                 "completed_at",
             }
         )
-        | {"network_mode": item.network_mode or default_network_mode}
+        | {
+            "network_mode": item.network_mode or default_network_mode,
+            "raster_url": raster_url,
+        }
     )
+
+
+def _grid_raster_keys(
+    items: list[IndicatorListItem],
+    project_backend_factory: Callable[[], ProjectBackend] | None,
+) -> dict[UUID, str]:
+    """The raster key of each computed ``grid_cell`` result, its block rule read
+    off the catalog item: one read of what the keys share, none per item."""
+    rules = {
+        item.result_set_id: block_rule(item.unit, item.aggregation_method)
+        for item in items
+        if item.result_grain == "grid_cell" and item.result_set_id is not None
+    }
+    if not rules or project_backend_factory is None:
+        return {}
+    return grid_raster_keys(project_backend_factory(), rules)
 
 
 def build_workspace_manifest(
@@ -288,7 +314,7 @@ def build_workspace_manifest(
     """Compose one workspace response from existing authoritative projections.
 
     ``artifact_root`` is the project's serving-artifact directory, read only to
-    check which tile archives are published."""
+    check which tile archives and value rasters are published."""
     state = AnalysisStateService(backend, control_plane, registry).get_state(project_id)
     readiness = _readiness(control_plane, project_id, registry)
     indicators = build_indicator_list(
@@ -303,8 +329,19 @@ def build_workspace_manifest(
     # artifact status communicates ``updating``; failure never masquerades as
     # absence and never exposes the private partial build.
     computed = [item for item in indicators.items if item.computed]
+    raster_keys = _grid_raster_keys(computed, project_backend_factory)
     descriptors = [
-        _indicator_descriptor(item, default_network_mode=indicators.network_mode)
+        _indicator_descriptor(
+            item,
+            default_network_mode=indicators.network_mode,
+            raster_url=raster_tilejson_url(
+                project_id,
+                artifact_root,
+                raster_keys.get(item.result_set_id)
+                if item.result_set_id is not None
+                else None,
+            ),
+        )
         for item in computed
     ]
     map_items = [item for item in descriptors if item.result_grain == "grid_cell"]

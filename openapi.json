@@ -16521,6 +16521,17 @@
           "network_mode": {
             "type": "string",
             "title": "Network Mode"
+          },
+          "raster_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raster Url"
           }
         },
         "additionalProperties": false,

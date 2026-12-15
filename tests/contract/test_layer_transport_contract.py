@@ -20,8 +20,8 @@ import pytest
 
 from ghsci.api.layers_service import build_layers_manifest
 from ghsci.api.map_generation import MapGeneration
+from ghsci.orchestration.rasters import rasters_dir
 from ghsci.spatial.layer_registry import MAX_TILE_ZOOM
-from ghsci.spatial.pmtiles import PYRAMID_NATIVE_Z
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -270,15 +270,16 @@ def test_geojson_include_observations_merges_choropleth_value(
 
 
 @pytest.mark.contract
-def test_build_layers_manifest_parity(project_backend: Any) -> None:
+def test_build_layers_manifest_parity(project_backend: Any, tmp_path: Path) -> None:
     backend = project_backend
     _seed(backend)
-    manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
+    manifest = build_layers_manifest(
+        backend, project_id=ProjectId(uuid4()), artifact_root=tmp_path
+    )
     by_slug = {entry.type_slug: entry for entry in manifest.layers}
     assert set(by_slug) == {"region", "grid_cell"}
-    assert by_slug["grid_cell"].transport == "geojson"
+    assert by_slug["grid_cell"].transport == "raster"
     assert by_slug["grid_cell"].count == 2
-    assert by_slug["grid_cell"].geojson_url is not None
     # Choropleth is a registry FACT (which attribute), not a server-computed scale:
     # grid_cell flags population_total regardless of seeded values; region is flat.
     # Classification (breaks/class-count/ramp) is owned by the frontend.
@@ -309,7 +310,7 @@ def _seed_raster_layer(backend: Any, *, slug: str, facts: dict[str, Any]) -> Non
 
 @pytest.mark.contract
 def test_manifest_lists_a_raster_layer_only_when_it_has_a_file(
-    project_backend: Any,
+    project_backend: Any, tmp_path: Path
 ) -> None:
     backend = project_backend
     _seed(backend)
@@ -320,8 +321,17 @@ def test_manifest_lists_a_raster_layer_only_when_it_has_a_file(
         facts={
             "path": "/layers/ab/ndvi.tif",
             "layer_key": "ab" * 32,
-            "bands": ["ndvi"],
+            "bands": ["ndvi_count", "ndvi"],
         },
+    )
+    linked = rasters_dir(tmp_path) / f"{'ab' * 32}.b2.tif"
+    linked.parent.mkdir(parents=True)
+    linked.write_bytes(b"")
+    # built, but its band never linked: still nothing to draw
+    _seed_raster_layer(
+        backend,
+        slug="s2_hot_season",
+        facts={"path": "/layers/cd/s2.tif", "layer_key": "cd" * 32, "bands": ["ndbi"]},
     )
     # found no scene: a feature, and nothing to draw
     _seed_raster_layer(
@@ -329,16 +339,18 @@ def test_manifest_lists_a_raster_layer_only_when_it_has_a_file(
         slug="landsat_hot_season",
         facts={"path": None, "layer_key": None, "reason": "no_scenes"},
     )
-    manifest = build_layers_manifest(backend, project_id=project_id)
+    manifest = build_layers_manifest(
+        backend, project_id=project_id, artifact_root=tmp_path
+    )
     by_slug = {entry.type_slug: entry for entry in manifest.layers}
     assert set(by_slug) == {"region", "grid_cell", "ndvi_year"}
     ndvi = by_slug["ndvi_year"]
     assert (ndvi.transport, ndvi.render_as) == ("raster", "raster")
     assert (ndvi.theme, ndvi.surface, ndvi.value_unit) == ("green_space", True, "ndvi")
     assert ndvi.default_visible is False
-    # the address names the file, so a rebuilt layer is a new address
+    # the TileJSON of the shown band's file: a rebuilt layer is a new address
     assert ndvi.raster_url == (
-        f"/api/v1/projects/{project_id}/layers/ndvi_year/raster?v={'ab' * 8}"
+        f"/api/v1/projects/{project_id}/rasters/{'ab' * 32}.b2.json"
     )
     assert ndvi.geojson_url is None and ndvi.tile_url_template is None
     # drawn under the cells, the lines and the points
@@ -374,7 +386,9 @@ def _seed_sample_point(backend: Any) -> None:
 
 
 @pytest.mark.contract
-def test_manifest_prefers_matching_pmtiles_generation(project_backend: Any) -> None:
+def test_manifest_prefers_matching_pmtiles_generation(
+    project_backend: Any, tmp_path: Path
+) -> None:
     backend = project_backend
     _seed_sample_point(backend)
     generation = MapGeneration(
@@ -399,6 +413,7 @@ def test_manifest_prefers_matching_pmtiles_generation(project_backend: Any) -> N
         backend,
         project_id=ProjectId(uuid4()),
         generation=generation,
+        artifact_root=tmp_path,
     )
     [layer] = manifest.layers
     assert layer.transport == "mvt"
@@ -416,7 +431,7 @@ def test_manifest_prefers_matching_pmtiles_generation(project_backend: Any) -> N
 
 @pytest.mark.contract
 def test_manifest_advertises_the_archive_revision_published_on_disk(
-    project_backend: Any,
+    project_backend: Any, tmp_path: Path
 ) -> None:
     """A baked layer has one registered archive per revision, each describing
     what IT carries; the manifest advertises the one the disk says is current.
@@ -453,6 +468,7 @@ def test_manifest_advertises_the_archive_revision_published_on_disk(
             project_id=ProjectId(uuid4()),
             generation=generation,
             tile_revisions=tile_revisions,
+            artifact_root=tmp_path,
         )
         [layer] = manifest.layers
         return layer
@@ -470,69 +486,74 @@ def test_manifest_advertises_the_archive_revision_published_on_disk(
 
 
 @pytest.mark.contract
-def test_manifest_advertises_the_pyramid_switch_for_tiled_grid(
-    project_backend: Any, monkeypatch: Any
+def test_grid_cell_has_no_vector_tile_url(
+    project_backend: Any, tmp_path: Path, monkeypatch: Any
 ) -> None:
-    """An mvt-transport grid_cell layer advertises ``native_min_zoom`` — below
-    it the tiles carry overview blocks, and the client legend says so. The
-    fixture crosses the geojson→mvt promotion threshold by lowering the knob
-    rather than seeding 15k features."""
+    """Population is a value raster at every size: no GeoJSON, no vector tiles and
+    no archive, even with a grid archive built and enough cells to promote a
+    GeoJSON layer to tiles (ADR 0027)."""
     from ghsci.api import layers_service
 
     backend = project_backend
-    feature_type = _register_type(backend, slug="grid_cell")
-    source = _source(backend, slot="grid", role="custom")
-    run = ingestion_run(backend)
-    backend.feature.bulk_insert_features(
-        [
-            _write(
-                ftype_id=feature_type,
-                slug="grid_cell",
-                src_id=source,
-                ref=f"cell-{i}",
-                run_id=run,
-            )
-            for i in range(2)
-        ]
+    _seed(backend)
+    generation = MapGeneration(
+        config_hash="a" * 64, apply_run_id=uuid4(), schema_version="b" * 12
     )
-    # layers_service binds the knob by value at import; patch ITS name.
+    backend.file_asset.register_file_asset(
+        source_id=None,
+        ingestion_run_id=None,
+        zone="serving",
+        storage_uri=(Path("/tmp") / "grid_cell.pmtiles").as_uri(),
+        format="pmtiles",
+        metadata_json={
+            "type_slug": "grid_cell",
+            "data_generation": generation.data_generation,
+            "maxzoom": 14,
+        },
+    )
     monkeypatch.setattr(layers_service, "GEOJSON_MAX_FEATURES", 1)
 
-    manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
-    by_slug = {entry.type_slug: entry for entry in manifest.layers}
-    assert by_slug["grid_cell"].transport == "mvt"
-    assert by_slug["grid_cell"].native_min_zoom == PYRAMID_NATIVE_Z
+    manifest = build_layers_manifest(
+        backend,
+        project_id=ProjectId(uuid4()),
+        generation=generation,
+        tile_revisions={"grid_cell": None},
+        artifact_root=tmp_path,
+    )
+    grid = {entry.type_slug: entry for entry in manifest.layers}["grid_cell"]
+    assert grid.transport == "raster"
+    assert grid.geojson_url is None
+    assert grid.tile_url_template is None
+    assert grid.pmtiles_url is None
+    assert grid.baked_result_sets == {}
+    assert (grid.maxzoom, grid.native_min_zoom) == (None, None)
 
 
 @pytest.mark.contract
-def test_manifest_zoom_ceiling_without_an_archive(project_backend: Any) -> None:
+def test_manifest_zoom_ceiling_without_an_archive(
+    project_backend: Any, tmp_path: Path
+) -> None:
     """Layers served dynamically advertise the tile ROUTE's maximum, and a layer
     that is not tiled at all advertises none."""
     backend = project_backend
     _seed(backend)
     _seed_sample_point(backend)
 
-    manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
+    manifest = build_layers_manifest(
+        backend, project_id=ProjectId(uuid4()), artifact_root=tmp_path
+    )
     by_slug = {entry.type_slug: entry for entry in manifest.layers}
     assert by_slug["sample_point"].transport == "mvt"
     assert by_slug["sample_point"].maxzoom == MAX_TILE_ZOOM
     assert by_slug["region"].transport == "geojson"
     assert by_slug["region"].maxzoom is None
-    # A pyramid layer is tiled at every size, even drawn as GeoJSON with no
-    # archive: the results surface reads it as tiles, from the dynamic route
-    # here, so it advertises that route's ceiling and the pyramid switch.
-    # sample_point is tiled but not pyramid-aggregated; region is not tiled.
-    assert by_slug["grid_cell"].transport == "geojson"
-    assert by_slug["grid_cell"].tile_url_template is not None
-    assert by_slug["grid_cell"].maxzoom == MAX_TILE_ZOOM
-    assert by_slug["grid_cell"].native_min_zoom == PYRAMID_NATIVE_Z
     assert by_slug["sample_point"].native_min_zoom is None
     assert by_slug["region"].native_min_zoom is None
 
 
 @pytest.mark.contract
 def test_manifest_states_no_ceiling_for_an_archive_missing_zoom_metadata(
-    project_backend: Any,
+    project_backend: Any, tmp_path: Path
 ) -> None:
     """An archive registered without a usable ``maxzoom`` yields ``None`` — the
     manifest never invents a ceiling. Guessing high hides nothing but requests
@@ -555,7 +576,10 @@ def test_manifest_states_no_ceiling_for_an_archive_missing_zoom_metadata(
     )
 
     manifest = build_layers_manifest(
-        backend, project_id=ProjectId(uuid4()), generation=generation
+        backend,
+        project_id=ProjectId(uuid4()),
+        generation=generation,
+        artifact_root=tmp_path,
     )
     [layer] = manifest.layers
     assert layer.pmtiles_url is not None
@@ -563,7 +587,7 @@ def test_manifest_states_no_ceiling_for_an_archive_missing_zoom_metadata(
 
 
 @pytest.mark.contract
-def test_manifest_choropleth_stats(project_backend: Any) -> None:
+def test_manifest_choropleth_stats(project_backend: Any, tmp_path: Path) -> None:
     """With population observations, a choropleth layer carries a DATA distribution
     summary (attribute + min/max + a monotonic percentile array) so the client can
     classify globally — no server-side breaks. Backend-agnostic (list_current_values)."""
@@ -586,7 +610,9 @@ def test_manifest_choropleth_stats(project_backend: Any) -> None:
             for i, value in enumerate((10.0, 200.0))
         ]
     )
-    manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
+    manifest = build_layers_manifest(
+        backend, project_id=ProjectId(uuid4()), artifact_root=tmp_path
+    )
     stats = {e.type_slug: e for e in manifest.layers}["grid_cell"].choropleth_stats
     assert stats is not None
     assert stats.attribute == "population_total"

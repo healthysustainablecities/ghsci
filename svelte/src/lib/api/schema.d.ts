@@ -6074,6 +6074,8 @@ export interface components {
             completed_at?: string | null;
             /** Network Mode */
             network_mode: string;
+            /** Raster Url */
+            raster_url?: string | null;
         };
         /** WorkspaceLayerArtifacts */
         WorkspaceLayerArtifacts: {

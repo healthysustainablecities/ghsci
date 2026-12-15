@@ -312,6 +312,7 @@ async def get_layers_manifest(
         manifest = build_layers_manifest(
             project_backend,
             project_id=pid,
+            artifact_root=resolve_paths(request, pid).artifact_root,
             scenario_id=ScenarioId(scenario_id) if scenario_id is not None else None,
             generation=generation,
             data_state=data_state,
