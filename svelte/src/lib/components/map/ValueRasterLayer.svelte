@@ -66,7 +66,7 @@
 			tooltip,
 			at: (lngLat, wake) => {
 				const hit = rasterHit(facts, lngLat, wake);
-				if (!hit) return hit;
+				if (!hit || 'retryAt' in hit) return hit;
 				if (hit.code < floor) return null;
 				return {
 					id: hit.row * facts.width + hit.col,

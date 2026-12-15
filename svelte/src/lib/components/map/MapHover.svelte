@@ -69,6 +69,14 @@
 			: ''
 	);
 
+	const missedText = $derived(
+		hover.missed === 'unavailable'
+			? m.map_read_unavailable()
+			: hover.missed === 'nothing'
+				? m.map_read_nothing()
+				: ''
+	);
+
 	// The outlines of the placed hits, hovered and pinned.
 	const outlines = $derived<GeoJSON.FeatureCollection>({
 		type: 'FeatureCollection',
@@ -134,7 +142,7 @@
 <!-- Keyed on the reads: Enter on the same card again is said again. The count on
 	 it lets a test wait for the read it asked for. -->
 <div class="sr-only" aria-live="polite" data-testid="map-card-live" data-reads={hover.reads}>
-	{#key hover.reads}{pinnedText || (hover.missed ? m.map_read_nothing() : '')}{/key}
+	{#key hover.reads}{pinnedText || missedText}{/key}
 </div>
 <div class="sr-only" id={hintId}>{m.map_keys_hint()}</div>
 <div class="ghsci-map-reticle" data-testid="map-reticle" aria-hidden="true"></div>

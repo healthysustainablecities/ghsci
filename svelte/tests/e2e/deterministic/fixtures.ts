@@ -106,6 +106,10 @@ const EXPECTED_CONSOLE_ERRORS: { pattern: RegExp; reason: string }[] = [
 	{
 		pattern: /^Map source open_space failed:/,
 		reason: 'the refused-layer journey refuses the open-space layer, and the map says so'
+	},
+	{
+		pattern: /status of 503 .*\/rasters\/[0-9a-f]{64}\/\d+\/\d+\/\d+\.png\)$/,
+		reason: 'the unavailable-value journey answers the value tiles with 503'
 	}
 ];
 

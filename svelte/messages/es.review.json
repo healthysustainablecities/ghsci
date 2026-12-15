@@ -496,6 +496,7 @@
 	"map_loading": "draft",
 	"map_not_yet": "draft",
 	"map_read_nothing": "draft",
+	"map_read_unavailable": "draft",
 	"map_reset_all": "draft",
 	"map_reset_description": "draft",
 	"map_reset_title": "draft",

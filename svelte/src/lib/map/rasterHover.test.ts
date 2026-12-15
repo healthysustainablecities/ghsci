@@ -41,46 +41,66 @@ describe('rasterHit', () => {
 		vi.useRealTimers();
 	});
 
-	it('a tile that did not arrive wakes the read that waited once, as no value', async () => {
+	it('a tile that did not arrive is unavailable, never no value, until it is asked for again', async () => {
 		vi.useFakeTimers({ toFake: ['Date'] });
 		const tj = tileJson('failed');
-		const wake = vi.fn();
-		fetchTile.mockRejectedValueOnce(new DOMException('timed out', 'TimeoutError'));
-		expect(rasterHit(tj, HERE, wake)).toBeUndefined();
-		await settle();
-		// The held read is made again, and answered: nothing to read there.
-		expect(wake).toHaveBeenCalledTimes(1);
-		expect(rasterHit(tj, HERE, wake)).toBeNull();
-		await settle();
-		// No loop: the failure is the answer for a while, not a new request.
-		expect(fetchTile).toHaveBeenCalledTimes(1);
-		expect(wake).toHaveBeenCalledTimes(1);
-		// Later, it is asked for again.
-		vi.setSystemTime(Date.now() + 60_000);
+		for (const failure of [
+			() => fetchTile.mockRejectedValueOnce(new TypeError('network')),
+			() => fetchTile.mockResolvedValueOnce(new Response(null, { status: 503 }))
+		]) {
+			fetchTile.mockReset();
+			const wake = vi.fn();
+			failure();
+			expect(rasterHit(tj, HERE, wake)).toBeUndefined();
+			await settle();
+			// The read that waited is answered once, and asking again is no request.
+			expect(wake).toHaveBeenCalledTimes(1);
+			const retryAt = Date.now() + 5_000;
+			expect(rasterHit(tj, HERE, wake)).toEqual({ retryAt });
+			vi.setSystemTime(retryAt - 1);
+			expect(rasterHit(tj, HERE, wake)).toEqual({ retryAt });
+			expect(fetchTile).toHaveBeenCalledTimes(1);
+			expect(wake).toHaveBeenCalledTimes(1);
+			vi.setSystemTime(retryAt);
+		}
 		fetchTile.mockResolvedValueOnce(new Response(null, { status: 204 }));
-		expect(rasterHit(tj, HERE, wake)).toBeUndefined();
+		expect(rasterHit(tj, HERE, () => {})).toBeUndefined();
 		await settle();
-		expect(fetchTile).toHaveBeenCalledTimes(2);
-		expect(rasterHit(tj, HERE, wake)).toBeNull();
+		expect(rasterHit(tj, HERE, () => {})).toBeNull();
 	});
 
-	it('a server error is answered the same way', async () => {
-		const tj = tileJson('error');
-		const wake = vi.fn();
-		fetchTile.mockResolvedValueOnce(new Response(null, { status: 503 }));
-		rasterHit(tj, HERE, wake);
-		await settle();
-		expect(wake).toHaveBeenCalledTimes(1);
-		expect(rasterHit(tj, HERE, wake)).toBeNull();
-		expect(fetchTile).toHaveBeenCalledTimes(1);
-	});
-
-	it('a tile request that hangs is given up', async () => {
-		fetchTile.mockResolvedValueOnce(new Response(null, { status: 204 }));
-		rasterHit(tileJson('hung'), HERE, () => {});
-		expect(fetchTile).toHaveBeenCalledWith(expect.any(String), {
-			signal: expect.any(AbortSignal)
+	it('a tile that hangs, before its answer or in its body, is given up at the timeout', async () => {
+		// The platform's own timeout signal, on a clock the test turns.
+		vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+		const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+			const controller = new AbortController();
+			setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
+			return controller.signal;
 		});
+		const until = (signal: AbortSignal) =>
+			new Promise<never>((_, reject) =>
+				signal.addEventListener('abort', () => reject(signal.reason))
+			);
+		for (const [key, hang] of [
+			['hung', (signal: AbortSignal) => until(signal)],
+			[
+				'hung-body',
+				async (signal: AbortSignal) =>
+					({ status: 200, ok: true, blob: () => until(signal) }) as unknown as Response
+			]
+		] as const) {
+			const tj = tileJson(key);
+			const wake = vi.fn();
+			fetchTile.mockImplementationOnce((_url, init) => hang(init!.signal!));
+			expect(rasterHit(tj, HERE, wake)).toBeUndefined();
+			await vi.advanceTimersByTimeAsync(9_999);
+			expect(wake).not.toHaveBeenCalled();
+			expect(rasterHit(tj, HERE, () => {})).toBeUndefined();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(wake).toHaveBeenCalledTimes(1);
+			expect(rasterHit(tj, HERE, wake)).toEqual({ retryAt: Date.now() + 5_000 });
+		}
+		timeout.mockRestore();
 	});
 
 	it('an empty tile and one that cannot be decoded are kept: no value there', async () => {

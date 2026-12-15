@@ -467,6 +467,29 @@ test('a still pointer reads the metric switched to', async ({ page }) => {
 	await expect.poll(() => tooltipValue(page, TRANSIT)).toBe(cell.values.access_to_public_transport);
 });
 
+test('a value that could not be loaded is said so, and a still pointer gets it later', async ({
+	page
+}) => {
+	const at = await openGrid(page);
+	const down = (url: URL) => GRID_TILE.test(url.pathname);
+	await page.route(down, (route) => route.fulfill({ status: 503 }));
+	const cell = SAMPLED[5];
+	const point = at(gridPoint(cell.col + 0.5, cell.row + 0.5));
+	await page.getByRole('region', { name: 'Map' }).focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByTestId('map-card-live')).toHaveText(
+		'The value here could not be loaded. Try again.'
+	);
+	await page.mouse.move(point.x, point.y);
+	// Asked for again on its own, the server still down.
+	await page.waitForResponse((response) => down(new URL(response.url())));
+	await expect(page.getByTestId('feature-tooltip')).toHaveCount(0);
+
+	// The server is back: the card comes with no move.
+	await page.unroute(down);
+	await expect.poll(() => tooltipValue(page, FRESH_FOOD)).toBe(cell.values.access_to_fresh_food);
+});
+
 test('a click pins the card: it stays when the pointer leaves, and Escape or Close shuts it', async ({
 	page
 }) => {

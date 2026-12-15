@@ -756,6 +756,7 @@
 	"map_loading": "Loading map…",
 	"map_not_yet": "Not on the map yet · it appears after the next update",
 	"map_read_nothing": "Nothing to read at the centre of the map.",
+	"map_read_unavailable": "The value here could not be loaded. Try again.",
 	"map_reset_all": "Reset all",
 	"map_reset_description": "Restore palette, classification, layer colors, symbol sizes and opacity to defaults.",
 	"map_reset_title": "Reset map preferences",

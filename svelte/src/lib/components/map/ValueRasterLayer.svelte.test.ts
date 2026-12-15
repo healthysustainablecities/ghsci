@@ -9,7 +9,7 @@ vi.mock('svelte-maplibre-gl', async () => {
 });
 
 import type { ChoroplethScale } from '#lib/choropleth/index.js';
-import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
+import type { HoverLayer, PlacedHit } from '#lib/components/map/featureHover.svelte.js';
 import {
 	classRunStops,
 	codeOf,
@@ -151,7 +151,7 @@ test('hover reports the cell value at its centre', async () => {
 	await vi.waitFor(() => expect(wake).toHaveBeenCalled());
 	const { x, y } = tilePixel([10.405, 49.695], 12, 256);
 	expect(requests).toContain(`${location.origin}/api/v1/projects/p/rasters/a/12/${x}/${y}.png`);
-	const hit = layer.at!([10.4071, 49.6912], wake);
+	const hit = layer.at!([10.4071, 49.6912], wake) as PlacedHit | null;
 	expect(hit?.id).toBe(30 * 100 + 40);
 	expect(hit?.properties.v).toBeCloseTo(valueOf(codeOf(PAINTED, tileJson('a')), tileJson('a'))!, 9);
 	expect(hit?.outline).toHaveLength(5);

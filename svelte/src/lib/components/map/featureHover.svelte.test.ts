@@ -1,3 +1,4 @@
+import { flushSync } from 'svelte';
 import { render } from 'vitest-browser-svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -232,13 +233,13 @@ describe('createFeatureHover', () => {
 		press('Enter');
 		await expect.element(pinned).toMatchTextContent(/^region:line/);
 		expect(queried).toEqual([50, 50]);
-		await expect.element(screen.getByTestId('missed')).toHaveTextContent('false');
+		await expect.element(screen.getByTestId('missed')).toHaveTextContent('none');
 
 		// Nothing to read there: the card closes, and the miss is said, not silent.
 		drawn = [hit('grid_cell:fill', 'c1')];
 		press('Enter');
 		await expect.element(pinned).toHaveTextContent('none');
-		await expect.element(screen.getByTestId('missed')).toHaveTextContent('true');
+		await expect.element(screen.getByTestId('missed')).toHaveTextContent('nothing');
 
 		// Any other key, or one a control already handled, is not a read.
 		drawn = [hit('region:line', 'r')];
@@ -248,7 +249,7 @@ describe('createFeatureHover', () => {
 		// A click reads again, and the miss is forgotten.
 		click();
 		await expect.element(pinned).toMatchTextContent(/^region:line/);
-		await expect.element(screen.getByTestId('missed')).toHaveTextContent('false');
+		await expect.element(screen.getByTestId('missed')).toHaveTextContent('none');
 	});
 
 	it('a pin no longer drawn where it was clicked closes when the map settles', async () => {
@@ -345,7 +346,7 @@ describe('createFeatureHover', () => {
 		enter();
 		handlers.idle({});
 		await expect.element(reads).toHaveTextContent('0');
-		await expect.element(screen.getByTestId('missed')).toHaveTextContent('false');
+		await expect.element(screen.getByTestId('missed')).toHaveTextContent('none');
 		await expect.element(pinned).toHaveTextContent('none');
 		// The answer comes in: the read is made again, pinned and counted once.
 		ready = true;
@@ -369,7 +370,7 @@ describe('createFeatureHover', () => {
 		ready = true;
 		wakeLater();
 		await expect.element(pinned).toHaveTextContent('raster {"v":1}');
-		await expect.element(screen.getByTestId('missed')).toHaveTextContent('false');
+		await expect.element(screen.getByTestId('missed')).toHaveTextContent('none');
 	});
 
 	it('a held read is made where it was clicked, however far the map drifted since', async () => {
@@ -411,33 +412,158 @@ describe('createFeatureHover', () => {
 		await expect.element(pinned).toHaveTextContent('raster {"v":2}');
 	});
 
-	it('a pinned cell whose new tile did not arrive is closed once that is known', async () => {
-		let wakeLater = () => {};
-		let failed = false;
-		layers = new Map(LAYERS).set('raster', {
+	describe('a place whose value could not be loaded', () => {
+		// A raster's tile that fails until `recovered`: each read after `retryAt` asks
+		// for it again, as `rasterHit` does.
+		const RETRY = 5_000;
+		let recovered = false;
+		let retryAt = 0;
+		let asked = 0;
+		const broken = (v: number): HoverLayer => ({
 			tooltip: { fields: [] },
-			at: () => ({ id: 9, properties: { v: 1 }, outline: [] as [number, number][] })
-		});
-		drawn = [];
-		const screen = await mount();
-		click();
-		const pinned = screen.getByTestId('pinned');
-		await expect.element(pinned).toHaveTextContent('raster {"v":1}');
-		// A rerun: its tile is coming; the card waits for it...
-		layers = new Map(LAYERS).set('raster', {
-			tooltip: { fields: [] },
-			at: (_lngLat, wake) => {
-				if (failed) return null;
-				wakeLater = wake;
-				return undefined;
+			at: () => {
+				if (recovered) return { id: 9, properties: { v }, outline: [] };
+				if (Date.now() >= retryAt) {
+					asked += 1;
+					retryAt = Date.now() + RETRY;
+				}
+				return { retryAt };
 			}
 		});
-		handlers.idle({});
-		await expect.element(pinned).toHaveTextContent('raster {"v":1}');
-		// ...and the tile failing (no value there, woken once) closes it, with no
-		// other frame needed.
-		failed = true;
-		wakeLater();
-		await expect.element(pinned).toHaveTextContent('none');
+		const cell = (v: number): HoverLayer => ({
+			tooltip: { fields: [] },
+			at: () => ({ id: 9, properties: { v }, outline: [] })
+		});
+		const enter = () =>
+			keys.keydown({ key: 'Enter', defaultPrevented: false, preventDefault: () => {} });
+		const text = (screen: Awaited<ReturnType<typeof mount>>, id: string) => {
+			flushSync();
+			return screen.getByTestId(id).element().textContent;
+		};
+
+		beforeEach(() => {
+			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+			recovered = false;
+			retryAt = 0;
+			asked = 0;
+			drawn = [];
+			order = ['raster:a', 'raster:b', ...order];
+		});
+		afterEach(() => vi.useRealTimers());
+
+		it('Enter and a tap say so, never that there is nothing there', async () => {
+			layers = new Map([['raster:a', broken(1)]]);
+			const screen = await mount();
+			enter();
+			expect(text(screen, 'missed')).toBe('unavailable');
+			expect(text(screen, 'reads')).toBe('1');
+			click();
+			expect(text(screen, 'missed')).toBe('unavailable');
+			// Said again, as a second Enter is.
+			expect(text(screen, 'reads')).toBe('2');
+			recovered = true;
+			click();
+			expect(text(screen, 'missed')).toBe('none');
+			expect(text(screen, 'pinned')).toBe('raster:a {"v":1}');
+		});
+
+		it('a layer under it is not read in its place', async () => {
+			layers = new Map([
+				['raster:a', broken(1)],
+				['grid_cell:fill', { tooltip: { fields: [] } }]
+			]);
+			order = ['grid_cell:fill', 'raster:a'];
+			drawn = [hit('grid_cell:fill', 'c1')];
+			const screen = await mount();
+			enter();
+			expect(text(screen, 'pinned')).toBe('none');
+			expect(text(screen, 'missed')).toBe('unavailable');
+		});
+
+		it('a still pointer gets its card once the tile can be had again', async () => {
+			layers = new Map([['raster:a', broken(1)]]);
+			const screen = await mount();
+			move();
+			expect(text(screen, 'hovered')).toBe('none');
+			recovered = true;
+			vi.advanceTimersByTime(RETRY - 1);
+			expect(text(screen, 'hovered')).toBe('none');
+			vi.advanceTimersByTime(1);
+			expect(text(screen, 'hovered')).toBe('raster:a {"v":1}');
+			expect(vi.getTimerCount()).toBe(0);
+		});
+
+		it('it is asked for again three times, then left until the pointer moves', async () => {
+			layers = new Map([['raster:a', broken(1)]]);
+			await mount();
+			move();
+			vi.advanceTimersByTime(20 * RETRY);
+			expect(asked).toBe(1 + 3);
+			expect(vi.getTimerCount()).toBe(0);
+			move();
+			expect(asked).toBe(1 + 3 + 1);
+			expect(vi.getTimerCount()).toBe(1);
+		});
+
+		it('no retry outlives its layer, its pointer or the map', async () => {
+			layers = new Map([['raster:a', broken(1)]]);
+			const screen = await mount();
+			move();
+			expect(vi.getTimerCount()).toBe(1);
+			layers = new Map();
+			handlers.idle({});
+			expect(vi.getTimerCount()).toBe(0);
+
+			layers = new Map([['raster:a', broken(1)]]);
+			move();
+			expect(vi.getTimerCount()).toBe(1);
+			handlers.mouseout({});
+			handlers.idle({});
+			expect(vi.getTimerCount()).toBe(0);
+
+			move();
+			expect(vi.getTimerCount()).toBe(1);
+			await screen.unmount();
+			expect(vi.getTimerCount()).toBe(0);
+		});
+
+		it('a pinned card waits for it, then reads the new value', async () => {
+			layers = new Map([['raster:a', cell(1)]]);
+			const screen = await mount();
+			click();
+			expect(text(screen, 'pinned')).toBe('raster:a {"v":1}');
+			// A rerun: another raster, whose tile fails at first.
+			layers = new Map([['raster:b', broken(2)]]);
+			handlers.idle({});
+			expect(text(screen, 'pinned')).toBe('raster:a {"v":1}');
+			recovered = true;
+			vi.advanceTimersByTime(RETRY);
+			expect(text(screen, 'pinned')).toBe('raster:b {"v":2}');
+			expect(vi.getTimerCount()).toBe(0);
+		});
+
+		it("a card of another run's raster closes when the new value never comes", async () => {
+			layers = new Map([['raster:a', cell(1)]]);
+			const screen = await mount();
+			click();
+			layers = new Map([['raster:b', broken(2)]]);
+			handlers.idle({});
+			vi.advanceTimersByTime(20 * RETRY);
+			// Not left up as if it were current, and said.
+			expect(text(screen, 'pinned')).toBe('none');
+			expect(text(screen, 'missed')).toBe('unavailable');
+			expect(vi.getTimerCount()).toBe(0);
+		});
+
+		it('a card of the raster still shown stays: its value is current', async () => {
+			layers = new Map([['raster:a', cell(1)]]);
+			const screen = await mount();
+			click();
+			layers = new Map([['raster:a', broken(1)]]);
+			handlers.idle({});
+			vi.advanceTimersByTime(20 * RETRY);
+			expect(text(screen, 'pinned')).toBe('raster:a {"v":1}');
+			expect(vi.getTimerCount()).toBe(0);
+		});
 	});
 });

@@ -699,6 +699,7 @@
 	"map_loading": "Cargando el mapa…",
 	"map_not_yet": "Aún no está en el mapa · aparecerá tras la próxima actualización",
 	"map_read_nothing": "No hay nada que leer en el centro del mapa.",
+	"map_read_unavailable": "No se ha podido cargar el valor de este lugar. Inténtalo de nuevo.",
 	"map_reset_all": "Restablecer todo",
 	"map_reset_description": "Devuelve la paleta, la clasificación, los colores de las capas, el tamaño de los símbolos y la opacidad a sus valores predeterminados.",
 	"map_reset_title": "Restablecer las preferencias de mapa",

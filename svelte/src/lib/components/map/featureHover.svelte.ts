@@ -16,15 +16,24 @@ import type { TooltipDescriptor } from './tooltip';
 export interface HoverLayer {
 	tooltip?: TooltipDescriptor;
 	/** For a layer MapLibre cannot hit-test (a value raster): what is at a place,
-	 *  null for nothing, or undefined while the answer is not ready, and then
-	 *  `wake` is called when it is. It takes its turn in draw order with the
-	 *  hit-tested layers. */
-	at?: (lngLat: [number, number], wake: () => void) => PlacedHit | null | undefined;
+	 *  null for nothing, undefined while the answer is not ready, and then `wake` is
+	 *  called when it is, or `Unavailable` when it could not be loaded. It takes its
+	 *  turn in draw order with the hit-tested layers. */
+	at?: (lngLat: [number, number], wake: () => void) => PlacedHit | Unavailable | null | undefined;
 	/** What a hit reports, or null for a miss so the layer below gets its turn:
 	 *  an unpainted result cell must not hide the input layer under it. Defaults
 	 *  to the feature's own properties. */
 	resolve?: (feature: QueriedFeature) => Record<string, unknown> | null;
 }
+
+/** There may be a value, and it could not be loaded: a read after `retryAt` (epoch
+ *  ms) asks for it again. */
+export interface Unavailable {
+	retryAt: number;
+}
+
+/** How many times in a row the controller asks again on its own. */
+const RETRIES = 3;
 
 /** A hit answered by position: a cell, with its outline to highlight. */
 export interface PlacedHit {
@@ -67,9 +76,12 @@ export interface FeatureHover {
 	readonly current: HoveredFeature | null;
 	/** The feature last clicked, tapped or read with Enter, while its card is open. */
 	readonly pinned: HoveredFeature | null;
-	/** Enter found nothing to read at the centre of the map, and nothing since. */
-	readonly missed: boolean;
-	/** How many times Enter has read the map: the same card read again is news. */
+	/** Why the last read gave no card, and nothing since: Enter found `nothing` at
+	 *  the centre of the map, or the value there (or of the pinned card) was
+	 *  `unavailable`, which a tap is told too. */
+	readonly missed: 'nothing' | 'unavailable' | null;
+	/** How many times the map has answered Enter, or said a value was unavailable:
+	 *  the same answer again is news. */
 	readonly reads: number;
 	/** Close the pinned card. */
 	unpin(): void;
@@ -112,7 +124,7 @@ export function createFeatureHover(
 	// registration it came from (a deep proxy would not).
 	let current = $state.raw<HoveredFeature | null>(null);
 	let pinned = $state.raw<HoveredFeature | null>(null);
-	let missed = $state(false);
+	let missed = $state<FeatureHover['missed']>(null);
 	let reads = $state(0);
 	// Where the pointer rests, for a hit-test with no move: none while it is off the
 	// map, the camera is moving under it, or the cards were dismissed.
@@ -137,11 +149,15 @@ export function createFeatureHover(
 		// A placed answer that was not ready is now: hit-test again once it is drawn.
 		const wake = () => map.triggerRepaint();
 
-		// The topmost hit, and whether a placed layer above it had no answer yet: the
-		// hover shows what is known meanwhile, a read waits for the answer.
-		const hitAt = (
-			point: PointLike
-		): { picked: Omit<HoveredFeature, 'lngLat'> | null; pending: boolean } => {
+		// The topmost hit, and whether a placed layer above it had no answer yet, or one
+		// that could not be loaded: the hover shows what is known meanwhile, a read
+		// waits for the answer or says there is none to be had.
+		interface Hit {
+			picked: Omit<HoveredFeature, 'lngLat'> | null;
+			pending: boolean;
+			retryAt?: number;
+		}
+		const hitAt = (point: PointLike): Hit => {
 			const layers = opts.layers();
 			const ids = [...layers.keys()].filter((id) => map.getLayer(id));
 			const tested = ids.filter((id) => !layers.get(id)!.at);
@@ -150,6 +166,7 @@ export function createFeatureHover(
 			// A placed layer registers only while it shows.
 			const placed = ids.filter((id) => layers.get(id)!.at);
 			let pending = false;
+			let retryAt: number | undefined;
 			// Draw order decides between the two kinds: topmost first.
 			const order = map.getLayersOrder();
 			const floor = picked ? order.indexOf(picked.layerId) : -1;
@@ -159,14 +176,49 @@ export function createFeatureHover(
 				const layer = layers.get(id)!;
 				const hit = layer.at!([lng, lat], wake);
 				if (hit === undefined) pending = true;
-				else if (hit) return { picked: { layerId: id, layer, source: '', ...hit }, pending };
+				else if (hit && 'retryAt' in hit) retryAt = Math.min(hit.retryAt, retryAt ?? Infinity);
+				else if (hit)
+					return { picked: { layerId: id, layer, source: '', ...hit }, pending, retryAt };
 			}
-			return { picked, pending };
+			return { picked, pending, retryAt };
 		};
 
+		// Asks again for a value that could not be loaded, with nothing moving: a
+		// repaint at its `retryAt`, whose idle hit-tests afresh. One for the pointer and
+		// one for the pin. An answer, or nothing left to ask for, ends it.
+		const createRetry = () => {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			let tries = 0;
+			const reset = () => {
+				clearTimeout(timer);
+				tries = 0;
+			};
+			return {
+				reset,
+				/** Follow up on a hit-test; whether it is still worth waiting for. */
+				follow({ pending, retryAt }: Hit): boolean {
+					clearTimeout(timer);
+					if (retryAt === undefined) {
+						if (!pending) tries = 0;
+						return true;
+					}
+					if (tries === RETRIES) return false;
+					timer = setTimeout(() => {
+						tries += 1;
+						map.triggerRepaint();
+					}, retryAt - Date.now());
+					return true;
+				}
+			};
+		};
+		const hoverRetry = createRetry();
+		const pinRetry = createRetry();
+
 		const hitTest = () => {
-			if (!pointer) return;
-			const { picked } = hitAt(pointer.point);
+			if (!pointer) return hoverRetry.reset();
+			const hit = hitAt(pointer.point);
+			hoverRetry.follow(hit);
+			const { picked } = hit;
 			// The pointer cursor promises a click does something: a card to pin.
 			setCursor(picked?.layer.tooltip ? 'pointer' : '');
 			const next = picked && { ...picked, lngLat: pointer.lngLat };
@@ -177,20 +229,33 @@ export function createFeatureHover(
 
 		// The pinned feature, looked up again where it was pinned: a click there now
 		// would pick this. Off-screen it is left as it was (nothing is drawn there to
-		// read); a miss closes the card.
+		// read); a miss closes the card. One whose value cannot be loaded waits for it;
+		// when it never comes the card stays only if its own layer is still the one
+		// shown, not as another run's value passed off as this one's.
 		const pinTest = () => {
-			if (!pinned) return;
+			if (!pinned) return pinRetry.reset();
 			const { x, y } = map.project(pinned.lngLat);
 			const canvas = map.getCanvas();
-			if (x < 0 || y < 0 || x > canvas.clientWidth || y > canvas.clientHeight) return;
-			const { picked, pending } = hitAt([x, y]);
+			if (x < 0 || y < 0 || x > canvas.clientWidth || y > canvas.clientHeight)
+				return pinRetry.reset();
+			const hit = hitAt([x, y]);
+			const waiting = pinRetry.follow(hit);
+			const { picked, pending, retryAt } = hit;
 			if (pending) return;
+			if (retryAt !== undefined) {
+				if (waiting || opts.layers().has(pinned.layerId)) return;
+				pinned = null;
+				missed = 'unavailable';
+				reads += 1;
+				return;
+			}
 			const next = picked?.layer.tooltip ? { ...picked, lngLat: pinned.lngLat } : null;
 			if (!sameHover(pinned, next)) pinned = next;
 		};
 
 		const onMove = (e: MapMouseEvent) => {
 			pointer = { point: e.point, lngLat: [e.lngLat.lng, e.lngLat.lat] };
+			hoverRetry.reset();
 			if (raf) return; // coalesce to one hit-test per frame
 			raf = requestAnimationFrame(() => {
 				raf = 0;
@@ -203,12 +268,14 @@ export function createFeatureHover(
 		// made at the place it was asked about, wherever inertia has carried that since.
 		let deferred: { lngLat: [number, number]; enter: boolean } | null = null;
 		const read = (point: PointLike, lngLat: [number, number], enter: boolean) => {
-			const { picked, pending } = hitAt(point);
+			const { picked, pending, retryAt } = hitAt(point);
 			deferred = pending ? { lngLat, enter } : null;
 			if (pending) return;
-			pinned = picked?.layer.tooltip ? { ...picked, lngLat } : null;
-			missed = enter && !pinned;
-			if (enter) reads += 1;
+			const unavailable = retryAt !== undefined;
+			pinned = !unavailable && picked?.layer.tooltip ? { ...picked, lngLat } : null;
+			pinRetry.reset();
+			missed = unavailable ? 'unavailable' : enter && !pinned ? 'nothing' : null;
+			if (enter || unavailable) reads += 1;
 		};
 
 		const onClick = (e: MapMouseEvent) => read(e.point, [e.lngLat.lng, e.lngLat.lat], false);
@@ -249,6 +316,8 @@ export function createFeatureHover(
 		map.on('idle', onIdle);
 		return () => {
 			if (raf) cancelAnimationFrame(raf);
+			hoverRetry.reset();
+			pinRetry.reset();
 			map.off('mousemove', onMove);
 			map.off('click', onClick);
 			canvas.removeEventListener('keydown', onKey);
@@ -297,7 +366,7 @@ export function createFeatureHover(
 		},
 		dismiss() {
 			pinned = null;
-			missed = false;
+			missed = null;
 			clear();
 		}
 	};
