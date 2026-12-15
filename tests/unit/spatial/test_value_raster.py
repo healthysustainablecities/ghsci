@@ -1,0 +1,318 @@
+"""A lattice raster becomes 24-bit value tiles: integer codes in an RGB PNG, binned
+by the block rule below ``exact_zoom`` and warped nearest from it (ADR 0027)."""
+
+from __future__ import annotations
+
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pytest
+import rasterio
+from pyproj import Transformer
+from rasterio.errors import NotGeoreferencedWarning
+from rasterio.io import MemoryFile
+from rasterio.transform import Affine
+
+from ghsci.spatial.value_raster import (
+    RasterFacts,
+    encode_codes,
+    raster_facts,
+    render_tile,
+)
+
+pytestmark = pytest.mark.unit
+
+MOLLWEIDE = "ESRI:54009"
+TOP_CODE = 2**24 - 1
+HALF = 20037508.342789244
+
+
+def _write(
+    path: Path,
+    bands: np.ndarray,
+    transform: Affine,
+    *,
+    rule: str | None,
+    crs: str = MOLLWEIDE,
+) -> Path:
+    count, height, width = bands.shape
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=width,
+        height=height,
+        count=count,
+        dtype=bands.dtype,
+        crs=crs,
+        transform=transform,
+    ) as dst:
+        dst.write(bands)
+        if rule is not None:
+            dst.update_tags(GHSCI_RULE=rule)
+    return path
+
+
+def _origin(lon: float, lat: float) -> tuple[float, float]:
+    """A Mollweide point on the 100 m lattice near ``(lon, lat)``."""
+    x, y = Transformer.from_crs("EPSG:4326", MOLLWEIDE, always_xy=True).transform(
+        lon, lat
+    )
+    return round(x, -2), round(y, -2)
+
+
+def _lattice(lon: float = 10.0, lat: float = 42.0) -> Affine:
+    x0, y0 = _origin(lon, lat)
+    return Affine(100.0, 0.0, x0, 0.0, -100.0, y0)
+
+
+def _tile_of(transform: Affine, row: int, col: int, z: int) -> tuple[int, int]:
+    mx, my = _mercator_centres(transform, np.array([row]), np.array([col]))
+    size = 2 * HALF / 2**z
+    return int((mx[0] + HALF) // size), int((HALF - my[0]) // size)
+
+
+def _mercator_centres(
+    transform: Affine, rows: np.ndarray, cols: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    xs = transform.c + (cols + 0.5) * transform.a
+    ys = transform.f + (rows + 0.5) * transform.e
+    to_mercator = Transformer.from_crs(MOLLWEIDE, "EPSG:3857", always_xy=True)
+    return to_mercator.transform(xs, ys)  # type: ignore[no-any-return]
+
+
+def _brute_force_pixels(
+    transform: Affine, shape: tuple[int, int], z: int, x: int, y: int
+) -> np.ndarray:
+    """The tile pixel (flat index, or -1 outside) each cell's centre falls in."""
+    rows, cols = np.indices(shape)
+    mx, my = _mercator_centres(transform, rows.ravel(), cols.ravel())
+    res = 2 * HALF / (256 * 2**z)
+    px = np.floor((mx - (-HALF + x * 256 * res)) / res).astype(int)
+    py = np.floor(((HALF - y * 256 * res) - my) / res).astype(int)
+    inside = (px >= 0) & (px < 256) & (py >= 0) & (py < 256)
+    return np.where(inside, py * 256 + px, -1)
+
+
+def _decode(png: bytes, facts: RasterFacts) -> np.ndarray:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", NotGeoreferencedWarning)
+        with MemoryFile(png) as memfile, memfile.open() as src:
+            rgb = src.read().astype(np.int64)
+    codes = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]
+    values = facts.vmin + (codes - 1) * facts.step
+    return np.where(codes == 0, np.nan, values)
+
+
+def test_codes_round_trip_within_half_a_step(tmp_path: Path) -> None:
+    values = np.linspace(-3.7, 1234.5, 400, dtype=np.float32).reshape(1, 20, 20)
+    facts = raster_facts(_write(tmp_path / "v.tif", values, _lattice(), rule="mean"))
+    assert facts is not None
+    rgb = encode_codes(values[0], facts)
+    assert rgb.shape == (3, 20, 20) and rgb.dtype == np.uint8
+    codes = (rgb[0].astype(np.int64) << 16) | (rgb[1].astype(np.int64) << 8) | rgb[2]
+    decoded = facts.vmin + (codes - 1) * facts.step
+    assert np.abs(decoded - values[0]).max() <= facts.step / 2 + 1e-9
+    assert codes.ravel()[0] == 1 and codes.ravel()[-1] == TOP_CODE
+
+
+def test_constant_layer_uses_step_one(tmp_path: Path) -> None:
+    values = np.full((1, 4, 4), 5.0, dtype=np.float32)
+    facts = raster_facts(_write(tmp_path / "c.tif", values, _lattice(), rule="peak"))
+    assert facts is not None and facts.step == 1.0 and facts.vmin == 5.0
+    rgb = encode_codes(values[0], facts)
+    assert (rgb[0] == 0).all() and (rgb[1] == 0).all() and (rgb[2] == 1).all()
+
+
+def test_nan_is_code_zero(tmp_path: Path) -> None:
+    values = np.array([[[np.nan, 1.0], [2.0, np.nan]]], dtype=np.float32)
+    facts = raster_facts(_write(tmp_path / "n.tif", values, _lattice(), rule="mean"))
+    assert facts is not None
+    rgb = encode_codes(values[0], facts)
+    assert (rgb[:, 0, 0] == 0).all() and (rgb[:, 1, 1] == 0).all()
+    assert rgb[:, 0, 1].any()
+
+
+def test_no_finite_value_has_no_facts(tmp_path: Path) -> None:
+    values = np.full((1, 3, 3), np.nan, dtype=np.float32)
+    assert (
+        raster_facts(_write(tmp_path / "e.tif", values, _lattice(), rule="mean"))
+        is None
+    )
+
+
+def test_peak_block_keeps_a_lone_count(tmp_path: Path) -> None:
+    values = np.zeros((1, 200, 200), dtype=np.float32)
+    values[0, 101, 57] = 3.0
+    transform = _lattice()
+    path = _write(tmp_path / "p.tif", values, transform, rule="peak")
+    facts = raster_facts(path)
+    assert facts is not None and facts.exact_zoom > 8
+    x, y = _tile_of(transform, 101, 57, 8)
+    png = render_tile(path, 1, facts, 8, x, y)
+    assert png is not None
+    assert np.nanmax(_decode(png, facts)) == pytest.approx(3.0, abs=facts.step)
+
+
+def _block_case(
+    tmp_path: Path, bands: np.ndarray, rule: str
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """``(decoded tile, pixel of each cell, step)`` of a z8 tile."""
+    transform = _lattice()
+    path = _write(tmp_path / f"{rule}.tif", bands, transform, rule=rule)
+    facts = raster_facts(path)
+    assert facts is not None and facts.exact_zoom > 8
+    x, y = _tile_of(transform, 100, 100, 8)
+    png = render_tile(path, 1, facts, 8, x, y)
+    assert png is not None
+    pixels = _brute_force_pixels(transform, bands.shape[1:], 8, x, y)
+    return _decode(png, facts).ravel(), pixels, facts.step
+
+
+def test_mean_block_is_sum_over_count_of_cell_centres(tmp_path: Path) -> None:
+    rng = np.random.default_rng(1)
+    values = rng.uniform(0, 50, (1, 200, 200)).astype(np.float32)
+    values[0, :, :30] = np.nan
+    decoded, pixels, step = _block_case(tmp_path, values, "mean")
+    flat = values[0].ravel().astype(np.float64)
+    for pixel in np.unique(pixels[(pixels >= 0) & np.isfinite(flat)]):
+        expected = flat[(pixels == pixel) & np.isfinite(flat)].mean()
+        assert decoded[pixel] == pytest.approx(expected, abs=step / 2 + 1e-5)
+    assert np.isnan(decoded[np.setdiff1d(np.arange(65536), pixels)]).all()
+
+
+def _weighted(value: np.ndarray, weight: np.ndarray) -> np.ndarray:
+    return np.stack([value * weight, weight, value]).astype(np.float32)
+
+
+def test_weighted_block_is_sum_vw_over_sum_w(tmp_path: Path) -> None:
+    rng = np.random.default_rng(2)
+    value = rng.uniform(0, 1, (200, 200))
+    weight = rng.uniform(0, 100, (200, 200))
+    bands = _weighted(value, weight)
+    decoded, pixels, step = _block_case(tmp_path, bands, "weighted")
+    vw, w = bands[0].ravel().astype(np.float64), bands[1].ravel().astype(np.float64)
+    for pixel in np.unique(pixels[pixels >= 0]):
+        held = pixels == pixel
+        expected = vw[held].sum() / w[held].sum()
+        assert decoded[pixel] == pytest.approx(expected, abs=step / 2 + 1e-5)
+
+
+def test_weighted_block_with_no_population_falls_back_to_mean(
+    tmp_path: Path,
+) -> None:
+    rng = np.random.default_rng(3)
+    value = rng.uniform(0, 1, (200, 200))
+    bands = _weighted(value, np.zeros((200, 200)))
+    decoded, pixels, step = _block_case(tmp_path, bands, "weighted")
+    v = bands[2].ravel().astype(np.float64)
+    for pixel in np.unique(pixels[pixels >= 0]):
+        expected = v[pixels == pixel].mean()
+        assert decoded[pixel] == pytest.approx(expected, abs=step / 2 + 1e-5)
+
+
+def test_nearest_from_exact_zoom_never_mixes_cells(tmp_path: Path) -> None:
+    rng = np.random.default_rng(4)
+    values = rng.integers(0, 10, (1, 200, 200)).astype(np.float32)
+    transform = _lattice()
+    path = _write(tmp_path / "i.tif", values, transform, rule="mean")
+    facts = raster_facts(path)
+    assert facts is not None
+    z = facts.exact_zoom
+    x, y = _tile_of(transform, 100, 100, z)
+    png = render_tile(path, 1, facts, z, x, y)
+    assert png is not None
+    decoded = _decode(png, facts)
+    painted = decoded[np.isfinite(decoded)]
+    assert painted.size > 0
+    assert np.abs(painted - np.round(painted)).max() <= facts.step
+
+
+def test_block_rule_has_no_raster_edge_error(tmp_path: Path) -> None:
+    rng = np.random.default_rng(5)
+    values = rng.uniform(0, 50, (1, 200, 200)).astype(np.float32)
+    transform = _lattice()
+    padded = np.full((1, 260, 260), np.nan, dtype=np.float32)
+    padded[0, 30:230, 30:230] = values[0]
+    tight = _write(tmp_path / "tight.tif", values, transform, rule="mean")
+    loose = _write(
+        tmp_path / "loose.tif",
+        padded,
+        transform @ Affine.translation(-30, -30),
+        rule="mean",
+    )
+    x, y = _tile_of(transform, 100, 100, 8)
+    tiles = []
+    for path in (tight, loose):
+        facts = raster_facts(path)
+        assert facts is not None
+        png = render_tile(path, 1, facts, 8, x, y)
+        assert png is not None
+        tiles.append(_decode(png, facts))
+    np.testing.assert_array_equal(tiles[0], tiles[1])
+
+
+def test_tile_outside_bounds_is_none(tmp_path: Path) -> None:
+    values = np.ones((1, 10, 10), dtype=np.float32)
+    path = _write(tmp_path / "o.tif", values, _lattice(), rule="mean")
+    facts = raster_facts(path)
+    assert facts is not None
+    assert render_tile(path, 1, facts, 8, 0, 0) is None
+    assert render_tile(path, 1, facts, facts.exact_zoom + 1, 0, 0) is None
+
+
+def test_exact_zoom_uses_narrowest_mercator_width(tmp_path: Path) -> None:
+    values = np.ones((1, 5, 5), dtype=np.float32)
+    zooms = {}
+    for lat in (0.0, 60.0):
+        path = _write(tmp_path / f"{lat}.tif", values, _lattice(10.0, lat), rule="mean")
+        facts = raster_facts(path)
+        assert facts is not None
+        zooms[lat] = facts.exact_zoom
+        assert facts.maxzoom == facts.exact_zoom + 2
+    # Mercator stretches a cell by 1/cos(lat): twice as wide at 60°N, so one zoom
+    # coarser; at the equator a 100 m Mollweide cell is about 90 m tall.
+    world = 40075016.686
+    assert world / (256 * 2 ** zooms[0.0]) < 90 < world / (256 * 2 ** (zooms[0.0] - 1))
+    assert zooms[60.0] == zooms[0.0] - 1
+
+
+def test_crs_is_a_proj_string(tmp_path: Path) -> None:
+    values = np.ones((1, 2, 2), dtype=np.float32)
+    facts = raster_facts(_write(tmp_path / "m.tif", values, _lattice(), rule="mean"))
+    assert facts is not None
+    assert facts.crs.startswith("+proj=moll ")
+    assert facts.transform == list(_lattice())[:6]
+    west, south, east, north = facts.bounds
+    assert 9.9 < west < east < 10.2 and 41.9 < south < north < 42.1
+
+
+def test_untagged_float64_composite_is_nearest_at_every_zoom(tmp_path: Path) -> None:
+    values = np.arange(40000, dtype=np.float64).reshape(1, 200, 200)
+    values[0, :, :50] = np.nan
+    transform = _lattice()
+    path = _write(tmp_path / "hot.tif", values, transform, rule=None)
+    facts = raster_facts(path)
+    assert facts is not None and facts.rule == "nearest"
+    assert facts.percentiles[0] == facts.vmin and len(facts.percentiles) == 101
+    x, y = _tile_of(transform, 100, 100, 8)
+    png = render_tile(path, 1, facts, 8, x, y)
+    assert png is not None
+    painted = _decode(png, facts)
+    painted = painted[np.isfinite(painted)]
+    # nearest picks cells' own values: each is an integer, never a block's mean
+    assert painted.size > 0
+    assert np.abs(painted - np.round(painted)).max() <= facts.step
+
+
+def test_png_has_no_alpha(tmp_path: Path) -> None:
+    values = np.ones((1, 10, 10), dtype=np.float32)
+    transform = _lattice()
+    path = _write(tmp_path / "a.tif", values, transform, rule="mean")
+    facts = raster_facts(path)
+    assert facts is not None
+    x, y = _tile_of(transform, 5, 5, 8)
+    png = render_tile(path, 1, facts, 8, x, y)
+    assert png is not None and png[:8] == b"\x89PNG\r\n\x1a\n"
+    assert png[25] == 2  # IHDR colour type 2: truecolour, no alpha
