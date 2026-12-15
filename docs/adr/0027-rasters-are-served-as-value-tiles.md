@@ -133,7 +133,7 @@ The map draws neither as a raster today:
      - A tile that fails or times out means the value is unavailable, never that there is none: a read says so in a card at the place asked, a pinned card waits, and the tile is asked for again up to three times.
      - None of this waits for MapLibre's `idle`, which never comes while any tile in view hangs. Only hit-tested layers do.
      - A pinned card whose raster is no longer the one shown says its value is being updated, until the new value is read or the card closes.
-     - A raster's pinned card stays that raster's. Where the new one has no value, or another layer is drawn over it, the card closes; it never becomes another layer's card.
+     - A raster's pinned card stays that raster's. Where the new one has no value, or another layer is drawn over it, the card closes; it never becomes another layer's card. An area's or a vector layer's card does the same while its layer is on.
      - A raster answers the hover from the moment it is to be shown: while its TileJSON is fetched its answer is not ready, so nothing under it is read in its place. One that is hidden, or whose TileJSON fails, leaves the hover, and its card closes.
 
 ## Consequences

@@ -868,6 +868,78 @@ describe('createFeatureHover', () => {
 			});
 		});
 
+		describe("a pinned area card, its layer still on, never becomes another layer's", () => {
+			const area = (key: string): HoverLayer => ({
+				tooltip: { fields: [] },
+				resolve: (f) => (f.properties?.[key] == null ? null : { v: f.properties[key] })
+			});
+			const place = (id = 'area:fill') => hit(id, 'a', { properties: { one: 1, two: 2 } });
+
+			beforeEach(() => {
+				order = ['ndvi', 'area:fill', 'area:outline'];
+				drawn = [place()];
+			});
+
+			it.each([
+				['has a value', () => cell(7)],
+				['hangs', hanging]
+			])(
+				'it closes when the new measure has no value there and the raster under it %s',
+				async (_name, under) => {
+					const ndvi = { ...under(), slot: 'ndvi_year' };
+					layers = new Map([
+						['ndvi', ndvi],
+						['area:fill', area('one')]
+					]);
+					const screen = await mount();
+					click();
+					expect(text(screen, 'pinned')).toBe('area:fill {"v":1}');
+					layers = new Map([
+						['ndvi', ndvi],
+						['area:fill', area('none')]
+					]);
+					settled = true;
+					frame();
+					expect(text(screen, 'pinned')).toBe('none');
+					expect(text(screen, 'missed')).toBe('none');
+				}
+			);
+
+			it('it waits for its new values, then shows them', async () => {
+				const ndvi = { ...cell(7), slot: 'ndvi_year' };
+				layers = new Map([
+					['ndvi', ndvi],
+					['area:fill', area('one')]
+				]);
+				const screen = await mount();
+				click();
+				layers = new Map([
+					['ndvi', ndvi],
+					['area:fill', area('two')]
+				]);
+				drawn = [];
+				frame();
+				expect(text(screen, 'pinned')).toBe('area:fill {"v":1}');
+				drawn = [place()];
+				settled = true;
+				frame();
+				expect(text(screen, 'pinned')).toBe('area:fill {"v":2}');
+			});
+
+			it('it stays when a zoom puts its outline where its fill was', async () => {
+				layers = new Map([
+					['area:fill', area('one')],
+					['area:outline', area('one')]
+				]);
+				const screen = await mount();
+				click();
+				drawn = [place('area:outline'), place()];
+				settled = true;
+				frame();
+				expect(text(screen, 'pinned')).toBe('area:outline {"v":1}');
+			});
+		});
+
 		it('a read waiting for a raster that cannot be had is answered', async () => {
 			layers = new Map([['raster:a', { tooltip: { fields: [] }, at: () => undefined }]]);
 			const screen = await mount();

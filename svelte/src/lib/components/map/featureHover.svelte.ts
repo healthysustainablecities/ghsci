@@ -283,6 +283,13 @@ export function createFeatureHover(
 			const placed = pending || retryAt !== undefined || picked?.layer.at;
 			over = picked && { ...picked, lngLat: pinned.lngLat };
 			if (!idle && !at && !(updating && placed)) return map.triggerRepaint();
+			// A hit-tested card whose layer is still on stays that layer's too, and waits for
+			// no raster. The source names the layer: a polygon's fill and outline are two ids.
+			if (!at && !updating && picked?.source !== pinned.source) {
+				pinRetry.reset();
+				pinned = null;
+				return;
+			}
 			const waiting = pinRetry.follow(hit);
 			if (pending) return;
 			if (retryAt !== undefined) {
