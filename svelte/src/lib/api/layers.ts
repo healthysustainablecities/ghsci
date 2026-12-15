@@ -4,11 +4,11 @@
 import type * as GeoJSON from 'geojson';
 import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
-import { api } from '#lib/api/client.js';
+import { api, apiFetch } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { unwrap } from '#lib/api/submit.js';
+import { apiProblemFromResponse, unwrap } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
-import { decodeRaster } from '#lib/components/layers/raster.js';
+import type { RasterTileJson } from '#lib/map/valueRaster.js';
 
 // These mirror the backend response models 1:1, so source them from the generated
 // OpenAPI client (`components['schemas']`) rather than re-declaring them — that way
@@ -68,30 +68,21 @@ export function layerGeojsonQuery(
 	}));
 }
 
-/** One band of a raster layer, whole (`LayerManifestEntry.raster_url`, which names
- *  the layer's file: another file is another address, so this never goes stale). */
-export function layerRasterQuery(url: () => string | null) {
-	return createQuery(() => {
-		const address = url();
-		const parsed = address ? new URL(address, 'http://local') : null;
-		const [, project_id, , type_slug] = parsed?.pathname.split('/').slice(3) ?? [];
-		return {
-			queryKey: ['layer-raster', address],
-			enabled: browser && !!address,
-			staleTime: Infinity,
-			// Decoded once per answer, for the picture, the legend and the pointer.
-			select: decodeRaster,
-			queryFn: async () =>
-				unwrap(
-					await api.GET('/api/v1/projects/{project_id}/layers/{type_slug}/raster', {
-						params: {
-							path: { project_id, type_slug },
-							query: { v: parsed?.searchParams.get('v') ?? undefined }
-						}
-					})
-				)
-		};
-	});
+/** A value raster's TileJSON (ADR 0027): its tiles, lattice and encoding. The URL
+ *  names the raster file, so another file is another address and this never goes
+ *  stale. Read by the layer that draws it, its legend and its hover, as one fetch. */
+export function rasterTileJsonQuery(url: () => string | null) {
+	return createQuery(() => ({
+		queryKey: queryKeys.rasterTileJson(url()),
+		enabled: browser && !!url(),
+		staleTime: Infinity,
+		queryFn: async (): Promise<RasterTileJson> => {
+			const response = await apiFetch(url()!);
+			if (!response.ok)
+				throw await apiProblemFromResponse(response, 'Could not load the map layer.');
+			return response.json();
+		}
+	}));
 }
 
 /** Terminal run statuses — once reached, polling stops. */

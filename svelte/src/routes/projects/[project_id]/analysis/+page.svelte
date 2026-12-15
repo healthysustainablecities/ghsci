@@ -89,10 +89,6 @@
 	// classification are owned by the result controller above.
 	const pickableMetrics = $derived(results.metrics);
 	const frame = $derived(results.frame);
-	const grainLayer = $derived(results.grainLayer);
-	// The map could not get the committed frame's tiles yet (the grid's block
-	// pyramid is still being built); it keeps asking.
-	let tilesUnavailable = $state(false);
 	const scale = $derived(results.scale);
 	const switching = $derived(results.switching);
 	const paintedGrain = $derived(results.paintedGrain);
@@ -417,11 +413,7 @@
 				<svelte:boundary onerror={(e) => console.error('results map failed to render', e)}>
 					<ResultsMap
 						projectId={projectStore.id}
-						{grainLayer}
 						frame={results.paintFrame}
-						staged={results.stagedFrame}
-						onTilesReady={results.tilesReady}
-						onUnavailable={(unavailable) => (tilesUnavailable = unavailable)}
 						grain={paintedGrain}
 						metricLabel={paintedLabel}
 						metricUnit={paintedUnit}
@@ -458,9 +450,9 @@
 					</div>
 				{/if}
 				<!-- Why the map paints nothing for the chosen indicator, when it cannot yet:
-					 a chip at the top of the map, clear of the city, gone as soon as the
-					 tiles arrive. There is nothing to do but wait. -->
-				{#if frame && !areaFrame && results.indicatorVisible && tilesUnavailable && !switching}
+					 its raster file is not written. A chip at the top of the map, clear of
+					 the city, gone as soon as the file is. There is nothing to do but wait. -->
+				{#if results.paintFrame && !results.paintFrame.rasterUrl && !areaFrame && results.indicatorVisible && !switching}
 					<p
 						role="status"
 						data-testid="map-blocked"

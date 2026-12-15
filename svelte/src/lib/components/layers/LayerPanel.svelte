@@ -143,7 +143,14 @@
 							{cover}
 						</p>
 					{:else if raster && layer.visible && layer.raster_url}
-						<RasterLegend {layer} {label} />
+						<RasterLegend {layer} url={layer.raster_url} {label} />
+					{:else if raster && layer.visible}
+						<p
+							class="text-muted-foreground mt-0.5 ml-7 text-xs"
+							data-testid={`layer-not-yet-${layer.type_slug}`}
+						>
+							{m.map_not_yet()}
+						</p>
 					{/if}
 				</li>
 			{/each}

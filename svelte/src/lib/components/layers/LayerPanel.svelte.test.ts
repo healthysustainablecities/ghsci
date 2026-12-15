@@ -179,3 +179,11 @@ test('a surface under a result on the map says the result covers it', async () =
 		.toHaveTextContent('Covered by Walkability');
 	expect(screen.getByTestId('layer-cover-network').query()).toBeNull();
 });
+
+test('a raster layer whose file is not written yet says it is not on the map yet', async () => {
+	const layers = $state([layer({ transport: 'raster', raster_url: null })]);
+	const screen = await render(LayerPanel, { layers });
+	await expect
+		.element(screen.getByTestId('layer-not-yet-grid_cell').getByText(/^Not on the map yet/))
+		.toBeVisible();
+});

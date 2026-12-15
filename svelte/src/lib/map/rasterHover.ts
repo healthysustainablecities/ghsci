@@ -1,0 +1,71 @@
+// The value under the pointer on a value raster (ADR 0027): the code at the cell's
+// centre in the `maxzoom` tile, where a pixel is at most a quarter of a cell. The
+// tile is fetched and decoded once and kept in a small cache, so the read is
+// synchronous, as the hover controller's hit-test is: a read whose tile is not in
+// yet answers nothing and calls `wake` once it is.
+import { apiFetch } from '#lib/api/client.js';
+
+import { cellAt, type RasterTileJson, tilePixel, valueOf } from './valueRaster';
+
+const TILE_CACHE = 16;
+
+type Tile = { data?: Uint8ClampedArray | null; waiting: Set<() => void> };
+const tiles = new Map<string, Tile>();
+
+async function decode(url: string): Promise<Uint8ClampedArray | null> {
+	const response = await apiFetch(url);
+	// 204: an empty tile, no value anywhere on it.
+	if (response.status === 204 || !response.ok) return null;
+	const bitmap = await createImageBitmap(await response.blob(), {
+		colorSpaceConversion: 'none',
+		premultiplyAlpha: 'none'
+	});
+	const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+	context.drawImage(bitmap, 0, 0);
+	return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+}
+
+function tile(url: string, wake: () => void): Tile {
+	const cached = tiles.get(url);
+	if (cached) {
+		// Most recently used last: the first key is the one to drop.
+		tiles.delete(url);
+		tiles.set(url, cached);
+		if (cached.data === undefined) cached.waiting.add(wake);
+		return cached;
+	}
+	const fresh: Tile = { waiting: new Set([wake]) };
+	tiles.set(url, fresh);
+	if (tiles.size > TILE_CACHE) tiles.delete(tiles.keys().next().value!);
+	// A tile that cannot be read reads as no value; asking again would loop.
+	void decode(url)
+		.catch(() => null)
+		.then((data) => {
+			fresh.data = data;
+			for (const waiter of fresh.waiting) waiter();
+			fresh.waiting.clear();
+		});
+	return fresh;
+}
+
+/** The cell under `lngLat` and its value, or `null` off the lattice, on a cell
+ *  with no value, or while its tile is still coming (then `wake` is called). */
+export function rasterHit(
+	tj: RasterTileJson,
+	lngLat: [number, number],
+	wake: () => void
+): { row: number; col: number; ring: [number, number][]; code: number; value: number } | null {
+	const cell = cellAt(lngLat, tj);
+	if (!cell) return null;
+	const { x, y, px, py } = tilePixel(cell.centre, tj.maxzoom);
+	const template = tj.tiles[0]
+		.replace('{z}', String(tj.maxzoom))
+		.replace('{x}', String(x))
+		.replace('{y}', String(y));
+	const data = tile(window.location.origin + template, wake).data;
+	if (!data) return null;
+	const at = (py * tj.tileSize + px) * 4;
+	const code = data[at] * 65536 + data[at + 1] * 256 + data[at + 2];
+	const value = valueOf(code, tj);
+	return value === null ? null : { row: cell.row, col: cell.col, ring: cell.ring, code, value };
+}

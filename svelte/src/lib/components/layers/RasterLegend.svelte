@@ -1,19 +1,22 @@
 <script lang="ts">
 	// A raster layer's legend, in its row of the layer panel: the classes the map
-	// paints, low to high, from the same values and the same scale (`RasterLayer`
-	// shares the request, so this costs none).
+	// paints, low to high, from the same TileJSON and the same scale
+	// (`RasterInputLayer` shares the fetch, so this costs none).
 	import { legendClasses } from '#lib/choropleth/index.js';
-	import { layerRasterQuery, type LayerManifestEntry } from '#lib/api/layers.js';
+	import { rasterTileJsonQuery, type LayerManifestEntry } from '#lib/api/layers.js';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
+	import { projectStore } from '#lib/stores/project.svelte.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { formatRasterValue, rasterScale } from './layerCatalog';
-	import { rasterValues } from './raster';
+	import { formatRasterValue, rasterLayerPaint } from './layerCatalog';
 
-	let { layer, label }: { layer: LayerManifestEntry; label: string } = $props();
+	let { layer, url, label }: { layer: LayerManifestEntry; url: string; label: string } = $props();
 
-	const raster = layerRasterQuery(() => layer.raster_url ?? null);
-	const values = $derived(raster.data ? rasterValues(raster.data) : []);
-	const scale = $derived(rasterScale(layer.type_slug, layer.value_unit, prefsStore.prefs, values));
+	const tileJson = rasterTileJsonQuery(() => url);
+	const scale = $derived(
+		tileJson.data &&
+			rasterLayerPaint(layer, tileJson.data.percentiles, prefsStore.prefs, projectStore.config)
+				.scale
+	);
 	const rows = $derived(scale ? legendClasses(scale, null) : []);
 	const text = (value: number) => formatRasterValue(value, layer.value_unit);
 </script>

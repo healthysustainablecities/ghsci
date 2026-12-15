@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_PREFS, type MapPrefs } from './paint';
 import {
 	formatRasterValue,
+	rasterLayerPaint,
 	rasterScale,
+	rasterTooltip,
 	CATALOG_BY_SLUG,
 	LAYER_CATALOG,
 	attrLabel,
@@ -12,7 +14,6 @@ import {
 	layerPaint,
 	manifestHoverLayers,
 	paintLayerIds,
-	hoverNativeMinZoom,
 	resolveDisplayCutoff,
 	resolveLayerStyle,
 	sourceZoomRange,
@@ -91,6 +92,33 @@ describe('LAYER_CATALOG', () => {
 	it('says a value in its unit', () => {
 		expect(formatRasterValue(0.4239, 'ndvi')).toBe('0.42');
 		expect(formatRasterValue(31.46, 'celsius')).toBe('31.5 °C');
+		expect(formatRasterValue(1234.4, null)).toBe('1,234');
+	});
+
+	it("paints Population's raster above its threshold, classed on what shows", () => {
+		const grid = manifestLayer('grid_cell', 'population_total');
+		const shown = rasterLayerPaint(grid, [0, 0, 5, 10, 20], prefs(), cfg());
+		expect(shown.transparentBelow).toBe(0);
+		const floored = rasterLayerPaint(
+			grid,
+			[0, 0, 5, 10, 20],
+			prefs(),
+			cfg({ enabled: true, value: 6 })
+		);
+		expect(floored.transparentBelow).toBe(6);
+		expect(floored.scale?.min).toBe(10);
+		// A composite has no cutoff.
+		const ndvi = { ...manifestLayer('ndvi_year'), value_unit: 'ndvi' as const };
+		expect(rasterLayerPaint(ndvi, [0.1, 0.5], prefs(), cfg()).transparentBelow).toBeNull();
+	});
+
+	it("cards a raster's value under its name, in its unit", () => {
+		const ndvi = { ...manifestLayer('ndvi_year'), value_unit: 'ndvi' as const };
+		const card = rasterTooltip(ndvi);
+		expect(tooltipTitle(card, { v: 0.4239 })).toBe(CATALOG_BY_SLUG.ndvi_year.name);
+		expect(tooltipRows(card, { v: 0.4239 })).toEqual([{ label: 'Value', value: '0.42' }]);
+		const grid = rasterTooltip(manifestLayer('grid_cell', 'population_total'));
+		expect(tooltipRows(grid, { v: 1234.4 })).toEqual([{ label: 'Population', value: '1,234' }]);
 	});
 
 	it('presents grid_cell as Population while keeping the stable slug', () => {
@@ -403,21 +431,6 @@ describe('tileSourceUrls', () => {
 		]);
 	});
 
-	it('asks the dynamic route for a result set the archive does not carry', () => {
-		const layer = {
-			...base,
-			transport: 'mvt',
-			pmtiles_url: '/api/a.pmtiles?v=' + V,
-			tile_url_template: '/t/{z}/{x}/{y}.mvt'
-		};
-		expect(tileSourceUrls(layer as LayerManifestEntry, 'http://h', V, 'rs 1')).toEqual([
-			`http://h/t/{z}/{x}/{y}.mvt?v=${encodeURIComponent(V)}&indicator=rs+1`
-		]);
-		// Without a dynamic route there is nothing to ask.
-		const archiveOnly = { ...layer, tile_url_template: null };
-		expect(tileSourceUrls(archiveOnly as LayerManifestEntry, 'http://h', V, 'rs')).toEqual([]);
-	});
-
 	it('never yields an empty list for a layer that has any transport', () => {
 		for (const l of [
 			{ ...base, pmtiles_url: '/a.pmtiles?v=1' },
@@ -425,18 +438,6 @@ describe('tileSourceUrls', () => {
 		]) {
 			expect(tileSourceUrls(l as LayerManifestEntry, 'http://h', null).length).toBe(1);
 		}
-	});
-});
-
-describe('hoverNativeMinZoom', () => {
-	it.each([
-		['mvt', 12, 12],
-		['mvt', null, null],
-		// A small grid drawn from GeoJSON is native at every zoom, though its tiles
-		// (read by the results surface) switch at 12.
-		['geojson', 12, null]
-	] as const)('%s with native_min_zoom %s hovers from %s', (transport, nativeMinZoom, expected) => {
-		expect(hoverNativeMinZoom({ transport, native_min_zoom: nativeMinZoom })).toBe(expected);
 	});
 });
 
@@ -464,11 +465,9 @@ describe('manifestHoverLayers', () => {
 		expect(network.tooltip).toBeUndefined();
 	});
 
-	it('marks overview blocks only on a layer drawn from tiles', () => {
-		const tiled = { ...manifestLayer('grid_cell'), transport: 'mvt' as const, native_min_zoom: 12 };
-		expect(manifestHoverLayers([shown(tiled)])[0][1].nativeMinZoom).toBe(12);
-		const drawn = { ...tiled, transport: 'geojson' as const };
-		expect(manifestHoverLayers([shown(drawn)])[0][1].nativeMinZoom).toBeNull();
+	it('leaves a raster layer out: it registers itself', () => {
+		const raster = { ...manifestLayer('ndvi_year'), transport: 'raster' as const };
+		expect(manifestHoverLayers([shown(raster)])).toEqual([]);
 	});
 });
 

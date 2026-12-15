@@ -1,0 +1,180 @@
+import { QueryClient } from '@tanstack/svelte-query';
+import { SvelteMap } from 'svelte/reactivity';
+import { render } from 'vitest-browser-svelte';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+
+vi.mock('svelte-maplibre-gl', async () => {
+	const stub = (await import('#lib/test/MapLayerStub.svelte')).default;
+	return { RasterDEMTileSource: stub, ColorReliefLayer: stub };
+});
+
+import type { ChoroplethScale } from '#lib/choropleth/index.js';
+import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
+import {
+	classRunStops,
+	codeOf,
+	type RasterTileJson,
+	tilePixel,
+	valueOf
+} from '#lib/map/valueRaster.js';
+import Harness from '#lib/test/EditorQueryHarness.svelte';
+import ValueRasterLayer from './ValueRasterLayer.svelte';
+
+const TOP = 2 ** 24 - 1;
+const tileJson = (key: string): RasterTileJson => ({
+	vmin: 0,
+	step: 100 / (TOP - 1),
+	rule: 'mean',
+	crs: '+proj=longlat +datum=WGS84 +no_defs',
+	transform: [0.01, 0, 10, 0, -0.01, 50],
+	width: 100,
+	height: 100,
+	bounds: [10, 49, 11, 50],
+	exact_zoom: 10,
+	minzoom: 0,
+	maxzoom: 12,
+	percentiles: [0, 50, 100],
+	tilejson: '3.0.0',
+	tiles: [`/api/v1/projects/p/rasters/${key}/{z}/{x}/{y}.png`],
+	tileSize: 256
+});
+const urlOf = (key: string) => `/api/v1/projects/p/rasters/${key}.json`;
+const scale: ChoroplethScale = {
+	breaks: [25, 50],
+	colors: ['#111111', '#222222', '#333333'],
+	min: 0,
+	max: 100
+};
+
+// The value the hover test paints its tile with.
+const PAINTED = 42.5;
+let requests: string[] = [];
+
+async function pngOf(rgb: [number, number, number]): Promise<Blob> {
+	const canvas = new OffscreenCanvas(256, 256);
+	const context = canvas.getContext('2d')!;
+	const pixels = context.createImageData(256, 256);
+	for (let at = 0; at < pixels.data.length; at += 4) pixels.data.set([...rgb, 255], at);
+	context.putImageData(pixels, 0, 0);
+	return canvas.convertToBlob({ type: 'image/png' });
+}
+
+beforeEach(() => {
+	requests = [];
+	vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+		const url = String(input instanceof Request ? input.url : input);
+		requests.push(url);
+		const key = /rasters\/([^/.]+)\.json$/.exec(url)?.[1];
+		if (key) return Response.json(tileJson(key));
+		const code = codeOf(PAINTED, tileJson('a'));
+		return new Response(await pngOf([code >> 16, (code >> 8) & 255, code & 255]), {
+			headers: { 'content-type': 'image/png' }
+		});
+	});
+});
+afterEach(() => vi.restoreAllMocks());
+
+// A `$state` object: the harness spreads it onto the layer, so a test changes the
+// layer's props by assigning to it.
+const mount = (props: Record<string, unknown>) => {
+	const live = $state<Record<string, unknown>>({ url: urlOf('a'), scale, ...props });
+	render(Harness, {
+		props: { client: new QueryClient(), editor: ValueRasterLayer as never, props: live }
+	});
+	return live;
+};
+const propsOf = (element: Element | null) =>
+	JSON.parse(element?.getAttribute('data-props') ?? '{}');
+const source = () =>
+	document.querySelector('[data-layer^="value-raster"]:not([data-layer$=":relief"])');
+const relief = () => document.querySelector('[data-layer$=":relief"]');
+
+test('renders a raster-dem source with integer-code factors and tileSize 256', async () => {
+	mount({});
+	await vi.waitFor(() => expect(source()).not.toBeNull());
+	expect(propsOf(source())).toEqual({
+		tiles: [`${location.origin}/api/v1/projects/p/rasters/a/{z}/{x}/{y}.png`],
+		minzoom: 0,
+		maxzoom: 12,
+		bounds: [10, 49, 11, 50],
+		tileSize: 256,
+		encoding: 'custom',
+		redFactor: 65536,
+		greenFactor: 256,
+		blueFactor: 1,
+		baseShift: 0
+	});
+});
+
+test('color-relief uses nearest resampling and classRunStops', async () => {
+	mount({ transparentBelow: 10, opacity: 0.5, beforeId: 'under' });
+	await vi.waitFor(() => expect(relief()).not.toBeNull());
+	const props = propsOf(relief());
+	expect(props.beforeId).toBe('under');
+	expect(props.layout).toEqual({ visibility: 'visible' });
+	expect(props.paint).toEqual({
+		'color-relief-color': classRunStops(scale, tileJson('a'), 10),
+		'color-relief-opacity': 0.5,
+		resampling: 'nearest'
+	});
+});
+
+test('new key re-creates source and layer', async () => {
+	const live = mount({});
+	await vi.waitFor(() => expect(relief()).not.toBeNull());
+	const [first, firstRelief] = [source(), relief()];
+	// New stops on the same key repaint the same layer.
+	live.scale = { ...scale, colors: ['#000000', '#000000', '#ffffff'] };
+	await vi.waitFor(() =>
+		expect(propsOf(relief()).paint['color-relief-color']).toContain('#ffffff')
+	);
+	expect(source()).toBe(first);
+	expect(relief()).toBe(firstRelief);
+	// A new key is a new source and a new layer: never old tiles under new stops.
+	live.url = urlOf('b');
+	await vi.waitFor(() => expect(source()?.getAttribute('data-layer')).toContain('/b.json'));
+	expect(first?.isConnected).toBe(false);
+	expect(firstRelief?.isConnected).toBe(false);
+	expect(propsOf(source()).tiles[0]).toContain('/rasters/b/');
+});
+
+test('hover reports the cell value at its centre', async () => {
+	const hover = new SvelteMap<string, HoverLayer>();
+	const tooltip = { fields: [{ key: 'v', label: 'Value' }] };
+	mount({ hover, tooltip });
+	await vi.waitFor(() => expect(hover.size).toBe(1));
+	const [layer] = hover.values();
+	expect(layer.tooltip).toEqual(tooltip);
+	// Cell row 30, col 40: west 10.40, north 49.70; its centre is 10.405, 49.695.
+	const wake = vi.fn();
+	expect(layer.at!([10.4071, 49.6912], wake)).toBeNull();
+	await vi.waitFor(() => expect(wake).toHaveBeenCalled());
+	const { x, y } = tilePixel([10.405, 49.695], 12);
+	expect(requests).toContain(`${location.origin}/api/v1/projects/p/rasters/a/12/${x}/${y}.png`);
+	const hit = layer.at!([10.4071, 49.6912], wake);
+	expect(hit?.id).toBe(30 * 100 + 40);
+	expect(hit?.properties.v).toBeCloseTo(valueOf(codeOf(PAINTED, tileJson('a')), tileJson('a'))!, 9);
+	expect(hit?.outline).toHaveLength(5);
+	expect(hit?.outline[0][0]).toBeCloseTo(10.4, 9);
+	expect(hit?.outline[0][1]).toBeCloseTo(49.7, 9);
+});
+
+test('a cell left transparent reports nothing', async () => {
+	const hover = new SvelteMap<string, HoverLayer>();
+	mount({ hover, tooltip: { fields: [] }, transparentBelow: PAINTED + 1 });
+	await vi.waitFor(() => expect(hover.size).toBe(1));
+	const [layer] = hover.values();
+	// Another tile than the test above read: the cache keeps tiles between tests.
+	const wake = vi.fn();
+	expect(layer.at!([10.9071, 49.6912], wake)).toBeNull();
+	await vi.waitFor(() => expect(wake).toHaveBeenCalled());
+	expect(layer.at!([10.9071, 49.6912], wake)).toBeNull();
+});
+
+test('a hidden layer takes no hover', async () => {
+	const hover = new SvelteMap<string, HoverLayer>();
+	mount({ hover, tooltip: { fields: [] }, visible: false });
+	await vi.waitFor(() => expect(relief()).not.toBeNull());
+	expect(propsOf(relief()).layout).toEqual({ visibility: 'none' });
+	expect(hover.size).toBe(0);
+});

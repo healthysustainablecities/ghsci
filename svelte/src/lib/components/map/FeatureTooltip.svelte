@@ -11,13 +11,10 @@
 	let {
 		descriptor,
 		properties,
-		aggregate = false,
 		onclose
 	}: {
 		descriptor: TooltipDescriptor;
 		properties: FeatureProps;
-		/** The feature is an overview block, so its values are averages: say so. */
-		aggregate?: boolean;
 		/** A pinned card closes: given, the card shows a close button. */
 		onclose?: () => void;
 	} = $props();
@@ -47,9 +44,6 @@
 				</button>
 			{/if}
 		</div>
-	{/if}
-	{#if aggregate}
-		<p class="text-muted-foreground leading-tight">{m.map_tooltip_area_average()}</p>
 	{/if}
 	{#if rows.length}
 		<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">

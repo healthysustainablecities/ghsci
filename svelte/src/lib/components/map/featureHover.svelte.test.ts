@@ -3,16 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pickTopmost, type HoverLayer, type QueriedFeature } from './featureHover.svelte';
 import FeatureHoverHarness from './FeatureHoverHarness.svelte';
 
-// The results map's shape: result cells (one slot of the double buffer) on top
-// of an input grid and the region.
-const RESULT = 'result-mvt-grid_cell-0:fill';
+// A map's shape: a resolved layer on top of a highlight-only one and the region.
+const RESULT = 'result:fill';
 const valueOf = (f: QueriedFeature) => {
 	const v = f.properties?.v;
 	return typeof v === 'number' ? { v } : null;
 };
 const LAYERS = new Map<string, HoverLayer>([
-	[RESULT, { nativeMinZoom: 12, resolve: valueOf }],
-	['grid_cell:fill', { nativeMinZoom: 12 }],
+	[RESULT, { resolve: valueOf }],
+	['grid_cell:fill', {}],
 	['region:line', { tooltip: { title: 'Region', fields: [] } }]
 ]);
 const hit = (layer: string, id: string, extra: Partial<QueriedFeature> = {}): QueriedFeature => ({
@@ -31,38 +30,24 @@ describe('pickTopmost', () => {
 				hit('grid_cell:fill', 'c1'),
 				hit('region:line', 'r')
 			],
-			LAYERS,
-			14
+			LAYERS
 		);
 		expect(picked).toMatchObject({
 			layerId: RESULT,
 			layer: LAYERS.get(RESULT),
-			properties: { v: 7 },
-			aggregate: false
+			properties: { v: 7 }
 		});
 	});
 
 	it('lets a result cell with nothing painted fall through to the layer below', () => {
-		const picked = pickTopmost([hit(RESULT, 'c1'), hit('grid_cell:fill', 'c1')], LAYERS, 14);
+		const picked = pickTopmost([hit(RESULT, 'c1'), hit('grid_cell:fill', 'c1')], LAYERS);
 		expect(picked).toMatchObject({ layerId: 'grid_cell:fill', properties: { name: 'c1' } });
-	});
-
-	it('marks a hit below the native zoom as an overview block, and still reports it', () => {
-		const block = [hit(RESULT, 'c1', { properties: { v: 7 } }), hit('region:line', 'r')];
-		expect(pickTopmost(block, LAYERS, 11)).toMatchObject({
-			layerId: RESULT,
-			properties: { v: 7 },
-			aggregate: true
-		});
-		expect(pickTopmost(block, LAYERS, 12)?.aggregate).toBe(false);
-		// A layer with no pyramid is never a block.
-		expect(pickTopmost([hit('region:line', 'r')], LAYERS, 3)?.aggregate).toBe(false);
 	});
 
 	it('skips clusters and layers it was not given; nothing left is null', () => {
 		const cluster = hit('region:line', 'k', { properties: { cluster: true } });
-		expect(pickTopmost([cluster, hit('other:fill', 'x')], LAYERS, 14)).toBeNull();
-		expect(pickTopmost([], LAYERS, 14)).toBeNull();
+		expect(pickTopmost([cluster, hit('other:fill', 'x')], LAYERS)).toBeNull();
+		expect(pickTopmost([], LAYERS)).toBeNull();
 	});
 });
 
@@ -82,6 +67,8 @@ describe('createFeatureHover', () => {
 	// What the map draws: a hit-test returns what is drawn on the layers it asks for.
 	let drawn: QueriedFeature[] = [];
 	let sources = new Set<string>();
+	// The style's layers, bottom to top.
+	let order: string[] = [];
 	const setFeatureState = vi.fn();
 	const removeFeatureState = vi.fn();
 	const map = {
@@ -94,8 +81,11 @@ describe('createFeatureHover', () => {
 		},
 		getCenter: () => ({ lng: 5, lat: 6 }),
 		getCanvas: () => canvas,
-		getZoom: () => 14,
 		project: () => ({ x: 1, y: 1 }),
+		unproject: () => ({ lng: 5, lat: 6 }),
+		getLayersOrder: () => order,
+		getLayoutProperty: () => 'visible',
+		triggerRepaint: () => handlers.idle({}),
 		getSource: (id: string) => (sources.has(id) ? { id } : undefined),
 		setFeatureState,
 		removeFeatureState
@@ -107,6 +97,7 @@ describe('createFeatureHover', () => {
 
 	beforeEach(() => {
 		drawn = [hit('region:line', 'r')];
+		order = ['grid_cell:fill', 'raster', RESULT, 'region:line'];
 		sources = new Set(['region', 'grid_cell', RESULT.split(':')[0]]);
 		layers = LAYERS;
 		setFeatureState.mockClear();
@@ -270,5 +261,38 @@ describe('createFeatureHover', () => {
 		handlers.idle({});
 		await expect.element(screen.getByTestId('pinned')).toHaveTextContent('none');
 		expect(removeFeatureState).not.toHaveBeenCalled();
+	});
+
+	it('a placed layer answers in draw order, once its answer is ready', async () => {
+		let ready = false;
+		const at = vi.fn((lngLat: [number, number], wake: () => void) => {
+			if (ready)
+				return { id: 9, properties: { v: lngLat[0] }, outline: [[0, 0]] as [number, number][] };
+			ready = true;
+			setTimeout(wake);
+			return null;
+		});
+		layers = new Map(LAYERS).set('raster', { tooltip: { fields: [] }, at });
+		drawn = [hit('grid_cell:fill', 'c1')];
+		const screen = await mount();
+		const hovered = screen.getByTestId('hovered');
+		// Not ready: the layer under it answers, then the raster once woken.
+		move();
+		await expect.element(hovered).toMatchTextContent(/^grid_cell:fill/);
+		await expect.element(hovered).toHaveTextContent('raster {"v":5}');
+		expect(at).toHaveBeenCalledWith([5, 6], expect.any(Function));
+		// A feature drawn above it wins, and it is not asked.
+		at.mockClear();
+		drawn = [hit(RESULT, 'c1', { properties: { v: 7 } })];
+		move();
+		await expect.element(hovered).toHaveTextContent(`${RESULT} {"v":7}`);
+		expect(at).not.toHaveBeenCalled();
+		// A placed hit is outlined, never given feature-state.
+		drawn = [];
+		click();
+		await expect.element(screen.getByTestId('pinned')).toHaveTextContent('raster {"v":5}');
+		expect(setFeatureState).not.toHaveBeenCalledWith(expect.objectContaining({ source: '' }), {
+			hover: true
+		});
 	});
 });

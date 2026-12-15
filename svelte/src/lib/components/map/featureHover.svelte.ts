@@ -4,8 +4,9 @@
 // (the pin: touch has no hover, and a pinned card can be read and left open).
 // Enter on the focused map is the keyboard's click, at the centre of the view:
 // the arrow keys move the map under it. It exposes all of this reactively for
-// `MapHover`, writes the highlight (`feature-state` `hover`, painted by
-// `layers/paint.ts`), and is the only writer of the cursor.
+// `MapHover`, writes the highlight of a hit-tested feature (`feature-state`
+// `hover`, painted by `layers/paint.ts`; `MapHover` outlines a placed one), and is
+// the only writer of the cursor.
 import type { Map as MlMap, MapMouseEvent, PointLike } from 'maplibre-gl';
 
 import type { TooltipDescriptor } from './tooltip';
@@ -14,14 +15,21 @@ import type { TooltipDescriptor } from './tooltip';
  *  shows a tooltip iff it has one. */
 export interface HoverLayer {
 	tooltip?: TooltipDescriptor;
-	/** Below this zoom the layer's tiles carry aggregate blocks, not features. A
-	 *  block carries its own aggregate of each attribute (the value it is painted
-	 *  with), so a hit on one is real, and is marked `aggregate`. */
-	nativeMinZoom?: number | null;
+	/** For a layer MapLibre cannot hit-test (a value raster): what is at a place,
+	 *  or null. An answer not ready yet is null now, and `wake` is called when it
+	 *  is. It takes its turn in draw order with the hit-tested layers. */
+	at?: (lngLat: [number, number], wake: () => void) => PlacedHit | null;
 	/** What a hit reports, or null for a miss so the layer below gets its turn:
 	 *  an unpainted result cell must not hide the input layer under it. Defaults
 	 *  to the feature's own properties. */
 	resolve?: (feature: QueriedFeature) => Record<string, unknown> | null;
+}
+
+/** A hit answered by position: a cell, with its outline to highlight. */
+export interface PlacedHit {
+	id: number;
+	properties: Record<string, unknown>;
+	outline: [number, number][];
 }
 
 export interface HoveredFeature {
@@ -32,8 +40,8 @@ export interface HoveredFeature {
 	sourceLayer?: string;
 	id: string | number | undefined;
 	properties: Record<string, unknown>;
-	/** The hit is an overview block: its values aggregate the features under it. */
-	aggregate: boolean;
+	/** A placed hit's outline; a hit-tested feature is highlighted by feature-state. */
+	outline?: [number, number][];
 	lngLat: [number, number];
 }
 
@@ -72,8 +80,7 @@ export interface FeatureHover {
  *  `queryRenderedFeatures`, topmost first, so draw order is the precedence. */
 export function pickTopmost(
 	features: QueriedFeature[],
-	layers: ReadonlyMap<string, HoverLayer>,
-	zoom: number
+	layers: ReadonlyMap<string, HoverLayer>
 ): Omit<HoveredFeature, 'lngLat'> | null {
 	for (const f of features) {
 		if (f.properties?.cluster) continue; // a cluster aggregate, not a feature
@@ -87,8 +94,7 @@ export function pickTopmost(
 			source: f.source,
 			sourceLayer: f.sourceLayer,
 			id: f.id,
-			properties,
-			aggregate: layer.nativeMinZoom != null && zoom < layer.nativeMinZoom
+			properties
 		};
 	}
 	return null;
@@ -127,11 +133,30 @@ export function createFeatureHover(
 		let raf = 0;
 		pointer = null;
 
-		const hitAt = (point: PointLike) => {
+		// A placed answer that was not ready is now: hit-test again once it is drawn.
+		const wake = () => map.triggerRepaint();
+
+		const hitAt = (point: PointLike): Omit<HoveredFeature, 'lngLat'> | null => {
 			const layers = opts.layers();
 			const ids = [...layers.keys()].filter((id) => map.getLayer(id));
-			const hits = ids.length ? map.queryRenderedFeatures(point, { layers: ids }) : [];
-			return pickTopmost(hits, layers, map.getZoom());
+			const tested = ids.filter((id) => !layers.get(id)!.at);
+			const hits = tested.length ? map.queryRenderedFeatures(point, { layers: tested }) : [];
+			const picked = pickTopmost(hits, layers);
+			const placed = ids.filter(
+				(id) => layers.get(id)!.at && map.getLayoutProperty(id, 'visibility') !== 'none'
+			);
+			if (!placed.length) return picked;
+			// Draw order decides between the two kinds: topmost first.
+			const order = map.getLayersOrder();
+			const floor = picked ? order.indexOf(picked.layerId) : -1;
+			const { lng, lat } = map.unproject(point);
+			for (const id of placed.sort((a, b) => order.indexOf(b) - order.indexOf(a))) {
+				if (order.indexOf(id) < floor) break;
+				const layer = layers.get(id)!;
+				const hit = layer.at!([lng, lat], wake);
+				if (hit) return { layerId: id, layer, source: '', ...hit };
+			}
+			return picked;
 		};
 
 		const hitTest = () => {
@@ -186,9 +211,9 @@ export function createFeatureHover(
 			reads += 1;
 		};
 
-		// What is drawn changed: another metric painted on the same tiles, a slot
-		// swapped, a layer hidden, new tiles in. `idle` is when the frame settles, so
-		// the hit-tests read what is on screen.
+		// What is drawn changed: another metric painted, a layer hidden, new tiles in,
+		// a placed answer ready (`wake`). `idle` is when the frame settles, so the
+		// hit-tests read what is on screen.
 		const onIdle = () => {
 			hitTest();
 			pinTest();
@@ -199,8 +224,8 @@ export function createFeatureHover(
 		const canvas = map.getCanvas();
 		canvas.addEventListener('keydown', onKey);
 		map.on('mouseout', clear);
-		// The camera moved under a still pointer: the feature beneath it changed, or a
-		// zoom crossed into aggregate blocks. The next move hit-tests afresh. The pin
+		// The camera moved under a still pointer: the feature beneath it changed. The
+		// next move hit-tests afresh. The pin
 		// stays: its card is anchored to the map, and moves with it.
 		map.on('movestart', clear);
 		map.on('idle', onIdle);
@@ -222,7 +247,7 @@ export function createFeatureHover(
 	// back after a basemap switch) has no state left to write.
 	$effect(() => {
 		const map = getMap();
-		const lit = [current, pinned].filter((f): f is HoveredFeature => f?.id != null);
+		const lit = [current, pinned].filter((f): f is HoveredFeature => f?.id != null && !f.outline);
 		if (!map || !lit.length) return;
 		const write = (on: boolean) => {
 			for (const f of lit) {
@@ -272,7 +297,6 @@ function sameHover(a: HoveredFeature | null, b: HoveredFeature | null): boolean 
 		a.layerId === b.layerId &&
 		a.layer === b.layer &&
 		a.id === b.id &&
-		a.aggregate === b.aggregate &&
 		a.lngLat[0] === b.lngLat[0] &&
 		a.lngLat[1] === b.lngLat[1] &&
 		shallowEqual(a.properties, b.properties)

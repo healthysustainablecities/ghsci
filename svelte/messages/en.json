@@ -765,7 +765,6 @@
 	"map_tooltip_access_restricted": "Restricted",
 	"map_tooltip_address": "Address",
 	"map_tooltip_area": "Area",
-	"map_tooltip_area_average": "Average of the cells in this area",
 	"map_tooltip_category": "Category",
 	"map_tooltip_crs": "CRS",
 	"map_tooltip_headway": "Headway",

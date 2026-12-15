@@ -45,12 +45,12 @@ export function classRunStops(
 	return ['interpolate', ['linear'], ['elevation'], ...stops] as ExpressionSpecification;
 }
 
-/** The lattice cell under `lngLat`, with its outline as a closed lng/lat ring, or
- *  `null` outside the lattice. */
+/** The lattice cell under `lngLat`, with its outline as a closed lng/lat ring and
+ *  its centre, or `null` outside the lattice. */
 export function cellAt(
 	lngLat: [number, number],
 	tj: RasterTileJson
-): { row: number; col: number; ring: [number, number][] } | null {
+): { row: number; col: number; ring: [number, number][]; centre: [number, number] } | null {
 	const toLattice = proj4('WGS84', tj.crs);
 	const [a, b, c, d, e, f] = tj.transform;
 	const [x, y] = toLattice.forward(lngLat);
@@ -67,5 +67,19 @@ export function cellAt(
 		corner(col, row + 1),
 		corner(col, row)
 	];
-	return { row, col, ring };
+	return { row, col, ring, centre: corner(col + 0.5, row + 0.5) };
+}
+
+/** The 256-px Web Mercator tile at zoom `z` under `lngLat`, and the pixel in it. */
+export function tilePixel(
+	[lng, lat]: [number, number],
+	z: number
+): { x: number; y: number; px: number; py: number } {
+	const n = 2 ** z;
+	const sin = Math.sin((lat * Math.PI) / 180);
+	const fx = ((lng + 180) / 360) * n;
+	const fy = (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * n;
+	const x = Math.floor(fx);
+	const y = Math.floor(fy);
+	return { x, y, px: Math.floor((fx - x) * 256), py: Math.floor((fy - y) * 256) };
 }

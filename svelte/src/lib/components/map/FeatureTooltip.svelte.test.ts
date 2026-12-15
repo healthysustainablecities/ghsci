@@ -43,16 +43,3 @@ test('the minimal descriptor — { fields: [{ key, label }] } — renders (the e
 	await expect.element(screen.getByText('Population')).toBeInTheDocument();
 	await expect.element(screen.getByText('1,234')).toBeInTheDocument();
 });
-
-test('an overview block says its values are averages', async () => {
-	const descriptor: TooltipDescriptor = {
-		title: 'Walkability',
-		fields: [{ key: 'v', label: 'Value' }]
-	};
-	const screen = await render(FeatureTooltip, {
-		descriptor,
-		properties: { v: 3 },
-		aggregate: true
-	});
-	await expect.element(screen.getByText('Average of the cells in this area')).toBeInTheDocument();
-});

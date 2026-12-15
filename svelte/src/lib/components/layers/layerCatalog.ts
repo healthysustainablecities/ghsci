@@ -438,8 +438,50 @@ export function rasterScale(
 	return choroplethScale(values, cls, paletteRamp(prefs.palette, cls.classes), fixed?.domain);
 }
 
-/** A raster's value as the legend and the pointer say it. */
+/** What a raster layer paints: the scale of its TileJSON's `percentiles` once its
+ *  display cutoff is applied (filter first, then classify, as every choropleth
+ *  does), and that cutoff as the floor left transparent (Population's threshold). */
+export function rasterLayerPaint(
+	layer: LayerManifestEntry,
+	percentiles: number[],
+	prefs: MapPrefs,
+	config: ProjectDraftConfig
+): { scale: ChoroplethScale | null; transparentBelow: number | null } {
+	const cutoff = resolveDisplayCutoff(layer, config);
+	return {
+		scale: rasterScale(
+			layer.type_slug,
+			layer.value_unit,
+			prefs,
+			displayedValues(percentiles, cutoff)
+		),
+		transparentBelow: cutoff?.min ?? null
+	};
+}
+
+/** A raster layer's hover card: its name, and the value under the pointer (`v`). */
+export function rasterTooltip(layer: LayerManifestEntry): TooltipDescriptor {
+	const unit = layer.value_unit;
+	return {
+		title: CATALOG_BY_SLUG[layer.type_slug]?.name ?? layer.name,
+		fields: [
+			{
+				key: 'v',
+				get label() {
+					return layer.choropleth_attribute
+						? attrLabel(layer.choropleth_attribute)
+						: m.map_tooltip_value();
+				},
+				format: (value) => formatRasterValue(Number(value), unit)
+			}
+		]
+	};
+}
+
+/** A raster's value as the legend and the pointer say it; with no unit, a count
+ *  (Population's people per cell). */
 export function formatRasterValue(value: number, unit: string | null | undefined): string {
+	if (!unit) return fmt.count(value);
 	const digits = unit === 'celsius' ? 1 : 2;
 	const text = formatNumber(value, {
 		minimumFractionDigits: digits,
@@ -540,19 +582,12 @@ export function layerFilter(
 export function tileSourceUrls(
 	layer: LayerManifestEntry,
 	origin: string,
-	version: string | null,
-	/** A result set the archive does not carry: the dynamic route serves its
-	 *  values as a tile attribute named by its slug, the way the archive would. */
-	indicator: string | null = null
+	version: string | null
 ): string[] {
-	if (layer.pmtiles_url && !indicator)
-		return [`pmtiles://${origin}${layer.pmtiles_url}/{z}/{x}/{y}`];
+	if (layer.pmtiles_url) return [`pmtiles://${origin}${layer.pmtiles_url}/{z}/{x}/{y}`];
 	if (!layer.tile_url_template) return [];
-	const query = new URLSearchParams();
-	if (version) query.set('v', version);
-	if (indicator) query.set('indicator', indicator);
-	const search = String(query);
-	return [origin + layer.tile_url_template + (search ? `?${search}` : '')];
+	const search = version ? `?${new URLSearchParams({ v: version })}` : '';
+	return [origin + layer.tile_url_template + search];
 }
 
 /** The zoom range to declare on a tiled source — taken from the MANIFEST, never a
@@ -568,30 +603,20 @@ export function sourceZoomRange(layer: LayerManifestEntry): {
 	return { minzoom: layer.minzoom ?? undefined, maxzoom: layer.maxzoom ?? undefined };
 }
 
-/** Below which zoom a hover on an input layer meets an overview block. The
- *  manifest's `native_min_zoom` describes the layer's TILES; a layer drawn from
- *  GeoJSON shows native features at every zoom, so it never does. */
-export function hoverNativeMinZoom(
-	layer: Pick<LayerManifestEntry, 'transport' | 'native_min_zoom'>
-): number | null {
-	return layer.transport === 'mvt' ? (layer.native_min_zoom ?? null) : null;
-}
-
-/** The hover registrations (`MapHover`) for the visible manifest layers, by MapLibre
- *  layer id. A layer with a tooltip is titled by its descriptor or, failing that, its
- *  catalog name; one without highlights only. `coverageGate` is the built methodology's
- *  (`tooltipFor`). */
+/** The hover registrations (`MapHover`) for the visible vector manifest layers, by
+ *  MapLibre layer id. A layer with a tooltip is titled by its descriptor or, failing
+ *  that, its catalog name; one without highlights only. `coverageGate` is the built
+ *  methodology's (`tooltipFor`). A raster layer registers itself (`ValueRasterLayer`). */
 export function manifestHoverLayers(
 	layers: readonly (LayerManifestEntry & { visible: boolean })[],
 	coverageGate: number | null = null
 ): [string, HoverLayer][] {
 	return layers
-		.filter((layer) => layer.visible)
+		.filter((layer) => layer.visible && layer.transport !== 'raster')
 		.flatMap((layer) => {
 			const descriptor = tooltipFor(layer, coverageGate);
 			const name = CATALOG_BY_SLUG[layer.type_slug]?.name ?? '';
 			const registration: HoverLayer = {
-				nativeMinZoom: hoverNativeMinZoom(layer),
 				tooltip: descriptor
 					? { ...descriptor, title: (p) => tooltipTitle(descriptor, p) || name }
 					: undefined

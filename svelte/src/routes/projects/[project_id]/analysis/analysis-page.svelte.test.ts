@@ -197,7 +197,12 @@ function wireGet(
 					aggregation_method: item.aggregation_method ?? null,
 					result_set_id: item.result_set_id,
 					completed_at: item.completed_at ?? null,
-					network_mode: item.network_mode ?? 'walking'
+					network_mode: item.network_mode ?? 'walking',
+					// The server names the raster by the result set; `null` until written.
+					raster_url:
+						item.raster_url === undefined
+							? `/r/${item.slug}/${item.result_set_id}.json`
+							: item.raster_url
 				}));
 			const mapStatus =
 				opts.mapLayersStatus ??
@@ -362,6 +367,9 @@ function wireGet(
 }
 
 /** A computed, numeric, grid_cell indicator for the picker. */
+/** The raster a metric paints from, as the fake workspace names it. */
+const painted = (slug: string) => expect.stringMatching(new RegExp(`^/r/${slug}/`));
+
 const densityItem: ListItem = {
 	slug: 'population_per_sqkm',
 	name: 'Population density',
@@ -511,7 +519,7 @@ test('stale results remain inspectable and are marked out of date', async () => 
 	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
 	await expect
 		.element(screen.getByTestId('results-map'))
-		.toHaveAttribute('data-attribute', 'population_per_sqkm');
+		.toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
 	// The workflow bar says so; the map legend carries no status text.
 	await expect
 		.element(screen.getByTestId('workflow-status-bar').getByText('Out of date').first())
@@ -589,7 +597,7 @@ test('nothing ever computed → an unpainted map, still no redirect', async () =
 	const screen = await render(Harness, { client: new QueryClient() });
 	// No overlay text: the map keeps showing the study area and the workflow bar
 	// states what has run. The page must still not bounce the user elsewhere.
-	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-attribute', '');
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-raster-url', '');
 	expect(goto).not.toHaveBeenCalled();
 });
 
@@ -855,7 +863,7 @@ test('the first computed indicator is auto-selected', async () => {
 		.toHaveAttribute('aria-pressed', 'true');
 	await expect
 		.element(screen.getByTestId('results-map'))
-		.toHaveAttribute('data-attribute', 'population_per_sqkm');
+		.toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
 	await expect
 		.element(screen.getByTestId('results-legend').getByText('Population density'))
 		.toBeVisible();
@@ -1066,185 +1074,42 @@ test('nothing is painted until the values arrive, then they are applied to the m
 			screen.getByTestId('indicators-panel').getByRole('button', { name: 'Population density' })
 		)
 		.toHaveAttribute('aria-pressed', 'true');
-	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-attribute', '');
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-raster-url', '');
 	expect(screen.getByTestId('results-legend').query()).toBeNull();
 
 	resolveValues({ c0: 1000, c1: 3000 });
 	await expect
 		.element(screen.getByTestId('results-map'))
-		.toHaveAttribute('data-attribute', 'population_per_sqkm');
+		.toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
 });
 
-/** The grid served as tiles: the dynamic route always, and an archive baking
- *  `baked` (slug → result set ids). */
-const tiledGrid = (baked: Record<string, string[]>) => ({
-	...gridLayer,
-	transport: 'mvt',
-	geojson_url: null,
-	tile_url_template: '/t/{z}/{x}/{y}.mvt',
-	pmtiles_url: '/a.pmtiles?v=h1',
-	baked_result_sets: baked
-});
-
-test('a metric the archive lacks paints from the dynamic tiles, fetching only its summary', async () => {
-	wireGet(manifest({ has_data: true, data_state: 'current', layers: [tiledGrid({})] }), {
+test('a grid metric paints its value raster, fetching only its summary', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
 		values: { c0: 1000, c1: 3000 }
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
-	const map = screen.getByTestId('results-map');
 
-	await expect.element(map).toHaveAttribute('data-attribute', 'population_per_sqkm');
 	await expect
-		.element(map)
-		.toHaveAttribute('data-tiles', expect.stringMatching(/\/t\/\{z\}\/\{x\}\/\{y\}\.mvt\?/));
-	await expect
-		.element(map)
-		.toHaveAttribute('data-tiles', expect.stringMatching(/[?&]indicator=rs-1(&|$)/));
+		.element(screen.getByTestId('results-map'))
+		.toHaveAttribute('data-raster-url', '/r/population_per_sqkm/rs-1.json');
 	expect(fetchSummary).toHaveBeenCalled();
 	expect(screen.getByTestId('map-blocked').query()).toBeNull();
 });
 
-test('an archive baked from an older result set never paints the current one', async () => {
-	// A rerun publishes a new result set mid-phase while the archive on the map was
-	// baked from the previous one. Read by slug alone, the archive's values used to
-	// paint under the new set's legend; the old set's colours, silently wrong.
-	wireGet(
-		manifest({
-			has_data: true,
-			data_state: 'current',
-			layers: [tiledGrid({ population_per_sqkm: ['rs-older'] })]
-		}),
-		{ indicators: [densityItem], values: { c0: 1000, c1: 3000 } }
-	);
-	const screen = await render(Harness, { client: new QueryClient() });
-
-	await expect
-		.element(screen.getByTestId('results-map'))
-		.toHaveAttribute('data-tiles', expect.stringMatching(/[?&]indicator=rs-1(&|$)/));
-});
-
-test('an archive baked from the selected result set paints it from the archive', async () => {
-	wireGet(
-		manifest({
-			has_data: true,
-			data_state: 'current',
-			layers: [tiledGrid({ population_per_sqkm: ['rs-1'] })]
-		}),
-		{ indicators: [densityItem], values: { c0: 1000, c1: 3000 } }
-	);
-	const screen = await render(Harness, { client: new QueryClient() });
-
-	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
-	await expect
-		.element(screen.getByTestId('results-map'))
-		.toHaveAttribute(
-			'data-tiles',
-			expect.stringMatching(/^pmtiles:\/\/.*\/a\.pmtiles\?v=h1\/\{z\}/)
-		);
-	expect(fetchSummary).toHaveBeenCalled();
-});
-
-/** Two grid metrics on a tiled grid: the first baked, the second not. */
-function wireBakedAndDynamic() {
-	const dynamicItem: ListItem = {
-		...densityItem,
-		slug: 'intersection_density',
-		name: 'Intersection density',
-		result_set_id: 'rs-2'
-	};
-	wireGet(
-		manifest({
-			has_data: true,
-			data_state: 'current',
-			layers: [tiledGrid({ population_per_sqkm: ['rs-1'] })]
-		}),
-		{
-			indicators: [densityItem, dynamicItem],
-			valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 }, 'rs-2': { c0: 5, c1: 9 } }
-		}
-	);
-}
-
-test('a switch to tiles the map has not loaded keeps the previous frame until they are in', async () => {
-	wireBakedAndDynamic();
-	const screen = await render(Harness, { client: new QueryClient() });
-	const map = screen.getByTestId('results-map');
-	await expect.element(map).toHaveAttribute('data-attribute', 'population_per_sqkm');
-
-	analysisPanels.setActivePanel('indicators');
-	await screen
-		.getByTestId('indicators-panel')
-		.getByRole('button', { name: 'Intersection density' })
-		.click();
-
-	// The new tiles load behind the visible frame, which stays, dimmed.
-	await expect
-		.element(map)
-		.toHaveAttribute('data-staged-tiles', expect.stringMatching(/[?&]indicator=rs-2(&|$)/));
-	await expect.element(map).toHaveAttribute('data-attribute', 'population_per_sqkm');
-	await expect.element(map).toHaveAttribute('data-pending', 'true');
-	await expect
-		.element(screen.getByTestId('results-legend').getByText('Population density'))
-		.toBeVisible();
-
-	// The map reports them in: one commit swaps tiles, paint and legend together.
-	await screen.getByRole('button', { name: 'staged tiles loaded' }).click();
-	await expect.element(map).toHaveAttribute('data-attribute', 'intersection_density');
-	await expect
-		.element(map)
-		.toHaveAttribute('data-tiles', expect.stringMatching(/[?&]indicator=rs-2(&|$)/));
-	await expect.element(map).toHaveAttribute('data-staged-tiles', '');
-	await expect.element(map).toHaveAttribute('data-pending', 'false');
-	await expect
-		.element(screen.getByTestId('results-legend').getByText('Intersection density'))
-		.toBeVisible();
-
-	// Back to the archive: its tiles are not the committed ones, so it stages too.
-	await screen
-		.getByTestId('indicators-panel')
-		.getByRole('button', { name: 'Population density' })
-		.click();
-	await expect
-		.element(map)
-		.toHaveAttribute('data-staged-tiles', expect.stringMatching(/^pmtiles:/));
-	await screen.getByRole('button', { name: 'staged tiles loaded' }).click();
-	await expect.element(map).toHaveAttribute('data-tiles', expect.stringMatching(/^pmtiles:/));
-});
-
-test('tiles that never report in are committed anyway, after a bounded wait', async () => {
-	wireBakedAndDynamic();
-	const screen = await render(Harness, { client: new QueryClient() });
-	const map = screen.getByTestId('results-map');
-	await expect.element(map).toHaveAttribute('data-attribute', 'population_per_sqkm');
-
-	analysisPanels.setActivePanel('indicators');
-	await screen
-		.getByTestId('indicators-panel')
-		.getByRole('button', { name: 'Intersection density' })
-		.click();
-	await expect.element(map).toHaveAttribute('data-pending', 'true');
-	await expect
-		.element(map, { timeout: 5_000 })
-		.toHaveAttribute('data-attribute', 'intersection_density');
-	await expect.element(map).toHaveAttribute('data-pending', 'false');
-});
-
-test('tiles the server cannot serve yet are said on the map until they arrive', async () => {
-	wireGet(manifest({ has_data: true, data_state: 'current', layers: [tiledGrid({})] }), {
-		indicators: [densityItem],
+test('no raster_url shows map-blocked until the file is written', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [{ ...densityItem, raster_url: null }],
 		values: { c0: 1000, c1: 3000 }
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
-	expect(screen.getByTestId('map-blocked').query()).toBeNull();
 
-	await screen.getByRole('button', { name: 'tiles unavailable' }).click();
+	// The legend is there (the values are), but nothing can paint yet.
+	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
 	await expect
 		.element(screen.getByRole('status').filter({ hasText: 'Not on the map yet' }))
 		.toBeVisible();
-	await screen.getByRole('button', { name: 'tiles available' }).click();
-	await expect.element(screen.getByTestId('map-blocked')).not.toBeInTheDocument();
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-raster-url', '');
 });
 
 test('switching metrics keeps the previous map frame (dimmed), then swaps atomically', async () => {
@@ -1286,7 +1151,7 @@ test('switching metrics keeps the previous map frame (dimmed), then swaps atomic
 	// Consistency: the map keeps painting the PREVIOUS metric, dimmed (not blank).
 	await expect.element(map).toHaveAttribute('data-metric-label', 'Intersection density');
 	await expect.element(map).toHaveAttribute('data-pending', 'true');
-	await expect.element(map).toHaveAttribute('data-attribute', 'intersection_density');
+	await expect.element(map).toHaveAttribute('data-raster-url', painted('intersection_density'));
 
 	// Atomic swap once the new values arrive: map flips to the new metric, undimmed.
 	resolvePop({ c0: 1, c1: 2 });
@@ -1323,7 +1188,7 @@ test('an indicator whose distribution cannot be read says so, and the map stops 
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const screen = await render(Harness, { client });
 	const map = screen.getByTestId('results-map');
-	await expect.element(map).toHaveAttribute('data-attribute', 'intersection_density');
+	await expect.element(map).toHaveAttribute('data-raster-url', painted('intersection_density'));
 
 	analysisPanels.setActivePanel('indicators');
 	const panel = screen.getByTestId('indicators-panel');
@@ -1333,12 +1198,12 @@ test('an indicator whose distribution cannot be read says so, and the map stops 
 	// showing the previous metric under the one the reader chose.
 	await expect.element(screen.getByTestId('map-failed')).toBeVisible();
 	await expect.element(map).toHaveAttribute('data-pending', 'false');
-	await expect.element(map).toHaveAttribute('data-attribute', '');
+	await expect.element(map).toHaveAttribute('data-raster-url', '');
 	await expect.element(screen.getByText('Loading…')).not.toBeInTheDocument();
 	await expect.element(screen.getByTestId('results-legend')).not.toBeInTheDocument();
 
 	await panel.getByRole('button', { name: 'Intersection density' }).click();
-	await expect.element(map).toHaveAttribute('data-attribute', 'intersection_density');
+	await expect.element(map).toHaveAttribute('data-raster-url', painted('intersection_density'));
 	await expect.element(screen.getByTestId('map-failed')).not.toBeInTheDocument();
 });
 
@@ -1373,7 +1238,7 @@ test('a summary a run held back is read again when the run ends', async () => {
 
 	await expect
 		.element(screen.getByTestId('results-map'))
-		.toHaveAttribute('data-attribute', densityItem.slug as string);
+		.toHaveAttribute('data-raster-url', painted(densityItem.slug as string));
 	await expect.element(screen.getByTestId('map-failed')).not.toBeInTheDocument();
 });
 
@@ -1436,7 +1301,7 @@ test('a metric published at two grains is one entry, and the map paints the grid
 	await expect.element(map).toHaveAttribute('data-grain', 'grid_cell');
 	await expect
 		.element(map)
-		.toHaveAttribute('data-attribute', 'pct_access_500m_fresh_food_market_score');
+		.toHaveAttribute('data-raster-url', painted('pct_access_500m_fresh_food_market_score'));
 
 	// Grain is implementation/configuration detail in this compact workspace; no
 	// second selector competes with the indicator picker.
@@ -1676,15 +1541,15 @@ test('a recompute that reuses the result set paints it again when the run settle
 	wire('current');
 	const screen = await render(Harness, { client });
 	const map = screen.getByTestId('results-map');
-	await expect.element(map).toHaveAttribute('data-attribute', 'population_per_sqkm');
+	await expect.element(map).toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
 
 	wire('running');
 	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
-	await expect.element(map).toHaveAttribute('data-attribute', '');
+	await expect.element(map).toHaveAttribute('data-raster-url', '');
 
 	wire('current');
 	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
-	await expect.element(map).toHaveAttribute('data-attribute', 'population_per_sqkm');
+	await expect.element(map).toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
 });
 
 test('a full re-run never paints the sets it replaces when they come back mid-run', async () => {
@@ -1702,11 +1567,11 @@ test('a full re-run never paints the sets it replaces when they come back mid-ru
 	wire('current', 'current', [densityItem]);
 	const screen = await render(Harness, { client });
 	const map = screen.getByTestId('results-map');
-	await expect.element(map).toHaveAttribute('data-attribute', 'population_per_sqkm');
+	await expect.element(map).toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
 
 	wire('running', 'running', []);
 	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
-	await expect.element(map).toHaveAttribute('data-attribute', '');
+	await expect.element(map).toHaveAttribute('data-raster-url', '');
 
 	wire('running', 'current', [densityItem]);
 	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
@@ -1716,11 +1581,11 @@ test('a full re-run never paints the sets it replaces when they come back mid-ru
 		)
 		.toBeInTheDocument();
 	await new Promise((resolve) => setTimeout(resolve, 300));
-	expect(map.element().getAttribute('data-attribute')).toBe('');
+	expect(map.element().getAttribute('data-raster-url')).toBe('');
 
 	wire('current', 'current', [{ ...densityItem, result_set_id: 'rs-2' }]);
 	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
-	await expect.element(map).toHaveAttribute('data-attribute', 'population_per_sqkm');
+	await expect.element(map).toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
 });
 
 test('a run whose indicators come from cache still ends on the Indicators tool', async () => {
@@ -1813,7 +1678,7 @@ test('a sample-point-only metric is not offered at all', async () => {
 		valuesByRsid: { 'rs-sp': { c0: 100, c1: 250, c2: 600 } }
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-attribute', '');
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-raster-url', '');
 	expect(goto).not.toHaveBeenCalled();
 });
 
@@ -1825,7 +1690,7 @@ test('a whole-city-only result is not offered on the map', async () => {
 		valuesByRsid: { 'rs-city': { r0: 74 } }
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-attribute', '');
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-raster-url', '');
 	await expect.element(screen.getByRole('button', { name: 'Input layers' })).toBeInTheDocument();
 	await expect.element(screen.getByRole('button', { name: 'Download' })).toBeInTheDocument();
 	expect(screen.getByRole('button', { name: 'Indicators' }).query()).toBeNull();

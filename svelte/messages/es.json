@@ -708,7 +708,6 @@
 	"map_tooltip_access_restricted": "Restringido",
 	"map_tooltip_address": "Dirección",
 	"map_tooltip_area": "Superficie",
-	"map_tooltip_area_average": "Media de las celdas de esta zona",
 	"map_tooltip_category": "Categoría",
 	"map_tooltip_crs": "SRC",
 	"map_tooltip_headway": "Intervalo",

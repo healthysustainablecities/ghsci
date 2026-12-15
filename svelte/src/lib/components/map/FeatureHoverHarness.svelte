@@ -23,7 +23,7 @@
 		untrack(() => (updates += 1));
 	});
 	const show = (f: HoveredFeature | null) =>
-		f ? `${f.layerId} ${JSON.stringify(f.properties)}${f.aggregate ? ' aggregate' : ''}` : 'none';
+		f ? `${f.layerId} ${JSON.stringify(f.properties)}` : 'none';
 </script>
 
 <output data-testid="hovered">{show(hover.current)}</output>

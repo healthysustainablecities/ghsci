@@ -15,9 +15,13 @@
 	//   </BaseMap>
 	//
 	// The highlight needs the source's `promoteId` (a stable feature id) and paint
-	// built with `hoverCase()` (`layers/paint.ts`); the map must be interactive.
+	// built with `hoverCase()` (`layers/paint.ts`); the map must be interactive. A
+	// placed hit (a value raster's cell) is outlined here instead.
 	// Precedence is draw order: the topmost layer drawn under the pointer answers.
-	import { getMapContext, Popup } from 'svelte-maplibre-gl';
+	import { GeoJSONSource, getMapContext, LineLayer, Popup } from 'svelte-maplibre-gl';
+
+	import { HOVER_ACCENT } from '#lib/components/layers/paint.js';
+	import { themeStore } from '#lib/stores/theme.svelte.js';
 
 	import * as m from '#lib/paraglide/messages.js';
 	import {
@@ -56,7 +60,6 @@
 		pinCard
 			? [
 					tooltipTitle(pinCard.tooltip, pinCard.properties),
-					pinCard.aggregate ? m.map_tooltip_area_average() : '',
 					...tooltipRows(pinCard.tooltip, pinCard.properties).map(
 						(row) => `${row.label}: ${row.value}`
 					)
@@ -65,6 +68,22 @@
 					.join('. ')
 			: ''
 	);
+
+	// The outlines of the placed hits, hovered and pinned.
+	const outlines = $derived<GeoJSON.FeatureCollection>({
+		type: 'FeatureCollection',
+		features: [hover.current, hover.pinned].flatMap((f) =>
+			f?.outline
+				? [
+						{
+							type: 'Feature',
+							properties: {},
+							geometry: { type: 'LineString', coordinates: f.outline }
+						}
+					]
+				: []
+		)
+	});
 
 	// Escape closes the cards without moving the pointer (WCAG 1.4.13). A key a menu
 	// or dialog already handled is theirs.
@@ -76,6 +95,13 @@
 
 <svelte:window {onkeydown} />
 
+<GeoJSONSource id="map-hover-outline" data={outlines}>
+	<LineLayer
+		id="map-hover-outline:line"
+		paint={{ 'line-color': HOVER_ACCENT[themeStore.resolved], 'line-width': 2 }}
+	/>
+</GeoJSONSource>
+
 {#if hoverCard}
 	<Popup
 		lnglat={hoverCard.lngLat}
@@ -84,11 +110,7 @@
 		offset={12}
 		class="ghsci-tooltip-popup"
 	>
-		<FeatureTooltip
-			descriptor={hoverCard.tooltip}
-			properties={hoverCard.properties}
-			aggregate={hoverCard.aggregate}
-		/>
+		<FeatureTooltip descriptor={hoverCard.tooltip} properties={hoverCard.properties} />
 	</Popup>
 {/if}
 {#if pinCard}
@@ -105,7 +127,6 @@
 		<FeatureTooltip
 			descriptor={pinCard.tooltip}
 			properties={pinCard.properties}
-			aggregate={pinCard.aggregate}
 			onclose={hover.unpin}
 		/>
 	</Popup>

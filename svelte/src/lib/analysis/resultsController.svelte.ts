@@ -1,6 +1,4 @@
-import { browser } from '$app/env';
 import { catalogMetricsQuery } from '#lib/api/metrics.js';
-import type { LayerManifestEntry } from '#lib/api/layers.js';
 import { resultClassesQuery, resultSummaryQuery } from '#lib/api/results.js';
 import type { ClassCounts, ValueSummary } from '#lib/api/valuesTransport.js';
 import type { ProjectWorkspaceManifest, WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
@@ -16,54 +14,29 @@ import {
 	buildPickableMetrics,
 	type PickableMetric
 } from '#lib/components/analysis/indicatorModel.js';
-import { tileSourceUrls } from '#lib/components/layers/layerCatalog.js';
 import { paletteRamp } from '#lib/components/layers/palettes.js';
 import { prefsStore } from '#lib/stores/preferences.svelte.js';
 import { ResultsSelection } from '#lib/stores/resultsSelection.svelte.js';
 import { SvelteMap } from 'svelte/reactivity';
 
-/** How long a switch to a new tile URL waits for its tiles before it commits
- *  anyway: the previous frame stays on screen, dimmed, until then. */
-const SWAP_TIMEOUT_MS = 2_500;
-
-type PublishedIndicators = Pick<
-	ProjectWorkspaceManifest,
-	'map_indicators' | 'city_indicators' | 'prepared_layers'
->;
-
-/** Whether a layer's archive carries this exact result set. A slug alone is not
- *  enough: a rerun publishes new result sets before the archive is rebaked, and
- *  the old archive would paint the previous set's values under the new legend. */
-function bakes(
-	layer: LayerManifestEntry | null | undefined,
-	slug: string | null | undefined,
-	resultSetId: string | null | undefined
-): boolean {
-	const sets = slug ? layer?.baked_result_sets?.[slug] : undefined;
-	return !!resultSetId && sets?.length === 1 && sets[0] === resultSetId;
-}
+type PublishedIndicators = Pick<ProjectWorkspaceManifest, 'map_indicators' | 'city_indicators'>;
 
 type ResultFrame = {
 	item: WorkspaceIndicatorDescriptor;
 	grain: 'grid_cell';
 	summary: ValueSummary;
-	/** The tiles that carry this frame's values: the baked archive when it holds
-	 *  exactly this result set, the dynamic route's `?indicator=` otherwise. */
-	tiles: string[];
 };
 
-/** What one map source needs to paint a frame. Baked and dynamic tiles both carry
- *  the value as an attribute named by the slug, so this is the whole difference. */
+/** What the map needs to paint a frame: the result set's value raster and how to
+ *  class it. */
 export type PaintFrame = {
-	tiles: string[];
-	attribute: string;
+	/** The raster's TileJSON; null until its file is written (then the map says
+	 *  the result is not on the map yet). */
+	rasterUrl: string | null;
 	scale: ChoroplethScale;
 	/** Floor below which a cell counts as empty, in the metric's units. */
-	hideBelow: number | null;
+	transparentBelow: number | null;
 };
-
-/** A frame's tile identity; '' when it has no tiles. */
-const urlOf = (tiles: string[]) => tiles[0] ?? '';
 
 interface AnalysisResultsController {
 	readonly metrics: PickableMetric[];
@@ -76,12 +49,8 @@ interface AnalysisResultsController {
 	/** Those counts are on their way. */
 	readonly classesPending: boolean;
 	readonly frame: ResultFrame | null;
-	readonly grainLayer: LayerManifestEntry | null;
 	/** The committed frame, as the map paints it. */
 	readonly paintFrame: PaintFrame | null;
-	/** The next frame, while its tiles differ from the committed one's: the map
-	 *  loads them behind the visible surface and reports back through `tilesReady`. */
-	readonly stagedFrame: PaintFrame | null;
 	readonly switching: boolean;
 	/** The selected metric's distribution could not be read, so nothing will paint. */
 	readonly failed: boolean;
@@ -92,12 +61,10 @@ interface AnalysisResultsController {
 	readonly paintedUnit: string;
 	selectFamily(key: string | null): void;
 	setIndicatorVisible(visible: boolean): void;
-	/** The map has every tile in view for `url` loaded behind the visible surface. */
-	tilesReady(url: string): void;
 }
 
 /** Owns the complete indicator-result state machine: catalog resolution, selection,
- * the summary queries, atomic frame swaps (values AND the tiles carrying them), and
+ * the summary queries, atomic frame swaps (values AND the raster carrying them), and
  * the single map scale.
  * Must be created during component initialisation because it registers effects and
  * TanStack observers. Dependencies are getters so project/manifest changes remain live. */
@@ -125,7 +92,6 @@ export function createAnalysisResultsController(
 		metrics.find((metric) => metric.key === selectedFamilyKey) ?? null
 	);
 	const selectedItem = $derived(selectedMetric?.paint.item ?? null);
-	const prepared = $derived(manifest()?.prepared_layers);
 	const grain = 'grid_cell' as const;
 
 	function selectFamily(key: string | null): void {
@@ -166,33 +132,12 @@ export function createAnalysisResultsController(
 		}
 	});
 
-	const selectedLayer = $derived(
-		(prepared?.items ?? []).find((layer) => layer.type_slug === grain) ?? null
-	);
 	const summaryQuery = resultSummaryQuery(
 		projectId,
 		() => selection.selectedResultSetId,
 		() => emptyBelowFor(selectedItem)
 	);
-	// The baked archive only when it carries exactly this result set; a rerun
-	// publishes new sets before the archive is rebaked. Otherwise the dynamic route
-	// serves the same attribute, so the paint is the same either way.
-	const targetTiles = $derived.by(() => {
-		const id = selection.selectedResultSetId;
-		if (!browser || !selectedLayer || !id) return [];
-		const baked = bakes(selectedLayer, selection.selectedSlug, id);
-		return tileSourceUrls(
-			selectedLayer,
-			window.location.origin,
-			prepared?.generation ?? null,
-			baked ? null : id
-		);
-	});
-
 	const frame = $derived(heldFrame.current);
-	const grainLayer = $derived(
-		(prepared?.items ?? []).find((layer) => layer.type_slug === (frame?.grain ?? grain)) ?? null
-	);
 	const emptyBelow = $derived(emptyBelowFor(frame?.item));
 	const paintedMetric = $derived(
 		frame ? (metrics.find((metric) => metric.paint.item.slug === frame.item.slug) ?? null) : null
@@ -220,37 +165,14 @@ export function createAnalysisResultsController(
 		() => emptyBelow
 	);
 	const paintFrame = $derived<PaintFrame | null>(
-		frame ? { tiles: frame.tiles, attribute: frame.item.slug, scale, hideBelow: emptyBelow } : null
+		frame ? { rasterUrl: frame.item.raster_url ?? null, scale, transparentBelow: emptyBelow } : null
 	);
 
-	// The selection's own frame, once its summary is in. While its tiles differ from
-	// the committed frame's, the map loads them into the idle source and the commit
-	// waits for them (or the timeout), so the switch never paints a blank map.
+	// The selection's own frame, once its summary is in.
 	const target = $derived.by(() => {
 		const summary = summaryQuery.data;
 		if (!selectedItem || summary?.resultSetId !== selection.selectedResultSetId) return null;
-		return { item: selectedItem, summary, tiles: targetTiles };
-	});
-	const stagedFrame = $derived.by<PaintFrame | null>(() => {
-		if (!target || !frame || !target.tiles.length || urlOf(target.tiles) === urlOf(frame.tiles))
-			return null;
-		return {
-			tiles: target.tiles,
-			attribute: target.item.slug,
-			scale: scaleOf(target.summary, target.item.unit),
-			hideBelow: emptyBelowFor(target.item)
-		};
-	});
-	const stagedUrl = $derived(stagedFrame?.tiles[0] ?? null);
-	let loadedUrl = $state<string | null>(null);
-	let timedOutUrl = $state<string | null>(null);
-	$effect(() => {
-		const url = stagedUrl;
-		loadedUrl = null;
-		timedOutUrl = null;
-		if (!url) return;
-		const timer = setTimeout(() => (timedOutUrl = url), SWAP_TIMEOUT_MS);
-		return () => clearTimeout(timer);
+		return { item: selectedItem, summary };
 	});
 
 	const indicatorStatus = $derived.by(() => {
@@ -295,17 +217,14 @@ export function createAnalysisResultsController(
 		// Nothing is coming for this selection, so no frame is held waiting for it:
 		// the previous metric must not go on painting under the one that was chosen.
 		if (failed) heldFrame.reset();
-		const url = urlOf(target?.tiles ?? []);
-		// No tiles at all (no grid layer yet): nothing to wait for.
-		const tilesIn =
-			!frame || !url || url === urlOf(frame.tiles) || url === loadedUrl || url === timedOutUrl;
-		const ready =
-			!!target && tilesIn && !(status === 'updating' && replaced?.includes(resultSetId ?? ''));
+		// The raster's address joins the key: a set whose file is written after it
+		// first painted paints again with it.
+		const url = target?.item.raster_url ?? '';
+		const ready = !!target && !(status === 'updating' && replaced?.includes(resultSetId ?? ''));
 		heldFrame.sync(resultSetId && `${resultSetId}|${url}`, ready, () => ({
 			item: target!.item,
 			grain,
-			summary: target!.summary,
-			tiles: target!.tiles
+			summary: target!.summary
 		}));
 	});
 
@@ -331,14 +250,8 @@ export function createAnalysisResultsController(
 		get frame() {
 			return frame;
 		},
-		get grainLayer() {
-			return grainLayer;
-		},
 		get paintFrame() {
 			return paintFrame;
-		},
-		get stagedFrame() {
-			return stagedFrame;
 		},
 		get switching() {
 			return heldFrame.isStale;
@@ -359,9 +272,6 @@ export function createAnalysisResultsController(
 			return paintedUnit;
 		},
 		selectFamily,
-		setIndicatorVisible: (visible) => (indicatorVisible = visible),
-		tilesReady: (url) => {
-			if (url === stagedUrl) loadedUrl = url;
-		}
+		setIndicatorVisible: (visible) => (indicatorVisible = visible)
 	};
 }
