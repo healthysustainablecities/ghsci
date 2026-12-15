@@ -91,7 +91,8 @@ describe('codes', () => {
 	it.each([
 		[4, 3, 12582912],
 		[4, 1, 4194305],
-		[10, 0.1, 167773]
+		[10, 0.1, 167773],
+		[1, 0.803, 13472103]
 	])('in 0..%d, %d has the code the server sends', (top, value, code) => {
 		expect(codeOf(value, tileJson(0, top))).toBe(code);
 	});

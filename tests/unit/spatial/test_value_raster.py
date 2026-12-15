@@ -122,7 +122,13 @@ def test_codes_round_trip_within_half_a_step(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("top", "value", "code"),
-    [(4.0, 3.0, 12582912), (4.0, 1.0, 4194305), (10.0, 0.1, 167773)],
+    [
+        (4.0, 3.0, 12582912),
+        (4.0, 1.0, 4194305),
+        (10.0, 0.1, 167773),
+        # of the float64 itself the code is 13472104
+        (1.0, 0.803, 13472103),
+    ],
 )
 def test_a_value_has_the_code_the_map_gives_it_as_a_break(
     tmp_path: Path, top: float, value: float, code: int
