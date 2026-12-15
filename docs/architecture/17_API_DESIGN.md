@@ -81,7 +81,8 @@ GET    /api/v1/projects/{project_id}/gtfs/downloads/{download_id}  # where it st
 GET    /api/v1/projects/{project_id}/snapshots        # (+ /{snapshot_id})
 GET    /api/v1/projects/{project_id}/runs
 GET    /api/v1/projects/{project_id}/assets           # raw-data inventory (Data page)
-GET    /api/v1/projects/{project_id}/layers/{type_slug}/raster  # one band of a satellite layer, as values
+GET    /api/v1/projects/{project_id}/rasters/{key}.json  # a value raster's TileJSON (ADR 0027)
+GET    /api/v1/projects/{project_id}/rasters/{key}/{z}/{x}/{y}.png  # its value tiles
 GET    /api/v1/projects/{project_id}/attribution      # the published figures' data credits (the map's attribution)
 POST   /api/v1/projects/{project_id}/workflow-runs    # the one analysis command → 202
 GET    /api/v1/projects/{project_id}/workflow-state   # per-phase progress poll
@@ -893,26 +894,39 @@ Project-scoped layer manifest, GeoJSON, and MVT tiles (`routes/layers.py`).
 | `GET` | `/api/v1/projects/{id}/layers/{type_slug}/geojson` | `18_FRONTEND_ARCHITECTURE.md` (one layer as GeoJSON; optional choropleth attribute; `?bbox=` and `?limit=`, at most 50 000, see "Filtering and sorting") |
 | `GET` | `/api/v1/projects/{id}/layers/{type_slug}/export` | `18_FRONTEND_ARCHITECTURE.md` (one input layer whole, as a GeoJSON attachment with the data's credits in a top-level `attribution` member; the Analysis Download tool) |
 | `GET` | `/api/v1/projects/{id}/tiles/{type_slug}/{z}/{x}/{y}.mvt` | `18_FRONTEND_ARCHITECTURE.md` (Mapbox Vector Tiles for the layer, made on request; contract below) |
+| `GET` | `/api/v1/projects/{id}/rasters/{key}.json` | `18_FRONTEND_ARCHITECTURE.md` (a value raster's TileJSON; contract below) |
+| `GET` | `/api/v1/projects/{id}/rasters/{key}/{z}/{x}/{y}.png` | `18_FRONTEND_ARCHITECTURE.md` (its value tiles; contract below) |
 
-**Dynamic vector tiles.** A layer whose PMTiles archive exists is read from the archive (`/tile-archives/…`); this route makes the tile on request, from the current tables. Below `PYRAMID_NATIVE_Z` (12) a grid tile is overview blocks, read from the grid's stored block pyramid ([ADR 0015](../adr/0015-grid-block-pyramid-and-indicator-tiles.md)).
+**Dynamic vector tiles.** A layer whose PMTiles archive exists is read from the archive (`/tile-archives/…`); this route makes the tile on request, from the current tables. The grid (`grid_cell`, transport `raster`) is not served here: it is a value raster (below), and this route answers it 404.
 
 | Query | Meaning |
 |---|---|
 | `v` | The map generation the manifest names. With it the tile is immutable and cached server-side; without it the tile revalidates within a minute. |
-| `indicator` | `grid_cell` only, baseline only. A result set whose values the tile carries as an attribute named by its slug, the name the baked archive uses, so baked and dynamic tiles paint through one expression. The values are the bake's: in-scope cells with status `ok`; an overview block carries its members' plain mean, or population-weighted mean for a `weighted_mean` indicator. |
 | `scenario_id` | A scenario overlay; never cached. |
 
 | Status | When |
 |---|---|
 | `200` / `204` | The tile, or no features in it. |
-| `404 not_found` | Unknown layer or result set, or a `v` this project never built. |
-| `409 grid_pyramid_unavailable` | `indicator` asked before the grid's block pyramid is stored (a run is still building it, or the project predates it). The map shows "Not on the map yet" and asks again. |
+| `404 not_found` | Unknown layer, a layer drawn as a value raster, or a `v` this project never built. |
 | `409 pipeline_running` | A run holds the project database. |
 | `410 superseded_generation` | `v` names a generation this project built but no longer serves; re-read the manifest. |
-| `422 indicator_tile_invalid` | `indicator` on a layer other than `grid_cell`, with `scenario_id`, or naming a result set that is not a succeeded `grid_cell` set. |
 | `503 tile_read_timeout` | The read exceeded `storage.pool.tile_statement_timeout_s`; carries `Retry-After`. Never cached. |
 
-A tile addressed by the current `v` is `Cache-Control: private, max-age=31536000, immutable`. The server's tile cache keys on the generation, the tile and the result set: a result set's values never change, so its id makes the key exact. Errors are never cached. Each tile response carries `Server-Timing`: `db;dur=…` for a read, `cache;desc="hit"` for a cached tile.
+A tile addressed by the current `v` is `Cache-Control: private, max-age=31536000, immutable`. The server's tile cache keys on the generation and the tile. Errors are never cached. Each tile response carries `Server-Timing`: `db;dur=…` for a read, `cache;desc="hit"` for a cached tile.
+
+**Value rasters** ([ADR 0027](../adr/0027-rasters-are-served-as-value-tiles.md), `routes/rasters.py`). Every lattice on the map is one: each grid indicator result set, the grid's population, and each satellite composite band shown. The workspace's map indicators and the layer manifest give each its TileJSON address (`raster_url`, `null` until the file is written); the browser never builds a key.
+
+- **The key** names a file in the project's raster directory (`{artifact root}/rasters/{key}.tif`): a grid digest, `^[0-9a-f]{64}$`, written once at publication as a float32 COG; or a composite's layer key and band, `^[0-9a-f]{16,64}\.b[1-9][0-9]?$`, a hard link to the loader's file. Any other key is 404 before the disk is touched. The route reads only that file, never the database, so it answers while a run holds the project (no `ensure_project_readable`); `require_project` gates it as every project route.
+- **The TileJSON** (`RasterTileJson`): `tilejson` 3.0.0, `tiles` (one root-relative PNG template), `tileSize` 256, `bounds` (lng/lat), `minzoom` 0, `maxzoom` = `exact_zoom` + 2, and the raster's facts, read from the file on first ask: `vmin`, `step`, `rule` (`peak`, `mean`, `weighted`, or `nearest` for a composite), `crs` (a PROJ string, for proj4js), `transform` (the six-term geotransform), `width`, `height`, `exact_zoom` and 101 `percentiles`. A file with no finite value is 404.
+- **A tile** is an RGB PNG with no alpha: each pixel's integer code is `r·65536 + g·256 + b`, code 0 is no data, and a code's value is `vmin + (code − 1)·step` (`step = (vmax − vmin)/(2²⁴ − 2)`, or 1 for a constant raster). From `exact_zoom` up, the first zoom whose pixel is narrower than every cell edge in Web Mercator, a pixel is the cell under it (a `nearest` warp). Below it a grid bins whole cells by centre with its block rule: `peak` the max, `mean` the plain mean, `weighted` Σ(value·w)/Σw, the plain mean where Σw = 0 ([ADR 0015](../adr/0015-grid-block-pyramid-and-indicator-tiles.md) decision 7); a composite stays `nearest`.
+
+| Status | When |
+|---|---|
+| `200` | The TileJSON, or a tile. |
+| `204` | A tile with no value in it, or outside the raster's bounds. |
+| `404 not_found` | A malformed key, a key with no file (not written yet, or pruned), or a raster with no finite value. |
+
+Every answer is `Cache-Control: private, max-age=31536000, immutable`: a key names a file that is never rewritten. Tiles and TileJSONs are kept in the map tile cache, keyed by project, key and tile. Renders run on threads under `app.state.raster_render_limiter` (four at a time), so a burst of tiles leaves the rest of the API responsive; a client that leaves before its render starts gets an uncached 204.
 
 ### Indicator catalog browse — **planned (not yet routed)**
 

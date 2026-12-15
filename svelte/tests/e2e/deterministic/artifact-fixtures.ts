@@ -1,8 +1,9 @@
 import type { Page, Route } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { FileSource, PMTiles } from 'pmtiles';
-import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { crc32, deflateSync } from 'node:zlib';
+import proj4 from 'proj4';
 import type { components } from '#lib/api/schema.js';
 import { GTFS_CANDIDATES, GTFS_CHECKS, GTFS_DAYS, GTFS_DOWNLOAD_READY } from './gtfs-fixtures';
 
@@ -12,24 +13,23 @@ export const FIXTURE_PROJECT_ID = '00000000-0000-4000-8000-000000000001';
  *  manifest serves it as tiles (`GEOJSON_MAX_FEATURES`, `layer_registry.py`). */
 export const GEOJSON_MAX_FEATURES = 15_000;
 
-/** The two metrics baked into the grid tiles, so a journey can switch between
- *  them: result set id → indicator slug. */
-export const BAKED_RESULT_SETS: Record<string, string> = {
-	'00000000-0000-4000-8000-000000000002': 'access_to_fresh_food',
-	'00000000-0000-4000-8000-000000000004': 'access_to_public_transport'
-};
 const TRANSIT = {
 	slug: 'access_to_public_transport',
 	name: 'Access to public transport',
 	summary: 'People with a frequent transit stop nearby.'
 };
-/** A grid metric the archive does not carry: it paints from the dynamic tile route
- *  (`?indicator=`), which the fixture answers from the archive's dynamic twin. */
-export const UNBAKED_METRIC = {
+/** A third grid metric, so a journey can leave one for another never fetched. */
+export const HEALTHCARE = {
 	resultSetId: '00000000-0000-4000-8000-000000000005',
 	slug: 'access_to_healthcare',
 	name: 'Access to healthcare',
 	summary: 'People with a clinic nearby.'
+};
+/** Every grid metric the fixture serves: result set id → slug. */
+const GRID_RESULT_SETS: Record<string, string> = {
+	'00000000-0000-4000-8000-000000000002': 'access_to_fresh_food',
+	'00000000-0000-4000-8000-000000000004': TRANSIT.slug,
+	[HEALTHCARE.resultSetId]: HEALTHCARE.slug
 };
 
 type Status = 'missing' | 'current' | 'stale' | 'running' | 'failed' | 'incomplete';
@@ -51,11 +51,6 @@ export type ArtifactScenario = {
 	hasLayers: boolean;
 	hasRenderableResults: boolean;
 	hasComputedResults?: boolean;
-	/** How the manifest serves the grid: GeoJSON, or tiles from the PMTiles fixture. */
-	grid?: 'geojson' | 'mvt';
-	/** False: the archive carries no metric (built before the results were), so
-	 *  every grid metric paints from the dynamic route. */
-	tilesBake?: boolean;
 	/** An open-space input layer of this many polygons, drawn from GeoJSON. */
 	openSpaces?: number;
 	/** The year's NDVI as a raster input layer over the study area. */
@@ -112,24 +107,6 @@ export const ARTIFACT_SCENARIOS = {
 		hasLayers: true,
 		hasRenderableResults: true
 	}),
-	current_dynamic: artifactScenario(/^up to date$/i, {
-		overall: 'current',
-		mapLayers: 'current',
-		indicators: 'current',
-		results: 'current',
-		hasLayers: true,
-		hasRenderableResults: true,
-		tilesBake: false
-	}),
-	current_tiles: artifactScenario(/^up to date$/i, {
-		overall: 'current',
-		mapLayers: 'current',
-		indicators: 'current',
-		results: 'current',
-		hasLayers: true,
-		hasRenderableResults: true,
-		grid: 'mvt'
-	}),
 	current_satellite: artifactScenario(/^up to date$/i, {
 		overall: 'current',
 		mapLayers: 'current',
@@ -137,7 +114,6 @@ export const ARTIFACT_SCENARIOS = {
 		results: 'current',
 		hasLayers: true,
 		hasRenderableResults: true,
-		grid: 'mvt',
 		openSpaces: 4,
 		satellite: true
 	}),
@@ -208,7 +184,7 @@ const component = (status: Status, reasons: readonly Reason[] = []) => ({
 
 // The study area every scenario shares: the region preview and resolve answer
 // with it, and the region layer draws it.
-const STUDY_AREA = {
+export const STUDY_AREA = {
 	type: 'Polygon',
 	coordinates: [
 		[
@@ -221,17 +197,261 @@ const STUDY_AREA = {
 	]
 };
 
+/** A value raster as the server publishes one (ADR 0027): a north-up lattice in
+ *  its own CRS, NaN where a cell has no value. */
+type Lattice = {
+	crs: string;
+	transform: [number, number, number, number, number, number];
+	width: number;
+	height: number;
+	values: Float64Array;
+	rule: RasterFacts['rule'];
+};
+type RasterFacts = Omit<components['schemas']['RasterTileJson'], 'tilejson' | 'tiles' | 'tileSize'>;
+
+const WORLD_M = 40075016.686;
+
+/** R-7 quantiles at 101 even steps, both ends included (`percentile_sample`). */
+function percentileSample(sorted: number[]): number[] {
+	return Array.from({ length: 101 }, (_, k) => {
+		const at = (k / 100) * (sorted.length - 1);
+		const low = Math.floor(at);
+		const high = Math.min(low + 1, sorted.length - 1);
+		return sorted[low] + (sorted[high] - sorted[low]) * (at - low);
+	});
+}
+
+/** `raster_facts`: the code scale, where the lattice lies, and its zooms. */
+function rasterFacts(lattice: Lattice): RasterFacts {
+	const { crs, width, height } = lattice;
+	const [a, , c, , e, f] = lattice.transform;
+	const finite = [...lattice.values].filter(Number.isFinite).sort((x, y) => x - y);
+	const [vmin, vmax] = [finite[0], finite.at(-1)!];
+	const toLngLat = proj4(crs, 'WGS84');
+	const toMercator = proj4(crs, 'EPSG:3857');
+	const lngs: number[] = [];
+	const lats: number[] = [];
+	// Every cell corner in Web Mercator: the narrowest cell edge sets `exact_zoom`.
+	const corners: [number, number][][] = [];
+	let narrowest = Infinity;
+	for (let j = 0; j <= height; j += 1) {
+		corners.push([]);
+		for (let i = 0; i <= width; i += 1) {
+			const corner: [number, number] = [c + a * i, f + e * j];
+			const [lng, lat] = toLngLat.forward(corner);
+			lngs.push(lng);
+			lats.push(lat);
+			const [mx, my] = toMercator.forward(corner);
+			corners[j].push([mx, my]);
+			const edge = (k: number, l: number) =>
+				Math.hypot(mx - corners[l][k][0], my - corners[l][k][1]);
+			if (i > 0) narrowest = Math.min(narrowest, edge(i - 1, j));
+			if (j > 0) narrowest = Math.min(narrowest, edge(i, j - 1));
+		}
+	}
+	let exact = 0;
+	while (WORLD_M / (256 * 2 ** exact) >= narrowest) exact += 1;
+	return {
+		vmin,
+		step: vmax > vmin ? (vmax - vmin) / (2 ** 24 - 2) : 1,
+		rule: lattice.rule,
+		crs,
+		transform: lattice.transform,
+		width,
+		height,
+		bounds: [Math.min(...lngs), Math.min(...lats), Math.max(...lngs), Math.max(...lats)],
+		exact_zoom: exact,
+		minzoom: 0,
+		maxzoom: exact + 2,
+		percentiles: percentileSample(finite)
+	};
+}
+
+/** An RGB PNG, no alpha, unfiltered rows. */
+function png(width: number, height: number, rgb: Buffer): Buffer {
+	const chunk = (type: string, data: Buffer) => {
+		const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+		const out = Buffer.alloc(body.length + 8);
+		out.writeUInt32BE(data.length, 0);
+		body.copy(out, 4);
+		out.writeUInt32BE(crc32(body), body.length + 4);
+		return out;
+	};
+	const header = Buffer.alloc(13);
+	header.writeUInt32BE(width, 0);
+	header.writeUInt32BE(height, 4);
+	header[8] = 8; // bit depth
+	header[9] = 2; // truecolour
+	const rows = Buffer.alloc((width * 3 + 1) * height);
+	for (let row = 0; row < height; row += 1)
+		rgb.copy(rows, row * (width * 3 + 1) + 1, row * width * 3, (row + 1) * width * 3);
+	return Buffer.concat([
+		Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+		chunk('IHDR', header),
+		chunk('IDAT', deflateSync(rows)),
+		chunk('IEND', Buffer.alloc(0))
+	]);
+}
+
+/** `render_tile`: each pixel takes the code of the cell under its centre, `null`
+ *  (204) for a tile with none. ponytail: nearest at every zoom; the server bins
+ *  whole cells by centre below `exact_zoom`, which no journey here zooms out to. */
+function renderTile(lattice: Lattice, facts: RasterFacts, z: number, x: number, y: number) {
+	const [a, , c, , e, f] = lattice.transform;
+	const toLattice = proj4('EPSG:3857', lattice.crs);
+	const n = 256 * 2 ** z;
+	const rgb = Buffer.alloc(256 * 256 * 3);
+	let painted = false;
+	for (let py = 0; py < 256; py += 1) {
+		for (let px = 0; px < 256; px += 1) {
+			const [lx, ly] = toLattice.forward([
+				((x * 256 + px + 0.5) / n - 0.5) * WORLD_M,
+				(0.5 - (y * 256 + py + 0.5) / n) * WORLD_M
+			]);
+			const col = Math.floor((lx - c) / a);
+			const row = Math.floor((ly - f) / e);
+			if (col < 0 || col >= lattice.width || row < 0 || row >= lattice.height) continue;
+			const value = lattice.values[row * lattice.width + col];
+			if (!Number.isFinite(value)) continue;
+			const code = Math.round((value - facts.vmin) / facts.step) + 1;
+			const at = (py * 256 + px) * 3;
+			rgb[at] = code >> 16;
+			rgb[at + 1] = (code >> 8) & 255;
+			rgb[at + 2] = code & 255;
+			painted = true;
+		}
+	}
+	return painted ? png(256, 256, rgb) : null;
+}
+
+/** The fixture's value rasters by key, each rendered once on first ask. */
+const RASTERS = new Map<string, { lattice: Lattice; facts?: RasterFacts }>();
+const RENDERED = new Map<string, Buffer | null>();
+
+/** Publish `lattice` under `key`; its TileJSON address, as the manifest gives it. */
+function publishRaster(key: string, lattice: Lattice): string {
+	RASTERS.set(key, { lattice });
+	return `/api/v1/projects/${FIXTURE_PROJECT_ID}/rasters/${key}.json`;
+}
+
+const keyOf = (name: string) => createHash('sha256').update(name).digest('hex');
+
+/** `GET …/rasters/{key}.json` and `…/rasters/{key}/{z}/{x}/{y}.png`, as the
+ *  route answers them; `false` for a path that is neither. */
+function rasterResponse(route: Route, path: string): Promise<void> | false {
+	const match = /\/rasters\/([^/]+?)(?:\.json|\/(\d+)\/(\d+)\/(\d+)\.png)$/.exec(path);
+	const raster = match && RASTERS.get(match[1]);
+	if (!match || !raster) return false;
+	raster.facts ??= rasterFacts(raster.lattice);
+	const headers = { 'cache-control': 'private, max-age=31536000, immutable' };
+	if (match[2] === undefined) {
+		const tiles = [`/api/v1/projects/${FIXTURE_PROJECT_ID}/rasters/${match[1]}/{z}/{x}/{y}.png`];
+		return route.fulfill({
+			headers,
+			json: {
+				...raster.facts,
+				tilejson: '3.0.0',
+				tiles,
+				tileSize: 256
+			} satisfies components['schemas']['RasterTileJson']
+		});
+	}
+	const [z, x, y] = match.slice(2).map(Number);
+	const tileKey = `${match[1]}/${z}/${x}/${y}`;
+	if (!RENDERED.has(tileKey))
+		RENDERED.set(tileKey, renderTile(raster.lattice, raster.facts, z, x, y));
+	const tile = RENDERED.get(tileKey);
+	return tile
+		? route.fulfill({ status: 200, contentType: 'image/png', headers, body: tile })
+		: route.fulfill({ status: 204, headers });
+}
+
+/** The grid: `GHSCI_GRID_SIDE` × `GHSCI_GRID_SIDE` cells of `GHSCI_GRID_CELL_M`
+ *  metres (8 × 800 m here; the timing qualification asks for a metro grid) in the
+ *  registry grids' Mollweide, around the study area's centre. */
+const SIDE = Number(process.env.GHSCI_GRID_SIDE ?? 8);
+const CELL_M = Number(process.env.GHSCI_GRID_CELL_M ?? 800);
+/** ESRI:54009, as the server states it to proj4js. */
+const MOLLWEIDE = '+proj=moll +lon_0=0 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs';
+const GRID_ORIGIN = (() => {
+	const [x, y] = proj4('WGS84', MOLLWEIDE, [7.65, 45.05]);
+	return [Math.floor(x / CELL_M - SIDE / 2) * CELL_M, Math.ceil(y / CELL_M + SIDE / 2) * CELL_M];
+})();
+const toGridLngLat = proj4(MOLLWEIDE, 'WGS84');
+
+/** The grid's corner at column edge `i`, row edge `j`, in lng/lat; a fractional
+ *  pair is a point inside a cell (`+ 0.5` its centre). */
+export const gridPoint = (i: number, j: number): [number, number] =>
+	toGridLngLat.forward([GRID_ORIGIN[0] + CELL_M * i, GRID_ORIGIN[1] - CELL_M * j]);
+
+/** A whole number from 0 to 100 for each of the grid's cell indexes. */
+const scaled = (index: number) => Math.round((index * 100) / (SIDE * SIDE - 1));
+
+/** The grid's cells, row by row from the north-west: every metric's value and the
+ *  people in each. The north-east cell is outside the reporting scope, so no
+ *  metric has a value there. */
+export const GRID_FIXTURE = {
+	cells: Array.from({ length: SIDE * SIDE }, (_, index) => {
+		const row = Math.floor(index / SIDE);
+		const col = index % SIDE;
+		const outside = row === 0 && col === SIDE - 1;
+		const fresh = outside ? NaN : scaled(index);
+		return {
+			row,
+			col,
+			population_total: 10 + index,
+			values: {
+				access_to_fresh_food: fresh,
+				[TRANSIT.slug]: 100 - fresh,
+				[HEALTHCARE.slug]: outside ? NaN : scaled((index * 37) % (SIDE * SIDE))
+			} as Record<string, number>
+		};
+	})
+};
+
+const gridRaster = (values: number[]): Lattice => ({
+	crs: MOLLWEIDE,
+	transform: [CELL_M, 0, GRID_ORIGIN[0], 0, -CELL_M, GRID_ORIGIN[1]],
+	width: SIDE,
+	height: SIDE,
+	values: Float64Array.from(values),
+	rule: 'mean'
+});
+
+/** Each grid metric's value raster, as the workspace lists it: result set id →
+ *  TileJSON address. */
+export const GRID_RASTER_URLS: Record<string, string> = Object.fromEntries(
+	Object.entries(GRID_RESULT_SETS).map(([id, slug]) => [
+		id,
+		publishRaster(keyOf(id), gridRaster(GRID_FIXTURE.cells.map((cell) => cell.values[slug])))
+	])
+);
+const POPULATION_URL = publishRaster(
+	keyOf('population_total'),
+	gridRaster(GRID_FIXTURE.cells.map((cell) => cell.population_total))
+);
+
 /** `?format=summary`: exact counts and a 101-point percentile sample. */
 const summaryOf = (resultSetId: string, slug: string) => ({
 	result_set_id: resultSetId,
 	indicator_slug: slug,
 	grain: 'grid_cell',
 	count: GRID_FIXTURE.cells.length,
-	finite_count: GRID_FIXTURE.cells.length,
+	finite_count: GRID_FIXTURE.cells.filter((cell) => Number.isFinite(cell.values[slug])).length,
 	min: 0,
 	max: 100,
 	percentiles: Array.from({ length: 101 }, (_, index) => index)
 });
+
+/** The configuration schema the API serves, as the backend tests pin it. */
+const CONFIG_SCHEMA: unknown = JSON.parse(
+	readFileSync(
+		fileURLToPath(
+			new URL('../../../../tests/fixtures/project_config_schema_baseline.json', import.meta.url)
+		),
+		'utf8'
+	)
+);
 
 /** `?format=classes`: the cells and people in each class the legend draws, counted
  *  from the grid's own cells the way the server counts them (a value at a break
@@ -256,94 +476,30 @@ const classesOf = (resultSetId: string, slug: string, breaks: number[]) => {
 	};
 };
 
-/** The grid archive, built by scripts/make_grid_pmtiles_fixture.py the way the
- *  server builds a baked grid, and its sidecar: the only source of the cells'
- *  ids, centres and values. The committed 2×2 grid, or one generated for the
- *  timing qualification, which points GHSCI_GRID_FIXTURE_DIR at it. */
-const GRID_DIR =
-	process.env.GHSCI_GRID_FIXTURE_DIR ?? fileURLToPath(new URL('./fixtures/', import.meta.url));
-export const GRID_FIXTURE = JSON.parse(readFileSync(join(GRID_DIR, 'grid_cell.json'), 'utf8')) as {
-	bbox: [number, number, number, number];
-	native_min_zoom: number;
-	baked: string[];
-	cells: {
-		id: string;
-		row: number;
-		col: number;
-		center: [number, number];
-		population_total: number;
-		values: Record<string, number>;
-	}[];
-};
-const GRID_ARCHIVE = readFileSync(join(GRID_DIR, 'grid_cell.pmtiles'));
-/** The configuration schema the API serves, as the backend tests pin it. */
-const CONFIG_SCHEMA: unknown = JSON.parse(
-	readFileSync(
-		fileURLToPath(
-			new URL('../../../../tests/fixtures/project_config_schema_baseline.json', import.meta.url)
-		),
-		'utf8'
-	)
-);
-/** What the dynamic tile route serves: the same cells and blocks, carrying every
- *  grid metric, the unbaked one included. */
-const DYNAMIC_TILES = new PMTiles(
-	new FileSource(new File([readFileSync(join(GRID_DIR, 'grid_cell_dynamic.pmtiles'))], 'dynamic'))
-);
-
-/** Every grid metric the fixture serves: result set id → slug. */
-const GRID_RESULT_SETS: Record<string, string> = {
-	...BAKED_RESULT_SETS,
-	[UNBAKED_METRIC.resultSetId]: UNBAKED_METRIC.slug
-};
-
-/** `GET …/tiles/grid_cell/{z}/{x}/{y}.mvt?indicator=`, as the route answers it: the
- *  tile, 204 where it holds nothing, 404 for a result set it does not know. */
-async function dynamicTile(route: Route, url: URL): Promise<void> {
-	const indicator = url.searchParams.get('indicator');
-	if (indicator !== null && !(indicator in GRID_RESULT_SETS)) {
-		return json(route, { detail: 'Result set not found' }, 404);
-	}
-	const [z, x, y] = url.pathname
-		.replace(/\.mvt$/, '')
-		.split('/')
-		.slice(-3)
-		.map(Number);
-	const tile = await DYNAMIC_TILES.getZxy(z, x, y);
-	if (!tile?.data.byteLength) return route.fulfill({ status: 204 });
-	return route.fulfill({
-		status: 200,
-		contentType: 'application/vnd.mapbox-vector-tile',
-		headers: { 'cache-control': 'private, max-age=31536000, immutable' },
-		body: Buffer.from(tile.data)
-	});
-}
-
-/** The grid's manifest entry, as `layers_service.py` builds it for each transport.
- *  A pyramid layer always has tiles, here the fixture archive, and advertises
- *  their native zoom; `transport` says how the input layer draws. */
-function gridLayer(transport: 'geojson' | 'mvt', _baked: boolean) {
-	const base = `/api/v1/projects/${FIXTURE_PROJECT_ID}`;
+/** The grid's manifest entry, as `layers_service.py` lists it: Population, drawn
+ *  from its value raster. */
+function gridLayer() {
 	return {
 		type_slug: 'grid_cell',
 		name: 'Population',
 		role: 'input',
 		theme: 'population',
 		surface: true,
-		transport,
+		transport: 'raster',
 		count: GRID_FIXTURE.cells.length,
 		render_as: 'fill',
 		color: '#6366f1',
 		z_index: 1,
 		minzoom: 0,
-		maxzoom: 14,
+		maxzoom: null,
 		cluster: false,
 		default_visible: true,
 		scenario_aware: false,
 		choropleth_attribute: 'population_total',
-		geojson_url: transport === 'geojson' ? `${base}/layers/grid_cell/geojson` : null,
-		tile_url_template: `${base}/tiles/grid_cell/{z}/{x}/{y}.mvt`,
-		pmtiles_url: `${base}/tile-archives/grid_cell.pmtiles?v=fixture-generation-1`
+		geojson_url: null,
+		tile_url_template: null,
+		pmtiles_url: null,
+		raster_url: POPULATION_URL
 	} satisfies components['schemas']['LayerManifestEntry'];
 }
 
@@ -373,6 +529,29 @@ function openSpaceLayer(count: number) {
 	} satisfies components['schemas']['LayerManifestEntry'];
 }
 
+/** A satellite composite's band, as ADR 0022 lays one out: 40 × 40 pixels in UTM
+ *  zone 32N over the study area, greener to the east, with a gap (no scene) in the
+ *  north-west corner. */
+const UTM_32N = '+proj=utm +zone=32 +datum=WGS84 +units=m +no_defs';
+const NDVI_URL = (() => {
+	const size = 40;
+	const [west, north] = proj4('WGS84', UTM_32N, [7.6, 45.1]);
+	const [east, south] = proj4('WGS84', UTM_32N, [7.7, 45.0]);
+	const pixel = Math.max(east - west, north - south) / size;
+	const values = Array.from({ length: size * size }, (_, index) => {
+		const [row, column] = [Math.floor(index / size), index % size];
+		return row < 8 && column < 8 ? NaN : (column / (size - 1)) * 0.9;
+	});
+	return publishRaster('00000000000000ab.b1', {
+		crs: UTM_32N,
+		transform: [pixel, 0, west, 0, -pixel, north],
+		width: size,
+		height: size,
+		values: Float64Array.from(values),
+		rule: 'nearest'
+	});
+})();
+
 /** The year's NDVI: a raster layer, as the server lists one that has a file. */
 function ndviLayer() {
 	return {
@@ -395,37 +574,15 @@ function ndviLayer() {
 		geojson_url: null,
 		tile_url_template: null,
 		pmtiles_url: null,
-		raster_url: `/api/v1/projects/${FIXTURE_PROJECT_ID}/layers/ndvi_year/raster?v=fixturekey0000001`,
+		raster_url: NDVI_URL,
 		value_unit: 'ndvi'
 	} satisfies components['schemas']['LayerManifestEntry'];
-}
-
-/** `GET …/layers/ndvi_year/raster`: 40 × 40 pixels over the study area, greener to
- *  the east, with a gap in the north-west corner. */
-export function ndviRaster() {
-	const size = 40;
-	const data = new Int16Array(size * size);
-	for (let row = 0; row < size; row += 1)
-		for (let column = 0; column < size; column += 1)
-			data[row * size + column] =
-				row < 8 && column < 8 ? -32768 : Math.round((column / (size - 1)) * 9000);
-	const [west, south] = STUDY_AREA.coordinates[0][0];
-	const [east, north] = STUDY_AREA.coordinates[0][2];
-	return {
-		width: size,
-		height: size,
-		bounds: [west, south, east, north],
-		scale: 10000,
-		nodata: -32768,
-		unit: 'ndvi',
-		values: Buffer.from(data.buffer).toString('base64')
-	};
 }
 
 const preparedLayers = (scenario: ArtifactScenario) =>
 	scenario.hasLayers
 		? [
-				gridLayer(scenario.grid ?? 'geojson', bakes(scenario)),
+				gridLayer(),
 				...(scenario.openSpaces ? [openSpaceLayer(scenario.openSpaces)] : []),
 				...(scenario.satellite ? [ndviLayer()] : [])
 			]
@@ -471,34 +628,6 @@ function openSpaceCollection(count: number): string {
 	return body;
 }
 
-/** A `Range: bytes=a-b` read of the archive, answered the way a static server
- *  answers it: 206 with the slice and its Content-Range. */
-function rangeRead(route: Route): Promise<void> {
-	const match = /bytes=(\d+)-(\d*)/.exec(route.request().headers()['range'] ?? '');
-	if (!match) {
-		return route.fulfill({
-			status: 200,
-			contentType: 'application/octet-stream',
-			body: GRID_ARCHIVE
-		});
-	}
-	const start = Number(match[1]);
-	const end = Math.min(
-		match[2] ? Number(match[2]) : GRID_ARCHIVE.length - 1,
-		GRID_ARCHIVE.length - 1
-	);
-	return route.fulfill({
-		status: 206,
-		contentType: 'application/octet-stream',
-		headers: {
-			'accept-ranges': 'bytes',
-			'content-range': `bytes ${start}-${end}/${GRID_ARCHIVE.length}`,
-			etag: '"fixture-generation-1"'
-		},
-		body: GRID_ARCHIVE.subarray(start, end + 1)
-	});
-}
-
 const installed = new WeakMap<Page, { fixture: string; unhandled: string[] }>();
 
 /** Which scenario a page was given, for the evidence report. */
@@ -512,10 +641,6 @@ export function fixtureIdOf(page: Page): string | null {
 export function unhandledEndpointsOf(page: Page): string[] {
 	return installed.get(page)?.unhandled ?? [];
 }
-
-/** Whether the scenario's grid archive carries the baked metrics. */
-const bakes = (scenario: ArtifactScenario) =>
-	scenario.hasRenderableResults && scenario.tilesBake !== false;
 
 function json(route: Route, body: unknown, status = 200) {
 	return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -684,12 +809,12 @@ export async function installArtifactFixture(
 								},
 								{
 									...indicator('grid_cell'),
-									slug: UNBAKED_METRIC.slug,
-									name: UNBAKED_METRIC.name,
-									description: UNBAKED_METRIC.summary,
-									result_set_id: UNBAKED_METRIC.resultSetId
+									slug: HEALTHCARE.slug,
+									name: HEALTHCARE.name,
+									description: HEALTHCARE.summary,
+									result_set_id: HEALTHCARE.resultSetId
 								}
-							]
+							].map((item) => ({ ...item, raster_url: GRID_RASTER_URLS[item.result_set_id] }))
 						: []
 				},
 				city_indicators: {
@@ -704,7 +829,6 @@ export async function installArtifactFixture(
 				reports: scenario.reports ?? { status: 'absent', items: [] }
 			});
 		}
-		if (path.endsWith('/layers/ndvi_year/raster')) return json(route, ndviRaster());
 		if (path.endsWith('/layers')) {
 			return json(route, {
 				project_id: FIXTURE_PROJECT_ID,
@@ -755,8 +879,8 @@ export async function installArtifactFixture(
 									network_mode: 'walking'
 								},
 								{
-									slug: UNBAKED_METRIC.slug,
-									name: UNBAKED_METRIC.name,
+									slug: HEALTHCARE.slug,
+									name: HEALTHCARE.name,
 									result_grain: 'grid_cell',
 									computation_kind: 'accessibility',
 									value_type: 'numeric',
@@ -828,15 +952,15 @@ export async function installArtifactFixture(
 										},
 										{
 											key: 'healthcare_access',
-											label: UNBAKED_METRIC.name,
-											summary: UNBAKED_METRIC.summary,
+											label: HEALTHCARE.name,
+											summary: HEALTHCARE.summary,
 											unit_label: '% with access',
 											topic: 'access',
 											topic_label: 'Access to destinations',
 											grains: [
 												{
 													grain: 'grid_cell',
-													slug: UNBAKED_METRIC.slug,
+													slug: HEALTHCARE.slug,
 													label: 'Map grid',
 													unit_label: 'access score (0–100)',
 													basis_note: 'Mean across sample points.'
@@ -849,9 +973,8 @@ export async function installArtifactFixture(
 					: []
 			});
 		}
-		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/tile-archives/grid_cell.pmtiles`) {
-			return rangeRead(route);
-		}
+		const raster = rasterResponse(route, path);
+		if (raster) return raster;
 		if (path === '/api/v1/catalog/enums') return json(route, { countries: [] });
 		// The picker's catalog: a deployment that ships no templates.
 		if (path === '/api/v1/templates') return json(route, []);
@@ -930,7 +1053,7 @@ export async function installArtifactFixture(
 			} satisfies components['schemas']['AttributionResponse']);
 		}
 		// A grid metric's distribution, and its legend's class counts. Its values ride
-		// the tiles: the archive's, or the dynamic route's below.
+		// its raster's tiles.
 		const resultSet = /\/indicator-results\/([^/]+)\/values$/.exec(path)?.[1];
 		if (resultSet && resultSet in GRID_RESULT_SETS) {
 			const format = url.searchParams.get('format');
@@ -941,9 +1064,6 @@ export async function installArtifactFixture(
 			if (format !== 'summary')
 				return json(route, { detail: 'The map reads summaries and class counts only' }, 422);
 			return json(route, summaryOf(resultSet, GRID_RESULT_SETS[resultSet]));
-		}
-		if (path.startsWith(`/api/v1/projects/${FIXTURE_PROJECT_ID}/tiles/grid_cell/`)) {
-			return dynamicTile(route, url);
 		}
 		// The region picker's two endpoints. The search is what the field calls per
 		// keystroke; the resolve is what a pick commits through, and it answers with

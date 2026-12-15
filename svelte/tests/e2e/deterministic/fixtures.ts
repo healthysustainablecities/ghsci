@@ -99,11 +99,6 @@ const EXPECTED_CONSOLE_ERRORS: { pattern: RegExp; reason: string }[] = [
 			'the fixture is a deployment without auth, and its server answers /auth/me with 404; the browser logs every 4xx response'
 	},
 	{
-		pattern: /status of 409 .*\/tiles\/grid_cell\/\d+\/\d+\/\d+\.mvt\?.*indicator=/,
-		reason:
-			'an indicator tile asked for before its grid block pyramid exists answers 409, and the map asks again; the browser logs every 4xx response'
-	},
-	{
 		pattern: /status of 40[13] .*\/layers\/open_space\/geojson\?/,
 		reason:
 			'the refused-layer journeys answer the open-space layer with 401 and 403; the browser logs every 4xx response'

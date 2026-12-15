@@ -163,15 +163,13 @@ ignore the join key.
 ## When it runs
 
 The materializer runs from the indicator-computation phase, on the same hooks
-and generation as the PMTiles build, and mirrors its ordering for the same
-reason:
+and generation as the PMTiles build, in two passes:
 
 - the **geometry** pass overlaps indicator compute on a background thread;
 - the **values** pass runs *after* the indicator join, where results are
   committed and current.
 
-Overlapping the values pass would publish the previous run's numbers — exactly
-the bug the baked-tile split already exists to prevent.
+Overlapping the values pass would publish the previous run's numbers.
 
 Failures are optional-task: logged, run unaffected. Nothing in the request path
 depends on a snapshot.

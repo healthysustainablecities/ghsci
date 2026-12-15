@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import {
 	ARTIFACT_SCENARIOS,
 	FIXTURE_PROJECT_ID,
+	GRID_FIXTURE,
 	installArtifactFixture
 } from './artifact-fixtures';
 import { expect, expectNoViolations, test } from './fixtures';
@@ -12,7 +13,9 @@ import { expect, expectNoViolations, test } from './fixtures';
 
 /** What the map says when Enter reads it: a cell's card, or that nothing is there. */
 const CARD_OR_NOTHING =
-	/^(Access to fresh food\. Value: (10|20|30|40)\b|Nothing to read at the centre of the map\.$)/;
+	/^(Access to fresh food\. Value: \d+\b|Nothing to read at the centre of the map\.$)/;
+/** The values a fresh-food card can read. */
+const FRESH_FOOD_VALUES = GRID_FIXTURE.cells.map((cell) => cell.values.access_to_fresh_food);
 
 /** How many times the map has gone idle: every tile loaded, the frame drawn. */
 const mapIdles = (page: Page) =>
@@ -76,23 +79,23 @@ async function legendPaint(
 }
 
 test('the keyboard reads a cell and the legend classes', async ({ page }) => {
-	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles);
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 	const legend = page.getByTestId('results-legend');
 	await expect(legend).toBeVisible();
 
 	// The legend is a table of its classes: each range, its cells and its share of
 	// the people, counted from the whole result set. The fixture's percentiles run
-	// 0 to 100, so seven quantile classes break at every 100/7; its four cells hold
-	// 10, 20, 30 and 40 with 100, 200, 300 and 400 people.
+	// 0 to 100, so seven quantile classes break at every 100/7; its 63 cells with a
+	// value run from 0 to 100, with more people in each the later it is.
 	const classes = legend.getByRole('table', { name: 'Access to fresh food by class' });
 	await expect(classes.getByRole('row')).toHaveCount(8);
 	for (const row of [
-		'0 to 14.3 1 10%',
-		'14.3 to 28.6 1 20%',
-		'28.6 to 42.9 2 70%',
-		'42.9 to 57.1 0 0%',
-		'85.7 to 100 0 0%'
+		'0 to 14.3 9 5%',
+		'14.3 to 28.6 8 7%',
+		'28.6 to 42.9 9 11%',
+		'42.9 to 57.1 10 16%',
+		'85.7 to 100 10 26%'
 	]) {
 		await expect(classes.getByRole('row', { name: row, exact: true })).toBeVisible();
 	}
@@ -129,8 +132,11 @@ test('the keyboard reads a cell and the legend classes', async ({ page }) => {
 		expect(text).toMatch(CARD_OR_NOTHING);
 		return Number(/Value: (\d+)/.exec(text)?.[1] ?? NaN);
 	};
-	const first = await read();
-	expect([10, 20, 30, 40]).toContain(first);
+	// A value raster's read needs its tile decoded, which the first read at a place
+	// only starts: until it is in, Enter reads nothing (ValueRasterLayer's hover).
+	let first = NaN;
+	await expect.poll(async () => (first = await read())).not.toBeNaN();
+	expect(FRESH_FOOD_VALUES).toContain(first);
 	await expect(page.getByTestId('feature-tooltip')).toHaveCount(1);
 	await expectNoViolations(page, 'a card read from the keyboard');
 
@@ -149,14 +155,14 @@ test('the keyboard reads a cell and the legend classes', async ({ page }) => {
 });
 
 test('the legend keeps its contrast in the dark theme', async ({ page }) => {
-	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles);
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
 	// After the fixture's own clean slate, which runs first.
 	await page.addInitScript(() => localStorage.setItem('ghsci_theme', JSON.stringify('dark')));
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 	await expect(page.locator('html')).toHaveClass(/\bdark\b/);
 	const legend = page.getByTestId('results-legend');
 	const classes = legend.getByRole('table', { name: 'Access to fresh food by class' });
-	await expect(classes.getByRole('row', { name: '0 to 14.3 1 10%', exact: true })).toBeVisible();
+	await expect(classes.getByRole('row', { name: '0 to 14.3 9 5%', exact: true })).toBeVisible();
 	for (const text of [
 		classes.getByRole('columnheader').first(),
 		classes.getByRole('cell').first()

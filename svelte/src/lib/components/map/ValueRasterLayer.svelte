@@ -12,15 +12,17 @@
 	// Hover: MapLibre cannot hit-test a raster, so the layer registers itself in
 	// `hover` as a placed layer (`HoverLayer.at`), read by `MapHover` with every
 	// other layer: the cell under the pointer, its value as `v` on `tooltip`.
+	import { useQueryClient } from '@tanstack/svelte-query';
 	import { ColorReliefLayer, RasterDEMTileSource } from 'svelte-maplibre-gl';
 	import type { SvelteMap } from 'svelte/reactivity';
 
 	import { rasterTileJsonQuery } from '#lib/api/layers.js';
+	import { queryKeys } from '#lib/api/queryKeys.js';
 	import type { ChoroplethScale } from '#lib/choropleth/index.js';
 	import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
 	import type { TooltipDescriptor } from '#lib/components/map/tooltip.js';
 	import { rasterHit } from '#lib/map/rasterHover.js';
-	import { classRunStops, codeOf } from '#lib/map/valueRaster.js';
+	import { classRunStops, codeOf, type RasterTileJson } from '#lib/map/valueRaster.js';
 
 	let {
 		url,
@@ -52,7 +54,15 @@
 	// MapLibre does not resolve. The tile template is made absolute as MvtLayer's
 	// is, and `new URL` would escape its braces.
 	const query = rasterTileJsonQuery(() => url);
-	const tj = $derived(query.data);
+	// This URL's facts, read from the cache when the query settles. `query.data`
+	// is handed over a task after the URL changes, so it is still the last raster's
+	// for a moment: a source mounted then would pair this URL with that raster (and
+	// the new scale with its tiles), and read its facts gone by the time it is added.
+	const queryClient = useQueryClient();
+	const tj = $derived.by(() => {
+		void query.data;
+		return queryClient.getQueryData<RasterTileJson>(queryKeys.rasterTileJson(url));
+	});
 	const id = $derived(`value-raster:${url}`);
 
 	// A cell left transparent has no value to report: the card never disagrees

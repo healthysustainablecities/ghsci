@@ -2,8 +2,10 @@ import {
 	ARTIFACT_SCENARIOS,
 	FIXTURE_PROJECT_ID,
 	GRID_FIXTURE,
+	GRID_RASTER_URLS,
+	gridPoint,
 	installArtifactFixture,
-	UNBAKED_METRIC
+	STUDY_AREA
 } from './artifact-fixtures';
 import type { Page } from '@playwright/test';
 import { expect, expectNoViolations, test } from './fixtures';
@@ -119,7 +121,12 @@ test('with no projects, the page is the create form', async ({ page }) => {
 const isBoundedValueRead = (request: string) =>
 	request.includes('format=summary') || request.includes('format=classes');
 
-test('a tile-baked result fetches its summary and no dynamic tiles', async ({ page }) => {
+/** A value tile of a grid raster. */
+const GRID_TILE = /\/rasters\/[0-9a-f]{64}\/\d+\/\d+\/\d+\.png$/;
+
+test('a grid result reads its summary and its value tiles, never per-cell values', async ({
+	page
+}) => {
 	const requests: string[] = [];
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current, requests);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
@@ -130,6 +137,7 @@ test('a tile-baked result fetches its summary and no dynamic tiles', async ({ pa
 	const valueRequests = requests.filter((request) => request.includes('/indicator-results/'));
 	expect(valueRequests.length).toBeGreaterThan(0);
 	expect(valueRequests.every(isBoundedValueRead)).toBe(true);
+	await expect.poll(() => requests.some((request) => GRID_TILE.test(request))).toBe(true);
 	expect(requests.some((request) => request.includes('/tiles/grid_cell/'))).toBe(false);
 });
 
@@ -143,82 +151,92 @@ test('the results map renders on a MapLibre canvas', async ({ page }) => {
 	await expect(page.getByText('The map failed to render')).toHaveCount(0);
 });
 
-// Both transports: a grid drawn from GeoJSON as an input layer still has tiles,
-// and the results surface reads them, overview blocks included.
-for (const scenario of ['current', 'current_tiles'] as const) {
-	test(`a baked grid paints from a real PMTiles archive (${scenario})`, async ({ page }) => {
-		const requests: string[] = [];
-		const ranges = new Set<string>();
-		await installArtifactFixture(page, ARTIFACT_SCENARIOS[scenario], requests);
-		page.on('request', (request) => {
-			if (request.url().includes('/tile-archives/')) ranges.add(request.headers()['range'] ?? '');
-		});
-		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-		await expect(page.getByTestId('results-legend')).toBeVisible();
+const FRESH_FOOD = 'Access to fresh food';
+const TRANSIT = 'Access to public transport';
+type Cell = (typeof GRID_FIXTURE.cells)[number];
 
-		// The header and directory, then tile data: distinct byte ranges of ONE archive.
-		await expect.poll(() => ranges.size).toBeGreaterThanOrEqual(2);
-		expect(requests.some((request) => request.includes('/tiles/grid_cell/'))).toBe(false);
+/** The class a value falls in: the fixture's summary is 0 to 100, so its seven
+ *  quantile classes break at every 100/7, and a value at a break is in the class
+ *  above it. */
+const classOf = (value: number) => [1, 2, 3, 4, 5, 6].filter((k) => (k * 100) / 7 <= value).length;
 
-		// At the native zoom the cells are the real ones, and each reports the value
-		// the archive bakes into it.
-		await zoomToNativeCells(page);
-		const points = await probes(page);
-		const cells = await hoverAt(page, 'Access to fresh food', points);
-		expect(distinct(cells)).toEqual([10, 20, 30, 40]);
-		await expect(await tooltipAt(page, points, cells)).not.toContainText(AREA_AVERAGE);
+/** Every third cell with a value: 20 of them, across every row of the grid. */
+const SAMPLED = GRID_FIXTURE.cells
+	.filter((cell) => Number.isFinite(cell.values.access_to_fresh_food))
+	.filter((_, index) => index % 3 === 0)
+	.slice(0, 20);
+/** The cell outside the reporting scope. */
+const OUTSIDE = GRID_FIXTURE.cells.find(
+	(cell) => !Number.isFinite(cell.values.access_to_fresh_food)
+)!;
 
-		// Below it the grid is overview blocks. Each reports its own average of the
-		// cells under it, the value it is painted with, and says it is one.
-		await zoomBy(page, 'Minus');
-		await zoomBy(page, 'Minus');
-		const blocks = await hoverAt(page, 'Access to fresh food', points);
-		expect(distinct(blocks).length).toBeGreaterThan(0);
-		expect(distinct(blocks).every((value) => value >= 10 && value <= 40)).toBe(true);
-		await expect(await tooltipAt(page, points, blocks)).toContainText(AREA_AVERAGE);
+test('a grid indicator paints its classes and hover shows the cell value', async ({ page }) => {
+	// Each cell is painted its value's class colour (`openGrid` waits for that),
+	// and the cell outside the reporting scope is not painted at all.
+	expect(SAMPLED).toHaveLength(20);
+	expect(new Set(SAMPLED.map((cell) => classOf(cell.values.access_to_fresh_food))).size).toBe(7);
+	const at = await openGrid(page);
+	const centre = (cell: Cell) => at(gridPoint(cell.col + 0.5, cell.row + 0.5));
+	const colours = await legendColours(page, FRESH_FOOD);
+	expect(await classesAt(page, [centre(OUTSIDE)], colours)).toEqual([null]);
+
+	// Hover reads the cell's own value, and outlines that cell: its north edge turns
+	// the hover accent once the pointer is on it.
+	const accent = await hoverAccent(page);
+	for (const cell of SAMPLED.filter((_, index) => index % 2 === 0)) {
+		const edge = at(gridPoint(cell.col + 0.5, cell.row));
+		await page.mouse.move(0, 0);
+		await expect.poll(() => accentNear(page, edge, accent)).toBe(false);
+		const point = centre(cell);
+		await page.mouse.move(point.x, point.y);
+		await expect.poll(() => tooltipValue(page, FRESH_FOOD)).toBe(cell.values.access_to_fresh_food);
+		await expect.poll(() => accentNear(page, edge, accent)).toBe(true);
+	}
+	const outside = centre(OUTSIDE);
+	await page.mouse.move(outside.x, outside.y);
+	await expect(page.getByTestId('feature-tooltip')).toHaveCount(0);
+});
+
+test('a metric left and chosen again paints again (A→B→A)', async ({ page }, testInfo) => {
+	// A result set's raster is unmounted when another is chosen and mounted again,
+	// under the same source id, when it is chosen back: its tiles must draw again.
+	const requests: string[] = [];
+	const at = await openGrid(page, requests);
+	// A cell whose two metrics are in different classes, so each paints differently.
+	const cell = SAMPLED.find(
+		(each) =>
+			classOf(each.values.access_to_fresh_food) !== classOf(each.values.access_to_public_transport)
+	)!;
+	const point = at(gridPoint(cell.col + 0.5, cell.row + 0.5));
+	const freshKey = /rasters\/([0-9a-f]{64})\.json/.exec(GRID_RASTER_URLS[FRESH_FOOD_SET])![1];
+	const freshTiles = () => requests.filter((r) => r.includes(`/rasters/${freshKey}/`)).length;
+
+	const paints = async (metric: string, slug: string) => {
+		const colours = await legendColours(page, metric);
+		await expect
+			.poll(() => classesAt(page, [point], colours))
+			.toEqual([classOf(cell.values[slug])]);
+	};
+	await paints(FRESH_FOOD, 'access_to_fresh_food');
+	const first = freshTiles();
+	await pickMetric(page, TRANSIT);
+	await paints(TRANSIT, 'access_to_public_transport');
+	await pickMetric(page, FRESH_FOOD);
+	await paints(FRESH_FOOD, 'access_to_fresh_food');
+	testInfo.annotations.push({
+		type: 'A→B→A',
+		description: `fresh-food tiles requested ${first} times on first paint, ${freshTiles() - first} more on its return`
 	});
-}
+	await page.mouse.move(point.x, point.y);
+	await expect.poll(() => tooltipValue(page, FRESH_FOOD)).toBe(cell.values.access_to_fresh_food);
+});
+
+/** The fresh-food result set, the one the map paints first. */
+const FRESH_FOOD_SET = '00000000-0000-4000-8000-000000000002';
 
 /** How many times the map has gone idle: every tile loaded, the frame drawn. */
 const mapIdles = (page: Page) =>
 	page.locator('.maplibregl-map').getAttribute('data-idle-count').then(Number);
-
-test('with Population on, a zoom fetches each archive range once', async ({ page }) => {
-	const ranges: string[] = [];
-	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles);
-	page.on('request', (request) => {
-		if (request.url().includes('/tile-archives/')) ranges.push(request.headers()['range'] ?? '');
-	});
-	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-	await expect(page.getByTestId('results-legend')).toBeVisible();
-
-	// The input grid reads the same archive through a source of its own.
-	const idles = await mapIdles(page);
-	const tool = page.getByRole('button', { name: 'Input layers' });
-	if ((await tool.getAttribute('aria-expanded')) !== 'true') await tool.click();
-	await page.getByRole('checkbox', { name: 'Show Population' }).check();
-	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
-
-	// A zoom step: both sources ask for the new tiles in the same frame. A map
-	// that is moving or loading tiles fires no idle, so a count read while one of
-	// the zoom's requests is held back is one the zoom's idle must pass, and not
-	// one left over from the layer turning on. A count read after the requests
-	// arrive can already include that idle, and then the wait never ends.
-	let zoomed = false;
-	let idlesWhileLoading: number | undefined;
-	await page.route('**/tile-archives/**', async (route) => {
-		if (zoomed) idlesWhileLoading ??= await mapIdles(page);
-		await route.fallback();
-	});
-	ranges.length = 0;
-	// Focus, not a click: a click pins the card of the feature under it.
-	await page.locator('canvas.maplibregl-canvas').focus();
-	await page.keyboard.press('Equal');
-	zoomed = true;
-	await expect.poll(() => idlesWhileLoading).toBeDefined();
-	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idlesWhileLoading as number);
-	expect(ranges.filter((range, index) => ranges.indexOf(range) !== index)).toEqual([]);
-});
 
 async function pickMetric(page: Page, name: string): Promise<void> {
 	await page
@@ -229,241 +247,179 @@ async function pickMetric(page: Page, name: string): Promise<void> {
 
 type Point = { x: number; y: number };
 
-/** Pointer positions in square rings around the map canvas's centre, `step` px
- *  apart, nearest first. The grid sits around the study area's centre, which is
- *  where the map frames it, so no camera math is needed. */
-async function probes(page: Page, rings = 6, step = 25): Promise<Point[]> {
-	const box = await page.locator('canvas.maplibregl-canvas').boundingBox();
-	if (!box) throw new Error('no map canvas');
-	const points: Point[] = [];
-	for (let ring = 0; ring <= rings; ring += 1) {
-		for (let dx = -ring; dx <= ring; dx += 1) {
-			for (let dy = -ring; dy <= ring; dy += 1) {
-				if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
-				points.push({
-					x: box.x + box.width / 2 + dx * step,
-					y: box.y + box.height / 2 + dy * step
-				});
-			}
-		}
-	}
-	return points;
-}
-
-/** The value the `metric` tooltip reports at each point, null where none shows.
- *  Two frames per point: MapLibre handles the move, then the popup renders. */
-async function hoverAt(page: Page, metric: string, points: Point[]): Promise<(number | null)[]> {
-	const tooltip = page.getByTestId('feature-tooltip').filter({ hasText: metric });
-	const values: (number | null)[] = [];
-	for (const { x, y } of points) {
-		await page.mouse.move(x, y);
-		await page.evaluate(
-			() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
-		);
-		const text = (await tooltip.count()) ? await tooltip.locator('dd').first().textContent() : '';
-		const value = Number.parseFloat(text ?? '');
-		values.push(Number.isFinite(value) ? value : null);
-	}
-	return values;
-}
-
-/** The caption a tooltip on an overview block carries. */
-const AREA_AVERAGE = 'Average of the cells in this area';
-
-/** The tooltip with the pointer back on the first point that showed a value. */
-async function tooltipAt(page: Page, points: Point[], values: (number | null)[]) {
-	const at = points[values.findIndex((value) => value !== null)];
-	await page.mouse.move(at.x, at.y);
-	const tooltip = page.getByTestId('feature-tooltip');
-	await expect(tooltip).toBeVisible();
-	return tooltip;
-}
-
-const distinct = (values: (number | null)[]) =>
-	[...new Set(values.filter((value) => value !== null))].sort((a, b) => a - b);
-
-/** One zoom key, then the map's next idle: the camera has landed and its tiles are
- *  drawn. A settled map fires no idle, so the next one is this zoom's. */
-async function zoomBy(page: Page, key: 'Equal' | 'Minus'): Promise<void> {
-	const idles = await mapIdles(page);
-	await page.keyboard.press(key);
-	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
-}
-
-/** One zoom step in from the framed study area reaches native cells. */
-async function zoomToNativeCells(page: Page): Promise<void> {
-	// Focus, not a click: a click pins the card of the feature under it.
-	await page.locator('canvas.maplibregl-canvas').focus();
-	await zoomBy(page, 'Equal');
-}
-
-/** The dynamic tile requests for a result set, by zoom. */
-const dynamicZooms = (requests: string[], resultSetId: string) =>
-	requests.flatMap((request) => {
-		const match = /\/tiles\/grid_cell\/(\d+)\/\d+\/\d+\.mvt\?.*indicator=([^&]+)/.exec(request);
-		return match && match[2] === resultSetId ? [Number(match[1])] : [];
-	});
-
-// Both transports: wherever the input grid is drawn from, a metric its archive
-// lacks paints from the dynamic route, over native cells and overview blocks alike.
-for (const scenario of ['current', 'current_tiles'] as const) {
-	test(`an unbaked metric paints at every zoom (${scenario})`, async ({ page }) => {
-		const requests: string[] = [];
-		await preserveDrawing(page);
-		await installArtifactFixture(page, ARTIFACT_SCENARIOS[scenario], requests);
-		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-		await expect(page.getByTestId('results-legend')).toBeVisible();
-
-		await pickMetric(page, UNBAKED_METRIC.name);
-		await expect(page.getByTestId('results-legend').getByText(UNBAKED_METRIC.name)).toBeVisible();
-		const unbaked = requests.filter((request) => request.includes(UNBAKED_METRIC.resultSetId));
-		expect(
-			unbaked.filter((request) => request.includes('/indicator-results/')).every(isBoundedValueRead)
-		).toBe(true);
-		await expect(page.getByTestId('map-blocked')).toHaveCount(0);
-
-		// At native zoom every cell reports the dynamic tile's value for it, which the
-		// archive does not carry: 25(i+1).
-		await zoomToNativeCells(page);
-		const points = await probes(page);
-		expect(distinct(await hoverAt(page, UNBAKED_METRIC.name, points))).toEqual([25, 50, 75, 100]);
-
-		// Below it the tiles are overview blocks, read from the same route, and they
-		// paint: the cells meet at the canvas centre, where their fill and seams draw.
-		await page.mouse.move(0, 0);
-		await zoomBy(page, 'Minus');
-		await zoomBy(page, 'Minus');
-		expect(
-			dynamicZooms(requests, UNBAKED_METRIC.resultSetId).some(
-				(z) => z < GRID_FIXTURE.native_min_zoom
-			)
-		).toBe(true);
-		expect(await alphaAt(page, await canvasCentre(page))).toBeGreaterThan(0);
-		const blocks = await hoverAt(page, UNBAKED_METRIC.name, points);
-		expect(distinct(blocks).length).toBeGreaterThan(0);
-		expect(distinct(blocks).every((value) => value >= 25 && value <= 100)).toBe(true);
-		await expect(await tooltipAt(page, points, blocks)).toContainText(AREA_AVERAGE);
-	});
-}
-
-test('a still pointer reads the metric switched to on the same tiles', async ({ page }) => {
-	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles);
-	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+/** Where the map draws a lng/lat on the page. The map frames the study area as
+ *  `BaseMap` fits it (40 px of padding, zoom at most 14) and stays there, so the
+ *  camera is known without reading it: Web Mercator, 512-px world tiles. */
+async function projector(page: Page): Promise<(lngLat: [number, number]) => Point> {
 	await expect(page.getByTestId('results-legend')).toBeVisible();
-	await zoomToNativeCells(page);
-	const points = await probes(page);
-	const values = await hoverAt(page, 'Access to fresh food', points);
-	// The cell baked with 10 for fresh food carries 40 for transit.
-	const cell = points[values.indexOf(10)];
-	await page.mouse.move(cell.x, cell.y);
+	const box = (await page.locator('canvas.maplibregl-canvas').boundingBox())!;
+	const mercator = ([lng, lat]: [number, number]) => [
+		(lng + 180) / 360,
+		0.5 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / (2 * Math.PI)
+	];
+	const ring = STUDY_AREA.coordinates[0] as [number, number][];
+	const [west, north] = mercator(ring[3]);
+	const [east, south] = mercator(ring[1]);
+	const scale = Math.min(
+		(box.width - 80) / (east - west),
+		(box.height - 80) / (south - north),
+		512 * 2 ** 14
+	);
+	return (lngLat) => {
+		const [x, y] = mercator(lngLat);
+		return {
+			x: box.x + box.width / 2 + (x - (west + east) / 2) * scale,
+			y: box.y + box.height / 2 + (y - (north + south) / 2) * scale
+		};
+	};
+}
+
+/** The analysis page on the grid, once the map has framed it and painted fresh
+ *  food over it, class by class: where `at` puts each cell is where it is drawn,
+ *  and a pointer moved now is not lost to the camera's landing. */
+async function openGrid(page: Page, requests?: string[]) {
+	await preserveDrawing(page);
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current, requests);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	const at = await projector(page);
+	const colours = await legendColours(page, FRESH_FOOD);
+	await expect
+		.poll(() =>
+			classesAt(
+				page,
+				SAMPLED.map((cell) => at(gridPoint(cell.col + 0.5, cell.row + 0.5))),
+				colours
+			)
+		)
+		.toEqual(SAMPLED.map((cell) => classOf(cell.values.access_to_fresh_food)));
+	return at;
+}
+
+/** The legend's class colours, first class first, once it keys `metric`. */
+async function legendColours(page: Page, metric: string): Promise<string[]> {
+	const table = page
+		.getByTestId('results-legend')
+		.getByRole('table', { name: `${metric} by class` });
+	await expect(table).toBeAttached();
+	return table.evaluate((element) =>
+		[...element.querySelectorAll('tbody tr span[style]')].map(
+			(swatch) => getComputedStyle(swatch).backgroundColor
+		)
+	);
+}
+
+/** The map's last frame at each point: premultiplied RGBA, as WebGL reads it. */
+function pixelsAt(page: Page, points: Point[], radius = 0): Promise<number[][]> {
+	return page.evaluate(
+		({ points, radius }) => {
+			const canvas = document.querySelector<HTMLCanvasElement>('canvas.maplibregl-canvas')!;
+			const gl = canvas.getContext('webgl2')!;
+			const rect = canvas.getBoundingClientRect();
+			const scale = canvas.width / rect.width;
+			const pixel = new Uint8Array(4);
+			return points.flatMap(({ x, y }) => {
+				const out: number[][] = [];
+				for (let dx = -radius; dx <= radius; dx += 1)
+					for (let dy = -radius; dy <= radius; dy += 1) {
+						gl.readPixels(
+							Math.round((x - rect.left) * scale) + dx,
+							Math.round(canvas.height - (y - rect.top) * scale) + dy,
+							1,
+							1,
+							gl.RGBA,
+							gl.UNSIGNED_BYTE,
+							pixel
+						);
+						out.push([...pixel]);
+					}
+				return out;
+			});
+		},
+		{ points, radius }
+	);
+}
+
+/** The legend class painted at each point: the swatch the pixel's colour
+ *  (un-premultiplied) matches to within the blend's rounding, `null` where
+ *  nothing is painted and -1 for a colour no class has. */
+async function classesAt(page: Page, points: Point[], swatches: string[]) {
+	const rgb = swatches.map((swatch) => swatch.match(/\d+/g)!.map(Number));
+	return (await pixelsAt(page, points)).map(([r, g, b, a]) => {
+		if (a === 0) return null;
+		const colour = [r, g, b].map((c) => (c * 255) / a);
+		return rgb.findIndex((swatch) => swatch.every((c, k) => Math.abs(c - colour[k]) <= 3));
+	});
+}
+
+/** The hover outline's colour in the current theme, as RGB. */
+function hoverAccent(page: Page): Promise<number[]> {
+	return page.evaluate(() =>
+		document.documentElement.classList.contains('dark') ? [248, 250, 252] : [15, 23, 42]
+	);
+}
+
+/** Whether the hover outline is drawn within 2 px of `point`. */
+async function accentNear(page: Page, point: Point, accent: number[]): Promise<boolean> {
+	return (await pixelsAt(page, [point], 2)).some(
+		([r, g, b, a]) => a > 200 && Math.hypot(r - accent[0], g - accent[1], b - accent[2]) < 24
+	);
+}
+
+/** The value the `metric` card shows, `null` while none does. */
+async function tooltipValue(page: Page, metric: string): Promise<number | null> {
+	const card = page.getByTestId('feature-tooltip').filter({ hasText: metric });
+	if (!(await card.count())) return null;
+	return Number.parseFloat((await card.locator('dd').first().textContent()) ?? '');
+}
+
+test('a still pointer reads the metric switched to', async ({ page }) => {
+	const at = await openGrid(page);
+	const cell = SAMPLED[5];
+	const point = at(gridPoint(cell.col + 0.5, cell.row + 0.5));
+	await page.mouse.move(point.x, point.y);
+	await expect.poll(() => tooltipValue(page, FRESH_FOOD)).toBe(cell.values.access_to_fresh_food);
 
 	// Chosen from the keyboard, so the pointer never moves: only what is drawn under
-	// it changes, and the tooltip follows.
+	// it changes, and the card follows.
 	await page
 		.getByTestId('indicators-panel')
 		.getByRole('button', { name: /Access to public transport/ })
 		.focus();
 	await page.keyboard.press('Enter');
-	const transit = page
-		.getByTestId('feature-tooltip')
-		.filter({ hasText: 'Access to public transport' })
-		.locator('dd')
-		.first();
-	await expect.poll(async () => Number.parseFloat((await transit.textContent()) ?? '')).toBe(40);
+	await expect.poll(() => tooltipValue(page, TRANSIT)).toBe(cell.values.access_to_public_transport);
 });
 
 test('a click pins the card: it stays when the pointer leaves, and Escape or Close shuts it', async ({
 	page
 }) => {
-	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles);
-	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-	await expect(page.getByTestId('results-legend')).toBeVisible();
-	await zoomToNativeCells(page);
-	const points = await probes(page);
-	const cell = points[(await hoverAt(page, 'Access to fresh food', points)).indexOf(20)];
+	const at = await openGrid(page);
+	const cell = SAMPLED[5];
+	const point = at(gridPoint(cell.col + 0.5, cell.row + 0.5));
+	await page.mouse.move(point.x, point.y);
+	await expect.poll(() => tooltipValue(page, FRESH_FOOD)).toBe(cell.values.access_to_fresh_food);
 	const card = page.getByTestId('feature-tooltip');
 
 	// Off the map, the pinned card stays, reads the cell, and a screen reader hears it.
-	await page.mouse.click(cell.x, cell.y);
+	await page.mouse.click(point.x, point.y);
 	await page.mouse.move(0, 0);
 	await expect(card).toHaveCount(1);
-	await expect(card.locator('dd').first()).toHaveText(/^20/);
-	await expect(page.getByTestId('map-card-live')).toContainText('Access to fresh food');
+	await expect(card.locator('dd').first()).toHaveText(
+		new RegExp(`^${cell.values.access_to_fresh_food}`)
+	);
+	await expect(page.getByTestId('map-card-live')).toContainText(FRESH_FOOD);
 	await expectNoViolations(page, 'a pinned map card');
 
 	await page.keyboard.press('Escape');
 	await expect(card).toHaveCount(0);
 
-	await page.mouse.click(cell.x, cell.y);
+	await page.mouse.click(point.x, point.y);
 	await page.mouse.move(0, 0);
 	await card.getByRole('button', { name: 'Close' }).click();
 	await expect(card).toHaveCount(0);
 });
 
-test('tiles the server cannot serve yet are asked for again, and paint once it can', async ({
-	page
-}) => {
-	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles);
-	// The grid's block pyramid is still being built: the route answers 409 until it
-	// lands. Registered after the fixture, so it runs first.
-	let pyramid = false;
-	await page.route('**/tiles/grid_cell/**', (route) =>
-		pyramid
-			? route.fallback()
-			: route.fulfill({
-					status: 409,
-					contentType: 'application/problem+json',
-					body: JSON.stringify({ code: 'grid_pyramid_unavailable' })
-				})
-	);
-	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-	await expect(page.getByTestId('results-legend')).toBeVisible();
-	await zoomToNativeCells(page);
-
-	await pickMetric(page, UNBAKED_METRIC.name);
-	await expect(page.getByRole('status').filter({ hasText: 'Not on the map yet' })).toBeVisible();
-
-	pyramid = true;
-	await expect(page.getByTestId('map-blocked')).toHaveCount(0, { timeout: 15_000 });
-	const points = await probes(page);
-	expect(distinct(await hoverAt(page, UNBAKED_METRIC.name, points))).toEqual([25, 50, 75, 100]);
-});
-
-test('a switch between baked and dynamic tiles never paints a blank frame', async ({ page }) => {
-	await preserveDrawing(page);
-	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles);
-	// Hold every dynamic tile, so a swap that showed the new source before its
-	// tiles were in would have frames to blank in. Registered after the fixture,
-	// so it runs first.
-	await page.route('**/tiles/grid_cell/**', async (route) => {
-		await new Promise((resolve) => setTimeout(resolve, 400));
-		await route.fallback();
-	});
-	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-	await expect(page.getByTestId('results-legend')).toBeVisible();
-	await zoomToNativeCells(page);
-	const points = await probes(page);
-	const values = await hoverAt(page, 'Access to fresh food', points);
-	const cell = points[values.findIndex((value) => value !== null)];
-	await page.mouse.move(0, 0);
-
-	for (const metric of [UNBAKED_METRIC.name, 'Access to fresh food', UNBAKED_METRIC.name]) {
-		const idles = await mapIdles(page);
-		await startSampling(page, cell);
-		await pickMetric(page, metric);
-		await expect(page.getByTestId('results-legend').getByText(metric)).toBeVisible();
-		await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
-		const alphas = await stopSampling(page);
-		expect(alphas.length).toBeGreaterThan(5);
-		expect(Math.min(...alphas), `a blank frame switching to ${metric}`).toBeGreaterThan(0);
-	}
-});
-
 test('hover survives a basemap switch', async ({ page }) => {
-	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles);
-	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-	await expect(page.getByTestId('results-legend')).toBeVisible();
-	await zoomToNativeCells(page);
+	const at = await openGrid(page);
 
 	const trigger = page.getByRole('button', { name: 'Change basemap style' });
 	await trigger.click();
@@ -471,9 +427,13 @@ test('hover survives a basemap switch', async ({ page }) => {
 	await trigger.click();
 	await expect(page.getByRole('menuitemradio', { name: 'Bright' })).toBeChecked();
 	await page.keyboard.press('Escape');
+	// Gone, not closing: a pointer moved over a closing menu never reaches the map.
+	await expect(page.getByRole('menu')).toHaveCount(0);
 
-	const points = await probes(page);
-	expect(distinct(await hoverAt(page, 'Access to fresh food', points))).toEqual([10, 20, 30, 40]);
+	const cell = SAMPLED[5];
+	const point = at(gridPoint(cell.col + 0.5, cell.row + 0.5));
+	await page.mouse.move(point.x, point.y);
+	await expect.poll(() => tooltipValue(page, FRESH_FOOD)).toBe(cell.values.access_to_fresh_food);
 });
 
 test('switching metric cancels the request for the metric left behind', async ({ page }) => {
@@ -859,72 +819,6 @@ async function preserveDrawing(page: Page): Promise<void> {
 	});
 }
 
-async function canvasCentre(page: Page): Promise<Point> {
-	const box = await page.locator('canvas.maplibregl-canvas').boundingBox();
-	if (!box) throw new Error('no map canvas');
-	return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-}
-
-/** The alpha of the map's last frame at a viewport point. The test basemap draws
- *  nothing and the region only a line, so inside the grid 0 means unpainted. */
-function alphaAt(page: Page, point: Point): Promise<number> {
-	return page.evaluate(({ x, y }) => {
-		const canvas = document.querySelector<HTMLCanvasElement>('canvas.maplibregl-canvas')!;
-		const gl = canvas.getContext('webgl2')!;
-		const rect = canvas.getBoundingClientRect();
-		const scale = canvas.width / rect.width;
-		const pixel = new Uint8Array(4);
-		gl.readPixels(
-			Math.round((x - rect.left) * scale),
-			Math.round(canvas.height - (y - rect.top) * scale),
-			1,
-			1,
-			gl.RGBA,
-			gl.UNSIGNED_BYTE,
-			pixel
-		);
-		return pixel[3];
-	}, point);
-}
-
-type Sampler = { alphas: number[]; on: boolean };
-
-/** Read the alpha at `point` on every animation frame until `stopSampling`. */
-async function startSampling(page: Page, point: Point): Promise<void> {
-	await page.evaluate(({ x, y }) => {
-		const canvas = document.querySelector<HTMLCanvasElement>('canvas.maplibregl-canvas')!;
-		const gl = canvas.getContext('webgl2')!;
-		const sampler: Sampler = { alphas: [], on: true };
-		(window as unknown as { __sampler: Sampler }).__sampler = sampler;
-		const pixel = new Uint8Array(4);
-		const tick = () => {
-			if (!sampler.on) return;
-			const rect = canvas.getBoundingClientRect();
-			const scale = canvas.width / rect.width;
-			gl.readPixels(
-				Math.round((x - rect.left) * scale),
-				Math.round(canvas.height - (y - rect.top) * scale),
-				1,
-				1,
-				gl.RGBA,
-				gl.UNSIGNED_BYTE,
-				pixel
-			);
-			sampler.alphas.push(pixel[3]);
-			requestAnimationFrame(tick);
-		};
-		requestAnimationFrame(tick);
-	}, point);
-}
-
-function stopSampling(page: Page): Promise<number[]> {
-	return page.evaluate(() => {
-		const sampler = (window as unknown as { __sampler: Sampler }).__sampler;
-		sampler.on = false;
-		return sampler.alphas;
-	});
-}
-
 test('the Data page lists a satellite dataset as a source, with what was read', async ({
 	page
 }) => {
@@ -991,7 +885,7 @@ test('a satellite layer is drawn from its values, keyed, read and covered', asyn
 	const box = (await page.locator('.maplibregl-canvas').boundingBox())!;
 	await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
 	await page.mouse.move(box.x + box.width * 0.56, box.y + box.height * 0.5);
-	await expect(page.getByTestId('raster-value')).toContainText(/NDVI, year\s*0\.\d\d/);
+	await expect(page.getByTestId('feature-tooltip')).toContainText(/NDVI, year.*0\.\d\d/);
 
 	// another basemap keeps the layer: the map takes the new style, and the pixel
 	// is still read
@@ -1002,7 +896,7 @@ test('a satellite layer is drawn from its values, keyed, read and covered', asyn
 	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
 	await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
 	await page.mouse.move(box.x + box.width * 0.56, box.y + box.height * 0.5);
-	await expect(page.getByTestId('raster-value')).toContainText(/NDVI, year/);
+	await expect(page.getByTestId('feature-tooltip')).toContainText(/NDVI, year/);
 
 	// Population on after it covers it; nothing is switched off
 	await page.getByRole('checkbox', { name: 'Show Population' }).check();
