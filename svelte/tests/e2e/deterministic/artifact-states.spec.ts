@@ -588,6 +588,42 @@ for (const ndvi of [false, true])
 		await expect(card).not.toContainText('This value is being updated.');
 	});
 
+test("a pinned card being updated keeps its own unit, not the new metric's", async ({ page }) => {
+	const at = await openGrid(page, undefined, {
+		...ARTIFACT_SCENARIOS.current,
+		transitUnit: '% with access'
+	});
+	const cell = SAMPLED[5];
+	const point = at(gridPoint(cell.col + 0.5, cell.row + 0.5));
+	await page.mouse.click(point.x, point.y);
+	await page.mouse.move(0, 0);
+	const card = page.getByTestId('feature-tooltip');
+	const live = page.getByTestId('map-card-live');
+	await expect(card).toContainText(FRESH_FOOD);
+	const value = await card.locator('dd').textContent();
+	expect(value).toMatch(/^[\d.]+ access score \(0–100\)$/);
+
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(isTileJson, async (route) => {
+		await held;
+		await route.fallback();
+	});
+	await pickMetric(page, TRANSIT);
+	const updating = 'This value is being updated.';
+	await expect(card).toContainText(updating);
+	expect((await card.innerText()).split(/\s*\n\s*/)).toEqual([
+		FRESH_FOOD,
+		'Value',
+		value,
+		updating
+	]);
+	await expect(live).toHaveText(`${FRESH_FOOD}. Value: ${value}. ${updating}`);
+	release();
+	await expect(card).toContainText(TRANSIT);
+	await expect(card.locator('dd')).toHaveText(/^\d+\.\d % with access$/);
+});
+
 test("a pinned card closes when the new metric's raster cannot be had", async ({ page }) => {
 	const at = await openGrid(page);
 	const point = at(gridPoint(SAMPLED[5].col + 0.5, SAMPLED[5].row + 0.5));

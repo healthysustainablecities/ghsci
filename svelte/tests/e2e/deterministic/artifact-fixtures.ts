@@ -53,6 +53,8 @@ export type ArtifactScenario = {
 	hasComputedResults?: boolean;
 	/** An open-space input layer of this many polygons, drawn from GeoJSON. */
 	openSpaces?: number;
+	/** The public-transport metric's unit on the grid, when not the others'. */
+	transitUnit?: string;
 	/** The year's NDVI as a raster input layer over the study area. */
 	satellite?: boolean;
 	/** The workspace's rendered reports; none by default. */
@@ -949,7 +951,7 @@ export async function installArtifactFixture(
 													grain: 'grid_cell',
 													slug: TRANSIT.slug,
 													label: 'Map grid',
-													unit_label: 'access score (0–100)',
+													unit_label: scenario.transitUnit ?? 'access score (0–100)',
 													basis_note: 'Mean across sample points.'
 												}
 											]

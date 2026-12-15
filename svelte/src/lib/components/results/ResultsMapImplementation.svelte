@@ -124,19 +124,24 @@
 	// frame).
 	const dim = $derived(pending ? 0.45 : 1);
 
-	// The hovered cell's card: the raster reports a painted cell's value as `v`.
-	const tooltipDescriptor = $derived<TooltipDescriptor>({
-		title: metricLabel,
-		fields: [
-			{
-				key: ATTR,
-				label: m.map_tooltip_value(),
-				format: (value) => {
-					const formatted = formatHeadline(Number(value), metricUnit);
-					return metricUnit ? `${formatted} ${metricUnit}` : formatted;
+	// The hovered cell's card: the raster reports a painted cell's value as `v`. The
+	// unit is read with the title, not in `format`: a pinned card keeps its descriptor
+	// while the next metric's raster comes.
+	const tooltipDescriptor = $derived.by<TooltipDescriptor>(() => {
+		const unit = metricUnit;
+		return {
+			title: metricLabel,
+			fields: [
+				{
+					key: ATTR,
+					label: m.map_tooltip_value(),
+					format: (value) => {
+						const formatted = formatHeadline(Number(value), unit);
+						return unit ? `${formatted} ${unit}` : formatted;
+					}
 				}
-			}
-		]
+			]
+		};
 	});
 
 	// The map's hover set: the areas, the rasters (the result surface and any
