@@ -18,6 +18,7 @@ import numpy as np
 import rasterio
 from pydantic import BaseModel
 from pyproj import CRS, Transformer
+from rasterio.crs import CRS as RioCRS
 from rasterio.errors import NotGeoreferencedWarning
 from rasterio.io import MemoryFile
 from rasterio.transform import Affine
@@ -37,11 +38,12 @@ _ZOOM_SAMPLES = 65
 _transformers = threading.local()
 
 
-def _transformer(src: object, dst: object) -> Transformer:
+def _transformer(src: str | RioCRS, dst: str | RioCRS) -> Transformer:
     """One ``Transformer`` per CRS pair and thread: building one costs ~6 ms with the
-    GIL held, and one is not safe to share between threads."""
-    key = (str(src), str(dst))
-    cache: dict[tuple[str, str], Transformer] = _transformers.__dict__.setdefault(
+    GIL held, and one is not safe to share between threads. A file's CRS is keyed by
+    its WKT: ``str`` of it searches the EPSG database, ~1 ms."""
+    key = tuple(c if isinstance(c, str) else c.to_wkt() for c in (src, dst))
+    cache: dict[tuple[str, ...], Transformer] = _transformers.__dict__.setdefault(
         "cache", {}
     )
     if key not in cache:
@@ -98,7 +100,7 @@ def raster_facts(path: Path, band: int = 1) -> RasterFacts | None:
         )
 
 
-def _exact_zoom(crs: object, transform: Affine, width: int, height: int) -> int:
+def _exact_zoom(crs: RioCRS, transform: Affine, width: int, height: int) -> int:
     """The first zoom whose Web Mercator pixel is narrower than every cell edge of the
     lattice's extent, measured in Web Mercator on a sample of cells that includes
     the extent's border rows and columns."""
