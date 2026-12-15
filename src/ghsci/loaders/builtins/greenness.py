@@ -228,7 +228,9 @@ class GreennessLoader:
             )
 
         out: list[ObservationWrite] = []
-        for i, f in enumerate(targets):
+        # the squares, in between, are the layers below
+        for i in (*range(on_cells.start), *range(on_cells.stop, len(targets))):
+            f = targets[i]
             ndvi, valid, green = (stats[k][i] for k in ("ndvi", "valid", "green"))
             if f.type_slug == "open_space":
                 is_green = (
