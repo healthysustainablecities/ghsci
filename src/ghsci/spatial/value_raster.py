@@ -59,7 +59,8 @@ def raster_facts(path: Path, band: int = 1) -> RasterFacts | None:
     composite: ``nearest``."""
     with rasterio.open(path) as src:
         rule = cast(Rule, src.tags().get("GHSCI_RULE", "nearest"))
-        # the file's own dtype: float32 for a grid raster, no float64 copy of it
+        # the file's own dtype: float32 for a grid raster; only its finite values are
+        # widened, by ``percentile_sample``, whose quantiles are float64's
         values = src.read(3 if rule == "weighted" else band)
         finite = values[np.isfinite(values)]
         if finite.size == 0:

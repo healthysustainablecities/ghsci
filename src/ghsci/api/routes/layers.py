@@ -40,6 +40,7 @@ from ghsci.api.layers_service import (
     LayersManifestResponse,
     MaterializedLayersManifest,
     build_layers_manifest,
+    composite_unlisted,
     feature_collection,
     manifest_cache_miss,
     served_manifest,
@@ -59,6 +60,7 @@ from ghsci.api.project_db import (
 )
 from ghsci.api.vocabulary import LocaleDep, localized_layer_names
 from ghsci.launch.run_launcher import resolve_paths
+from ghsci.orchestration.rasters import published_composites
 from ghsci.spatial.layer_registry import LAYER_REGISTRY, MAX_TILE_ZOOM, LayerStyle
 from ghsci.spatial.pmtiles import REVISION_RE, archive_name, published_archives
 from ghsci.storage.errors import NotFoundError, TileReadTimeout
@@ -242,6 +244,7 @@ async def get_layers_manifest(
             last_run.model_dump(mode="json") if last_run is not None else None
         )
 
+        composites = published_composites(resolve_paths(request, pid).artifact_root)
         # Fast path — serve the MATERIALIZED manifest from the global DB without
         # opening the (possibly locked) per-project DB. Only for the baseline
         # scenario (the cache is keyed by build version, not scenario) and only when
@@ -257,6 +260,13 @@ async def get_layers_manifest(
             miss = manifest_cache_miss(
                 cached, generation, _published_tile_archives(request, pid, generation)
             )
+            if (
+                cached is not None
+                and miss is None
+                and composite_unlisted(cached, composites)
+                and not project_db_locked(request, project_id)
+            ):
+                miss = "composite_unlisted"
             if cached is not None and miss is None:
                 payload = {
                     **served(cached),
@@ -312,6 +322,7 @@ async def get_layers_manifest(
                 if generation is not None
                 else None
             ),
+            composites=composites,
         )
         if scenario_id is None and version is not None:
             # Cache the run-state-NEUTRAL manifest (compute_running stays its default

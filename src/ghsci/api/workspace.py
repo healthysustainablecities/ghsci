@@ -27,12 +27,13 @@ from ghsci.api.layers_service import (
     LayerManifestEntry,
     MaterializedLayersManifest,
     build_layers_manifest,
+    composite_unlisted,
     manifest_cache_miss,
     raster_tilejson_url,
     served_manifest,
 )
 from ghsci.api.map_generation import resolve_current_map_generation
-from ghsci.orchestration.rasters import grid_raster_keys
+from ghsci.orchestration.rasters import grid_raster_keys, published_composites
 from ghsci.settings import ProjectConfig
 from ghsci.spatial.pmtiles import published_archives
 from ghsci.storage.ids import ProjectId
@@ -223,14 +224,20 @@ def _layers(
         if generation is not None
         else None
     )
+    composites = published_composites(artifact_root)
     manifest: MaterializedLayersManifest | None = None
+    news = False
     if generation is not None:
         cached = backend.project_layers_manifest.get(project_id)
-        if manifest_cache_miss(cached, generation, published) is None:
+        if (
+            cached is not None
+            and manifest_cache_miss(cached, generation, published) is None
+        ):
             manifest = MaterializedLayersManifest.model_validate(cached)
+            news = composite_unlisted(cached, composites)
 
     if (
-        manifest is None
+        (manifest is None or news)
         and generation is not None
         and project_backend_factory is not None
     ):
@@ -240,6 +247,7 @@ def _layers(
             generation=generation,
             data_state=component.status,
             tile_revisions=published,
+            composites=composites,
         )
         backend.project_layers_manifest.put(
             project_id=project_id,

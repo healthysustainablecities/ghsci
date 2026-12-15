@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import errno
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -489,9 +489,9 @@ def test_a_cached_manifest_serves_the_rasters_on_disk(city: dict[str, Any]) -> N
     assert urls() == {"region": None, "grid_cell": None}
 
 
-def _map_indicators(city: dict[str, Any], tmp_path: Path) -> dict[str, Any]:
-    """The workspace's map indicators, one computed descriptor per seeded set, by
-    the name it was seeded under."""
+def _workspace(city: dict[str, Any], tmp_path: Path) -> Callable[..., Any]:
+    """Reads the workspace of the city, its data preparation published once:
+    ``readable=False`` as while a run holds the project DB."""
     from ghsci.api import workspace
     from ghsci.testing import make_project_config
     from tests._support.workflow_plane import (
@@ -509,14 +509,24 @@ def _map_indicators(city: dict[str, Any], tmp_path: Path) -> dict[str, Any]:
     )
     publish_data_preparation(plane, str(pid), config_snapshot_id=str(snapshot.id))
     app = attach_workflow_plane(SimpleNamespace(state=SimpleNamespace()))
-    manifest = workspace.build_workspace_manifest(
-        backend=city["backend"],
-        control_plane=plane,
-        registry=app.state.phase_registry,
-        project_id=pid,
-        project_backend_factory=lambda: city["pb"],
-        artifact_root=city["root"],
-    )
+
+    def read(*, readable: bool = True) -> Any:
+        return workspace.build_workspace_manifest(
+            backend=city["backend"],
+            control_plane=plane,
+            registry=app.state.phase_registry,
+            project_id=pid,
+            project_backend_factory=(lambda: city["pb"]) if readable else None,
+            artifact_root=city["root"],
+        )
+
+    return read
+
+
+def _map_indicators(city: dict[str, Any], tmp_path: Path) -> dict[str, Any]:
+    """The workspace's map indicators, one computed descriptor per seeded set, by
+    the name it was seeded under."""
+    manifest = _workspace(city, tmp_path)()
     by_slug = {item.slug: item for item in manifest.map_indicators.items}
     return {name: by_slug[slug] for name, (slug, _) in _RULES.items()}
 
@@ -715,9 +725,10 @@ def test_a_file_another_prune_removed_frees_nothing(city: dict[str, Any]) -> Non
     assert not leftover.exists()
 
 
-def test_publication_reads_the_population_digest_once(
+def _count_digest_reads(
     city: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> list[str]:
+    """The attributes digested from here on, in order."""
     observation = city["pb"].observation
     digest = observation.digest_current_observations
     reads: list[str] = []
@@ -727,10 +738,96 @@ def test_publication_reads_the_population_digest_once(
         return digest(attribute_key=attribute_key, feature_type_slug=feature_type_slug)
 
     monkeypatch.setattr(observation, "digest_current_observations", counted)
+    return reads
+
+
+def test_publication_reads_the_population_digest_once(
+    city: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = _count_digest_reads(city, monkeypatch)
 
     publish_rasters(city["pb"], city["root"])
 
     assert reads.count("population_total") == 1
+
+
+def test_the_population_key_reads_its_digest_once(
+    city: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The manifest build asks for this one key; nothing else it shares needs the
+    digest."""
+    reads = _count_digest_reads(city, monkeypatch)
+
+    assert grid_raster_key(city["pb"], None, attribute="population_total")
+    assert reads == ["population_total"]
+
+
+def test_a_failed_population_digest_stops_only_the_rasters_that_need_it(
+    city: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Population is in the key of its own raster and of the weighted ones. The
+    others publish, and nothing is pruned: the missing keys may be current."""
+    pb, root = city["pb"], city["root"]
+    rest = {grid_raster_key(pb, city["sets"][name]) for name in ("t_count", "t_mean")}
+    ring_only = grid_raster_key(pb, city["sets"]["t_ring_only"])
+    rasters_dir(root).mkdir(parents=True)
+    stale, _ = _stray_files(city)
+
+    def unreadable(**_: Any) -> str:
+        raise RuntimeError("digest unreadable")
+
+    monkeypatch.setattr(pb.observation, "digest_current_observations", unreadable)
+
+    published = publish_rasters(pb, root)
+    assert published == RasterKeys(rest, complete=False)
+    assert all(_path(city, key).exists() for key in rest)
+    current = current_raster_keys(pb)
+    assert current == RasterKeys(rest | {ring_only}, complete=False)
+    assert prune_rasters(root, published) == prune_rasters(root, current) == 0
+    assert stale.exists()
+
+
+def test_a_scene_found_under_the_same_generation_joins_the_cached_manifest(
+    city: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repeated data preparation on the same inputs that is stopped keeps the
+    published generation, with the composite its imagery loader found this time;
+    the next indicator run links it. The manifest cached before it lists it then."""
+    from ghsci.api import workspace
+
+    builds: list[None] = []
+    build = workspace.build_layers_manifest
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        builds.append(None)
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(workspace, "build_layers_manifest", counted)
+    read = _workspace(city, tmp_path)
+
+    def layers(**kwargs: Any) -> dict[str, str | None]:
+        items = read(**kwargs).prepared_layers.items
+        return {item.type_slug: item.raster_url for item in items}
+
+    publish_rasters(city["pb"], city["root"])
+    before = layers()
+    assert "grid_cell" in before and "ndvi_year" not in before
+    assert len(builds) == 1
+
+    _seed_composite(city)
+    publish_rasters(city["pb"], city["root"])
+    # the project DB is held: the cached map stands, never an empty one
+    assert layers(readable=False) == before
+    composite = composite_raster_key(_LAYER_KEY, 2)
+    url = f"/api/v1/projects/{city['project_id']}/rasters/{composite}.json"
+    assert layers()["ndvi_year"] == url
+    assert len(builds) == 2
+
+    # a superseded composite no prune took is not a new scene at every read
+    _path(city, composite_raster_key("e" * 64, 1)).write_bytes(b"old")
+    layers()
+    layers()
+    assert len(builds) == 3
 
 
 def test_a_lattice_with_no_cell_is_an_invariant_error() -> None:

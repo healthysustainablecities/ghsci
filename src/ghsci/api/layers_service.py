@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import functools
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
@@ -179,6 +179,10 @@ class MaterializedLayersManifest(LayersManifestResponse):
     raster_keys: dict[str, str] = {}
     """``type_slug`` → the key of the value raster the layer shows."""
 
+    composites: list[str] = []
+    """The composite rasters on disk when this was built: one that is neither here
+    nor in ``raster_keys`` is news (``composite_unlisted``)."""
+
 
 def served_manifest(
     materialized: MaterializedLayersManifest, *, artifact_root: Path
@@ -293,7 +297,7 @@ def manifest_cache_miss(
     """Why the materialized manifest ``cached`` cannot serve ``generation``, or
     ``None`` when it can. ``published`` is the generation's archives on disk
     (``published_archives``); ``None`` skips the coverage check. The value
-    rasters need no check: ``served_manifest`` reads them off the disk.
+    rasters it lists need no check: ``served_manifest`` reads them off the disk.
 
     The version folds in ``manifest_schema_version``, the primary invalidation;
     re-validating the blob against the current schema is only a cheap backstop for
@@ -314,6 +318,21 @@ def manifest_cache_miss(
     if published is not None and not tile_coverage_matches(cached, published):
         return "tile_coverage_changed"
     return None
+
+
+def composite_unlisted(cached: Mapping[str, Any], composites: Set[str]) -> bool:
+    """Whether a composite raster on disk (``published_composites``) is news to the
+    materialized manifest ``cached``, which a rebuild may then list.
+
+    A generation is not one set of scenes. A repeated data preparation on the same
+    inputs commits loader by loader; stopped, it keeps the published generation
+    (``WorkflowEngine._invalidate_partial_applies``) with the scene an optional
+    imagery loader found this time, and the next indicator run links it. ``cached``
+    still serves everything else, so a caller that cannot read the project DB keeps
+    it. What was on disk at the build is never news, listed or not, so a leftover
+    does not rebuild it at every read."""
+    known = {*cached["composites"], *cached["raster_keys"].values()}
+    return not composites <= known
 
 
 @functools.lru_cache(maxsize=1)
@@ -417,6 +436,7 @@ def build_layers_manifest(
     data_state: AnalysisStatus = "current",
     last_run: LastRun | None = None,
     tile_revisions: Mapping[str, str | None] | None = None,
+    composites: Set[str] = frozenset(),
 ) -> MaterializedLayersManifest:
     """Join current feature counts with the layer registry into a manifest.
 
@@ -429,6 +449,7 @@ def build_layers_manifest(
 
     Raster layers carry the key of the value raster they show, not its URL:
     ``served_manifest`` resolves that against the files on disk at every read.
+    ``composites`` is the composite rasters on disk, read before the build.
     """
     counts = {
         row.type_slug: row.count
@@ -545,6 +566,7 @@ def build_layers_manifest(
         data_state=data_state,
         last_run=last_run,
         raster_keys=raster_keys,
+        composites=sorted(composites),
     )
 
 
