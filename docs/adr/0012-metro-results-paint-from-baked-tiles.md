@@ -7,7 +7,7 @@
 - **Date:** 2026-10-02
 - **Deciders:** Rossano (owner)
 - **Related:** `26_FRONTEND_PERFORMANCE.md` (browser budgets),
-  `src/ghsci/api/layer_registry.py` (`GEOJSON_MAX_FEATURES`),
+  `src/ghsci/spatial/layer_registry.py` (`GEOJSON_MAX_FEATURES`),
   `svelte/src/lib/analysis/resultsController.svelte.ts`, maplibre-gl-js#6633
 
 ## Context

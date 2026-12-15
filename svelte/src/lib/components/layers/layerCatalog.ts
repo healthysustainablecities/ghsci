@@ -5,7 +5,7 @@
 // on the Analysis page).
 //
 // The default COLORS mirror the backend `LAYER_REGISTRY`
-// (src/ghsci/api/layer_registry.py). Keep them in sync if a layer's registry color
+// (src/ghsci/spatial/layer_registry.py). Keep them in sync if a layer's registry color
 // changes (the registry changes only on release). Sizes/opacities are a frontend
 // display concern and live only here.
 import { choroplethFillPaint, circlePaint, fillPaint, linePaint } from './paint';

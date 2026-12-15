@@ -44,7 +44,6 @@ from ghsci.api.etag import (
     etagged_json,
 )
 from ghsci.api.layer_raster import LayerRaster, layer_raster
-from ghsci.api.layer_registry import LAYER_REGISTRY, MAX_TILE_ZOOM, LayerStyle
 from ghsci.api.layers_service import (
     DEFAULT_FEATURE_CAP,
     RASTER_KEY_LENGTH,
@@ -70,6 +69,7 @@ from ghsci.api.project_db import (
 from ghsci.api.vocabulary import LocaleDep, localized_layer_names
 from ghsci.launch.run_launcher import resolve_paths
 from ghsci.spatial.grid_pyramid import current_grid_pyramid
+from ghsci.spatial.layer_registry import LAYER_REGISTRY, MAX_TILE_ZOOM, LayerStyle
 from ghsci.spatial.pmtiles import (
     PYRAMID_LAYERS,
     PYRAMID_NATIVE_Z,

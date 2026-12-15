@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from ghsci.api.layer_registry import (
+from ghsci.api.layers_service import resolve_transport
+from ghsci.spatial.layer_registry import (
     GEOJSON_MAX_FEATURES,
     LAYER_REGISTRY,
     LayerStyle,
 )
-from ghsci.api.layers_service import resolve_transport
 
 # Canonical feature-type slugs bootstrapped by the resolver (+ raster). Every
 # registry entry must name one of these — no bogus layers.

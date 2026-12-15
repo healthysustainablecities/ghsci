@@ -9,9 +9,13 @@ cells have a value.
 
 from __future__ import annotations
 
+from typing import get_args
+
+from ghsci.domain import NetworkProfile
 from ghsci.loaders.builtins.region import analysis_region
 from ghsci.storage.ids import FeatureId
 from ghsci.storage.interfaces.backend import ProjectBackend
+from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
 
 
 def reporting_scope_feature_ids(
@@ -44,3 +48,19 @@ def reporting_scope_feature_ids(
         relationship_kind="spatial_containment",
         descendant_type_slug=grain,
     )
+
+
+def published_baseline_result_sets(
+    project_backend: ProjectBackend,
+) -> list[IndicatorResultSetRow]:
+    """The baseline result sets a public surface serves: the published set of
+    every slug, for every travel mode and the mode-less ones (the adapters match
+    the mode ``IS NOT DISTINCT FROM``)."""
+    sets = project_backend.indicator_result
+    return [
+        result_set
+        for mode in (*get_args(NetworkProfile), None)
+        for result_set in sets.current_succeeded_sets_by_slug(
+            network_mode=mode
+        ).values()
+    ]

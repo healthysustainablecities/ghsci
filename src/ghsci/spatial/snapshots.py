@@ -237,18 +237,11 @@ def _results_identity(project_backend: ProjectBackend) -> str:
     result sets of every travel mode (the file holds them all). A set's rows
     never change once it succeeded, and the file carries its id, so the ids
     are the file."""
-    from typing import get_args
+    from ghsci.indicators.reporting_scope import published_baseline_result_sets
 
-    from ghsci.domain import NetworkProfile
-
-    sets = project_backend.indicator_result
     ids = sorted(
         str(result_set.id)
-        # mode-less sets too: the adapters match the mode IS NOT DISTINCT FROM
-        for mode in (*get_args(NetworkProfile), None)
-        for result_set in sets.current_succeeded_sets_by_slug(
-            network_mode=mode
-        ).values()
+        for result_set in published_baseline_result_sets(project_backend)
     )
     return tagged_digest("snapshot_results", SNAPSHOT_SCHEMA_VERSION, ids)
 

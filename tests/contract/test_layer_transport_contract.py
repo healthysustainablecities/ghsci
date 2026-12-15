@@ -18,9 +18,9 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.api.layer_registry import MAX_TILE_ZOOM
 from ghsci.api.layers_service import build_layers_manifest
 from ghsci.api.map_generation import MapGeneration
+from ghsci.spatial.layer_registry import MAX_TILE_ZOOM
 from ghsci.spatial.pmtiles import PYRAMID_NATIVE_Z
 from ghsci.storage.ids import (
     ConfigSnapshotId,

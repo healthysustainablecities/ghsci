@@ -20,7 +20,7 @@ from rasterio.enums import Resampling
 from rasterio.vrt import WarpedVRT
 from rasterio.warp import transform_bounds
 
-from ghsci.api.layer_registry import ValueUnit
+from ghsci.spatial.layer_registry import ValueUnit
 
 #: Above this the band is read coarser. A city's layer is far below it.
 MAX_PIXELS = 4_000_000

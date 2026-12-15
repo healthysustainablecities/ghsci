@@ -32,9 +32,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.errors import MaintenanceCleanupError, MaintenanceSafetyError
-from ghsci.api.layer_registry import LAYER_REGISTRY
 from ghsci.loaders.pins import dataset_name
 from ghsci.settings.deployment import DeploymentConfig
+from ghsci.spatial.layer_registry import LAYER_REGISTRY
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
 from ghsci.storage.interfaces.cache_catalog import CacheCatalogRepository

@@ -214,7 +214,6 @@ def english() -> dict[str, str]:
         UploadQuotaExceededError,
         UploadStorageFullError,
     )
-    from ghsci.api.layer_registry import LAYER_REGISTRY
     from ghsci.api.region_service import GRID_CELL_WARNING
     from ghsci.indicators._metric_labels import (
         BASIS_NOTES,
@@ -223,6 +222,7 @@ def english() -> dict[str, str]:
     )
     from ghsci.indicators.metrics import metric_publications
     from ghsci.settings.project_config import ProjectConfig
+    from ghsci.spatial.layer_registry import LAYER_REGISTRY
 
     words: dict[str, str] = {}
     for key, copy in metric_publications().items():
