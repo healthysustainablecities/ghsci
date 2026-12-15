@@ -158,6 +158,32 @@ def test_malformed_key_is_422_or_404_without_touching_disk(
         assert tile.status_code == 404
 
 
+def test_unknown_key_is_404_even_outside_the_pyramid(served: dict[str, Any]) -> None:
+    unknown = _base(served, "cd" * 32)
+    assert served["client"].get(f"{unknown}/1/2/0.png").status_code == 404
+    assert served["client"].get(f"{unknown}/1/0/0.png").status_code == 404
+
+
+def test_tile_misses_read_the_facts_once(
+    served: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A key's file never changes, so its facts are read once per process, not
+    from the cache on every tile miss."""
+    produced = rasters_route.cached_or_produced
+    reads: list[str] = []
+
+    async def counted(request: Any, key: str, produce: Any) -> Any:
+        reads.append(key.split(":")[0])
+        return await produced(request, key, produce)
+
+    monkeypatch.setattr(rasters_route, "cached_or_produced", counted)
+    for x in range(4):
+        served["client"].get(f"{_base(served)}/3/{x}/1.png")
+
+    assert reads.count("raster-json") == 1
+    assert reads.count("raster") == 4
+
+
 def test_composite_key_renders_its_band(served: dict[str, Any]) -> None:
     key = "cd" * 32 + ".b1"
     _write(_raster_path(served["tmp"], served["pid"], key))

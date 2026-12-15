@@ -337,3 +337,36 @@ def test_a_run_on_another_owners_project_is_not_found(
     assert started.status_code == 404, started.text
     cancel = client.post(f"/api/v1/workflow-runs/{phase_b.workflow_run_id}/cancel")
     assert cancel.status_code == 404, cancel.text
+
+
+def test_a_raster_key_is_resolved_in_the_requested_project_only(
+    app_client: tuple[TestClient, str, str], tmp_path: Path
+) -> None:
+    """A raster key names a file in one project's directory: B's key asked for
+    under A's path — A authorised, B not — is 404, while A's own file is served."""
+    from types import SimpleNamespace
+
+    from ghsci.launch.run_launcher import resolve_paths
+    from ghsci.orchestration.rasters import rasters_dir
+    from ghsci.settings import DeploymentConfig
+    from tests.integration.test_rasters_api import _write
+
+    client, project_a, project_b = app_client
+    client.app.state.deployment = DeploymentConfig(  # type: ignore[attr-defined]
+        storage={"data_dir": str(tmp_path / "data")}
+    )
+    key = "ab" * 32
+
+    def place(pid: str) -> None:
+        root = resolve_paths(SimpleNamespace(app=client.app), ProjectId(pid))
+        _write(rasters_dir(root.artifact_root) / f"{key}.tif")
+
+    place(project_b)
+    mine = f"/api/v1/projects/{project_a}/rasters/{key}"
+    assert client.get(f"{mine}.json").status_code == 404
+    assert client.get(f"{mine}/3/1/1.png").status_code == 404
+    theirs = f"/api/v1/projects/{project_b}/rasters/{key}"
+    assert client.get(f"{theirs}.json").status_code == 404  # not A's to read
+
+    place(project_a)
+    assert client.get(f"{mine}.json").status_code == 200

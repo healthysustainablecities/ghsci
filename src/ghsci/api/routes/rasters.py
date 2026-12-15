@@ -35,6 +35,10 @@ router = APIRouter(prefix="/api/v1/projects", tags=["rasters"])
 _GRID_KEY = re.compile(r"[0-9a-f]{64}")
 _COMPOSITE_KEY = re.compile(r"[0-9a-f]{16,64}\.b([1-9][0-9]?)")
 _HEADERS = {"Cache-Control": PRIVATE_IMMUTABLE}
+#: Facts by ``{project}:{key}``. A key's file is never rewritten, so they never go
+#: stale and a tile miss reads them once per process, not from the cache each time.
+_FACTS: dict[str, RasterFacts] = {}
+_FACTS_MAX = 1024
 
 
 class RasterTileJson(RasterFacts):
@@ -90,14 +94,21 @@ def _read_facts(project_id: UUID, path: Path, band: int) -> bytes:
 async def _facts(
     request: Request, project_id: UUID, key: str, path: Path, band: int
 ) -> RasterFacts:
+    memo = f"{project_id}:{key}"
+    if (facts := _FACTS.get(memo)) is not None:
+        return facts
     payload, _ = await cached_or_produced(
         request,
-        f"raster-json:{project_id}:{key}",
+        f"raster-json:{memo}",
         lambda: _render(request, lambda: _read_facts(project_id, path, band)),
     )
     if not payload:
         raise _missing(project_id)
-    return RasterFacts.model_validate_json(payload)
+    facts = RasterFacts.model_validate_json(payload)
+    if len(_FACTS) >= _FACTS_MAX:
+        _FACTS.clear()  # ponytail: drop all at the bound; an LRU if keys churn
+    _FACTS[memo] = facts
+    return facts
 
 
 def _gone() -> Response:
@@ -142,14 +153,15 @@ async def get_raster_tile(
     request: Request,
 ) -> Response:
     path, band = _raster(request, project_id, key)
-    if x >= 2**z or y >= 2**z:
-        return Response(status_code=status.HTTP_204_NO_CONTENT, headers=_HEADERS)
     tile_key = f"raster:{project_id}:{key}:{z}:{x}:{y}"
     tile = await cached(request, tile_key)
     if tile is None:
-        # A file pruned after its facts were cached is still 404, never a render.
+        # A file pruned after its facts were cached is still 404, never a render;
+        # so is an unknown key, even for a tile outside the pyramid.
         if not await anyio.Path(path).exists():
             raise _missing(project_id)
+        if x >= 2**z or y >= 2**z:
+            return Response(status_code=status.HTTP_204_NO_CONTENT, headers=_HEADERS)
         try:
             facts = await _facts(request, project_id, key, path, band)
 
