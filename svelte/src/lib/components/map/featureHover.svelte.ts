@@ -303,9 +303,17 @@ export function createFeatureHover(
 	};
 }
 
-/** Whether two hits name the same feature of the same layer. */
+/** Whether two hits name the same feature of the same layer, saying the same: a
+ *  cell keeps its id across runs, so its value is what tells a new answer. */
 export function sameFeature(a: HoveredFeature | null, b: HoveredFeature | null): boolean {
-	return !!a && !!b && a.layerId === b.layerId && a.id != null && a.id === b.id;
+	return (
+		!!a &&
+		!!b &&
+		a.layerId === b.layerId &&
+		a.id != null &&
+		a.id === b.id &&
+		shallowEqual(a.properties, b.properties)
+	);
 }
 
 function sameHover(a: HoveredFeature | null, b: HoveredFeature | null): boolean {

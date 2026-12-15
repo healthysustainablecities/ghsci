@@ -187,6 +187,14 @@ describe('cellAt', () => {
 			expect(cellAt(outside, tj)).toBeNull();
 		});
 	}
+
+	it('a place the projection cannot map is off the lattice, not a NaN cell', () => {
+		// A LAEA lattice (Europe) has no image of the far side of the globe: NaN.
+		const crs =
+			'+proj=laea +lat_0=52 +lon_0=10 +x_0=4321000 +y_0=3210000 +ellps=GRS80 +units=m +no_defs';
+		const tj = tileJson(0, 1, { crs, transform: [100, 0, 4000000, 0, -100, 3300000] });
+		expect(cellAt([-170, -52], tj)).toBeNull();
+	});
 });
 
 describe('tilePixel', () => {

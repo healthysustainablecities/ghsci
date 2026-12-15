@@ -12,17 +12,23 @@ const TILE_CACHE = 16;
 type Tile = { data?: Uint8ClampedArray | null; waiting: Set<() => void> };
 const tiles = new Map<string, Tile>();
 
+/** The tile's pixels; `null` for an empty tile (204) or one that cannot be decoded.
+ *  Rejects when the tile did not arrive: that is not an answer to keep. */
 async function decode(url: string): Promise<Uint8ClampedArray | null> {
 	const response = await apiFetch(url);
-	// 204: an empty tile, no value anywhere on it.
-	if (response.status === 204 || !response.ok) return null;
-	const bitmap = await createImageBitmap(await response.blob(), {
-		colorSpaceConversion: 'none',
-		premultiplyAlpha: 'none'
-	});
-	const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
-	context.drawImage(bitmap, 0, 0);
-	return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+	if (response.status === 204) return null;
+	if (!response.ok) throw new Error(`raster tile ${url}: ${response.status}`);
+	try {
+		const bitmap = await createImageBitmap(await response.blob(), {
+			colorSpaceConversion: 'none',
+			premultiplyAlpha: 'none'
+		});
+		const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+		context.drawImage(bitmap, 0, 0);
+		return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+	} catch {
+		return null;
+	}
 }
 
 function tile(url: string, wake: () => void): Tile {
@@ -37,14 +43,20 @@ function tile(url: string, wake: () => void): Tile {
 	const fresh: Tile = { waiting: new Set([wake]) };
 	tiles.set(url, fresh);
 	if (tiles.size > TILE_CACHE) tiles.delete(tiles.keys().next().value!);
-	// A tile that cannot be read reads as no value; asking again would loop.
-	void decode(url)
-		.catch(() => null)
-		.then((data) => {
+	// A tile that cannot be decoded reads as no value. One that did not arrive is
+	// dropped, unanswered: the next read asks again. Waking its waiters would ask
+	// again at once, in a loop while the server is down.
+	void decode(url).then(
+		(data) => {
 			fresh.data = data;
 			for (const waiter of fresh.waiting) waiter();
 			fresh.waiting.clear();
-		});
+		},
+		() => {
+			if (tiles.get(url) === fresh) tiles.delete(url);
+			fresh.waiting.clear();
+		}
+	);
 	return fresh;
 }
 

@@ -57,7 +57,8 @@ export function cellAt(
 	const det = a * e - b * d;
 	const col = Math.floor((e * (x - c) - b * (y - f)) / det);
 	const row = Math.floor((a * (y - f) - d * (x - c)) / det);
-	if (col < 0 || col >= tj.width || row < 0 || row >= tj.height) return null;
+	// Written so NaN (a place the projection cannot map) fails it too.
+	if (!(col >= 0 && col < tj.width && row >= 0 && row < tj.height)) return null;
 	const corner = (i: number, j: number): [number, number] =>
 		toLattice.inverse([a * i + b * j + c, d * i + e * j + f]);
 	const ring = [

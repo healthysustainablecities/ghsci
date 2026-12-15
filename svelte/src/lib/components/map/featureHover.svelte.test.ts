@@ -1,6 +1,12 @@
 import { render } from 'vitest-browser-svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { pickTopmost, type HoverLayer, type QueriedFeature } from './featureHover.svelte';
+import {
+	pickTopmost,
+	sameFeature,
+	type HoveredFeature,
+	type HoverLayer,
+	type QueriedFeature
+} from './featureHover.svelte';
 import FeatureHoverHarness from './FeatureHoverHarness.svelte';
 
 // A map's shape: a resolved layer on top of a highlight-only one and the region.
@@ -48,6 +54,22 @@ describe('pickTopmost', () => {
 		const cluster = hit('region:line', 'k', { properties: { cluster: true } });
 		expect(pickTopmost([cluster, hit('other:fill', 'x')], LAYERS)).toBeNull();
 		expect(pickTopmost([], LAYERS)).toBeNull();
+	});
+});
+
+describe('sameFeature', () => {
+	const cell = (v: number): HoveredFeature => ({
+		layerId: 'raster',
+		layer: {},
+		source: '',
+		id: 9,
+		properties: { v },
+		lngLat: [5, 6]
+	});
+
+	it('the same cell with another value (a new run under the pin) is not the same card', () => {
+		expect(sameFeature(cell(1), cell(1))).toBe(true);
+		expect(sameFeature(cell(1), cell(2))).toBe(false);
 	});
 });
 
