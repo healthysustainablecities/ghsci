@@ -216,6 +216,9 @@ def test_weighted_block_with_no_population_falls_back_to_mean(
 
 
 def test_nearest_from_exact_zoom_never_mixes_cells(tmp_path: Path) -> None:
+    """The switch is at ``exact_zoom`` itself: the zoom below bins (means of whole
+    numbers), ``exact_zoom`` picks cells' own values, and every pixel whose centre
+    is on the lattice has one (no gap where a pixel caught no cell centre)."""
     rng = np.random.default_rng(4)
     values = rng.integers(0, 10, (1, 200, 200)).astype(np.float32)
     transform = _lattice()
@@ -230,6 +233,24 @@ def test_nearest_from_exact_zoom_never_mixes_cells(tmp_path: Path) -> None:
     painted = decoded[np.isfinite(decoded)]
     assert painted.size > 0
     assert np.abs(painted - np.round(painted)).max() <= facts.step
+    # every pixel centred on the lattice is painted
+    res = 2 * HALF / (256 * 2**z)
+    py, px = np.indices((256, 256))
+    mx = -HALF + x * 256 * res + (px.ravel() + 0.5) * res
+    my = HALF - y * 256 * res - (py.ravel() + 0.5) * res
+    to_lattice = Transformer.from_crs("EPSG:3857", MOLLWEIDE, always_xy=True)
+    lx, ly = to_lattice.transform(mx, my)
+    col, row = ~transform * (lx, ly)
+    on_lattice = (col >= 0) & (col < 200) & (row >= 0) & (row < 200)
+    assert on_lattice.any()
+    assert np.isfinite(decoded.ravel()[on_lattice]).all()
+    # one zoom out the block rule mixes cells
+    bx, by = _tile_of(transform, 100, 100, z - 1)
+    binned = render_tile(path, 1, facts, z - 1, bx, by)
+    assert binned is not None
+    means = _decode(binned, facts)
+    means = means[np.isfinite(means)]
+    assert np.abs(means - np.round(means)).max() > facts.step
 
 
 def test_nearest_equals_gdal_nearest_warp(tmp_path: Path) -> None:
@@ -354,3 +375,19 @@ def test_png_has_no_alpha(tmp_path: Path) -> None:
     png = render_tile(path, 1, facts, 8, x, y)
     assert png is not None and png[:8] == b"\x89PNG\r\n\x1a\n"
     assert png[25] == 2  # IHDR colour type 2: truecolour, no alpha
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_facts_are_the_float64_summary_of_the_band(
+    tmp_path: Path, dtype: type[np.floating]
+) -> None:
+    """Read in the file's own dtype, summarised in float64: the facts of a float32
+    grid raster or a float64 composite are those of its exact values."""
+    rng = np.random.default_rng(7)
+    values = rng.gamma(2.0, 3.0, size=(1, 60, 70)).astype(dtype)
+    values[0, :5] = np.nan
+    facts = raster_facts(_write(tmp_path / "v.tif", values, _lattice(), rule="mean"))
+    assert facts is not None
+    finite = values[np.isfinite(values)].astype(np.float64)
+    assert facts.vmin == float(finite.min())
+    assert facts.percentiles == np.quantile(finite, np.linspace(0, 1, 101)).tolist()

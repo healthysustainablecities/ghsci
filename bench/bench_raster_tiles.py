@@ -134,7 +134,8 @@ class Stats:
     def __init__(self) -> None:
         self.views = 0
         self.tiles = 0
-        self.errors = 0
+        self.errors = 0  # the users' event loop only
+        self.other_errors = 0  # the other client's thread only
         self.empty = 0
         self.other_ms: list[float] = []
 
@@ -184,7 +185,7 @@ def _other(url: str, stop: float, stats: Stats) -> None:
             response = client.get("/api/v1/projects")
             stats.other_ms.append((time.perf_counter() - t0) * 1000)
             if response.status_code != 200:
-                stats.errors += 1
+                stats.other_errors += 1
             time.sleep(0.1)
 
 
@@ -218,7 +219,7 @@ async def _run(
         "other_p50_ms": round(statistics.median(other), 1),
         "other_max_ms": round(max(other), 1),
         "other_calls": len(stats.other_ms),
-        "errors": stats.errors,
+        "errors": stats.errors + stats.other_errors,
     }
 
 

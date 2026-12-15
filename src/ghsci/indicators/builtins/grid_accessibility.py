@@ -79,7 +79,7 @@ class GridAccessibilityParams(AccessScoreParams):
     Known naming limitation: the published slugs hardcode ``500m``
     (``pct_access_500m_*``) while ``threshold_m`` is overridable — a project
     that overrides the threshold still publishes under the 500 m name. Slugs
-    are stable identifiers pinned across baked tiles, baselines and the
+    are stable identifiers pinned across stored results, baselines and the
     portal, so the name does not follow the parameter; the catalog
     description and the project's override record carry the truth.
     """

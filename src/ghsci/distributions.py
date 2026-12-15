@@ -12,7 +12,7 @@ PERCENTILE_SAMPLE_SIZE = 101
 
 
 def percentile_sample(
-    values: list[float], stops: int = PERCENTILE_SAMPLE_SIZE
+    values: Sequence[float] | np.ndarray, stops: int = PERCENTILE_SAMPLE_SIZE
 ) -> list[float]:
     """Return evenly spaced R-7 quantiles, including both endpoints.
 
@@ -22,8 +22,9 @@ def percentile_sample(
     """
     if stops < 2:
         raise ValueError("percentile sample requires at least two stops")
-    finite = [value for value in values if math.isfinite(value)]
-    if not finite:
+    array = np.asarray(values, dtype=np.float64)
+    finite = array[np.isfinite(array)]
+    if finite.size == 0:
         return []
     # NumPy's default is R-7, and it keeps a tied value exact. ``statistics.quantiles``
     # weighs both neighbours, which rounds a tie a step off and makes the sample fall.

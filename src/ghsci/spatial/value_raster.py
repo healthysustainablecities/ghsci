@@ -59,7 +59,8 @@ def raster_facts(path: Path, band: int = 1) -> RasterFacts | None:
     composite: ``nearest``."""
     with rasterio.open(path) as src:
         rule = cast(Rule, src.tags().get("GHSCI_RULE", "nearest"))
-        values = src.read(3 if rule == "weighted" else band).astype(np.float64)
+        # the file's own dtype: float32 for a grid raster, no float64 copy of it
+        values = src.read(3 if rule == "weighted" else band)
         finite = values[np.isfinite(values)]
         if finite.size == 0:
             return None
@@ -81,7 +82,7 @@ def raster_facts(path: Path, band: int = 1) -> RasterFacts | None:
             exact_zoom=exact,
             minzoom=0,
             maxzoom=exact + 2,
-            percentiles=percentile_sample(finite.tolist()),
+            percentiles=percentile_sample(finite),
         )
 
 
