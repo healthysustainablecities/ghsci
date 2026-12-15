@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -166,9 +167,42 @@ class LayersManifestResponse(BaseModel):
     last_run: LastRun | None = None
     """The in-flight run while ``running``; otherwise the most recent run —
     powers the failed-state error text and the building-step display."""
-    raster_keys: list[str] = []
-    """The value raster each raster layer shows, whether or not its file is
-    written yet: what the manifest cache looks for on disk (``rasters_match``)."""
+
+
+class MaterializedLayersManifest(LayersManifestResponse):
+    """The manifest the global DB keeps for a map generation: every raster layer
+    listed, with the key of the value raster it shows whether or not its file is
+    written yet. Rasters land and go under one generation (an indicator-only run
+    publishes them, a prune removes them), so ``served_manifest`` resolves their
+    URLs against the disk at every read, never from this cache."""
+
+    raster_keys: dict[str, str] = {}
+    """``type_slug`` → the key of the value raster the layer shows."""
+
+
+def served_manifest(
+    materialized: MaterializedLayersManifest, *, artifact_root: Path
+) -> LayersManifestResponse:
+    """``materialized`` as the map is served it: each raster layer's TileJSON
+    resolved against the files on disk, and a composite with no file left out.
+    Population stays listed without one: its counts and stats."""
+    project_id = ProjectId(UUID(materialized.project_id))
+    layers: list[LayerManifestEntry] = []
+    for layer in materialized.layers:
+        if layer.transport == "raster":
+            url = raster_tilejson_url(
+                project_id, artifact_root, materialized.raster_keys.get(layer.type_slug)
+            )
+            style = LAYER_REGISTRY.get(layer.type_slug)
+            if url is None and style is not None and style.raster_band is not None:
+                continue  # a composite that found no scene, or is not linked yet
+            layer = layer.model_copy(update={"raster_url": url})
+        layers.append(layer)
+    public = {
+        name: getattr(materialized, name)
+        for name in LayersManifestResponse.model_fields
+    }
+    return LayersManifestResponse.model_validate(public | {"layers": layers})
 
 
 class LayerFeatureCollection(BaseModel):
@@ -251,39 +285,15 @@ def tile_coverage_matches(
     }
 
 
-def _raster_key(raster_url: str) -> str:
-    """The key a manifest ``raster_url`` names (``.../rasters/{key}.json``)."""
-    return raster_url.rsplit("/", 1)[1].removesuffix(".json")
-
-
-def rasters_match(cached: Mapping[str, Any], artifact_root: Path) -> bool:
-    """Whether a cached manifest advertises exactly the raster layers whose files
-    are written. Rasters land and go under one generation: an indicator-only run
-    publishes them and a prune removes superseded ones (ADR 0027)."""
-    advertised = {
-        _raster_key(layer["raster_url"])
-        for layer in cached.get("layers", [])
-        if layer.get("raster_url")
-    }
-    directory = rasters_dir(artifact_root)
-    return advertised == {
-        key
-        for key in cached.get("raster_keys", [])
-        if (directory / f"{key}.tif").exists()
-    }
-
-
 def manifest_cache_miss(
     cached: Mapping[str, Any] | None,
     generation: MapGeneration,
     published: Mapping[str, str | None] | None,
-    *,
-    artifact_root: Path,
 ) -> str | None:
     """Why the materialized manifest ``cached`` cannot serve ``generation``, or
     ``None`` when it can. ``published`` is the generation's archives on disk
     (``published_archives``); ``None`` skips the coverage check. The value
-    rasters in ``artifact_root`` are checked the same way (``rasters_match``).
+    rasters need no check: ``served_manifest`` reads them off the disk.
 
     The version folds in ``manifest_schema_version``, the primary invalidation;
     re-validating the blob against the current schema is only a cheap backstop for
@@ -298,13 +308,11 @@ def manifest_cache_miss(
     if cached.get("version") != generation.version:
         return "version_mismatch"
     try:
-        LayersManifestResponse.model_validate(cached)
+        MaterializedLayersManifest.model_validate(cached)
     except ValidationError:
         return "shape_invalid"
     if published is not None and not tile_coverage_matches(cached, published):
         return "tile_coverage_changed"
-    if not rasters_match(cached, artifact_root):
-        return "rasters_changed"
     return None
 
 
@@ -331,7 +339,7 @@ def manifest_schema_version() -> str:
         # different bytes, so the bump documents the one-time lazy manifest
         # rebuild rather than leaving it to look accidental.
         "revision": 3,
-        "schema": LayersManifestResponse.model_json_schema(),
+        "schema": MaterializedLayersManifest.model_json_schema(),
         "registry": {
             slug: style.model_dump(mode="json")
             for slug, style in sorted(LAYER_REGISTRY.items())
@@ -373,18 +381,14 @@ def raster_tilejson_url(
 
 
 def _raster_key_of(
-    project_backend: ProjectBackend,
-    *,
-    slug: str,
-    style: LayerStyle,
-    scenario_id: ScenarioId | None,
+    project_backend: ProjectBackend, *, slug: str, style: LayerStyle
 ) -> str | None:
     """The value raster a raster layer shows: the composite band, or the grid's
-    choropleth attribute (baseline only: the rasters are)."""
+    choropleth attribute."""
     if style.raster_band is not None:
         source = composite_raster_source(project_backend, slug, style.raster_band)
         return source[0] if source is not None else None
-    if slug == "grid_cell" and style.choropleth_attribute and scenario_id is None:
+    if slug == "grid_cell" and style.choropleth_attribute:
         return grid_raster_key(
             project_backend, None, attribute=style.choropleth_attribute
         )
@@ -408,13 +412,12 @@ def build_layers_manifest(
     project_backend: ProjectBackend,
     *,
     project_id: ProjectId,
-    artifact_root: Path,
     scenario_id: ScenarioId | None = None,
     generation: MapGeneration | None = None,
     data_state: AnalysisStatus = "current",
     last_run: LastRun | None = None,
     tile_revisions: Mapping[str, str | None] | None = None,
-) -> LayersManifestResponse:
+) -> MaterializedLayersManifest:
     """Join current feature counts with the layer registry into a manifest.
 
     Only registered layers that the project actually has (count > 0) are
@@ -424,8 +427,8 @@ def build_layers_manifest(
     on disk (``ghsci.spatial.pmtiles.published_archives``): a layer has one
     registered archive per revision, and this picks the live one.
 
-    ``artifact_root`` is the project's serving-artifact directory: a raster layer
-    is given its TileJSON only once its file is there.
+    Raster layers carry the key of the value raster they show, not its URL:
+    ``served_manifest`` resolves that against the files on disk at every read.
     """
     counts = {
         row.type_slug: row.count
@@ -450,7 +453,7 @@ def build_layers_manifest(
                 pmtiles_layers[slug_revision] = metadata
 
     layers: list[LayerManifestEntry] = []
-    raster_keys: list[str] = []
+    raster_keys: dict[str, str] = {}
     for slug, style in LAYER_REGISTRY.items():
         count = counts.get(slug, 0)
         if count == 0:
@@ -464,20 +467,17 @@ def build_layers_manifest(
             if rows:
                 count = int(rows[0].attributes_json.get("n_edges") or count)
         transport = resolve_transport(style, count)
+        if transport == "raster" and scenario_id is not None:
+            continue  # the rasters are the baseline's: scenarios are parked
         raster_key = (
-            _raster_key_of(
-                project_backend, slug=slug, style=style, scenario_id=scenario_id
-            )
+            _raster_key_of(project_backend, slug=slug, style=style)
             if transport == "raster"
             else None
         )
         if raster_key is not None:
-            raster_keys.append(raster_key)
-        raster_url = raster_tilejson_url(project_id, artifact_root, raster_key)
-        if style.raster_band is not None and raster_url is None:
-            # A composite that found no scene, or whose band is not linked yet,
-            # has nothing to draw. Population stays listed: its counts and stats.
-            continue
+            raster_keys[slug] = raster_key
+        if style.raster_band is not None and raster_key is None:
+            continue  # a composite that found no scene: never anything to draw
         # An archive is advertised whenever one was BUILT, independently of
         # ``transport``. The two answer different questions: ``transport`` is how the
         # input-layer UI should draw this layer, while the tile URLs are whether the
@@ -531,13 +531,12 @@ def build_layers_manifest(
                     if archive is not None
                     else None
                 ),
-                raster_url=raster_url,
                 value_unit=style.value_unit,
             )
         )
     layers.sort(key=lambda entry: entry.z_index)
     has_data = any(entry.type_slug != "region" for entry in layers)
-    return LayersManifestResponse(
+    return MaterializedLayersManifest(
         project_id=str(project_id),
         scenario_id=str(scenario_id) if scenario_id is not None else None,
         version=version,
@@ -576,11 +575,12 @@ __all__ = [
     "LayerFeatureCollection",
     "LayerManifestEntry",
     "LayersManifestResponse",
+    "MaterializedLayersManifest",
     "build_layers_manifest",
     "feature_collection",
     "manifest_cache_miss",
     "raster_tilejson_url",
-    "rasters_match",
     "resolve_transport",
+    "served_manifest",
     "tile_coverage_matches",
 ]

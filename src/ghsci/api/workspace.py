@@ -25,10 +25,11 @@ from ghsci.api.analysis_state import (
 from ghsci.api.indicator_service import IndicatorListItem, build_indicator_list
 from ghsci.api.layers_service import (
     LayerManifestEntry,
-    LayersManifestResponse,
+    MaterializedLayersManifest,
     build_layers_manifest,
     manifest_cache_miss,
     raster_tilejson_url,
+    served_manifest,
 )
 from ghsci.api.map_generation import resolve_current_map_generation
 from ghsci.orchestration.rasters import grid_raster_keys
@@ -222,16 +223,11 @@ def _layers(
         if generation is not None
         else None
     )
-    manifest: LayersManifestResponse | None = None
+    manifest: MaterializedLayersManifest | None = None
     if generation is not None:
         cached = backend.project_layers_manifest.get(project_id)
-        if (
-            manifest_cache_miss(
-                cached, generation, published, artifact_root=artifact_root
-            )
-            is None
-        ):
-            manifest = LayersManifestResponse.model_validate(cached)
+        if manifest_cache_miss(cached, generation, published) is None:
+            manifest = MaterializedLayersManifest.model_validate(cached)
 
     if (
         manifest is None
@@ -241,7 +237,6 @@ def _layers(
         manifest = build_layers_manifest(
             project_backend_factory(),
             project_id=project_id,
-            artifact_root=artifact_root,
             generation=generation,
             data_state=component.status,
             tile_revisions=published,
@@ -261,7 +256,11 @@ def _layers(
         status=status,
         generation=generation.version if generation is not None else None,
         reason_codes=component.reason_codes,
-        items=manifest.layers if manifest is not None else [],
+        items=(
+            served_manifest(manifest, artifact_root=artifact_root).layers
+            if manifest is not None
+            else []
+        ),
     )
 
 

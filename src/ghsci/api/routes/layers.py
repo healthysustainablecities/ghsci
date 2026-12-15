@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
+from collections.abc import Mapping
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -37,9 +38,11 @@ from ghsci.api.layers_service import (
     DEFAULT_FEATURE_CAP,
     LastRun,
     LayersManifestResponse,
+    MaterializedLayersManifest,
     build_layers_manifest,
     feature_collection,
     manifest_cache_miss,
+    served_manifest,
 )
 from ghsci.api.map_generation import (
     MapGeneration,
@@ -160,6 +163,15 @@ async def get_layers_manifest(
             payload, request, cache_control=PRIVATE_REVALIDATE, language=locale
         )
 
+    def served(
+        materialized: Mapping[str, Any] | MaterializedLayersManifest,
+    ) -> dict[str, Any]:
+        """The materialized manifest with its rasters read off the disk."""
+        return served_manifest(
+            MaterializedLayersManifest.model_validate(materialized),
+            artifact_root=resolve_paths(request, ProjectId(project_id)).artifact_root,
+        ).model_dump(mode="json")
+
     def _build() -> Response:
         backend = request.app.state.backend
         plane = get_control_plane(request)
@@ -187,15 +199,12 @@ async def get_layers_manifest(
             if scenario_id is None and built is not None:
                 cached = backend.project_layers_manifest.get(pid)
                 miss = manifest_cache_miss(
-                    cached,
-                    built,
-                    _published_tile_archives(request, pid, built),
-                    artifact_root=resolve_paths(request, pid).artifact_root,
+                    cached, built, _published_tile_archives(request, pid, built)
                 )
                 if cached is not None and miss is None:
                     return respond(
                         {
-                            **cached,
+                            **served(cached),
                             "has_data": True,
                             "pipeline_running": True,
                             "compute_running": False,
@@ -246,14 +255,11 @@ async def get_layers_manifest(
         if scenario_id is None and generation is not None:
             cached = backend.project_layers_manifest.get(pid)
             miss = manifest_cache_miss(
-                cached,
-                generation,
-                _published_tile_archives(request, pid, generation),
-                artifact_root=resolve_paths(request, pid).artifact_root,
+                cached, generation, _published_tile_archives(request, pid, generation)
             )
             if cached is not None and miss is None:
                 payload = {
-                    **cached,
+                    **served(cached),
                     "data_state": data_state,
                     "last_run": last_run_json,
                     "pipeline_running": False,
@@ -297,7 +303,6 @@ async def get_layers_manifest(
         manifest = build_layers_manifest(
             project_backend,
             project_id=pid,
-            artifact_root=resolve_paths(request, pid).artifact_root,
             scenario_id=ScenarioId(scenario_id) if scenario_id is not None else None,
             generation=generation,
             data_state=data_state,
@@ -316,7 +321,7 @@ async def get_layers_manifest(
                 version=version,
                 manifest_json=manifest.model_dump(mode="json"),
             )
-        payload = manifest.model_dump(mode="json")
+        payload = served(manifest)
         # An in-process compute is readable (so we built here) but still in flight —
         # surface it so the UI's badge/notice match the cache-hit path.
         payload["compute_running"] = compute_running

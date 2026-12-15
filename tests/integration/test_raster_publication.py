@@ -20,14 +20,18 @@ import numpy as np
 import pytest
 import rasterio
 
-from ghsci.api.layers_service import build_layers_manifest, manifest_cache_miss
-from ghsci.api.map_generation import MapGeneration
+from ghsci.api.layers_service import (
+    MaterializedLayersManifest,
+    build_layers_manifest,
+    served_manifest,
+)
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.loaders import LoaderRunner
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.orchestration import rasters
 from ghsci.orchestration.rasters import (
+    RasterKeys,
     composite_raster_key,
     current_raster_keys,
     grid_raster_key,
@@ -44,10 +48,6 @@ from ghsci.storage.ids import (
     TaskId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
-from ghsci.storage.interfaces.indicator_catalog import (
-    CatalogManifest,
-    IndicatorDefinitionRow,
-)
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from tests._support.backends import CONTRACT_BACKENDS, open_backend, open_project
 from tests._support.real_chain import seed_real_chain_backend, write_population_raster
@@ -56,12 +56,12 @@ pytestmark = pytest.mark.integration
 
 _NOW = datetime.now(UTC)
 _MODE = "ghsci_pedestrian"
-# slug -> (unit, aggregation_method, rule)
+# name -> (a registered grid indicator, its block rule)
 _RULES = {
-    "t_count": ("count", None, "peak"),
-    "t_weighted": ("ratio", "weighted_mean", "weighted"),
-    "t_mean": ("ratio", "mean", "mean"),
-    "t_ring_only": ("ratio", "mean", "mean"),
+    "t_count": ("grid_intersection_count", "peak"),
+    "t_weighted": ("local_walkability", "weighted"),
+    "t_mean": ("grid_intersections_per_sqkm", "mean"),
+    "t_ring_only": ("grid_area_sqkm", "mean"),
 }
 
 
@@ -124,36 +124,13 @@ def _seed_grid(pb: Any, tmp_path: Path) -> None:
 
 
 def _seed_results(pb: Any) -> dict[str, Any]:
-    """A published set per slug: each in-scope cell its index (the first one none),
+    """A published set per name: each in-scope cell its index (the first one none),
     each ring cell 1000; ``t_ring_only`` has ring values only."""
-    pb.indicator_catalog.sync(
-        CatalogManifest(
-            definitions=[
-                IndicatorDefinitionRow(
-                    slug=slug,
-                    name=slug,
-                    version="v1",
-                    status="active",
-                    computation_kind="direct",
-                    implementation_ref="tests:fake",
-                    result_grain="grid_cell",
-                    value_type="numeric",
-                    unit=unit,
-                    aggregation_method=method,
-                    synced_at=_NOW,
-                )
-                for slug, (unit, method, _) in _RULES.items()
-            ],
-            inputs=[],
-            dependencies=[],
-            manifest_hash="raster_publication",
-        )
-    )
     cells = sorted(pb.feature.list_current_feature_ids(feature_type_slug="grid_cell"))
     scope = reporting_scope_feature_ids(pb, "grid_cell")
     assert scope is not None and 0 < len(scope) < len(cells)
     sets: dict[str, Any] = {}
-    for slug in _RULES:
+    for name, (slug, _) in _RULES.items():
         rs = pb.indicator_result.open_result_set(
             indicator_slug=slug,
             task_run_id=TaskId(uuid4()),
@@ -162,7 +139,7 @@ def _seed_results(pb: Any) -> dict[str, Any]:
             config_snapshot_id=ConfigSnapshotId(uuid4()),
             parameters_hash="h",
             parameters_json={},
-            input_fingerprint=f"fp-{slug}",
+            input_fingerprint=f"fp-{name}",
             code_version="v1",
         )
         values = {
@@ -170,7 +147,7 @@ def _seed_results(pb: Any) -> dict[str, Any]:
                 1000.0
                 if fid not in scope
                 else None
-                if slug == "t_ring_only" or i == 0
+                if name == "t_ring_only" or i == 0
                 else float(i)
             )
             for i, fid in enumerate(cells)
@@ -190,7 +167,7 @@ def _seed_results(pb: Any) -> dict[str, Any]:
             ],
             completed_at=_NOW,
         )
-        sets[slug] = rs.id
+        sets[name] = rs.id
     pb.indicator_result.publish_generation(
         generation_id=IndicatorResultGenerationId(uuid4()),
         scenario_id=None,
@@ -228,7 +205,7 @@ def _cell_values(city: dict[str, Any], path: Path, band: int) -> dict[Any, float
 def test_each_grid_result_set_gets_one_geotiff_named_by_its_key(
     city: dict[str, Any],
 ) -> None:
-    keys = publish_rasters(city["pb"], city["root"])
+    keys = publish_rasters(city["pb"], city["root"]).keys
 
     expected = {
         grid_raster_key(city["pb"], city["sets"][slug])
@@ -289,7 +266,7 @@ def test_rule_tag_follows_block_rule(city: dict[str, Any]) -> None:
     for slug in ("t_count", "t_weighted", "t_mean"):
         path = _path(city, grid_raster_key(city["pb"], city["sets"][slug]))
         with rasterio.open(path) as src:
-            assert src.tags()["GHSCI_RULE"] == _RULES[slug][2]
+            assert src.tags()["GHSCI_RULE"] == _RULES[slug][1]
     population = grid_raster_key(city["pb"], None, attribute="population_total")
     with rasterio.open(_path(city, population)) as src:
         assert src.tags()["GHSCI_RULE"] == "peak"
@@ -297,17 +274,17 @@ def test_rule_tag_follows_block_rule(city: dict[str, Any]) -> None:
 
 
 def test_an_existing_file_is_not_rewritten(city: dict[str, Any]) -> None:
-    first = publish_rasters(city["pb"], city["root"])
+    first = publish_rasters(city["pb"], city["root"]).keys
     stamps = {key: os.stat(_path(city, key)).st_mtime_ns for key in first}
 
-    second = publish_rasters(city["pb"], city["root"])
+    second = publish_rasters(city["pb"], city["root"]).keys
 
     assert second == first
     assert {key: os.stat(_path(city, key)).st_mtime_ns for key in second} == stamps
 
 
 def test_a_layer_with_no_finite_value_writes_no_file(city: dict[str, Any]) -> None:
-    keys = publish_rasters(city["pb"], city["root"])
+    keys = publish_rasters(city["pb"], city["root"]).keys
 
     key = grid_raster_key(city["pb"], city["sets"]["t_ring_only"])
     assert key not in keys
@@ -373,7 +350,7 @@ def _grid_keys(city: dict[str, Any]) -> set[str | None]:
 def test_composite_band_is_a_hard_link(city: dict[str, Any]) -> None:
     loader_file = _seed_composite(city)
 
-    keys = publish_rasters(city["pb"], city["root"])
+    keys = publish_rasters(city["pb"], city["root"]).keys
 
     key = composite_raster_key(_LAYER_KEY, 2)
     assert key in keys
@@ -384,7 +361,7 @@ def test_composite_band_is_a_hard_link(city: dict[str, Any]) -> None:
 def test_a_broken_composite_never_blocks_the_grid(city: dict[str, Any]) -> None:
     _seed_composite(city, bands=None)  # a sentinel that lacks ``bands``
 
-    keys = publish_rasters(city["pb"], city["root"])
+    keys = publish_rasters(city["pb"], city["root"]).keys
 
     assert keys == _grid_keys(city)
     assert {p.stem for p in rasters_dir(city["root"]).iterdir()} == keys
@@ -400,7 +377,7 @@ def test_a_failed_link_never_blocks_the_grid(
 
     monkeypatch.setattr(os, "link", other_filesystem)
 
-    keys = publish_rasters(city["pb"], city["root"])
+    keys = publish_rasters(city["pb"], city["root"]).keys
 
     assert keys == _grid_keys(city)
     assert {p.stem for p in rasters_dir(city["root"]).glob("*.tif")} == keys
@@ -419,7 +396,7 @@ def test_a_failed_grid_raster_never_blocks_the_others(
 
     monkeypatch.setattr(rasters, "_write", failing)
 
-    keys = publish_rasters(city["pb"], city["root"])
+    keys = publish_rasters(city["pb"], city["root"]).keys
 
     assert keys == _grid_keys(city) - {broken}
     assert {p.stem for p in rasters_dir(city["root"]).glob("*.tif")} == keys
@@ -438,14 +415,19 @@ def test_key_changes_with_format_version(
     assert grid_raster_key(city["pb"], None, attribute="population_total") != population
 
 
+def _served(city: dict[str, Any], **kwargs: Any) -> Any:
+    return served_manifest(
+        build_layers_manifest(city["pb"], project_id=city["project_id"], **kwargs),
+        artifact_root=city["root"],
+    )
+
+
 def test_population_and_composites_carry_tilejson_urls(city: dict[str, Any]) -> None:
     _seed_composite(city)
     publish_rasters(city["pb"], city["root"])
     pid = city["project_id"]
 
-    manifest = build_layers_manifest(
-        city["pb"], project_id=pid, artifact_root=city["root"]
-    )
+    manifest = _served(city)
 
     by_slug = {entry.type_slug: entry for entry in manifest.layers}
     population = grid_raster_key(city["pb"], None, attribute="population_total")
@@ -458,87 +440,74 @@ def test_population_and_composites_carry_tilejson_urls(city: dict[str, Any]) -> 
     )
 
 
-def test_cached_manifest_follows_the_rasters_on_disk(city: dict[str, Any]) -> None:
-    """The manifest cache is keyed by data-prep generation, but rasters land and go
-    under it: an indicator-only run publishes them, a prune removes them."""
+def test_a_scenario_manifest_lists_no_raster_layer(city: dict[str, Any]) -> None:
+    """The rasters are the baseline's (scenarios are parked): a scenario's map has
+    no Population or composite to draw, so it does not list them."""
     _seed_composite(city)
-    root, pid = city["root"], city["project_id"]
-    generation = MapGeneration(
-        config_hash="a" * 64, apply_run_id=uuid4(), schema_version="b" * 12
+    publish_rasters(city["pb"], city["root"])
+    scenario_id = city["pb"].scenario.create_scenario(
+        project_id=city["project_id"],
+        name="s",
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
     )
 
-    def cache() -> dict[str, Any]:
-        return build_layers_manifest(
-            city["pb"], project_id=pid, artifact_root=root, generation=generation
-        ).model_dump(mode="json")
+    manifest = _served(city, scenario_id=scenario_id)
 
-    def miss(cached: dict[str, Any]) -> str | None:
-        return manifest_cache_miss(cached, generation, None, artifact_root=root)
+    slugs = {entry.type_slug for entry in manifest.layers}
+    assert "region" in slugs
+    assert not {"grid_cell", "ndvi_year"} & slugs
+    assert all(entry.raster_url is None for entry in manifest.layers)
 
-    before = cache()
-    assert miss(before) is None
-    keys = publish_rasters(city["pb"], city["root"])
-    assert miss(before) == "rasters_changed"
 
-    after = cache()
-    assert miss(after) is None
+def test_a_cached_manifest_serves_the_rasters_on_disk(city: dict[str, Any]) -> None:
+    """The manifest cache is keyed by data-prep generation, but rasters land and go
+    under it: an indicator-only run publishes them, a prune removes them. The cached
+    manifest needs no project DB to follow them, so it does while a run holds it."""
+    _seed_composite(city)
+    root, pid = city["root"], city["project_id"]
+    cached = MaterializedLayersManifest.model_validate(
+        build_layers_manifest(city["pb"], project_id=pid).model_dump(mode="json")
+    )
+
+    def urls() -> dict[str, str | None]:
+        served = served_manifest(cached, artifact_root=root)
+        return {layer.type_slug: layer.raster_url for layer in served.layers}
+
+    # nothing written yet: Population listed without a URL, the composite not
+    assert urls() == {"region": None, "grid_cell": None}
+    keys = publish_rasters(city["pb"], city["root"]).keys
     population = grid_raster_key(city["pb"], None, attribute="population_total")
-    by_slug = {layer["type_slug"]: layer for layer in after["layers"]}
-    assert by_slug["grid_cell"]["raster_url"].endswith(f"/{population}.json")
-    assert by_slug["ndvi_year"]["raster_url"] is not None
+    composite = composite_raster_key(_LAYER_KEY, 2)
+    assert urls() == {
+        "region": None,
+        "grid_cell": f"/api/v1/projects/{pid}/rasters/{population}.json",
+        "ndvi_year": f"/api/v1/projects/{pid}/rasters/{composite}.json",
+    }
 
     assert population is not None
-    prune_rasters(root, keys - {population})
-    assert miss(after) == "rasters_changed"
-    rebuilt = cache()
-    assert miss(rebuilt) is None
-    assert {layer["type_slug"]: layer for layer in rebuilt["layers"]}["grid_cell"][
-        "raster_url"
-    ] is None
+    prune_rasters(root, RasterKeys(keys - {population, composite}, complete=True))
+    assert urls() == {"region": None, "grid_cell": None}
 
 
-def _map_indicators(
-    city: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> dict[str, Any]:
-    """The workspace's map indicators, one computed descriptor per seeded set."""
+def _map_indicators(city: dict[str, Any], tmp_path: Path) -> dict[str, Any]:
+    """The workspace's map indicators, one computed descriptor per seeded set, by
+    the name it was seeded under."""
     from ghsci.api import workspace
-    from ghsci.api.indicator_service import IndicatorListItem, IndicatorListResponse
+    from ghsci.testing import make_project_config
     from tests._support.workflow_plane import (
         attach_workflow_plane,
         make_control_plane,
+        publish_data_preparation,
         register_project,
     )
 
-    items = [
-        IndicatorListItem(
-            slug=slug,
-            name=slug,
-            result_grain="grid_cell",
-            computation_kind="direct",
-            value_type="numeric",
-            unit=unit,
-            aggregation_method=method,
-            execution_order=0,
-            computed=True,
-            result_set_id=city["sets"][slug],
-            network_mode=_MODE,
-        )
-        for slug, (unit, method, _) in _RULES.items()
-    ]
-    monkeypatch.setattr(
-        workspace,
-        "build_indicator_list",
-        lambda **_: IndicatorListResponse(
-            items=items,
-            indicators_total=len(items),
-            indicators_computed=len(items),
-            ingested=True,
-            network_mode=_MODE,
-        ),
-    )
     plane = make_control_plane(tmp_path)
     pid = ProjectId(city["project_id"])
     register_project(plane, pid)
+    snapshot = plane.project_config.create_snapshot(
+        pid, make_project_config(), source="api", code_version="t"
+    )
+    publish_data_preparation(plane, str(pid), config_snapshot_id=str(snapshot.id))
     app = attach_workflow_plane(SimpleNamespace(state=SimpleNamespace()))
     manifest = workspace.build_workspace_manifest(
         backend=city["backend"],
@@ -548,15 +517,16 @@ def _map_indicators(
         project_backend_factory=lambda: city["pb"],
         artifact_root=city["root"],
     )
-    return {item.slug: item for item in manifest.map_indicators.items}
+    by_slug = {item.slug: item for item in manifest.map_indicators.items}
+    return {name: by_slug[slug] for name, (slug, _) in _RULES.items()}
 
 
 def test_grid_indicator_descriptor_carries_raster_url_when_file_exists(
-    city: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    city: dict[str, Any], tmp_path: Path
 ) -> None:
     publish_rasters(city["pb"], city["root"])
 
-    items = _map_indicators(city, tmp_path, monkeypatch)
+    items = _map_indicators(city, tmp_path)
 
     pid = city["project_id"]
     for slug in ("t_count", "t_weighted", "t_mean"):
@@ -567,9 +537,9 @@ def test_grid_indicator_descriptor_carries_raster_url_when_file_exists(
 
 
 def test_descriptor_has_no_raster_url_before_the_file_exists(
-    city: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    city: dict[str, Any], tmp_path: Path
 ) -> None:
-    items = _map_indicators(city, tmp_path, monkeypatch)
+    items = _map_indicators(city, tmp_path)
 
     assert {item.raster_url for item in items.values()} == {None}
 
@@ -646,33 +616,131 @@ def _stray_files(city: dict[str, Any]) -> tuple[Path, Path]:
 
 
 def test_superseded_raster_is_pruned_after_rerun(city: dict[str, Any]) -> None:
-    keys = publish_rasters(city["pb"], city["root"])
+    published = publish_rasters(city["pb"], city["root"])
     stale, leftover = _stray_files(city)
 
-    assert prune_rasters(city["root"], keys, dry_run=True) == 110
+    assert prune_rasters(city["root"], published, dry_run=True) == 110
     assert stale.exists() and leftover.exists()
 
-    assert prune_rasters(city["root"], keys) == 110
+    assert prune_rasters(city["root"], published) == 110
     assert not stale.exists() and not leftover.exists()
-    assert {p.stem for p in rasters_dir(city["root"]).iterdir()} == keys
+    assert {p.stem for p in rasters_dir(city["root"]).iterdir()} == published.keys
 
 
 def test_current_keys_cover_every_published_file(city: dict[str, Any]) -> None:
     _seed_composite(city)
     published = publish_rasters(city["pb"], city["root"])
+    current = current_raster_keys(city["pb"])
 
-    assert published <= current_raster_keys(city["pb"])
+    assert published.complete and current.complete
+    assert published.keys <= current.keys
 
 
 def test_pruning_a_composite_link_keeps_the_loader_file(city: dict[str, Any]) -> None:
     loader_file = _seed_composite(city)
     inode = os.stat(loader_file).st_ino
-    keys = publish_rasters(city["pb"], city["root"])
+    keys = publish_rasters(city["pb"], city["root"]).keys
     link = _path(city, composite_raster_key(_LAYER_KEY, 2))
     assert link.exists()
 
-    freed = prune_rasters(city["root"], keys - {composite_raster_key(_LAYER_KEY, 2)})
+    freed = prune_rasters(
+        city["root"],
+        RasterKeys(keys - {composite_raster_key(_LAYER_KEY, 2)}, complete=True),
+    )
 
     assert not link.exists()
     assert freed == 0  # the loader's file still holds the bytes
     assert os.stat(loader_file).st_ino == inode
+
+
+def test_a_failed_key_lookup_prunes_nothing(
+    city: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A layer whose key cannot be found may still be current: the prune keeps
+    every file rather than delete one the map draws."""
+    _seed_composite(city)
+    published = publish_rasters(city["pb"], city["root"]).keys
+    stale, _ = _stray_files(city)
+    catalog = city["pb"].indicator_catalog
+    get = catalog.get
+
+    def no_mean(slug: str) -> Any:
+        if slug == _RULES["t_mean"][0]:
+            raise RuntimeError("catalog unreadable")
+        return get(slug)
+
+    monkeypatch.setattr(catalog, "get", no_mean)
+
+    assert prune_rasters(city["root"], current_raster_keys(city["pb"])) == 0
+    assert prune_rasters(city["root"], publish_rasters(city["pb"], city["root"])) == 0
+    assert published <= {p.stem for p in rasters_dir(city["root"]).glob("*.tif")}
+    assert stale.exists()
+
+
+def test_a_failed_composite_lookup_prunes_nothing(
+    city: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_composite(city)
+    publish_rasters(city["pb"], city["root"])
+    link = _path(city, composite_raster_key(_LAYER_KEY, 2))
+    feature = city["pb"].feature
+    list_current = feature.list_current_features
+
+    def unreadable(**kwargs: Any) -> Any:
+        if kwargs.get("feature_type_slug") == "ndvi_year":
+            raise RuntimeError("feature table unreadable")
+        return list_current(**kwargs)
+
+    monkeypatch.setattr(feature, "list_current_features", unreadable)
+
+    assert prune_rasters(city["root"], current_raster_keys(city["pb"])) == 0
+    assert link.exists()
+
+
+def test_a_file_another_prune_removed_frees_nothing(city: dict[str, Any]) -> None:
+    published = publish_rasters(city["pb"], city["root"])
+    stale, leftover = _stray_files(city)
+    real_glob = Path.glob
+
+    def racing(self: Path, pattern: str) -> Any:
+        found = list(real_glob(self, pattern))
+        for path in found:
+            if path == stale:
+                path.unlink()  # another prune got there first
+        return iter(found)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Path, "glob", racing)
+        assert prune_rasters(city["root"], published) == 10  # the leftover only
+    assert not leftover.exists()
+
+
+def test_publication_reads_the_population_digest_once(
+    city: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    observation = city["pb"].observation
+    digest = observation.digest_current_observations
+    reads: list[str] = []
+
+    def counted(*, attribute_key: str, feature_type_slug: str) -> str:
+        reads.append(attribute_key)
+        return digest(attribute_key=attribute_key, feature_type_slug=feature_type_slug)
+
+    monkeypatch.setattr(observation, "digest_current_observations", counted)
+
+    publish_rasters(city["pb"], city["root"])
+
+    assert reads.count("population_total") == 1
+
+
+def test_a_lattice_with_no_cell_is_an_invariant_error() -> None:
+    from ghsci.orchestration.rasters import _Cells
+    from ghsci.spatial.lattice import Lattice
+    from ghsci.storage.errors import OrchestrationInvariantError
+
+    empty = SimpleNamespace(
+        feature=SimpleNamespace(list_current_feature_attribute=lambda **_: {})
+    )
+
+    with pytest.raises(OrchestrationInvariantError, match="no current cell"):
+        _Cells.read(empty, Lattice("EPSG:32631", (1.0, 0.0, 0.0, 0.0, -1.0, 0.0)))  # type: ignore[arg-type]

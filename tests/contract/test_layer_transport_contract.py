@@ -18,7 +18,7 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.api.layers_service import build_layers_manifest
+from ghsci.api.layers_service import build_layers_manifest, served_manifest
 from ghsci.api.map_generation import MapGeneration
 from ghsci.orchestration.rasters import rasters_dir
 from ghsci.spatial.layer_registry import MAX_TILE_ZOOM
@@ -273,9 +273,7 @@ def test_geojson_include_observations_merges_choropleth_value(
 def test_build_layers_manifest_parity(project_backend: Any, tmp_path: Path) -> None:
     backend = project_backend
     _seed(backend)
-    manifest = build_layers_manifest(
-        backend, project_id=ProjectId(uuid4()), artifact_root=tmp_path
-    )
+    manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
     by_slug = {entry.type_slug: entry for entry in manifest.layers}
     assert set(by_slug) == {"region", "grid_cell"}
     assert by_slug["grid_cell"].transport == "raster"
@@ -339,8 +337,8 @@ def test_manifest_lists_a_raster_layer_only_when_it_has_a_file(
         slug="landsat_hot_season",
         facts={"path": None, "layer_key": None, "reason": "no_scenes"},
     )
-    manifest = build_layers_manifest(
-        backend, project_id=project_id, artifact_root=tmp_path
+    manifest = served_manifest(
+        build_layers_manifest(backend, project_id=project_id), artifact_root=tmp_path
     )
     by_slug = {entry.type_slug: entry for entry in manifest.layers}
     assert set(by_slug) == {"region", "grid_cell", "ndvi_year"}
@@ -413,7 +411,6 @@ def test_manifest_prefers_matching_pmtiles_generation(
         backend,
         project_id=ProjectId(uuid4()),
         generation=generation,
-        artifact_root=tmp_path,
     )
     [layer] = manifest.layers
     assert layer.transport == "mvt"
@@ -464,7 +461,6 @@ def test_manifest_advertises_the_archive_revision_published_on_disk(
             project_id=ProjectId(uuid4()),
             generation=generation,
             tile_revisions=tile_revisions,
-            artifact_root=tmp_path,
         )
         [layer] = manifest.layers
         return layer
@@ -493,9 +489,7 @@ def test_grid_cell_has_no_vector_tile_url(
     _seed(backend)
     monkeypatch.setattr(layers_service, "GEOJSON_MAX_FEATURES", 1)
 
-    manifest = build_layers_manifest(
-        backend, project_id=ProjectId(uuid4()), artifact_root=tmp_path
-    )
+    manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
     grid = {entry.type_slug: entry for entry in manifest.layers}["grid_cell"]
     assert grid.transport == "raster"
     assert grid.geojson_url is None
@@ -537,7 +531,6 @@ def test_an_archive_the_build_does_not_make_is_never_advertised(
         project_id=ProjectId(uuid4()),
         generation=generation,
         tile_revisions={"grid_cell": revision},
-        artifact_root=tmp_path,
     )
     grid = {entry.type_slug: entry for entry in manifest.layers}["grid_cell"]
     assert grid.pmtiles_url is None
@@ -554,9 +547,7 @@ def test_manifest_zoom_ceiling_without_an_archive(
     _seed(backend)
     _seed_sample_point(backend)
 
-    manifest = build_layers_manifest(
-        backend, project_id=ProjectId(uuid4()), artifact_root=tmp_path
-    )
+    manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
     by_slug = {entry.type_slug: entry for entry in manifest.layers}
     assert by_slug["sample_point"].transport == "mvt"
     assert by_slug["sample_point"].maxzoom == MAX_TILE_ZOOM
@@ -592,7 +583,6 @@ def test_manifest_states_no_ceiling_for_an_archive_missing_zoom_metadata(
         backend,
         project_id=ProjectId(uuid4()),
         generation=generation,
-        artifact_root=tmp_path,
     )
     [layer] = manifest.layers
     assert layer.pmtiles_url is not None
@@ -623,9 +613,7 @@ def test_manifest_choropleth_stats(project_backend: Any, tmp_path: Path) -> None
             for i, value in enumerate((10.0, 200.0))
         ]
     )
-    manifest = build_layers_manifest(
-        backend, project_id=ProjectId(uuid4()), artifact_root=tmp_path
-    )
+    manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
     stats = {e.type_slug: e for e in manifest.layers}["grid_cell"].choropleth_stats
     assert stats is not None
     assert stats.attribute == "population_total"

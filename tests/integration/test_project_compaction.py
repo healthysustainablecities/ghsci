@@ -227,30 +227,36 @@ def test_reclaim_project_space_end_to_end(tmp_path: Path) -> None:
 
 
 def test_reclaim_reports_raster_bytes(tmp_path: Path) -> None:
-    """A raster no current result set names is reclaimed, and counted; the dry run
-    reports the same bytes and removes nothing."""
+    """A raster no current result set names is reclaimed, and counted, while every
+    current one stays; the dry run reports the same bytes and removes nothing."""
     from ghsci.api.maintenance_service import reclaim_project_space
+    from ghsci.orchestration.rasters import publish_rasters
     from ghsci.storage.project_lifecycle import ProjectLifecycle
     from tests._support.workflow_plane import make_control_plane
+    from tests.integration.test_raster_publication import _seed_grid, _seed_results
 
     plane = make_control_plane(tmp_path)
 
     with open_backend("duckdb", tmp_path) as backend:
         opened = open_project(backend)
-        directory = (
-            ProjectLifecycle(backend._deployment).artifacts_dir(  # noqa: SLF001
-                ProjectId(opened.project_id)
-            )
-            / "rasters"
+        artifacts = ProjectLifecycle(backend._deployment).artifacts_dir(  # noqa: SLF001
+            ProjectId(opened.project_id)
         )
-        directory.mkdir(parents=True)
+        _seed_grid(opened.backend, tmp_path)
+        _seed_results(opened.backend)
+        current = publish_rasters(opened.backend, artifacts).keys
+        assert current
+        directory = artifacts / "rasters"
         stale = directory / f"{'0' * 64}.tif"
         stale.write_bytes(b"x" * 100)
 
+        def on_disk() -> set[str]:
+            return {path.stem for path in directory.glob("*.tif")}
+
         preview = reclaim_project_space(backend, plane, opened.project_id, dry_run=True)
         assert preview.raster_bytes_pruned == 100
-        assert stale.exists()
+        assert on_disk() == current | {stale.stem}
 
         report = reclaim_project_space(backend, plane, opened.project_id, dry_run=False)
         assert report.raster_bytes_pruned == 100
-        assert not stale.exists()
+        assert on_disk() == current

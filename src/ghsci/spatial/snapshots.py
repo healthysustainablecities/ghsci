@@ -63,10 +63,11 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 from uuid import uuid4
 
 from ghsci._hashing import sha256_file, tagged_digest
+from ghsci.domain import NetworkProfile
 from ghsci.loaders.builtins._custom_area_file import FILE_OVERLAPS_ATTRIBUTE
 from ghsci.spatial._publish import durable_link, durable_replace
 from ghsci.spatial.geoparquet import (
@@ -77,6 +78,7 @@ from ghsci.spatial.geoparquet import (
 from ghsci.spatial.pmtiles import layer_inputs
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.file_asset import FileAssetRow
+from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
 
 _log = logging.getLogger("ghsci.spatial.snapshots")
 
@@ -232,13 +234,27 @@ def _scope_table(project_backend: ProjectBackend) -> Any:
     return pa.table({"feature_id": ids, "type_slug": grains})
 
 
+def published_baseline_result_sets(
+    project_backend: ProjectBackend,
+) -> list[IndicatorResultSetRow]:
+    """The baseline result sets a public surface serves: the published set of
+    every slug, for every travel mode and the mode-less ones (the adapters match
+    the mode ``IS NOT DISTINCT FROM``)."""
+    sets = project_backend.indicator_result
+    return [
+        result_set
+        for mode in (*get_args(NetworkProfile), None)
+        for result_set in sets.current_succeeded_sets_by_slug(
+            network_mode=mode
+        ).values()
+    ]
+
+
 def _results_identity(project_backend: ProjectBackend) -> str:
     """What ``indicator_results.parquet`` is written from: the current baseline
     result sets of every travel mode (the file holds them all). A set's rows
     never change once it succeeded, and the file carries its id, so the ids
     are the file."""
-    from ghsci.indicators.reporting_scope import published_baseline_result_sets
-
     ids = sorted(
         str(result_set.id)
         for result_set in published_baseline_result_sets(project_backend)
@@ -487,5 +503,6 @@ __all__ = [
     "SnapshotPhase",
     "materialize_generation_snapshots",
     "prune_old_generations",
+    "published_baseline_result_sets",
     "snapshots_root",
 ]

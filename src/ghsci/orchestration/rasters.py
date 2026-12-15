@@ -13,11 +13,11 @@ import errno
 import logging
 import math
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import cache, partial
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID, uuid4
 
 import numpy as np
@@ -25,14 +25,15 @@ import rasterio
 from rasterio.transform import Affine
 
 from ghsci._hashing import tagged_digest
-from ghsci.indicators.reporting_scope import (
-    published_baseline_result_sets,
-    reporting_scope_feature_ids,
-)
+from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.spatial._publish import durable_link, durable_replace
 from ghsci.spatial.lattice import Lattice, grid_lattice
 from ghsci.spatial.layer_registry import LAYER_REGISTRY
 from ghsci.spatial.pmtiles import scope_digest
+from ghsci.spatial.snapshots import published_baseline_result_sets
+from ghsci.storage.errors import OrchestrationInvariantError
+from ghsci.storage.ids import IndicatorResultSetId
+from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.feature import BlockRule, block_rule
 
 #: Bump whenever the writer, the encoding or the block rule changes: every key moves.
@@ -66,16 +67,14 @@ class _KeyBase:
     population: str
 
     @classmethod
-    def read(cls, project_backend: Any) -> _KeyBase | None:
+    def read(cls, project_backend: ProjectBackend) -> _KeyBase | None:
         lattice = grid_lattice(project_backend)
         if lattice is None:
             return None
         return cls(
             lattice=lattice,
             scope=scope_digest(project_backend, GRID),
-            population=project_backend.observation.digest_current_observations(
-                attribute_key=POPULATION, feature_type_slug=GRID
-            ),
+            population=_attribute_digest(project_backend, POPULATION),
         )
 
     def key(self, identity: Any, rule: BlockRule) -> str:
@@ -89,18 +88,24 @@ class _KeyBase:
             self.population if rule == "weighted" else None,
         )
 
+    def attribute_key(self, attribute: str, digest: str) -> str:
+        """The key of the ``grid_cell`` observation ``attribute``, whose current
+        values digest to ``digest``."""
+        return self.key([attribute, digest], _ATTRIBUTE_RULE)
 
-def _attribute_identity(project_backend: Any, attribute: str) -> list[str]:
-    return [
-        attribute,
-        project_backend.observation.digest_current_observations(
-            attribute_key=attribute, feature_type_slug=GRID
-        ),
-    ]
+    @property
+    def population_key(self) -> str:
+        return self.attribute_key(POPULATION, self.population)
+
+
+def _attribute_digest(project_backend: ProjectBackend, attribute: str) -> str:
+    return project_backend.observation.digest_current_observations(
+        attribute_key=attribute, feature_type_slug=GRID
+    )
 
 
 def grid_raster_key(
-    project_backend: Any,
+    project_backend: ProjectBackend,
     result_set_id: UUID | None,
     *,
     attribute: str | None = None,
@@ -113,18 +118,20 @@ def grid_raster_key(
         base = _KeyBase.read(project_backend)
         if base is None:
             return None
-        return base.key(
-            _attribute_identity(project_backend, attribute), _ATTRIBUTE_RULE
+        return base.attribute_key(
+            attribute, _attribute_digest(project_backend, attribute)
         )
     assert result_set_id is not None
-    result_set = project_backend.indicator_result.get_result_set(result_set_id)
+    result_set = project_backend.indicator_result.get_result_set(
+        IndicatorResultSetId(result_set_id)
+    )
     definition = project_backend.indicator_catalog.get(result_set.indicator_slug)
     rule = block_rule(definition.unit, definition.aggregation_method)
     return grid_raster_keys(project_backend, {result_set_id: rule}).get(result_set_id)
 
 
 def grid_raster_keys(
-    project_backend: Any, rules: Mapping[UUID, BlockRule]
+    project_backend: ProjectBackend, rules: Mapping[UUID, BlockRule]
 ) -> dict[UUID, str]:
     """The key of the grid raster of each result set, given its block rule: what
     every key shares is read once. Empty with no lattice."""
@@ -146,7 +153,7 @@ class _Cells:
     transform: Affine
 
     @classmethod
-    def read(cls, project_backend: Any, lattice: Lattice) -> _Cells:
+    def read(cls, project_backend: ProjectBackend, lattice: Lattice) -> _Cells:
         feature = project_backend.feature
         rows = feature.list_current_feature_attribute(
             feature_type_slug=GRID, attribute_key="row"
@@ -155,10 +162,14 @@ class _Cells:
             feature_type_slug=GRID, attribute_key="col"
         )
         cells = {
-            fid: (int(rows[fid]), int(col))
+            fid: (int(row), int(col))
             for fid, col in cols.items()
-            if col is not None and rows.get(fid) is not None
+            if col is not None and (row := rows.get(fid)) is not None
         }
+        if not cells:
+            raise OrchestrationInvariantError(
+                "the grid's lattice is recorded but no current cell has a row and col"
+            )
         row0 = min(r for r, _ in cells.values())
         col0 = min(c for _, c in cells.values())
         height = max(r for r, _ in cells.values()) - row0 + 1
@@ -242,7 +253,7 @@ def _link_composite(source: Path, destination: Path) -> None:
 
 
 def composite_raster_source(
-    project_backend: Any, slug: str, raster_band: str
+    project_backend: ProjectBackend, slug: str, raster_band: str
 ) -> tuple[str, Path] | None:
     """The key of band ``raster_band`` of the composite layer ``slug``, and its
     loader's file; ``None`` when the layer found no scene or lists no such band."""
@@ -263,9 +274,22 @@ def composite_raster_source(
     return composite_raster_key(str(layer_key), band), Path(path)
 
 
-def _composite_sources(project_backend: Any) -> Iterator[tuple[str, str, Path]]:
-    """``(layer, key, loader file)`` of each composite band the map shows. A layer
-    that cannot be read is logged and skipped: one never blocks the others."""
+class RasterKeys(NamedTuple):
+    """Raster keys, and whether every layer's was found. A layer whose lookup failed
+    may still have its file, so a prune trusts only a ``complete`` set."""
+
+    keys: set[str]
+    complete: bool
+
+
+def _composite_sources(
+    project_backend: ProjectBackend,
+) -> tuple[list[tuple[str, str, Path]], bool]:
+    """``(layer, key, loader file)`` of each composite band the map shows, and
+    whether every layer was read. A layer that cannot be read is logged and
+    skipped: one never blocks the others."""
+    sources: list[tuple[str, str, Path]] = []
+    complete = True
     for slug, style in LAYER_REGISTRY.items():
         if style.raster_band is None:
             continue
@@ -273,12 +297,14 @@ def _composite_sources(project_backend: Any) -> Iterator[tuple[str, str, Path]]:
             source = composite_raster_source(project_backend, slug, style.raster_band)
         except Exception:  # noqa: BLE001 - one layer never blocks the others
             _log.exception("composite raster %s not found", slug)
+            complete = False
             continue
         if source is not None:
-            yield slug, *source
+            sources.append((slug, *source))
+    return sources, complete
 
 
-def _read_population(project_backend: Any) -> dict[Any, float | None]:
+def _read_population(project_backend: ProjectBackend) -> dict[Any, float | None]:
     values: dict[Any, float | None] = project_backend.observation.list_current_values(
         attribute_key=POPULATION, feature_type_slug=GRID
     )
@@ -288,17 +314,21 @@ def _read_population(project_backend: Any) -> dict[Any, float | None]:
 _Wanted = tuple[str, str, BlockRule, Callable[[], dict[Any, float | None]]]
 
 
-def _grid_wanted(project_backend: Any, base: _KeyBase) -> list[_Wanted]:
+def _grid_wanted(
+    project_backend: ProjectBackend, base: _KeyBase
+) -> tuple[list[_Wanted], bool]:
     """(what it is, key, rule, how to read the values) of every grid raster the map
-    shows; the values are read only for a file that is missing."""
+    shows, and whether every layer's key was found; the values are read only for a
+    file that is missing."""
     wanted: list[_Wanted] = [
         (
             POPULATION,
-            base.key(_attribute_identity(project_backend, POPULATION), _ATTRIBUTE_RULE),
+            base.population_key,
             _ATTRIBUTE_RULE,
             partial(_read_population, project_backend),
         )
     ]
+    complete = True
     for result_set in published_baseline_result_sets(project_backend):
         try:
             definition = project_backend.indicator_catalog.get(
@@ -306,6 +336,7 @@ def _grid_wanted(project_backend: Any, base: _KeyBase) -> list[_Wanted]:
             )
         except Exception:  # noqa: BLE001 - one layer never blocks the others
             _log.exception("no definition for %s", result_set.indicator_slug)
+            complete = False
             continue
         if definition.result_grain != GRID:
             continue
@@ -321,28 +352,32 @@ def _grid_wanted(project_backend: Any, base: _KeyBase) -> list[_Wanted]:
                 ),
             )
         )
-    return wanted
+    return wanted, complete
 
 
-def current_raster_keys(project_backend: Any) -> set[str]:
+def current_raster_keys(project_backend: ProjectBackend) -> RasterKeys:
     """Every key the map may draw: the files of ``publish_rasters`` and those of a
     layer with no value yet. Writes nothing, so a caller that must not publish
     (maintenance) can still tell a current file from a superseded one."""
-    keys = {key for _, key, _ in _composite_sources(project_backend)}
+    sources, complete = _composite_sources(project_backend)
+    keys = {key for _, key, _ in sources}
     base = _KeyBase.read(project_backend)
     if base is not None:
-        keys |= {key for _, key, _, _ in _grid_wanted(project_backend, base)}
-    return keys
+        wanted, grid_complete = _grid_wanted(project_backend, base)
+        keys |= {key for _, key, _, _ in wanted}
+        complete &= grid_complete
+    return RasterKeys(keys, complete)
 
 
-def publish_rasters(project_backend: Any, artifact_root: Path) -> set[str]:
+def publish_rasters(project_backend: ProjectBackend, artifact_root: Path) -> RasterKeys:
     """Write the missing grid rasters, link the composite bands, and return every
     current key with a file. A layer with no finite in-scope value has no file and
     no key."""
     directory = rasters_dir(artifact_root)
     directory.mkdir(parents=True, exist_ok=True)
     keys: set[str] = set()
-    for slug, key, source in _composite_sources(project_backend):
+    sources, complete = _composite_sources(project_backend)
+    for slug, key, source in sources:
         try:
             destination = directory / f"{key}.tif"
             if not destination.exists():
@@ -353,7 +388,7 @@ def publish_rasters(project_backend: Any, artifact_root: Path) -> set[str]:
         keys.add(key)
     base = _KeyBase.read(project_backend)
     if base is None:
-        return keys
+        return RasterKeys(keys, complete)
 
     @cache
     def cells() -> _Cells:
@@ -363,7 +398,8 @@ def publish_rasters(project_backend: Any, artifact_root: Path) -> set[str]:
     def population() -> np.ndarray:
         return cells().band(_read_population(project_backend))
 
-    for what, key, rule, read in _grid_wanted(project_backend, base):
+    wanted, grid_complete = _grid_wanted(project_backend, base)
+    for what, key, rule, read in wanted:
         path = directory / f"{key}.tif"
         try:
             if not path.exists():
@@ -376,16 +412,22 @@ def publish_rasters(project_backend: Any, artifact_root: Path) -> set[str]:
             _log.exception("grid raster of %s not published", what)
             continue
         keys.add(key)
-    return keys
+    return RasterKeys(keys, complete and grid_complete)
 
 
-def prune_rasters(artifact_root: Path, keep: set[str], *, dry_run: bool = False) -> int:
+def prune_rasters(
+    artifact_root: Path, keep: RasterKeys, *, dry_run: bool = False
+) -> int:
     """Remove the rasters not in ``keep``, and the temporary files of a write that
     died; the bytes freed. A composite is a hard link: removing it frees nothing
-    while its loader's file stands, and never touches that file."""
+    while its loader's file stands, and never touches that file. An incomplete
+    ``keep`` removes nothing: a layer whose key was not found may be current."""
+    if not keep.complete:
+        _log.warning("a raster key lookup failed: rasters not pruned")
+        return 0
     freed = 0
     for path in rasters_dir(artifact_root).glob("*.tif"):
-        if path.stem in keep:
+        if path.stem in keep.keys:
             continue
         freed += _remove(path, dry_run)
     for path in rasters_dir(artifact_root).glob(".*.tmp"):
@@ -394,14 +436,19 @@ def prune_rasters(artifact_root: Path, keep: set[str], *, dry_run: bool = False)
 
 
 def _remove(path: Path, dry_run: bool) -> int:
-    stat = path.stat()
-    if not dry_run:
-        path.unlink()
+    """The bytes ``path`` frees; 0 if another prune removed it first."""
+    try:
+        stat = path.stat()
+        if not dry_run:
+            path.unlink()
+    except FileNotFoundError:
+        return 0
     return stat.st_size if stat.st_nlink == 1 else 0
 
 
 __all__ = [
     "RASTER_FORMAT_VERSION",
+    "RasterKeys",
     "composite_raster_key",
     "composite_raster_source",
     "current_raster_keys",
