@@ -13,11 +13,13 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
+from uuid import UUID
 
 import shapely.wkb
 from shapely.geometry.base import BaseGeometry
 
 from ghsci.loaders.result import LoaderRunResult
+from ghsci.storage.ids import FeatureId
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
@@ -73,6 +75,12 @@ def grid_cells(grid_result: LoaderRunResult) -> list[Any]:
     return [
         f for f in grid_result.applied.get("features", []) if f.type_slug == "grid_cell"
     ]
+
+
+def grid_cell_ids(grid_result: LoaderRunResult) -> list[FeatureId]:
+    """The ids of the project grid's cells, in the grid's order. A grid written in this
+    run gives them as text, one read back as UUIDs."""
+    return [FeatureId(UUID(str(cell.id))) for cell in grid_cells(grid_result)]
 
 
 def population_by_cell(grid_result: LoaderRunResult) -> dict[Any, float]:

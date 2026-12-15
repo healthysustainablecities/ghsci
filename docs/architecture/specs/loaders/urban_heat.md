@@ -37,8 +37,9 @@ expectation_fields:
 ## 1. Purpose
 
 `UrbanHeatLoader` runs legacy's urban heat vulnerability index (GUHVI) on legacy's two
-grids and writes its inputs and results as observations on the project's grid cells and
-the season on the region ([ADR 0019](../../../adr/0019-green-space-and-urban-heat-from-open-imagery.md)).
+grids and writes its inputs and results as layers on the project's grid
+([ADR 0028](../../../adr/0028-grid-values-are-stored-as-raster-files.md)) and the season as
+observations on the region ([ADR 0019](../../../adr/0019-green-space-and-urban-heat-from-open-imagery.md)).
 It has two methods, both legacy's: `legacy_ee` (Earth Engine, legacy's own data, the
 default) and `legacy_open` (the same method on open copies of the data). The code is
 `ghsci.loaders.builtins._urban_heat_legacy`.
@@ -58,19 +59,19 @@ by [`LandsatHotSeasonLoader`](landsat_hot_season.md) and
 - **Standardized contract** — `raster_v1`
 - **Required upstreams** — `region`, `raster_grid`, `heat_season`, `landsat_hot_season`,
   `s2_hot_season`
-- **Produces** — no features or relationships. On grid cells legacy's ten inputs:
+- **Produces** — no features or relationships. As grid layers legacy's ten inputs:
   `lst_c` (°C), `albedo`, `ndvi_hot`, `ndbi`, `lcz_rank` (1 to 17), `pop_density` (people
   per km²), `popv_pct` (percent), `cdr`, `shdi` and `imr` (0 to 100, higher meaning more
   deprived); `heat_land_share` (0 to 1); and legacy's five results,
   `legacy_exposure_index`, `legacy_sensitivity_index`, `legacy_adaptive_capability_index`,
-  `legacy_guhvi` (0 to 100) and `legacy_guhvi_class` (its quintile class). On the region
-  `hot_season_start`, `hot_season_end` (text, ISO dates; the end is the day after the
+  `legacy_guhvi` (0 to 100) and `legacy_guhvi_class` (its quintile class). As
+  observations on the region `hot_season_start`, `hot_season_end` (text, ISO dates; the end is the day after the
   season).
 - **Runs when** — every project, under the project's heat method; the data source is
   registered with the `custom` role, as the other derived chain links
 - **Fails how** — optional (`required=False`). An outage fails a layer loader, and this
   step is skipped: it never runs without its layers. An outage of one of its own inputs
-  fails this step. Either way the phase succeeds with a warning, earlier observations stay
+  fails this step. Either way the phase succeeds with a warning, earlier values stay
   current, and the next run tries again
 
 ## 3. Configuration parameters
@@ -159,10 +160,10 @@ The single `derive` step:
 6. A project cell takes the coverage-weighted mean of the legacy cells it touches; the
    class and the zone rank the one covering most of it.
 7. The season is written on the region (`hot_season_start`, `hot_season_end`) and in the
-   lineage of every observation. A cell with no value gets `quality_flag="null"`. A key
+   lineage of every observation and layer. A cell with no value is null. A key
    with no value in any cell is not written, and what an earlier run wrote for it is
-   retired (`retired_observation_scopes`): these rows sit on features other loaders keep,
-   so nothing else would.
+   removed (`retired_observation_scopes`): the grid is another loader's, so nothing
+   else would.
 
 `details_json` holds the method, the metric CRS, the scale, the window (`hot_season`),
 the inputs read (under `legacy_open` WorldPop's and GRDI's details too), the composites'

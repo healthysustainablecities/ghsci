@@ -125,10 +125,11 @@ class CuratedWriteBatch(BaseModel):
     """The values on the grid, one write per key (ADR 0028)."""
     retired_observation_scopes: list[tuple[str, str]] = []
     """``(feature type, attribute key)`` this run leaves with no current value. An
-    empty batch replaces nothing, so a loader whose rows sit on features other loaders
-    keep must say so when a run finds nothing. The apply retires these keys, and the
-    output manifest digests these scopes, which is what proves the emptiness to a later
-    reuse."""
+    empty batch replaces nothing, so a loader whose values sit on features other loaders
+    keep must say so when a run finds nothing. A scope on the grid removes that key's
+    layer and nothing else. A scope elsewhere retires the key's observations on every
+    kind of place, and leaves its layer. The output manifest digests these scopes, which
+    is what proves the emptiness to a later reuse."""
     # Run-level diagnostics/provenance. Persisted on ingestion_run, never copied
     # into every feature or observation.
     details_json: dict[str, Any] = Field(default_factory=dict)

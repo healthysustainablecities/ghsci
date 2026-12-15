@@ -223,11 +223,16 @@ class ColumnarCuratedBatch:
 
 def batch_counts(
     batch: CuratedWriteBatch | ColumnarCuratedBatch,
-) -> tuple[int, int, int]:
-    """(features, observations, relationships) for either batch form."""
+) -> tuple[int, int, int, int]:
+    """(features, observations, relationships, grid layers) for either batch form."""
     if isinstance(batch, ColumnarCuratedBatch):
-        return batch.n_features, batch.n_observations, batch.n_relationships
-    return len(batch.features), len(batch.observations), len(batch.relationships)
+        return batch.n_features, batch.n_observations, batch.n_relationships, 0
+    return (
+        len(batch.features),
+        len(batch.observations),
+        len(batch.relationships),
+        len(batch.grid_layers),
+    )
 
 
 def apply_filters_columnar(

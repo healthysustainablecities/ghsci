@@ -59,7 +59,9 @@ def _register() -> None:
         valid_max=1000.0,
         aggregation_method="mean",
         inputs={
-            "obs": ObservationInput(attribute_key="raw", feature_type_slug="grid_cell")
+            "obs": ObservationInput(
+                attribute_key="population_total", feature_type_slug="grid_cell"
+            )
         },
     )
     def upstream(
@@ -171,7 +173,7 @@ def _seed(backend: Any) -> dict[str, Any]:
         [
             ObservationWrite(
                 feature_id=c.id,
-                attribute_key="raw",
+                attribute_key="population_total",
                 value_type="numeric",
                 value_numeric=10.0 * (i + 1),
                 source_id=src.id,

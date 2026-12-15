@@ -11,6 +11,7 @@ Pins the three behaviours that make the cheap path safe AND fast:
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from ghsci.storage.ids import ProjectId
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.grid import layer_write
 from tests._support.progress import plane_progress
 from tests._support.real_chain import (
     POPULATION_DENSITY_SLUGS,
@@ -152,3 +154,55 @@ def test_observation_value_change_forces_a_full_recompute(
     )
     assert third_rs.id != first_rs.id, "a mutated input must NEVER cache-hit"
     assert "kernel" in third_phases, "the mutation must trigger a real compute"
+
+
+_HEAT = "urban_heat_land_surface_temp_c"
+
+
+def _store_heat(project_backend: Any, value: float, run: str) -> None:
+    """The temperature of every square, as a run of the heat loader named ``run``."""
+    squares = project_backend.feature.list_current_feature_ids(
+        feature_type_slug="grid_cell"
+    )
+    write = layer_write(project_backend, "lst_c", dict.fromkeys(squares, value))
+    project_backend.grid_layers.put(
+        dataclasses.replace(write, lineage_json={"run": run})
+    )
+
+
+@pytest.mark.integration
+def test_equal_values_from_a_new_run_keep_the_indicator(
+    prepared: tuple[Any, Any, ProjectId, Any], tmp_path: Path
+) -> None:
+    _, project_backend, project_id, snap = prepared
+    _store_heat(project_backend, 30.0, "first")
+    first = _worker(project_backend, project_id, snap, tmp_path / "w1").run_indicator(
+        _HEAT
+    )
+    assert project_backend.indicator_result.list_results(first.id)
+    row = project_backend.grid_layers.input("lst_c")
+
+    _store_heat(project_backend, 30.0, "second")
+    assert project_backend.grid_layers.input("lst_c") != row  # a new run's row
+    again = _worker(project_backend, project_id, snap, tmp_path / "w2").run_indicator(
+        _HEAT
+    )
+    assert again.id == first.id
+
+
+@pytest.mark.integration
+def test_a_changed_value_moves_the_reuse_key(
+    prepared: tuple[Any, Any, ProjectId, Any], tmp_path: Path
+) -> None:
+    _, project_backend, project_id, snap = prepared
+
+    def run(value: float, tmp: str) -> Any:
+        _store_heat(project_backend, value, "run")
+        worker = _worker(project_backend, project_id, snap, tmp_path / tmp)
+        return worker.run_indicator(_HEAT)
+
+    first, second = run(30.0, "w1"), run(30.0 + 1e-12, "w2")
+    assert second.id != first.id
+    assert second.input_fingerprint != first.input_fingerprint
+    stored = project_backend.indicator_result.list_results(second.id)
+    assert {row.value_numeric for row in stored} == {30.0 + 1e-12}

@@ -732,21 +732,27 @@ def pinned(
         for result in upstreams.values()
         for f in result.applied.get("features", [])
     }
+    rows = {
+        f"{refs[o.feature_id]}/{o.attribute_key}": [
+            o.value_numeric if o.value_type == "numeric" else o.value_text,
+            o.unit,
+            o.quality_flag,
+            o.lineage_json,
+        ]
+        for o in batch.observations
+    }
+    on_grid = {
+        f"{refs[fid]}/{layer.attribute_key}": [
+            None if np.isnan(value) else float(value),
+            layer.unit,
+            "null" if np.isnan(value) else "ok",
+            layer.lineage_json,
+        ]
+        for layer in batch.grid_layers
+        for fid, value in zip(layer.feature_ids, layer.values, strict=True)
+    }
     return {
-        "observations": dict(
-            sorted(
-                (
-                    f"{refs[o.feature_id]}/{o.attribute_key}",
-                    [
-                        o.value_numeric if o.value_type == "numeric" else o.value_text,
-                        o.unit,
-                        o.quality_flag,
-                        o.lineage_json,
-                    ],
-                )
-                for o in batch.observations
-            )
-        ),
+        "observations": dict(sorted((rows | on_grid).items())),
         "retired": [list(scope) for scope in batch.retired_observation_scopes],
         "details": batch.details_json,
         # without a cache catalog a folder is named by its key's first 16 characters

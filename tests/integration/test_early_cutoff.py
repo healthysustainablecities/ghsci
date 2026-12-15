@@ -112,7 +112,7 @@ def _register_chain() -> None:
         aggregation_method="mean",
         inputs={
             "obs": ObservationInput(
-                attribute_key="cell_metric", feature_type_slug="grid_cell"
+                attribute_key="population_total", feature_type_slug="grid_cell"
             ),
         },
     )
@@ -298,7 +298,7 @@ def project(tmp_path: Path, plane: SqliteControlPlane) -> Iterator[_Project]:
                 )
                 for features, key, values in (
                     (sps, "metric", (4.1, 6.7, 10.3, 20.9)),
-                    (grids, "cell_metric", (3.5, 8.25)),
+                    (grids, "population_total", (3.5, 8.25)),
                 )
                 for feature, value in zip(features, values, strict=True)
             ]

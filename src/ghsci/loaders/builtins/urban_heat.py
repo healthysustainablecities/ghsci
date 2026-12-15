@@ -8,11 +8,12 @@ Legacy's index (branch ``earth-engine``) on legacy's grids, by one of two method
   Search's Sentinel-2, WorldPop, the deployment's GRDI copy, Demuzere et al.'s zone map).
 
 The season is ``heat_season``'s; the two hot-season layers (``hot_season``) are its
-composites. The loader writes on the project's grid cells legacy's ten inputs (``lst_c``,
-``albedo``, ``ndvi_hot``, ``ndbi``, ``lcz_rank``, ``pop_density``, ``popv_pct``,
-``cdr``, ``shdi``, ``imr``), the land share and legacy's five results
-(``LEGACY_RESULT_KEYS``), and on the unbuffered region ``hot_season_start`` and
-``hot_season_end``. A key not written retires what an earlier run wrote for it.
+composites. The loader writes as layers on the project's grid (ADR 0028) legacy's ten
+inputs (``lst_c``, ``albedo``, ``ndvi_hot``, ``ndbi``, ``lcz_rank``, ``pop_density``,
+``popv_pct``, ``cdr``, ``shdi``, ``imr``), the land share and legacy's five results
+(``LEGACY_RESULT_KEYS``), and as observations on the unbuffered region
+``hot_season_start`` and ``hot_season_end``. A key not written retires what an earlier
+run wrote for it.
 
 The loader's own inputs are its sources (``resolve_source_with_context``), one part
 each, and the project's pins. An ordinary run reads what is pinned and fails with
@@ -62,14 +63,18 @@ from ghsci.loaders.types import (
     LoaderContext,
     ResolvedSource,
 )
+from ghsci.storage.grid_layers import GridLayerWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 
 _LOG = logging.getLogger(__name__)
 
-_SEASON_KEYS = ("hot_season_start", "hot_season_end")
-_CELL_KEYS = tuple(key for key, _ in INPUT_COLUMNS.values())
-_RESULT_KEYS = tuple(LEGACY_RESULT_KEYS.values())
-OBSERVATION_KEYS = (*_CELL_KEYS, *_RESULT_KEYS, *_SEASON_KEYS)
+#: The observations on the region, and the layers on the grid.
+SEASON_KEYS = ("hot_season_start", "hot_season_end")
+CELL_KEYS = (
+    *(key for key, _ in INPUT_COLUMNS.values()),
+    *LEGACY_RESULT_KEYS.values(),
+)
+OBSERVATION_KEYS = (*CELL_KEYS, *SEASON_KEYS)
 
 #: The source parts, and the names the Data page credits them by.
 _GRDI, _LCZ = "grdi", "lcz"
@@ -193,8 +198,8 @@ def _lcz_source(selector: str) -> ResolvedSource:
     required=False,
 )
 class UrbanHeatLoader:
-    """The heat index's satellite and population inputs as observations on grid cells
-    and the region (see the module docstring)."""
+    """The heat index and its inputs as layers on the grid, and its season on the
+    region (see the module docstring)."""
 
     @classmethod
     def resolve_runtime_params(
@@ -336,56 +341,52 @@ def _batch(
     season: list[str],
 ) -> CuratedWriteBatch:
     """The season on the region and each column (its unit and per-cell values, in
-    the raster grid's order) on the cells; every cell key not written retired."""
-    cells = _upstreams.grid_cells(upstreams["raster_grid"])
-
-    def obs(feature: Any, attribute: str, **value: Any) -> ObservationWrite:
-        return ObservationWrite(
-            feature_id=feature.id,
+    the raster grid's order) as a layer; every cell key not written retired."""
+    cells = _upstreams.grid_cell_ids(upstreams["raster_grid"])
+    lineage = {"hot_season": season}
+    layers = [
+        GridLayerWrite(
+            attribute_key=key,
+            unit=unit,
+            lineage_json=lineage,
             source_id=ctx.source_id,
             ingestion_run_id=ctx.ingestion_run_id,
-            attribute_key=attribute,
-            valid_from=ctx.started_at,
-            lineage_json={"hot_season": season},
-            **value,
+            feature_ids=cells,
+            values=np.where(np.isfinite(values), values, np.nan),
         )
-
-    out = [
-        obs(region, key, value_type="text", value_text=day)
-        for key, day in zip(_SEASON_KEYS, season, strict=True)
+        for key, (unit, values) in columns.items()
+        if np.isfinite(values).any()
     ]
-    written = []
-    for key, (unit, values) in columns.items():
-        if not np.isfinite(values).any():
-            continue
-        written.append(key)
-        out += [
-            obs(
-                cell,
-                key,
-                value_type="numeric",
-                value_numeric=float(value) if np.isfinite(value) else None,
-                quality_flag="ok" if np.isfinite(value) else "null",
-                unit=unit,
-            )
-            for cell, value in zip(cells, values, strict=True)
-        ]
-    # these rows sit on features other loaders keep: an unwritten key would otherwise
-    # stay current from an earlier run, and keep its indicators scheduled; each
-    # method's keys the other does not write go the same way
+    written = [layer.attribute_key for layer in layers]
     return CuratedWriteBatch(
-        observations=out,
+        observations=[
+            ObservationWrite(
+                feature_id=region.id,
+                source_id=ctx.source_id,
+                ingestion_run_id=ctx.ingestion_run_id,
+                attribute_key=key,
+                value_type="text",
+                value_text=day,
+                valid_from=ctx.started_at,
+                lineage_json=lineage,
+            )
+            for key, day in zip(SEASON_KEYS, season, strict=True)
+        ],
+        grid_layers=layers,
+        # an unwritten key would otherwise stay current from an earlier run, and keep
+        # its indicators scheduled; each method's keys the other does not write go the
+        # same way
         retired_observation_scopes=[
-            ("grid_cell", key)
-            for key in (*_CELL_KEYS, *_RESULT_KEYS)
-            if key not in written
+            ("grid_cell", key) for key in CELL_KEYS if key not in written
         ],
         details_json=details | {"keys_written": written},
     )
 
 
 __all__ = [
+    "CELL_KEYS",
     "OBSERVATION_KEYS",
+    "SEASON_KEYS",
     "UrbanHeatExpectations",
     "UrbanHeatLoader",
     "UrbanHeatLoaderParams",

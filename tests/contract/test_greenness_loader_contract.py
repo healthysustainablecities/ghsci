@@ -1,7 +1,8 @@
 """Tier 3 — GreennessLoader against project_backend.
 
-The only loader that writes observations alone, onto features other loaders made:
-its batch must land on both engines and replace, not add to, its own earlier rows.
+It writes no feature, only values on those other loaders made: layers on the grid and
+observations elsewhere. Its batch must land on both engines and replace, not add to, its
+own earlier ones.
 """
 
 from __future__ import annotations
@@ -30,12 +31,14 @@ from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.orchestration.resolver.apply_provisioning import provision_apply
 from ghsci.orchestration.resolver.apply_resolution import planned_loader_classes
+from ghsci.storage.grid_layers import is_grid_layer
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.testing import make_project_config
 from tests._support import sentinel2 as s2
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.grid import LATTICE, write_layer
 
 
 @pytest.fixture
@@ -79,11 +82,14 @@ def _upstream(backend: Any, role: str, slug: str, refs: dict[str, Any]) -> Any:
                 ingestion_run_id=ingestion_run(backend),
                 geometry_wkb_hex=shapely.wkb.dumps(geom).hex().upper(),
                 source_record_ref=ref,
+                attributes_json={"row": 0, "col": col},
                 valid_from=datetime.now(UTC),
             )
-            for ref, geom in refs.items()
+            for col, (ref, geom) in enumerate(refs.items())
         ]
     )
+    if slug == "grid_cell":
+        backend.grid_layers.record_grid(LATTICE)
     return LoaderRunResult(
         loader_cls=type(f"Fake{role}", (), {}),
         spec=LoaderSpec(
@@ -156,20 +162,24 @@ def test_observations_land_and_a_rerun_replaces_them(
 
     park = str(upstreams["open_space"].applied["features"][0].id)
     region = str(upstreams["region"].applied["features"][0].id)
-    spaces, cells, regions = (
-        current("open_space"),
-        current("grid_cell"),
-        current("region"),
-    )
-    # Not doubled.
-    assert len(spaces) == 3 and len(cells) == 4 and len(regions) == 2
+    spaces, regions = current("open_space"), current("region")
+    # Not doubled, and nothing on the grid is a row.
+    assert len(spaces) == 3 and len(regions) == 2
+    assert current("grid_cell") == {}
     assert spaces[park, "ndvi_mean"] == pytest.approx(2 / 3, abs=1e-3)
     assert spaces[park, "ndvi_valid_share"] == pytest.approx(1.0)
     assert regions[region, "green_share"] == pytest.approx(0.5, abs=1e-3)
-    assert sorted(v for (_, k), v in cells.items() if k == "green_share") == [
-        pytest.approx(0.0),
-        pytest.approx(1.0),
-    ]
+    west, east = (f.id for f in upstreams["raster_grid"].applied["features"])
+    layers = backend.grid_layers
+    assert layers.keys() == ["green_share", "ndvi_mean"]
+    assert layers.values("green_share") == {
+        west: pytest.approx(1.0),
+        east: pytest.approx(0.0),
+    }
+    assert layers.values("ndvi_mean") == {
+        west: pytest.approx(2 / 3, abs=1e-3),
+        east: pytest.approx(1 / 6, abs=1e-3),
+    }
 
 
 def _base_upstreams(backend: Any) -> dict[str, Any]:
@@ -269,8 +279,8 @@ def test_a_year_with_nothing_found_retires_the_areas_green_share(
     monkeypatch: pytest.MonkeyPatch,
     areas_ran: bool,
 ) -> None:
-    """Retirement is by attribute key: a year that finds nothing retires every
-    ``green_share``, the areas' included, whether or not ``custom_areas`` ran."""
+    """Off the grid, retirement is by attribute key: a year that finds nothing retires
+    every ``green_share``, the areas' included, whether or not ``custom_areas`` ran."""
     backend, project_id = project_backend
     catalogue = s2.scenes(tmp_path)
     monkeypatch.setattr(httpx, "post", s2.fake_search(catalogue, []))
@@ -294,6 +304,44 @@ def test_a_year_with_nothing_found_retires_the_areas_green_share(
     assert (
         backend.observation.list_current_observations(feature_type_slug="region") == []
     )
+
+
+def _green_rows(backend: Any) -> list[tuple[str, str]]:
+    return [
+        (slug, o.attribute_key)
+        for slug in ("open_space", "region", "custom_area", "grid_cell")
+        for o in backend.observation.list_current_observations(feature_type_slug=slug)
+    ]
+
+
+@pytest.mark.contract
+def test_no_clear_pixel_leaves_no_greenness_anywhere(
+    project_backend: tuple[Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend, project_id = project_backend
+    catalogue = s2.scenes(tmp_path)
+    monkeypatch.setattr(httpx, "post", s2.fake_search(catalogue, []))
+    upstreams = _base_upstreams(backend) | {
+        "custom_areas": _upstream(
+            backend, "custom_areas", "custom_area", {"west": s2.utm_box(0, 200)}
+        )
+    }
+    backend.apply_curated_write_batch(
+        _derive(backend, project_id, tmp_path / "good", upstreams)
+    )
+    assert backend.grid_layers.keys() == ["green_share", "ndvi_mean"]
+    on_grid = {s for s in OBSERVATION_SCOPES if s[0] == "grid_cell"}
+    assert set(_green_rows(backend)) == set(OBSERVATION_SCOPES) - on_grid
+
+    catalogue[:] = [s2.cloudy_scene(tmp_path)]
+    batch = _derive(backend, project_id, tmp_path / "cloudy", upstreams)
+    assert batch.details_json["outcome"] == "no_clear_pixel"
+    backend.apply_curated_write_batch(batch)
+
+    assert backend.grid_layers.keys() == []
+    assert _green_rows(backend) == []
 
 
 GREEN_INDICATORS = {
@@ -335,10 +383,10 @@ def test_greens_credit_is_true_whichever_service_gave_the_scenes(
 def test_retiring_green_observations_takes_its_indicators_out_of_the_run(
     project_backend: tuple[Any, ProjectId],
 ) -> None:
-    """``GreennessLoader`` writes only observations, on features other loaders
-    keep, so the six indicators run on what is current in the store. A year that
-    finds nothing retires those through the loader's empty batch, and the run is
-    the one a project with no green observation gets."""
+    """``GreennessLoader`` writes only values, on features other loaders keep, so its
+    indicators run on what is current in the store. A year that finds nothing retires
+    those through the loader's empty batch, and the run is the one a project with no
+    green value gets."""
     backend, _ = project_backend
     config = make_project_config()
 
@@ -362,14 +410,21 @@ def test_retiring_green_observations_takes_its_indicators_out_of_the_run(
                     .hex()
                     .upper(),
                     source_record_ref=slug,
+                    attributes_json={"row": 0, "col": 0},
                     valid_from=datetime.now(UTC),
                 )
                 for slug in {t for s in specs for t in s.produces_feature_types}
             ]
         )
     }
+    backend.grid_layers.record_grid(LATTICE)
 
     def write(keys: set[str]) -> None:
+        # no custom areas in this project: their green_share has no feature
+        scopes = {s for s in _observation_inputs(keys) if s[0] in features}
+        layers = {(slug, key) for slug, key in scopes if is_grid_layer(slug, key)}
+        for slug, key in layers:
+            write_layer(backend, key, {features[slug].id: 1.0})
         backend.observation.write_current_observations(
             [
                 ObservationWrite(
@@ -381,9 +436,7 @@ def test_retiring_green_observations_takes_its_indicators_out_of_the_run(
                     value_numeric=1.0,
                     valid_from=datetime.now(UTC),
                 )
-                for slug, key in _observation_inputs(keys)
-                # no custom areas in this project: their green_share has no feature
-                if slug in features
+                for slug, key in scopes - layers
             ]
         )
 

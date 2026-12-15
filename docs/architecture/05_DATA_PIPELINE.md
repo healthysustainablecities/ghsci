@@ -422,7 +422,7 @@ Curated is the canonical project database state.
 Rules:
 
 - Spatial objects go to `curated.feature`.
-- Measurements go to `curated.observation`.
+- Measurements go to `curated.observation`; values on the project grid other than the population go to raster files, one layer per key, with a row each in `curated.grid_input` ([ADR 0028](../adr/0028-grid-values-are-stored-as-raster-files.md)).
 - Indicator metadata goes to `curated.indicator_definition` (synced from the Python registry).
 - Published computed metrics go to `curated.indicator_result`.
 - Curated tables do not depend on source filenames for identity.
@@ -696,7 +696,7 @@ Per-project accessibility tuning (reference distances, neighbourhood buffer, gra
 - Each loader handles exactly one `(provider, integration_role)` pair. Sync rejects collisions.
 - The loader's declared `standardized_contract` must be one of the registered contracts (`raster_v1`, `vector_v1`, `network_v1`, `tabular_v1`, `gtfs_v1`).
 - `produces_feature_types` advertises every `feature_type_slug` the loader writes across its steps. The orchestrator uses this for the loader DAG and to validate `upstream_loaders` references.
-- `produces_observation_keys` (optional) advertises every `attribute_key` an observation-producing loader writes — useful for any loader whose primary output is observations rather than features (e.g. `RasterGridLoader`'s `population_total`).
+- `produces_observation_keys` (optional) advertises every `attribute_key` a loader writes, as observations or as grid layers — useful for any loader whose primary output is observations rather than features (e.g. `RasterGridLoader`'s `population_total`).
 - `produces_relationship_kinds` (optional) advertises every `relationship_kind` a loader writes to `curated.feature_relationship`. When a loader produces features whose `feature_type.parent_type_slug` is set, sync warns at startup if the loader does not also declare the expected relationship kind — catching the common drift case ("you forgot to write the containment rows") at sync time instead of at indicator-run time. Relationship rows ride along with feature rows in the same `CuratedWriteBatch` so the pipeline writes them atomically.
 - `upstream_loaders` references must resolve to other registered loaders. Cycles are rejected at sync time, mirroring indicator dependency cycle rejection in `09_INDICATOR_LIFECYCLE.md`.
 - A derivation loader (`provider="derived"`) reads project intent and/or upstream loader outputs. Most derived loaders declare at least one `upstream_loaders` entry; root derived loaders such as `RegionLoader` may declare an empty list because they derive directly from project configuration.
@@ -848,11 +848,13 @@ CuratedWriteBatch                   # what `derive(...)`, `to_curated(...)`
   features                          list[FeatureWrite]        = []
   observations                      list[ObservationWrite]    = []
   relationships                     list[RelationshipWrite]   = []
+  grid_layers                       list[GridLayerWrite]      = []
+  retired_observation_scopes        list[tuple[str, str]]     = []
 ```
 
-The pipeline applies the batch atomically: features, observations, and relationships in one repository transaction (`apply_curated_write_batch`).
+The pipeline applies the batch atomically: features, observations, relationships and grid layers in one repository transaction (`apply_curated_write_batch`).
 
-> **Status (v1).** The v1 `CuratedWriteBatch` carries only those three lists.
+> **Status (v1).** The v1 `CuratedWriteBatch` carries no more curated writes than those.
 > Two fields from the target design are **not** on the model yet:
 > - `asset_registrations` — **raw-zone** registration is wired outside the
 >   batch (the runner's `RawAssetRecorder`, see "Raw-zone inventory"); a
@@ -1079,7 +1081,7 @@ Curated loading must be explicit:
 - Region inputs produce region features.
 - Generated grids produce grid-cell features.
 - POI extraction produces POI features.
-- Raster zonal stats produce observations.
+- Raster zonal stats produce grid layers on the project grid, observations elsewhere.
 - Indicator workers produce indicator results.
 
 Loading goes through repository ports only. No loader writes SQL against `curated.*` directly.

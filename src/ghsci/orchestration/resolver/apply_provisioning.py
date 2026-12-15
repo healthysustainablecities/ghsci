@@ -153,9 +153,6 @@ class Provisioned(BaseModel):
     sources: dict[str, DataSourceId]
 
 
-#: The reviewed method's own-pixel keys: no method writes them now, so a method change
-#: retires them with the rest.
-RETIRED_HEAT_KEYS = ("lst_c_cell", "albedo_cell", "ndvi_hot_cell", "ndbi_cell")
 #: The heat loaders' features: the season and the two hot-season layers.
 HEAT_FEATURE_TYPES = ("heat_season", "landsat_hot_season", "s2_hot_season")
 
@@ -164,12 +161,10 @@ def _retire_heat_of_other_method(backend: ProjectBackend, method: str) -> bool:
     """Retire every current heat value and layer when one was made by another method
     (spec §6.2): whether the new method's run succeeds or not, no value of the old
     one stays current beside it. The method is read from the current season's
-    sentinel and from the run that wrote the first current heat observation; a
-    missing one (values from before the legacy methods) counts as another. Returns
-    whether anything was retired."""
-    from ghsci.loaders.builtins.urban_heat import OBSERVATION_KEYS
+    sentinel and from the run that wrote the first heat layer on the grid; a missing
+    one counts as another. Returns whether anything was retired."""
+    from ghsci.loaders.builtins.urban_heat import CELL_KEYS, SEASON_KEYS
 
-    keys = tuple(dict.fromkeys((*OBSERVATION_KEYS, *RETIRED_HEAT_KEYS)))
     layers = {
         slug: backend.feature.list_current_features(feature_type_slug=slug, limit=1)
         for slug in HEAT_FEATURE_TYPES
@@ -177,17 +172,14 @@ def _retire_heat_of_other_method(backend: ProjectBackend, method: str) -> bool:
     found = [
         (f.attributes_json or {}).get("method") for f in layers["heat_season"]
     ] or ([None] if any(layers.values()) else [])
-    for key in keys:
-        rows = backend.observation.list_current_observations(
-            attribute_key=key, feature_type_slug="grid_cell", limit=1
-        )
-        if rows:
-            run = backend.ingestion_run.get(rows[0].ingestion_run_id)
-            found.append((run.details_json or {}).get("method"))
-            break
+    on_grid = next(filter(None, map(backend.grid_layers.input, CELL_KEYS)), None)
+    if on_grid is not None:
+        run = backend.ingestion_run.get(on_grid.ingestion_run_id)
+        found.append((run.details_json or {}).get("method"))
     if all(m == method for m in found):
         return False
-    for key in keys:
+    backend.grid_layers.retire(CELL_KEYS)
+    for key in SEASON_KEYS:
         backend.observation.retire_current_observations_of_key(key)
     for slug in HEAT_FEATURE_TYPES:
         backend.feature.retire_current_features_of_type(slug)

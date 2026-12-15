@@ -80,10 +80,35 @@ def record_grid(backend: Any, batch: Any) -> None:
     backend.grid_layers.record_grid(lattice)
 
 
+def _refuse_grid_rows(backend: Any, batch: Any) -> None:
+    """Raise if an observation is a value of the grid that has to be a layer. The
+    squares are read only when an observation on a feature of another loader could be
+    one."""
+    elsewhere = {f.id for f in batch.features if f.type_slug != "grid_cell"}
+    unsure = [
+        o
+        for o in batch.observations
+        if is_grid_layer("grid_cell", o.attribute_key) and o.feature_id not in elsewhere
+    ]
+    if not unsure:
+        return
+    squares = {f.id for f in batch.features if f.type_slug == "grid_cell"}
+    squares.update(
+        backend.feature.list_current_feature_ids(feature_type_slug="grid_cell")
+    )
+    for observation in unsure:
+        if observation.feature_id in squares:
+            raise ValueError(
+                f"{observation.attribute_key!r} on the grid is a layer, not an "
+                "observation: give it as a GridLayerWrite"
+            )
+
+
 def apply_row_batch(backend: Any, batch: Any) -> LazyApplied:
     """Apply a row-form ``CuratedWriteBatch`` atomically through ``backend``'s
     ports. See the module docstring for why the ordering is load-bearing."""
     with backend.unit_of_work():
+        _refuse_grid_rows(backend, batch)
         feature_writes = list(batch.features)
         features, retired = backend.feature.apply_features(feature_writes)
         ref_map = build_feature_reference_map(feature_writes, features)
@@ -95,7 +120,10 @@ def apply_row_batch(backend: Any, batch: Any) -> LazyApplied:
         # retire). Earlier applies swept their own, and the startup reconcile
         # audits any residue.
         backend.feature.retire_dependents_of(retired)
-        for attribute_key in {key for _, key in batch.retired_observation_scopes}:
+        # By key, so on every kind of place; a layer goes on its own, below.
+        for attribute_key in {
+            k for t, k in batch.retired_observation_scopes if not is_grid_layer(t, k)
+        }:
             backend.observation.retire_current_observations_of_key(attribute_key)
         observation_ids = backend.observation.write_current_observations(
             resolve_observation_writes(batch.observations, ref_map)

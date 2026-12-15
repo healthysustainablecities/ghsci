@@ -110,7 +110,7 @@ def seeded(backend_kind: str, tmp_path: Path) -> Iterator[tuple[Any, ProjectFixt
             [
                 ObservationWrite(
                     feature_id=cell.id,
-                    attribute_key="raw",
+                    attribute_key="population_total",
                     value_type="numeric",
                     value_numeric=value,
                     source_id=source.id,
@@ -133,7 +133,7 @@ def seeded(backend_kind: str, tmp_path: Path) -> Iterator[tuple[Any, ProjectFixt
             aggregation_method="mean",
             inputs={
                 "obs": ObservationInput(
-                    attribute_key="raw", feature_type_slug="grid_cell"
+                    attribute_key="population_total", feature_type_slug="grid_cell"
                 )
             },
         )

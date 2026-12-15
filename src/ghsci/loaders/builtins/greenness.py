@@ -6,7 +6,8 @@ no scene and builds nothing: it measures the layer's file on the project's featu
 The layer says which method built it; under the Earth Engine methods the zonal
 means are legacy's own (``ghsci.imagery.green_ee.centre_means``).
 
-Observations (``reviewed``: coverage-weighted means over valid pixels, exactextract):
+Values (``reviewed``: coverage-weighted means over valid pixels, exactextract), layers
+on the grid (ADR 0028) and observations elsewhere:
 
 - ``open_space``: ``ndvi_mean``; ``ndvi_valid_share`` (the share of the space
   with at least one clear observation), so a space no clear pixel saw is visible
@@ -21,7 +22,7 @@ Observations (``reviewed``: coverage-weighted means over valid pixels, exactextr
 
 A layer with no file (no scene that year), or no clear pixel on any open space, cell
 or the region (the custom areas never decide it), is not an error: the loader writes
-no NDVI observations, retires what an earlier run wrote (every ``green_share``, the
+no value, retires what an earlier run wrote (every ``green_share``, the
 areas' included, with or without ``custom_areas``), and records why in the run's
 details, and the indicators that need them are not scheduled.
 
@@ -49,11 +50,12 @@ from ghsci.loaders.types import (
     ExpectationSet,
     LoaderContext,
 )
+from ghsci.storage.grid_layers import GridLayerWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 
 _LOG = logging.getLogger(__name__)
 
-#: Every ``(feature type, attribute key)`` the loader writes.
+#: Every ``(feature type, attribute key)`` the loader writes, rows and layers.
 OBSERVATION_SCOPES = (
     ("open_space", "ndvi_mean"),
     ("open_space", "ndvi_valid_share"),
@@ -119,8 +121,8 @@ def _zonal_means(
     required=False,
 )
 class GreennessLoader:
-    """The year's NDVI layer as observations on open spaces, grid cells, the region
-    and custom areas (see the module docstring)."""
+    """The year's NDVI layer measured on open spaces, the grid, the region and custom
+    areas (see the module docstring)."""
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
@@ -191,6 +193,8 @@ class GreennessLoader:
             _LOG.warning("greenness: no clear pixel over the region in %s", year)
             return _nothing_found(details, "no_clear_pixel")
 
+        lineage = {"year": year, "composite": key[:16]}
+
         def obs(
             feature: Any, attribute: str, value: float, unit: str
         ) -> ObservationWrite:
@@ -205,7 +209,22 @@ class GreennessLoader:
                 quality_flag="ok" if finite else "null",
                 unit=unit,
                 valid_from=ctx.started_at,
-                lineage_json={"year": year, "composite": key[:16]},
+                lineage_json=lineage,
+            )
+
+        cell_ids = _upstreams.grid_cell_ids(upstreams["raster_grid"])
+        on_cells = slice(len(spaces), len(spaces) + len(cells))
+
+        def layer_of(attribute: str, stat: str, unit: str) -> GridLayerWrite:
+            values = stats[stat][on_cells]
+            return GridLayerWrite(
+                attribute_key=attribute,
+                unit=unit,
+                lineage_json=lineage,
+                source_id=ctx.source_id,
+                ingestion_run_id=ctx.ingestion_run_id,
+                feature_ids=cell_ids,
+                values=np.where(np.isfinite(values), values, np.nan),
             )
 
         out: list[ObservationWrite] = []
@@ -220,28 +239,28 @@ class GreennessLoader:
                     obs(f, "ndvi_valid_share", valid, "fraction"),
                     obs(f, "ndvi_green", is_green, "flag"),
                 ]
-            elif f.type_slug == "grid_cell":
-                out += [
-                    obs(f, "ndvi_mean", ndvi, "NDVI"),
-                    obs(f, "green_share", green, "fraction"),
-                ]
             elif f.type_slug == "custom_area":
                 out.append(obs(f, "green_share", green, "fraction"))
-            else:  # the region
+            elif f.type_slug == "region":
                 out += [
                     obs(f, "ndvi_mean", ndvi, "NDVI"),
                     obs(f, "green_share", green, "fraction"),
                 ]
         # the file is the layer loader's to declare and to keep
         return CuratedWriteBatch(
-            observations=out, details_json=details | {"outcome": "ok"}
+            observations=out,
+            grid_layers=[
+                layer_of("ndvi_mean", "ndvi", "NDVI"),
+                layer_of("green_share", "green", "fraction"),
+            ],
+            details_json=details | {"outcome": "ok"},
         )
 
 
 def _nothing_found(details: dict[str, Any], outcome: str) -> CuratedWriteBatch:
-    """No observation, and none left of an earlier run: they sit on features other
-    loaders keep, so an empty batch would leave them current. Retirement is by key,
-    so every ``green_share`` goes, the areas' included."""
+    """No value, and none left of an earlier run: they sit on features other loaders
+    keep, so an empty batch would leave them current. Every ``green_share`` goes, the
+    areas' included."""
     return CuratedWriteBatch(
         retired_observation_scopes=list(OBSERVATION_SCOPES),
         details_json=details | {"outcome": outcome},

@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.indicators.registry import indicator_registry
 from ghsci.storage.errors import UnresolvableConfigError
+from ghsci.storage.grid_layers import is_grid_layer
 
 _log = logging.getLogger("ghsci.indicators.planner")
 
@@ -199,10 +200,12 @@ def _resolve_schedulable_indicator_slugs(
     def _observation_present_in_prior_state(
         attribute_key: str, feature_type_slug: str
     ) -> bool:
-        """Probe whether ≥1 current observation exists for this
-        (attribute_key, feature_type_slug). Treats repository errors as "not
+        """Probe whether this (attribute_key, feature_type_slug) has a current
+        observation, or its layer if it is on the grid. Treats repository errors as "not
         present" — better to under-schedule than crash the planner."""
         try:
+            if is_grid_layer(feature_type_slug, attribute_key):
+                return project_backend.grid_layers.digest(attribute_key) is not None
             return bool(
                 project_backend.observation.exists_current_observation(
                     attribute_key=attribute_key,

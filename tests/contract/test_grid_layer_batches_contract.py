@@ -3,6 +3,7 @@ stand (ADR 0028, decisions 4, 7 and 9)."""
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +15,7 @@ import pytest
 from ghsci.loaders import LoaderRunner, loader_registry, source_loader
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
+from ghsci.performance import TaskPerformanceRecorder, bind_task_performance
 from ghsci.storage.ids import FeatureId, RunId, new_row_id
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
@@ -138,6 +140,100 @@ def test_a_key_retired_elsewhere_keeps_its_layer(backend: Any, places: Places) -
         CuratedWriteBatch(retired_observation_scopes=[("grid_cell", "ndvi_mean")])
     )
     assert backend.grid_layers.input("ndvi_mean") is None
+
+
+def _number(
+    backend: Any, feature_id: FeatureId, key: str, value: float = 1.0
+) -> ObservationWrite:
+    return ObservationWrite(
+        feature_id=feature_id,
+        source_id=grid_source(backend).id,
+        ingestion_run_id=ingestion_run(backend),
+        attribute_key=key,
+        value_type="numeric",
+        value_numeric=value,
+        valid_from=datetime.now(UTC),
+    )
+
+
+def _rows(backend: Any, type_slug: str) -> dict[str, float | None]:
+    return {
+        o.attribute_key: o.value_numeric
+        for o in backend.observation.list_current_observations(
+            feature_type_slug=type_slug
+        )
+    }
+
+
+def test_a_grid_value_cannot_be_a_row(backend: Any, places: Places) -> None:
+    on_region = _number(backend, places.region, "ndvi_mean")
+    on_square = _number(backend, places.squares[1], "lst_c")
+    with pytest.raises(ValueError, match="lst_c"):
+        backend.apply_curated_write_batch(
+            CuratedWriteBatch(observations=[on_region, on_square])
+        )
+    assert _rows(backend, "region") == _rows(backend, "grid_cell") == {}
+
+    # A square the same batch brings is a square too.
+    [old] = [
+        s
+        for s in backend.feature.list_current_features(feature_type_slug="grid_cell")
+        if s.id == places.squares[0]
+    ]
+    square = FeatureWrite(
+        id=FeatureId(new_row_id()),
+        feature_type_id=old.feature_type_id,
+        type_slug="grid_cell",
+        source_id=old.source_id,
+        ingestion_run_id=old.ingestion_run_id,
+        geometry_wkb_hex=_POLY_WKB_HEX,
+        source_record_ref="new",
+        valid_from=datetime.now(UTC),
+    )
+    with pytest.raises(ValueError, match="utfvi"):
+        backend.apply_curated_write_batch(
+            CuratedWriteBatch(
+                features=[square], observations=[_number(backend, square.id, "utfvi")]
+            )
+        )
+
+    # The same key elsewhere is a row, as ever.
+    backend.apply_curated_write_batch(CuratedWriteBatch(observations=[on_region]))
+    assert _rows(backend, "region") == {"ndvi_mean": 1.0}
+
+
+def test_population_is_still_a_row(backend: Any, places: Places) -> None:
+    people = _number(backend, places.squares[0], "population_total", 12.0)
+    backend.apply_curated_write_batch(CuratedWriteBatch(observations=[people]))
+    assert _rows(backend, "grid_cell") == {"population_total": 12.0}
+
+    backend.apply_curated_write_batch(
+        CuratedWriteBatch(
+            retired_observation_scopes=[("grid_cell", "population_total")]
+        )
+    )
+    assert _rows(backend, "grid_cell") == {}
+
+
+def test_retiring_a_key_on_the_grid_leaves_the_others(
+    backend: Any, places: Places
+) -> None:
+    backend.apply_curated_write_batch(
+        CuratedWriteBatch(
+            observations=[_number(backend, places.region, "green_share", 0.5)],
+            grid_layers=[
+                layer_write(backend, key, dict.fromkeys(places.squares, 0.25))
+                for key in ("green_share", "ndvi_mean")
+            ],
+        )
+    )
+
+    backend.apply_curated_write_batch(
+        CuratedWriteBatch(retired_observation_scopes=[("grid_cell", "green_share")])
+    )
+
+    assert _rows(backend, "region") == {"green_share": 0.5}
+    assert backend.grid_layers.keys() == ["ndvi_mean"]
 
 
 # ---- the step -------------------------------------------------------------
@@ -305,3 +401,56 @@ def test_a_layer_that_is_not_there_after_the_apply_is_not_recorded(
 
     assert step.manifest(result) is None
     assert result.output_identity is None
+
+
+def test_a_key_retired_and_written_in_one_batch_is_stored(
+    backend: Any, step: Step, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plain = step.batch
+
+    def also_retires_its_own(ctx: LoaderContext) -> CuratedWriteBatch:
+        batch = plain(ctx)
+        batch.retired_observation_scopes.append(("grid_cell", ctx.params["key"]))
+        return batch
+
+    monkeypatch.setattr(step, "batch", also_retires_its_own)
+    digests = step.manifest(step.run(1.0)).feature_digests
+
+    assert set(backend.grid_layers.values("lst_c").values()) == {1.0}
+    assert digests["grid_layer:lst_c"] == backend.grid_layers.digest("lst_c")
+
+
+def test_a_grid_layer_key_has_no_row_digest(
+    step: Step, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A step that found nothing: its manifest names each emptied scope once."""
+    nothing = CuratedWriteBatch(
+        retired_observation_scopes=[("region", "ndvi_mean"), ("grid_cell", "ndvi_mean")]
+    )
+    monkeypatch.setattr(step, "batch", lambda _ctx: nothing)
+
+    assert set(step.manifest(step.run(1.0)).feature_digests) == {
+        "observation:region:ndvi_mean",
+        "grid_layer:ndvi_mean",
+    }
+
+
+def test_a_batch_of_layers_alone_is_counted_and_not_empty(
+    step: Step, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    plain = step.batch
+    monkeypatch.setattr(
+        step, "batch", lambda ctx: plain(ctx).model_copy(update={"observations": []})
+    )
+    recorder = TaskPerformanceRecorder()
+    with (
+        caplog.at_level(logging.WARNING, logger="ghsci.loaders.runner"),
+        bind_task_performance(recorder),
+    ):
+        step.run(1.0)
+
+    assert not [
+        r for r in caplog.records if getattr(r, "event", "") == "loader_empty_batch"
+    ]
+    counters = recorder.snapshot().counters
+    assert counters["grid_layers"] == 1 and counters["observations"] == 0

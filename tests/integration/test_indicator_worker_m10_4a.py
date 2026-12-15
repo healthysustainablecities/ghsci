@@ -257,7 +257,7 @@ def _register_test_indicators() -> tuple[Any, Any]:
         aggregation_method="mean",
         inputs={
             "obs": ObservationInput(
-                attribute_key="raw",
+                attribute_key="population_total",
                 feature_type_slug="grid_cell",
             ),
         },
@@ -308,7 +308,7 @@ def test_composite_reads_upstream_and_fingerprint_changes_on_recompute(
         [
             ObservationWrite(
                 feature_id=grids[0].id,
-                attribute_key="raw",
+                attribute_key="population_total",
                 value_type="numeric",
                 value_numeric=10.0,
                 source_id=src_id,
@@ -317,7 +317,7 @@ def test_composite_reads_upstream_and_fingerprint_changes_on_recompute(
             ),
             ObservationWrite(
                 feature_id=grids[1].id,
-                attribute_key="raw",
+                attribute_key="population_total",
                 value_type="numeric",
                 value_numeric=20.0,
                 source_id=src_id,
@@ -351,7 +351,7 @@ def test_composite_reads_upstream_and_fingerprint_changes_on_recompute(
         [
             ObservationWrite(
                 feature_id=grids[0].id,
-                attribute_key="raw",
+                attribute_key="population_total",
                 value_type="numeric",
                 value_numeric=100.0,
                 source_id=src_id,
@@ -403,7 +403,7 @@ def test_worker_recomputes_stale_running_duplicate_result_set(
         [
             ObservationWrite(
                 feature_id=grids[0].id,
-                attribute_key="raw",
+                attribute_key="population_total",
                 value_type="numeric",
                 value_numeric=10.0,
                 source_id=src_id,
@@ -455,7 +455,7 @@ def test_worker_context_uses_persisted_task_id(
         [
             ObservationWrite(
                 feature_id=grids[0].id,
-                attribute_key="raw",
+                attribute_key="population_total",
                 value_type="numeric",
                 value_numeric=10.0,
                 source_id=src_id,
@@ -476,7 +476,7 @@ def test_worker_context_uses_persisted_task_id(
         value_type="numeric",
         inputs={
             "obs": ObservationInput(
-                attribute_key="raw",
+                attribute_key="population_total",
                 feature_type_slug="grid_cell",
             ),
         },
@@ -513,7 +513,7 @@ def test_worker_failure_records_structured_lineage(
         [
             ObservationWrite(
                 feature_id=grids[0].id,
-                attribute_key="raw",
+                attribute_key="population_total",
                 value_type="numeric",
                 value_numeric=10.0,
                 source_id=src_id,
@@ -533,7 +533,7 @@ def test_worker_failure_records_structured_lineage(
         value_type="numeric",
         inputs={
             "obs": ObservationInput(
-                attribute_key="raw",
+                attribute_key="population_total",
                 feature_type_slug="grid_cell",
             ),
         },
@@ -589,7 +589,7 @@ def test_worker_flags_out_of_range_values_instead_of_failing_the_run(
         [
             ObservationWrite(
                 feature_id=grids[0].id,
-                attribute_key="raw",
+                attribute_key="population_total",
                 value_type="numeric",
                 value_numeric=10.0,
                 source_id=src_id,
@@ -611,7 +611,7 @@ def test_worker_flags_out_of_range_values_instead_of_failing_the_run(
         valid_max=1.0,
         inputs={
             "obs": ObservationInput(
-                attribute_key="raw",
+                attribute_key="population_total",
                 feature_type_slug="grid_cell",
             ),
         },
@@ -1439,7 +1439,9 @@ def test_kernel_error_not_masked_by_failed_completion(
         valid_max=1.0,
         aggregation_method="mean",
         inputs={
-            "obs": ObservationInput(attribute_key="raw", feature_type_slug="grid_cell")
+            "obs": ObservationInput(
+                attribute_key="population_total", feature_type_slug="grid_cell"
+            )
         },
     )
     def _boom(
@@ -1483,7 +1485,7 @@ def test_unavailable_optional_upstream_resolves_to_empty_fallback(
         [
             ObservationWrite(
                 feature_id=grids[i].id,
-                attribute_key="raw",
+                attribute_key="population_total",
                 value_type="numeric",
                 value_numeric=float(10 * (i + 1)),
                 source_id=src_id,
@@ -1563,7 +1565,7 @@ def test_unavailable_required_upstream_raises_instead_of_serving_stale(
         [
             ObservationWrite(
                 feature_id=grids[0].id,
-                attribute_key="raw",
+                attribute_key="population_total",
                 value_type="numeric",
                 value_numeric=10.0,
                 source_id=src_id,
@@ -1751,7 +1753,7 @@ def test_methodology_stamps_only_non_default_versions(
         [
             ObservationWrite(
                 feature_id=grids[0].id,
-                attribute_key="raw",
+                attribute_key="population_total",
                 value_type="numeric",
                 value_numeric=10.0,
                 source_id=src_id,
@@ -1774,7 +1776,9 @@ def test_methodology_stamps_only_non_default_versions(
         valid_max=1000.0,
         aggregation_method="mean",
         inputs={
-            "obs": ObservationInput(attribute_key="raw", feature_type_slug="grid_cell"),
+            "obs": ObservationInput(
+                attribute_key="population_total", feature_type_slug="grid_cell"
+            ),
         },
     )
     def probe(

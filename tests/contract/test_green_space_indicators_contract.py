@@ -1,8 +1,9 @@
 """Tier 3 — the green-space indicators' inputs through the real resolver and worker.
 
 The LPUGS producers read the greenness loader's ``ndvi_green`` flag beside the open
-spaces, and green cover reads ``green_share``: both must resolve, on both engines,
-to the per-feature value maps the kernels expect.
+spaces, and green cover reads ``green_share``, a row on the region and a layer on the
+grid: all must resolve, on both engines, to the per-feature value maps the kernels
+expect.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.grid import write_grid, write_layer
 
 LPUGS = next(d for d in ROUTED if d.key == "large_public_green_space")
 
@@ -123,6 +125,8 @@ def test_lpugs_routes_to_the_green_open_spaces_only(
 def test_green_cover_through_the_worker(project_backend: tuple[Any, ProjectId]) -> None:
     backend, project_id = project_backend
     [region] = _seed(backend, "region", _boxes(1), {"green_share": [0.4235]})
+    cells = write_grid(backend, {"a": (0, 0), "b": (0, 1)})
+    write_layer(backend, "green_share", {cells["a"]: 0.25, cells["b"]: None})
     backend.indicator_catalog.sync(indicator_registry.to_manifest())
     worker = IndicatorWorker(
         project_backend=backend,
@@ -136,3 +140,9 @@ def test_green_cover_through_the_worker(project_backend: tuple[Any, ProjectId]) 
     [row] = backend.indicator_result.list_results(result_set.id)
     assert row.feature_id == region.id
     assert row.value_numeric == pytest.approx(42.35)
+
+    on_grid = worker.run_indicator("grid_green_cover_pct")
+    assert {
+        r.feature_id: r.value_numeric
+        for r in backend.indicator_result.list_results(on_grid.id)
+    } == {cells["a"]: 25.0}

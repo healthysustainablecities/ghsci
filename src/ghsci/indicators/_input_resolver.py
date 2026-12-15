@@ -39,6 +39,8 @@ from ghsci.indicators.idl import (
 from ghsci.indicators.methodology import MethodologyPolicy
 from ghsci.indicators.registry import IndicatorRegistry
 from ghsci.performance import current_task_performance
+from ghsci.storage.errors import GridLayerUnavailable
+from ghsci.storage.grid_layers import is_grid_layer
 from ghsci.storage.ids import IndicatorResultSetId, ScenarioId
 from ghsci.storage.interfaces.feature import PointFeatures, SpatialFeature
 
@@ -673,6 +675,8 @@ class InputResolver:
                 f"ObservationInput {alias!r} on indicator "
                 f"{spec.slug!r} requires feature_type_slug"
             )
+        if is_grid_layer(input_obj.feature_type_slug, input_obj.attribute_key):
+            return self._resolve_grid_layer(input_obj, scenario_id)
         # Projection pushdown (Slice 9): when the input only needs scalar
         # values, skip Pydantic row materialization and read
         # (feature_id, value_numeric) directly. Kernel sees a dict
@@ -722,6 +726,29 @@ class InputResolver:
             scenario_id=scenario_id,
             kind="observation",
         )
+
+    def _resolve_grid_layer(
+        self, input_obj: ObservationInput, scenario_id: ScenarioId | None
+    ) -> _ResolvedInput:
+        """The values of a layer on the grid, by feature id. Raises
+        ``GridLayerUnavailable`` when it is not stored, unless the input is optional,
+        and for what a layer cannot give: a scenario's overlay, or rows."""
+        key = input_obj.attribute_key
+        if scenario_id is not None or input_obj.projection is None:
+            raise GridLayerUnavailable(
+                f"the grid layer {key!r} gives its current values only: no scenario, "
+                "no rows and no grouping",
+                context={"attribute_key": key},
+            )
+        layers = self._backend.grid_layers
+        if not input_obj.required and layers.digest(key) is None:
+            return _ResolvedInput(data={}, strategy="observation_values_pushdown")
+        include_nulls = input_obj.projection == "values_with_nulls"
+        values = self._cached(
+            ("grid_layer_values", key, include_nulls),
+            lambda: layers.values(key, include_nulls=include_nulls),
+        )
+        return _ResolvedInput(data=values, strategy="observation_values_pushdown")
 
     def _resolve_indicator_result(
         self,

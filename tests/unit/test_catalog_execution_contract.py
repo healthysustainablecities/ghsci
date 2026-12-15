@@ -114,6 +114,14 @@ class _ObservationRepo:
         return "d"
 
 
+class _GridLayers:
+    def values(self, key: str, **_: Any) -> dict[Any, Any]:
+        return {}
+
+    def digest(self, key: str) -> str:
+        return "d"
+
+
 class _RelationshipRepo:
     def count_current_children_by_parent(self, **_: Any) -> dict[Any, int]:
         return {}
@@ -153,6 +161,7 @@ class _Backend:
         self.feature = _FeatureRepo()
         self.feature_type = _FeatureTypeRepo()
         self.observation = _ObservationRepo()
+        self.grid_layers = _GridLayers()
         self.feature_relationship = _RelationshipRepo()
         self.indicator_result = _IndicatorResultRepo(result_set=upstream)
 

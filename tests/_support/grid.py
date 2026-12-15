@@ -11,6 +11,7 @@ import numpy as np
 import shapely
 
 from ghsci.loaders.columnar import ColumnarCuratedBatch, ColumnarFeatures
+from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.spatial.lattice import Lattice
 from ghsci.storage.grid_layers import GridLayerWrite
 from ghsci.storage.ids import FeatureId, new_row_id
@@ -97,3 +98,15 @@ def write_layer(
 ) -> None:
     """Store ``values`` as the layer ``key``; ``None`` is a null."""
     backend.grid_layers.put(layer_write(backend, key, values))
+
+
+def batch_values(batch: CuratedWriteBatch) -> dict[tuple[Any, str], float | None]:
+    """Every number ``batch`` writes, by feature and key: its rows and its layers."""
+    layers = {
+        (fid, layer.attribute_key): None if math.isnan(value) else float(value)
+        for layer in batch.grid_layers
+        for fid, value in zip(layer.feature_ids, layer.values, strict=True)
+    }
+    return layers | {
+        (o.feature_id, o.attribute_key): o.value_numeric for o in batch.observations
+    }

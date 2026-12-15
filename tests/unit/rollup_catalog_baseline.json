@@ -2245,7 +2245,7 @@
       "applies_to": [],
       "category": "green_space",
       "computation_kind": "direct",
-      "description": "Percentage of the cell's valid Sentinel-2 pixels whose annual mean NDVI is at least the green threshold (0.2 by default): 100 \u00d7 its ``green_share`` observation. The grid-grain twin of ``green_cover_pct``; a cell no clear pixel saw has no value.",
+      "description": "Percentage of the cell's valid Sentinel-2 pixels whose annual mean NDVI is at least the green threshold (0.2 by default): 100 \u00d7 its ``green_share`` value. The grid-grain twin of ``green_cover_pct``; a cell no clear pixel saw has no value.",
       "materializations_json": {
         "kinds": []
       },
@@ -2265,7 +2265,7 @@
       "applies_to": [],
       "category": "green_space",
       "computation_kind": "direct",
-      "description": "Mean, over the cell's valid Sentinel-2 pixels, of the year's mean NDVI: its ``ndvi_mean`` observation as measured. The grid-grain twin of ``green_index``; a cell no clear pixel saw has no value.",
+      "description": "Mean, over the cell's valid Sentinel-2 pixels, of the year's mean NDVI: its ``ndvi_mean`` value as measured. The grid-grain twin of ``green_index``; a cell no clear pixel saw has no value.",
       "materializations_json": {
         "kinds": []
       },
@@ -4941,7 +4941,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'legacy_adaptive_capability_index' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
+      "description": "The 'legacy_adaptive_capability_index' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -4961,7 +4961,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'cdr' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
+      "description": "The 'cdr' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -4981,7 +4981,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'legacy_exposure_index' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
+      "description": "The 'legacy_exposure_index' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5001,7 +5001,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'legacy_guhvi' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
+      "description": "The 'legacy_guhvi' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5021,7 +5021,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'legacy_guhvi_class' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
+      "description": "The 'legacy_guhvi_class' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5041,7 +5041,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'imr' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
+      "description": "The 'imr' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5061,7 +5061,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'albedo' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
+      "description": "The 'albedo' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5081,7 +5081,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'lst_c' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
+      "description": "The 'lst_c' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5101,7 +5101,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'lcz_rank' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
+      "description": "The 'lcz_rank' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5121,7 +5121,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'ndbi' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
+      "description": "The 'ndbi' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5141,7 +5141,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'ndvi_hot' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
+      "description": "The 'ndvi_hot' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5161,7 +5161,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'pop_density' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
+      "description": "The 'pop_density' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5181,7 +5181,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'legacy_sensitivity_index' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
+      "description": "The 'legacy_sensitivity_index' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5201,7 +5201,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'shdi' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
+      "description": "The 'shdi' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },
@@ -5221,7 +5221,7 @@
       "applies_to": [],
       "category": "urban_heat",
       "computation_kind": "direct",
-      "description": "The 'popv_pct' observation of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
+      "description": "The 'popv_pct' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
       "materializations_json": {
         "kinds": []
       },

@@ -90,7 +90,8 @@ _GRID_LAYER_DIGEST_PREFIX = "grid_layer:"
 
 def _observation_pairs(batch: Any, columnar: bool) -> set[tuple[str, str]] | None:
     """``(feature type, attribute key)`` of every observation ``batch`` wrote or
-    retired, or ``None`` when a type cannot be resolved from the batch itself."""
+    retired, or ``None`` when a type cannot be resolved from the batch itself. A grid
+    layer is not one (``_grid_layer_digests``)."""
     if columnar:
         return (
             {(batch.features.type_slug, batch.observations.attribute_key)}
@@ -98,7 +99,7 @@ def _observation_pairs(batch: Any, columnar: bool) -> set[tuple[str, str]] | Non
             else set()
         )
     type_of = {f.id: f.type_slug for f in batch.features}
-    pairs = set(batch.retired_observation_scopes)
+    pairs = {s for s in batch.retired_observation_scopes if not is_grid_layer(*s)}
     for observation in batch.observations:
         type_slug = type_of.get(observation.feature_id)
         if type_slug is None:
@@ -539,7 +540,7 @@ class LoaderRunner:
         t2 = time.perf_counter()
         applied = self._backend.apply_curated_write_batch(batch)
         t3 = time.perf_counter()
-        n_feat, n_obs, n_rel = _batch_counts(batch)
+        n_feat, n_obs, n_rel, n_layers = _batch_counts(batch)
         if recorder is not None:
             recorder.add_phase("derive_and_filter", max(0.0, (t1 - t0) - (p1 - p0)))
             recorder.add_phase("validate", t2 - t1)
@@ -547,6 +548,7 @@ class LoaderRunner:
             recorder.increment("features", n_feat)
             recorder.increment("observations", n_obs)
             recorder.increment("relationships", n_rel)
+            recorder.increment("grid_layers", n_layers)
             recorder.increment("reused_ingestion", int(reused))
         if os.environ.get("GHSCI_LOADER_TIMING"):
             print(  # noqa: T201 — env-gated dev diagnostic
@@ -556,7 +558,8 @@ class LoaderRunner:
                 f"apply={(t3 - t2):.1f}s "
                 f"feats={n_feat:,} "
                 f"obs={n_obs:,} "
-                f"rels={n_rel:,}",
+                f"rels={n_rel:,} "
+                f"layers={n_layers}",
                 flush=True,
             )
         return batch, applied, std_asset, raw_asset, t3
@@ -718,11 +721,12 @@ class LoaderRunner:
         raw_asset: Any,
     ) -> dict[str, str] | None:
         """Persist what this succeeded run produced (see migration 0011), and
-        return its digests (``None`` when the write failed).
+        return its digests (``None`` when the write failed, or a layer the batch wrote
+        cannot be read back).
 
         The digests are read AFTER persist, so they describe exactly the
         canonical state a later identical apply must find to trust the
-        manifest. A layer that cannot be read back leaves no manifest."""
+        manifest."""
         try:
             from ghsci.loaders.columnar import ColumnarCuratedBatch as _Col
             from ghsci.storage.interfaces.loader_manifest import LoaderOutputManifest
@@ -1323,11 +1327,11 @@ class LoaderRunner:
         from ghsci.loaders.columnar import batch_counts as _counts
         from ghsci.storage.errors import ExpectationSuiteFailed
 
-        n_feat, n_obs, n_rel = _counts(batch)
-        if not n_feat and not n_obs and not n_rel:
+        n_feat, n_obs, n_rel, n_layers = _counts(batch)
+        if not (n_feat or n_obs or n_rel or n_layers):
             _log.warning(
-                "loader %s produced an empty batch: no features, observations "
-                "or relationships",
+                "loader %s produced an empty batch: no features, observations, "
+                "relationships or grid layers",
                 spec.integration_role,
                 extra={
                     "event": "loader_empty_batch",

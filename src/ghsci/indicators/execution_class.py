@@ -68,10 +68,10 @@ InputStrategy = Literal[
 ]
 """How one declared input was actually resolved.
 
-``*_pushdown`` means the work happened in SQL and no per-row Python object was
-built for it; ``*_materialized`` / ``*_rows_*`` / ``rollup_python`` /
-``feature_count_python`` mean rows came back into Python. The distinction is the
-whole point — see the module docstring.
+``*_pushdown`` means the work happened in SQL (for a value on the grid, in reading its
+layer) and no per-row Python object was built for it; ``*_materialized`` /
+``*_rows_*`` / ``rollup_python`` / ``feature_count_python`` mean rows came back into
+Python. The distinction is the whole point — see the module docstring.
 """
 
 _DEGRADED_SUFFIX = ".python"
