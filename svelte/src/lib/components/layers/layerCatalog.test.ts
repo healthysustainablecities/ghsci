@@ -56,8 +56,7 @@ const manifestLayer = (
 	scenario_aware: false,
 	choropleth_attribute: choroplethAttribute,
 	geojson_url: null,
-	tile_url_template: null,
-	baked_result_sets: {}
+	tile_url_template: null
 });
 
 describe('LAYER_CATALOG', () => {

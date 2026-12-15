@@ -5,8 +5,8 @@
 
 <script lang="ts">
 	// The user's areas over the map, coloured by the chosen measure from the figures
-	// in their own properties: `choroplethFillPaint`, as the grid, but GeoJSON and not
-	// tiles, because a few areas need neither a pyramid nor a second tile engine.
+	// in their own properties: `choroplethFillPaint`, GeoJSON and not tiles, because a few
+	// areas need no tile engine.
 	// Polygons that overlap get outlines only: stacked fills blend into a colour the
 	// legend does not have.
 	import type * as GeoJSON from 'geojson';

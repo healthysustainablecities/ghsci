@@ -322,7 +322,7 @@ async function dynamicTile(route: Route, url: URL): Promise<void> {
 /** The grid's manifest entry, as `layers_service.py` builds it for each transport.
  *  A pyramid layer always has tiles, here the fixture archive, and advertises
  *  their native zoom; `transport` says how the input layer draws. */
-function gridLayer(transport: 'geojson' | 'mvt', baked: boolean) {
+function gridLayer(transport: 'geojson' | 'mvt', _baked: boolean) {
 	const base = `/api/v1/projects/${FIXTURE_PROJECT_ID}`;
 	return {
 		type_slug: 'grid_cell',
@@ -337,14 +337,10 @@ function gridLayer(transport: 'geojson' | 'mvt', baked: boolean) {
 		z_index: 1,
 		minzoom: 0,
 		maxzoom: 14,
-		native_min_zoom: GRID_FIXTURE.native_min_zoom,
 		cluster: false,
 		default_visible: true,
 		scenario_aware: false,
 		choropleth_attribute: 'population_total',
-		baked_result_sets: baked
-			? Object.fromEntries(Object.entries(BAKED_RESULT_SETS).map(([id, slug]) => [slug, [id]]))
-			: {},
 		geojson_url: transport === 'geojson' ? `${base}/layers/grid_cell/geojson` : null,
 		tile_url_template: `${base}/tiles/grid_cell/{z}/{x}/{y}.mvt`,
 		pmtiles_url: `${base}/tile-archives/grid_cell.pmtiles?v=fixture-generation-1`
@@ -367,12 +363,10 @@ function openSpaceLayer(count: number) {
 		z_index: 30,
 		minzoom: 0,
 		maxzoom: null,
-		native_min_zoom: null,
 		cluster: false,
 		default_visible: true,
 		scenario_aware: true,
 		choropleth_attribute: null,
-		baked_result_sets: {},
 		geojson_url: `/api/v1/projects/${FIXTURE_PROJECT_ID}/layers/open_space/geojson?v=fixture-generation-1`,
 		tile_url_template: null,
 		pmtiles_url: null
@@ -394,12 +388,10 @@ function ndviLayer() {
 		z_index: 12,
 		minzoom: 0,
 		maxzoom: null,
-		native_min_zoom: null,
 		cluster: false,
 		default_visible: false,
 		scenario_aware: false,
 		choropleth_attribute: null,
-		baked_result_sets: {},
 		geojson_url: null,
 		tile_url_template: null,
 		pmtiles_url: null,

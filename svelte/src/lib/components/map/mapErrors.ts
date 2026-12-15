@@ -24,8 +24,7 @@ type MapErrorAction =
 
 type MapErrorEvent = { error?: unknown; sourceId?: string };
 
-// 409: the server cannot serve it YET — an indicator tile before the grid's block
-// pyramid is built. The results map retries its own tiles (ResultsMapImplementation).
+// 409: the server cannot serve it YET — a run holds the project database.
 function isTransient(status: number): boolean {
 	return status === 0 || status === 408 || status === 409 || status === 429 || status >= 500;
 }

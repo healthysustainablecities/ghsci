@@ -6264,100 +6264,6 @@
         }
       }
     },
-    "/api/v1/projects/{project_id}/layers/{type_slug}/raster": {
-      "get": {
-        "tags": [
-          "layers"
-        ],
-        "summary": "Get Layer Raster",
-        "description": "One band of a raster layer, for drawing: its values, its size and its corners\non the map (``layer_raster``). ``v`` is the key of the file the manifest named;\nwhile it is still the layer's file the answer can be kept for good.",
-        "operationId": "get_layer_raster",
-        "security": [
-          {
-            "APIKeyCookie": []
-          },
-          {
-            "PersonalAccessToken": [
-              "projects:read"
-            ]
-          }
-        ],
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          },
-          {
-            "name": "type_slug",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Type Slug"
-            }
-          },
-          {
-            "name": "v",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 128
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "V"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LayerRaster"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
-          },
-          "default": {
-            "$ref": "#/components/responses/Problem"
-          }
-        }
-      }
-    },
     "/api/v1/projects/{project_id}/layers/{type_slug}/export": {
       "get": {
         "tags": [
@@ -6652,25 +6558,6 @@
               ],
               "title": "V"
             }
-          },
-          {
-            "name": "indicator",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "An indicator result set whose values the grid tile carries, as an attribute named by its slug \u2014 the name the baked archive uses.",
-              "title": "Indicator"
-            },
-            "description": "An indicator result set whose values the grid tile carries, as an attribute named by its slug \u2014 the name the baked archive uses."
           }
         ],
         "responses": {
@@ -11949,17 +11836,6 @@
             ],
             "title": "Maxzoom"
           },
-          "native_min_zoom": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Native Min Zoom"
-          },
           "cluster": {
             "type": "boolean",
             "title": "Cluster"
@@ -11982,17 +11858,6 @@
               }
             ],
             "title": "Choropleth Attribute"
-          },
-          "baked_result_sets": {
-            "additionalProperties": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "type": "object",
-            "title": "Baked Result Sets",
-            "default": {}
           },
           "choropleth_stats": {
             "anyOf": [
@@ -12082,71 +11947,6 @@
           "scenario_aware"
         ],
         "title": "LayerManifestEntry"
-      },
-      "LayerRaster": {
-        "properties": {
-          "width": {
-            "type": "integer",
-            "title": "Width"
-          },
-          "height": {
-            "type": "integer",
-            "title": "Height"
-          },
-          "bounds": {
-            "prefixItems": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "number"
-              },
-              {
-                "type": "number"
-              },
-              {
-                "type": "number"
-              }
-            ],
-            "type": "array",
-            "maxItems": 4,
-            "minItems": 4,
-            "title": "Bounds"
-          },
-          "scale": {
-            "type": "integer",
-            "title": "Scale"
-          },
-          "nodata": {
-            "type": "integer",
-            "title": "Nodata",
-            "default": -32768
-          },
-          "unit": {
-            "type": "string",
-            "enum": [
-              "ndvi",
-              "celsius",
-              "index"
-            ],
-            "title": "Unit"
-          },
-          "values": {
-            "type": "string",
-            "title": "Values"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "width",
-          "height",
-          "bounds",
-          "scale",
-          "unit",
-          "values"
-        ],
-        "title": "LayerRaster"
       },
       "LayersManifestResponse": {
         "properties": {
