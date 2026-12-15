@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 import time
 import warnings
+import zlib
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -202,30 +203,64 @@ def test_answers_are_private_immutable(served: dict[str, Any]) -> None:
 def test_renders_never_exceed_the_limiter(
     served: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client = served["client"]
+    app, client = served["app"], served["client"]
     assert client.get(f"{_base(served)}.json").status_code == 200
+    # tiles on distinct cache stripes, so only the render limiter holds them back
+    locks = app.state.map_tile_locks
+    xs: dict[int, int] = {}
+    for x in range(1024):
+        stripe = zlib.crc32(f"raster:{served['pid']}:{KEY}:10:{x}:0".encode())
+        xs.setdefault(stripe % len(locks), x)
+    tiles = list(xs.values())[:6]
+    assert len(tiles) == 6
+    release = threading.Event()
     lock = threading.Lock()
     state = {"now": 0, "max": 0}
 
-    def slow_render(*_: Any) -> bytes | None:
+    def blocked_render(*_: Any) -> bytes:
         with lock:
             state["now"] += 1
             state["max"] = max(state["max"], state["now"])
-        time.sleep(0.2)
+        release.wait(10)
         with lock:
             state["now"] -= 1
-        return None
+        return b"png"
 
-    monkeypatch.setattr(rasters_route, "render_tile", slow_render)
-    with ThreadPoolExecutor(10) as pool:
-        codes = list(
-            pool.map(
-                lambda x: client.get(f"{_base(served)}/10/{x}/0.png").status_code,
-                range(10),
-            )
-        )
-    assert codes == [204] * 10
+    monkeypatch.setattr(rasters_route, "render_tile", blocked_render)
+    limiter = app.state.raster_render_limiter
+    with ThreadPoolExecutor(len(tiles)) as pool:
+        futures = [
+            pool.submit(client.get, f"{_base(served)}/10/{x}/0.png") for x in tiles
+        ]
+        deadline = time.monotonic() + 10
+        while (
+            limiter.borrowed_tokens < 4 or limiter.statistics().tasks_waiting < 2
+        ) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        try:
+            assert limiter.borrowed_tokens == 4
+            assert limiter.statistics().tasks_waiting >= 1
+            with lock:
+                assert state["now"] == 4
+        finally:
+            release.set()
+        codes = [future.result().status_code for future in futures]
+    assert codes == [200] * len(tiles)
     assert state["max"] == 4
+
+
+def _disconnect_after(monkeypatch: pytest.MonkeyPatch, connected_checks: int) -> None:
+    answers = iter([False] * connected_checks)
+
+    async def is_disconnected(_: Any) -> bool:
+        return next(answers, True)
+
+    monkeypatch.setattr("starlette.requests.Request.is_disconnected", is_disconnected)
+
+
+def _assert_gone(response: Any) -> None:
+    assert response.status_code == 204
+    assert response.headers["cache-control"] == "no-store"
 
 
 def test_disconnected_client_does_not_render(
@@ -234,14 +269,26 @@ def test_disconnected_client_does_not_render(
     def never(*_: Any) -> Any:
         raise AssertionError("rendered for a client that left")
 
-    async def gone(_: Any) -> bool:
-        return True
-
     monkeypatch.setattr(rasters_route, "raster_facts", never)
     monkeypatch.setattr(rasters_route, "render_tile", never)
-    monkeypatch.setattr("starlette.requests.Request.is_disconnected", gone)
-    served["client"].get(f"{_base(served)}.json")
-    served["client"].get(f"{_base(served)}/3/1/1.png")
+    _disconnect_after(monkeypatch, 0)
+    _assert_gone(served["client"].get(f"{_base(served)}.json"))
+    _assert_gone(served["client"].get(f"{_base(served)}/3/1/1.png"))
     cache = served["app"].state.map_tile_cache
     assert cache.get(f"raster-json:{served['pid']}:{KEY}") is None
+    assert cache.get(f"raster:{served['pid']}:{KEY}:3:1:1") is None
+
+
+def test_client_that_leaves_while_waiting_for_a_slot_does_not_render(
+    served: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def never(*_: Any) -> Any:
+        raise AssertionError("rendered for a client that left")
+
+    assert served["client"].get(f"{_base(served)}.json").status_code == 200
+    monkeypatch.setattr(rasters_route, "render_tile", never)
+    # connected before the wait for a slot, gone once it has one
+    _disconnect_after(monkeypatch, 1)
+    _assert_gone(served["client"].get(f"{_base(served)}/3/1/1.png"))
+    cache = served["app"].state.map_tile_cache
     assert cache.get(f"raster:{served['pid']}:{KEY}:3:1:1") is None
