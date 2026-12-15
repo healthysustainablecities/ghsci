@@ -165,10 +165,20 @@ def test_a_geographic_raster_and_a_fishnet_carry_no_bounds(tmp_path: Path) -> No
         assert attrs and not any("cell_bounds_m" in a for a in attrs)
 
 
-def test_a_rotated_raster_carries_no_bounds(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "transform",
+    [
+        (100.0, 5.0, 456000.0, 5.0, -100.0, 3100300.0),  # rotated / sheared
+        (100.0, 0.0, 456000.0, 0.0, 100.0, 3100000.0),  # south-up
+    ],
+    ids=["rotated", "south_up"],
+)
+def test_a_raster_that_is_not_north_up_is_rejected(
+    tmp_path: Path, transform: tuple[float, ...]
+) -> None:
     from rasterio.transform import Affine
 
-    src = tmp_path / "rot.tif"
+    src = tmp_path / "not_north_up.tif"
     with rasterio.open(
         src,
         "w",
@@ -178,22 +188,28 @@ def test_a_rotated_raster_carries_no_bounds(tmp_path: Path) -> None:
         count=1,
         dtype="float64",
         crs="EPSG:32628",
-        transform=Affine(100.0, 5.0, 456000.0, 5.0, -100.0, 3100300.0),
+        transform=Affine(*transform),
     ) as dst:
         dst.write(np.ones((3, 3)), 1)
-    loader = RasterGridLoader()
+        footprint = box(*dst.bounds)
+    to_4326 = pyproj.Transformer.from_crs(
+        "EPSG:32628", "EPSG:4326", always_xy=True
+    ).transform
     params = RasterGridLoaderParams(
         source_path=str(src),
         feature_type_id=str(uuid4()),
         attribute_key="population_total",
         unit="people",
         grid_method="raster_pixels",
-        exact_cell_bounds=True,
+        nodata_policy="zero",
+        validate_as_cog=False,
     )
-    attrs = [{"col": 0, "row": 0}]
-    lattice = loader._lattice(params, None, None)  # noqa: SLF001
-    loader._stamp_cell_bounds(attrs, params, lattice)  # noqa: SLF001
-    assert "cell_bounds_m" not in attrs[0]
+    region = _make_region_upstream(shapely.ops.transform(to_4326, footprint))
+    # The source preflight refuses it before any lattice is recorded.
+    with pytest.raises(ValueError, match="rotated/sheared|east-positive, north-up"):
+        RasterGridLoader().derive_columnar(
+            _make_ctx(params.model_dump(), tmp_path), {"region": region}
+        )
 
 
 def test_the_bounds_are_not_stamped_unless_asked_and_the_dump_says_nothing(

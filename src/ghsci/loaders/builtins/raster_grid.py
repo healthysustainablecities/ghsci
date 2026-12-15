@@ -1312,7 +1312,10 @@ class RasterGridLoader:
     ) -> Lattice:
         """The lattice the cells' ``row`` and ``col`` index: the canonical grid's, the
         fishnet's (anchored at its CRS origin), the resampled raster's, or the source
-        raster's own. Every strategy numbers its cells globally in it."""
+        raster's own. Every strategy numbers its cells globally in it, and every
+        lattice is north-up: ``validate_raster_source`` refuses a rotated, sheared or
+        south-up source before any strategy reads it, the resample writes a north-up
+        raster and a ``GridDefinition`` is north-up by construction."""
         import rasterio
         from pyproj import CRS
 
@@ -1350,16 +1353,11 @@ class RasterGridLoader:
         place."""
         from pyproj import CRS
 
-        a, b, _, d, e, _ = lattice.transform
         if (
             params.grid_method != "raster_pixels"
             or not CRS.from_user_input(lattice.crs).is_projected
-            or b != 0.0
-            or d != 0.0
-            or a <= 0.0
-            or e >= 0.0
         ):
-            return  # not projected pixels, or rotated or south-up: no box GDAL writes
+            return  # not projected pixels: no box GDAL writes
         for attrs in attributes_json:
             attrs["cell_bounds_m"] = list(
                 cell_square(lattice, attrs["row"], attrs["col"])
