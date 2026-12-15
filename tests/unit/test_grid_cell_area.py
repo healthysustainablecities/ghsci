@@ -216,7 +216,8 @@ def test_a_canonical_lattice_has_its_cell_size_square() -> None:
         active_grid_name=name,
         planar_cell_area=True,
     )
-    assert RasterGridLoader._lattice_cell_size(params) == (size, size)  # noqa: SLF001
+    region = box(0.5, 0.5, 3.5, 3.5)
+    assert RasterGridLoader._lattice_cell_size(params, region) == (size, size)  # noqa: SLF001
 
 
 def test_the_planar_area_is_not_stamped_unless_asked_and_the_dump_says_nothing(

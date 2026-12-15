@@ -1204,7 +1204,9 @@ class RasterGridLoader:
                 ),
             )
         if params.planar_cell_area:
-            self._stamp_planar_cell_area(batch.features.attributes_json, params)
+            self._stamp_planar_cell_area(
+                batch.features.attributes_json, params, region_polygon_4326
+            )
         lattice = self._lattice(
             params, region_polygon_4326, batch.details_json.get("resample")
         )
@@ -1282,21 +1284,15 @@ class RasterGridLoader:
 
     @staticmethod
     def _lattice_cell_size(
-        params: RasterGridLoaderParams,
+        params: RasterGridLoaderParams, region_polygon_4326: Any
     ) -> tuple[float, float] | None:
         """The ``(width, height)`` in metres of the grid's cells, or ``None`` when they are
         not metric boxes (a geographic raster's pixels)."""
         import rasterio
 
-        from ghsci.loaders.builtins._grid_registry import get_grid
-
-        if params.grid_method == "canonical":
-            assert params.active_grid_name is not None  # params validator guarantees it
-            size = get_grid(params.active_grid_name).cell_size_m
-            return (size, size)
-        if params.grid_method == "metric_regular":
-            assert params.grid_size_m is not None  # params validator guarantees it
-            return (params.grid_size_m, params.grid_size_m)
+        grid = RasterGridLoader._grid_definition(params, region_polygon_4326)
+        if grid is not None:
+            return (grid.cell_size_m, grid.cell_size_m)
         if params.resample_m is not None:
             return (params.resample_m, params.resample_m)
         if params.source_path is not None:
@@ -1357,11 +1353,14 @@ class RasterGridLoader:
             attrs["cell_bounds_crs"] = lattice.crs
 
     def _stamp_planar_cell_area(
-        self, attributes_json: Sequence[dict[str, Any]], params: RasterGridLoaderParams
+        self,
+        attributes_json: Sequence[dict[str, Any]],
+        params: RasterGridLoaderParams,
+        region_polygon_4326: Any,
     ) -> None:
         """``area_km2`` of every cell from the lattice, in place; the geodesic area stays
         where the lattice has no metric cell."""
-        size = self._lattice_cell_size(params)
+        size = self._lattice_cell_size(params, region_polygon_4326)
         if size is None:
             return
         area = lattice_cell_area_km2(size)
