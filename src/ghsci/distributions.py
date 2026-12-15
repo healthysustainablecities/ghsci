@@ -1,4 +1,4 @@
-"""Bounded numeric-distribution summaries shared by tiled API surfaces."""
+"""Bounded numeric-distribution summaries for the API and the value rasters."""
 
 from __future__ import annotations
 

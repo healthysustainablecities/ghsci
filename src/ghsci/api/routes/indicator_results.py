@@ -26,7 +26,6 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.attribution import credit_links, published_credits
 from ghsci.api.dependencies import get_control_plane, get_db_gate
-from ghsci.api.distributions import class_totals, percentile_sample
 from ghsci.api.downloads import file_response, geojson_file
 from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
 from ghsci.api.maintenance_service import clear_indicator_results
@@ -44,6 +43,7 @@ from ghsci.api.project_db import (
     ensure_project_readable,
     open_project_backend_or_404,
 )
+from ghsci.distributions import class_totals, percentile_sample
 from ghsci.indicators.methodology import recorded_methodology
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId, ProjectId

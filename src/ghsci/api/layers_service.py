@@ -18,7 +18,6 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ghsci._hashing import canonical_digest
 from ghsci.api.analysis_state import AnalysisStatus
-from ghsci.api.distributions import percentile_sample
 from ghsci.api.layer_registry import (
     GEOJSON_MAX_FEATURES,
     LAYER_REGISTRY,
@@ -29,6 +28,7 @@ from ghsci.api.layer_registry import (
     TransportHint,
     ValueUnit,
 )
+from ghsci.distributions import percentile_sample
 from ghsci.spatial.pmtiles import PYRAMID_LAYERS, PYRAMID_NATIVE_Z
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import ProjectBackend

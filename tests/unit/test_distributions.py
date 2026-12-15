@@ -6,7 +6,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from ghsci.api.distributions import class_totals, percentile_sample
+from ghsci.distributions import class_totals, percentile_sample
 
 
 def test_percentile_sample_is_fixed_bounded_and_r7_interpolated() -> None:

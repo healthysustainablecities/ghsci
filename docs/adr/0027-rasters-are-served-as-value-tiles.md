@@ -15,7 +15,7 @@
   - **Rules kept:**
     - `src/ghsci/storage/interfaces/feature.py` (`block_rule`)
     - `src/ghsci/storage/duckdb/tile.py` (`pop_weighted_block_agg_sql`)
-    - `src/ghsci/api/distributions.py` (`percentile_sample`)
+    - `src/ghsci/distributions.py` (`percentile_sample`)
   - **Infrastructure reused:**
     - `src/ghsci/api/dependencies.py` (`require_project`)
     - `src/ghsci/storage/sqlite/tile_cache.py`
