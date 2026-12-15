@@ -41,7 +41,7 @@
 		transparentBelow?: number | null;
 		opacity?: number;
 		/** What it shows, whichever its file (`HoverLayer.slot`). */
-		hoverSlot?: string;
+		hoverSlot: string;
 		beforeId?: string;
 		/** Off hides the layer, which keeps its source and takes no hover. */
 		visible?: boolean;
