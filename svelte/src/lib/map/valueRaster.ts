@@ -1,0 +1,71 @@
+// Value rasters (ADR 0027): the API serves a lattice as 24-bit integer codes in
+// RGB tiles; MapLibre decodes them with `raster-dem` and colours them with
+// `color-relief`, whose `['elevation']` is the code. These pure helpers turn a
+// `ChoroplethScale` into class-run stops over codes and project a pointer into the
+// lattice for hover.
+import type { ExpressionSpecification } from 'maplibre-gl';
+import proj4 from 'proj4';
+
+import type { components } from '#lib/api/schema.js';
+import type { ChoroplethScale } from '#lib/choropleth/index.js';
+
+export type RasterTileJson = components['schemas']['RasterTileJson'];
+
+/** The highest code a tile can carry; code 0 is no data. */
+const TOP_CODE = 2 ** 24 - 1;
+const CLEAR = 'rgba(0,0,0,0)';
+
+export const codeOf = (value: number, tj: RasterTileJson): number =>
+	Math.round((value - tj.vmin) / tj.step) + 1;
+
+export const valueOf = (code: number, tj: RasterTileJson): number | null =>
+	code === 0 ? null : tj.vmin + (code - 1) * tj.step;
+
+/** A `color-relief` colour over codes: each class is a constant run over
+ *  `[codeOf(lower), codeOf(upper) - 1]` (a value equal to a break takes the upper
+ *  class, as the vector `step` does), clipped to `[1, TOP_CODE]`. Code 0 and codes
+ *  of values below `transparentBelow` are transparent. Every run emits its first
+ *  and last code, so stops are strictly ascending and there is always one. */
+export function classRunStops(
+	scale: ChoroplethScale,
+	tj: RasterTileJson,
+	transparentBelow?: number | null
+): ExpressionSpecification {
+	const floor = transparentBelow == null ? 1 : Math.max(1, codeOf(transparentBelow, tj));
+	const runs: [number, number, string][] = [[0, Math.min(floor - 1, TOP_CODE), CLEAR]];
+	scale.colors.forEach((colour, k) => {
+		const lo = k === 0 ? floor : Math.max(floor, codeOf(scale.breaks[k - 1], tj));
+		const hi =
+			k === scale.breaks.length ? TOP_CODE : Math.min(TOP_CODE, codeOf(scale.breaks[k], tj) - 1);
+		if (lo <= hi) runs.push([lo, hi, colour]);
+	});
+	const stops = runs.flatMap(([lo, hi, colour]) =>
+		hi > lo ? [lo, colour, hi, colour] : [lo, colour]
+	);
+	return ['interpolate', ['linear'], ['elevation'], ...stops] as ExpressionSpecification;
+}
+
+/** The lattice cell under `lngLat`, with its outline as a closed lng/lat ring, or
+ *  `null` outside the lattice. */
+export function cellAt(
+	lngLat: [number, number],
+	tj: RasterTileJson
+): { row: number; col: number; ring: [number, number][] } | null {
+	const toLattice = proj4('WGS84', tj.crs);
+	const [a, b, c, d, e, f] = tj.transform;
+	const [x, y] = toLattice.forward(lngLat);
+	const det = a * e - b * d;
+	const col = Math.floor((e * (x - c) - b * (y - f)) / det);
+	const row = Math.floor((a * (y - f) - d * (x - c)) / det);
+	if (col < 0 || col >= tj.width || row < 0 || row >= tj.height) return null;
+	const corner = (i: number, j: number): [number, number] =>
+		toLattice.inverse([a * i + b * j + c, d * i + e * j + f]);
+	const ring = [
+		corner(col, row),
+		corner(col + 1, row),
+		corner(col + 1, row + 1),
+		corner(col, row + 1),
+		corner(col, row)
+	];
+	return { row, col, ring };
+}
