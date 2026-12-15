@@ -351,7 +351,9 @@ async function classesAt(page: Page, points: Point[], swatches: string[]) {
 	});
 }
 
-/** The hover outline's colour in the current theme, as RGB. */
+/** The hover outline's colour in the current theme, as RGB: `HOVER_ACCENT` in
+ *  `paint.ts`, copied because Playwright cannot load that module (its `#lib/…js`
+ *  imports resolve to files that exist only as `.ts`). */
 function hoverAccent(page: Page): Promise<number[]> {
 	return page.evaluate(() =>
 		document.documentElement.classList.contains('dark') ? [248, 250, 252] : [15, 23, 42]

@@ -3,7 +3,7 @@
 // rendering component mounts/unmounts per layer).
 import type * as GeoJSON from 'geojson';
 import { browser } from '$app/env';
-import { createQuery } from '@tanstack/svelte-query';
+import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 import { api, apiFetch } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { apiProblemFromResponse, unwrap } from '#lib/api/submit.js';
@@ -70,9 +70,18 @@ export function layerGeojsonQuery(
 
 /** A value raster's TileJSON (ADR 0027): its tiles, lattice and encoding. The URL
  *  names the raster file, so another file is another address and this never goes
- *  stale. Read by the layer that draws it, its legend and its hover, as one fetch. */
-export function rasterTileJsonQuery(url: () => string | null) {
-	return createQuery(() => ({
+ *  stale. Read by the layer that draws it, its legend and its hover, as one fetch.
+ *
+ *  `data` is always the current URL's, read from the cache: a query hands a new
+ *  key's data over a task after the key changes, so its own `data` is still the
+ *  last URL's for a moment, and a layer drawn from it would pair this URL with
+ *  that raster's tiles and the new stops with its codes. Call during component
+ *  init. */
+export function useRasterTileJson(url: () => string | null): {
+	readonly data: RasterTileJson | undefined;
+} {
+	const queryClient = useQueryClient();
+	const query = createQuery(() => ({
 		queryKey: queryKeys.rasterTileJson(url()),
 		enabled: browser && !!url(),
 		staleTime: Infinity,
@@ -83,6 +92,16 @@ export function rasterTileJsonQuery(url: () => string | null) {
 			return response.json();
 		}
 	}));
+	return {
+		get data() {
+			// Read for reactivity: it changes when this URL's answer lands.
+			void query.data;
+			const current = url();
+			return current
+				? queryClient.getQueryData<RasterTileJson>(queryKeys.rasterTileJson(current))
+				: undefined;
+		}
+	};
 }
 
 /** Terminal run statuses — once reached, polling stops. */

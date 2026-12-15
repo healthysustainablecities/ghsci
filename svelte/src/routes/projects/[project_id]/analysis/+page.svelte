@@ -3,8 +3,7 @@
 	// indicator results. The metric picker switches which indicator the map paints.
 	//
 	// Shows COMPUTED INDICATORS only (no raw-count fallback): the first renderable
-	// indicator is auto-selected and painted from the grid's tiles — the baked
-	// archive, or the dynamic route for a result set the archive does not carry —
+	// indicator is auto-selected and painted from its value raster (ADR 0027),
 	// classed by a scale computed client-side from its value summary.
 	// With nothing computed yet, the page prompts to compute indicators.
 	//

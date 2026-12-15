@@ -243,8 +243,7 @@ export function linePaint(
  *  reads as "no data", not zero. */
 export const NO_DATA_COLOR = 'rgba(15,23,42,0.06)';
 
-/** The value to classify: the feature's own attribute — baked into the tile or
- *  GeoJSON, or written by the dynamic tile route under the same name. */
+/** The value to classify: the feature's own attribute, in its tile or GeoJSON. */
 export const valueOf = (key: string): ExpressionSpecification =>
 	['to-number', ['get', key]] as unknown as ExpressionSpecification;
 

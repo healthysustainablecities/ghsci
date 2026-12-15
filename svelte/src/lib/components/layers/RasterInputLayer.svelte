@@ -4,7 +4,7 @@
 	// classes (`rasterLayerPaint`), the scale `RasterLegend` keys with the same fetch.
 	import type { SvelteMap } from 'svelte/reactivity';
 
-	import { rasterTileJsonQuery, type LayerManifestEntry } from '#lib/api/layers.js';
+	import { useRasterTileJson, type LayerManifestEntry } from '#lib/api/layers.js';
 	import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
 	import ValueRasterLayer from '#lib/components/map/ValueRasterLayer.svelte';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
@@ -24,7 +24,7 @@
 		hover?: SvelteMap<string, HoverLayer>;
 	} = $props();
 
-	const tileJson = rasterTileJsonQuery(() => url);
+	const tileJson = useRasterTileJson(() => url);
 	const paint = $derived(
 		tileJson.data &&
 			rasterLayerPaint(layer, tileJson.data.percentiles, prefsStore.prefs, projectStore.config)

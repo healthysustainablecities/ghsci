@@ -16,9 +16,10 @@ import type { TooltipDescriptor } from './tooltip';
 export interface HoverLayer {
 	tooltip?: TooltipDescriptor;
 	/** For a layer MapLibre cannot hit-test (a value raster): what is at a place,
-	 *  or null. An answer not ready yet is null now, and `wake` is called when it
-	 *  is. It takes its turn in draw order with the hit-tested layers. */
-	at?: (lngLat: [number, number], wake: () => void) => PlacedHit | null;
+	 *  null for nothing, or undefined while the answer is not ready, and then
+	 *  `wake` is called when it is. It takes its turn in draw order with the
+	 *  hit-tested layers. */
+	at?: (lngLat: [number, number], wake: () => void) => PlacedHit | null | undefined;
 	/** What a hit reports, or null for a miss so the layer below gets its turn:
 	 *  an unpainted result cell must not hide the input layer under it. Defaults
 	 *  to the feature's own properties. */
@@ -136,7 +137,11 @@ export function createFeatureHover(
 		// A placed answer that was not ready is now: hit-test again once it is drawn.
 		const wake = () => map.triggerRepaint();
 
-		const hitAt = (point: PointLike): Omit<HoveredFeature, 'lngLat'> | null => {
+		// The topmost hit, and whether a placed layer above it had no answer yet: the
+		// hover shows what is known meanwhile, a read waits for the answer.
+		const hitAt = (
+			point: PointLike
+		): { picked: Omit<HoveredFeature, 'lngLat'> | null; pending: boolean } => {
 			const layers = opts.layers();
 			const ids = [...layers.keys()].filter((id) => map.getLayer(id));
 			const tested = ids.filter((id) => !layers.get(id)!.at);
@@ -145,23 +150,24 @@ export function createFeatureHover(
 			const placed = ids.filter(
 				(id) => layers.get(id)!.at && map.getLayoutProperty(id, 'visibility') !== 'none'
 			);
-			if (!placed.length) return picked;
+			let pending = false;
 			// Draw order decides between the two kinds: topmost first.
 			const order = map.getLayersOrder();
 			const floor = picked ? order.indexOf(picked.layerId) : -1;
-			const { lng, lat } = map.unproject(point);
+			const { lng, lat } = placed.length ? map.unproject(point) : { lng: 0, lat: 0 };
 			for (const id of placed.sort((a, b) => order.indexOf(b) - order.indexOf(a))) {
 				if (order.indexOf(id) < floor) break;
 				const layer = layers.get(id)!;
 				const hit = layer.at!([lng, lat], wake);
-				if (hit) return { layerId: id, layer, source: '', ...hit };
+				if (hit === undefined) pending = true;
+				else if (hit) return { picked: { layerId: id, layer, source: '', ...hit }, pending };
 			}
-			return picked;
+			return { picked, pending };
 		};
 
 		const hitTest = () => {
 			if (!pointer) return;
-			const picked = hitAt(pointer.point);
+			const { picked } = hitAt(pointer.point);
 			// The pointer cursor promises a click does something: a card to pin.
 			setCursor(picked?.layer.tooltip ? 'pointer' : '');
 			const next = picked && { ...picked, lngLat: pointer.lngLat };
@@ -178,7 +184,8 @@ export function createFeatureHover(
 			const { x, y } = map.project(pinned.lngLat);
 			const canvas = map.getCanvas();
 			if (x < 0 || y < 0 || x > canvas.clientWidth || y > canvas.clientHeight) return;
-			const picked = hitAt([x, y]);
+			const { picked, pending } = hitAt([x, y]);
+			if (pending) return;
 			const next = picked?.layer.tooltip ? { ...picked, lngLat: pinned.lngLat } : null;
 			if (!sameHover(pinned, next)) pinned = next;
 		};
@@ -192,11 +199,19 @@ export function createFeatureHover(
 			});
 		};
 
-		const onClick = (e: MapMouseEvent) => {
-			const picked = hitAt(e.point);
-			pinned = picked?.layer.tooltip ? { ...picked, lngLat: [e.lngLat.lng, e.lngLat.lat] } : null;
-			missed = false;
+		// A click or Enter whose answer is not ready is made again once it is
+		// (`wake` → idle), and only then pins and is said: never "nothing" first.
+		let deferred: { point: PointLike; lngLat: [number, number]; enter: boolean } | null = null;
+		const read = (point: PointLike, lngLat: [number, number], enter: boolean) => {
+			const { picked, pending } = hitAt(point);
+			deferred = pending ? { point, lngLat, enter } : null;
+			if (pending) return;
+			pinned = picked?.layer.tooltip ? { ...picked, lngLat } : null;
+			missed = enter && !pinned;
+			if (enter) reads += 1;
 		};
+
+		const onClick = (e: MapMouseEvent) => read(e.point, [e.lngLat.lng, e.lngLat.lat], false);
 
 		// The canvas is what holds the map's keyboard focus (MapLibre's keyboard
 		// handler pans and zooms it). A key a control already handled is theirs.
@@ -204,11 +219,8 @@ export function createFeatureHover(
 			if (e.key !== 'Enter' || e.defaultPrevented) return;
 			e.preventDefault();
 			const canvas = map.getCanvas();
-			const picked = hitAt([canvas.clientWidth / 2, canvas.clientHeight / 2]);
 			const centre = map.getCenter();
-			pinned = picked?.layer.tooltip ? { ...picked, lngLat: [centre.lng, centre.lat] } : null;
-			missed = !pinned;
-			reads += 1;
+			read([canvas.clientWidth / 2, canvas.clientHeight / 2], [centre.lng, centre.lat], true);
 		};
 
 		// What is drawn changed: another metric painted, a layer hidden, new tiles in,
@@ -216,7 +228,13 @@ export function createFeatureHover(
 		// hit-tests read what is on screen.
 		const onIdle = () => {
 			hitTest();
+			if (deferred) read(deferred.point, deferred.lngLat, deferred.enter);
 			pinTest();
+		};
+		// The camera moved: a read waiting for its answer would land somewhere else.
+		const onMoveStart = () => {
+			deferred = null;
+			clear();
 		};
 
 		map.on('mousemove', onMove);
@@ -227,7 +245,7 @@ export function createFeatureHover(
 		// The camera moved under a still pointer: the feature beneath it changed. The
 		// next move hit-tests afresh. The pin
 		// stays: its card is anchored to the map, and moves with it.
-		map.on('movestart', clear);
+		map.on('movestart', onMoveStart);
 		map.on('idle', onIdle);
 		return () => {
 			if (raf) cancelAnimationFrame(raf);
@@ -235,7 +253,7 @@ export function createFeatureHover(
 			map.off('click', onClick);
 			canvas.removeEventListener('keydown', onKey);
 			map.off('mouseout', clear);
-			map.off('movestart', clear);
+			map.off('movestart', onMoveStart);
 			map.off('idle', onIdle);
 			map.getCanvas().style.cursor = '';
 		};

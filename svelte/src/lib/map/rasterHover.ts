@@ -2,7 +2,7 @@
 // centre in the `maxzoom` tile, where a pixel is at most a quarter of a cell. The
 // tile is fetched and decoded once and kept in a small cache, so the read is
 // synchronous, as the hover controller's hit-test is: a read whose tile is not in
-// yet answers nothing and calls `wake` once it is.
+// yet answers `undefined` (not ready) and calls `wake` once it is.
 import { apiFetch } from '#lib/api/client.js';
 
 import { cellAt, type RasterTileJson, tilePixel, valueOf } from './valueRaster';
@@ -48,13 +48,16 @@ function tile(url: string, wake: () => void): Tile {
 	return fresh;
 }
 
-/** The cell under `lngLat` and its value, or `null` off the lattice, on a cell
- *  with no value, or while its tile is still coming (then `wake` is called). */
+/** The cell under `lngLat` and its value; `null` off the lattice or on a cell with
+ *  no value; `undefined` while its tile is still coming (then `wake` is called). */
 export function rasterHit(
 	tj: RasterTileJson,
 	lngLat: [number, number],
 	wake: () => void
-): { row: number; col: number; ring: [number, number][]; code: number; value: number } | null {
+):
+	| { row: number; col: number; ring: [number, number][]; code: number; value: number }
+	| null
+	| undefined {
 	const cell = cellAt(lngLat, tj);
 	if (!cell) return null;
 	const { x, y, px, py } = tilePixel(cell.centre, tj.maxzoom);
@@ -63,7 +66,7 @@ export function rasterHit(
 		.replace('{x}', String(x))
 		.replace('{y}', String(y));
 	const data = tile(window.location.origin + template, wake).data;
-	if (!data) return null;
+	if (!data) return data;
 	const at = (py * tj.tileSize + px) * 4;
 	const code = data[at] * 65536 + data[at + 1] * 256 + data[at + 2];
 	const value = valueOf(code, tj);

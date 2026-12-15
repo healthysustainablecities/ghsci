@@ -147,7 +147,7 @@ test('hover reports the cell value at its centre', async () => {
 	expect(layer.tooltip).toEqual(tooltip);
 	// Cell row 30, col 40: west 10.40, north 49.70; its centre is 10.405, 49.695.
 	const wake = vi.fn();
-	expect(layer.at!([10.4071, 49.6912], wake)).toBeNull();
+	expect(layer.at!([10.4071, 49.6912], wake)).toBeUndefined();
 	await vi.waitFor(() => expect(wake).toHaveBeenCalled());
 	const { x, y } = tilePixel([10.405, 49.695], 12);
 	expect(requests).toContain(`${location.origin}/api/v1/projects/p/rasters/a/12/${x}/${y}.png`);
@@ -166,7 +166,7 @@ test('a cell left transparent reports nothing', async () => {
 	const [layer] = hover.values();
 	// Another tile than the test above read: the cache keeps tiles between tests.
 	const wake = vi.fn();
-	expect(layer.at!([10.9071, 49.6912], wake)).toBeNull();
+	expect(layer.at!([10.9071, 49.6912], wake)).toBeUndefined();
 	await vi.waitFor(() => expect(wake).toHaveBeenCalled());
 	expect(layer.at!([10.9071, 49.6912], wake)).toBeNull();
 });

@@ -337,11 +337,13 @@ function publishRaster(key: string, lattice: Lattice): string {
 const keyOf = (name: string) => createHash('sha256').update(name).digest('hex');
 
 /** `GET …/rasters/{key}.json` and `…/rasters/{key}/{z}/{x}/{y}.png`, as the
- *  route answers them; `false` for a path that is neither. */
+ *  route answers them (404 for a key with no raster); `false` for a path that is
+ *  neither. */
 function rasterResponse(route: Route, path: string): Promise<void> | false {
 	const match = /\/rasters\/([^/]+?)(?:\.json|\/(\d+)\/(\d+)\/(\d+)\.png)$/.exec(path);
-	const raster = match && RASTERS.get(match[1]);
-	if (!match || !raster) return false;
+	if (!match) return false;
+	const raster = RASTERS.get(match[1]);
+	if (!raster) return route.fulfill({ status: 404, json: { detail: 'No such raster.' } });
 	raster.facts ??= rasterFacts(raster.lattice);
 	const headers = { 'cache-control': 'private, max-age=31536000, immutable' };
 	if (match[2] === undefined) {

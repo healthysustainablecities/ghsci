@@ -270,7 +270,7 @@ describe('createFeatureHover', () => {
 				return { id: 9, properties: { v: lngLat[0] }, outline: [[0, 0]] as [number, number][] };
 			ready = true;
 			setTimeout(wake);
-			return null;
+			return undefined;
 		});
 		layers = new Map(LAYERS).set('raster', { tooltip: { fields: [] }, at });
 		drawn = [hit('grid_cell:fill', 'c1')];
@@ -294,5 +294,52 @@ describe('createFeatureHover', () => {
 		expect(setFeatureState).not.toHaveBeenCalledWith(expect.objectContaining({ source: '' }), {
 			hover: true
 		});
+	});
+
+	it('a click or Enter on a placed answer not ready waits for it, and never says nothing first', async () => {
+		let ready = false;
+		let wakeLater = () => {};
+		const at = vi.fn((_lngLat: [number, number], wake: () => void) => {
+			if (ready) return { id: 9, properties: { v: 1 }, outline: [] as [number, number][] };
+			wakeLater = wake;
+			return undefined;
+		});
+		layers = new Map(LAYERS).set('raster', { tooltip: { fields: [] }, at });
+		drawn = [];
+		const screen = await mount();
+		const pinned = screen.getByTestId('pinned');
+		const reads = screen.getByTestId('reads');
+		const enter = () =>
+			keys.keydown({ key: 'Enter', defaultPrevented: false, preventDefault: () => {} });
+
+		// Pending: no card, no miss, no read yet.
+		enter();
+		handlers.idle({});
+		await expect.element(reads).toHaveTextContent('0');
+		await expect.element(screen.getByTestId('missed')).toHaveTextContent('false');
+		await expect.element(pinned).toHaveTextContent('none');
+		// The answer comes in: the read is made again, pinned and counted once.
+		ready = true;
+		wakeLater();
+		await expect.element(pinned).toHaveTextContent('raster {"v":1}');
+		await expect.element(reads).toHaveTextContent('1');
+		handlers.idle({});
+		await expect.element(reads).toHaveTextContent('1');
+
+		// A click waits the same way; a camera move drops the wait.
+		ready = false;
+		await screen.getByTestId('dismiss').click();
+		await expect.element(pinned).toHaveTextContent('none');
+		click();
+		handlers.movestart({});
+		ready = true;
+		handlers.idle({});
+		await expect.element(pinned).toHaveTextContent('none');
+		ready = false;
+		click();
+		ready = true;
+		wakeLater();
+		await expect.element(pinned).toHaveTextContent('raster {"v":1}');
+		await expect.element(screen.getByTestId('missed')).toHaveTextContent('false');
 	});
 });

@@ -28,13 +28,16 @@ export function seedAnalysisLayers(
 	}));
 }
 
-/** When the prepared layers are seeded afresh: a new generation, or the same
- *  generation republishing a tile archive. A recompute keeps the generation yet
- *  rebuilds the baked archive at a new URL, and a layer still seeded with the old
- *  one would keep asking for an archive the server is about to drop. */
+/** When the prepared layers are seeded afresh: a new generation, or a file a
+ *  layer draws from appearing or changing under the same one (a tile archive
+ *  built after the manifest was read, a value raster written at publication). A
+ *  layer still seeded with the old address would never draw the new file, or
+ *  keep asking for one the server has dropped. */
 export function layersSeedKey(projectId: string, prepared: PreparedLayers | undefined): string {
-	const archives = (prepared?.items ?? []).map((layer) => layer.pmtiles_url ?? '').join('|');
-	return `${projectId}:${prepared?.generation ?? ''}:${archives}`;
+	const files = (prepared?.items ?? [])
+		.map((layer) => `${layer.pmtiles_url ?? ''},${layer.raster_url ?? ''}`)
+		.join('|');
+	return `${projectId}:${prepared?.generation ?? ''}:${files}`;
 }
 
 interface AnalysisLayersController {

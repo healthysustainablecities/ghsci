@@ -132,10 +132,7 @@ test('the keyboard reads a cell and the legend classes', async ({ page }) => {
 		expect(text).toMatch(CARD_OR_NOTHING);
 		return Number(/Value: (\d+)/.exec(text)?.[1] ?? NaN);
 	};
-	// A value raster's read needs its tile decoded, which the first read at a place
-	// only starts: until it is in, Enter reads nothing (ValueRasterLayer's hover).
-	let first = NaN;
-	await expect.poll(async () => (first = await read())).not.toBeNaN();
+	const first = await read();
 	expect(FRESH_FOOD_VALUES).toContain(first);
 	await expect(page.getByTestId('feature-tooltip')).toHaveCount(1);
 	await expectNoViolations(page, 'a card read from the keyboard');
