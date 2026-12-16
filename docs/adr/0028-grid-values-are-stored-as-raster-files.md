@@ -1,6 +1,6 @@
 # 28. Every value on the grid is stored once, as a raster file
 
-- **Status:** Accepted, 2026-12-15. Nothing is built. The owner chose one raster file per layer after the comparison below. Revised the same day after a check against the code.
+- **Status:** Accepted, 2026-12-15. Slice 1 of 5 (urban heat and greenness) is built and passed its gate on real Rome and Las Palmas, 2026-12-16. The owner chose one raster file per layer after the comparison below.
 - **Deciders:** Rossano (owner)
 - **Amends:**
   - [ADR 0027](0027-rasters-are-served-as-value-tiles.md), decisions 2 to 5: the map reads the stored layers, so the map's own copies of the grid values go. The tiles, their encoding, the block rule and the browser side stay.
@@ -73,7 +73,8 @@ Almost every reader wants only "the value of each square". The grid is a regular
 7. **A step is up to date only if its layers are.** A loader is skipped when the digests in its manifest match what is stored. For the grid those digests are the layers':
    - the manifest records the digest of every grid key the step wrote, and the absence of every key it retired;
    - another digest, a missing row or a missing file means the step runs again. Without this, changing the heat method and changing it back would skip the step and keep the wrong layers, because only its two season dates would still be compared;
-   - the reuse keys of consumers and indicators use the same digests, so an input rebuilt with equal values leaves what is downstream untouched, as now.
+   - the reuse keys of consumers and indicators use the same digests, so an input rebuilt with equal values leaves what is downstream untouched, as now;
+    - a layer's unit and provenance note are not in this proof. A change of either alone does not run the step again.
 
 8. **One module reads and writes layers:** `ghsci/storage/grid_layers.py`, reached as `ProjectBackend.grid_layers`. The editions differ only in the SQL of the records. The backend is given the project's artifact folder, which Postgres's does not have today.
    - It gives what the row repositories give for the grid now: current values by feature id, with or without nulls; the values of a result set; the digest; whether a key exists; retirement of a key.
@@ -97,13 +98,15 @@ Almost every reader wants only "the value of each square". The grid is a regular
 
 12. **A missing or outdated layer is "not computed", in every reader.**
     - Reading one raises `GridLayerUnavailable`. The resolver stops the indicator, the API answers as it does for an indicator that has not run, the map says the layer is not available, and an export leaves the layer out and says so. None returns an empty or partial result.
-    - A missing file makes its phase out of date, so the ordinary run rebuilds it. Today a run selects nothing when every phase is current.
+    - A missing file makes its phase out of date, so the ordinary run rebuilds it: data preparation records the files it published with, and is current only while they exist. The check reads no project database, which a run may hold locked.
+    - A run that was stopped part-way keeps the published output current only if it used the same app version and the same pinned sources. Another version may have moved the grid and dropped its layers.
+    - A heat or greenness step that fails, such as when Earth Engine is down, still publishes without its layer, as on a first run.
     - The worker marks the result set whose file is missing as `failed` before it computes again, as it does for a stale `running` one. Otherwise the same fingerprint raises `DuplicateRunError`.
 
 13. **Pruning.** A file goes when no input row, no result set and no map record names it.
     - It runs inside a run, after superseded results are pruned, and in maintenance when the project is admitted as idle. It never runs beside a writer: Postgres has no project lease, and a writer may be about to reuse an old file.
     - A reader that found the record and then not the file looks the record up once more before it raises.
-    - A failed lookup removes nothing. Reset and delete already remove the artifact folder.
+    - A failed lookup removes nothing, and neither does a project with no grid record: its files stay until it has a grid again, or is reset or deleted. Reset and delete already remove the artifact folder.
 
 14. **Exports keep their columns and values.** `observations.parquet`, `indicator_results.parquet`, the grid's GeoParquet, CSV and GeoJSON are filled for the grid from the layers. So are the choropleth statistics. Maintenance's integrity audit checks layers: the file is there, and its grid is the current one. The move from DuckDB to Postgres copies `grid/` and checks digests.
 
@@ -141,10 +144,28 @@ Almost every reader wants only "the value of each square". The grid is a regular
 - **Tiles:** 213 of 223 are byte-identical to the present map file's. The other 10, at zooms 9 and 10, differ by at most 7 of 16.7 million steps. Median 7 to 10 ms, against 4 to 8.
 - **Killed writers:** 12 of 12 times the file was intact.
 
+### Slice 1 inside the app
+
+2026-12-16, the same Mac, each against a run of the row-based code of the day before.
+
+| | Rome, Postgres | Las Palmas, Postgres | Las Palmas, DuckDB |
+|---|---|---|---|
+| Heat and greenness values compared, flags included | 3,095,568 | 286,542 | 286,542 |
+| that differ | 0 | 0 | 0 |
+| Results compared | 5,651,314 | 543,951 | 543,951 |
+| that differ | 0 | 0 | 0 |
+| Size of the 18 files | 2.2 MB | 0.6 MB | 0.6 MB |
+
+- **Time, Rome:** the heat step took 125 s, against 397 s. Writing its 16 layers takes 3 s (limit 10).
+- **Memory, Rome:** data preparation with only the heat step to compute peaks at 1.8 GB (limit 2).
+- **Indicators are not faster yet.** Of 395 s, over 40 % are inserts of result rows. Those on the grid go with slice 3.
+- **Deleted files:** a file removed by hand came back byte for byte after an ordinary run, on Las Palmas in both editions.
+- **The upgrade** took about 1 min 45 s on a 6 GB database, and the server does not answer meanwhile. Every prepared project then asks for one run.
+
 ## Not proven yet
 
-- **Any of it inside the app.** The gate below is the proof.
-- **How much faster a run gets.** The 397 s of urban heat include its computation, which this does not change.
+- **Population, results and the map** on the stored layers: slices 2 to 5.
+- **A change of heat method, or of the grid, and back on a real city.** Tests cover the method both ways, and that a changed grid drops its layers; the other method needs other imagery.
 - **Canonical Mollweide grids.** Neither test city has one; rows and columns come from the same code.
 - **Tile time with the scope mask and the population read from files of their own.** It was measured without them.
 - **Zarr's failures** come partly from how the test replaced its folders; a transactional Zarr store was not tested.
@@ -170,7 +191,7 @@ Each slice is reviewed before the next, and all ship in one PR: between slices a
 
 1. **The store, with urban heat and greenness.** The index, the lattice and the input table in both editions; the manifest digests (decision 7); the planner's presence check, the retirement of the other heat method's keys, the resolver's and the reuse keys' reads, and `observations.parquet` for those keys. Rows are refused for those keys. **Gate 1, 4, 6 and 7 on Rome before going on.**
 2. **Population,** with its readers in sample points, custom areas and the map, and the end of the copy in the squares' attributes.
-3. **Grid results** and the weighted average; missing files make a phase out of date.
+3. **Grid results** and the weighted average.
 4. **The map** on the same files.
 5. **The rest:** the other exports, the audit, the move between editions, scenarios, backup, the migration's clean-up, the removal of every grid-only row path, and the documents named above.
 
