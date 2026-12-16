@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from ghsci.loaders.types import CuratedWriteBatch
-from ghsci.spatial import grid_file
+from ghsci.spatial import _publish
 from ghsci.storage import grid_layers
 from tests._support.backends import (
     CONTRACT_BACKENDS,
@@ -48,7 +48,7 @@ def _write_and_stop(kind: str, tmp_path: Path, point: str, pipe: Connection) -> 
 
         records = layers._records
         if point == "before the rename":
-            grid_file.durable_replace = stop_at(grid_file.durable_replace, before=True)
+            _publish.durable_replace = stop_at(_publish.durable_replace, before=True)
         else:
             records.put_input = stop_at(
                 records.put_input, before=point == "before the row"
@@ -101,7 +101,7 @@ def test_a_killed_writer_leaves_the_earlier_layer(
     assert child.exitcode == -signal.SIGKILL
 
     with open_backend(backend_kind, tmp_path) as home:
-        directory = home.project_lifecycle.artifacts_dir(project_id) / "grid"
+        directory = home.project_lifecycle.grid_dir(project_id)
         assert len(list(directory.glob(".*.tmp"))) == stages
         assert len(list(directory.glob("*.tif"))) == files
 
@@ -115,7 +115,7 @@ def test_a_killed_writer_leaves_the_earlier_layer(
 
         new = _replace(reopened, old)
         assert layers.values("lst_c") == new
-        assert layers.prune() == pruned
+        assert layers.prune(()) == pruned
         assert layers.values("lst_c") == new
         assert [p.stem for p in directory.iterdir()] == [layers.digest("lst_c")]
 
@@ -136,7 +136,7 @@ def _write_on_a_full_disk(kind: str, home: Path, room: int, pipe: Connection) ->
     with open_backend(kind, home) as opened:
         project = open_project(opened)
         backend, layers = project.backend, project.backend.grid_layers
-        directory = opened.project_lifecycle.artifacts_dir(project.project_id) / "grid"
+        directory = opened.project_lifecycle.grid_dir(project.project_id)
         # Far apart, so the raster is wide and its file larger than the limit.
         corners = {"a": (0, 0), "b": (0, 299), "c": (299, 0), "d": (299, 299)}
         old = {fid: 1.5 for fid in write_grid(backend, corners).values()}

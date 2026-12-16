@@ -185,9 +185,7 @@ class Chain:
             ) -> CuratedWriteBatch:
                 chain.before_heat()
                 if not chain.heat:
-                    return CuratedWriteBatch(
-                        retired_observation_scopes=[("grid_cell", LAYER)]
-                    )
+                    return CuratedWriteBatch(retired_grid_layers=[LAYER])
                 squares = chain.backend.feature.list_current_feature_ids(
                     feature_type_slug="grid_cell"
                 )

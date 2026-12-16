@@ -120,7 +120,7 @@ writes none, and the indicators that need them are then not scheduled.
 
 Such a run's batch is empty, but it sits on features other loaders keep, so it would
 replace nothing and leave another year's values current. It names every scope it writes
-in `retired_observation_scopes` instead: the apply removes the two grid layers and
+in `retired_observation_scopes` and `retired_grid_layers` instead: the apply removes the two grid layers and
 retires the observations of those keys (by attribute key, so every `green_share` goes,
 the custom areas' included, whether or not `custom_areas` ran), moving their
 generations, and the output manifest digests the emptied scopes. So an identical

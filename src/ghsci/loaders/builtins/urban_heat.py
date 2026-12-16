@@ -370,9 +370,7 @@ def _batch(
         # an unwritten key would otherwise stay current from an earlier run, and keep
         # its indicators scheduled; each method's keys the other does not write go the
         # same way
-        retired_observation_scopes=[
-            ("grid_cell", key) for key in CELL_KEYS if key not in written
-        ],
+        retired_grid_layers=[key for key in CELL_KEYS if key not in written],
         details_json=details | {"keys_written": written},
     )
 

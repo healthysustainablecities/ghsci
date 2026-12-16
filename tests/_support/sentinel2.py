@@ -747,7 +747,7 @@ def pinned(
     }
     return {
         "observations": dict(sorted((rows | on_grid).items())),
-        "retired": [list(scope) for scope in batch.retired_observation_scopes],
+        "retired": [*batch.retired_observation_scopes, *batch.retired_grid_layers],
         "details": batch.details_json,
         # without a cache catalog a folder is named by its key's first 16 characters
         "artifacts": sorted(

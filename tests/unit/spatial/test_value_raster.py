@@ -3,7 +3,6 @@ by the block rule below ``exact_zoom`` and warped nearest from it (ADR 0027)."""
 
 from __future__ import annotations
 
-import warnings
 from pathlib import Path
 
 import numpy as np
@@ -11,13 +10,12 @@ import pytest
 import rasterio
 from pyproj import Transformer
 from rasterio.enums import Resampling
-from rasterio.errors import NotGeoreferencedWarning
-from rasterio.io import MemoryFile
 from rasterio.transform import Affine, from_bounds
 from rasterio.warp import reproject
 
+from ghsci.spatial.geo import MERCATOR_HALF
+from ghsci.spatial.lattice import Lattice
 from ghsci.spatial.value_raster import (
-    RasterFacts,
     RasterFiles,
     Rule,
     _nearest,
@@ -25,12 +23,12 @@ from ghsci.spatial.value_raster import (
     raster_facts,
     render_tile,
 )
+from tests._support.value_tiles import cell_pixel, decode_tile
 
 pytestmark = pytest.mark.unit
 
 MOLLWEIDE = "ESRI:54009"
 TOP_CODE = 2**24 - 1
-HALF = 20037508.342789244
 
 
 def _write(
@@ -85,9 +83,7 @@ def _lattice(lon: float = 10.0, lat: float = 42.0) -> Affine:
 
 
 def _tile_of(transform: Affine, row: int, col: int, z: int) -> tuple[int, int]:
-    mx, my = _mercator_centres(transform, np.array([row]), np.array([col]))
-    size = 2 * HALF / 2**z
-    return int((mx[0] + HALF) // size), int((HALF - my[0]) // size)
+    return cell_pixel(Lattice.of(MOLLWEIDE, transform[:6]), row, col, z)[0]
 
 
 def _mercator_centres(
@@ -105,21 +101,11 @@ def _brute_force_pixels(
     """The tile pixel (flat index, or -1 outside) each cell's centre falls in."""
     rows, cols = np.indices(shape)
     mx, my = _mercator_centres(transform, rows.ravel(), cols.ravel())
-    res = 2 * HALF / (256 * 2**z)
-    px = np.floor((mx - (-HALF + x * 256 * res)) / res).astype(int)
-    py = np.floor(((HALF - y * 256 * res) - my) / res).astype(int)
+    res = 2 * MERCATOR_HALF / (256 * 2**z)
+    px = np.floor((mx - (-MERCATOR_HALF + x * 256 * res)) / res).astype(int)
+    py = np.floor(((MERCATOR_HALF - y * 256 * res) - my) / res).astype(int)
     inside = (px >= 0) & (px < 256) & (py >= 0) & (py < 256)
     return np.where(inside, py * 256 + px, -1)
-
-
-def _decode(png: bytes, facts: RasterFacts) -> np.ndarray:
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", NotGeoreferencedWarning)
-        with MemoryFile(png) as memfile, memfile.open() as src:
-            rgb = src.read().astype(np.int64)
-    codes = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]
-    values = facts.vmin + (codes - 1) * facts.step
-    return np.where(codes == 0, np.nan, values)
 
 
 def test_codes_round_trip_within_half_a_step(tmp_path: Path) -> None:
@@ -192,7 +178,7 @@ def test_peak_block_keeps_a_lone_count(tmp_path: Path) -> None:
     x, y = _tile_of(transform, 101, 57, 8)
     png = render_tile(files, facts, 8, x, y)
     assert png is not None
-    assert np.nanmax(_decode(png, facts)) == pytest.approx(3.0, abs=facts.step)
+    assert np.nanmax(decode_tile(png, facts)) == pytest.approx(3.0, abs=facts.step)
 
 
 def _block_case(
@@ -210,7 +196,7 @@ def _block_case(
     png = render_tile(files, facts, 8, x, y)
     assert png is not None
     pixels = _brute_force_pixels(transform, bands.shape[1:], 8, x, y)
-    return _decode(png, facts).ravel(), pixels, facts.step
+    return decode_tile(png, facts).ravel(), pixels, facts.step
 
 
 def test_mean_block_is_sum_over_count_of_cell_centres(tmp_path: Path) -> None:
@@ -302,7 +288,7 @@ def test_a_tile_holds_the_squares_in_scope_that_have_a_value(
     x, y = _tile_of(transform, 0, 0, 2)
     png = render_tile(files, facts, 2, x, y)
     assert png is not None
-    decoded = _decode(png, facts)
+    decoded = decode_tile(png, facts)
     assert decoded[np.isfinite(decoded)] == pytest.approx([block], abs=facts.step)
 
     z = facts.exact_zoom
@@ -310,7 +296,7 @@ def test_a_tile_holds_the_squares_in_scope_that_have_a_value(
     for tile in {_tile_of(transform, 0, col, z) for col in range(5)}:
         png = render_tile(files, facts, z, *tile)
         if png is not None:
-            decoded = _decode(png, facts)
+            decoded = decode_tile(png, facts)
             seen |= set(decoded[np.isfinite(decoded)].round(5).tolist())
     assert seen == {1.0, 2.0, 4.0}
 
@@ -329,15 +315,15 @@ def test_nearest_from_exact_zoom_never_mixes_cells(tmp_path: Path) -> None:
     x, y = _tile_of(transform, 100, 100, z)
     png = render_tile(files, facts, z, x, y)
     assert png is not None
-    decoded = _decode(png, facts)
+    decoded = decode_tile(png, facts)
     painted = decoded[np.isfinite(decoded)]
     assert painted.size > 0
     assert np.abs(painted - np.round(painted)).max() <= facts.step
     # every pixel centred on the lattice is painted
-    res = 2 * HALF / (256 * 2**z)
+    res = 2 * MERCATOR_HALF / (256 * 2**z)
     py, px = np.indices((256, 256))
-    mx = -HALF + x * 256 * res + (px.ravel() + 0.5) * res
-    my = HALF - y * 256 * res - (py.ravel() + 0.5) * res
+    mx = -MERCATOR_HALF + x * 256 * res + (px.ravel() + 0.5) * res
+    my = MERCATOR_HALF - y * 256 * res - (py.ravel() + 0.5) * res
     to_lattice = Transformer.from_crs("EPSG:3857", MOLLWEIDE, always_xy=True)
     lx, ly = to_lattice.transform(mx, my)
     col, row = ~transform * (lx, ly)
@@ -348,7 +334,7 @@ def test_nearest_from_exact_zoom_never_mixes_cells(tmp_path: Path) -> None:
     bx, by = _tile_of(transform, 100, 100, z - 1)
     binned = render_tile(files, facts, z - 1, bx, by)
     assert binned is not None
-    means = _decode(binned, facts)
+    means = decode_tile(binned, facts)
     means = means[np.isfinite(means)]
     assert np.abs(means - np.round(means)).max() > facts.step
 
@@ -368,8 +354,8 @@ def test_nearest_equals_gdal_nearest_warp(tmp_path: Path) -> None:
         for z in (facts.exact_zoom, facts.exact_zoom + 1, facts.exact_zoom + 2):
             for row, col in [(0, 0), (40, 150), (150, 150), (299, 299)]:
                 x, y = _tile_of(transform, row, col, z)
-                size = 2 * HALF / 2**z
-                minx, maxy = -HALF + x * size, HALF - y * size
+                size = 2 * MERCATOR_HALF / 2**z
+                minx, maxy = -MERCATOR_HALF + x * size, MERCATOR_HALF - y * size
                 ours = _nearest(src, files, minx, maxy, size / 256)
                 gdal = np.full((256, 256), np.nan)
                 reproject(
@@ -408,7 +394,7 @@ def test_block_rule_has_no_raster_edge_error(tmp_path: Path) -> None:
         assert facts is not None
         png = render_tile(files, facts, 8, x, y)
         assert png is not None
-        tiles.append(_decode(png, facts))
+        tiles.append(decode_tile(png, facts))
     np.testing.assert_array_equal(tiles[0], tiles[1])
 
 
@@ -460,7 +446,7 @@ def test_untagged_float64_composite_is_nearest_at_every_zoom(tmp_path: Path) -> 
     x, y = _tile_of(transform, 100, 100, 8)
     png = render_tile(files, facts, 8, x, y)
     assert png is not None
-    painted = _decode(png, facts)
+    painted = decode_tile(png, facts)
     painted = painted[np.isfinite(painted)]
     # nearest picks cells' own values: each is an integer, never a block's mean
     assert painted.size > 0

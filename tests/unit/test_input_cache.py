@@ -134,6 +134,9 @@ class _CountingBackend:
             self._counts[f"layer:{key}"] = self._counts.get(f"layer:{key}", 0) + 1
             return {"f1": 10.0}
 
+        def digest(self, key: str) -> str:
+            return "d"
+
     def __init__(self) -> None:
         self.counts: dict[str, int] = {}
         self.feature = self._Feature(self.counts)

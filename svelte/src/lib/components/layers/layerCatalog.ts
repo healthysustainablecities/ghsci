@@ -8,7 +8,7 @@
 // (src/ghsci/spatial/layer_registry.py). Keep them in sync if a layer's registry color
 // changes (the registry changes only on release). Sizes/opacities are a frontend
 // display concern and live only here.
-import { choroplethFillPaint, circlePaint, fillPaint, linePaint } from './paint';
+import { circlePaint, fillPaint, linePaint } from './paint';
 import { paletteRamp } from './palettes';
 import {
 	choroplethScale,
@@ -24,18 +24,16 @@ import type {
 	ResolvedLayerStyle
 } from './paint';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
-import type { FilterSpecification } from 'maplibre-gl';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
-import { fmt, tooltipTitle, type TooltipDescriptor } from '#lib/components/map/tooltip.js';
+import { fmt, type TooltipDescriptor } from '#lib/components/map/tooltip.js';
 import * as m from '#lib/paraglide/messages.js';
 import { formatNumber } from '#lib/utils.js';
 import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
 
 /** The resolved display cutoff for a choropleth layer: show cells whose value is
  *  `>= min`, as a value raster leaves the codes below it transparent. Produced by
- *  `resolveDisplayCutoff`, consumed identically by the data twin (`displayedValues`)
- *  and the render twins (`layerFilter`, `rasterLayerPaint`) — one object, so they can
- *  never drift. */
+ *  `resolveDisplayCutoff`, and used by `rasterLayerPaint` for both the classes
+ *  (`displayedValues`) and the floor left transparent, so the two cannot drift. */
 type DisplayCutoff = { min: number };
 
 interface LayerCatalogEntry {
@@ -78,7 +76,7 @@ const ATTR_LABEL: Record<string, () => string> = { population_total: m.map_layer
 
 /** Human label for an observation attribute key (population_total → "Population";
  *  unknown keys → underscores-to-spaces fallback). */
-export function attrLabel(attr: string): string {
+function attrLabel(attr: string): string {
 	return ATTR_LABEL[attr]?.() ?? attr.replace(/_/g, ' ');
 }
 
@@ -299,11 +297,8 @@ export const CATALOG_BY_SLUG: Record<string, LayerCatalogEntry> = Object.fromEnt
 );
 
 /** The hover-tooltip descriptor for a manifest layer, or `null` for highlight-only.
- *  Resolution: a layer's STATIC catalog tooltip wins; otherwise a CHOROPLETH layer
- *  gets a derived tooltip showing its per-feature value — the choropleth value IS the
- *  layer's metadata, so e.g. grid cells read out "Population: 12,345" with no per-layer
- *  config (and any future choropleth layer gets one automatically). Cells with no
- *  observation show "No data" rather than dropping the row. Everything else → `null`.
+ *  Resolution: the layer's static catalog tooltip, else `null`. A raster layer has its own
+ *  (`rasterTooltip`).
  *  A transit stop under the built methodology's `coverageGate` gets the card that
  *  applies it. */
 export function tooltipFor(
@@ -314,20 +309,6 @@ export function tooltipFor(
 		return transitStopTooltip(coverageGate);
 	const staticTip = CATALOG_BY_SLUG[layer.type_slug]?.tooltip;
 	if (staticTip) return staticTip;
-	if (layer.choropleth_attribute) {
-		return {
-			fields: [
-				{
-					key: layer.choropleth_attribute,
-					label: attrLabel(layer.choropleth_attribute),
-					format: fmt.count,
-					get placeholder() {
-						return m.map_tooltip_no_data();
-					}
-				}
-			]
-		};
-	}
 	return null;
 }
 
@@ -393,35 +374,6 @@ export function clampLayerSize(raw: string | number, renderAs: RenderKind): numb
 	if (!Number.isFinite(parsed)) return null;
 	const clamped = Math.max(spec.min, Math.min(spec.max, parsed));
 	return Math.round(clamped / spec.step) * spec.step;
-}
-
-/** Resolve every MapLibre paint object a layer needs, in one place — the SINGLE
- *  paint-derivation shared by `GeoJsonLayer` and `MvtLayer` (both transports paint
- *  identically; only the source differs). Returns the flat `fill`/`line`/`circle`
- *  paints plus, when the layer declares a `choropleth_attribute`, a `choropleth`
- *  `{ fill, outline }`.
- *
- *  Classification is CLIENT-SIDE: the caller passes the layer's per-feature `values`
- *  (from the loaded GeoJSON) and this builds the scale from them with the layer's
- *  effective classification (method + class count) and palette — the SAME scale the
- *  legend renders. No server breaks: a viz change repaints live with no round-trip.
- *  Reading `prefs` here keeps it reactive at the call site. Lives in layerCatalog
- *  (not paint.ts) so it can use `resolveLayerStyle` without a paint↔catalog cycle. */
-/** Classify ALREADY-FILTERED values into the ChoroplethScale the map + legend render.
- *  Filter-BLIND: it neither knows nor applies any display filter — callers pass
- *  `displayedValues(...)`. The single scale implementation, so `layerPaint` (map) and
- *  the legend cannot drift. `null` when the layer is not a choropleth OR the displayed
- *  domain is empty (e.g. a threshold above the max) — the legend then hides and paint
- *  falls back to a flat fill, rather than a misleading 0–0 scale over an empty map. */
-export function buildChoroplethScale(
-	layer: LayerManifestEntry,
-	prefs: MapPrefs,
-	values: number[]
-): ChoroplethScale | null {
-	if (!layer.choropleth_attribute) return null;
-	if (values.length === 0) return null;
-	const cls = resolveClassification(layer.type_slug, prefs);
-	return choroplethScale(values, cls, paletteRamp(prefs.palette, cls.classes));
 }
 
 /** The scale a raster layer is painted and keyed with: the unit's fixed ruler when
@@ -491,30 +443,22 @@ export function formatRasterValue(value: number, unit: string | null | undefined
 	return unit === 'celsius' ? m.raster_unit_celsius({ value: text }) : text;
 }
 
-export function layerPaint(
-	layer: LayerManifestEntry,
-	prefs: MapPrefs,
-	values: number[] = [],
-	theme: PaintTheme = 'dark'
-) {
+/** The MapLibre paints of a vector layer: the single derivation `GeoJsonLayer` and
+ *  `MvtLayer` share, as only their source differs. Reading `prefs` here keeps it
+ *  reactive at the call site. Lives in layerCatalog (not paint.ts) so it can use
+ *  `resolveLayerStyle` without a paint↔catalog cycle. */
+export function layerPaint(layer: LayerManifestEntry, prefs: MapPrefs, theme: PaintTheme = 'dark') {
 	const style = resolveLayerStyle(layer.type_slug, layer.color, prefs);
-	const attr = layer.choropleth_attribute;
-	const scale = buildChoroplethScale(layer, prefs, values);
 	return {
 		fill: fillPaint(style, prefs.zoomScaling, theme),
 		line: linePaint(style, prefs.zoomScaling, theme),
-		circle: circlePaint(style, prefs.zoomScaling, theme),
-		choropleth:
-			attr && scale
-				? choroplethFillPaint(attr, scale, style.opacity, prefs.zoomScaling, theme)
-				: null
+		circle: circlePaint(style, prefs.zoomScaling, theme)
 	};
 }
 
 /** Per-layer display-filter policy: given the live project config, the display cutoff
  *  for this attribute (or null = show everything). ADD A FILTERABLE LAYER = add one
- *  entry here; the pipeline (`displayedValues`, `layerFilter`, `buildChoroplethScale`,
- *  `layerPaint`) is untouched. */
+ *  entry here; the pipeline (`displayedValues`, `rasterLayerPaint`) is untouched. */
 type DisplayFilterPolicy = (config: ProjectDraftConfig) => DisplayCutoff | null;
 
 const CHOROPLETH_DISPLAY_FILTERS: Record<string, DisplayFilterPolicy> = {
@@ -528,9 +472,8 @@ const CHOROPLETH_DISPLAY_FILTERS: Record<string, DisplayFilterPolicy> = {
 };
 
 /** THE single display-rule source: resolve a layer's cutoff from its registered policy
- *  + the live config. Feeds BOTH `displayedValues` (data) and `layerFilter` (render) as
- *  one object, so the two twins cannot drift. A layer with no registered policy (or no
- *  choropleth attribute) → null → unfiltered. */
+ *  + the live config. A layer with no registered policy (or no choropleth attribute) →
+ *  null → unfiltered. */
 export function resolveDisplayCutoff(
 	layer: LayerManifestEntry,
 	config: ProjectDraftConfig
@@ -541,27 +484,11 @@ export function resolveDisplayCutoff(
 }
 
 /** The values a choropleth ACTUALLY shows: raw stats filtered by the resolved cutoff.
- *  Hand its output to `buildChoroplethScale` so hidden cells never skew the breaks.
- *  Pure + GENERIC — no layer, no config, no attribute; just numbers + a cutoff (null =
- *  passthrough). The SAME cutoff object drives `layerFilter`, so the classified domain
- *  and the rendered domain always agree. */
+ *  Classify its output, so hidden cells never skew the breaks. Pure + GENERIC — no
+ *  layer, no config, no attribute; just numbers + a cutoff (null = passthrough). */
 export function displayedValues(values: number[], cutoff: DisplayCutoff | null): number[] {
 	if (!cutoff) return values;
 	return values.filter((v) => v >= cutoff.min);
-}
-
-/** MapLibre `filter` (the render twin) for a choropleth layer given its resolved
- *  display cutoff. Purely a DISPLAY filter — the curated grid, all indicator results,
- *  and the region/neighbourhood aggregates keep every cell. Returns `undefined` (show
- *  every feature) for a non-choropleth layer or a null cutoff. Layer-agnostic: uses the
- *  layer's own `choropleth_attribute`. */
-export function layerFilter(
-	layer: LayerManifestEntry,
-	cutoff: DisplayCutoff | null
-): FilterSpecification | undefined {
-	const attr = layer.choropleth_attribute;
-	if (!attr || !cutoff) return undefined;
-	return ['>=', ['get', attr], cutoff.min];
 }
 
 /** The tile-URL template(s) for a tiled layer — ONE list, never a `url` + `tiles` pair.
@@ -605,8 +532,7 @@ export function sourceZoomRange(layer: LayerManifestEntry): {
 }
 
 /** The hover registrations (`MapHover`) for the visible vector manifest layers, by
- *  MapLibre layer id. A layer with a tooltip is titled by its descriptor or, failing
- *  that, its catalog name; one without highlights only. `coverageGate` is the built
+ *  MapLibre layer id. One without a tooltip highlights only. `coverageGate` is the built
  *  methodology's (`tooltipFor`). A raster layer registers itself (`ValueRasterLayer`). */
 export function manifestHoverLayers(
 	layers: readonly (LayerManifestEntry & { visible: boolean })[],
@@ -615,13 +541,7 @@ export function manifestHoverLayers(
 	return layers
 		.filter((layer) => layer.visible && layer.transport !== 'raster')
 		.flatMap((layer) => {
-			const descriptor = tooltipFor(layer, coverageGate);
-			const name = CATALOG_BY_SLUG[layer.type_slug]?.name ?? '';
-			const registration: HoverLayer = {
-				tooltip: descriptor
-					? { ...descriptor, title: (p) => tooltipTitle(descriptor, p) || name }
-					: undefined
-			};
+			const registration: HoverLayer = { tooltip: tooltipFor(layer, coverageGate) ?? undefined };
 			return paintLayerIds(layer.type_slug, layer.render_as as RenderKind).map(
 				(id): [string, HoverLayer] => [id, registration]
 			);

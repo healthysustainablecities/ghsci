@@ -140,7 +140,9 @@ def stored_flags(pb: Any, result_set: Any) -> dict[FeatureId, str]:
     squares = pb.grid_layers._result_squares(result_set)
     return {
         fid: flag_of[state]
-        for fid, state in zip(squares.ids, squares.state.tolist(), strict=True)
+        for fid, state in zip(
+            squares.values(include_nulls=True), squares.state.tolist(), strict=True
+        )
     }
 
 

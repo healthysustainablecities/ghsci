@@ -156,9 +156,7 @@ def test_no_heat_value_is_a_row(
     assert written == batch.details_json["keys_written"]
     assert set(written) == set(COLUMNS) - {"shdi"}
     # every key is written or retired, so nothing of another setting stays
-    assert set(batch.retired_observation_scopes) == {
-        ("grid_cell", key) for key in CELL_KEYS if key not in written
-    }
+    assert set(batch.retired_grid_layers) == set(CELL_KEYS) - set(written)
     for layer in batch.grid_layers:
         assert layer.unit == COLUMNS[layer.attribute_key][0]
         assert layer.lineage_json == {"hot_season": ["2025-06-01", "2025-10-01"]}

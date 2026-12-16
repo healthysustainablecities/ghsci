@@ -1,14 +1,15 @@
 """The lattice a grid's cells index: the CRS and geotransform their ``row`` and ``col``
 attributes count in (ADR 0027).
 
-The grid loader gives it with its squares, as ``details_json["lattice"]``, and the apply
-stores it with them (``GridLayers.record_grid``), so a reader never has to infer it from
+The grid loader gives it with its squares, as ``CuratedWriteBatch.lattice``, and the
+apply stores it with them (``GridLayers.record_grid``), so a reader never has to infer it from
 the cells.
 """
 
 from __future__ import annotations
 
-from typing import NamedTuple
+from collections.abc import Iterable
+from typing import Any, NamedTuple
 
 Transform = tuple[float, float, float, float, float, float]
 
@@ -19,6 +20,12 @@ class Lattice(NamedTuple):
 
     crs: str
     transform: Transform
+
+    @classmethod
+    def of(cls, crs: Any, transform: Iterable[Any]) -> Lattice:
+        """The lattice from its JSON form."""
+        a, b, c, d, e, f = (float(v) for v in transform)
+        return cls(str(crs), (a, b, c, d, e, f))
 
 
 def cell_square(

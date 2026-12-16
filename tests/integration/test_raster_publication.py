@@ -10,7 +10,6 @@ from __future__ import annotations
 import errno
 import json
 import os
-import warnings
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,8 +20,6 @@ from uuid import uuid4
 import numpy as np
 import pytest
 import rasterio
-from rasterio.errors import NotGeoreferencedWarning
-from rasterio.io import MemoryFile
 
 from ghsci.api.layers_service import (
     MaterializedLayersManifest,
@@ -46,9 +43,11 @@ from ghsci.orchestration.rasters import (
     rasters_dir,
     recorded_layers,
 )
-from ghsci.spatial.geo import transformer
-from ghsci.spatial.lattice import cell_square
-from ghsci.spatial.value_raster import RasterFiles, raster_facts, render_tile
+from ghsci.spatial.value_raster import (
+    RasterFiles,
+    raster_facts,
+    render_tile,
+)
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     IndicatorResultGenerationId,
@@ -65,6 +64,7 @@ from tests._support.indicator_results import (
     stored_values,
 )
 from tests._support.real_chain import seed_real_chain_backend, write_population_raster
+from tests._support.value_tiles import cell_pixel, decode_tile
 
 pytestmark = pytest.mark.integration
 
@@ -220,29 +220,18 @@ def _drawn(city: dict[str, Any], key: str | None) -> dict[Any, float]:
     attribute = pb.feature.list_current_feature_attribute
     rows = attribute(feature_type_slug="grid_cell", attribute_key="row")
     cols = attribute(feature_type_slug="grid_cell", attribute_key="col")
-    to_mercator = transformer(grid.lattice.crs, "EPSG:3857").transform
-    half, z = 20037508.342789244, facts.exact_zoom
-    res = 2 * half / (256 * 2**z)
     tiles: dict[tuple[int, int], np.ndarray] = {}
     out = {}
     for fid, row in rows.items():
-        minx, miny, maxx, maxy = cell_square(grid.lattice, int(row), int(cols[fid]))
-        mx, my = to_mercator((minx + maxx) / 2, (miny + maxy) / 2)
-        px, py = int((mx + half) // res), int((half - my) // res)
-        tile = (px // 256, py // 256)
+        tile, pixel = cell_pixel(
+            grid.lattice, int(row), int(cols[fid]), facts.exact_zoom
+        )
         if tile not in tiles:
-            png = render_tile(files, facts, z, *tile)
-            codes = np.zeros((256, 256), dtype=np.int64)
-            if png is not None:
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore", NotGeoreferencedWarning)
-                    with MemoryFile(png) as memfile, memfile.open() as src:
-                        r, g, b = src.read().astype(np.int64)
-                codes = r << 16 | g << 8 | b
-            tiles[tile] = np.where(
-                codes == 0, np.nan, facts.vmin + (codes - 1) * facts.step
+            png = render_tile(files, facts, facts.exact_zoom, *tile)
+            tiles[tile] = (
+                np.full((256, 256), np.nan) if png is None else decode_tile(png, facts)
             )
-        out[fid] = float(tiles[tile][py % 256, px % 256])
+        out[fid] = float(tiles[tile][pixel])
     return out
 
 

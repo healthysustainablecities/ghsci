@@ -16,6 +16,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, InstanceOf
 
 from ghsci.domain import SourceUpdateMode
+from ghsci.spatial.lattice import Lattice
 from ghsci.storage.grid_layers import GridLayerWrite
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -123,13 +124,17 @@ class CuratedWriteBatch(BaseModel):
     features: list[FeatureWrite] = []
     observations: list[ObservationWrite] = []
     relationships: list[RelationshipWrite] = []
+    lattice: InstanceOf[Lattice] | None = None
+    """What the ``row`` and ``col`` of the squares count in, with a batch of them."""
     grid_layers: list[InstanceOf[GridLayerWrite]] = []
     """The values on the grid, one write per key (ADR 0028)."""
+    retired_grid_layers: list[str] = []
+    """The keys this run leaves with no layer, as ``retired_observation_scopes`` does
+    for observations."""
     retired_observation_scopes: list[tuple[str, str]] = []
     """``(feature type, attribute key)`` this run leaves with no current value. An
     empty batch replaces nothing, so a loader whose values sit on features other loaders
-    keep must say so when a run finds nothing. A scope on the grid removes that key's
-    layer and nothing else. A scope elsewhere retires the key's observations on every
+    keep must say so when a run finds nothing. It retires the key's observations on every
     kind of place, and leaves its layer. The output manifest digests these scopes, which
     is what proves the emptiness to a later reuse."""
     # Run-level diagnostics/provenance. Persisted on ingestion_run, never copied

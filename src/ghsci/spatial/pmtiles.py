@@ -37,7 +37,7 @@ FeaturePolicy = Literal["adaptive_drop", "drop_densest"]
 The contract is: tiles are COMPLETE wherever they fit the budget, and degrade
 by REPRESENTATION — never by silently deleting analytical rows — where they
 don't. Analytical readouts (choropleth values, stats, KPIs) always come from
-the values API and ``choropleth_stats``, never from tile contents, so tile
+the values API and the rasters, never from tile contents, so tile
 degradation is visual-only. Every feature an archive DOES contain carries its
 real ``id`` property, so hover resolves identically at every zoom.
 

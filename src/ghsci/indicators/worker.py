@@ -507,13 +507,7 @@ class IndicatorWorker:
                         completed_at=datetime.now(UTC),
                         lineage_json=completion_lineage,
                         # A kernel that found nothing has no values to store.
-                        grid_layer=self._backend.grid_layers.put_result(
-                            list(values),
-                            np.array(list(values.values()), dtype=float),
-                            flags,
-                        )
-                        if values
-                        else None,
+                        grid_layer=self._put_layer(values, flags) if values else None,
                     )
                 if isinstance(kernel_rows, IndicatorResultBatch):
                     # Mapped first, so its contract checks raise before
@@ -639,10 +633,19 @@ class IndicatorWorker:
             network_mode=result.network_mode,
             **run,
         )
-        digest, _ = self._backend.grid_layers.put_result(
+        digest, _ = self._put_layer(values, flags)
+        return digest == result.grid_layer_digest
+
+    def _put_layer(
+        self,
+        values: Mapping[FeatureId, float | None],
+        flags: Mapping[FeatureId, QualityFlag],
+    ) -> tuple[str, str]:
+        """``GridLayers.put_result`` of a kernel's values."""
+        layer: tuple[str, str] = self._backend.grid_layers.put_result(
             list(values), np.array(list(values.values()), dtype=float), flags
         )
-        return bool(digest == result.grid_layer_digest)
+        return layer
 
     # ---- compute intermediates --------------------------------------
 

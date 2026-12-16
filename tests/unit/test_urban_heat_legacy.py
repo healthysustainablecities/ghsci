@@ -233,7 +233,7 @@ def _written(batch: CuratedWriteBatch) -> dict[str, list[Any]]:
 
 
 def _retired(batch: CuratedWriteBatch) -> set[str]:
-    return {key for _, key in batch.retired_observation_scopes}
+    return set(batch.retired_grid_layers)
 
 
 def test_legacy_without_season_is_refused() -> None:

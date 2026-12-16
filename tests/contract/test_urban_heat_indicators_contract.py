@@ -146,7 +146,7 @@ def test_an_indicator_whose_layer_is_gone_fails_with_its_reason(
         backend = open_project(home, project_id).backend
         _seed(backend)
         backend.indicator_catalog.sync(indicator_registry.to_manifest())
-        folder = home.project_lifecycle.artifacts_dir(project_id) / "grid"
+        folder = home.project_lifecycle.grid_dir(project_id)
         (folder / f"{backend.grid_layers.digest('lst_c')}.tif").unlink()
 
         with pytest.raises(GridLayerUnavailable, match="lst_c"):

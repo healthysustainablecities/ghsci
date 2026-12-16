@@ -94,7 +94,7 @@ def _observation_pairs(batch: Any, columnar: bool) -> set[tuple[str, str]] | Non
     if columnar:
         return set()
     type_of = {f.id: f.type_slug for f in batch.features}
-    pairs = {s for s in batch.retired_observation_scopes if s[0] != "grid_cell"}
+    pairs = set(batch.retired_observation_scopes)
     for observation in batch.observations:
         type_slug = type_of.get(observation.feature_id)
         if type_slug is None:
@@ -812,8 +812,7 @@ class LoaderRunner:
         Raises when a written layer is not there."""
         digests = {
             f"{_GRID_LAYER_DIGEST_PREFIX}{key}": ""
-            for type_slug, key in getattr(batch, "retired_observation_scopes", ())
-            if type_slug == "grid_cell"
+            for key in getattr(batch, "retired_grid_layers", ())
         }
         for layer in batch.grid_layers:
             key = layer.attribute_key

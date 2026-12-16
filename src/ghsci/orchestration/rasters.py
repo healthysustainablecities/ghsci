@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Annotated, NamedTuple
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import numpy as np
 import rasterio
@@ -28,8 +28,8 @@ from rasterio.errors import RasterioIOError
 
 from ghsci._hashing import tagged_digest
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
-from ghsci.spatial._publish import durable_link, durable_replace
-from ghsci.spatial.grid_file import read_grid_file, write_mask_file
+from ghsci.spatial._publish import durable_link, staged_file
+from ghsci.spatial.grid_file import layer_file, read_grid_file, write_mask_file
 from ghsci.spatial.layer_registry import LAYER_REGISTRY
 from ghsci.spatial.pmtiles import scope_digest
 from ghsci.spatial.snapshots import published_result_sets
@@ -92,7 +92,7 @@ def _mask_path(artifact_root: Path, key: str) -> Path:
 
 def _layer_path(artifact_root: Path, digest: str) -> Path:
     """Where ``ProjectLifecycle.grid_dir`` keeps the stored layer ``digest``."""
-    return artifact_root / "grid" / f"{digest}.tif"
+    return layer_file(artifact_root / "grid", digest)
 
 
 def _read_record(path: Path) -> _Record | None:
@@ -199,12 +199,8 @@ def grid_raster_keys(
 
 
 def _write_record(path: Path, record: _Record) -> None:
-    staged = path.with_name(f".{uuid4().hex}-{path.name}.tmp")
-    try:
+    with staged_file(path) as staged:
         staged.write_text(record.model_dump_json())
-        durable_replace(staged, path)
-    finally:
-        staged.unlink(missing_ok=True)
 
 
 def _link_composite(source: Path, destination: Path) -> None:
@@ -395,6 +391,15 @@ def published_composites(artifact_root: Path) -> set[str]:
     return {stem for stem in stems if COMPOSITE_KEY.fullmatch(stem)}
 
 
+def prune_grid_layers(project_backend: ProjectBackend, artifact_root: Path) -> None:
+    """Remove the grid files that no row and no map record names. Best-effort, and
+    never beside a writer (``GridLayers.prune``)."""
+    try:
+        project_backend.grid_layers.prune(recorded_layers(artifact_root))
+    except Exception:  # noqa: BLE001 - retention is fail-open
+        _log.exception("superseded grid layers not removed")
+
+
 def prune_rasters(
     artifact_root: Path, keep: RasterKeys, *, dry_run: bool = False
 ) -> int:
@@ -445,6 +450,7 @@ __all__ = [
     "composite_sources",
     "current_raster_keys",
     "grid_raster_keys",
+    "prune_grid_layers",
     "prune_rasters",
     "publish_rasters",
     "published_composites",

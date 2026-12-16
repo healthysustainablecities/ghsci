@@ -27,8 +27,7 @@ class PostgresGridRecords:
             ).fetchone()
         if row is None:
             return None
-        a, b, c, d, e, f = (float(v) for v in row[1])
-        return GridRow(Lattice(row[0], (a, b, c, d, e, f)), row[2])
+        return GridRow(Lattice.of(row[0], row[1]), row[2])
 
     def put_grid(self, row: GridRow | None) -> None:
         with self._connections.connection() as conn:

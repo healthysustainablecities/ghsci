@@ -1208,10 +1208,7 @@ class RasterGridLoader:
         lattice = self._lattice(
             params, region_polygon_4326, batch.details_json.get("resample")
         )
-        batch.details_json["lattice"] = {
-            "crs": lattice.crs,
-            "transform": list(lattice.transform),
-        }
+        batch.lattice = lattice
         if params.exact_cell_bounds:
             self._stamp_cell_bounds(batch.features.attributes_json, params, lattice)
         batch.details_json["population_source"] = self._population_source(
@@ -1316,8 +1313,7 @@ class RasterGridLoader:
                 (size, 0.0, grid.origin_x_m, 0.0, -size, grid.origin_y_m),
             )
         if resample_audit is not None:
-            a, b, c, d, e, f = (float(v) for v in resample_audit["transform"])
-            return Lattice(str(resample_audit["crs"]), (a, b, c, d, e, f))
+            return Lattice.of(resample_audit["crs"], resample_audit["transform"])
         with rasterio.open(params.source_path) as src:
             t = src.transform
             return Lattice(src.crs.to_string(), (t.a, t.b, t.c, t.d, t.e, t.f))

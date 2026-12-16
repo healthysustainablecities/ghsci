@@ -7,11 +7,7 @@ import {
 	rasterTooltip,
 	CATALOG_BY_SLUG,
 	LAYER_CATALOG,
-	attrLabel,
-	buildChoroplethScale,
 	displayedValues,
-	layerFilter,
-	layerPaint,
 	manifestHoverLayers,
 	paintLayerIds,
 	resolveDisplayCutoff,
@@ -20,7 +16,7 @@ import {
 	tileSourceUrls,
 	tooltipFor
 } from './layerCatalog';
-import { fieldRow, fmt, tooltipRows, tooltipTitle } from '#lib/components/map/tooltip.js';
+import { fmt, tooltipRows, tooltipTitle } from '#lib/components/map/tooltip.js';
 import { getLocale, overwriteGetLocale } from '#lib/paraglide/runtime.js';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
@@ -203,31 +199,9 @@ describe('tooltip descriptors (extensibility contract)', () => {
 // A choropleth layer's per-feature value IS its metadata, so tooltipFor derives a
 // value tooltip even though grid_cell has no STATIC catalog descriptor. This is why
 // the population layer shows "Population: 12,345" on hover.
-describe('tooltipFor (choropleth value as metadata)', () => {
+describe('tooltipFor', () => {
 	it('returns the static catalog tooltip when the slug defines one', () => {
 		expect(tooltipFor(manifestLayer('region'))).toBe(CATALOG_BY_SLUG.region.tooltip);
-	});
-
-	it('derives a value tooltip for a choropleth layer (grid_cell → Population)', () => {
-		const tip = tooltipFor(manifestLayer('grid_cell', 'population_total'));
-		expect(tip).not.toBeNull();
-		expect(tip!.fields).toHaveLength(1);
-		const [f] = tip!.fields;
-		expect(f.key).toBe('population_total');
-		expect(f.label).toBe('Population');
-		// Formats the (possibly fractional) raster value as a rounded count…
-		expect(fieldRow(f, { population_total: 12345.6 })).toEqual({
-			label: 'Population',
-			value: (12346).toLocaleString()
-		});
-		// …and reads out "No data" for a cell with no observation (row kept, not dropped).
-		expect(fieldRow(f, {})).toEqual({ label: 'Population', value: 'No data' });
-	});
-
-	it('prettifies an unknown choropleth attribute as the fallback label', () => {
-		const tip = tooltipFor(manifestLayer('grid_cell', 'some_density_metric'));
-		expect(tip!.fields[0].label).toBe('some density metric');
-		expect(attrLabel('population_total')).toBe('Population');
 	});
 
 	it("a transit stop's service row applies the run's coverage gate", () => {
@@ -242,7 +216,7 @@ describe('tooltipFor (choropleth value as metadata)', () => {
 		expect(tooltipRows(card, oneDay).at(-1)?.value).toBe('Not counted: measured on one day');
 	});
 
-	it('a non-choropleth layer with no static tooltip is highlight-only (null)', () => {
+	it('a layer with no static tooltip is highlight-only (null)', () => {
 		expect(tooltipFor(manifestLayer('network'))).toBeNull();
 		expect(tooltipFor(manifestLayer('sample_point'))).toBeNull();
 	});
@@ -256,36 +230,6 @@ describe('paintLayerIds', () => {
 	});
 });
 
-// layerPaint classifies from the value summary the caller passes (the layer's
-// `choropleth_stats.percentiles` on the manifest) — transport-agnostic: GeoJsonLayer
-// and MvtLayer feed the SAME array, so a big (MVT) grid classifies into real classes
-// rather than one flat colour (the Turin regression).
-describe('layerPaint choropleth (from a transport-agnostic value summary)', () => {
-	const grid = manifestLayer('grid_cell', 'population_total');
-
-	it('classifies a choropleth layer into multiple classes from the value array', () => {
-		const percentiles = Array.from({ length: 101 }, (_, i) => i); // 0..100
-		const paint = layerPaint(grid, DEFAULT_PREFS, percentiles);
-		expect(paint.choropleth).not.toBeNull();
-		const color = paint.choropleth!.fill!['fill-color'] as unknown[];
-		const step = color[2] as unknown[]; // case(has attr → step(...), no-data)
-		expect(step[0]).toBe('step');
-		// ['step', input, c0, b1, c1, …] — > 3 entries ⇒ more than one class (real breaks).
-		expect(step.length).toBeGreaterThan(3);
-	});
-
-	it('a non-choropleth layer has no choropleth paint', () => {
-		expect(layerPaint(manifestLayer('region'), DEFAULT_PREFS, []).choropleth).toBeNull();
-	});
-
-	it('an empty displayed domain yields no choropleth paint (legend hides, flat fill)', () => {
-		expect(layerPaint(grid, DEFAULT_PREFS, []).choropleth).toBeNull();
-	});
-});
-
-// FILTER FIRST, THEN CLASSIFY. The display cutoff is resolved per-layer from a policy
-// registry + the live config, and drives BOTH the data twin (`displayedValues`) and the
-// render twin (`layerFilter`). The classifier (`buildChoroplethScale`) is filter-blind.
 describe('resolveDisplayCutoff (per-layer policy → cutoff)', () => {
 	const grid = manifestLayer('grid_cell', 'population_total');
 
@@ -319,40 +263,6 @@ describe('displayedValues (generic filter stage — layer/config-blind)', () => 
 
 	it('a cutoff keeps the floor and drops below it', () => {
 		expect(displayedValues([10, 50, 120], { min: 50 })).toEqual([50, 120]);
-	});
-});
-
-describe('cutoff-aware classification', () => {
-	const grid = manifestLayer('grid_cell', 'population_total');
-	const zerosThenPopulated = [0, 0, 0, 0, 0, 0, 10, 50, 120, 300, 554];
-
-	it('the default cutoff retains the complete non-negative domain', () => {
-		const cutoff = resolveDisplayCutoff(grid, cfg());
-		const filtered = buildChoroplethScale(
-			grid,
-			DEFAULT_PREFS,
-			displayedValues(zerosThenPopulated, cutoff)
-		)!;
-		const unfiltered = buildChoroplethScale(grid, DEFAULT_PREFS, zerosThenPopulated)!;
-		expect(filtered).toEqual(unfiltered);
-		expect(filtered.min).toBe(0);
-	});
-
-	it('buildChoroplethScale is filter-BLIND — an empty displayed domain → null', () => {
-		expect(buildChoroplethScale(grid, DEFAULT_PREFS, [])).toBeNull();
-	});
-});
-
-describe('layerFilter + displayedValues agree (one cutoff, two representations)', () => {
-	const grid = manifestLayer('grid_cell', 'population_total');
-
-	it('a cutoff → `>=` expression, matching the data-side floor', () => {
-		expect(layerFilter(grid, { min: 50 })).toEqual(['>=', ['get', 'population_total'], 50]);
-	});
-
-	it('null cutoff or non-choropleth layer → no filter (show all)', () => {
-		expect(layerFilter(grid, null)).toBeUndefined();
-		expect(layerFilter(manifestLayer('region'), { min: 0 })).toBeUndefined();
 	});
 });
 
@@ -435,13 +345,11 @@ describe('manifestHoverLayers', () => {
 		expect(ids).toEqual(['open_space:fill', 'open_space:outline']);
 	});
 
-	it('titles a tooltip by its descriptor, else by the catalog name; highlight-only has none', () => {
+	it('titles a tooltip by its descriptor; highlight-only has none', () => {
 		const [[, poi]] = manifestHoverLayers([
 			shown({ ...manifestLayer('poi'), render_as: 'circle' })
 		]);
 		expect(tooltipTitle(poi.tooltip!, { name: 'Café' })).toBe('Café');
-		const [[, grid]] = manifestHoverLayers([shown(manifestLayer('grid_cell', 'population_total'))]);
-		expect(tooltipTitle(grid.tooltip!, {})).toBe('Population');
 		const [[, network]] = manifestHoverLayers([
 			shown({ ...manifestLayer('network'), render_as: 'line' })
 		]);

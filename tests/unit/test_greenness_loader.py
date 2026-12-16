@@ -14,6 +14,7 @@ from rasterio.features import geometry_mask
 
 from ghsci.imagery import composite, green_ee, sentinel2
 from ghsci.loaders.builtins.greenness import (
+    GRID_KEYS,
     OBSERVATION_SCOPES,
     GreennessLoader,
     _zonal_means,
@@ -212,7 +213,7 @@ def test_greenness_without_custom_areas_is_unchanged(
         for k, x in batch_values(with_areas).items()
         if k[0] not in {a.id for a in areas}
     } == batch_values(without)
-    assert without.retired_observation_scopes == []
+    assert without.retired_observation_scopes == without.retired_grid_layers == []
 
 
 def test_an_area_with_clear_pixels_does_not_make_a_clear_region(
@@ -314,6 +315,7 @@ def test_a_layer_without_a_file_retires_the_observations(
     batch = s2.run_green(tmp_path, setup["upstreams"])
     assert batch.observations == [] and batch.grid_layers == []
     assert batch.retired_observation_scopes == list(OBSERVATION_SCOPES)
+    assert batch.retired_grid_layers == list(GRID_KEYS)
     assert batch.details_json == {
         "method": "reviewed",
         "year": 2025,
@@ -332,6 +334,7 @@ def test_scenes_with_no_clear_pixel_retire_the_observations(
     assert batch.details_json["outcome"] == "no_clear_pixel"
     assert batch.observations == [] and batch.grid_layers == []
     assert batch.retired_observation_scopes == list(OBSERVATION_SCOPES)
+    assert batch.retired_grid_layers == list(GRID_KEYS)
 
 
 def test_a_parameter_no_loader_takes_is_refused(

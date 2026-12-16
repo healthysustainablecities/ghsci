@@ -17,10 +17,9 @@
 	import { GeoJSONSource, FillLayer, LineLayer, CircleLayer } from 'svelte-maplibre-gl';
 	import { layersManifestQuery, type LayerManifestEntry } from '#lib/api/layers.js';
 	import { shouldRetryQuery } from '#lib/api/submit.js';
-	import { layerPaint, layerFilter, displayedValues, resolveDisplayCutoff } from './layerCatalog';
+	import { layerPaint } from './layerCatalog';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
-	import { projectStore } from '#lib/stores/project.svelte.js';
 
 	let { projectId, layer }: { projectId: string; layer: LayerManifestEntry } = $props();
 
@@ -66,20 +65,8 @@
 		};
 	});
 
-	// FILTER FIRST, THEN CLASSIFY. The display cutoff (per-layer policy + live config)
-	// is resolved ONCE and drives both twins: `displayedValues` filters the manifest's
-	// global value summary (`choropleth_stats.percentiles`) BEFORE classification, and
-	// `layerFilter` hides the same cells on the map — so the classified domain and the
-	// rendered domain always agree. Classification stays CLIENT-side + transport-agnostic
-	// (geojson + MVT classify identically). Reading the config reactively means editing
-	// the threshold re-classifies + re-filters live; the underlying data stays complete.
-	const cutoff = $derived(resolveDisplayCutoff(layer, projectStore.config));
-	const values = $derived(displayedValues(layer.choropleth_stats?.percentiles ?? [], cutoff));
-
-	// All paint comes from the shared `layerPaint` builder (same derivation drives
-	// MvtLayer). It is FILTER-BLIND — it classifies whatever `values` it is handed.
-	const paint = $derived(layerPaint(layer, prefsStore.prefs, values, themeStore.resolved));
-	const filter = $derived(layerFilter(layer, cutoff));
+	// The shared paint builder (MvtLayer's too).
+	const paint = $derived(layerPaint(layer, prefsStore.prefs, themeStore.resolved));
 </script>
 
 {#if url}
@@ -89,16 +76,8 @@
 		 controller hit-test exactly these layers (see layerCatalog.paintLayerIds). -->
 	<GeoJSONSource id={layer.type_slug} data={url} promoteId="_id" bind:source>
 		{#if layer.render_as === 'fill'}
-			<FillLayer
-				id={`${layer.type_slug}:fill`}
-				paint={paint.choropleth?.fill ?? paint.fill.fill}
-				{filter}
-			/>
-			<LineLayer
-				id={`${layer.type_slug}:outline`}
-				paint={paint.choropleth?.outline ?? paint.fill.outline}
-				{filter}
-			/>
+			<FillLayer id={`${layer.type_slug}:fill`} paint={paint.fill.fill} />
+			<LineLayer id={`${layer.type_slug}:outline`} paint={paint.fill.outline} />
 		{:else if layer.render_as === 'line'}
 			<LineLayer id={`${layer.type_slug}:line`} paint={paint.line} />
 		{:else}

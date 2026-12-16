@@ -12,17 +12,9 @@
 	import { browser } from '$app/env';
 	import { VectorTileSource, FillLayer, LineLayer, CircleLayer } from 'svelte-maplibre-gl';
 	import { type LayerManifestEntry } from '#lib/api/layers.js';
-	import {
-		layerPaint,
-		layerFilter,
-		displayedValues,
-		resolveDisplayCutoff,
-		sourceZoomRange,
-		tileSourceUrls
-	} from './layerCatalog';
+	import { layerPaint, sourceZoomRange, tileSourceUrls } from './layerCatalog';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
-	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { ensurePmtilesProtocol } from './pmtilesProtocol';
 
 	let { layer, version = null }: { layer: LayerManifestEntry; version?: string | null } = $props();
@@ -36,17 +28,8 @@
 	// `tileSourceUrls`).
 	const tiles = $derived(browser ? tileSourceUrls(layer, window.location.origin, version) : []);
 
-	// FILTER FIRST, THEN CLASSIFY (same pipeline as GeoJsonLayer). One resolved cutoff
-	// drives both twins: `displayedValues` filters the manifest's global value summary
-	// (`choropleth_stats.percentiles`) BEFORE classification, `layerFilter` hides the
-	// same cells on the tiles. MVT tiles bake each feature's value for the `step` paint,
-	// but a tile is a viewport SUBSET — so breaks come from the global summary, exactly
-	// as for geojson. `layerPaint` is FILTER-BLIND. Reactive config → live.
 	const zoom = $derived(sourceZoomRange(layer));
-	const cutoff = $derived(resolveDisplayCutoff(layer, projectStore.config));
-	const values = $derived(displayedValues(layer.choropleth_stats?.percentiles ?? [], cutoff));
-	const paint = $derived(layerPaint(layer, prefsStore.prefs, values, themeStore.resolved));
-	const filter = $derived(layerFilter(layer, cutoff));
+	const paint = $derived(layerPaint(layer, prefsStore.prefs, themeStore.resolved));
 </script>
 
 {#if layer.tile_url_template}
@@ -65,14 +48,12 @@
 			<FillLayer
 				id={`${layer.type_slug}:fill`}
 				sourceLayer={layer.type_slug}
-				paint={paint.choropleth?.fill ?? paint.fill.fill}
-				{filter}
+				paint={paint.fill.fill}
 			/>
 			<LineLayer
 				id={`${layer.type_slug}:outline`}
 				sourceLayer={layer.type_slug}
-				paint={paint.choropleth?.outline ?? paint.fill.outline}
-				{filter}
+				paint={paint.fill.outline}
 			/>
 		{:else if layer.render_as === 'line'}
 			<LineLayer id={`${layer.type_slug}:line`} sourceLayer={layer.type_slug} paint={paint.line} />

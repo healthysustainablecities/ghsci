@@ -50,7 +50,7 @@ def backend(home: Any) -> Any:
 
 @pytest.fixture
 def directory(home: Any, backend: Any) -> Path:
-    path: Path = home.project_lifecycle.artifacts_dir(backend.project_id) / "grid"
+    path: Path = home.project_lifecycle.grid_dir(backend.project_id)
     return path
 
 
@@ -176,7 +176,7 @@ def test_pruning_keeps_a_file_another_result_names(
 
     # Only the newest set of the indicator is kept: ``alone``.
     backend.indicator_result.prune_result_history(ephemeral_slugs_to_grain={})
-    assert layers.prune() == 1  # the file ``old`` and ``new`` shared
+    assert layers.prune(()) == 1  # the file ``old`` and ``new`` shared
 
     assert old.grid_layer_digest == new.grid_layer_digest
     assert {p.stem for p in directory.iterdir()} == {
@@ -186,7 +186,7 @@ def test_pruning_keeps_a_file_another_result_names(
     # The input goes; the same file stays while a result names it.
     last = store(backend, {a: 1.0})
     layers.retire(["lst_c"])
-    assert layers.prune() == 0
+    assert layers.prune(()) == 0
     assert layers.result_values(last) == {a: 1.0}
 
 

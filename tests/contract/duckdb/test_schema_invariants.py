@@ -435,6 +435,7 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         "network_mode",
         "config_snapshot_id",
         "published_at",
+        "grid_digest",
     },
     ("curated", "indicator_result_generation_member"): {
         "generation_id",

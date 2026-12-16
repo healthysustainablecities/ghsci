@@ -71,11 +71,11 @@ def _missing(project_id: UUID) -> NotFoundError:
 
 
 async def _render(
-    request: Request, project_id: UUID, key: str, work: Callable[[], bytes]
+    request: Request, project_id: UUID, work: Callable[[], bytes]
 ) -> bytes:
     """``work`` on a thread under the render limit, unless the client has left —
     checked before the wait for a slot and again once one is free. A file that cannot
-    be read is a layer the map does not have: 404, never cached, its facts forgotten."""
+    be read is a layer the map does not have: 404, never cached."""
     if await request.is_disconnected():
         raise _Gone
     async with request.app.state.raster_render_limiter:
@@ -85,12 +85,15 @@ async def _render(
             return await anyio.to_thread.run_sync(work)
         except OSError as exc:
             _log.warning("a raster of project %s cannot be read: %s", project_id, exc)
-            memo = f"{project_id}:{key}"
-            _FACTS.pop(memo, None)
-            await anyio.to_thread.run_sync(
-                request.app.state.map_tile_cache.delete, f"raster-json:{memo}"
-            )
             raise _missing(project_id) from exc
+
+
+async def _forget_facts(request: Request, project_id: UUID, key: str) -> None:
+    memo = f"{project_id}:{key}"
+    _FACTS.pop(memo, None)
+    await anyio.to_thread.run_sync(
+        request.app.state.map_tile_cache.delete, f"raster-json:{memo}"
+    )
 
 
 def _read_facts(files: RasterFiles) -> bytes:
@@ -109,7 +112,7 @@ async def _facts(
     payload, _ = await cached_or_produced(
         request,
         f"raster-json:{memo}",
-        lambda: _render(request, project_id, key, lambda: _read_facts(files)),
+        lambda: _render(request, project_id, lambda: _read_facts(files)),
     )
     if not payload:
         raise _missing(project_id)
@@ -177,8 +180,12 @@ async def get_raster_tile(
                     return render_tile(files, facts, z, x, y) or b""
 
             tile, _ = await cached_or_produced(
-                request, tile_key, lambda: _render(request, project_id, key, _draw)
+                request, tile_key, lambda: _render(request, project_id, _draw)
             )
+        except NotFoundError:
+            # Read before the file was damaged: the TileJSON must say 404 too.
+            await _forget_facts(request, project_id, key)
+            raise
         except _Gone:
             return _gone()
     if not tile:

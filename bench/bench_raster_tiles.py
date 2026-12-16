@@ -50,6 +50,7 @@ import httpx
 import numpy as np
 from pyproj import Transformer
 
+from ghsci.spatial.geo import MERCATOR_HALF
 from ghsci.spatial.grid_file import (
     GridWindow,
     layer_digest,
@@ -63,7 +64,6 @@ MOLLWEIDE = "ESRI:54009"
 SIDE = 1175
 CELL = 100.0
 CENTRE = (12.5, 41.9)  # lon, lat: a Rome-sized city, synthetic values
-HALF = 20037508.342789244
 VIEWPORT = (1280, 800)
 ZOOMS = (10, 11, 12, 13)
 PER_USER = 6  # a browser's connections per host over HTTP/1.1
@@ -116,8 +116,8 @@ def _city_box() -> tuple[float, float, float, float]:
 
 
 def _viewport_tiles(z: int, mx: float, my: float) -> list[tuple[int, int]]:
-    res = 2 * HALF / (256 * 2**z)
-    px, py = (mx + HALF) / res, (HALF - my) / res
+    res = 2 * MERCATOR_HALF / (256 * 2**z)
+    px, py = (mx + MERCATOR_HALF) / res, (MERCATOR_HALF - my) / res
     w, h = VIEWPORT
     xs = range(int((px - w / 2) // 256), int((px + w / 2) // 256) + 1)
     ys = range(int((py - h / 2) // 256), int((py + h / 2) // 256) + 1)

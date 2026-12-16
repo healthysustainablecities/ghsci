@@ -18,7 +18,6 @@ import pyproj
 import pytest
 import rasterio
 
-from ghsci.api.layers_service import _choropleth_stats
 from ghsci.indicators import indicator_registry
 from ghsci.indicators._input_resolver import InputResolver
 from ghsci.indicators._weights import ANALYSIS_REGION_OVERLAP_ATTRIBUTE
@@ -34,7 +33,6 @@ from ghsci.orchestration.rasters import (
     publish_rasters,
     raster_files,
 )
-from ghsci.spatial.layer_registry import LAYER_REGISTRY
 from ghsci.spatial.snapshots import materialize_generation_snapshots, snapshots_root
 from ghsci.storage.ids import RunId, ScenarioDeltaId
 from ghsci.storage.interfaces.scenario import ScenarioDelta
@@ -341,8 +339,6 @@ def test_files_and_maps_show_the_people_or_say_they_are_missing(
     city.run(_raster(tmp_path / "pop.tif", hole=True), **PIXELS)
     backend, root = city.backend, city.backend.grid_layers._directory.parent
     people = city.people()
-    some = [v for v in people.values() if v is not None]
-    style = LAYER_REGISTRY["grid_cell"]
 
     def snapshot(generation: str) -> tuple[Any, dict[str, Any]]:
         materialize_generation_snapshots(
@@ -362,8 +358,6 @@ def test_files_and_maps_show_the_people_or_say_they_are_missing(
     [file] = backend.grid_layers.files()
     drawn = raster_files(root, key)
     assert drawn is not None and drawn.value == file
-    stats = _choropleth_stats(backend, style)
-    assert stats is not None and (stats.min, stats.max) == (min(some), max(some))
     table, entry = snapshot("with")
     assert table.column_names == ["id", "name", PEOPLE, "geometry"]
     assert table.schema.field(PEOPLE).type == pa.float64()
@@ -376,7 +370,6 @@ def test_files_and_maps_show_the_people_or_say_they_are_missing(
     file.unlink()
     assert attribute_raster_key(backend, PEOPLE) is None
     assert key not in current_raster_keys(backend).keys
-    assert _choropleth_stats(backend, style) is None
     table, entry = snapshot("without")
     assert table.column_names == ["id", "name", "geometry"]
     assert entry["missing_layers"] == [PEOPLE]

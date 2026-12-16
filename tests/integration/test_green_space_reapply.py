@@ -427,9 +427,7 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
     )
     # No custom areas in this project, so none of their green_share; the grid's are
     # layers.
-    written = {
-        s for s in OBSERVATION_SCOPES if s[0] not in ("custom_area", "grid_cell")
-    }
+    written = {s for s in OBSERVATION_SCOPES if s[0] != "custom_area"}
     assert scopes == written
     people = [k for k in built["grid"] if k.startswith("population_total:")]
     assert len(built["grid"]) == 3 and len(people) == 1

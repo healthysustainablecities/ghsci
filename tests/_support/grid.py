@@ -44,12 +44,6 @@ def grid_batch(
     squares = backend.feature_type.upsert_feature_type(
         type_slug="grid_cell", name="Grid cell", geometry_family="polygon"
     )
-    details = {}
-    if lattice is not None:
-        details["lattice"] = {
-            "crs": lattice.crs,
-            "transform": list(lattice.transform),
-        }
     return ColumnarCuratedBatch(
         features=ColumnarFeatures(
             ids=[FeatureId(new_row_id()) for _ in cells],
@@ -65,7 +59,7 @@ def grid_batch(
             ingestion_run_id=ingestion_run(backend),
             valid_from=datetime.now(UTC),
         ),
-        details_json=details,
+        lattice=lattice,
     )
 
 

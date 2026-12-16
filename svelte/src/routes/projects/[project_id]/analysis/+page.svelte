@@ -90,7 +90,6 @@
 	const frame = $derived(results.frame);
 	const scale = $derived(results.scale);
 	const switching = $derived(results.switching);
-	const paintedGrain = $derived(results.paintedGrain);
 	const paintedLabel = $derived(results.paintedLabel);
 	const paintedUnit = $derived(results.paintedUnit);
 	// The single prop every panel receives. GETTERS, not a snapshot: each access
@@ -415,7 +414,7 @@
 						frame={results.paintFrame}
 						staged={results.stagedFrame}
 						onTilesReady={results.tilesReady}
-						grain={paintedGrain}
+						grain="grid_cell"
 						metricLabel={paintedLabel}
 						metricUnit={paintedUnit}
 						pending={switching}

@@ -135,9 +135,9 @@ def test_prune_removes_nothing_from_a_project_the_user_cannot_see(
         write_layer(project, "k", {a: 1.0})
     layers = project.grid_layers
 
-    assert layers.prune() == 0  # no user
+    assert layers.prune(()) == 0  # no user
     with acting_as(BOB):
-        assert layers.prune() == 0
+        assert layers.prune(()) == 0
 
     with acting_as(ALICE):
         assert layers.values("k") == {a: 1.0}

@@ -7,7 +7,7 @@ import hashlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import numpy as np
 import rasterio
@@ -15,7 +15,7 @@ from rasterio.errors import RasterioIOError
 from rasterio.transform import Affine
 
 from ghsci._hashing import canonical_blob
-from ghsci.spatial._publish import durable_replace
+from ghsci.spatial._publish import staged_file
 from ghsci.spatial.lattice import Lattice
 from ghsci.storage.interfaces.observation import QualityFlag
 
@@ -54,6 +54,11 @@ def grid_digest(
     digest.update(rows.astype("<i8").tobytes())
     digest.update(cols.astype("<i8").tobytes())
     return digest.hexdigest()
+
+
+def layer_file(directory: Path, digest: str) -> Path:
+    """Where the grid layer ``digest`` is kept under ``directory``."""
+    return directory / f"{digest}.tif"
 
 
 def layer_digest(grid_digest: str, value: np.ndarray, state: np.ndarray) -> str:
@@ -102,9 +107,8 @@ def _write(
 ) -> None:
     """``check`` raises ``OSError`` when the staged file does not hold the bands."""
     a, b, c, d, e, f = window.lattice.transform
-    staged = path.with_name(f".{uuid4().hex}-{path.name}.tmp")
     height, width = window.shape
-    try:
+    with staged_file(path) as staged:
         with rasterio.open(
             staged,
             "w",
@@ -129,9 +133,6 @@ def _write(
             check(staged)
         except OSError as exc:
             raise OSError(f"{path} was not written whole: is the disk full?") from exc
-        durable_replace(staged, path)
-    finally:
-        staged.unlink(missing_ok=True)
 
 
 def read_grid_file(

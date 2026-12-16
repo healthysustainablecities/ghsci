@@ -8,6 +8,7 @@ import logging
 import math
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from operator import attrgetter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Protocol
@@ -20,6 +21,7 @@ from ghsci.spatial.grid_file import (
     GridWindow,
     grid_digest,
     layer_digest,
+    layer_file,
     read_grid_file,
     write_grid_file,
 )
@@ -42,6 +44,18 @@ if TYPE_CHECKING:
 _log = logging.getLogger(__name__)
 
 _GRID = "grid_cell"
+
+#: The columns of ``observations.parquet``, in order.
+_OBSERVATION_COLUMNS = [
+    "feature_id",
+    "attribute_key",
+    "value_type",
+    "value_numeric",
+    "value_text",
+    "value_json",
+    "unit",
+    "quality_flag",
+]
 
 LayerProblem = Literal["missing", "damaged", "other_grid"]
 
@@ -106,21 +120,51 @@ class _GridIndex:
     cols: np.ndarray
     window: GridWindow
 
+    @cached_property
+    def position(self) -> dict[FeatureId, int]:
+        return {fid: i for i, fid in enumerate(self.ids)}
+
+    @cached_property
+    def text_ids(self) -> pa.Array:
+        import pyarrow as pa
+
+        return pa.array([str(fid) for fid in self.ids], pa.string())
+
 
 class _Squares(NamedTuple):
-    """The squares a layer has a record for: each one's value, NaN for a null, and
-    its state."""
+    """The squares a layer has a record for, ``at`` those places of ``grid``: each
+    one's value, NaN for a null, and its state."""
 
-    ids: list[FeatureId]
+    grid: _GridIndex
+    at: np.ndarray
     value: np.ndarray
     state: np.ndarray
 
     def values(self, *, include_nulls: bool) -> dict[FeatureId, float | None]:
         return {
             fid: None if math.isnan(value) else value
-            for fid, value in zip(self.ids, self.value.tolist(), strict=True)
+            for fid, value in zip(
+                (self.grid.ids[i] for i in self.at.tolist()),
+                self.value.tolist(),
+                strict=True,
+            )
             if include_nulls or not math.isnan(value)
         }
+
+    def table(self, **constants: str | None) -> pa.Table:
+        """``feature_id``, a text column per constant, then ``value_numeric``."""
+        import pyarrow as pa
+
+        return pa.table(
+            {
+                "feature_id": self.grid.text_ids.take(pa.array(self.at)),
+                **{
+                    name: pa.repeat(pa.scalar(text, pa.string()), len(self.at))
+                    for name, text in constants.items()
+                },
+                "value_numeric": pa.array(self.value, from_pandas=True),
+            }
+        )
 
 
 class GridLayers:
@@ -205,7 +249,7 @@ class GridLayers:
         digest = layer_digest(index.digest, value, state)
         if self.problem(digest, index.digest) is not None:
             self._directory.mkdir(parents=True, exist_ok=True)
-            path = self._directory / f"{digest}.tif"
+            path = layer_file(self._directory, digest)
             write_grid_file(path, index.window, value, state)
         return digest, index.digest
 
@@ -227,16 +271,16 @@ class GridLayers:
         """The file of every layer that can be read."""
         if self._directory is None:
             return []
-        digests = {self.digest(key) for key in self.keys()} - {None}
-        return [self._directory / f"{digest}.tif" for digest in digests]
+        digests = {digest for key in self.keys() if (digest := self.digest(key))}
+        return [layer_file(self._directory, digest) for digest in digests]
 
     def result_files(self, result_sets: Iterable[IndicatorResultSetRow]) -> list[Path]:
         """The file every one of ``result_sets`` names, there or not: one that is gone
         must leave the phase that records it out of date."""
         if self._directory is None:
             return []
-        digests = {s.grid_layer_digest for s in result_sets}
-        return [self._directory / f"{digest}.tif" for digest in digests - {None}]
+        digests = {s.grid_layer_digest for s in result_sets if s.grid_layer_digest}
+        return [layer_file(self._directory, digest) for digest in digests]
 
     def keys(self) -> list[str]:
         """Every key with a row, sorted. One whose layer cannot be read is here too,
@@ -311,7 +355,7 @@ class GridLayers:
         if not self._is_there(grid, digest, grid_digest) or self._directory is None:
             return "missing"
         try:
-            read_grid_file(self._directory / f"{digest}.tif", grid_digest, digest)
+            read_grid_file(layer_file(self._directory, digest), grid_digest, digest)
         except OSError:
             return "damaged"
         return None
@@ -322,7 +366,7 @@ class GridLayers:
         as its values may be good."""
         if self._directory is None:
             return
-        path = self._directory / f"{digest}.tif"
+        path = layer_file(self._directory, digest)
         try:
             path.read_bytes()
         except OSError as exc:
@@ -348,7 +392,7 @@ class GridLayers:
             digest, grid = found_layer
             if index is None or index.digest != grid:
                 continue
-            path = self._directory / f"{digest}.tif"
+            path = layer_file(self._directory, digest)
             try:
                 value, state = read_grid_file(path, grid, digest)
             except OSError as exc:
@@ -357,7 +401,8 @@ class GridLayers:
             found = state[index.rows, index.cols]
             at = np.flatnonzero(found)
             return _Squares(
-                [index.ids[i] for i in at],
+                index,
+                at,
                 value[index.rows[at], index.cols[at]],
                 found[at],
             )
@@ -379,25 +424,30 @@ class GridLayers:
         squares = self._input_squares(key)
         row = self.input(key)
         assert row is not None  # its squares were just read
-        n = len(squares.ids)
         flag_of = {state: flag for flag, state in STATE_OF.items()}
-        text = pa.string()
-        return pa.table(
-            {
-                "feature_id": pa.array([str(fid) for fid in squares.ids], text),
-                "attribute_key": pa.array([key] * n, text),
-                "value_type": pa.array(["numeric"] * n, text),
-                "value_numeric": pa.array(squares.value, from_pandas=True),
-                "value_text": pa.nulls(n, text),
-                "value_json": pa.nulls(n, text),
-                "unit": pa.array([row.unit] * n, text),
-                "quality_flag": pa.array(
-                    [flag_of[state] for state in squares.state.tolist()], text
-                ),
-            }
+        flags = pa.array([flag_of[s] for s in squares.state.tolist()], pa.string())
+        return (
+            squares.table(
+                attribute_key=key,
+                value_type="numeric",
+                value_text=None,
+                value_json=None,
+                unit=row.unit,
+            )
+            .append_column("quality_flag", flags)
+            .select(_OBSERVATION_COLUMNS)
         )
 
-    def prune(self, kept: Collection[str] = ()) -> int:
+    def result_table(self, result_set: IndicatorResultSetRow) -> pa.Table:
+        """A result on the grid as rows of ``indicator_results.parquet``, by feature id.
+        Raises as ``values`` does."""
+        return self._result_squares(result_set).table(
+            indicator_slug=result_set.indicator_slug,
+            network_mode=result_set.network_mode,
+            result_set_id=str(result_set.id),
+        )
+
+    def prune(self, kept: Collection[str]) -> int:
         """Remove the files that no input row or result set names and that are not
         ``kept`` (digests: those the map draws), and the temporary files of a write
         that died; how many. Never beside a writer: it may be about to name an old
@@ -408,8 +458,8 @@ class GridLayers:
             return 0
         digests = {row.digest for row in self._records.inputs()}
         digests |= self._records.result_digests() | set(kept)
-        named = {f"{digest}.tif" for digest in digests}
-        stale = [p for p in self._directory.glob("*.tif") if p.name not in named]
+        named = {layer_file(self._directory, digest) for digest in digests}
+        stale = [p for p in self._directory.glob("*.tif") if p not in named]
         stale += self._directory.glob(".*.tmp")
         for path in stale:
             path.unlink(missing_ok=True)
@@ -434,7 +484,7 @@ class GridLayers:
             grid is not None
             and grid.grid_digest == grid_digest
             and self._directory is not None
-            and (self._directory / f"{digest}.tif").is_file()
+            and layer_file(self._directory, digest).is_file()
         )
 
     def _current_index(self) -> _GridIndex | None:
@@ -554,22 +604,25 @@ def _place(
     values = np.asarray(values, dtype=np.float64)
     if values.shape != (len(ids),):
         raise ValueError(f"{len(ids)} squares but values of shape {values.shape}")
-    if len(set(ids)) != len(ids):
-        raise ValueError("a square is given two values")
     if np.isinf(values).any():
         raise ValueError("a value is infinite")
-    position = {fid: i for i, fid in enumerate(index.ids)}
-    try:
-        at = np.array([position[fid] for fid in ids], dtype=np.int64)
-    except KeyError as exc:
-        raise ValueError(f"{exc.args[0]} is not a square of the grid") from None
+    if ids == index.ids:  # what a kernel over the whole grid gives
+        at = np.arange(len(ids))
+    else:
+        try:
+            at = np.array([index.position[fid] for fid in ids], dtype=np.int64)
+        except KeyError as exc:
+            raise ValueError(f"{exc.args[0]} is not a square of the grid") from None
+        if np.unique(at).size != at.size:
+            raise ValueError("a square is given two values")
     value = np.full(index.window.shape, np.nan)
     state = np.zeros(index.window.shape, dtype=np.uint8)
     where = index.rows[at], index.cols[at]
     value[where] = values
     state[where] = np.where(np.isnan(values), STATE_OF["null"], STATE_OF["ok"])
     for fid, flag in flags.items():
-        square = index.rows[position[fid]], index.cols[position[fid]]
+        i = index.position[fid]
+        square = index.rows[i], index.cols[i]
         if math.isnan(value[square]) or flag == "null":
             raise ValueError(f"{fid} is flagged {flag!r}, which needs a value")
         state[square] = STATE_OF[flag]

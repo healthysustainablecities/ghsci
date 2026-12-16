@@ -17,6 +17,9 @@ import shapely
 import shapely.ops
 from pyproj import Transformer
 
+#: Half the width of the Web Mercator square, in metres.
+MERCATOR_HALF = 20037508.342789244
+
 _transformers = threading.local()
 
 

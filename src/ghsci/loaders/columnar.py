@@ -38,6 +38,7 @@ import numpy as np
 
 from ghsci.loaders.filters import FeatureFilter, FilterIdentity
 from ghsci.loaders.types import CuratedWriteBatch
+from ghsci.spatial.lattice import Lattice
 from ghsci.storage.grid_layers import GridLayerWrite
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import (
@@ -129,6 +130,8 @@ class ColumnarCuratedBatch:
 
     features: ColumnarFeatures
     relationships: ColumnarRelationships | None = None
+    lattice: Lattice | None = None
+    """What the ``row`` and ``col`` of the squares count in."""
     grid_layers: list[GridLayerWrite] = field(default_factory=list)
     """The values on the squares, by the ids of ``features`` (ADR 0028)."""
     details_json: dict[str, Any] = field(default_factory=dict)
@@ -162,6 +165,7 @@ class ColumnarCuratedBatch:
                 if self.relationships is None
                 else self.relationships.to_writes(self.features)
             ),
+            lattice=self.lattice,
             grid_layers=self.grid_layers,
             details_json=self.details_json,
             required_artifacts=self.required_artifacts,

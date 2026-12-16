@@ -24,14 +24,13 @@ from rasterio.transform import Affine
 from rasterio.windows import Window, from_bounds
 
 from ghsci.distributions import percentile_sample
-from ghsci.spatial.geo import transformer
+from ghsci.spatial.geo import MERCATOR_HALF, transformer
 from ghsci.spatial.grid_file import read_grid_file
 
 Rule = Literal["peak", "mean", "weighted", "nearest"]
 
 TILE = 256
 TOP_CODE = 2**24 - 1
-_HALF = 20037508.342789244
 _MERCATOR = "EPSG:3857"
 # cells sampled along each axis to find the narrowest one in Web Mercator
 _ZOOM_SAMPLES = 65
@@ -132,7 +131,7 @@ def _exact_zoom(crs: RioCRS, transform: Affine, width: int, height: int) -> int:
     along_cols = np.hypot(np.diff(mx, axis=0), np.diff(my, axis=0))
     narrowest = float(min(along_rows.min(), along_cols.min()))
     zoom = 0
-    while 2 * _HALF / (TILE * 2**zoom) >= narrowest:
+    while 2 * MERCATOR_HALF / (TILE * 2**zoom) >= narrowest:
         zoom += 1
     return zoom
 
@@ -155,8 +154,8 @@ def render_tile(
     files: RasterFiles, facts: RasterFacts, z: int, x: int, y: int
 ) -> bytes | None:
     """The PNG of tile ``z/x/y``; ``None`` when no pixel holds a value."""
-    size = 2 * _HALF / 2**z
-    minx, maxy = -_HALF + x * size, _HALF - y * size
+    size = 2 * MERCATOR_HALF / 2**z
+    minx, maxy = -MERCATOR_HALF + x * size, MERCATOR_HALF - y * size
     tile_bounds = (minx, maxy - size, minx + size, maxy)
     with rasterio.open(files.value) as src:
         footprint = transformer(_MERCATOR, src.crs).transform_bounds(*tile_bounds)

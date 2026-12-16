@@ -56,17 +56,17 @@ from ghsci.storage.interfaces.observation import ObservationWrite
 
 _LOG = logging.getLogger(__name__)
 
-#: Every ``(feature type, attribute key)`` the loader writes, rows and layers.
+#: Every ``(feature type, attribute key)`` the loader writes as rows.
 OBSERVATION_SCOPES = (
     ("open_space", "ndvi_mean"),
     ("open_space", "ndvi_valid_share"),
     ("open_space", "ndvi_green"),
-    ("grid_cell", "ndvi_mean"),
-    ("grid_cell", "green_share"),
     ("region", "ndvi_mean"),
     ("region", "green_share"),
     ("custom_area", "green_share"),
 )
+#: Every key it writes as a layer of the grid.
+GRID_KEYS = ("ndvi_mean", "green_share")
 OBSERVATION_KEYS = tuple(dict.fromkeys(key for _, key in OBSERVATION_SCOPES))
 
 
@@ -264,6 +264,7 @@ def _nothing_found(details: dict[str, Any], outcome: str) -> CuratedWriteBatch:
     areas' included."""
     return CuratedWriteBatch(
         retired_observation_scopes=list(OBSERVATION_SCOPES),
+        retired_grid_layers=list(GRID_KEYS),
         details_json=details | {"outcome": outcome},
     )
 
@@ -275,6 +276,7 @@ def _clear_median(count: np.ndarray) -> float | None:
 
 
 __all__ = [
+    "GRID_KEYS",
     "OBSERVATION_KEYS",
     "OBSERVATION_SCOPES",
     "GreennessExpectations",

@@ -139,7 +139,7 @@ def test_a_key_retired_elsewhere_keeps_its_layer(backend: Any, places: Places) -
     assert backend.grid_layers.values("ndvi_mean") == values
 
     backend.apply_curated_write_batch(
-        CuratedWriteBatch(retired_observation_scopes=[("grid_cell", "ndvi_mean")])
+        CuratedWriteBatch(retired_grid_layers=["ndvi_mean"])
     )
     assert backend.grid_layers.input("ndvi_mean") is None
 
@@ -237,7 +237,7 @@ def test_retiring_a_key_on_the_grid_leaves_the_others(
     )
 
     backend.apply_curated_write_batch(
-        CuratedWriteBatch(retired_observation_scopes=[("grid_cell", "green_share")])
+        CuratedWriteBatch(retired_grid_layers=["green_share"])
     )
 
     assert _rows(backend, "region") == {"green_share": 0.5}
@@ -295,10 +295,8 @@ class Step:
                     dict.fromkeys(self.places.squares, ctx.params["value"]),
                 )
             ],
-            retired_observation_scopes=[
-                ("region", "ndvi_mean"),
-                *(("grid_cell", other) for other in self.KEYS if other != key),
-            ],
+            retired_observation_scopes=[("region", "ndvi_mean")],
+            retired_grid_layers=[other for other in self.KEYS if other != key],
         )
 
     def run(self, value: float, key: str = "lst_c", **more: Any) -> LoaderRunResult:
@@ -373,7 +371,7 @@ def test_a_layer_back_after_it_was_retired_is_retired_again(
 
 def test_a_deleted_file_is_made_again(home: Any, backend: Any, step: Step) -> None:
     step.run(1.0)
-    folder = home.project_lifecycle.artifacts_dir(backend.project_id) / "grid"
+    folder = home.project_lifecycle.grid_dir(backend.project_id)
     (folder / f"{backend.grid_layers.digest('lst_c')}.tif").unlink()
 
     step.run(1.0)
@@ -395,7 +393,7 @@ def test_a_layer_that_is_not_there_after_the_apply_is_not_recorded(
     home: Any, backend: Any, step: Step, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The manifest says what the store holds, not what the batch held."""
-    folder = home.project_lifecycle.artifacts_dir(backend.project_id) / "grid"
+    folder = home.project_lifecycle.grid_dir(backend.project_id)
     apply = backend.apply_curated_write_batch
 
     def apply_then_lose_the_file(batch: CuratedWriteBatch) -> Any:
@@ -418,7 +416,7 @@ def test_a_key_retired_and_written_in_one_batch_is_stored(
 
     def also_retires_its_own(ctx: LoaderContext) -> CuratedWriteBatch:
         batch = plain(ctx)
-        batch.retired_observation_scopes.append(("grid_cell", ctx.params["key"]))
+        batch.retired_grid_layers.append(ctx.params["key"])
         return batch
 
     monkeypatch.setattr(step, "batch", also_retires_its_own)
@@ -433,7 +431,8 @@ def test_a_grid_layer_key_has_no_row_digest(
 ) -> None:
     """A step that found nothing: its manifest names each emptied scope once."""
     nothing = CuratedWriteBatch(
-        retired_observation_scopes=[("region", "ndvi_mean"), ("grid_cell", "ndvi_mean")]
+        retired_observation_scopes=[("region", "ndvi_mean")],
+        retired_grid_layers=["ndvi_mean"],
     )
     monkeypatch.setattr(step, "batch", lambda _ctx: nothing)
 

@@ -77,8 +77,8 @@ from ghsci.orchestration.rasters import (
     rasters_dir,
 )
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.spatial._publish import durable_replace
-from ghsci.spatial.grid_file import read_grid_file
+from ghsci.spatial._publish import staged_file
+from ghsci.spatial.grid_file import layer_file, read_grid_file
 from ghsci.spatial.snapshots import result_name
 from ghsci.storage.duckdb.backend import (
     _PROJECT_MIGRATIONS,
@@ -440,7 +440,7 @@ def _copy_layers(layers: list[_Layer], source: Path, target: Path) -> list[Path]
     same = source.resolve() == target.resolve()
     try:
         for layer in layers:
-            file = source / f"{layer.digest}.tif"
+            file = layer_file(source, layer.digest)
             place = target / file.name
             if not file.is_file():
                 raise _unreadable(layer, "missing")
@@ -459,12 +459,8 @@ def _copy_layers(layers: list[_Layer], source: Path, target: Path) -> list[Path]
 
 def _copy_file(file: Path, place: Path) -> None:
     place.parent.mkdir(parents=True, exist_ok=True)
-    staged = place.with_name(f".{place.name}.tmp")
-    try:
+    with staged_file(place) as staged:
         shutil.copyfile(file, staged)
-        durable_replace(staged, place)
-    finally:
-        staged.unlink(missing_ok=True)
 
 
 def _publish_map(project: ProjectBackend, source: Path, target: Path) -> list[str]:

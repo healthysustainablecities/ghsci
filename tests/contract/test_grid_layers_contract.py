@@ -53,7 +53,7 @@ def backend(home: Any) -> Any:
 
 @pytest.fixture
 def directory(home: Any, backend: Any) -> Path:
-    path: Path = home.project_lifecycle.artifacts_dir(backend.project_id) / "grid"
+    path: Path = home.project_lifecycle.grid_dir(backend.project_id)
     return path
 
 
@@ -419,20 +419,20 @@ def _leftovers(directory: Path) -> None:
 def test_prune_keeps_the_files_in_use(backend: Any, directory: Path) -> None:
     a, *_ = write_grid(backend, CELLS).values()
     layers = backend.grid_layers
-    assert layers.prune() == 0  # before any layer there is no folder
+    assert layers.prune(()) == 0  # before any layer there is no folder
     write_layer(backend, "ndvi_mean", {a: 1.0})
     write_layer(backend, "lst_c", {a: 1.5})
     write_layer(backend, "lst_c", {a: 2.0})
     _leftovers(directory)
 
-    assert layers.prune() == 3
+    assert layers.prune(()) == 3
 
     assert {p.stem for p in directory.iterdir()} == {
         layers.digest("ndvi_mean"),
         layers.digest("lst_c"),
     }
     assert layers.values("lst_c") == {a: 2.0}
-    assert layers.prune() == 0
+    assert layers.prune(()) == 0
 
 
 def test_prune_removes_nothing_when_the_rows_cannot_be_read(
@@ -448,7 +448,7 @@ def test_prune_removes_nothing_when_the_rows_cannot_be_read(
 
     monkeypatch.setattr(backend.grid_layers._records, "inputs", unreadable)
     with pytest.raises(RuntimeError, match="no database"):
-        backend.grid_layers.prune()
+        backend.grid_layers.prune(())
 
     assert set(directory.iterdir()) == before
 
@@ -461,7 +461,7 @@ def test_prune_removes_nothing_without_a_grid_record(
     backend.grid_layers.record_grid(None)
     before = set(directory.iterdir())
 
-    assert backend.grid_layers.prune() == 0
+    assert backend.grid_layers.prune(()) == 0
 
     assert before and set(directory.iterdir()) == before
 
@@ -777,7 +777,7 @@ def test_a_handle_without_a_deployment_refuses_to_write(
     monkeypatch.setattr(backend.grid_layers, "_directory", None)
 
     assert backend.grid_layers.digest("k") is None
-    assert backend.grid_layers.prune() == 0
+    assert backend.grid_layers.prune(()) == 0
     with pytest.raises(RuntimeError, match="artifact folder"):
         write_layer(backend, "k", {a: 1.0})
 
@@ -793,4 +793,4 @@ def test_the_folder_goes_with_the_project(home: Any, backend: Any) -> None:
 
     again = home.open_project_backend(project).grid_layers
     assert again.grid() is None and again.input("k") is None
-    assert not (lifecycle.artifacts_dir(project) / "grid").exists()
+    assert not (lifecycle.grid_dir(project)).exists()

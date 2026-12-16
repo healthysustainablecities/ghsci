@@ -229,6 +229,7 @@
 
 # TABLE curated.indicator_result_generation
   config_snapshot_id	UUID	NOT NULL
+  grid_digest	VARCHAR	NULL
   id	UUID	NOT NULL
   network_mode	VARCHAR	NULL
   published_at	TIMESTAMP	NOT NULL

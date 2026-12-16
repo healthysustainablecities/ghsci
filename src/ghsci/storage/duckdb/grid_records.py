@@ -23,8 +23,7 @@ class DuckdbGridRecords:
         ).fetchone()
         if row is None:
             return None
-        a, b, c, d, e, f = (float(v) for v in coerce_json(row[1]))
-        return GridRow(Lattice(row[0], (a, b, c, d, e, f)), row[2])
+        return GridRow(Lattice.of(row[0], coerce_json(row[1])), row[2])
 
     def put_grid(self, row: GridRow | None) -> None:
         with atomic(self._con):

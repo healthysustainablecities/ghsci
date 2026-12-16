@@ -314,25 +314,6 @@ def result_name(slug: str, network_mode: str | None) -> str:
     return f"{slug} ({network_mode})"
 
 
-def _result_table(
-    project_backend: ProjectBackend, result_set: IndicatorResultSetRow
-) -> pa.Table:
-    """A result on the grid as rows of ``indicator_results.parquet``, by feature id."""
-    import pyarrow as pa
-
-    values = project_backend.grid_layers.result_values(result_set, include_nulls=True)
-    n, text = len(values), pa.string()
-    return pa.table(
-        {
-            "feature_id": pa.array([str(fid) for fid in values], text),
-            "indicator_slug": pa.array([result_set.indicator_slug] * n, text),
-            "network_mode": pa.array([result_set.network_mode] * n, text),
-            "result_set_id": pa.array([str(result_set.id)] * n, text),
-            "value_numeric": pa.array(values.values(), pa.float64()),
-        }
-    )
-
-
 def _scope_table(project_backend: ProjectBackend) -> Any:
     """The reporting scope as a table (``feature_id``, ``type_slug``), or None
     when the project has no explicit analysis region (then no scope is
@@ -563,7 +544,7 @@ def materialize_generation_snapshots(
                 project_backend.indicator_result.export_current_results_parquet,
                 {
                     result_name(s.indicator_slug, s.network_mode): partial(
-                        _result_table, project_backend, s
+                        project_backend.grid_layers.result_table, s
                     )
                     for s in on_grid
                 },

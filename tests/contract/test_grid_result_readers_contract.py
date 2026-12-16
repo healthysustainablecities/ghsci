@@ -46,9 +46,7 @@ class Grid:
         self.backend = open_project(home).backend
         self.backend.indicator_catalog.sync(indicator_registry.to_manifest())
         self.a, self.b, self.c = write_grid(self.backend, CELLS).values()
-        self.directory = (
-            home.project_lifecycle.artifacts_dir(self.backend.project_id) / "grid"
-        )
+        self.directory = home.project_lifecycle.grid_dir(self.backend.project_id)
 
     def result(
         self,

@@ -22,6 +22,7 @@ from ghsci.indicators.idl import ObservationInput
 from ghsci.indicators.planner import resolve_indicator_run_args
 from ghsci.indicators.registry import indicator_registry
 from ghsci.loaders.builtins.greenness import (
+    GRID_KEYS,
     OBSERVATION_KEYS,
     OBSERVATION_SCOPES,
     GreennessLoader,
@@ -265,7 +266,7 @@ def test_failed_custom_areas_keeps_area_green_share(
 
     batch = _derive(backend, project_id, tmp_path / "again", upstreams)
     assert batch.details_json["outcome"] == "ok"
-    assert batch.retired_observation_scopes == []
+    assert batch.retired_observation_scopes == batch.retired_grid_layers == []
     backend.apply_curated_write_batch(batch)
     assert _current_area_green(backend) == before
 
@@ -331,8 +332,7 @@ def test_no_clear_pixel_leaves_no_greenness_anywhere(
         _derive(backend, project_id, tmp_path / "good", upstreams)
     )
     assert backend.grid_layers.keys() == ["green_share", "ndvi_mean"]
-    on_grid = {s for s in OBSERVATION_SCOPES if s[0] == "grid_cell"}
-    assert set(_green_rows(backend)) == set(OBSERVATION_SCOPES) - on_grid
+    assert set(_green_rows(backend)) == set(OBSERVATION_SCOPES)
 
     catalogue[:] = [s2.cloudy_scene(tmp_path)]
     batch = _derive(backend, project_id, tmp_path / "cloudy", upstreams)
@@ -452,7 +452,10 @@ def test_retiring_green_observations_takes_its_indicators_out_of_the_run(
     assert set(green) - set(never_green) == GREEN_INDICATORS
 
     backend.apply_curated_write_batch(
-        CuratedWriteBatch(retired_observation_scopes=list(OBSERVATION_SCOPES))
+        CuratedWriteBatch(
+            retired_observation_scopes=list(OBSERVATION_SCOPES),
+            retired_grid_layers=list(GRID_KEYS),
+        )
     )
     assert run() == never_green
 

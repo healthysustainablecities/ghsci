@@ -27,7 +27,6 @@ from dataclasses import replace
 from functools import partial
 from typing import Any
 
-from ghsci.spatial.lattice import Lattice
 from ghsci.storage._batch_resolver import (
     build_feature_reference_map,
     resolve_observation_writes,
@@ -87,12 +86,7 @@ def apply_grid(backend: Any, batch: Any, applied: Mapping[str, Any]) -> LazyAppl
     rows (``applied``): the record of the squares, then the layers, under the ids the
     squares were stored with."""
     if writes_grid(batch):
-        recorded = batch.details_json.get("lattice")
-        lattice = None
-        if recorded is not None:
-            a, b, c, d, e, f = (float(v) for v in recorded["transform"])
-            lattice = Lattice(str(recorded["crs"]), (a, b, c, d, e, f))
-        backend.grid_layers.record_grid(lattice)
+        backend.grid_layers.record_grid(batch.lattice)
     if batch.grid_layers:
         given = batch.features
         given = [f.id for f in given] if isinstance(given, list) else given.ids
@@ -146,8 +140,7 @@ def apply_row_batch(backend: Any, batch: Any) -> LazyApplied:
         # audits any residue.
         backend.feature.retire_dependents_of(retired)
         # By key, so on every kind of place; a layer goes on its own.
-        scopes = batch.retired_observation_scopes
-        for attribute_key in {key for slug, key in scopes if slug != "grid_cell"}:
+        for attribute_key in {key for _, key in batch.retired_observation_scopes}:
             backend.observation.retire_current_observations_of_key(attribute_key)
         backend.observation.write_current_observations(
             resolve_observation_writes(batch.observations, ref_map)
@@ -155,7 +148,7 @@ def apply_row_batch(backend: Any, batch: Any) -> LazyApplied:
         relationships = backend.feature_relationship.bulk_upsert_current_relationships(
             resolve_relationship_writes(batch.relationships, ref_map)
         )
-        backend.grid_layers.retire([key for slug, key in scopes if slug == "grid_cell"])
+        backend.grid_layers.retire(batch.retired_grid_layers)
     return LazyApplied(
         {
             "features": lambda: features,

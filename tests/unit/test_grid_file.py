@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import rasterio
 
-from ghsci.spatial import grid_file
+from ghsci.spatial import _publish
 from ghsci.spatial.grid_file import (
     GridWindow,
     grid_digest,
@@ -104,7 +104,7 @@ def test_a_failed_write_leaves_nothing(tmp_path, monkeypatch):
     def fail(source, destination):
         raise OSError("disk")
 
-    monkeypatch.setattr(grid_file, "durable_replace", fail)
+    monkeypatch.setattr(_publish, "durable_replace", fail)
     value, state = _arrays()
     with pytest.raises(OSError):
         write_grid_file(tmp_path / "a.tif", WINDOW, value, state)

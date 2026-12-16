@@ -143,8 +143,7 @@ def test_observation_pairs_name_the_type_and_attribute_of_every_write() -> None:
             SimpleNamespace(feature_id="a", attribute_key="green_share"),
             SimpleNamespace(feature_id="a", attribute_key="area_km2"),
         ],
-        # A key on the grid is a layer: its digest is the layers'.
-        retired_observation_scopes=[("region", "green_share"), ("grid_cell", "lst_c")],
+        retired_observation_scopes=[("region", "green_share")],
     )
     assert _observation_pairs(row_batch, False) == {
         ("custom_area", "green_share"),

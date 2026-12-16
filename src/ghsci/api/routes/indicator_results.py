@@ -327,12 +327,13 @@ async def get_indicator_result_values(
             reporting_scope = _reporting_scope_memoized(
                 request, project_id, project_backend, grain
             )
+            floor = None if minimum is None else painted(minimum)
             shown = {
                 fid: float(value)
                 for fid, value in _in_scope(values, reporting_scope).items()
                 if value is not None
                 and math.isfinite(value)
-                and (minimum is None or painted(value) >= painted(minimum))
+                and (floor is None or painted(value) >= floor)
             }
             if fmt == "classes":
                 # The people a class's share is of: each cell's whole population, as

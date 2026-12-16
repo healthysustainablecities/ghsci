@@ -237,7 +237,7 @@ async def get_layers_manifest(
             backend, plane, registry, pid
         )
         # The exposed + cache version folds the manifest STRUCTURE fingerprint into the
-        # data version, so a manifest-shape change (e.g. adding choropleth_stats)
+        # data version, so a manifest-shape change (a field added)
         # invalidates stale cached rows even when the config — and thus config_hash — is
         # unchanged. Analysis State owns the data-state verdict.
         version = generation.version if generation is not None else None

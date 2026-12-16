@@ -759,18 +759,15 @@ def _prune_layers(
     names any more; the bytes the first freed."""
     from ghsci.orchestration.rasters import (
         current_raster_keys,
+        prune_grid_layers,
         prune_rasters,
-        recorded_layers,
     )
 
     freed = prune_rasters(
         artifacts, current_raster_keys(project_backend), dry_run=dry_run
     )
     if not dry_run:
-        try:
-            project_backend.grid_layers.prune(recorded_layers(artifacts))
-        except Exception:  # noqa: BLE001 - the rest is still worth reclaiming
-            _log.exception("superseded grid layers not removed")
+        prune_grid_layers(project_backend, artifacts)
     return freed
 
 

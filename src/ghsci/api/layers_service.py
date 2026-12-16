@@ -20,7 +20,6 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ghsci._hashing import canonical_digest
 from ghsci.api.analysis_state import AnalysisStatus
-from ghsci.distributions import percentile_sample
 from ghsci.orchestration.rasters import (
     attribute_raster_key,
     composite_raster_source,
@@ -53,28 +52,6 @@ _log = logging.getLogger("ghsci.api.layers")
 # generous default (grid_cell at Las Palmas is ~3,590, well under it); later
 # slices may introduce per-type caps. The response flags ``truncated`` when hit.
 DEFAULT_FEATURE_CAP = 50_000
-
-
-class ChoroplethStats(BaseModel):
-    """The DATA summary a choropleth layer needs for CLIENT-SIDE classification — the
-    global value distribution the frontend can't derive from vector tiles (which are
-    viewport subsets). This is the tilestats-in-TileJSON pattern: a compact summary
-    rides the manifest (the TileJSON-equivalent), fetched once + cached, so geojson
-    and MVT layers classify identically.
-
-    ``percentiles`` is an evenly-spaced quantile array (0%,1%,…,100% → 101 points): a
-    fixed-size sorted resample of the distribution that serves every classification
-    method client-side — ``min``/``max`` for equal-interval, interpolation for
-    quantile, a faithful input for ckmeans natural breaks — regardless of feature
-    count. It is DATA, not a classification DECISION: the frontend still picks the
-    method, class count, and ramp and computes the breaks."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    attribute: str
-    min: float
-    max: float
-    percentiles: list[float]
 
 
 class LayerManifestEntry(BaseModel):
@@ -110,10 +87,6 @@ class LayerManifestEntry(BaseModel):
     owned entirely by the frontend (`$lib/choropleth`): it computes the scheme, class
     count, and colour ramp client-side. The data layer never computes breaks — so a
     viz change needs no backend edit and can't stale the manifest cache."""
-    choropleth_stats: ChoroplethStats | None = None
-    """The value distribution summary for a choropleth layer (``None`` until the layer
-    has numeric values), so the client can classify globally even when geometry
-    is delivered as viewport-subset MVT tiles. See ``ChoroplethStats``."""
     geojson_url: str | None = None
     tile_url_template: str | None = None
     pmtiles_url: str | None = None
@@ -237,25 +210,6 @@ def choropleth_values(
     except GridLayerUnavailable as exc:
         _log.warning("not shown: %s", exc)
         return None
-
-
-def _choropleth_stats(
-    project_backend: ProjectBackend, style: LayerStyle
-) -> ChoroplethStats | None:
-    """The value distribution summary for a choropleth layer, or ``None`` when it has
-    no numeric values yet (caller renders a flat fill). DATA only — min/max + a
-    percentile resample; the frontend owns the classification."""
-    attr = style.choropleth_attribute
-    values_by_feature = choropleth_values(project_backend, style) or {}
-    values = [v for v in values_by_feature.values() if v is not None]
-    if attr is None or not values:
-        return None
-    return ChoroplethStats(
-        attribute=attr,
-        min=min(values),
-        max=max(values),
-        percentiles=percentile_sample(values),
-    )
 
 
 ARCHIVED_LAYERS = frozenset(spec.type_slug for spec in DEFAULT_TILE_BUILDS)
@@ -510,10 +464,9 @@ def build_layers_manifest(
         # ``transport``. The two answer different questions: ``transport`` is how the
         # input-layer UI should draw this layer, while the tile URLs are whether the
         # server can serve tiles at all. Conflating them hid a materialized archive
-        # from every project under ``GEOJSON_MAX_FEATURES`` — and the indicator
-        # results surface reads geometry as tiles for ANY project size, so it needs
-        # the honest answer. Inert for input layers: ManifestLayers picks
-        # GeoJsonLayer/MvtLayer on ``transport``, and GeoJsonLayer ignores these.
+        # from every project under ``GEOJSON_MAX_FEATURES``. Inert for the map:
+        # ManifestLayers picks GeoJsonLayer/MvtLayer on ``transport``, and
+        # GeoJsonLayer ignores these.
         revision = (tile_revisions or {}).get(slug)
         archive = (
             pmtiles_layers.get((slug, revision)) if slug in ARCHIVED_LAYERS else None
@@ -538,7 +491,6 @@ def build_layers_manifest(
                 default_visible=style.default_visible,
                 scenario_aware=style.scenario_aware,
                 choropleth_attribute=style.choropleth_attribute,
-                choropleth_stats=_choropleth_stats(project_backend, style),
                 geojson_url=(
                     f"{base}/geojson" + (f"?v={version}" if version else "")
                     if transport == "geojson"
@@ -610,7 +562,6 @@ def feature_collection(
 
 __all__ = [
     "DEFAULT_FEATURE_CAP",
-    "ChoroplethStats",
     "LastRun",
     "manifest_schema_version",
     "LayerFeatureCollection",

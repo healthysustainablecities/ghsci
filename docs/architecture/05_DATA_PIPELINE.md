@@ -849,7 +849,9 @@ CuratedWriteBatch                   # what `derive(...)`, `to_curated(...)`
   features                          list[FeatureWrite]        = []
   observations                      list[ObservationWrite]    = []
   relationships                     list[RelationshipWrite]   = []
+  lattice                           Lattice | None            = None
   grid_layers                       list[GridLayerWrite]      = []
+  retired_grid_layers               list[str]                 = []
   retired_observation_scopes        list[tuple[str, str]]     = []
 ```
 

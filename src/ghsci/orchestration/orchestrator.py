@@ -882,8 +882,11 @@ class Orchestrator:
             self._prune_superseded_results(
                 persist_intermediates=worker.persist_intermediates
             )
-        if not cancelled:
-            self._prune_grid_layers()
+        if not cancelled and self._artifact_root is not None:
+            from ghsci.orchestration.rasters import prune_grid_layers
+
+            # This run is the project's only writer, and its loaders are done.
+            prune_grid_layers(self._project, self._artifact_root)
         if not cancelled and plan.loader_classes and not failed_roles:
             self._prune_stale_project_artifacts(accessed_before=dispatch_started)
 
@@ -966,19 +969,6 @@ class Orchestrator:
                 report.superseded_rows_deleted,
                 report.ephemeral_rows_deleted,
             )
-
-    def _prune_grid_layers(self) -> None:
-        """Remove the grid files no row and no map record names
-        (``GridLayers.prune``). Best-effort. This run is the project's only writer,
-        and its loaders are done."""
-        if self._artifact_root is None:
-            return
-        from ghsci.orchestration.rasters import recorded_layers
-
-        try:
-            self._project.grid_layers.prune(recorded_layers(self._artifact_root))
-        except Exception:  # noqa: BLE001 - retention is fail-open
-            _log.exception("superseded grid layers not removed; run unaffected")
 
     def _prune_stale_project_artifacts(self, *, accessed_before: datetime) -> None:
         """Reap Tier-2 artifacts of configurations this project no longer has.

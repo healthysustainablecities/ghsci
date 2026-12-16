@@ -27,7 +27,6 @@ type PublishedIndicators = Pick<ProjectWorkspaceManifest, 'map_indicators' | 'ci
 
 type ResultFrame = {
 	item: WorkspaceIndicatorDescriptor;
-	grain: 'grid_cell';
 	summary: ValueSummary;
 };
 
@@ -61,7 +60,6 @@ interface AnalysisResultsController {
 	readonly switching: boolean;
 	/** The selected metric's distribution could not be read, so nothing will paint. */
 	readonly failed: boolean;
-	readonly paintedGrain: 'grid_cell';
 	/** The metric the committed frame paints — what the legend describes. */
 	readonly paintedMetric: PickableMetric | null;
 	readonly paintedLabel: string;
@@ -101,7 +99,6 @@ export function createAnalysisResultsController(
 		metrics.find((metric) => metric.key === selectedFamilyKey) ?? null
 	);
 	const selectedItem = $derived(selectedMetric?.paint.item ?? null);
-	const grain = 'grid_cell' as const;
 
 	function selectFamily(key: string | null): void {
 		const metric = key ? metricByKey.get(key) : null;
@@ -147,7 +144,6 @@ export function createAnalysisResultsController(
 		() => emptyBelowFor(selectedItem)
 	);
 	const frame = $derived(heldFrame.current);
-	const emptyBelow = $derived(emptyBelowFor(frame?.item));
 	const paintedMetric = $derived(
 		frame ? (metrics.find((metric) => metric.paint.item.slug === frame.item.slug) ?? null) : null
 	);
@@ -165,18 +161,21 @@ export function createAnalysisResultsController(
 			isCount(unit)
 		);
 	}
-	const scale = $derived(scaleOf(frame?.summary, frame?.item.unit));
+	const paintOf = ({ item, summary }: ResultFrame): PaintFrame => ({
+		rasterUrl: item.raster_url ?? null,
+		scale: scaleOf(summary, item.unit),
+		transparentBelow: emptyBelowFor(item)
+	});
+	const paintFrame = $derived(frame && paintOf(frame));
+
+	const scale = $derived(paintFrame?.scale ?? scaleOf(undefined, undefined));
 	// Counted once the frame's scale is built: its breaks are what is counted.
 	const classesQuery = resultClassesQuery(
 		projectId,
 		() => frame?.summary.resultSetId ?? null,
 		() => scale.breaks,
-		() => emptyBelow
+		() => paintFrame?.transparentBelow ?? null
 	);
-	const paintFrame = $derived<PaintFrame | null>(
-		frame ? { rasterUrl: frame.item.raster_url ?? null, scale, transparentBelow: emptyBelow } : null
-	);
-
 	// The selection's own frame, once its summary is in. While its raster is not the
 	// committed frame's, the commit waits for its tiles (or the timeout), so the switch
 	// never paints a blank map, and the legend changes with it.
@@ -188,11 +187,7 @@ export function createAnalysisResultsController(
 	const stagedFrame = $derived.by<PaintFrame | null>(() => {
 		const url = target?.item.raster_url;
 		if (!target || !url || !paintFrame?.rasterUrl || url === paintFrame.rasterUrl) return null;
-		return {
-			rasterUrl: url,
-			scale: scaleOf(target.summary, target.item.unit),
-			transparentBelow: emptyBelowFor(target.item)
-		};
+		return paintOf(target);
 	});
 	const stagedUrl = $derived(stagedFrame?.rasterUrl ?? null);
 	/** The staged raster that is loaded, or has had its time. */
@@ -256,7 +251,6 @@ export function createAnalysisResultsController(
 			!(status === 'updating' && replaced?.includes(resultSetId ?? ''));
 		heldFrame.sync(resultSetId && `${resultSetId}|${url}`, ready, () => ({
 			item: target!.item,
-			grain,
 			summary: target!.summary
 		}));
 	});
@@ -294,9 +288,6 @@ export function createAnalysisResultsController(
 		},
 		get failed() {
 			return failed;
-		},
-		get paintedGrain() {
-			return frame?.grain ?? grain;
 		},
 		get paintedMetric() {
 			return paintedMetric;

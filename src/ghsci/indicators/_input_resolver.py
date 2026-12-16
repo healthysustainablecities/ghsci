@@ -725,7 +725,11 @@ class InputResolver:
                 f"the grid layer {key!r} gives its values only: no rows and no grouping",
                 context={"attribute_key": key},
             )
-        if not input_obj.required and self._backend.grid_layers.digest(key) is None:
+        # Under the key ``_reuse_key`` reads it by.
+        digest = self._cached(
+            ("digest_grid_layer", key), lambda: self._backend.grid_layers.digest(key)
+        )
+        if digest is None and not input_obj.required:
             return _ResolvedInput(data={}, strategy="observation_values_pushdown")
         values = self._observed_values(
             key,
@@ -733,7 +737,14 @@ class InputResolver:
             scenario_id,
             include_nulls=input_obj.projection == "values_with_nulls",
         )
-        return _ResolvedInput(data=values, strategy="observation_values_pushdown")
+        return _ResolvedInput(
+            data=values,
+            # Names the values; a scenario's overlay is not in it.
+            database_digests=(
+                {"grid_layer": digest} if digest and scenario_id is None else {}
+            ),
+            strategy="observation_values_pushdown",
+        )
 
     def _observed_values(
         self,
@@ -834,24 +845,30 @@ class InputResolver:
         # doubles carrying only the fields the path under test reads. A real
         # row always has the attribute, so an absent one means a double — and a
         # double never stands for a compute intermediate.
+        kept: Mapping[Any, float | None] | None = None
         if EPHEMERAL_LINEAGE_KEY in (
             getattr(upstream_rs, "lineage_json", None) or {}
         ) or (self._ephemeral is not None and self._ephemeral.has(upstream_rs.id)):
             # A compute intermediate: the set completed successfully but wrote
             # no rows, so every repository projection below would read zero and
             # return a confidently empty container. Serve from the run store.
-            return self._resolve_ephemeral_result(
-                alias,
-                input_obj,
-                spec=spec,
-                upstream_rs=upstream_rs,
-                child_type_slug=child_type_slug,
-                scenario_id=scenario_id,
-                policy=policy,
+            # Only the source of the values differs: one aggregation for both.
+            kept = self._kept_values(
+                alias, input_obj, spec=spec, upstream_rs=upstream_rs
             )
+        on_grid = child_type_slug == "grid_cell"
+
+        def all_values() -> Mapping[Any, float | None]:
+            if kept is not None:
+                return kept
+            if on_grid:
+                # For one average: the run's cache would hold each result to its end.
+                return result_set_values(self._backend, upstream_rs, include_nulls=True)
+            return self._result_values(upstream_rs, include_nulls=True)
+
         if input_obj.aggregation == "weighted_mean":
             return self._weighted_mean(
-                self._result_values(upstream_rs, include_nulls=True),
+                all_values(),
                 spec=spec,
                 alias=alias,
                 input_obj=input_obj,
@@ -867,17 +884,21 @@ class InputResolver:
                 child_type_slug=child_type_slug,
                 parent_type_slug=input_obj.grouped_by,
             )
-            # A result on the grid has no rows to aggregate in SQL; nor can SQL group
-            # rows by a scenario's edges.
-            on_grid = child_type_slug == "grid_cell"
-            if on_grid or scenario_id is not None:
+            # An intermediate or a result on the grid has no rows to aggregate in SQL;
+            # nor can SQL group rows by a scenario's edges.
+            if kept is not None or on_grid or scenario_id is not None:
+                strategy: InputStrategy = "rollup_python"
+                if kept is not None:
+                    strategy = "ephemeral_rollup"
+                elif on_grid:
+                    strategy = "rollup_values"
                 return self._mean(
-                    self._result_values(upstream_rs, include_nulls=True),
+                    all_values(),
                     upstream_rs=upstream_rs,
                     child_type_slug=child_type_slug,
                     parent_type_slug=input_obj.grouped_by,
                     scenario_id=scenario_id,
-                    strategy="rollup_values" if on_grid else "rollup_python",
+                    strategy=strategy,
                 )
             # SQL pushdown: a single aggregate query, no row materialised.
             agg_map = self._backend.indicator_result.aggregate_by_parent(
@@ -907,18 +928,26 @@ class InputResolver:
             and input_obj.grouped_by is None
             and input_obj.aggregation is None
         ):
-            values = self._result_values(
-                upstream_rs, include_nulls=input_obj.projection == "values_with_nulls"
-            )
+            include_nulls = input_obj.projection == "values_with_nulls"
             return _ResolvedInput(
-                data=values,
+                data=(
+                    self._result_values(upstream_rs, include_nulls=include_nulls)
+                    if kept is None
+                    else {
+                        feature_id: value
+                        for feature_id, value in kept.items()
+                        if include_nulls or value is not None
+                    }
+                ),
                 relationships=[],
                 upstream_result_set=upstream_rs,
-                strategy="result_values_pushdown",
+                strategy=(
+                    "result_values_pushdown" if kept is None else "ephemeral_values"
+                ),
             )
         rows: list[Any] = (
-            _value_rows(self._result_values(upstream_rs, include_nulls=True))
-            if child_type_slug == "grid_cell"
+            _value_rows(all_values())
+            if kept is not None or on_grid
             else self._cached(
                 ("ir_rows", str(upstream_rs.id)),
                 lambda: self._backend.indicator_result.list_results(upstream_rs.id),
@@ -993,26 +1022,15 @@ class InputResolver:
             strategy=strategy,
         )
 
-    def _resolve_ephemeral_result(
+    def _kept_values(
         self,
         alias: str,
         input_obj: IndicatorResultInput,
         *,
         spec: IndicatorSpec,
         upstream_rs: Any,
-        child_type_slug: str,
-        scenario_id: ScenarioId | None,
-        policy: MethodologyPolicy | None = None,
-    ) -> _ResolvedInput:
-        """Serve an ``IndicatorResultInput`` whose upstream kept no rows.
-
-        Every declaration shape below reaches the same code the persisted path
-        would have reached — the values projection a composite consumes, and,
-        for anything grouped, an aggregation in Python. Only the *source* of the rows differs: the run
-        store instead of ``curated.indicator_result``. That is deliberate. A
-        second aggregation implementation written to match a SQL ``AVG`` would
-        be a third definition of the grid rollup, and the one nobody re-checks.
-        """
+    ) -> Mapping[Any, float | None]:
+        """The values of an upstream that kept no rows, from the run store."""
         if self._ephemeral is None:
             raise IndicatorWorkerError(
                 f"IndicatorResultInput {alias!r} on indicator {spec.slug!r}: "
@@ -1020,64 +1038,8 @@ class InputResolver:
                 "compute-intermediate result_set, but this resolver has no "
                 "run-scoped store to read it from"
             )
-        values = self._ephemeral.values_for(
+        return self._ephemeral.values_for(
             upstream_rs.id, slug=input_obj.dependency_indicator_slug
-        )
-        if (
-            input_obj.projection in ("values", "values_with_nulls")
-            and input_obj.grouped_by is None
-            and input_obj.aggregation is None
-        ):
-            include_nulls = input_obj.projection == "values_with_nulls"
-            return _ResolvedInput(
-                data=(
-                    dict(values)
-                    if include_nulls
-                    else {
-                        feature_id: value
-                        for feature_id, value in values.items()
-                        if value is not None
-                    }
-                ),
-                relationships=[],
-                upstream_result_set=upstream_rs,
-                strategy="ephemeral_values",
-            )
-        if input_obj.grouped_by is not None and input_obj.aggregation == "mean":
-            self._validate_direct_grouping(
-                alias=alias,
-                indicator_slug=spec.slug,
-                child_type_slug=child_type_slug,
-                parent_type_slug=input_obj.grouped_by,
-            )
-            return self._mean(
-                values,
-                upstream_rs=upstream_rs,
-                child_type_slug=child_type_slug,
-                parent_type_slug=input_obj.grouped_by,
-                scenario_id=scenario_id,
-                strategy="ephemeral_rollup",
-            )
-        if input_obj.aggregation == "weighted_mean":
-            return self._weighted_mean(
-                values,
-                spec=spec,
-                alias=alias,
-                input_obj=input_obj,
-                upstream_rs=upstream_rs,
-                child_type_slug=child_type_slug,
-                scenario_id=scenario_id,
-                policy=policy,
-            )
-        return self._grouped_or_flat(
-            _value_rows(values),
-            spec=spec,
-            alias=alias,
-            input_obj=input_obj,
-            child_type_slug=child_type_slug,
-            upstream_rs=upstream_rs,
-            scenario_id=scenario_id,
-            kind="result",
         )
 
     def _grouped_or_flat(

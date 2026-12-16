@@ -42,8 +42,8 @@ import numpy as np
 
 from ghsci.reports.context import ReportBasemap
 from ghsci.settings.deployment import BasemapSource
+from ghsci.spatial.geo import MERCATOR_HALF
 
-_MERCATOR_HALF = 20037508.342789244
 _JPEG_QUALITY = 85
 # a STAC source's day: the window's share of cloud that counts as clear, and
 # how many days are checked over the window (about a second each)
@@ -284,7 +284,7 @@ def _fetch(
 
     _, south, _, north = transform_bounds(crs, "EPSG:4326", *extent)
     resolution = (
-        2 * _MERCATOR_HALF / 256 / 2**zoom * math.cos(math.radians((south + north) / 2))
+        2 * MERCATOR_HALF / 256 / 2**zoom * math.cos(math.radians((south + north) / 2))
     )
     width = max(1, round((extent[2] - extent[0]) / resolution))
     height = max(1, round((extent[3] - extent[1]) / resolution))
@@ -313,7 +313,7 @@ def _fetch(
 def _tile_source(template: str, zoom: int, timeout_s: int) -> str:
     """GDAL's TMS reader for Web Mercator XYZ tiles, at one tile level."""
     url = template.replace("{z}", "${z}").replace("{x}", "${x}").replace("{y}", "${y}")
-    h = _MERCATOR_HALF
+    h = MERCATOR_HALF
     return (
         f'<GDAL_WMS><Service name="TMS"><ServerUrl>{url}</ServerUrl></Service>'
         f"<DataWindow><UpperLeftX>{-h}</UpperLeftX><UpperLeftY>{h}</UpperLeftY>"

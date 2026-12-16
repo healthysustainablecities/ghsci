@@ -162,7 +162,7 @@ The single `derive` step:
 7. The season is written on the region (`hot_season_start`, `hot_season_end`) and in the
    lineage of every observation and layer. A cell with no value is null. A key
    with no value in any cell is not written, and what an earlier run wrote for it is
-   removed (`retired_observation_scopes`): the grid is another loader's, so nothing
+   removed (`retired_grid_layers`): the grid is another loader's, so nothing
    else would.
 
 `details_json` holds the method, the metric CRS, the scale, the window (`hot_season`),

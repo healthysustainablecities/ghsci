@@ -78,11 +78,9 @@ class LayerStyle(BaseModel):
     default_visible: bool = False
     scenario_aware: bool = True
     choropleth_attribute: str | None = None
-    """When set, the layer is drawn as a graduated choropleth coloured by this
-    observation ``attribute_key`` (a per-feature ``curated.observation`` value),
-    instead of a flat fill. The geojson serve path joins this attribute onto each
-    feature's ``properties`` so the frontend can build a data-driven ramp + a
-    matching legend. ``None`` ⇒ flat single-colour fill (the default)."""
+    """The grid layer (ADR 0028) this layer is coloured by, drawn as a value raster;
+    an export gives it as a property of each feature. ``None`` ⇒ flat single-colour
+    fill (the default)."""
     raster_band: str | None = None
     """For a ``raster`` layer: the band of the layer's file that is drawn, by the
     name the layer's feature lists it under (``bands``)."""
