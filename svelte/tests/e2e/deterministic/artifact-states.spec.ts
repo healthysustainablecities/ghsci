@@ -235,9 +235,8 @@ test('a metric left and chosen again paints again (A→B→A)', async ({ page },
 test("a metric switch never draws a frame of one metric's tiles in the other's classes", async ({
 	page
 }) => {
-	// Each cell may show its fresh-food class, its transport class, or nothing while
-	// the new tiles come: any other colour is one raster's codes under the other's
-	// stops. Every frame drawn during the switch is read, not just the last.
+	// Each cell may show its fresh-food class or its transport class: any other colour
+	// is one raster's codes under the other's stops, and none is a blank map. Every frame drawn during the switch is read, not just the last.
 	const at = await openGrid(page);
 	const cells = SAMPLED.filter(
 		(cell) =>
@@ -292,8 +291,6 @@ test("a metric switch never draws a frame of one metric's tiles in the other's c
 		rgb(swatch).every((c, k) => Math.abs(c - colour[k]) <= 3);
 	const wrong = frames.flatMap((frame, index) =>
 		frame.flatMap(([r, g, b, a], k) => {
-			// Nothing painted there yet: the basemap shows through.
-			if (a === 0) return [];
 			const colour = [r, g, b].map((c) => (c * 255) / a);
 			const cell = cells[k].values;
 			const own =

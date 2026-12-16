@@ -413,6 +413,8 @@
 					<ResultsMap
 						projectId={projectStore.id}
 						frame={results.paintFrame}
+						staged={results.stagedFrame}
+						onTilesReady={results.tilesReady}
 						grain={paintedGrain}
 						metricLabel={paintedLabel}
 						metricUnit={paintedUnit}

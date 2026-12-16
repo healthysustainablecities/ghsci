@@ -1153,8 +1153,15 @@ test('switching metrics keeps the previous map frame (dimmed), then swaps atomic
 	await expect.element(map).toHaveAttribute('data-pending', 'true');
 	await expect.element(map).toHaveAttribute('data-raster-url', painted('intersection_density'));
 
-	// Atomic swap once the new values arrive: map flips to the new metric, undimmed.
+	// The values are in, but not the tiles: they load behind the visible frame.
 	resolvePop({ c0: 1, c1: 2 });
+	await expect.element(map).toHaveAttribute('data-staged-url', painted('population_per_sqkm'));
+	await expect.element(map).toHaveAttribute('data-metric-label', 'Intersection density');
+	await expect.element(map).toHaveAttribute('data-pending', 'true');
+
+	// Atomic swap once they are in: map flips to the new metric, undimmed.
+	await screen.getByRole('button', { name: 'staged tiles loaded' }).click();
+	await expect.element(map).toHaveAttribute('data-staged-url', '');
 	await expect.element(map).toHaveAttribute('data-metric-label', 'Population density');
 	await expect.element(map).toHaveAttribute('data-pending', 'false');
 });

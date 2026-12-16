@@ -29,6 +29,8 @@
 	let {
 		projectId,
 		frame,
+		staged = null,
+		onTilesReady,
 		grain,
 		pending = false,
 		metricLabel = m.map_tooltip_value(),
@@ -46,6 +48,8 @@
 
 		/** The committed frame: the raster carrying its values and how to class them.
 		 *  `null` before the first metric loads. */
+		/** The next frame, its tiles loading unseen under the committed one. */
+		/** The staged raster, by its URL, can be shown. */
 		/** A newer metric is loading; dim the choropleth — the previous frame stays
 		 *  painted until the new one is ready, then swaps. */
 		/** The UNBUFFERED analysis region's bounds — the map frames exactly the
@@ -70,6 +74,8 @@
 	}: {
 		projectId: string;
 		frame: PaintFrame | null;
+		staged?: PaintFrame | null;
+		onTilesReady?: (url: string) => void;
 		grain: 'grid_cell';
 		pending?: boolean;
 		metricLabel?: string;
@@ -123,6 +129,11 @@
 	// Dim the whole choropleth while a newer metric loads (we're showing the previous
 	// frame).
 	const dim = $derived(pending ? 0.45 : 1);
+
+	// By URL: a staged raster that is committed is the same layer, shown.
+	const rasters = $derived(
+		[frame, staged].flatMap((each) => (each?.rasterUrl ? [{ ...each, url: each.rasterUrl }] : []))
+	);
 
 	// The hovered cell's card: the raster reports a painted cell's value as `v`. The
 	// unit is read with the title, not in `format`: a pinned card keeps its descriptor
@@ -217,21 +228,23 @@
 	{/if}
 	<BackgroundLayer id={RESULT_SURFACE} layout={{ visibility: 'none' }} />
 
-	<!-- One raster, keyed inside by its URL: a new result set is a new source. Kept
-		 mounted while hidden, so showing it again reuses its tiles. -->
-	{#if frame?.rasterUrl}
+	<!-- The committed raster, and the staged one at opacity 0, which makes MapLibre
+		 load its tiles. Kept mounted while hidden, so showing it again reuses them. -->
+	{#each rasters as raster (raster.url)}
+		{@const shown = raster.url === frame?.rasterUrl}
 		<ValueRasterLayer
-			url={frame.rasterUrl}
-			scale={frame.scale}
-			transparentBelow={frame.transparentBelow}
-			opacity={grainStyle.opacity * dim}
+			url={raster.url}
+			scale={raster.scale}
+			transparentBelow={raster.transparentBelow}
+			opacity={shown ? grainStyle.opacity * dim : 0}
 			hoverSlot="result"
 			beforeId={RESULT_SURFACE}
 			{visible}
 			tooltip={tooltipDescriptor}
-			hover={rasterHover}
+			hover={shown ? rasterHover : undefined}
+			onReady={shown ? undefined : onTilesReady}
 		/>
-	{/if}
+	{/each}
 
 	{#if areas}
 		<AreaChoroplethLayer frame={areas} />

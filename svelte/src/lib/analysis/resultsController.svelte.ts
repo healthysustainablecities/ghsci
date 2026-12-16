@@ -19,6 +19,10 @@ import { prefsStore } from '#lib/stores/preferences.svelte.js';
 import { ResultsSelection } from '#lib/stores/resultsSelection.svelte.js';
 import { SvelteMap } from 'svelte/reactivity';
 
+/** How long a switch waits for the next raster's tiles before it commits anyway: the
+ *  previous frame stays on screen, dimmed, until then. */
+const SWAP_TIMEOUT_MS = 2_500;
+
 type PublishedIndicators = Pick<ProjectWorkspaceManifest, 'map_indicators' | 'city_indicators'>;
 
 type ResultFrame = {
@@ -51,6 +55,9 @@ interface AnalysisResultsController {
 	readonly frame: ResultFrame | null;
 	/** The committed frame, as the map paints it. */
 	readonly paintFrame: PaintFrame | null;
+	/** The next frame, while its raster is another than the committed one's: the map
+	 *  loads its tiles unseen and reports back through `tilesReady`. */
+	readonly stagedFrame: PaintFrame | null;
 	readonly switching: boolean;
 	/** The selected metric's distribution could not be read, so nothing will paint. */
 	readonly failed: boolean;
@@ -61,6 +68,8 @@ interface AnalysisResultsController {
 	readonly paintedUnit: string;
 	selectFamily(key: string | null): void;
 	setIndicatorVisible(visible: boolean): void;
+	/** The map can show the raster of `url`. */
+	tilesReady(url: string): void;
 }
 
 /** Owns the complete indicator-result state machine: catalog resolution, selection,
@@ -168,11 +177,32 @@ export function createAnalysisResultsController(
 		frame ? { rasterUrl: frame.item.raster_url ?? null, scale, transparentBelow: emptyBelow } : null
 	);
 
-	// The selection's own frame, once its summary is in.
+	// The selection's own frame, once its summary is in. While its raster is not the
+	// committed frame's, the commit waits for its tiles (or the timeout), so the switch
+	// never paints a blank map, and the legend changes with it.
 	const target = $derived.by(() => {
 		const summary = summaryQuery.data;
 		if (!selectedItem || summary?.resultSetId !== selection.selectedResultSetId) return null;
 		return { item: selectedItem, summary };
+	});
+	const stagedFrame = $derived.by<PaintFrame | null>(() => {
+		const url = target?.item.raster_url;
+		if (!target || !url || !paintFrame?.rasterUrl || url === paintFrame.rasterUrl) return null;
+		return {
+			rasterUrl: url,
+			scale: scaleOf(target.summary, target.item.unit),
+			transparentBelow: emptyBelowFor(target.item)
+		};
+	});
+	const stagedUrl = $derived(stagedFrame?.rasterUrl ?? null);
+	/** The staged raster that is loaded, or has had its time. */
+	let showable = $state<string | null>(null);
+	$effect(() => {
+		const url = stagedUrl;
+		showable = null;
+		if (!url) return;
+		const timer = setTimeout(() => (showable = url), SWAP_TIMEOUT_MS);
+		return () => clearTimeout(timer);
 	});
 
 	const indicatorStatus = $derived.by(() => {
@@ -220,7 +250,10 @@ export function createAnalysisResultsController(
 		// The raster's address joins the key: a set whose file is written after it
 		// first painted paints again with it.
 		const url = target?.item.raster_url ?? '';
-		const ready = !!target && !(status === 'updating' && replaced?.includes(resultSetId ?? ''));
+		const ready =
+			!!target &&
+			(!stagedUrl || stagedUrl === showable) &&
+			!(status === 'updating' && replaced?.includes(resultSetId ?? ''));
 		heldFrame.sync(resultSetId && `${resultSetId}|${url}`, ready, () => ({
 			item: target!.item,
 			grain,
@@ -253,6 +286,9 @@ export function createAnalysisResultsController(
 		get paintFrame() {
 			return paintFrame;
 		},
+		get stagedFrame() {
+			return stagedFrame;
+		},
 		get switching() {
 			return heldFrame.isStale;
 		},
@@ -272,6 +308,9 @@ export function createAnalysisResultsController(
 			return paintedUnit;
 		},
 		selectFamily,
-		setIndicatorVisible: (visible) => (indicatorVisible = visible)
+		setIndicatorVisible: (visible) => (indicatorVisible = visible),
+		tilesReady: (url) => {
+			if (url === stagedUrl) showable = url;
+		}
 	};
 }

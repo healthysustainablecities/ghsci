@@ -6,7 +6,11 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 vi.mock('svelte-maplibre-gl', async () => {
 	const stub = (await import('#lib/test/MapLayerStub.svelte')).default;
-	return { RasterDEMTileSource: stub, ColorReliefLayer: stub };
+	return {
+		RasterDEMTileSource: stub,
+		ColorReliefLayer: stub,
+		getMapContext: () => ({ map: null })
+	};
 });
 
 import type { LayerManifestEntry } from '#lib/api/layers.js';

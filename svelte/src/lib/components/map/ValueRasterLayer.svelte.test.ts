@@ -5,7 +5,11 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 vi.mock('svelte-maplibre-gl', async () => {
 	const stub = (await import('#lib/test/MapLayerStub.svelte')).default;
-	return { RasterDEMTileSource: stub, ColorReliefLayer: stub };
+	return {
+		RasterDEMTileSource: stub,
+		ColorReliefLayer: stub,
+		getMapContext: () => ({ map: null })
+	};
 });
 
 import type { ChoroplethScale } from '#lib/choropleth/index.js';
@@ -119,6 +123,7 @@ test('color-relief uses nearest resampling and classRunStops', async () => {
 	expect(props.paint).toEqual({
 		'color-relief-color': classRunStops(scale, tileJson('a'), 10),
 		'color-relief-opacity': 0.5,
+		'color-relief-opacity-transition': { duration: 0 },
 		resampling: 'nearest'
 	});
 });

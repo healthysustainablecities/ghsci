@@ -12,7 +12,7 @@
 	// Hover: MapLibre cannot hit-test a raster, so the layer registers itself in
 	// `hover` as a placed layer (`HoverLayer.at`), read by `MapHover` with every
 	// other layer: the cell under the pointer, its value as `v` on `tooltip`.
-	import { ColorReliefLayer, RasterDEMTileSource } from 'svelte-maplibre-gl';
+	import { ColorReliefLayer, getMapContext, RasterDEMTileSource } from 'svelte-maplibre-gl';
 	import type { SvelteMap } from 'svelte/reactivity';
 
 	import { useRasterTileJson } from '#lib/api/layers.js';
@@ -20,6 +20,7 @@
 	import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
 	import type { TooltipDescriptor } from '#lib/components/map/tooltip.js';
 	import { rasterHit } from '#lib/map/rasterHover.js';
+	import { whenSourceReady } from '#lib/map/sourceReady.js';
 	import { classRunStops, codeOf } from '#lib/map/valueRaster.js';
 
 	let {
@@ -31,7 +32,8 @@
 		beforeId,
 		visible = true,
 		tooltip,
-		hover
+		hover,
+		onReady
 	}: {
 		/** The raster's TileJSON. */
 		url: string;
@@ -49,6 +51,8 @@
 		tooltip?: TooltipDescriptor;
 		/** The map's hover registrations, which this layer joins while it shows. */
 		hover?: SvelteMap<string, HoverLayer>;
+		/** Its tiles in view are in, or none will come: it can be shown. */
+		onReady?: (url: string) => void;
 	} = $props();
 
 	// The TileJSON is read here, not given to MapLibre as the source's `url`: its
@@ -58,6 +62,15 @@
 	const tileJson = useRasterTileJson(() => url);
 	const tj = $derived(tileJson.data);
 	const id = $derived(`value-raster:${url}`);
+
+	const mapContext = getMapContext();
+	$effect(() => {
+		const map = mapContext.map;
+		const shown = url;
+		if (!onReady) return;
+		if (!visible || tileJson.failed) onReady(shown);
+		else if (map && tj && scale) return whenSourceReady(map, id, () => onReady(shown));
+	});
 
 	// Registered as soon as it is to be shown, so nothing under it is read in its
 	// place while its TileJSON is fetched: until then its answer is not ready. A cell
@@ -110,6 +123,8 @@
 				paint={{
 					'color-relief-color': classRunStops(scale, tj, transparentBelow),
 					'color-relief-opacity': opacity,
+					// At once: a raster takes over from another in one frame.
+					'color-relief-opacity-transition': { duration: 0 },
 					resampling: 'nearest'
 				}}
 			/>
