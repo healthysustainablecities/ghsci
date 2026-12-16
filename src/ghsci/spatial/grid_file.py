@@ -4,15 +4,17 @@ where there is none) and band 2 the state of each square."""
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import numpy as np
 import rasterio
 from rasterio.errors import RasterioIOError
 from rasterio.transform import Affine
 
+from ghsci._hashing import canonical_blob
 from ghsci.spatial._publish import durable_replace
 from ghsci.spatial.lattice import Lattice
 from ghsci.storage.interfaces.observation import QualityFlag
@@ -38,6 +40,20 @@ class GridWindow:
     row0: int
     col0: int
     shape: tuple[int, int]
+
+
+def grid_digest(
+    lattice: Lattice, ids: Sequence[UUID], rows: np.ndarray, cols: np.ndarray
+) -> str:
+    """Names a grid: its lattice, and each square's id, row and column. ``ids`` are
+    sorted, and the arrays in their order."""
+    # + 0.0: JSONB has no -0.0, so a stored lattice comes back without it.
+    transform = [v + 0.0 for v in lattice.transform]
+    digest = hashlib.sha256(canonical_blob(("grid", lattice.crs, transform, len(ids))))
+    digest.update(b"".join(fid.bytes for fid in ids))
+    digest.update(rows.astype("<i8").tobytes())
+    digest.update(cols.astype("<i8").tobytes())
+    return digest.hexdigest()
 
 
 def layer_digest(grid_digest: str, value: np.ndarray, state: np.ndarray) -> str:

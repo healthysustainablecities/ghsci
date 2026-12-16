@@ -1,3 +1,7 @@
+import hashlib
+import struct
+from uuid import UUID
+
 import numpy as np
 import pytest
 import rasterio
@@ -5,6 +9,7 @@ import rasterio
 from ghsci.spatial import grid_file
 from ghsci.spatial.grid_file import (
     GridWindow,
+    grid_digest,
     layer_digest,
     read_grid_file,
     write_grid_file,
@@ -103,3 +108,12 @@ def test_a_failed_write_leaves_nothing(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         write_grid_file(tmp_path / "a.tif", WINDOW, value, state)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_the_grid_digest_hashes_the_squares_as_fixed_bytes():
+    """The same on every machine: the bytes are written out here."""
+    ids = [UUID(int=1), UUID(int=2**127)]
+    digest = grid_digest(WINDOW.lattice, ids, np.array([-3, 4]), np.array([5, 6]))
+    squares = ids[0].bytes + ids[1].bytes + struct.pack("<4q", -3, 4, 5, 6)
+    head = b'["grid","EPSG:3035",[100.0,0.0,4500000.0,0.0,-100.0,2100000.0],2]'
+    assert digest == hashlib.sha256(head + squares).hexdigest()
