@@ -132,14 +132,14 @@ def test_two_builders_of_one_tier1_key_do_not_destroy_each_other(
     def _slow(staging: Path) -> None:
         entered.set()
         release.wait(10)
-        (staging / "raster.tif").write_bytes(b"first")
+        (staging / "raster.bin").write_bytes(b"first")
 
     def _fast(staging: Path) -> None:
-        (staging / "raster.tif").write_bytes(b"second")
+        (staging / "raster.bin").write_bytes(b"second")
 
     def _run_slow() -> None:
         try:
-            ac.get_or_build(landing, ["raster.tif"], _slow)
+            ac.get_or_build(landing, ["raster.bin"], _slow)
         except BaseException as exc:  # noqa: BLE001 - recorded for the assertion
             failures.append(exc)
 
@@ -148,12 +148,12 @@ def test_two_builders_of_one_tier1_key_do_not_destroy_each_other(
     assert entered.wait(10), "the slow builder never started"
     # The second builder — a different project's apply — runs to completion
     # while the first is still inside its build.
-    ac.get_or_build(landing, ["raster.tif"], _fast)
+    ac.get_or_build(landing, ["raster.bin"], _fast)
     release.set()
     first.join(10)
 
     assert not failures, f"the concurrent builder was destroyed: {failures}"
-    assert (landing / "raster.tif").exists()
+    assert (landing / "raster.bin").exists()
 
 
 @pytest.mark.unit
