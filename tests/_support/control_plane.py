@@ -90,3 +90,18 @@ def register_project(catalog_path: Path, project_id: Any) -> None:
             )
     finally:
         plane.close()
+
+
+def seed_project(repo: Any, project_id: Any, config: Any) -> Any:
+    """Save ``config`` as the project's draft, creating the project if absent,
+    the way a test needs a project to exist before it snapshots or applies.
+
+    A codename another project holds is not reused: a new project gets a free
+    one (``x_2``) and an existing one keeps its own, with the draft in step."""
+    return repo.save_draft(
+        project_id,
+        name=config.name,
+        codename=config.codename,
+        config=config.model_dump(mode="json", by_alias=True),
+        create_if_absent=True,
+    )

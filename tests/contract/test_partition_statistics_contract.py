@@ -18,21 +18,13 @@ and catastrophic for a city's worth. On the deployment that hung the map for
 
 from __future__ import annotations
 
-import struct
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import NAMESPACE_URL, uuid5
 
-import numpy as np
 import pytest
 
-from ghsci.loaders.columnar import (
-    ColumnarCuratedBatch,
-    ColumnarFeatures,
-    ColumnarObservations,
-)
-from tests._support.backends import open_backend, open_project
+from tests._support.backends import cell_batch, open_backend, open_project
 
 pytestmark = pytest.mark.contract
 
@@ -47,48 +39,6 @@ def _reltuples(handle: Any, table: str) -> float:
         ).fetchone()
     assert row is not None
     return float(row[0])
-
-
-def _cell_batch(handle: Any, n: int) -> ColumnarCuratedBatch:
-    """One uniform grid-cell batch with its population observations."""
-    ftype = handle.feature_type.upsert_feature_type(
-        type_slug="cell", name="Cell", geometry_family="point"
-    )
-    source = handle.source_catalog.register_or_get_source(
-        slot_name="population",
-        provider="contract",
-        storage_type="raster",
-        integration_role="population",
-        loader="contract",
-        upstream_version="v1",
-        citation={"title": "t", "attribution": "a", "license": "l"},
-    )
-    now = datetime.now(UTC)
-    return ColumnarCuratedBatch(
-        features=ColumnarFeatures(
-            ids=[uuid5(NAMESPACE_URL, f"partition-stats/{i}") for i in range(n)],
-            geometry_wkb=[struct.pack("<BIdd", 1, 1, i * 0.001, 0.0) for i in range(n)],
-            source_record_ref=[f"r-{i}" for i in range(n)],
-            attributes_json=[{} for _ in range(n)],
-            feature_type_id=ftype.id,
-            type_slug="cell",
-            source_id=source.id,
-            ingestion_run_id=handle.contract_ingestion_run_id,
-            valid_from=now,
-        ),
-        observations=ColumnarObservations(
-            feature_idx=np.arange(n, dtype=np.int64),
-            value_numeric=[1.0] * n,
-            quality_flag=["ok"] * n,
-            lineage_json=[{"band": 1}] * n,
-            attribute_key="population_total",
-            unit="people",
-            source_id=source.id,
-            ingestion_run_id=handle.contract_ingestion_run_id,
-            valid_from=now,
-        ),
-        materialize_applied_rows=False,
-    )
 
 
 def _act_as_runtime_role(conn: Any) -> None:
@@ -121,7 +71,7 @@ def test_apply_analyzes_partitions_inside_transaction(
     with open_backend(backend_kind, tmp_path) as b:
         handle = open_project(b).backend
         n = 50
-        batch = _cell_batch(handle, n)
+        batch = cell_batch(handle, n)
         assert _reltuples(handle, "feature") <= 0
         assert _reltuples(handle, "observation") <= 0
         with handle.unit_of_work():
@@ -168,7 +118,7 @@ def _probe_result_set(handle: Any, n: int) -> tuple[Any, list[Any]]:
             manifest_hash="partition_stats_probe",
         )
     )
-    handle.apply_curated_write_batch(_cell_batch(handle, n))
+    handle.apply_curated_write_batch(cell_batch(handle, n))
     feature_ids = [
         row.id for row in handle.feature.list_current_features(feature_type_slug="cell")
     ]

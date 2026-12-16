@@ -37,6 +37,7 @@ from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
 from tests._support.backends import CONTRACT_BACKENDS, open_backend
+from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.progress import plane_progress
 from tests.integration.test_indicator_worker_m10_4a import (
@@ -298,7 +299,7 @@ def test_the_override_rows_survive_the_post_publish_prune(
         backend = global_backend.open_project_backend(project_id)
         config = make_project_config()
         global_backend.project_anchor.ensure(
-            plane.project_config.save_intent(project_id, config)
+            seed_project(plane.project_config, project_id, config)
         )
         snapshot = plane.project_config.create_snapshot(
             project_id, config, source="api", code_version="test"

@@ -120,8 +120,6 @@ def test_bootstrap_declares_every_table(tmp_path: Path) -> None:
             "project_secret",
             # 0012 — a project's study area drawn small, for its card
             "region_thumbnail",
-            # 0014 — one-time imports into the plane (spec D7)
-            "control_plane_import",
         }
         # runs/tasks are superseded by phase_runs/task_runs (ADR D4), never
         # recreated for compatibility.

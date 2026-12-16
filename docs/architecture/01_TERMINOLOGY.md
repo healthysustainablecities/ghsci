@@ -7,7 +7,7 @@ This document defines the vocabulary used by the canonical spatial architecture.
 | Term | Definition |
 |---|---|
 | Project | A user workspace with config intent, files, outputs, and a project spatial database. |
-| Global orchestration DB | The application-level DuckDB owning projects, immutable config snapshots, runs, and tasks. Per-project canonical state (file assets, features, observations, results) lives in the per-project spatial DB. |
+| Control plane | The application-level SQLite database (`global.sqlite`) owning projects, immutable config snapshots, and workflow runs, phases and tasks (ADR 0026). Per-project canonical state (file assets, features, observations, results) lives in the per-project spatial DB. |
 | Project spatial DB | The per-project canonical spatial database. DuckDB is the v1 default backend; PostgreSQL/PostGIS may implement the same contracts later. |
 | Storage backend | A concrete database implementation behind repository interfaces, such as DuckDB now or PostgreSQL later. |
 | Repository port | A backend-neutral interface for canonical operations such as registering sources, writing observations, or reading serving data. |

@@ -22,6 +22,7 @@ from ghsci.api import create_app
 from ghsci.orchestration import FileLineageEmitter, InMemoryLineageEmitter
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
+from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.progress import plane_progress
 from tests._support.workflow_plane import make_control_plane
@@ -206,7 +207,7 @@ def test_cancelled_run_emits_abort_event(
     project_pid = ProjectId(uuid4().__class__(pid))
     cfg = make_project_config()
     # Seed the project row + snapshot directly via the repository.
-    plane.project_config.save_intent(project_pid, cfg)
+    seed_project(plane.project_config, project_pid, cfg)
     snap = plane.project_config.create_snapshot(
         project_pid, cfg, source="api", code_version="t"
     )

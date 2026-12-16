@@ -3051,7 +3051,7 @@
           "projects"
         ],
         "summary": "Reset Project",
-        "description": "Reset a project's DATA but KEEP its config \u2014 wipes features/observations/\nindicator results + derived artifacts and the project's runs/tasks, leaving\nthe project identity, draft, and config snapshots so a re-apply rebuilds it\nfrom scratch. The data-only counterpart to ``DELETE /{id}``.\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running or another process owns the project's database. The backend\norchestrates the cross-tier + filesystem wipe.",
+        "description": "Reset a project's DATA but KEEP its config \u2014 wipes features/observations/\nindicator results + derived artifacts, leaving the project identity, draft,\nand config snapshots so a re-apply rebuilds it from scratch. The data-only\ncounterpart to ``DELETE /{id}``.\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow\nis running or another process owns the project's database. The backend\norchestrates the cross-tier + filesystem wipe.",
         "operationId": "reset_project",
         "security": [
           {

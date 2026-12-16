@@ -608,8 +608,8 @@ CI stays green throughout — proof the overlay never leaked into core.
 
 - **No forced data migration; DuckDB stays for single-machine.** Community installs keep running on embedded
   DuckDB indefinitely — nothing to migrate. A community project can *optionally* **graduate to the cloud** via
-  a one-time importer that reads its DuckDB through the ports and writes through the Postgres adapter (assigning
-  `owner_id` at import). The importer reuses the port contract, so it's a thin read-one-write-other loop.
+  a future export/import tool (not built) that reads its project through the ports and writes through the Postgres adapter
+  (assigning `owner_id`).
 - **Greenfield cloud tenants** — no migration burden; the SaaS is a new deployment target.
 - **Gates (each suite → its phase):** Tier-3 parity gates **P1**; RLS-isolation + run-uniqueness gate **P2**;
   auth-flow + CSRF gate **P3**; quota + oversize-reconcile gate **P4**; the load test gates **P6**. The edition
@@ -831,7 +831,7 @@ for counts); a dual-backend seed+diff harness that lists every divergence for tr
   MVCC removes read-serialization too. The DuckDB MVT path is **already native `ST_AsMVT`/`ST_AsMVTGeom`** (not
   "app-side"); the Postgres delta is only the explicit `ST_Transform(…,3857)`/`ST_TileEnvelope` framing + the
   4326 GiST pre-filter.
-- **`owner_id` is `TEXT` in community / `UUID` in cloud** — the graduation importer maps/validates the
+- **`owner_id` is `TEXT` in community / `UUID` in cloud** — a future graduation importer (not built) would map/validate the
   free-text label to a real user UUID.
 - **Silent-refresh cadence** derives from the TTL (~80% of the 15-min access TTL ≈ 12 min), not a magic 13.
 - **`hooks.server.ts` no longer exists** — the v1 static migration removed it along with the adapter-node

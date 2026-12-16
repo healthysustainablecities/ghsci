@@ -518,9 +518,9 @@ async def delete_project(
 )
 async def reset_project(project_id: UUID, request: Request) -> None:
     """Reset a project's DATA but KEEP its config — wipes features/observations/
-    indicator results + derived artifacts and the project's runs/tasks, leaving
-    the project identity, draft, and config snapshots so a re-apply rebuilds it
-    from scratch. The data-only counterpart to ``DELETE /{id}``.
+    indicator results + derived artifacts, leaving the project identity, draft,
+    and config snapshots so a re-apply rebuilds it from scratch. The data-only
+    counterpart to ``DELETE /{id}``.
 
     ``204`` on success, ``404`` if the project is unknown, ``409`` if a workflow
     is running or another process owns the project's database. The backend

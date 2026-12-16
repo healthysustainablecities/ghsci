@@ -22,6 +22,7 @@ from ghsci.storage.interfaces.incident import FailureEnvelope, IncidentWrite
 from ghsci.storage.interfaces.workflow import TaskRunRow
 from ghsci.storage.sqlite._serde import to_timestamp_text
 from ghsci.testing import make_project_config
+from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.paging import walk_pages
 from tests._support.workflow_plane import (
@@ -60,7 +61,7 @@ def _envelope(
 
 
 def _register(plane: Any, pid: Any) -> None:
-    plane.project_config.save_intent(ProjectId(pid), make_project_config())
+    seed_project(plane.project_config, ProjectId(pid), make_project_config())
 
 
 def _app(backend: Any, tmp_path: Path) -> tuple[TestClient, Any]:
@@ -155,6 +156,8 @@ def test_diagnostics_joins_the_incident_to_its_failed_step(tmp_path: Path) -> No
         assert step["retryable"] is False
         # Its OWN incident, not the run root's — the fallback did not fire.
         assert step["from_run_root"] is False
+        # The run still has a root: the task's incident is the only one there is.
+        assert body["root_incident"]["id"] == step["incident_id"]
 
 
 def test_diagnostics_falls_back_to_the_run_root_for_a_task_without_one(

@@ -60,11 +60,18 @@ _KNOWN_DESTRUCTIVE = {
         "drop-constraint",
         "drop-index",
     ],
+    "postgres/0026_drop_frozen_tables.sql": [
+        "drop-column",
+        "drop-object",
+        "drop-table",
+    ],
+    "embedded/global/0005_drop_frozen_tables.sql": ["drop-table"],
     "embedded/control_sqlite/0008_drop_workflow_events.sql": [
         "drop-column",
         "drop-table",
     ],
     "embedded/control_sqlite/0013_unified_source_pins.sql": ["drop-table", "rename"],
+    "embedded/control_sqlite/0015_drop_control_plane_import.sql": ["drop-table"],
     "embedded/project/0013_drop_dataset_preset.sql": ["drop-table"],
     "embedded/project/0015_observation_provenance_side_table.sql": ["drop-column"],
 }

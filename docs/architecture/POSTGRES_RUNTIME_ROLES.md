@@ -70,8 +70,8 @@ still retains the owner credential in the API and is not full separation.
 
 ## Resource and behavior checks
 
-Budget the request pool, a maintenance pool capped at two connections plus one
-liveness session, and each worker's existing pool/liveness session. Do not infer
+Budget the request pool, a maintenance pool capped at two connections, and each
+worker's existing pool. Do not infer
 server-wide memory or connection capacity from one successful request. No memory,
 timeout, engine-version or query-plan tuning is introduced here.
 

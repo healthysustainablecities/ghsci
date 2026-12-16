@@ -1,6 +1,6 @@
 """Task progress types — the task half of the orchestrator's progress port.
 
-Per ``docs/architecture/12_ORCHESTRATION.md`` "Task model". One row per
+Per ``docs/architecture/12_ORCHESTRATION.md`` "Concrete schemas" (`Task`). One row per
 orchestration step (loader transformation_step, indicator compute,
 materialize). The orchestrator persists the full task DAG upfront, then
 transitions tasks through their lifecycle as workers dispatch them, all

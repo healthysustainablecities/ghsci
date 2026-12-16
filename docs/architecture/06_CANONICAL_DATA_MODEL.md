@@ -30,16 +30,14 @@ Configuration snapshots are part of the global orchestration/config layer, not t
 | `curated` | `report_run` | One render of one report (per language). Schema details: see [`13_REPORTS.md`](13_REPORTS.md). |
 | `serving` | views | Stable read contracts over curated tables |
 
-**Global orchestration DB tables** (single shared DuckDB):
+**Control-plane tables** (SQLite `global.sqlite`, ADR 0026):
 
 | Schema | Table | Purpose |
 |---|---|---|
 | (default) | `projects` | Project registry (id, codename, owner_id reserved for v2) |
 | (default) | `project_config_snapshot` | Immutable normalized config used for reproducible runs (this doc owns the schema). |
-| (default) | `runs` | One row per project apply (column-level schema owned by [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md), "Run model") |
-| (default) | `tasks` | One row per DAG node within a run (column-level schema owned by [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md), "Task model") |
 
-Per-project rows in `runs` / `tasks` reference canonical-state records in the per-project spatial DB by id (e.g. `tasks.ingestion_run_id`, `tasks.indicator_result_set_id`, `tasks.report_run_id`). These cross-DB references are **application-level identifiers**, not DB-enforced foreign keys (see [`02_DATABASE_ARCHITECTURE.md`](02_DATABASE_ARCHITECTURE.md), "Cross-DB references and transaction policy").
+Workflow task rows reference canonical-state records in the per-project spatial DB by id (e.g. `ingestion_run_id`, `indicator_result_set_id`, `report_run_id`). These cross-DB references are **application-level identifiers**, not DB-enforced foreign keys (see [`02_DATABASE_ARCHITECTURE.md`](02_DATABASE_ARCHITECTURE.md), "Cross-DB references and transaction policy").
 
 **Key invariants** (full text in sections below):
 - All canonical geometries are EPSG:4326 (CRS invariant).
@@ -128,7 +126,7 @@ erDiagram
 
 The diagram shows the **per-project spatial DB** only. Control-plane tables (`projects`, `project_config_snapshot`, workflow runs; ADR 0026) reference per-project records via application-level identifiers (see [`02_DATABASE_ARCHITECTURE.md`](02_DATABASE_ARCHITECTURE.md)).
 
-## Global `project_config_snapshot`
+## Control-plane `project_config_snapshot`
 
 Stores immutable normalized configuration used for reproducible runs.
 
@@ -603,7 +601,7 @@ Minimum fields:
 
 - `id` — UUIDv7.
 - `indicator_slug`
-- `task_id` — application-level reference to `tasks.id` in the global orchestration DB (the task that opened this result_set). Replaces the legacy `job_id` field from the pre-rebuild schema.
+- `task_id` — application-level reference to the control plane's task id (the task that opened this result_set). Replaces the legacy `job_id` field from the pre-rebuild schema.
 - `scenario_id` — nullable; baseline = `NULL`. Active in v1; participates in the duplicate-run guard and the input fingerprint (see below).
 - `source_ingestion_run_id` — nullable; references the dominant upstream `ingestion_run` in the lineage chain. Full lineage map lives in `lineage_json`.
 - `config_snapshot_id` — references the global `project_config_snapshot.id` used.

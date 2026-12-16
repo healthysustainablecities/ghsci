@@ -66,7 +66,7 @@ What a v1 GHSCI deployment looks like:
   - the **API** — `uvicorn ghsci.api:create_app_from_deployment --factory` (bound to localhost), which **also serves the built SPA** via `app.frontend()` when `server.frontend_dir` is set. The browser is same-origin, so there is no CORS.
   Runs under systemd. Apply workers are subprocesses of it, so this is not a single-*process* claim — it is a single web-serving service.
   A Node SvelteKit server (`@sveltejs/adapter-node`) used to sit in front, but the app is client-only (`ssr = false`) and its only server-side job was forwarding `/api` to this same uvicorn. Node is now build-time only.
-- One DuckDB file for the global orchestration DB.
+- One SQLite file (`global.sqlite`) for the control plane; `global.duckdb` holds only the layers manifest.
 - One DuckDB file per project for the project spatial DB.
 - A directory tree per project for Raw, Standardized, materializations, and reports.
 - Optional beyond localhost: nginx (or a platform LB) terminating TLS in front of uvicorn. It also serves `/_app/immutable/*` from a shared asset store on disk — only nginx can use the precompressed `.gz` the build produces, since Starlette's `StaticFiles` does no content negotiation. The store is append-only and outlives the release that introduced it, so a browser tab holding the previous shell can still resolve its chunks after a deploy.

@@ -157,7 +157,7 @@ def indicator_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> An
                 pmtiles_data_generation=tiles_generation,
             )
 
-        def build_orch() -> tuple[Any, Any]:
+        def build_orch() -> Any:
             progress = WorkflowProgressBackend(
                 workflows=workflows,
                 phase=phase,
@@ -209,7 +209,8 @@ def indicator_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> An
             )
             # The phase run IS the execution record, so prepare() is given the
             # row the adapter projects rather than one opened here.
-            return orch, orch.prepare(run_row=progress.run.get(RunId(_uuid(phase.id))))
+            orch.prepare(run_row=progress.run.get(RunId(_uuid(phase.id))))
+            return orch
 
         return build_job, build_orch
 
@@ -252,7 +253,7 @@ def report_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> Any:
         def build_job() -> Any:
             raise NoSchedulableWorkError("the report phase runs in the API process")
 
-        def build_orch() -> tuple[Any, Any]:
+        def build_orch() -> Any:
             progress = WorkflowProgressBackend(
                 workflows=workflows,
                 phase=phase,
@@ -293,7 +294,8 @@ def report_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> Any:
                 ),
                 lineage=_phase_lineage(context, workflow, project_id, run_id),
             )
-            return runner, runner.prepare()
+            runner.prepare()
+            return runner
 
         return build_job, build_orch
 
@@ -622,7 +624,7 @@ def data_preparation_thunks(
                 trace_context=workflow.trace_context,
             )
 
-        def build_orch() -> tuple[Any, Any]:
+        def build_orch() -> Any:
             project_backend = backend.open_project_backend(project_id)
             project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
             from ghsci.orchestration.network_rollout import (
@@ -704,7 +706,8 @@ def data_preparation_thunks(
                 force_refresh=execution_source_mode == "force_redownload",
                 source_update_mode=execution_source_mode,
             )
-            return orch, orch.prepare(run_row=progress.run.get(RunId(_uuid(phase.id))))
+            orch.prepare(run_row=progress.run.get(RunId(_uuid(phase.id))))
+            return orch
 
         return build_job, build_orch
 

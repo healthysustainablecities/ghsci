@@ -27,8 +27,6 @@ of this and reports green.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -38,15 +36,6 @@ from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support.workflow_plane import seed_completed_workflow
 
 pytestmark = pytest.mark.contract
-
-
-@pytest.fixture
-def plane(tmp_path: Path) -> Iterator[SqliteControlPlane]:
-    instance = SqliteControlPlane(tmp_path / "global.sqlite")
-    try:
-        yield instance
-    finally:
-        instance.close()
 
 
 def _project(plane: SqliteControlPlane, codename: str = "turin") -> str:
@@ -92,7 +81,7 @@ def test_deleting_a_project_empties_the_control_plane(
     project_id = _project(plane)
     seed_completed_workflow(plane, project_id)
 
-    plane.project_config.delete_project(project_id)
+    plane.project_config.delete_project_if_present(project_id)
 
     assert _remaining(plane, project_id) == dict.fromkeys(
         [*_CHILD_TABLES, "projects", "phase_runs", "task_runs"], 0
@@ -115,7 +104,7 @@ def test_a_reused_output_does_not_block_deletion(plane: SqliteControlPlane) -> N
         == ids["output"]
     ), "fixture must actually exercise the cycle"
 
-    plane.project_config.delete_project(project_id)
+    plane.project_config.delete_project_if_present(project_id)
 
     assert _remaining(plane, project_id) == dict.fromkeys(
         [*_CHILD_TABLES, "projects", "phase_runs", "task_runs"], 0
@@ -130,7 +119,7 @@ def test_another_projects_rows_survive(plane: SqliteControlPlane) -> None:
     seed_completed_workflow(plane, doomed, reuse=True)
     seed_completed_workflow(plane, kept, reuse=True)
 
-    plane.project_config.delete_project(doomed)
+    plane.project_config.delete_project_if_present(doomed)
 
     assert _remaining(plane, doomed)["projects"] == 0
     survivors = _remaining(plane, kept)
@@ -148,18 +137,6 @@ def test_delete_if_present_is_idempotent(plane: SqliteControlPlane) -> None:
 
     assert plane.project_config.delete_project_if_present(project_id) is True
     assert plane.project_config.delete_project_if_present(project_id) is False
-
-
-def test_delete_project_still_raises_for_an_unknown_project(
-    plane: SqliteControlPlane,
-) -> None:
-    """The port contract is unchanged — only the ``_if_present`` variant is
-    permissive, so existing callers keep their 404."""
-
-    from ghsci.storage.interfaces.project_config import UnknownProjectError
-
-    with pytest.raises(UnknownProjectError):
-        plane.project_config.delete_project(str(uuid4()))
 
 
 def test_an_output_reused_across_projects_refuses_deletion(
@@ -180,7 +157,7 @@ def test_an_output_reused_across_projects_refuses_deletion(
     _con(plane).commit()
 
     with pytest.raises(ProjectInUseError):
-        plane.project_config.delete_project(doomed)
+        plane.project_config.delete_project_if_present(doomed)
 
 
 def test_factory_reset_purges_the_control_plane(plane: SqliteControlPlane) -> None:

@@ -98,12 +98,7 @@ def _row_counts(conn: Any, project_id: str) -> dict[str, int]:
 
 
 def _create_project(backend: Any) -> Any:
-    """A project anchored on the backend, as production anchors one.
-
-    The codename comes from the TAIL of the id: row ids are UUIDv7 and two made
-    in one test share their millisecond prefix, which collides on
-    `ux_projects_owner_codename`.
-    """
+    """A project anchored on the backend, as production anchors one."""
     from datetime import UTC, datetime
 
     from ghsci.storage.ids import ProjectId, new_row_id
@@ -113,7 +108,7 @@ def _create_project(backend: Any) -> Any:
     backend.project_anchor.ensure(
         ProjectRecord(
             id=pid,
-            codename=f"atlas-{str(pid)[-12:]}",
+            codename="atlas",
             name="Atlas",
             created_at=datetime.now(UTC),
         )
@@ -168,6 +163,10 @@ def test_delete_project_removes_every_project_row(backend: Any) -> None:
 
     with backend._connections.connection() as conn:
         survivors = _row_counts(conn, str(project))
+        (anchors,) = conn.execute(
+            "SELECT count(*) FROM projects WHERE id = %s", (str(project),)
+        ).fetchone()
+    assert anchors == 0, "delete must remove the project's anchor"
     assert survivors == {}, (
         f"delete_project_records_if_present left rows behind in {sorted(survivors)} — a table "
         "carrying project_id is missing from _PROJECT_TABLES_CHILD_FIRST"
@@ -182,21 +181,17 @@ def test_the_delete_order_covers_every_project_scoped_table(backend: Any) -> Non
     with backend._connections.connection() as conn:
         catalog = _project_tables(conn)
 
-    # `projects` is the identity row, deleted by the project_config repository.
-    # `runs` and `incidents` are the frozen ledger: nothing writes them, the
-    # migration does not copy them, and delete_project_data() still clears them.
-    missing = (
-        catalog - set(_PROJECT_TABLES_CHILD_FIRST) - {"projects", "runs", "incidents"}
-    )
+    # `projects` is the anchor row, deleted by delete_project_data() itself.
+    missing = catalog - set(_PROJECT_TABLES_CHILD_FIRST) - {"projects"}
     assert not missing, (
         f"tables carrying project_id but absent from the delete order: "
         f"{sorted(missing)}"
     )
 
 
-def test_reset_project_keeps_identity_and_history(backend: Any) -> None:
-    """Reset is the recovery action for the failures the incidents explain, so
-    it keeps the project's anchor row and drops everything that is data."""
+def test_reset_project_keeps_identity_and_partitions(backend: Any) -> None:
+    """Reset keeps the project's anchor row and its partitions, drops
+    everything that is data, and the project takes data again afterwards."""
     project = _create_project(backend)
     with backend._connections.connection() as conn:
         _seed_every_table(backend, conn, project)
@@ -213,8 +208,46 @@ def test_reset_project_keeps_identity_and_history(backend: Any) -> None:
             "SELECT count(*) FROM data_source WHERE project_id = %s",
             (str(project),),
         ).fetchone()
+        (partitions,) = conn.execute(
+            "SELECT count(*) FROM pg_class WHERE relname = ANY(%s)",
+            ([f"{t}_p{str(project).replace('-', '')}" for t in PARTITIONED_TABLES],),
+        ).fetchone()
     assert anchors == 1, "reset must keep the project's anchor"
     assert sources == 0, "reset must drop the project's data"
+    assert partitions == len(PARTITIONED_TABLES), "reset must keep the partitions"
+
+    # The next run writes data against the same anchor.
+    with backend._connections.connection() as conn:
+        _seed_every_table(backend, conn, project)
+        conn.commit()
+        assert _row_counts(conn, str(project))
+
+
+def test_the_frozen_tables_and_their_types_are_gone(backend: Any) -> None:
+    """ADR 0026 moved projects, snapshots, runs, tasks and incidents to the
+    control plane; migration 0026 drops their frozen Postgres tables."""
+    with backend._connections.connection() as conn:
+        tables = conn.execute(
+            "SELECT to_regclass('runs'), to_regclass('tasks'), "
+            "to_regclass('incidents'), to_regclass('project_config_snapshot')"
+        ).fetchone()
+        types = conn.execute(
+            "SELECT typname FROM pg_type WHERE typname = ANY(%s) "
+            "AND typnamespace = ANY(SELECT oid FROM pg_namespace "
+            "WHERE nspname = ANY(current_schemas(false)))",
+            (
+                [
+                    "run_kind",
+                    "run_status",
+                    "task_kind",
+                    "task_status",
+                    "incident_severity",
+                    "config_source",
+                ],
+            ),
+        ).fetchall()
+    assert tables == (None, None, None, None)
+    assert types == []
 
 
 def test_purge_global_state_clears_every_project(backend: Any) -> None:

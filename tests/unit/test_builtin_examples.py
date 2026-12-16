@@ -41,6 +41,7 @@ from ghsci.storage.interfaces.workflow import (
     WorkflowRunRow,
 )
 from ghsci.storage.sqlite.backend import SqliteControlPlane
+from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.workflow_plane import make_control_plane
 
@@ -93,7 +94,7 @@ def _seed_applied_project(
 ) -> ProjectId:
     """An unowned project materialized from ``cfg`` (see ``_record_build``)."""
     pid = ProjectId(uuid4())
-    plane.project_config.save_intent(pid, cfg)
+    seed_project(plane.project_config, pid, cfg)
     _record_build(plane, backend, pid, cfg)
     return pid
 

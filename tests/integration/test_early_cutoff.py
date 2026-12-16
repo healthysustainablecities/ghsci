@@ -44,6 +44,7 @@ from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
+from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.progress import phase_tasks, plane_progress, run_status
 from tests._support.real_chain import (
@@ -278,7 +279,7 @@ def project(tmp_path: Path, plane: SqliteControlPlane) -> Iterator[_Project]:
     with duckdb_backend(tmp_path) as global_backend:
         backend = global_backend.open_project_backend(project_id)
         config = make_project_config()
-        plane.project_config.save_intent(project_id, config)
+        seed_project(plane.project_config, project_id, config)
         snapshot = plane.project_config.create_snapshot(
             project_id, config, source="api", code_version="test"
         )
@@ -519,7 +520,7 @@ def real_chain(tmp_path: Path, plane: SqliteControlPlane) -> Iterator[_RealChain
                 preset="ghs_pop_2023a", params={"year": 2020}
             ),
         )
-        plane.project_config.save_intent(project_id, config)
+        seed_project(plane.project_config, project_id, config)
         snap = plane.project_config.create_snapshot(
             project_id, config, source="api", code_version="test"
         )

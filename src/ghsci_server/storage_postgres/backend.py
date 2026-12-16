@@ -18,7 +18,6 @@ Nothing here mirrors `DuckdbBackend`'s shape, and the differences are the point:
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 
@@ -26,18 +25,11 @@ from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.project_anchor import ProjectAnchor
-from ghsci.storage.interfaces.project_config import (
-    EXPORT_PROJECT_COLUMNS,
-    ConfigSnapshot,
-    ProjectExport,
-    project_export,
-)
 from ghsci.storage.interfaces.project_layers_manifest import (
     ProjectLayersManifestRepository,
 )
 from ghsci.storage.project_lifecycle import ProjectLifecycle
 from ghsci_server.storage_postgres._connection import PostgresConnections
-from ghsci_server.storage_postgres._rows import dict_cursor
 from ghsci_server.storage_postgres.project_anchor import PostgresProjectAnchor
 from ghsci_server.storage_postgres.project_backend import PostgresProjectBackend
 from ghsci_server.storage_postgres.project_layers_manifest import (
@@ -79,7 +71,6 @@ _PROJECT_TABLES_CHILD_FIRST: tuple[str, ...] = (
     "feature",
     "feature_type",
     "data_source",
-    "project_config_snapshot",
 )
 
 
@@ -126,9 +117,9 @@ class PostgresBackend:
         # a migration failure leaks nothing and the first pooled connection is
         # born with the enum loaders configured.
         self._connections.open()
-        # From here the object owns an open pool and a liveness connection;
-        # any construction failure must close them (a crash-looping startup
-        # otherwise leaks max_size + 1 server connections per attempt).
+        # From here the object owns an open pool; any construction failure
+        # must close it (a crash-looping startup otherwise leaks max_size
+        # server connections per attempt).
         try:
             # A project's artifacts live on the filesystem whichever engine
             # holds its rows, so this is the same neutral helper the baseline
@@ -190,46 +181,15 @@ class PostgresBackend:
         """Wipe a project's DATA, keep its identity.
 
         Everything `delete_project_records_if_present` and the storage stage
-        remove except the `projects` row, its
-        config snapshots, and its incidents — so a later apply re-ingests from
-        scratch against the same project. Artifacts go except `runs/`, which
-        the surviving incident rows point at by URI. Project existence is the
-        caller's check (spec D5).
+        remove except the `projects` anchor and its partitions — so a later
+        apply re-ingests from scratch against the same project. Artifacts go
+        except `runs/`, which the control plane's incidents point at by URI.
+        Project existence is the caller's check (spec D5).
         """
         with self.unit_of_work():
             self._delete_project_rows(project_id, keep_identity=True)
         if self.project_lifecycle is not None:
             self.project_lifecycle.remove_data_keeping_diagnostics(project_id)
-
-    def export_projects(self) -> list[ProjectExport]:
-        """Read through the maintenance login: the restricted application role
-        is under row-level security and would see one principal's projects."""
-        with self._connections.connection() as conn, dict_cursor(conn) as cur:
-            cur.execute(
-                "SELECT id, project_id, config_version, config_hash, config_json, "
-                "resolved_sources_json, source, code_version, created_by, "
-                "created_at FROM project_config_snapshot ORDER BY config_version"
-            )
-            snapshots: dict[str, list[ConfigSnapshot]] = {}
-            for row in cur.fetchall():
-                # JSONB comes back parsed; the port carries JSON text.
-                snapshot = ConfigSnapshot(
-                    **{
-                        **row,
-                        "config_json": json.dumps(row["config_json"]),
-                        "resolved_sources_json": json.dumps(
-                            row["resolved_sources_json"]
-                        ),
-                    }
-                )
-                snapshots.setdefault(str(snapshot.project_id), []).append(snapshot)
-            cur.execute(
-                f"SELECT {EXPORT_PROJECT_COLUMNS} FROM projects ORDER BY id"  # noqa: S608 - constant
-            )
-            return [
-                project_export(row, snapshots.get(str(row["id"]), []))
-                for row in cur.fetchall()
-            ]
 
     def purge_global_state(self) -> None:
         """Delete every application row, preserving schema and `_migration`.

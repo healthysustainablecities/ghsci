@@ -44,17 +44,12 @@ def backend(tmp_path: Any) -> Iterator[Any]:
 
 def _project(backend: Any) -> ProjectId:
     """A project anchored on the backend: the ``projects`` row the manifest's
-    foreign key needs (the control plane owns the project itself).
-
-    The codename comes from the TAIL of the id, not the head. Row ids are UUIDv7,
-    whose leading 48 bits are a millisecond timestamp, so two projects made in one
-    test share that prefix and collide on ux_projects_owner_codename.
-    """
+    foreign key needs (the control plane owns the project itself)."""
     pid = ProjectId(new_row_id())
     backend.project_anchor.ensure(
         ProjectRecord(
             id=pid,
-            codename=f"atlas-{str(pid)[-12:]}",
+            codename="atlas",
             name="Atlas",
             created_at=datetime.now(UTC),
         )
@@ -103,6 +98,7 @@ def test_opening_a_backend_twice_does_not_reapply_the_migrations(backend: Any) -
         "0023_scoped_partition_creation.sql",
         "0024_runtime_maintenance.sql",
         "0025_pin_legacy_defaults.sql",
+        "0026_drop_frozen_tables.sql",
     ]
 
 
@@ -233,7 +229,7 @@ def test_the_first_pooled_connection_decodes_enums_in_binary(backend: Any) -> No
     cursor then read enum columns as raw bytes."""
     with backend._connections.connection() as conn:
         with conn.cursor(binary=True) as cur:
-            row = cur.execute("SELECT 'pending'::run_status").fetchone()
+            row = cur.execute("SELECT 'running'::ingestion_status").fetchone()
     assert row is not None
-    assert row[0] == "pending"
+    assert row[0] == "running"
     assert isinstance(row[0], str), f"binary enum decoded as {type(row[0])!r}"

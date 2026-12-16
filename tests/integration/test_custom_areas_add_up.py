@@ -83,6 +83,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_osm_source, make_population_source, make_project_config
 from tests._support.backends import CONTRACT_BACKENDS, open_backend
+from tests._support.control_plane import seed_project
 from tests._support.progress import plane_progress
 from tests._support.stub_chain import isolate_loaders
 
@@ -384,7 +385,9 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
         street_network=StreetNetworkConfig(intersection_count_tolerance_m=None),
     )
     plane = SqliteControlPlane(tmp / "control.sqlite")
-    backend.project_anchor.ensure(plane.project_config.save_intent(project_id, config))
+    backend.project_anchor.ensure(
+        seed_project(plane.project_config, project_id, config)
+    )
     snapshot = plane.project_config.create_snapshot(
         project_id, config, source="api", code_version="test"
     )
