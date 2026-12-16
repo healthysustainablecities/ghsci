@@ -41,7 +41,7 @@
 **Decisions:**
 - The key is the digest of that record and of `RASTER_FORMAT_VERSION`, which goes up by one. The key still has 64 hexadecimal digits.
 - The scope mask is `{artifact root}/rasters/{mask key}.scope.tif`: one `uint8` band, 1 inside, on the window of the grid files. Its key is the digest of the grid digest and `scope_digest`. One is written per grid and scope.
-- A square draws when its state is `ok`, its value is finite and the mask is 1, as now.
+- A square draws when its value is finite and the mask is 1, as now: a `suspect` or `low_coverage` value is drawn. ADR decision 11 says otherwise by mistake; correct it.
 - What the weighted file held (value times people, people, value) is computed in the render from the three files, with float64 values. The peak and mean rules read the value file alone.
 - The facts of a layer (bounds, range, zooms) are over the squares that draw, as now.
 - `_Cells` and the float32 writer go. Reading, placing and the window come from `grid_layers`.
@@ -64,7 +64,6 @@
 - Storage usage counts `grid/` as the project's data, not as files that can be cleared.
 - "Clear" and "reset" actions: check what each does to `grid/`, `rasters/` and the rows, and make the two agree.
 - The move copies `grid/` to the target's artifact folder before its transaction commits, reads each named file back against its digest, and fails by name if one is missing or damaged. Where source and target are the same folder it copies nothing.
-- `_upgrade_schema_if_stale` upgrades a file with any migration pending, not only one without `catalog.input_generation`. `MigrationRunner` already knows which are applied.
 - `_verify` compares the layers' digests too.
 
 - [ ] Write the failing tests: 4 and 5 of the Review Focus; a missing and a damaged file in the audit; a repair followed by an ordinary run; the move refusing a damaged file and leaving no project behind.
