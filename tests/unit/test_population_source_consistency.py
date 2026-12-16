@@ -146,7 +146,6 @@ def _allocate(
     batch = RasterGridLoader().derive(
         _ctx(tmp_path, params), {"region": _region_upstream(box(*_AOI))}
     )
-    ref = {f.id: f.source_record_ref for f in batch.features}
     share = {
         f.source_record_ref: f.attributes_json["analysis_region_overlap_fraction"]
         for f in batch.features
@@ -155,9 +154,11 @@ def _allocate(
         f.source_record_ref: f.attributes_json["analysis_region_area_fraction"]
         for f in batch.features
     }
-    value = {
-        ref[o.feature_id]: float(o.value_numeric or 0.0) for o in batch.observations
-    }
+    [layer] = batch.grid_layers
+    people = np.nan_to_num(layer.values).tolist()
+    value = dict(
+        zip((f.source_record_ref for f in batch.features), people, strict=True)
+    )
     return value, share, area, batch.details_json["allocation_manifest"]
 
 

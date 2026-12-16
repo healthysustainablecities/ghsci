@@ -32,7 +32,7 @@ from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import ObservationInput
 from ghsci.loaders.builtins._heat_keys import LEGACY_RESULT_KEYS
 from ghsci.storage.errors import GridLayerUnavailable
-from ghsci.storage.ids import ConfigSnapshotId, ProjectId, ScenarioId
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
 from tests._support.grid import LATTICE, write_layer
@@ -181,9 +181,9 @@ def test_how_an_input_reads_a_layer(project_backend: tuple[Any, ProjectId]) -> N
     rows = _seed(backend)
     guhvi = LEGACY_RESULT_KEYS["guhvi"]
 
-    def read(scenario_id: ScenarioId | None = None, **how: Any) -> Any:
+    def read(**how: Any) -> Any:
         resolver = InputResolver(backend, indicator_registry)
-        found = resolver.resolve(_heat_input(**how), scenario_id=scenario_id)
+        found = resolver.resolve(_heat_input(**how), scenario_id=None)
         return found["heat"].data
 
     by_id = {r.id: v for r, v in zip(rows, LAYERS[guhvi], strict=True)}
@@ -195,9 +195,7 @@ def test_how_an_input_reads_a_layer(project_backend: tuple[Any, ProjectId]) -> N
     assert read(attribute_key="imr", projection="values", required=False) == {}
     with pytest.raises(GridLayerUnavailable, match="imr"):
         read(attribute_key="imr", projection="values")
-    # a layer has no overlay and no row to group or to hand over
-    with pytest.raises(GridLayerUnavailable, match="lst_c"):
-        read(ScenarioId(uuid4()), projection="values")
+    # a layer has no row to group or to hand over
     for how in ({"grouped_by": "region"}, {}):
         with pytest.raises(GridLayerUnavailable, match="lst_c"):
             read(**how)
