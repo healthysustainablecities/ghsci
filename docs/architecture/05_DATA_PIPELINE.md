@@ -8,13 +8,13 @@ The data pipeline converts validated project intent and raw sources into canonic
 
 ## Quick reference
 
-**Four zones (Raw → Standardized → Curated → Serving)** with explicit contracts at each boundary. **Loaders** are the unit of code that produces canonical features or observations; they chain via `upstream_loaders` (required) and `optional_upstream_loaders` (read when the project's plan has them) to form a DAG. There is no separate "feature deriver" abstraction — derivation is a loader whose first step reads upstream loaders' outputs.
+**Four zones (Raw → Standardized → Curated → Serving)** with explicit contracts at each boundary. **Loaders** are the unit of code that produces canonical features, observations or grid layers; they chain via `upstream_loaders` (required) and `optional_upstream_loaders` (read when the project's plan has them) to form a DAG. There is no separate "feature deriver" abstraction — derivation is a loader whose first step reads upstream loaders' outputs.
 
 **Architectural rules at a glance:**
 
 - **Raw is content-addressed.** Every Raw asset has a `sha256` in its path; re-fetching identical content is a no-op.
 - **Standardized has a typed contract per data-family** (`raster_v1`, `vector_v1`, `network_v1`, `tabular_v1`, `gtfs_v1`). All vector / network features are EPSG:4326; rasters may keep source CRS if recorded; GTFS Schedule feeds reference the [gtfs.org spec](https://gtfs.org/schedule/reference/) directly rather than restating it.
-- **Reprojection happens at exactly one step** per data path (loader's `standardize` for vectors; the zonal-stats step that writes observations for rasters). Indicator kernels never reproject.
+- **Reprojection happens at exactly one step** per data path (loader's `standardize` for vectors; the zonal-stats step for rasters). Indicator kernels never reproject.
 - **The validation gate sits between Standardized and Curated.** Each loader declares a Pydantic `ExpectationSet`; suite-level failures fail the run, while loaders that can isolate bad records route those records to `catalog.ingestion_quarantine`.
 - **Apply is snapshot-pinned.** Re-applying a 6-month-old config snapshot uses the source versions recorded in that snapshot, not whatever is currently upstream.
 - **Idempotency at the loader-run level.** Logically, loader work is identified by transformation steps and upstream/source fingerprints. In current v1, one `ingestion_run` is opened per loader invocation and carries the loader's declared `transformation_steps`; the deterministic `idempotency_key` prevents stale reuse when params, upstream loader outputs, source bytes, or code identity change.
@@ -359,17 +359,18 @@ easy to confuse, so the line between them is explicit:
   pixels, empty geometry. *Data hygiene, not policy.*
 - **Filter** *(optional)* drops **features** that fail the layer's **configured** filters.
   *Policy, not hygiene.* It runs over the built batch (cascading each dropped feature's
-  observations + relationships) before Validate/Persist.
+  observations, relationships and grid values) before Validate/Persist.
 
 The Filter phase is one mechanism (Pipeline stage + Strategy), `loaders/filters.py`:
 a loader declares its filters via an optional `build_filters(params) -> list[FeatureFilter]`
 classmethod; the runner applies them with `apply_filters`. The only concrete filter,
-`ThresholdFilter(attribute, Threshold, round_value=False)`, keeps a feature iff a value
-**stamped on the feature's `attributes_json` during Build** meets a minimum — so the phase
-is generic (no per-layer filter code). Filterable layers today: `population_total`
+`ThresholdFilter(attribute, Threshold, round_value=False)`, keeps a feature iff its value
+meets a minimum: the batch's grid layer of that key, else the value **stamped on the
+feature's `attributes_json` during Build** — so the phase is generic (no per-layer filter
+code). Filterable layers today: `population_total`
 (RasterGrid, off by default → complete grid), `area_ha` (OpenSpace, off), `cell_population`
 (SamplePoint origins, on @ 1 — don't sample walkability where habitation is uncertain).
-A new filter kind is a new `FeatureFilter`; a new filterable layer is one stamp + one
+A new filter kind is a new `FeatureFilter`; a new filterable layer is one value + one
 `Threshold` config field. Validity checks (nodata/NaN) stay in Build; structural transforms
 that shape an artifact rather than drop features (e.g. NetworkLoader's component prune) also
 stay in Build.
@@ -422,7 +423,7 @@ Curated is the canonical project database state.
 Rules:
 
 - Spatial objects go to `curated.feature`.
-- Measurements go to `curated.observation`; values on the project grid other than the population go to raster files, one layer per key, with a row each in `curated.grid_input` ([ADR 0028](../adr/0028-grid-values-are-stored-as-raster-files.md)).
+- Measurements go to `curated.observation`; values on the project grid go to raster files, one layer per key, with a row each in `curated.grid_input` ([ADR 0028](../adr/0028-grid-values-are-stored-as-raster-files.md)).
 - Indicator metadata goes to `curated.indicator_definition` (synced from the Python registry).
 - Published computed metrics go to `curated.indicator_result`.
 - Curated tables do not depend on source filenames for identity.
@@ -445,7 +446,7 @@ Rules:
 
 ## Loader contract
 
-A **loader** is a unit of code that produces canonical features (or observations). External fetching is **one kind** of first step; reading upstream loaders' outputs is another. Both are normal. This is the **asset-centric / DAG-of-typed-transformations** pattern used by Dagster software-defined assets, dbt models, and Kedro nodes — every materialized output is a node that declares its typed inputs and a typed output. There is no separate concept for "feature derivers" in GHSCI; derivation is just a loader whose inputs are upstream loaders.
+A **loader** is a unit of code that produces canonical features (or observations, or grid layers). External fetching is **one kind** of first step; reading upstream loaders' outputs is another. Both are normal. This is the **asset-centric / DAG-of-typed-transformations** pattern used by Dagster software-defined assets, dbt models, and Kedro nodes — every materialized output is a node that declares its typed inputs and a typed output. There is no separate concept for "feature derivers" in GHSCI; derivation is just a loader whose inputs are upstream loaders.
 
 Loaders are typed Pydantic-modelled units, analogous to indicator decorators (see `08_INDICATOR_AUTHORING.md`, "Indicator IDL").
 
@@ -696,7 +697,7 @@ Per-project accessibility tuning (reference distances, neighbourhood buffer, gra
 - Each loader handles exactly one `(provider, integration_role)` pair. Sync rejects collisions.
 - The loader's declared `standardized_contract` must be one of the registered contracts (`raster_v1`, `vector_v1`, `network_v1`, `tabular_v1`, `gtfs_v1`).
 - `produces_feature_types` advertises every `feature_type_slug` the loader writes across its steps. The orchestrator uses this for the loader DAG and to validate `upstream_loaders` references.
-- `produces_observation_keys` (optional) advertises every `attribute_key` a loader writes, as observations or as grid layers — useful for any loader whose primary output is observations rather than features (e.g. `RasterGridLoader`'s `population_total`).
+- `produces_observation_keys` (optional) advertises every `attribute_key` a loader writes, as observations or as grid layers — useful for any loader whose primary output is values rather than features (e.g. `GreennessLoader`).
 - `produces_relationship_kinds` (optional) advertises every `relationship_kind` a loader writes to `curated.feature_relationship`. When a loader produces features whose `feature_type.parent_type_slug` is set, sync warns at startup if the loader does not also declare the expected relationship kind — catching the common drift case ("you forgot to write the containment rows") at sync time instead of at indicator-run time. Relationship rows ride along with feature rows in the same `CuratedWriteBatch` so the pipeline writes them atomically.
 - `upstream_loaders` references must resolve to other registered loaders. Cycles are rejected at sync time, mirroring indicator dependency cycle rejection in `09_INDICATOR_LIFECYCLE.md`.
 - A derivation loader (`provider="derived"`) reads project intent and/or upstream loader outputs. Most derived loaders declare at least one `upstream_loaders` entry; root derived loaders such as `RegionLoader` may declare an empty list because they derive directly from project configuration.

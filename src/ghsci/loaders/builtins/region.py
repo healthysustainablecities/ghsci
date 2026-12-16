@@ -2,7 +2,7 @@
 
 Per ``docs/architecture/19_POPULATION_VERTICAL_SLICE.md`` "Curated
 features": the region is one of the spatial-unit options the
-population workflow attaches observations to. RegionLoader reads the
+population workflow attaches values to. RegionLoader reads the
 ``region`` definition from the project config (passed in
 ``ctx.params``) and writes a single ``region`` feature to
 ``curated.feature``.

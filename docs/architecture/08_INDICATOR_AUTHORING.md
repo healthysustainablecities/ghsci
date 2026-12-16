@@ -511,7 +511,7 @@ from ghsci.indicators import IndicatorContext, IndicatorResultBatch
 @indicator(
     slug="grid_population",
     name="Grid cell population",
-    description="Modelled population of each grid cell: its population_total observation.",
+    description="Modelled population of each grid cell; a cell with no population is omitted.",
     category=Topic.CITY_PROFILE,
     metric_family="region_population",
     version="1",

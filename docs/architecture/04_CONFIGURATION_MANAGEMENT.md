@@ -874,7 +874,7 @@ The system should detect when desired config and actual loaded state diverge.
 
 Examples:
 
-- YAML now requests population year 2020, but the project DB only has 2015 population observations.
+- YAML now requests population year 2020, but the project only has the 2015 population.
 - Region bounds changed after grid features were generated.
 - Indicator parameters changed after results were computed.
 

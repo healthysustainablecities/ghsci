@@ -6,14 +6,14 @@ to the loader or to what it imports."""
 
 from __future__ import annotations
 
-#: Heat's population and land inputs, as observations on the project's cells.
+#: Heat's population and land inputs, as layers of the project's grid.
 DENSITY_KEY = "pop_density"
 LAND_SHARE_KEY = "heat_land_share"
 LCZ_KEY = "lcz_rank"
 VULNERABLE_KEY = "popv_pct"
 DEPENDENCY_KEY = "cdr"
 
-#: Legacy's own results, by its name for them: the observation the loader writes. The
+#: Legacy's own results, by its name for them: the layer the loader writes. The
 #: index slugs publish these.
 LEGACY_RESULT_KEYS = {
     "hei": "legacy_exposure_index",

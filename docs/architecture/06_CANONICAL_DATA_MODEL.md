@@ -18,7 +18,9 @@ Configuration snapshots are part of the global orchestration/config layer, not t
 | `catalog` | `scenario` | Named scenarios (active in v1) |
 | `curated` | `feature_type` | Feature class registry |
 | `curated` | `feature` | Spatial objects with identity |
-| `curated` | `observation` | Measured/derived attribute values per feature |
+| `curated` | `observation` | Measured/derived attribute values per feature, except on the project grid |
+| `curated` | `grid` | The project grid's lattice and digest (one row) |
+| `curated` | `grid_input` | One row per value layer of the grid, naming its raster file ([ADR 0028](../adr/0028-grid-values-are-stored-as-raster-files.md)) |
 | `curated` | `feature_relationship` | Typed relationships (containment, proximity, membership); transitive containment closure recomputed on read |
 | `curated` | `scenario_delta` | Append-only typed deltas per scenario |
 | `curated` | `indicator_definition` | Synced from Python `@indicator` registry |
@@ -76,7 +78,7 @@ Rules:
 - **"Current" means `valid_to IS NULL OR valid_to > now()`** combined with the explicit `is_current = true` flag. The flag is denormalized for fast lookups; partial uniqueness constraints (see "Current-row uniqueness" rules under `curated.feature` and `curated.observation`) enforce that exactly one current row exists per identity tuple.
 - **Replacement retires old rows.** When new observations arrive that supersede current ones, the repository sets `valid_to = now()` and `is_current = false` on the prior row in the same transaction as it inserts the new row. No silent overwrites; full history preserved.
 - **Multi-temporal observations** (e.g. `population_total_2015` and `population_total_2020` for the same feature) are different `attribute_key` values, not different `valid_from` slices of the same key. The `attribute_key` carries the temporal scope when it matters; `valid_from`/`valid_to` carry data-vintage information (when the dataset was published).
-- **Multi-year temporal queries** (e.g. "compare population observations across vintages") in v1 use the `attribute_key` distinction. v2 may add `as_of(timestamp)` planner support against historical rows retired by `valid_to`. Reserved as a deferred capability; the current schema supports it without change.
+- **Multi-year temporal queries** (e.g. "compare the population across vintages") in v1 use the `attribute_key` distinction. v2 may add `as_of(timestamp)` planner support against historical rows retired by `valid_to`. Reserved as a deferred capability; the current schema supports it without change.
 
 This three-level split (system / validity / analysis) is the standard pattern in temporal-database literature (Snodgrass, "Developing Time-Oriented Database Applications in SQL") and matches how mature analytical platforms (OMOP, Iceberg time travel, dbt snapshots) separate the same concerns.
 
@@ -398,6 +400,7 @@ Minimum fields:
 Rules:
 
 - Observations are long-format.
+- A value on the project grid (`grid_cell`), the population included, is never an observation: it is in a raster file, one per key, named by a row of `curated.grid_input` ([ADR 0028](../adr/0028-grid-values-are-stored-as-raster-files.md)). A batch that holds such a row is refused, and a missing or outdated layer is an error, never an empty or zero value.
 - Exactly one value field is populated per row.
 - **Current-row uniqueness:** at most one `curated.observation` row with `is_current = true` per `(feature_id, attribute_key)`. PostgreSQL enforces via a partial unique index `WHERE is_current = true`. **DuckDB does not support partial unique indexes** (verified on v1.5; see `02_DATABASE_ARCHITECTURE.md` "DuckDB requirements"); the repository's bulk-upsert method enforces the invariant at the application layer (read-modify-write inside a transaction). The invariant is defined by the repository-port contract; Tier 3 tests exercise it against the v1 DuckDB backend (the in-memory adapter was removed — see [`../adr/0001-eliminate-in-memory-storage-adapter.md`](../adr/0001-eliminate-in-memory-storage-adapter.md)), and a future PostgreSQL backend reuses the same contract.
 - Replacement must retire old current rows rather than overwrite them. The repository's `ObservationRepository.write_current_observations` is the only legal path to flip `is_current`; it retires-old + inserts-new in one atomic transaction, and keeps a current row that already says exactly what the write says (value, type, unit, flag, confidence, source and lineage; for an edge, endpoints, kind, metric, distance and metadata) instead of re-issuing it. The kept row keeps the run that wrote it. Its generation term moves only when a row actually changed, so an identical re-apply leaves indicator reuse keys alone. Direct `UPDATE … SET is_current = true` outside this path is forbidden.
@@ -493,7 +496,7 @@ Minimum fields:
   - For `feature_add`: NOT NULL — the **new feature's UUIDv7 id** (chosen client-side at delta-write time so downstream relationship-add deltas can reference it). Indicators querying under the scenario see this id alongside baseline ids; baseline reads do not.
   - For `relationship_add`: NULL — the new relationship row goes in `payload_json`; no single feature is the "target".
   - For `relationship_remove`: NOT NULL when the targeted baseline relationship has a one-parent-per-child kind (containment); otherwise NULL with full identifiers in `payload_json`.
-- `target_attribute_key` — nullable; required for `observation_override` and `observation_remove`.
+- `target_attribute_key` — nullable; required for `observation_override` and `observation_remove`. On a grid square they change the value of the grid layer of that key, for this scenario's readers only.
 - `payload_json` — the new feature row, the override observation value, the new relationship row, etc.
 - `derived_from_ingestion_run_id` — nullable; the ingestion run that applied this delta (if a loader runs under a scenario and produces deltas as side-effects)
 - `created_at`

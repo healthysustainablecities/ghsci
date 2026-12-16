@@ -87,7 +87,7 @@ Almost every reader wants only "the value of each square". The grid is a regular
    - **Provenance is one note per layer.** The notes that differ per square are dropped (owner's decision 1).
 
 10. **The population-weighted city average moves from SQL to Python.** `aggregate_weighted_by_parent` goes from both editions (about 300 lines). One function computes it from the value layer, the population layer, the overlap fraction and the containment edges, under the same policies: whole or shared border squares, and missing values left out or counted in the weight. State 2 counts as missing; state 0 is not there at all. Scenarios already use a Python version; the two become one.
-    - Sums run in feature id order, so a result does not depend on a query plan.
+    - Both sums are exactly rounded (`math.fsum`), so a result does not depend on the order of the squares or on a query plan.
     - `aggregate_by_parent` stays for values that are rows. For the grid the same function runs without weights.
 
 11. **The map reads the same files.**

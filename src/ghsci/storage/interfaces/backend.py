@@ -80,7 +80,7 @@ class ProjectBackend(Protocol):
     the curated-write entrypoint (the Unit-of-Work boundary for one loader step).
 
     ``apply_curated_write_batch`` is the transactional write seam — features,
-    observations, and relationships from one step land atomically (the duckdb
+    observations, relationships and grid layers from one step land atomically (the duckdb
     adapter wraps it in ``atomic()``; any backend applies the batch
     all-or-nothing).
     """
@@ -129,9 +129,9 @@ class ProjectBackend(Protocol):
     # that it commits with the database that state lives in.
     phase_output_marker: PhaseOutputMarkerRepository
 
-    def apply_curated_write_batch(self, batch: Any) -> Mapping[str, list[Any]]:
+    def apply_curated_write_batch(self, batch: Any) -> Mapping[str, Any]:
         """Atomically apply a ``CuratedWriteBatch`` (features + observations +
-        relationships); returns the persisted rows keyed by kind."""
+        relationships + grid layers); returns the persisted rows keyed by kind."""
         ...
 
     def unit_of_work(self) -> AbstractContextManager[None]:

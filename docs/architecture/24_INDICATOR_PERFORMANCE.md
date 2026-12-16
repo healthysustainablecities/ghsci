@@ -17,7 +17,7 @@ Use the earliest tier that can solve the operation:
 
 **Float reductions are exactly-rounded or they are not parity-safe.** A mean over a *set* has no defined summation order, so only a correctly-rounded sum makes the result independent of one. CPython's `sum` (Neumaier since 3.12) and `math.fsum` agree; DuckDB's `sum` and `kahan_sum` and NumPy's pairwise `mean` do not. Reducing the density means with `np.add.reduce` still passes a small-fixture unit test while shifting the real published Turin values by `1.09e-11` — a silent revision of every density value and of the walkability chain downstream, disguised as a pure refactor. Reduce with `math.fsum`, and size the guarding test until it can actually detect the swap.
 
-The storage rollups obey this too. `aggregate_by_parent` collects each parent's values and reduces them with `math.fsum`, so a grid mean has the same bits on either engine and on every run (a SQL `AVG` summed in parallel-aggregation order and did not), and the same bits as the Python rollup the default run uses. The one exception is `aggregate_weighted_by_parent`, which sums in child `feature_id` order: deterministic too, and the order Postgres already summed the published `pop_*` values in, so they did not move. Making it exactly rounded would revise each of them in its last bit, which is a separate decision.
+The storage rollups obey this too. `aggregate_by_parent` collects each parent's values and reduces them with `math.fsum`, so a grid mean has the same bits on either engine and on every run (a SQL `AVG` summed in parallel-aggregation order and did not), and the same bits as the Python rollup the default run uses. So does the population-weighted mean: one Python kernel (`grouped_population_weighted_mean`) averages for the baseline, for a scenario and for custom areas, with both sums exactly rounded.
 
 This is a decision order, not a requirement to use every tier. A scalar regional aggregate should normally finish in storage or return one row; a million-cell numeric indicator should normally use pushdown plus a columnar batch.
 
@@ -54,7 +54,7 @@ Baseline indicator reuse and audit fingerprints use transactionally maintained,
 scoped generations instead of rescanning or materializing high-cardinality row
 lineage. A fingerprint is a version vector containing only the generations for
 the declared inputs: feature type, `(feature type, observation attribute)`,
-`(child feature type, relationship kind)`, and scenario. Grouped upstream
+the digest of each grid layer, `(child feature type, relationship kind)`, and scenario. Grouped upstream
 results additionally include the digest of the values the upstream result set
 stored (`values_sha256`), so an upstream that recomputes to the same values
 moves nothing. Parent feature generations are included whenever a relationship
@@ -91,7 +91,7 @@ counters on the task's existing `TaskPerformanceRecorder` — a free-form
 
 | Counter | Meaning |
 |---|---|
-| `input_strategy_<strategy>` | one per resolved alias; `*_pushdown` ran in SQL, `*_rows_*` / `*_materialized` / `rollup_python` / `feature_count_python` came back as Python rows |
+| `input_strategy_<strategy>` | one per resolved alias; `*_pushdown` ran in SQL, `rollup_weighted` is the population-weighted mean's own Python path, `*_rows_*` / `*_materialized` / `rollup_python` / `feature_count_python` came back as Python rows |
 | `execution_class_<class>` | the class the **resolved plan** executed as; a `_python` suffix means a declared pushdown degraded |
 | `execution_class_mismatch` | observed ≠ declared on a baseline (non-scenario) run |
 | `reuse_key_derived` | the O(1) identity path produced a fingerprint |
@@ -113,22 +113,6 @@ reuse-key hit skips resolution entirely and therefore records no
 `execution_class_*` at all (`reuse_key_derived` on that task is what explains
 the absence), and the DuckDB adapters' own scenario fallbacks are invisible to a
 resolver-level label.
-
-### Fused relational validation
-
-Set-based operators must not repeat a high-cardinality join merely to validate
-the rows they aggregate. When invalid input requires a concrete witness for a
-domain error, the grouped query carries a deterministic filtered witness (for
-example, the first invalid child id and its weight) beside the aggregate. The
-adapter applies the shared domain validator to that bounded witness after the
-query. This preserves fail-closed errors and avoids a separate validation scan.
-
-The population-weighted rollup is the reference implementation: one statement
-joins indicator values, containment, current features, population observations,
-and boundary multipliers; it returns each regional weighted mean plus any
-invalid weight/multiplier witness. A contract test pins the repository method to
-one existence guard and one fused statement so the duplicated join cannot
-silently return.
 
 ## Geospatial rules
 
