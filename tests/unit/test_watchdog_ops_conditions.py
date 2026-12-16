@@ -74,6 +74,7 @@ class Box:
     def fresh(self) -> None:
         self.stamp("pg/archive-check.ok", 300)
         self.stamp("pg/backup-diff.ok", 3600)
+        self.stamp("grid/copy.ok", 600)
         self.stamp("drills/latest.json", 86400, '{\n  "status": "pass"\n}\n')
 
     def run(self, **env: str) -> str:
@@ -156,6 +157,13 @@ def test_the_recovery_point_is_judged_against_the_one_hour_objective(
         assert f"{level}: the newest WAL archive proven off the box" in ops
 
 
+def test_a_grid_copy_that_stopped_pages(box: Box) -> None:
+    box.configure()
+    box.fresh()
+    box.stamp("grid/copy.ok", 3 * 3600)
+    assert "PAGE: the newest copy of the grid files is 3h0m old" in box.run()
+
+
 def test_a_page_is_logged_as_an_error(box: Box) -> None:
     box.configure()
     box.fresh()
@@ -233,6 +241,7 @@ def test_the_thresholds_are_the_ones_the_docs_and_status_report_use() -> None:
     assert {
         "recovery_point": shell("RECOVERY_POINT_AGE"),
         "base_backup": shell("BASE_BACKUP_AGE"),
+        "grid_files": shell("GRID_FILES_AGE"),
         "identity_archive": shell("IDENTITY_ARCHIVE_AGE"),
         "restore_drill": shell("RESTORE_DRILL_AGE"),
     } == bc.THRESHOLDS

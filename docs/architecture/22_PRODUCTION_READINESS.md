@@ -109,7 +109,8 @@ All statements below require linked evidence in the release checklist:
       the production artifact.
 - [ ] Encrypted off-host backups are current and an end-to-end restore meets RPO/RTO.
       *Mechanism shipped, not yet provisioned:* pgBackRest (Postgres, WAL
-      continuously) and Litestream (identity) to an encrypted off-host store, a
+      continuously), Litestream (identity) and rclone (grid files) to an encrypted
+      off-host store, a
       pre-switch snapshot for releases with migrations, and the restore drill
       (`deploy/restore_drill.py`) — [DEPLOY.md, Off-host backups](../DEPLOY.md#off-host-backups).
       Evidence: `/var/lib/ghsci-backup/drills/latest.json` with `"status": "pass"`,
@@ -175,6 +176,7 @@ These are conservative starting points and are tuned only from measurements:
 | TLS certificate served | 21 days left | 7 days left pages operator |
 | Recovery point age (newest WAL proven off host) | 1 h (the RPO) | 2 h pages operator; a release with migrations does not switch while its snapshot fails |
 | Base backup age (newest full/differential) | 26 h | 50 h pages operator |
+| Grid files copy age (newest off-host copy) | 1 h | 2 h pages operator |
 | Identity snapshot age (local, hourly) | 2 h | 4 h pages operator |
 | Audit export lag | 5 min | 30 min pages operator |
 | Oldest runnable workflow | 10 min | 30 min pages operator |

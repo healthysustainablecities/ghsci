@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run pgBackRest or Litestream by hand exactly as the backup units do: as the
+# Run pgBackRest, Litestream or rclone by hand exactly as the backup units do: as the
 # tool's own user, with the systemd credentials, and never with a secret in
 # argv, the environment of a shell, or a file.
 #
@@ -8,8 +8,10 @@
 #     sudo /opt/ghsci/deploy/backup-run.sh pgbackrest --delta --type=name --target=ghsci-pre-<id> --target-action=promote restore
 #     sudo /opt/ghsci/deploy/backup-run.sh litestream restore -o <output> /mnt/work/ghsci/data/auth.sqlite
 #     sudo /opt/ghsci/deploy/backup-run.sh litestream snapshots /mnt/work/ghsci/data/auth.sqlite
+#     sudo /opt/ghsci/deploy/backup-run.sh rclone copy --ignore-existing grid: data:
 #
-# pgBackRest gets --config and --stanza=ghsci; Litestream gets -config, and for
+# rclone gets --config, whose remotes are data: (the projects' files here) and
+# grid: (their copy in the store). pgBackRest gets --config and --stanza=ghsci; Litestream gets -config, and for
 # `restore` a config that carries the age identity as a variable the wrapper
 # fills from the ghsci-backup-age-identity credential. Each run is a transient
 # systemd unit (systemd-run --wait --pipe), which is what turns the root-only
@@ -31,7 +33,7 @@ die() {
 
 [ "$(id -u)" -eq 0 ] || die "run as root: sudo $0 $*"
 [ -x "$WRAPPER" ] || die "$WRAPPER is missing: run deploy/install-backups.sh first"
-tool="${1:?usage: backup-run.sh pgbackrest|litestream <arguments>}"
+tool="${1:?usage: backup-run.sh pgbackrest|litestream|rclone <arguments>}"
 shift
 
 cleanup=""
@@ -60,7 +62,13 @@ case "$tool" in
 		fi
 		command=(/usr/bin/litestream "$sub" -config "$config" "$@")
 		;;
-	*) die "unknown tool '$tool': pgbackrest or litestream" ;;
+	rclone)
+		user="$SERVICE_USER"
+		group="$SERVICE_USER"
+		credentials=(s3-key s3-secret cipher-pass)
+		command=(/usr/bin/rclone --config=/etc/ghsci-backup/rclone.conf "$@")
+		;;
+	*) die "unknown tool '$tool': pgbackrest, litestream or rclone" ;;
 esac
 
 properties=(-p "User=$user" -p "Group=$group")

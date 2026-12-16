@@ -22,6 +22,7 @@ import getpass
 import importlib.util
 import io
 import json
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -122,6 +123,7 @@ def test_the_dry_run_prints_every_step_and_touches_nothing(tmp_path: Path) -> No
         "restore",
         "start-postgres",
     ]
+    assert names.index("verify-database") < names.index("restore-grid")
     assert "litestream-auth.sqlite" in names and names[-1] == "api"
     assert not (tmp_path / "scratch").exists(), "a dry run creates nothing"
 
@@ -225,6 +227,8 @@ def test_a_scratch_tree_overlapping_ghscis_data_is_refused(tmp_path: Path) -> No
 # --- the run, driven by a runner that answers like the real tools ------------------
 
 NOW = 1_800_000_000.0
+PROJECT = "7f0c1f1e-0000-4000-8000-000000000001"
+KEPT, GONE = "a" * 64, "b" * 64
 INFO = [
     {
         "name": "ghsci",
@@ -271,6 +275,7 @@ class FakeRunner(drill.Runner):
             "repository-info": (0, json.dumps(INFO)),
             "anchor": (0, "1A/2B3C4D5E|1800000000|300|42|f"),
             "promoted": (0, "f"),
+            "grid-digests": (0, f"{PROJECT}|{KEPT}\n{PROJECT}|{GONE}\n"),
             "verify-database": (0, "1A/2B3C4F00|1799999990|t|2|ghsci"),
         }
         self.http: dict[str, tuple[int, str]] = {
@@ -281,6 +286,7 @@ class FakeRunner(drill.Runner):
         for key, value in overrides.items():
             target = self.http if key.startswith("/") else self.outputs
             target[key.replace("_", "-") if not key.startswith("/") else key] = value
+        self.grid_files = [KEPT, GONE]
         self.postgresql_conf = ""
         self.api_env: dict[str, str] = {}
 
@@ -292,6 +298,11 @@ class FakeRunner(drill.Runner):
             self.postgresql_conf = (pgdata / "postgresql.conf").read_text()
         if name.startswith("litestream-") and self.outputs.get(name, (0, ""))[0] == 0:
             _identity_db(Path(argv[argv.index("-o") + 1]), users=3)
+        if name == "restore-grid":
+            folder = Path(argv[-1]) / PROJECT / "grid"
+            folder.mkdir(parents=True)
+            for digest in self.grid_files:
+                (folder / f"{digest}.tif").touch()
         rc, stdout = self.outputs.get(name, (0, ""))
         return drill.Result(rc, stdout, "" if rc == 0 else f"{name} broke", 1.0)
 
@@ -441,6 +452,30 @@ def test_each_shortfall_fails_the_drill(
     assert evidence["checks"][failed]["ok"] is False, evidence["checks"][failed]
 
 
+def test_a_grid_file_the_store_lost_fails_the_drill_by_name(host: Path) -> None:
+    runner = FakeRunner()
+    runner.grid_files = [KEPT]
+    evidence = _drill(host, runner)
+    assert evidence["status"] == "fail" and evidence["error"] is None
+    check = evidence["checks"]["grid_files_restored"]
+    assert check["ok"] is False
+    assert f"{PROJECT}/{GONE}" in check["detail"] and KEPT not in check["detail"]
+
+
+def test_a_grid_file_newer_than_the_objective_may_not_be_copied_yet(
+    host: Path,
+) -> None:
+    live = host / "data" / "artifacts" / PROJECT / "grid" / f"{GONE}.tif"
+    live.parent.mkdir(parents=True)
+    live.touch()
+    runner = FakeRunner()
+    runner.grid_files = [KEPT]
+    for age, ok in ((600, True), (2 * 3600, False)):
+        os.utime(live, (NOW - age, NOW - age))
+        evidence = _drill(host, runner)
+        assert evidence["checks"]["grid_files_restored"]["ok"] is ok
+
+
 def test_a_drill_slower_than_the_rto_fails(host: Path) -> None:
     evidence = _drill(host, FakeRunner(), rto_seconds=60)
     assert evidence["checks"]["rto_within_objective"]["ok"] is False
@@ -521,3 +556,5 @@ def test_sql_is_never_built_from_unvalidated_input() -> None:
         drill.verify_sql("ghsci; DROP TABLE x", "0/0")
     with pytest.raises(drill.DrillError):
         drill.verify_sql("ghsci", "0/0'); DROP TABLE x; --")
+    with pytest.raises(drill.DrillError):
+        drill.grid_digests_sql("ghsci; DROP TABLE x")

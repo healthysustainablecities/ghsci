@@ -17,13 +17,14 @@ migrated project actually serves through the Postgres API surface.
 from __future__ import annotations
 
 import os
+import runpy
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import pytest
 
-pytest.importorskip("psycopg", reason="the server extra is not installed")
+psycopg = pytest.importorskip("psycopg", reason="the server extra is not installed")
 
 from ghsci.indicators.registry import indicator_registry  # noqa: E402
 from ghsci.orchestration.rasters import (  # noqa: E402
@@ -285,6 +286,17 @@ def test_the_move_brings_the_grid_files(small_city: Any, target: Any) -> None:
     assert {p.stem for p in moved.iterdir()} == set(digests.values())
     key = attribute_raster_key(project, PEOPLE)
     assert raster_files(moved.parent, key) is not None
+
+    # The restore drill asks the store for these same files.
+    deploy = Path(__file__).resolve().parents[2] / "deploy"
+    drill = runpy.run_path(str(deploy / "restore_drill.py"))
+    with psycopg.connect(os.environ[POSTGRES_DSN_ENV]) as conn:
+        named = conn.execute(
+            drill["grid_digests_sql"](target._connections._names["global"])
+        ).fetchall()
+    assert {(str(project), digest) for project, digest in named} == {
+        (str(project_id), digest) for digest in digests.values()
+    }
 
 
 @pytest.mark.parametrize("damage", ["damaged", "missing"])

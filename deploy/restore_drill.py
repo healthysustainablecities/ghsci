@@ -20,10 +20,12 @@ touching production:
  4. The identity databases from Litestream (or, if it is off, the newest local
     archive — which is on the same box and so is reported as a failure of the
     off-host check), verified with ``PRAGMA integrity_check``.
- 5. A scratch API from the serving release against all of it, in ``disabled``
+ 5. The grid files the restored database names, from their copy in the store. One
+    that is not there fails the drill, by name.
+ 6. A scratch API from the serving release against all of it, in ``disabled``
     auth mode with a scratch sentinel; ``/api/v1/ready`` must answer 200 and
     ``/api/v1/projects`` must list what the restored control plane holds.
- 6. Everything scratch is stopped and removed, and the evidence — recovery
+ 7. Everything scratch is stopped and removed, and the evidence — recovery
     point and recovery time against the 1 h / 4 h objectives, every check, every
     step's duration — is written to ``/var/lib/ghsci-backup/drills/`` as
     ``<stamp>.json`` and ``latest.json``. The watchdog alerts on its age.
@@ -131,6 +133,10 @@ class DrillConfig:
     @property
     def api_dir(self) -> Path:
         return self.scratch / "api"
+
+    @property
+    def artifacts(self) -> Path:
+        return self.api_dir / "data" / "artifacts"
 
     @property
     def tablespaces(self) -> Path:
@@ -243,6 +249,17 @@ def verify_sql(schema: str, anchor_lsn: str) -> str:
     )
 
 
+def grid_digests_sql(schema: str) -> str:
+    """``project|digest`` of every grid file a row names."""
+    if not _SCHEMA.match(schema):
+        raise DrillError(f"refusing to build SQL from {schema!r}")
+    return (
+        f"SELECT project_id, digest FROM {schema}_curated.grid_input UNION "  # noqa: S608 - schema matched above
+        f"SELECT project_id, grid_layer_digest FROM {schema}_curated.indicator_result_set "
+        "WHERE grid_layer_digest IS NOT NULL"
+    )
+
+
 def commands(cfg: DrillConfig, *, anchor_lsn: str = "0/0") -> dict[str, list[str]]:
     """Every command the drill runs, by step. The dry run prints exactly these."""
 
@@ -315,6 +332,18 @@ def commands(cfg: DrillConfig, *, anchor_lsn: str = "0/0") -> dict[str, list[str
         ],
         "promoted": [*psql_scratch, "-c", "SELECT pg_is_in_recovery()"],
         "verify-database": [*psql_scratch, "-c", verify_sql(cfg.schema, anchor_lsn)],
+        "grid-digests": [*psql_scratch, "-c", grid_digests_sql(cfg.schema)],
+        "restore-grid": [
+            str(bc.WRAPPER),
+            "--credentials-dir",
+            str(cfg.credentials_dir),
+            "--",
+            "/usr/bin/rclone",
+            f"--config={bc.RCLONE_CONF}",
+            "copy",
+            "grid:",
+            str(cfg.artifacts),
+        ],
         "stop-postgres": [
             cfg.bin("pg_ctl"),
             "-D",
@@ -659,6 +688,7 @@ class Drill:
                 ).stdout
             )
 
+            data["grid_files"] = self._restore_grid_files(cmds)
             data["identity"] = self._restore_identity()
 
             api_started = self.runner.now()
@@ -743,6 +773,27 @@ class Drill:
                 return
             self.runner.sleep(5)
         raise DrillError("the scratch cluster did not finish recovery within the RTO")
+
+    def _restore_grid_files(self, cmds: dict[str, list[str]]) -> dict[str, Any]:
+        named = self._step(
+            "grid-digests", cmds["grid-digests"], user=self.cfg.pg_user, timeout=120
+        ).stdout.split()
+        # As root, who alone can read the credentials here.
+        self._step(
+            "restore-grid", cmds["restore-grid"], user=None, timeout=self.cfg.rto_s
+        )
+        live = Path(self.cfg.backup.data_dir) / "artifacts"
+        # A file younger than the recovery point objective may not be copied yet.
+        fresh = self.evidence.started_at - self.cfg.rpo_s
+        lost = []
+        for row in named:
+            project, digest = row.split("|")
+            file = Path(project, "grid", f"{digest}.tif")
+            if (self.cfg.artifacts / file).is_file():
+                continue
+            if not (live / file).is_file() or (live / file).stat().st_mtime < fresh:
+                lost.append(f"{project}/{digest}")
+        return {"named": len(named), "lost": sorted(lost)}
 
     def _restore_identity(self) -> dict[str, Any]:
         cfg = self.cfg
@@ -958,6 +1009,7 @@ def assemble(
     database = d.get("database") or {}
     api = d.get("api") or {}
     identity = d.get("identity") or {}
+    grid_files = d.get("grid_files") or {}
     ready_at = d.get("ready_at")
     rto_s = None if ready_at is None else round(ready_at - evidence.started_at, 1)
     healthy = anchor and not anchor.get("archiver_failing")
@@ -1003,6 +1055,11 @@ def assemble(
             and api.get("projects_listed") == api.get("projects_counted"),
             f"/api/v1/projects listed {api.get('projects_listed')}, the control "
             f"plane holds {api.get('projects_counted')}",
+        ),
+        "grid_files_restored": check(
+            grid_files.get("lost") == [],
+            f"{grid_files.get('named')} grid files named by the database, not in the "
+            f"store: {', '.join(grid_files.get('lost') or []) or 'none'}",
         ),
         "identity_restored": check(
             bool(present) and all(v.get("restored") for v in present.values()),
@@ -1052,6 +1109,7 @@ def assemble(
         "database": database or None,
         "api": api or None,
         "identity": identity or None,
+        "grid_files": grid_files or None,
         "checks": checks,
         "steps": evidence.steps,
     }
@@ -1108,6 +1166,7 @@ def preconditions(cfg: DrillConfig) -> list[dict[str, Any]]:
             bc.is_file(Path("/usr/bin/pgbackrest")),
             "/usr/bin/pgbackrest",
         ),
+        item("rclone", bc.is_file(Path("/usr/bin/rclone")), "/usr/bin/rclone"),
         item("pg_ctl", bc.is_file(Path(cfg.bin("pg_ctl"))), cfg.bin("pg_ctl")),
         item(
             "release",
@@ -1160,6 +1219,8 @@ def plan(cfg: DrillConfig) -> dict[str, Any]:
         "start-postgres": cfg.pg_user,
         "promoted": cfg.pg_user,
         "verify-database": cfg.pg_user,
+        "grid-digests": cfg.pg_user,
+        "restore-grid": "root",
         "stop-postgres": cfg.pg_user,
     }
     steps = [{"name": k, "as": as_user[k], "command": v} for k, v in cmds.items()]

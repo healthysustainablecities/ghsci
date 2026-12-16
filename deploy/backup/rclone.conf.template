@@ -1,0 +1,26 @@
+# GHSCI — rclone configuration. RENDERED by deploy/backup_config.py from
+# /etc/ghsci-backup/backup.env: edit that and re-run deploy/install-backups.sh,
+# never this file.
+#
+# Secrets are not here. /usr/local/lib/ghsci/with-backup-credentials gives rclone
+# the S3 key pair and the passphrase as RCLONE_CONFIG_* variables.
+
+[data]
+type = alias
+remote = @DATA_DIR@/artifacts
+
+[store]
+type = s3
+provider = Other
+endpoint = https://@S3_ENDPOINT@
+region = @S3_REGION@
+force_path_style = @S3_PATH_STYLE@
+no_check_bucket = true
+
+# Encrypted before it leaves the box, with the passphrase of the Postgres backups.
+# The names stay readable: they are project ids and digests.
+[grid]
+type = crypt
+remote = store:@S3_BUCKET@/@S3_PREFIX@/grid
+filename_encryption = off
+directory_name_encryption = false

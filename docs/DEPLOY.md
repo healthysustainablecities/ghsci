@@ -1029,7 +1029,15 @@ recovered. What follows closes that against the pilot objectives in
 | Proof that WAL reaches the store | `pgbackrest check` (`ghsci-pg-archive-check.timer`) | every 15 minutes | — |
 | `auth.sqlite` and `global.sqlite` | Litestream v0.3.13 to the same store, age-encrypted (`ghsci-litestream.service`) | continuously, within 10 s | 14 days of snapshots and WAL |
 | The same two, on the box | `ghsci-auth-backup.timer`, unchanged | hourly | 14 generations |
+| The grid files, `artifacts/<project>/grid/` | rclone to the same store, encrypted before they leave the box with the passphrase of the Postgres backups (`ghsci-grid-backup.timer`) | every 30 minutes, new files only | for ever (see below) |
 | Proof that a backup restores | `deploy/restore_drill.py` (`ghsci-restore-drill.timer`) | monthly, once a first drill has passed by hand | `/var/lib/ghsci-backup/drills/` |
+
+The values on the grid are in those files, and the database only names them, so a
+restored database needs both. A file never changes once written, and the copy
+replaces and deletes nothing. A file a project dropped is therefore still there when
+the database goes back to a moment of the last 14 days. **Do not give `grid/` a
+lifecycle rule that expires objects by age**: it counts from the day a file was sent, so
+a file dropped yesterday could be gone today.
 
 Before a release that brings migrations, `switch.sh` adds an incremental backup
 and a named restore point ([Rollback](#rollback)).
@@ -1054,23 +1062,25 @@ which systemd copies for each unit into a private directory that only the unit's
 user can read. Secrets never go in `backup.env`, an `EnvironmentFile`, argv or a
 config file. `deploy/systemd/ghsci-with-backup-credentials.sh` (installed as
 `/usr/local/lib/ghsci/with-backup-credentials`) turns them into the variables
-pgBackRest and Litestream read, for one process at a time.
+pgBackRest, Litestream and rclone read, for one process at a time.
 
 1. **A bucket**, on an S3-compatible store that is off this host and off its
    storage (the university's object store or a provider's):
    - no lifecycle rule that expires objects. pgBackRest and Litestream apply their
-     own retention, and a store-side expiry deletes WAL that a restore needs;
+     own retention, and a store-side expiry deletes WAL or grid files that a restore
+     needs;
    - versioning or object lock if the store has them, so a compromised box cannot
      erase its own backups. Pair it with a noncurrent-version expiry of about
      14 days, or deleted backups stay billable for ever;
    - room for roughly the cluster size × 3 (eight weeks of compressed fulls and
-     differentials) plus two weeks of WAL. Measure first:
-     `sudo du -sh /var/lib/postgresql/17/main`. CI's `ghsci_cert` database is in
+     differentials) plus two weeks of WAL, and for every grid file ever made. Measure first:
+     `sudo du -sh /var/lib/postgresql/17/main` and
+     `sudo du -sch /mnt/work/ghsci/data/artifacts/*/grid`. CI's `ghsci_cert` database is in
      the same cluster, so it is backed up too.
 2. **An access key** for that bucket only (list, get, put, delete), ideally only
    for the prefix in `backup.env`.
 3. **The repository passphrase**, `openssl rand -base64 48`. Without it every
-   Postgres backup is unreadable, so it goes in the team's password manager as
+   Postgres backup and every grid file is unreadable, so it goes in the team's password manager as
    well as on the box.
 4. **An age key pair** for the identity replicas: `sudo apt-get install age`, then
    `age-keygen -o identity.txt`. The public key (`age1…`) goes in `backup.env`.
@@ -1090,8 +1100,9 @@ pgBackRest and Litestream read, for one process at a time.
    Ubuntu 22.04's systemd (249) loads these with `LoadCredential=`. On systemd 250
    or later they can also be encrypted at rest (`systemd-creds encrypt`) and
    loaded with `LoadCredentialEncrypted=` from a drop-in for each unit.
-6. **The packages.** `sudo apt-get install pgbackrest` (from apt.postgresql.org,
-   where Postgres 17 already comes from). Litestream is pinned to v0.3.13, whose
+6. **The packages.** `sudo apt-get install pgbackrest rclone` (the first from
+   apt.postgresql.org, where Postgres 17 already comes from; neither it nor
+   Litestream can copy plain files). Litestream is pinned to v0.3.13, whose
    parser the rendered config is tested against (`litestream databases` accepts
    it and refuses a malformed age key). 0.5 changed the on-store format, and the
    age encryption this config relies on is 0.3's, so do not upgrade without
@@ -1112,7 +1123,7 @@ pgBackRest and Litestream read, for one process at a time.
    ```
 8. **Install.** `sudo /opt/ghsci/deploy/install-backups.sh` checks the
    credentials and binaries, installs the wrapper, renders
-   `/etc/ghsci-backup/{pgbackrest.conf,litestream.yml}`, the cluster's
+   `/etc/ghsci-backup/{pgbackrest.conf,litestream.yml,rclone.conf}`, the cluster's
    `conf.d/ghsci-archive.conf` and its credentials drop-in, and reloads systemd.
    It restarts and enables nothing. Re-run it after any edit to `backup.env`.
 9. **Turn archiving on.** This restarts Postgres, which drops every connection and
@@ -1123,7 +1134,7 @@ pgBackRest and Litestream read, for one process at a time.
    sudo -u postgres psql -p 5433 -XAtc 'SHOW archive_mode'   # on
    ```
 10. **Create the repository and prove the path.** `deploy/backup-run.sh` runs
-    pgBackRest or Litestream by hand exactly as the units do, as the tool's own
+    pgBackRest, Litestream or rclone by hand exactly as the units do, as the tool's own
     user with the credentials:
 
     ```bash
@@ -1138,6 +1149,8 @@ pgBackRest and Litestream read, for one process at a time.
     sudo /opt/ghsci/deploy/backup-run.sh pgbackrest info
     sudo systemctl enable --now ghsci-pg-backup-full.timer ghsci-pg-backup-diff.timer ghsci-pg-archive-check.timer
     sudo systemctl enable --now ghsci-litestream.service
+    sudo systemctl start ghsci-grid-backup.service           # the first copy of the grid files
+    sudo systemctl enable --now ghsci-grid-backup.timer
     sudo /opt/ghsci/deploy/backup-run.sh litestream snapshots /mnt/work/ghsci/data/auth.sqlite
     ```
 12. **The first restore drill** ([next](#the-first-restore-drill)). Once it has
@@ -1168,8 +1181,8 @@ sudo cat /var/lib/ghsci-backup/drills/latest.json
 ```
 
 The run restores the newest backup into `/mnt/work/ghsci-restore-drill`, starts a
-scratch postmaster on port 5533 with a private socket and no TCP, restores both
-identity databases from Litestream beside it, and starts a scratch API from the
+scratch postmaster on port 5533 with a private socket and no TCP, restores the
+grid files and both identity databases beside it, and starts a scratch API from the
 serving release against all of them. Production is only read: an anchor
 (`pg_current_wal_lsn()`) is taken and `pgbackrest check` is run. The scratch
 postmaster has `archive_mode=off` on its command line, which beats anything the
@@ -1185,6 +1198,7 @@ The drill **passes** only if every check in the evidence passes:
 | `archiver_healthy`, `rpo_within_objective` | archiving is not failing, so a crash loses at most `archive_timeout` (300 s) of writes: RPO ≤ 1 h |
 | `rto_within_objective` | from the start of the drill to a ready API in under 4 h, measured (`rto.seconds`, split into restore, replay and API) |
 | `api_ready`, `sample_query` | `/api/v1/ready` answered 200, and `/api/v1/projects` lists as many projects as SQL counts |
+| `grid_files_restored` | every grid file the restored database names came back from the store; a file made in the last hour may be missing, and a lost one is named |
 | `identity_restored`, `identity_off_host` | both identity databases came back from the off-host store and pass `integrity_check` |
 
 A failed drill names the step and keeps going to clean up. Its evidence is
@@ -1223,6 +1237,16 @@ sudo systemctl enable --now ghsci-deploy.timer   # once main no longer carries t
 volume, a new host): install Postgres 17 + PostGIS, pgBackRest, the credentials
 and `backup.env`, run `install-backups.sh` and then `backup-run.sh pgbackrest
 restore`. After that, follow the bootstrap above.
+
+**The grid files**, after any of these, before the API starts. It brings back what the
+database at that moment names and the disk no longer has:
+
+```bash
+sudo /opt/ghsci/deploy/backup-run.sh rclone copy --ignore-existing grid: data:
+```
+
+The next run of each project removes the files it does not name. A file that is in
+neither place is made again by running the project.
 
 **The identity databases**, from Litestream. Stop the API and Litestream, restore
 into the archive directory under a new stamp, and let `ghsci.auth.restore` do the
@@ -1347,6 +1371,7 @@ can be overridden in `ops.env`.
 | The API's event loop is wedged (`/health`) | — | at once: the API is restarted and liveness fails | — |
 | `/api/v1/ready` failing | each tick, journald | after 15 minutes without a success | `GHSCI_WATCHDOG_READY_PAGE_AFTER_S` |
 | Recovery point (newest WAL proven off the box) | 1 h | 2 h | [Off-host backups](#off-host-backups) |
+| Newest copy of the grid files | 1 h | 2 h | [Off-host backups](#off-host-backups) |
 | Base backup / local identity snapshot | 26 h / 2 h | 50 h / 4 h | — |
 | Restore drill | 30 days, or never run | 45 days, or the last one failed | — |
 | Litestream stopped | — | at once | — |
