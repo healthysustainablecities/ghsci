@@ -11,6 +11,7 @@ import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -28,7 +29,7 @@ from ghsci.settings import RegionFromBounds
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.spatial.snapshots import published_result_sets
 from ghsci.storage import grid_layers
-from ghsci.storage.ids import ProjectId
+from ghsci.storage.ids import IndicatorResultGenerationId, ProjectId
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.backends import CONTRACT_BACKENDS, POSTGRES_DSN_ENV
 from tests._support.grid import grid_batch, grid_source, layer_write
@@ -330,6 +331,22 @@ def test_a_lost_result_file_is_computed_again(server: Server, chain: Chain) -> N
         assert _ordinary_run(client, pid) == []
 
 
+def _serve_only(client: TestClient, pid: str, slug: str) -> None:
+    """Of the published results, only the one of ``slug``."""
+    backend = client.app.state.backend  # type: ignore[attr-defined]
+    project = backend.open_project_backend(ProjectId(UUID(pid)))
+    [kept] = [s for s in published_result_sets(project) if s.indicator_slug == slug]
+    project.indicator_result.publish_generation(
+        generation_id=IndicatorResultGenerationId(uuid4()),
+        scenario_id=None,
+        network_mode=kept.network_mode,
+        config_snapshot_id=kept.config_snapshot_id,
+        result_set_ids=[kept.id],
+        published_at=datetime.now(UTC),
+    )
+    assert published_result_sets(project) == [kept]
+
+
 def _break(patched: pytest.MonkeyPatch, broken: str) -> None:
     """The indicator ``broken`` fails."""
     run = IndicatorWorker.run_indicator
@@ -342,7 +359,10 @@ def _break(patched: pytest.MonkeyPatch, broken: str) -> None:
     patched.setattr(IndicatorWorker, "run_indicator", run_indicator)
 
 
-@pytest.mark.parametrize("before", ["no results", "results of another grid"])
+@pytest.mark.parametrize(
+    "before",
+    ["no results", "results of another grid", "city results of another grid"],
+)
 def test_a_failed_indicator_does_not_hide_the_others(
     server: Server, chain: Chain, monkeypatch: pytest.MonkeyPatch, before: str
 ) -> None:
@@ -350,8 +370,10 @@ def test_a_failed_indicator_does_not_hide_the_others(
     run would bring the others back."""
     with server.open() as client:
         pid = _new_project(client, server.home)
-        if before == "results of another grid":
+        if before != "no results":
             _ordinary_run(client, pid)
+            if before.startswith("city"):
+                _serve_only(client, pid, "region_population")
             chain.squares = {"a": (0, 0), "b": (1, 1)}
             _forget_reuse(server, client, pid)
 

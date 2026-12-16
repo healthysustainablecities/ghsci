@@ -308,12 +308,17 @@ def test_a_failed_layer_write_leaves_no_succeeded_result(
     assert backend.grid_layers.result_values(result) == {a: 2.0}
 
 
+@pytest.mark.parametrize("damaged", [False, True])
 def test_a_lost_file_is_written_again_for_the_same_result(
-    backend: Any, directory: Path, run: Any
+    backend: Any, directory: Path, run: Any, damaged: bool
 ) -> None:
     a, *_ = write_grid(backend, CELLS).values()
     first = run([(a, 2.0)])
-    (directory / f"{first.grid_layer_digest}.tif").unlink()
+    file = directory / f"{first.grid_layer_digest}.tif"
+    if damaged:
+        file.write_bytes(file.read_bytes()[:-100])
+    else:
+        file.unlink()
 
     assert run([(a, 2.0)]) == first
     assert backend.grid_layers.result_values(first) == {a: 2.0}

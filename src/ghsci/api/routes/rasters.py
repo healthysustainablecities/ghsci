@@ -1,9 +1,10 @@
 """Value tiles of a project's lattice rasters, and their TileJSON (ADR 0027).
 
 A key names a record in the project's raster directory, or a composite's file. The route
-reads that record and the files it names and nothing else — no database — so it answers while a worker holds the project database. Renders run on
-threads under ``app.state.raster_render_limiter``, so a burst of tiles leaves the rest
-of the API responsive.
+reads that record and the files it names and nothing else — no database — so it answers
+while a worker holds the project database. Renders run on threads under
+``app.state.raster_render_limiter``, so a burst of tiles leaves the rest of the API
+responsive.
 """
 
 from __future__ import annotations
@@ -38,8 +39,8 @@ router = APIRouter(prefix="/api/v1/projects", tags=["rasters"])
 _log = logging.getLogger(__name__)
 
 _HEADERS = {"Cache-Control": PRIVATE_IMMUTABLE}
-#: Facts by ``{project}:{key}``. A key's files are never rewritten, so they never go
-#: stale and a tile miss reads them once per process, not from the cache each time.
+#: Facts by ``{project}:{key}``. A key's files never change, so a tile miss reads them
+#: once per process, not from the cache each time. They go when a file is damaged.
 _FACTS: dict[str, RasterFacts] = {}
 _FACTS_MAX = 1024
 
@@ -70,11 +71,11 @@ def _missing(project_id: UUID) -> NotFoundError:
 
 
 async def _render(
-    request: Request, project_id: UUID, work: Callable[[], bytes]
+    request: Request, project_id: UUID, key: str, work: Callable[[], bytes]
 ) -> bytes:
     """``work`` on a thread under the render limit, unless the client has left —
     checked before the wait for a slot and again once one is free. A file that cannot
-    be read is a layer the map does not have: 404, never cached."""
+    be read is a layer the map does not have: 404, never cached, its facts forgotten."""
     if await request.is_disconnected():
         raise _Gone
     async with request.app.state.raster_render_limiter:
@@ -84,6 +85,11 @@ async def _render(
             return await anyio.to_thread.run_sync(work)
         except OSError as exc:
             _log.warning("a raster of project %s cannot be read: %s", project_id, exc)
+            memo = f"{project_id}:{key}"
+            _FACTS.pop(memo, None)
+            await anyio.to_thread.run_sync(
+                request.app.state.map_tile_cache.delete, f"raster-json:{memo}"
+            )
             raise _missing(project_id) from exc
 
 
@@ -103,7 +109,7 @@ async def _facts(
     payload, _ = await cached_or_produced(
         request,
         f"raster-json:{memo}",
-        lambda: _render(request, project_id, lambda: _read_facts(files)),
+        lambda: _render(request, project_id, key, lambda: _read_facts(files)),
     )
     if not payload:
         raise _missing(project_id)
@@ -171,7 +177,7 @@ async def get_raster_tile(
                     return render_tile(files, facts, z, x, y) or b""
 
             tile, _ = await cached_or_produced(
-                request, tile_key, lambda: _render(request, project_id, _draw)
+                request, tile_key, lambda: _render(request, project_id, key, _draw)
             )
         except _Gone:
             return _gone()

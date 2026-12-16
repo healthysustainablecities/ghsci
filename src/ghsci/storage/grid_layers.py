@@ -194,7 +194,7 @@ class GridLayers:
         flags: Mapping[FeatureId, QualityFlag] | None = None,
     ) -> tuple[str, str]:
         """Write the file of an indicator's values, given as in ``GridLayerWrite``,
-        unless it is there. ``flags`` names the squares whose value is not ``ok``.
+        unless it is there and holds them. ``flags`` names the squares whose value is not ``ok``.
 
         Returns the digests of the layer and of its grid, for ``complete_result_set``:
         until the set names the file, it is one ``prune`` removes."""
@@ -203,9 +203,9 @@ class GridLayers:
         index = self._need_index()
         value, state = _place(feature_ids, values, flags or {}, index)
         digest = layer_digest(index.digest, value, state)
-        path = self._directory / f"{digest}.tif"
-        if not path.is_file():
+        if self.problem(digest, index.digest) is not None:
             self._directory.mkdir(parents=True, exist_ok=True)
+            path = self._directory / f"{digest}.tif"
             write_grid_file(path, index.window, value, state)
         return digest, index.digest
 
@@ -275,6 +275,11 @@ class GridLayers:
             if s.grid_layer_digest is None
             or self._is_there(grid, s.grid_layer_digest, s.grid_digest)
         ]
+
+    def holds(self, result_set: IndicatorResultSetRow) -> bool:
+        """``readable`` for one set, its file opened too: whether a run may keep it."""
+        digest = result_set.grid_layer_digest
+        return digest is None or self.problem(digest, result_set.grid_digest) is None
 
     def result_values(
         self, result_set: IndicatorResultSetRow, *, include_nulls: bool = False

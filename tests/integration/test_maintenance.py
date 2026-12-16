@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from ghsci.api.maintenance_service import clear_indicator_results, reset_project_data
+from ghsci.orchestration import rasters
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.duckdb.backend import _resolve_project_path
@@ -34,6 +35,7 @@ from ghsci.storage.project_lease import ProjectDbLease
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
 from tests._support.backends import CONTRACT_BACKENDS
+from tests._support.grid import write_grid
 from tests._support.workflow_plane import (
     attach_workflow_plane,
     make_control_plane,
@@ -561,6 +563,35 @@ def test_clearing_all_indicator_results_clears_every_project(
             is None
         )
     assert not (tmp_path / "projects" / str(draft)).exists()
+
+
+@pytest.mark.integration
+def test_a_file_that_cannot_be_removed_stops_no_other_project(
+    backend: DuckdbBackend,
+    plane: SqliteControlPlane,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every project is cleared, and the next clear removes what this one left."""
+    left = []
+    for codename in ("ra", "rb"):
+        pid = _seed_project_with_results(backend, plane, tmp_path, codename=codename)
+        write_grid(backend.open_project_backend(pid), {"a": (0, 0)})
+        folder = backend.project_lifecycle.grid_dir(pid)
+        folder.mkdir(parents=True)
+        left.append(folder / f"{'0' * 64}.tif")
+        left[-1].write_bytes(b"x")
+
+    def denied(*_: object, **__: object) -> int:
+        raise PermissionError("rasters")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(rasters, "prune_rasters", denied)
+        assert clear_indicator_results(backend, plane, None) == 2
+    assert all(file.exists() for file in left)
+
+    assert clear_indicator_results(backend, plane, None) == 0
+    assert not any(file.exists() for file in left)
 
 
 @pytest.mark.integration

@@ -372,7 +372,7 @@ class IndicatorWorker:
             spec, persist_intermediates=self._persist_intermediates
         )
         if existing is not None:
-            stands = bool(self._backend.grid_layers.readable([existing]))
+            stands = self._backend.grid_layers.holds(existing)
             if existing.status == "succeeded" and stands:
                 recorder = current_task_performance()
                 if recorder is not None:

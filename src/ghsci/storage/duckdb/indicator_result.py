@@ -524,8 +524,9 @@ class DuckdbIndicatorResultRepository:
 
             self._con.execute(
                 "INSERT INTO curated.indicator_result_generation "
-                "(id, scenario_id, network_mode, config_snapshot_id, published_at) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "(id, scenario_id, network_mode, config_snapshot_id, published_at, "
+                "grid_digest) VALUES (?, ?, ?, ?, ?, "
+                "(SELECT grid_digest FROM curated.grid))",
                 [
                     str(generation_id),
                     str(scenario_id) if scenario_id is not None else None,
@@ -579,13 +580,25 @@ class DuckdbIndicatorResultRepository:
             ],
         )
 
+    def current_generation(
+        self, *, scenario_id: ScenarioId | None, network_mode: str | None
+    ) -> IndicatorResultGenerationRow | None:
+        row = self._con.execute(
+            "SELECT generation_id FROM curated.indicator_result_publication "
+            "WHERE scenario_id IS NOT DISTINCT FROM ? "
+            "AND network_mode IS NOT DISTINCT FROM ?",
+            [str(scenario_id) if scenario_id is not None else None, network_mode],
+        ).fetchone()
+        return None if row is None else self._generation(row[0])
+
     def _generation(
         self, generation_id: IndicatorResultGenerationId
     ) -> IndicatorResultGenerationRow | None:
         row = fetch_one_dict(
             self._con.execute(
                 "SELECT id, scenario_id, network_mode, config_snapshot_id, "
-                "published_at FROM curated.indicator_result_generation WHERE id = ?",
+                "published_at, grid_digest "
+                "FROM curated.indicator_result_generation WHERE id = ?",
                 [str(generation_id)],
             )
         )
@@ -611,6 +624,7 @@ class DuckdbIndicatorResultRepository:
                 for slug, result_set_id in members
             },
             published_at=_aware(row["published_at"]),
+            grid_digest=row["grid_digest"],
         )
 
     def get_result_set(

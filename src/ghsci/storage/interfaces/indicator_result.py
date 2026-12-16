@@ -70,6 +70,8 @@ class IndicatorResultGenerationRow(BaseModel):
     config_snapshot_id: ConfigSnapshotId
     result_set_ids: dict[str, IndicatorResultSetId]
     published_at: datetime
+    #: The project's grid when this was published; ``None`` when it had none.
+    grid_digest: str | None = None
 
 
 class IndicatorResultRow(BaseModel):
@@ -242,6 +244,11 @@ class IndicatorResultRepository(Protocol):
         validation or transaction leaves the previous publication untouched.
         Repeating the exact generation is idempotent.
         """
+
+    def current_generation(
+        self, *, scenario_id: ScenarioId | None, network_mode: str | None
+    ) -> IndicatorResultGenerationRow | None:
+        """The serving generation of one scenario/mode; ``None`` before the first."""
 
     def get_result_set(
         self, result_set_id: IndicatorResultSetId

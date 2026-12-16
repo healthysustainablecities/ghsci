@@ -400,7 +400,8 @@ class PostgresIndicatorResultRepository:
             conn.execute(
                 "INSERT INTO indicator_result_generation "
                 "(id, project_id, scenario_id, network_mode, config_snapshot_id, "
-                "published_at) VALUES (%s, %s, %s, %s, %s, %s)",
+                "published_at, grid_digest) VALUES (%s, %s, %s, %s, %s, %s, "
+                "(SELECT grid_digest FROM grid WHERE project_id = %s))",
                 (
                     str(generation_id),
                     self._project_id,
@@ -408,6 +409,7 @@ class PostgresIndicatorResultRepository:
                     network_mode,
                     str(config_snapshot_id),
                     published_at,
+                    self._project_id,
                 ),
             )
             if members:
@@ -469,13 +471,29 @@ class PostgresIndicatorResultRepository:
             ),
         )
 
+    def current_generation(
+        self, *, scenario_id: ScenarioId | None, network_mode: str | None
+    ) -> IndicatorResultGenerationRow | None:
+        with self._connections.connection() as conn:
+            row = conn.execute(
+                "SELECT generation_id FROM indicator_result_publication "
+                "WHERE project_id = %s AND scenario_id IS NOT DISTINCT FROM %s "
+                "AND network_mode IS NOT DISTINCT FROM %s",
+                (
+                    self._project_id,
+                    str(scenario_id) if scenario_id is not None else None,
+                    network_mode,
+                ),
+            ).fetchone()
+            return None if row is None else self._generation(conn, row[0])
+
     def _generation(
         self, conn: Any, generation_id: IndicatorResultGenerationId
     ) -> IndicatorResultGenerationRow | None:
         with dict_cursor(conn) as cur:
             cur.execute(
                 "SELECT id, scenario_id, network_mode, config_snapshot_id, "
-                "published_at FROM indicator_result_generation "
+                "published_at, grid_digest FROM indicator_result_generation "
                 "WHERE project_id = %s AND id = %s",
                 (self._project_id, str(generation_id)),
             )
@@ -502,6 +520,7 @@ class PostgresIndicatorResultRepository:
                 for slug, result_set_id in members
             },
             published_at=aware_identity(row["published_at"]),
+            grid_digest=row["grid_digest"],
         )
 
     def find_current_succeeded_result_set(

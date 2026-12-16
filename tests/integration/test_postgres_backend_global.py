@@ -105,6 +105,7 @@ def test_opening_a_backend_twice_does_not_reapply_the_migrations(backend: Any) -
         "0025_pin_legacy_defaults.sql",
         "0026_drop_grid_pyramid.sql",
         "0027_grid_layers.sql",
+        "0028_generation_grid.sql",
     ]
 
 

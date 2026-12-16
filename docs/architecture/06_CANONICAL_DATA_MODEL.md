@@ -638,7 +638,8 @@ Rules:
 Three small relations separate build state from serving state:
 
 - `indicator_result_generation` identifies one successful analysis generation
-  for a scenario/network-mode scope;
+  for a scenario/network-mode scope, and the grid it was published on
+  (`grid_digest`): a run that fails in part replaces it only when the grid has changed;
 - `indicator_result_generation_member` is its immutable slug-to-result-set
   manifest;
 - `indicator_result_publication` is the single mutable pointer for that scope.

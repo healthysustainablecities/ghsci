@@ -732,15 +732,20 @@ def clear_indicator_results(
         )
     removed = 0
     for pid in targets:
-        if count := backend.delete_indicator_results(pid):
-            removed += count
-            lifecycle = backend.project_lifecycle
-            if lifecycle is not None:
-                _prune_layers(
-                    backend.open_project_backend(pid),
-                    lifecycle.artifacts_dir(pid),
-                    dry_run=False,
-                )
+        removed += backend.delete_indicator_results(pid)
+        lifecycle = backend.project_lifecycle
+        # Also with no result left to delete: an earlier clear may have kept the files.
+        # A project that never ran has no folder, and is not opened.
+        if lifecycle is None or not lifecycle.artifacts_dir(pid).is_dir():
+            continue
+        try:
+            _prune_layers(
+                backend.open_project_backend(pid),
+                lifecycle.artifacts_dir(pid),
+                dry_run=False,
+            )
+        except Exception:  # noqa: BLE001 - the other projects are still to clear
+            _log.exception("files of the cleared results of %s not removed", pid)
     return removed
 
 

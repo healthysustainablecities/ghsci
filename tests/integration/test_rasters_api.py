@@ -259,8 +259,7 @@ def test_a_damaged_file_takes_one_layer_off_the_map(
     tile = client.get(f"{_base(served)}/{z}/{x}/{y}.png")
     assert tile.status_code == 404
     assert tile.headers["cache-control"] == "no-store"
-    if not read_before:
-        assert client.get(f"{_base(served)}.json").status_code == 404
+    assert client.get(f"{_base(served)}.json").status_code == 404
     other = client.get(f"{_base(served, composite)}/{z}/{x}/{y}.png")
     assert other.status_code == 200
 
