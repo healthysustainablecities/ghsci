@@ -37,6 +37,7 @@ from ghsci.storage.ids import (
     ProjectId,
 )
 from ghsci.storage.interfaces.feature import FeatureRow
+from tests._support.grid import grid_rows
 
 
 def _make_synthetic_raster(
@@ -168,10 +169,17 @@ def test_params_centroid_mode_rejects_min_intersection() -> None:
 # ---- derive happy path -------------------------------------------
 
 
+def _people(batch: Any) -> dict[Any, float | None]:
+    """The value of each cell, ``None`` a null, from the batch's one layer."""
+    [layer] = batch.grid_layers
+    values = (None if math.isnan(v) else v for v in layer.values.tolist())
+    return dict(zip(layer.feature_ids, values, strict=True))
+
+
 @pytest.mark.unit
-def test_derive_emits_one_cell_one_obs_per_pixel(tmp_path: Path) -> None:
+def test_derive_emits_one_cell_one_value_per_pixel(tmp_path: Path) -> None:
     """4×4 raster of values 1..16, region covers all pixels — emit
-    16 cells + 16 observations + 16 containment edges."""
+    16 cells with a value each + 16 containment edges."""
     src_tif = tmp_path / "ras.tif"
     _make_synthetic_raster(
         src_tif,
@@ -192,14 +200,12 @@ def test_derive_emits_one_cell_one_obs_per_pixel(tmp_path: Path) -> None:
         ctx, {"region": _make_region_upstream(region_polygon)}
     )
     assert len(batch.features) == 16
-    assert len(batch.observations) == 16
     assert len(batch.relationships) == 16
 
-    by_value = sorted(o.value_numeric for o in batch.observations)
+    by_value = sorted(_people(batch).values())
     assert by_value == list(range(1, 17))
-    # Every observation carries the configured attribute_key + unit.
-    assert all(o.attribute_key == "population_total" for o in batch.observations)
-    assert all(o.unit == "people" for o in batch.observations)
+    [layer] = batch.grid_layers
+    assert (layer.attribute_key, layer.unit) == ("population_total", "people")
 
 
 @pytest.mark.unit
@@ -283,15 +289,14 @@ def test_nodata_policy_zero_emits_the_cell_with_zero_population(
     batch = _nodata_batch(tmp_path, "zero")
     assert len(batch.features) == 8  # all 8 pixels, including the nodata one
     assert len(batch.relationships) == 8
-    by_ref = {o.feature_id: o for o in batch.observations}
+    people = _people(batch)
     nodata_cell = next(f for f in batch.features if f.source_record_ref == "px_0_1")
-    assert by_ref[nodata_cell.id].value_numeric == 0.0
-    assert by_ref[nodata_cell.id].quality_flag == "ok"
-    assert -200.0 not in {o.value_numeric for o in batch.observations}
+    assert people[nodata_cell.id] == 0.0
+    assert -200.0 not in people.values()
 
 
 @pytest.mark.unit
-def test_nodata_policy_missing_emits_the_cell_with_a_null_observation(
+def test_nodata_policy_missing_emits_the_cell_with_a_null(
     tmp_path: Path,
 ) -> None:
     """ "Missing" records the cell as unknown rather than inventing a zero, so the
@@ -299,9 +304,7 @@ def test_nodata_policy_missing_emits_the_cell_with_a_null_observation(
     batch = _nodata_batch(tmp_path, "missing")
     assert len(batch.features) == 8
     nodata_cell = next(f for f in batch.features if f.source_record_ref == "px_0_1")
-    obs = next(o for o in batch.observations if o.feature_id == nodata_cell.id)
-    assert obs.value_numeric is None
-    assert obs.quality_flag == "null"
+    assert _people(batch)[nodata_cell.id] is None
 
 
 @pytest.mark.unit
@@ -360,7 +363,7 @@ def test_derive_clips_to_region_polygon(tmp_path: Path) -> None:
     batch = RasterGridLoader().derive(
         ctx, {"region": _make_region_upstream(region_polygon)}
     )
-    by_value = sorted(o.value_numeric for o in batch.observations)
+    by_value = sorted(_people(batch).values())
     assert by_value == [1.0, 2.0, 5.0, 6.0]
 
 
@@ -390,7 +393,7 @@ def test_buffered_grid_emits_all_cells_but_relationships_only_analysis_region(
     ctx = _make_ctx(p.model_dump(), tmp_path)
     batch = RasterGridLoader().derive(ctx, {"region": region_result})
 
-    assert sorted(o.value_numeric for o in batch.observations) == [1.0, 2.0, 3.0, 4.0]
+    assert sorted(_people(batch).values()) == [1.0, 2.0, 3.0, 4.0]
     assert len(batch.features) == 4
     assert len(batch.relationships) == 2
     assert {r.parent_feature_id for r in batch.relationships} == {
@@ -456,7 +459,7 @@ def test_boundary_cells_are_weighted_by_coverage_not_thresholded(
 
     # And the cell's own population is untouched by where the boundary fell: the
     # apportioning happens when the region aggregates it, not when it is stored.
-    obs = {o.feature_id: o.value_numeric for o in batch.observations}
+    obs = _people(batch)
     assert obs[by_ref["px_0_1"].id] == 2.0
 
 
@@ -487,7 +490,7 @@ def test_boundary_weighting_is_continuous_across_the_old_10pct_cliff(
         batch = RasterGridLoader().derive(
             _make_ctx(p.model_dump(), tmp_path), {"region": region_result}
         )
-        obs = {o.feature_id: o.value_numeric or 0.0 for o in batch.observations}
+        obs = {fid: v or 0.0 for fid, v in _people(batch).items()}
         return sum(
             obs[f.id] * f.attributes_json["analysis_region_overlap_fraction"]
             for f in batch.features
@@ -528,7 +531,7 @@ def test_min_intersection_pct_drops_boundary_pixels(tmp_path: Path) -> None:
     batch = RasterGridLoader().derive(
         ctx, {"region": _make_region_upstream(region_polygon)}
     )
-    by_value = sorted(o.value_numeric for o in batch.observations)
+    by_value = sorted(_people(batch).values())
     # pixel 0 (10% overlap) dropped; pixels 1-3 kept.
     assert by_value == [2.0, 3.0, 4.0]
 
@@ -621,7 +624,7 @@ def test_pixel_inclusion_centroid_excludes_partial_pixels(tmp_path: Path) -> Non
     batch = RasterGridLoader().derive(
         ctx, {"region": _make_region_upstream(region_polygon)}
     )
-    by_value = sorted(o.value_numeric for o in batch.observations)
+    by_value = sorted(_people(batch).values())
     assert by_value == [1.0, 2.0]
 
 
@@ -689,8 +692,7 @@ def test_pixel_ids_are_raster_global_not_window_local(tmp_path: Path) -> None:
     # Find pixel value=11 in both batches; their feature_ids MUST match.
     def _find_id_for_value(batch, target_value):
         for cell in batch.features:
-            obs = next((o for o in batch.observations if o.feature_id == cell.id), None)
-            if obs is not None and obs.value_numeric == target_value:
+            if _people(batch)[cell.id] == target_value:
                 return cell.id, cell.source_record_ref, cell.attributes_json
         return None, None, None
 
@@ -914,7 +916,7 @@ def test_metric_regular_cells_carry_both_overlap_fractions(tmp_path: Path) -> No
     assert isinstance(columnar, ColumnarCuratedBatch)
     materialized = columnar.materialize()
     assert materialized.features == batch.features
-    assert materialized.observations == batch.observations
+    assert _people(columnar) == _people(batch)
     assert materialized.relationships == batch.relationships
 
 
@@ -1072,7 +1074,7 @@ def test_metric_regular_admits_a_region_whose_bbox_alone_busts_the_ceiling(
     )
     assert batch.features
     assert len(batch.features) <= 1_100
-    assert len(batch.observations) == len(batch.features)
+    assert list(_people(batch)) == [f.id for f in batch.features]
 
 
 @pytest.mark.unit
@@ -1147,7 +1149,7 @@ def test_metric_regular_full_cell_population_is_invariant_to_buffer(
         batch = RasterGridLoader().derive(
             _make_ctx(p.model_dump(), tmp_path), {"region": region_result}
         )
-        obs = {o.feature_id: o.value_numeric or 0.0 for o in batch.observations}
+        obs = {fid: v or 0.0 for fid, v in _people(batch).items()}
         return {
             f.source_record_ref: (
                 obs[f.id],
@@ -1199,7 +1201,7 @@ def test_metric_regular_boundary_cells_bring_the_people_their_pixels_put_inside(
     batch = RasterGridLoader().derive(
         _make_ctx(p.model_dump(), tmp_path), {"region": _make_region_upstream(region)}
     )
-    population = {o.feature_id: o.value_numeric or 0.0 for o in batch.observations}
+    population = {fid: v or 0.0 for fid, v in _people(batch).items()}
     by_share = math.fsum(
         population[f.id] * f.attributes_json["analysis_region_overlap_fraction"]
         for f in batch.features
@@ -1371,7 +1373,7 @@ def test_metric_regular_runs_against_a_projected_raster(tmp_path: Path) -> None:
     )
     # Area weighting still conserves: the fishnet covers only part of the raster, so the
     # allocated total must be positive and no more than the source's.
-    allocated = sum(obs.value_numeric or 0.0 for obs in batch.observations)
+    allocated = sum(v or 0.0 for v in _people(batch).values())
     assert 0.0 < allocated <= sum(range(1, 65)) + 1e-9
 
 
@@ -1463,7 +1465,7 @@ def test_zero_nodata_policy_keeps_the_valid_pixels_population(tmp_path: Path) ->
     mis-apportion people at the edge, it deletes them.
     """
     batch = _mixed_nodata_metric_batch(tmp_path, "zero")
-    obs = [o.value_numeric for o in batch.observations]
+    obs = list(_people(batch).values())
     assert obs, "expected cells"
     # At least one cell straddles the valid/NoData divide, and it must carry the
     # population its valid pixels contributed — strictly positive.
@@ -1477,9 +1479,7 @@ def test_missing_nodata_policy_nulls_a_partially_covered_cell(tmp_path: Path) ->
     we cannot say how many people the un-modelled part holds, so the cell is null and
     the regional aggregate refuses rather than understating itself."""
     batch = _mixed_nodata_metric_batch(tmp_path, "missing")
-    nulls = [o for o in batch.observations if o.value_numeric is None]
-    assert nulls, "expected at least one null cell"
-    assert all(o.quality_flag == "null" for o in nulls)
+    assert None in _people(batch).values(), "expected at least one null cell"
 
 
 @pytest.mark.unit
@@ -1530,15 +1530,15 @@ def _call_scalar_and_vectorized(
 ) -> tuple[Any, Any]:
     from ghsci.loaders.builtins._raster_grid_core import (
         _iterate_pixels_scalar_reference,
-        iterate_pixels_vectorized,
+        iterate_pixels_vectorized_columnar,
     )
     from ghsci.storage.ids import FeatureId
 
     ft = FeatureTypeId(uuid4())
     rid = FeatureId(uuid4())
     scalar = _iterate_pixels_scalar_reference(ctx, params, region_4326, ft, rid)
-    vector = iterate_pixels_vectorized(ctx, params, region_4326, ft, rid)
-    return scalar, vector
+    vector = iterate_pixels_vectorized_columnar(ctx, params, region_4326, ft, rid)
+    return scalar, grid_rows(vector)
 
 
 def _projected_raster_and_region(tmp_path: Path) -> tuple[Path, Any]:
@@ -1663,7 +1663,7 @@ def test_vectorized_iterate_pixels_error_policy_parity(tmp_path: Path) -> None:
     ctx = _make_ctx(params.model_dump(), tmp_path)
     from ghsci.loaders.builtins._raster_grid_core import (
         _iterate_pixels_scalar_reference,
-        iterate_pixels_vectorized,
+        iterate_pixels_vectorized_columnar,
     )
     from ghsci.storage.ids import FeatureId
 
@@ -1672,7 +1672,7 @@ def test_vectorized_iterate_pixels_error_policy_parity(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="no data"):
         _iterate_pixels_scalar_reference(ctx, params, region, ft, rid)
     with pytest.raises(ValueError, match="no data"):
-        iterate_pixels_vectorized(ctx, params, region, ft, rid)
+        iterate_pixels_vectorized_columnar(ctx, params, region, ft, rid)
 
 
 @pytest.mark.unit
@@ -1711,7 +1711,9 @@ def test_vectorized_multi_stripe_is_byte_identical_and_row_major(
 
     scalar = core._iterate_pixels_scalar_reference(ctx, params, region, ft, rid)
     monkeypatch.setattr(core, "_MAX_STRIPE_PIXELS", 8)  # 1 row per stripe
-    vector = core.iterate_pixels_vectorized(ctx, params, region, ft, rid)
+    vector = grid_rows(
+        core.iterate_pixels_vectorized_columnar(ctx, params, region, ft, rid)
+    )
 
     assert scalar == vector, "multi-stripe output diverged from the scalar reference"
     rows_cols = [
@@ -1748,7 +1750,7 @@ def test_vectorized_multi_stripe_error_policy_raises_on_first_row_major_pixel(
 
     monkeypatch.setattr(core, "_MAX_STRIPE_PIXELS", 8)  # 1 row per stripe
     with pytest.raises(ValueError, match=r"px_2_5"):
-        core.iterate_pixels_vectorized(
+        core.iterate_pixels_vectorized_columnar(
             ctx, params, region, FeatureTypeId(uuid4()), FeatureId(uuid4())
         )
 
@@ -2206,11 +2208,7 @@ def test_resample_m_cells_are_the_resampled_pixels(tmp_path: Path) -> None:
     ):
         values, t = ours.read(1), ours.transform
     keys = {f.id: f.source_record_ref for f in batch.features}
-    by_key = {
-        keys[o.feature_id]: o.value_numeric
-        for o in batch.observations
-        if o.attribute_key == "population_total"
-    }
+    by_key = {keys[fid]: value for fid, value in _people(batch).items()}
     assert len(by_key) == len(batch.features) > 100
     for key, value in by_key.items():
         _, row, col = key.split("_")
@@ -2227,15 +2225,8 @@ def test_resample_m_cells_are_the_resampled_pixels(tmp_path: Path) -> None:
     assert batch.details_json["resample"]["crs"] == "EPSG:32628"
     assert batch.details_json["resample"]["cell_size_m"] == 100.0
     assert columnar.details_json["resample"] == batch.details_json["resample"]
-    assert columnar.observations is not None
-    assert {
-        columnar.features.source_record_ref[i]: value
-        for i, value in zip(
-            columnar.observations.feature_idx,
-            columnar.observations.value_numeric,
-            strict=True,
-        )
-    } == by_key
+    assert list(_people(columnar).values()) == list(by_key.values())
+    assert columnar.features.source_record_ref == list(by_key)
 
 
 _UTM_ORIGIN = (400000.0, 3110000.0)  # 10 m pixels in EPSG:32628, near Las Palmas

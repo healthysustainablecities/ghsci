@@ -45,9 +45,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
+
 from ghsci.indicators.builtins.walkability_benchmark import (
     bootstrap_walkability_benchmark,
 )
+from ghsci.spatial.lattice import Lattice
+from ghsci.storage.grid_layers import GridLayerWrite
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     FeatureId,
@@ -56,7 +60,6 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
-from ghsci.storage.interfaces.observation import ObservationWrite
 
 Scale = Literal["small", "medium", "large"]
 
@@ -97,7 +100,7 @@ def seed_synthetic_city(
        features, scattered inside their parent cells.
     6. Write ``spatial_containment`` relationships
        (sample_point.child → grid_cell.parent).
-    7. Write population observations on grid_cells.
+    7. Store the population of the grid cells as a grid layer.
     8. Seed a synthetic routable network (grid lattice → GeoParquet +
        ``network`` sentinel) and scatter ``poi`` / ``open_space`` /
        ``pt_stop`` destinations, so the accessibility producer indicators
@@ -288,22 +291,21 @@ def seed_synthetic_city(
     pb.feature.bulk_insert_features(sp_batch)
     pb.feature_relationship.bulk_upsert_current_relationships(rels_batch)
 
-    # 7. Population observations on grid_cells.
-    pop_obs = [
-        ObservationWrite(
-            feature_id=cell.id,
+    # 7. The grid's record, and its population as a layer.
+    pb.grid_layers.record_grid(
+        Lattice("EPSG:4326", (cell_size, 0.0, 0.0, 0.0, -cell_size, 1.0))
+    )
+    pb.grid_layers.put(
+        GridLayerWrite(
+            attribute_key="population_total",
+            unit="people",
+            lineage_json={},
             source_id=src.id,
             ingestion_run_id=run.id,
-            attribute_key="population_total",
-            value_type="numeric",
-            value_numeric=float(rng.randint(50, 5000)),
-            unit="people",
-            quality_flag="ok",
-            valid_from=now,
+            feature_ids=[cell.id for cell in cell_feats],
+            values=np.array([float(rng.randint(50, 5000)) for _ in cell_feats]),
         )
-        for cell in cell_feats
-    ]
-    pb.observation.write_current_observations(pop_obs)
+    )
 
     # 8. Synthetic network sentinel + destinations. The accessibility
     #    producer indicators (sp_distance_*_m, sp_local_nh_avg_*) read these
@@ -344,7 +346,7 @@ def seed_synthetic_city(
         "scale": scale,
         "grid_cells": n_cells_actual,
         "sample_points": len(sp_ids),
-        "population_observations": len(pop_obs),
+        "population_values": n_cells_actual,
         "network_nodes": int(network_feat.attributes_json["n_nodes"]),
         "destinations": n_destinations,
         "spatial_containment_relationships": len(rels_batch),

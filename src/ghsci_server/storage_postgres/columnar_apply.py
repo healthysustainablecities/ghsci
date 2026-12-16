@@ -27,7 +27,6 @@ from ghsci.loaders.columnar import (
     ColumnarCuratedBatch,
     LiteRow,
     applied_feature_rows,
-    applied_observation_rows,
 )
 from ghsci.performance import task_performance_phase
 from ghsci.storage.errors import CycleDetectedError, PreconditionFailedError
@@ -42,10 +41,6 @@ from ghsci_server.storage_postgres.input_generation import (
     feature_term,
     observation_term,
     relationship_term,
-)
-from ghsci_server.storage_postgres.observation import (
-    OBSERVATION_COLUMNS,
-    insert_lineage,
 )
 
 
@@ -68,10 +63,6 @@ def apply_columnar_batch(
             dependent_terms = _retire_dependents_of_retired_features(
                 conn, project_id, retired_ids, now
             )
-        with task_performance_phase("persist_curated.observations"):
-            applied_obs, observations_changed = _apply_observations(
-                conn, project_id, batch, applied_ids, now
-            )
         with task_performance_phase("persist_curated.relationships"):
             applied_rels, relationships_changed = _apply_relationships(
                 project_backend, conn, project_id, batch, applied_ids, now
@@ -82,13 +73,6 @@ def apply_columnar_batch(
         terms: list[GenerationTerm] = list(dependent_terms)
         if features_changed:
             terms.append(feature_term(batch.features.type_slug))
-        if observations_changed:
-            assert batch.observations is not None
-            terms.append(
-                observation_term(
-                    batch.features.type_slug, batch.observations.attribute_key
-                )
-            )
         if relationships_changed:
             assert batch.relationships is not None
             terms.append(
@@ -100,7 +84,6 @@ def apply_columnar_batch(
 
     return {
         "features": applied_features,
-        "observations": applied_obs,
         "relationships": applied_rels,
     }
 
@@ -319,121 +302,6 @@ def _apply_features(
     if batch.materialize_applied_rows:
         applied_rows = applied_feature_rows(f, applied_ids, now)
     return applied_ids, applied_rows, bool(insert_pos) or orphan_changed, retired_ids
-
-
-def _apply_observations(
-    conn: Any,
-    project_id: Any,
-    batch: ColumnarCuratedBatch,
-    applied_ids: list[str],
-    now: datetime,
-) -> tuple[list[LiteRow], bool]:
-    """Apply the batch's observations, writing only those that differ from the
-    current row. Returns the applied rows in batch order and whether anything
-    was written."""
-    o = batch.observations
-    if o is None or len(o) == 0:
-        return [], False
-    feature_ids = [applied_ids[int(i)] for i in o.feature_idx]
-    _validate_features_current(conn, project_id, feature_ids, entity="observation")
-
-    m = len(o)
-    kept = _current_identical_observations(conn, project_id, o, feature_ids)
-    changed = [i for i in range(m) if i not in kept]
-    new_ids = {i: str(new_row_id()) for i in changed}
-    if changed:
-        changed_features = [feature_ids[i] for i in changed]
-        # Retire the same-key current observations of the changed features in
-        # ONE statement. The row path chunks a 1000-id IN list; `= ANY` needs
-        # no chunk.
-        conn.execute(
-            "UPDATE observation SET valid_to = %s, is_current = false "
-            "WHERE project_id = %s AND is_current AND attribute_key = %s "
-            "AND feature_id = ANY(%s)",
-            (now, project_id, o.attribute_key, sorted(set(changed_features))),
-        )
-    insert_rows(
-        conn,
-        "observation",
-        OBSERVATION_COLUMNS,
-        (
-            (
-                new_ids[i],
-                project_id,
-                feature_ids[i],
-                str(o.source_id),
-                str(o.ingestion_run_id),
-                o.attribute_key,
-                o.value_type,
-                o.value_numeric[i],
-                None,
-                None,
-                o.unit,
-                o.quality_flag[i],
-                None,
-                o.valid_from,
-                None,
-                True,
-                now,
-            )
-            for i in changed
-        ),
-    )
-    if changed:
-        # Before the first lineage row: its FK check plans against this
-        # partition and must see it populated (analyze_project_partition).
-        analyze_project_partition(conn, project_id, "observation")
-    # Provenance to its satellite (migration 0010). Empty lineage is not stored —
-    # the readers coalesce a missing row to `{}`.
-    insert_lineage(
-        conn,
-        project_id,
-        ((new_ids[i], o.lineage_json[i]) for i in changed if o.lineage_json[i]),
-    )
-    return applied_observation_rows(o, feature_ids, new_ids, kept, now), bool(changed)
-
-
-def _current_identical_observations(
-    conn: Any, project_id: Any, o: Any, feature_ids: list[str]
-) -> dict[int, tuple[str, Any, Any, Any]]:
-    """Batch index -> (id, ingestion_run_id, valid_from, created_at) of every
-    current observation that already says exactly what the batch says: value,
-    flag, unit, type, source and lineage. Rewriting one only re-stamped the run
-    that last derived it, with a new row and a new lineage row each time."""
-    kept: dict[int, tuple[str, Any, Any, Any]] = {}
-    for start in range(0, len(feature_ids), _bulk.WRITE_WINDOW):
-        stop = min(start + _bulk.WRITE_WINDOW, len(feature_ids))
-        for idx, oid, run_id, valid_from, created_at in conn.execute(
-            "SELECT u.idx, ob.id, ob.ingestion_run_id, ob.valid_from, ob.created_at "
-            "FROM unnest(%s::uuid[], %s::double precision[], %s::quality_flag[], "
-            "%s::jsonb[]) WITH ORDINALITY "
-            "AS u(feature_id, value_numeric, quality_flag, lineage_json, idx) "
-            "JOIN observation ob ON ob.project_id = %s AND ob.is_current "
-            "AND ob.attribute_key = %s AND ob.feature_id = u.feature_id "
-            "LEFT JOIN observation_lineage l "
-            "ON l.project_id = ob.project_id AND l.observation_id = ob.id "
-            "WHERE ob.source_id = %s AND ob.value_type = %s "
-            "AND ob.value_numeric IS NOT DISTINCT FROM u.value_numeric "
-            "AND ob.value_text IS NULL AND ob.value_json IS NULL "
-            "AND ob.unit IS NOT DISTINCT FROM %s "
-            "AND ob.quality_flag IS NOT DISTINCT FROM u.quality_flag "
-            "AND ob.confidence IS NULL "
-            "AND coalesce(l.lineage_json, '{}'::jsonb) "
-            "  = coalesce(u.lineage_json, '{}'::jsonb)",
-            (
-                feature_ids[start:stop],
-                [o.value_numeric[i] for i in range(start, stop)],
-                [o.quality_flag[i] for i in range(start, stop)],
-                [Jsonb(o.lineage_json[i] or {}) for i in range(start, stop)],
-                project_id,
-                o.attribute_key,
-                str(o.source_id),
-                o.value_type,
-                o.unit,
-            ),
-        ).fetchall():
-            kept[start + int(idx) - 1] = (str(oid), run_id, valid_from, created_at)
-    return kept
 
 
 def _apply_relationships(

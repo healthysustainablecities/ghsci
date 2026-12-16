@@ -62,8 +62,8 @@ from ghsci.loaders.types import (
     ExpectationSet,
     LoaderContext,
     ResolvedSource,
+    grid_layer,
 )
-from ghsci.storage.grid_layers import GridLayerWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 
 _LOG = logging.getLogger(__name__)
@@ -345,14 +345,8 @@ def _batch(
     cells = _upstreams.grid_cell_ids(upstreams["raster_grid"])
     lineage = {"hot_season": season}
     layers = [
-        GridLayerWrite(
-            attribute_key=key,
-            unit=unit,
-            lineage_json=lineage,
-            source_id=ctx.source_id,
-            ingestion_run_id=ctx.ingestion_run_id,
-            feature_ids=cells,
-            values=np.where(np.isfinite(values), values, np.nan),
+        grid_layer(
+            ctx, key, unit=unit, lineage=lineage, feature_ids=cells, values=values
         )
         for key, (unit, values) in columns.items()
         if np.isfinite(values).any()

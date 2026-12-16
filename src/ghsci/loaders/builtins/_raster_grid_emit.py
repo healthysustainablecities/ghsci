@@ -19,12 +19,10 @@ from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.columnar import (
     ColumnarCuratedBatch,
     ColumnarFeatures,
-    ColumnarObservations,
     ColumnarRelationships,
 )
-from ghsci.loaders.types import LoaderContext
+from ghsci.loaders.types import LoaderContext, grid_layer
 from ghsci.storage.ids import FeatureId, FeatureTypeId
-from ghsci.storage.interfaces.observation import QualityFlag
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
@@ -36,7 +34,6 @@ def empty_grid_batch(
     *,
     feature_type_id: FeatureTypeId,
     analysis_region_id: FeatureId,
-    stamp_value_attr: bool = True,
     details_json: dict[str, Any] | None = None,
 ) -> ColumnarCuratedBatch:
     """Encode the same empty-grid contract for every grid strategy."""
@@ -54,8 +51,7 @@ def empty_grid_batch(
         analysis_overlap_fractions=[],
         areas_km2=[],
         extra_attributes=[],
-        lineage_extras=[],
-        stamp_value_attr=stamp_value_attr,
+        lineage={},
         details_json=details_json,
     )
 
@@ -76,16 +72,17 @@ def emit_grid_cells_columnar(
     analysis_overlap_fractions: Sequence[float],
     areas_km2: Sequence[float],
     extra_attributes: Sequence[dict[str, Any]] | None,
-    lineage_extras: Sequence[dict[str, Any]],
-    stamp_value_attr: bool = True,
+    lineage: dict[str, Any],
     details_json: dict[str, Any] | None = None,
     population_shares: Sequence[float] | None = None,
 ) -> ColumnarCuratedBatch:
     """Encode homogeneous grid cells as one validated columnar batch.
 
     Callers retain ownership of geometry construction and value allocation.
-    This function owns IDs, WKB, attributes, observations, and containment
-    relationships, matching ``emit_cell`` field-for-field and in the same order.
+    This function owns IDs, WKB, attributes, containment relationships and the layer
+    of the cells' values, matching ``emit_cell`` field-for-field and in the same order.
+    ``lineage`` is what the strategy says of all the cells at once: it goes in the
+    layer's one provenance note.
     Exactly one of ``geometries_4326`` and ``geometry_wkb`` must be supplied.
 
     ``analysis_overlap_fractions`` are the cells' AREA fractions inside the analysis
@@ -104,7 +101,6 @@ def emit_grid_cells_columnar(
         acquisition_overlap_fractions,
         analysis_overlap_fractions,
         areas_km2,
-        lineage_extras,
         *([] if population_shares is None else [population_shares]),
     )
     n = len(record_refs)
@@ -126,15 +122,12 @@ def emit_grid_cells_columnar(
 
     ids = [feature_id_for(feature_type_id, ctx.source_id, ref) for ref in record_refs]
     attributes: list[dict[str, Any]] = []
-    lineage: list[dict[str, Any]] = []
-    quality: list[QualityFlag] = []
     for i in range(n):
         # Every 1024 rows, matching the accessibility kernels' cadence. This
         # loop is per-cell Python over the whole candidate set, so it is the
         # other place a cancelled run would otherwise sit and wait.
         if i % 1024 == 0:
             raise_if_aborted()
-        value = values[i]
         attributes.append(
             {
                 "row": int(rows[i]),
@@ -154,18 +147,9 @@ def emit_grid_cells_columnar(
                     "area" if population_shares is None else "pixels"
                 ),
                 "area_km2": float(areas_km2[i]),
-                **({params.attribute_key: value} if stamp_value_attr else {}),
                 **({} if extra_attributes is None else extra_attributes[i]),
             }
         )
-        lineage.append(
-            {
-                "band": params.band,
-                "nodata_policy": params.nodata_policy,
-                **lineage_extras[i],
-            }
-        )
-        quality.append("ok" if value is not None else "null")
 
     relationship_children = np.flatnonzero(
         np.asarray(analysis_overlap_fractions, dtype=np.float64) > 0.0
@@ -181,16 +165,18 @@ def emit_grid_cells_columnar(
         ingestion_run_id=ctx.ingestion_run_id,
         valid_from=ctx.started_at,
     )
-    observations = ColumnarObservations(
-        feature_idx=np.arange(n, dtype=np.int64),
-        value_numeric=list(values),
-        quality_flag=quality,
-        lineage_json=lineage,
-        attribute_key=params.attribute_key,
+    layer = grid_layer(
+        ctx,
+        params.attribute_key,
         unit=params.unit,
-        source_id=ctx.source_id,
-        ingestion_run_id=ctx.ingestion_run_id,
-        valid_from=ctx.started_at,
+        lineage={
+            "band": params.band,
+            "nodata_policy": params.nodata_policy,
+            "grid_method": params.grid_method,
+            **lineage,
+        },
+        feature_ids=ids,
+        values=values,
     )
     relationships = ColumnarRelationships(
         parent_ids=[analysis_region_id] * len(relationship_children),
@@ -201,8 +187,8 @@ def emit_grid_cells_columnar(
     )
     return ColumnarCuratedBatch(
         features=features,
-        observations=observations,
         relationships=relationships,
+        grid_layers=[layer],
         details_json={} if details_json is None else details_json,
     )
 

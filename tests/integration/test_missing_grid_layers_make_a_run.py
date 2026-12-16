@@ -15,14 +15,12 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
-import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
 import ghsci.loaders.builtins.urban_heat  # noqa: F401 - before the registry is set aside
 from ghsci.api import create_app_from_deployment
 from ghsci.loaders import CuratedWriteBatch, LoaderContext, source_loader
-from ghsci.loaders.columnar import ColumnarObservations
 from ghsci.orchestration.resolver import ResolvedApplyArgs
 from ghsci.settings import RegionFromBounds
 from ghsci.settings.deployment import DeploymentConfig
@@ -155,18 +153,9 @@ class Chain:
             def derive(self, ctx: LoaderContext, upstreams: dict[str, Any]) -> Any:
                 batch = grid_batch(chain.backend, chain.squares)
                 squares = replace(batch.features, ingestion_run_id=ctx.ingestion_run_id)
-                people = ColumnarObservations(
-                    feature_idx=np.arange(2),
-                    value_numeric=[10.0, 20.0],
-                    quality_flag=["ok", "ok"],
-                    lineage_json=[{}, {}],
-                    attribute_key="population_total",
-                    unit="people",
-                    source_id=squares.source_id,
-                    ingestion_run_id=ctx.ingestion_run_id,
-                    valid_from=squares.valid_from,
-                )
-                return replace(batch, features=squares, observations=people)
+                people = dict(zip(squares.ids, (10.0, 20.0), strict=True))
+                layer = layer_write(chain.backend, "population_total", people)
+                return replace(batch, features=squares, grid_layers=[layer])
 
         @source_loader(
             provider="derived",
@@ -265,6 +254,11 @@ def _files(server: Server, pid: str) -> list[Path]:
     return sorted((server.home / "artifacts" / pid / "grid").glob("*.tif"))
 
 
+def _heat_files(server: Server, client: TestClient, pid: str) -> list[Path]:
+    people = _layers(client, pid).digest("population_total")
+    return [file for file in _files(server, pid) if file.stem != people]
+
+
 CURRENT = {DATA: "current", INDICATORS: "current"}
 OUT_OF_DATE = {DATA: "stale", INDICATORS: "blocked"}
 
@@ -288,11 +282,11 @@ def test_a_deleted_layer_file_is_made_again(server: Server, chain: Chain) -> Non
         assert _freshness(client, pid) == CURRENT
         assert _ordinary_run(client, pid) == []
 
-        [file] = _files(server, pid)
+        [file] = _heat_files(server, client, pid)
         file.unlink()
 
         _assert_rebuilt_once(client, pid)
-        assert _files(server, pid) == [file]
+        assert _heat_files(server, client, pid) == [file]
 
 
 def _forget_reuse(server: Server, client: TestClient, pid: str) -> None:
@@ -350,12 +344,13 @@ def _cancelled_after_the_grid(client: TestClient, chain: Chain, pid: str) -> Non
 def test_a_rerun_by_an_updated_app_that_stops_is_out_of_date(
     server: Server, chain: Chain, release: Callable[[str], None]
 ) -> None:
-    """The update writes other squares, so the stopped run dropped every layer; the
+    """The update writes other squares, so the stopped run dropped the heat layer; the
     files it recorded are still there and no setting changed."""
     release("one/1")
     with server.open() as client:
         pid = _new_project(client, server.home)
         _ordinary_run(client, pid)
+        recorded = set(_files(server, pid))
 
     release("two/1")
     chain.squares = {"a": (0, 0), "b": (1, 1)}
@@ -363,8 +358,8 @@ def test_a_rerun_by_an_updated_app_that_stops_is_out_of_date(
         _forget_reuse(server, client, pid)
         _cancelled_after_the_grid(client, chain, pid)
 
-        assert _layers(client, pid).keys() == []
-        assert len(_files(server, pid)) == 1
+        assert _layers(client, pid).keys() == ["population_total"]
+        assert recorded <= set(_files(server, pid))
         _assert_rebuilt_once(client, pid, because="previous_run_failed")
 
 
@@ -393,7 +388,7 @@ def test_a_new_project_has_never_run(server: Server, chain: Chain) -> None:
 
 
 @pytest.mark.parametrize("heat", [None, False])
-def test_a_project_with_no_layer_is_current(
+def test_a_project_without_heat_is_current(
     server: Server, chain: Chain, heat: bool | None
 ) -> None:
     """Heat never selected, or a step that ran and found nothing to write."""
@@ -402,7 +397,7 @@ def test_a_project_with_no_layer_is_current(
         pid = _new_project(client, server.home)
         _ordinary_run(client, pid)
 
-        assert _files(server, pid) == []
+        assert _heat_files(server, client, pid) == []
         assert _freshness(client, pid) == CURRENT
         assert _ordinary_run(client, pid) == []
 
@@ -415,11 +410,11 @@ def test_a_layer_no_step_writes_any_more_is_not_asked_for_twice(
         _ordinary_run(client, pid)
         chain.heat = None
         _data_preparation(client, pid)
-        [file] = _files(server, pid)
+        [file] = _heat_files(server, client, pid)
         file.unlink()
 
         assert _ordinary_run(client, pid) == [DATA, INDICATORS]
-        assert _files(server, pid) == []
+        assert _heat_files(server, client, pid) == []
         assert _freshness(client, pid) == CURRENT
         assert _ordinary_run(client, pid) == []
 
@@ -428,12 +423,12 @@ def test_a_retired_layer_does_not_make_a_run(server: Server, chain: Chain) -> No
     with server.open() as client:
         pid = _new_project(client, server.home)
         _ordinary_run(client, pid)
-        [file] = _files(server, pid)
+        [file] = _heat_files(server, client, pid)
         file.unlink()
         chain.heat = False
 
         assert _ordinary_run(client, pid) == [DATA, INDICATORS]
-        assert _layers(client, pid).keys() == []
+        assert _layers(client, pid).keys() == ["population_total"]
         assert _freshness(client, pid) == CURRENT
         assert _ordinary_run(client, pid) == []
 
@@ -445,7 +440,7 @@ def test_the_answer_needs_no_project_database(
     with server.open() as client:
         pid = _new_project(client, server.home)
         _ordinary_run(client, pid)
-        [file] = _files(server, pid)
+        [file] = _heat_files(server, client, pid)
         backend = client.app.state.backend  # type: ignore[attr-defined]
         backend.close_project_backend(ProjectId(UUID(pid)))
 

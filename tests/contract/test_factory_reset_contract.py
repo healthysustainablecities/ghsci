@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -26,7 +25,6 @@ from ghsci.api import create_app
 from ghsci.loaders.columnar import (
     ColumnarCuratedBatch,
     ColumnarFeatures,
-    ColumnarObservations,
 )
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 from tests._support.backends import open_backend, open_project
@@ -112,17 +110,6 @@ def _batch(handle: Any, n: int) -> ColumnarCuratedBatch:
             attributes_json=[{} for _ in range(n)],
             feature_type_id=ftype.id,
             type_slug="cell",
-            source_id=source.id,
-            ingestion_run_id=handle.contract_ingestion_run_id,
-            valid_from=now,
-        ),
-        observations=ColumnarObservations(
-            feature_idx=np.arange(n, dtype=np.int64),
-            value_numeric=[1.0] * n,
-            quality_flag=["ok"] * n,
-            lineage_json=[{"band": 1}] * n,
-            attribute_key="population_total",
-            unit="people",
             source_id=source.id,
             ingestion_run_id=handle.contract_ingestion_run_id,
             valid_from=now,

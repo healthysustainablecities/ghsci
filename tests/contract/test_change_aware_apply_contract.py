@@ -20,10 +20,11 @@ import shapely
 from ghsci.loaders.columnar import (
     ColumnarCuratedBatch,
     ColumnarFeatures,
-    ColumnarObservations,
     ColumnarRelationships,
 )
+from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.storage.ids import FeatureId
+from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
 from tests._support.observations import written_rows
 from tests.contract.test_sample_point_loader_contract import (
@@ -32,14 +33,13 @@ from tests.contract.test_sample_point_loader_contract import (
 
 _WKB = bytes(shapely.to_wkb(shapely.Point(0, 0), hex=False))
 _CELLS = 5
+_KEY = "population_total"
 
 
 def _batch(
     ctx: dict[str, Any],
     run: Any,
     *,
-    values: list[float] | None = None,
-    lineage: list[dict[str, Any]] | None = None,
     parents: list[FeatureId] | None = None,
 ) -> ColumnarCuratedBatch:
     valid_from = datetime.now(UTC)
@@ -56,17 +56,6 @@ def _batch(
             ingestion_run_id=run,
             valid_from=valid_from,
         ),
-        observations=ColumnarObservations(
-            feature_idx=np.arange(n, dtype=np.int64),
-            value_numeric=values or [float(i) for i in range(n)],
-            quality_flag=["ok"] * n,
-            lineage_json=lineage or [{"allocation_id": "a"}] * n,
-            attribute_key="population_total",
-            unit="persons",
-            source_id=ctx["source"].id,
-            ingestion_run_id=run,
-            valid_from=valid_from,
-        ),
         relationships=ColumnarRelationships(
             parent_ids=parents or [ctx["region"]] * n,
             child_idx=np.arange(n, dtype=np.int64),
@@ -74,6 +63,38 @@ def _batch(
             derived_from_ingestion_run_id=run,
             valid_from=valid_from,
         ),
+    )
+
+
+def _observe(
+    backend: Any,
+    ctx: dict[str, Any],
+    *,
+    values: list[float] | None = None,
+    lineage: list[dict[str, Any]] | None = None,
+) -> Any:
+    """Each place's value, applied by a new run in the row form."""
+    n = _CELLS
+    values = values or [float(i) for i in range(n)]
+    lineage = lineage or [{"allocation_id": "a"}] * n
+    run = ingestion_run(backend)
+    return backend.apply_curated_write_batch(
+        CuratedWriteBatch(
+            observations=[
+                ObservationWrite(
+                    feature_id=fid,
+                    source_id=ctx["source"].id,
+                    ingestion_run_id=run,
+                    attribute_key=_KEY,
+                    value_type="numeric",
+                    value_numeric=value,
+                    unit="persons",
+                    lineage_json=note,
+                    valid_from=datetime.now(UTC),
+                )
+                for fid, value, note in zip(ctx["cells"], values, lineage, strict=True)
+            ]
+        )
     )
 
 
@@ -119,7 +140,7 @@ def _seed(backend: Any) -> dict[str, Any]:
 
 def _state(backend: Any) -> dict[str, Any]:
     observations = backend.observation.list_current_observations(
-        attribute_key="population_total", feature_type_slug="sample_point"
+        attribute_key=_KEY, feature_type_slug="sample_point"
     )
     edges = backend.feature_relationship.list_relationships_by_kind(
         relationship_kind="spatial_containment", child_type_slug="sample_point"
@@ -128,7 +149,7 @@ def _state(backend: Any) -> dict[str, Any]:
         "observations": {str(o.feature_id): str(o.id) for o in observations},
         "edges": {str(e.child_feature_id): str(e.id) for e in edges},
         "observation_digest": backend.observation.digest_current_observations(
-            attribute_key="population_total", feature_type_slug="sample_point"
+            attribute_key=_KEY, feature_type_slug="sample_point"
         ),
         "edge_digest": backend.feature_relationship.digest_current_relationship_lineage(
             relationship_kind="spatial_containment", child_type_slug="sample_point"
@@ -141,43 +162,17 @@ def test_identical_reapply_keeps_every_row(backend_kind: str, tmp_path: Path) ->
         backend = open_project(b).backend
         ctx = _seed(backend)
         backend.apply_curated_write_batch(_batch(ctx, ingestion_run(backend)))
+        _observe(backend, ctx)
         before = _state(backend)
 
+        _observe(backend, ctx)
         applied = backend.apply_curated_write_batch(_batch(ctx, ingestion_run(backend)))
 
         assert _state(backend) == before
-        # The kept rows still come back, under their stored ids: the sample
-        # point loader reads cell population from the applied observations.
-        assert {str(o.feature_id): str(o.id) for o in applied["observations"]} == (
-            before["observations"]
-        )
+        # The kept rows still come back, under their stored ids.
         assert {
             str(e.child_feature_id): str(e.id) for e in applied["relationships"]
         } == (before["edges"])
-
-
-def test_mixed_int_and_float_values_apply(backend_kind: str, tmp_path: Path) -> None:
-    """A rounded population grid emits ``int`` counts and ``0.0`` for a NoData
-    cell under ``nodata_policy="zero"`` (WorldPop): psycopg refused the mixed
-    list ("cannot dump lists of mixed types; got: float, int")."""
-    with open_backend(backend_kind, tmp_path / "mixed") as b:
-        backend = open_project(b).backend
-        ctx = _seed(backend)
-        values: list[Any] = [0.0, 1, 2, 0.0, 4]
-        backend.apply_curated_write_batch(
-            _batch(ctx, ingestion_run(backend), values=values)
-        )
-        before = _state(backend)
-
-        backend.apply_curated_write_batch(
-            _batch(ctx, ingestion_run(backend), values=[float(v) for v in values])
-        )
-
-        assert _state(backend) == before
-        stored = backend.observation.list_current_observations(
-            attribute_key="population_total", feature_type_slug="sample_point"
-        )
-        assert sorted(o.value_numeric for o in stored) == [0.0, 0.0, 1.0, 2.0, 4.0]
 
 
 def test_changed_value_reissues_only_that_observation(
@@ -187,13 +182,12 @@ def test_changed_value_reissues_only_that_observation(
         backend = open_project(b).backend
         ctx = _seed(backend)
         backend.apply_curated_write_batch(_batch(ctx, ingestion_run(backend)))
+        _observe(backend, ctx)
         before = _state(backend)
 
         values = [float(i) for i in range(_CELLS)]
         values[2] = 99.0
-        backend.apply_curated_write_batch(
-            _batch(ctx, ingestion_run(backend), values=values)
-        )
+        _observe(backend, ctx, values=values)
 
         after = _state(backend)
         changed = str(ctx["cells"][2])
@@ -213,13 +207,12 @@ def test_changed_lineage_reissues_the_observation(
         backend = open_project(b).backend
         ctx = _seed(backend)
         backend.apply_curated_write_batch(_batch(ctx, ingestion_run(backend)))
+        _observe(backend, ctx)
         before = _state(backend)
 
         lineage = [{"allocation_id": "a"}] * _CELLS
         lineage[1] = {"allocation_id": "b"}
-        backend.apply_curated_write_batch(
-            _batch(ctx, ingestion_run(backend), lineage=lineage)
-        )
+        _observe(backend, ctx, lineage=lineage)
 
         changed = str(ctx["cells"][1])
         after = _state(backend)
@@ -253,7 +246,6 @@ def test_changed_parent_reissues_only_that_edge(
         assert {k: v for k, v in after["edges"].items() if k != changed} == {
             k: v for k, v in before["edges"].items() if k != changed
         }
-        assert after["observations"] == before["observations"]
 
 
 def test_row_path_keeps_identical_observations_and_edges(
@@ -262,7 +254,6 @@ def test_row_path_keeps_identical_observations_and_edges(
     """The row-form writes follow the same rule: an identical observation or
     edge written again, by a new run, keeps its row."""
     from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
-    from ghsci.storage.interfaces.observation import ObservationWrite
 
     with open_backend(backend_kind, tmp_path / "rows") as b:
         backend = open_project(b).backend
@@ -272,7 +263,7 @@ def test_row_path_keeps_identical_observations_and_edges(
             feature_id=ctx["other_region"],
             source_id=ctx["source"].id,
             ingestion_run_id=ingestion_run(backend),
-            attribute_key="population_total",
+            attribute_key=_KEY,
             value_type="numeric",
             value_numeric=7.0,
             unit="persons",

@@ -17,7 +17,6 @@ import pytest
 import rasterio
 
 from ghsci.storage.errors import GridLayerUnavailable
-from ghsci.storage.grid_layers import is_grid_layer
 from ghsci.storage.ids import FeatureId, ProjectId
 from ghsci.storage.project_lifecycle import ProjectLifecycle
 from tests._support.backends import (
@@ -481,27 +480,31 @@ def test_two_projects_do_not_see_each_other(home: Any, backend: Any) -> None:
     assert backend.grid_layers.values("k") == {a: 1.0}
 
 
-def test_the_population_is_not_a_grid_layer_yet() -> None:
-    assert is_grid_layer("grid_cell", "lst_c")
-    assert not is_grid_layer("grid_cell", "population_total")
-    assert not is_grid_layer("region", "lst_c")
-    assert not is_grid_layer(None, "lst_c")
-
-
 # ---- the migration ---------------------------------------------------------
 
-_KEPT = {("population_total", "grid_cell"), ("green_share", "region")}
+_KEPT = {("green_share", "region")}
 
 
 def test_the_migration_clears_grid_rows_and_manifests(
     backend_kind: str, tmp_path: Path
 ) -> None:
     upgrade = _upgraded_duckdb if backend_kind == "duckdb" else _upgraded_postgres
-    kept, notes, manifests = upgrade(tmp_path)
+    kept, notes, manifests, attributes = upgrade(tmp_path)
 
     assert kept == _KEPT
     assert notes == len(_KEPT)
     assert manifests == 0
+    # The square's copy of its people goes; the rest of a place's attributes stays.
+    assert attributes == {
+        "grid_cell": {"row": 0, "col": None, "share": 0.1},
+        "region": {"population_total": 7.0},
+    }
+
+
+_ATTRIBUTES: dict[str, dict[str, Any]] = {
+    "grid_cell": {"row": 0, "col": None, "share": 0.1, "population_total": 9.0},
+    "region": {"population_total": 7.0},
+}
 
 
 def _seed(execute: Any, curated: str, catalog: str, project: str | None) -> None:
@@ -568,9 +571,17 @@ def _seed(execute: Any, curated: str, catalog: str, project: str | None) -> None
         execute(
             f"INSERT INTO {curated}.feature (id, feature_type_id, type_slug, "  # noqa: S608
             "source_id, ingestion_run_id, source_record_ref, valid_from, "
-            f"is_current, geometry{tenant[0]}) "
-            f"VALUES (%s, %s, %s, %s, %s, 'r', %s, TRUE, {point}{tenant[1]})",
-            [ids[slug], type_id, slug, ids["source"], ids["run"], now],
+            f"attributes_json, is_current, geometry{tenant[0]}) "
+            f"VALUES (%s, %s, %s, %s, %s, 'r', %s, %s, TRUE, {point}{tenant[1]})",
+            [
+                ids[slug],
+                type_id,
+                slug,
+                ids["source"],
+                ids["run"],
+                now,
+                json.dumps(_ATTRIBUTES[slug]),
+            ],
         )
     for key, slug, current in (
         ("lst_c", "grid_cell", True),
@@ -599,7 +610,7 @@ def _seed(execute: Any, curated: str, catalog: str, project: str | None) -> None
         )
 
 
-def _stored(query: Any, curated: str, catalog: str) -> tuple[set[Any], int, int]:
+def _stored(query: Any, curated: str, catalog: str) -> tuple[set[Any], int, int, Any]:
     kept = query(
         f"SELECT o.attribute_key, f.type_slug FROM {curated}.observation o "  # noqa: S608
         f"JOIN {curated}.feature f ON f.id = o.feature_id"
@@ -608,10 +619,16 @@ def _stored(query: Any, curated: str, catalog: str) -> tuple[set[Any], int, int]
     manifests = query(
         f"SELECT count(*) FROM {catalog}.loader_output_manifest"  # noqa: S608
     )
-    return {tuple(r) for r in kept}, notes[0][0], manifests[0][0]
+    attributes = {
+        slug: json.loads(stored) if isinstance(stored, str) else stored
+        for slug, stored in query(
+            f"SELECT type_slug, attributes_json FROM {curated}.feature"  # noqa: S608
+        )
+    }
+    return {tuple(r) for r in kept}, notes[0][0], manifests[0][0], attributes
 
 
-def _upgraded_duckdb(tmp_path: Path) -> tuple[set[Any], int, int]:
+def _upgraded_duckdb(tmp_path: Path) -> tuple[set[Any], int, int, Any]:
     import duckdb  # noqa: TID251 - this test builds the earlier schema itself
 
     from ghsci.storage.duckdb.backend import _PROJECT_MIGRATIONS
@@ -634,7 +651,7 @@ def _upgraded_duckdb(tmp_path: Path) -> tuple[set[Any], int, int]:
     return _stored(lambda sql: con.execute(sql).fetchall(), "curated", "catalog")
 
 
-def _upgraded_postgres(tmp_path: Path) -> tuple[set[Any], int, int]:
+def _upgraded_postgres(tmp_path: Path) -> tuple[set[Any], int, int, Any]:
     """One release behind: the tables 0027 adds are dropped and its ledger row
     with them, then the deployment boots again."""
     dsn = os.environ.get(POSTGRES_DSN_ENV)

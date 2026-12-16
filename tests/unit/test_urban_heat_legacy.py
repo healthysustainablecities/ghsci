@@ -160,10 +160,9 @@ def _cells(tmp_path: Path) -> tuple[Any, list[Any]]:
             "source_content_sha256": "raster-bytes",
         }
     )
-    grid.applied["observations"] = [  # type: ignore[index]
-        s2.PopulationObservation(west.id, 800.0),
-        s2.PopulationObservation(east.id, 400.0),
-    ]
+    grid.applied["grid_layers"] = {  # type: ignore[index]
+        "population_total": {west.id: 800.0, east.id: 400.0}
+    }
     return grid, [west, east]
 
 

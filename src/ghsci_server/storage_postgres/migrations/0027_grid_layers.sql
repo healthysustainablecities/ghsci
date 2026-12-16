@@ -41,11 +41,13 @@ CREATE POLICY maintenance ON @curated@.grid_input TO ghsci_maintenance
 GRANT SELECT, INSERT, UPDATE, DELETE ON @curated@.grid, @curated@.grid_input
     TO ghsci_app, ghsci_maintenance;
 
--- The population is still a row per square. The lineage goes with its
--- observation (ON DELETE CASCADE).
+-- The lineage goes with its observation (ON DELETE CASCADE).
 DELETE FROM @curated@.observation o USING @curated@.feature f
 WHERE f.project_id = o.project_id AND f.id = o.feature_id
-  AND f.type_slug = 'grid_cell' AND o.attribute_key <> 'population_total';
+  AND f.type_slug = 'grid_cell';
+-- A square's copy of its population.
+UPDATE @curated@.feature SET attributes_json = attributes_json - 'population_total'
+WHERE type_slug = 'grid_cell' AND attributes_json ? 'population_total';
 
 -- With its manifest a step would be judged current with no layer stored.
 DELETE FROM @catalog@.loader_output_manifest;

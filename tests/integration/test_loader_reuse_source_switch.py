@@ -103,18 +103,12 @@ def _apply(
 
 def _population(project_backend: Any) -> dict[str, float | None]:
     """``source_record_ref`` -> current population, read through the ports."""
-    cells = {
-        c.id: c.source_record_ref
-        for c in project_backend.feature.list_current_features(
+    people = project_backend.grid_layers.values("population_total")
+    return {
+        cell.source_record_ref: people[cell.id]
+        for cell in project_backend.feature.list_current_features(
             feature_type_slug="grid_cell"
         )
-    }
-    return {
-        cells[o.feature_id]: o.value_numeric
-        for o in project_backend.observation.list_current_observations(
-            attribute_key="population_total", feature_type_slug="grid_cell"
-        )
-        if o.feature_id in cells
     }
 
 
@@ -184,7 +178,7 @@ def test_a_reverted_region_after_a_failed_run_gets_its_cells_contained_again(
     """The grid's ``spatial_containment`` edges point at the analysis region. Editing
     the region retires it (and the edges); a run that then FAILS inside the grid loader
     leaves the edges unwritten; reverting the edit re-derives the region under a fresh
-    id. The grid loader's identity, cells and observations were all unchanged, so its
+    id. The grid loader's identity, cells and population were all unchanged, so its
     manifest "validated" and it was rehydrated: no edge to the new region was ever
     written, the reporting scope read EMPTY, and every grid-grain result, map tile and
     rollup that filters on it saw no cells, with the project reading "current".

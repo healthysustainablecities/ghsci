@@ -40,7 +40,9 @@ from pydantic import ValidationError
 from shapely.geometry import box
 
 from ghsci.loaders.builtins._grid_registry import get_grid, registered_grids
-from ghsci.loaders.builtins._raster_grid_canonical import emit_canonical_grid
+from ghsci.loaders.builtins._raster_grid_canonical import (
+    emit_canonical_grid_columnar,
+)
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader, RasterGridLoaderParams
 from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.result import LoaderRunResult
@@ -60,6 +62,7 @@ from ghsci.storage.interfaces.feature import FeatureRow
 # The ADR's tolerances and its independent coverage oracle live with the decision record's
 # own measurements. Imported rather than restated: a second copy of a gate is a gate that
 # drifts, and a second copy of an oracle stops being independent of the first.
+from tests._support.grid import grid_rows
 from tests.unit.test_phase0_grid_decision_record import (
     ATOL_PER_CELL_PEOPLE,
     RTOL_OFF_FRAME,
@@ -152,9 +155,13 @@ def _canonical_params(source_path: str | Path = GHS_POP, **overrides: Any) -> di
 
 
 def _run(
-    tmp_path: Path, aoi: Any, _analysis: Any | None = None, **overrides: Any
-) -> tuple[Any, Any, Any]:
-    """``aoi`` is the ACQUISITION region; ``_analysis`` narrows the analysis region.
+    tmp_path: Path,
+    aoi: Any,
+    _analysis: Any | None = None,
+    _whole_batch: bool = False,
+    **overrides: Any,
+) -> Any:
+    """The cells, the value of each and their edges. ``aoi`` is the ACQUISITION region; ``_analysis`` narrows the analysis region.
 
     Passing ``_analysis`` is what creates buffer-only cells — cells inside the acquisition
     region with no analysis overlap, whose missing data is never an error. Left ``None``
@@ -164,7 +171,7 @@ def _run(
     params_dict = _canonical_params(**overrides)
     ctx = _ctx(tmp_path, params_dict)
     params = RasterGridLoaderParams.model_validate(params_dict)
-    return emit_canonical_grid(
+    batch = emit_canonical_grid_columnar(
         ctx,
         params,
         aoi,
@@ -173,6 +180,27 @@ def _run(
         analysis_region_polygon_4326=_analysis,
         analysis_region_id=DataSourceId(uuid4()) if _analysis is not None else None,  # type: ignore[arg-type]
     )
+    return batch if _whole_batch else grid_rows(batch)
+
+
+@pytest.fixture
+def allocations(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """What each cell was allocated, with its pixel accounting."""
+    from ghsci.loaders.builtins import _raster_grid_canonical as canonical
+
+    kept: list[Any] = []
+
+    def keeping(real: Any) -> Any:
+        def allocate(*args: Any, **kwargs: Any) -> Any:
+            made = real(*args, **kwargs)
+            kept.extend(made)
+            return made
+
+        return allocate
+
+    for name in ("_allocate_aligned", "allocate_off_frame"):
+        monkeypatch.setattr(canonical, name, keeping(getattr(canonical, name)))
+    return kept
 
 
 # ---- config → loader transport -----------------------------------
@@ -321,11 +349,11 @@ def test_canonical_rejects_rounding_and_foreign_grid_knobs() -> None:
 
 @pytest.mark.unit
 def test_canonical_stamps_grid_identity_on_every_cell(tmp_path: Path) -> None:
-    cells, observations, relationships = _run(tmp_path, _aoi_4326())
+    cells, values, relationships = _run(tmp_path, _aoi_4326())
     grid = get_grid(GRID_NAME)
 
     assert cells, "the interior AOI must produce cells"
-    assert len(observations) == len(cells)
+    assert len(values) == len(cells)
     assert len(relationships) <= len(cells)
     for cell in cells:
         attrs = cell.attributes_json
@@ -342,12 +370,11 @@ def test_canonical_feature_attributes_carry_no_dataset_value(tmp_path: Path) -> 
 
     A stamped ``population_total`` would change the feature's bytes every release, so
     SCD-2 would mint a new row version for a cell whose geometry never moved."""
-    cells, observations, _ = _run(tmp_path, _aoi_4326())
+    cells, values, _ = _run(tmp_path, _aoi_4326())
     for cell in cells:
         assert "population_total" not in cell.attributes_json
-    # The value still exists — on the observation, where vintage belongs.
-    assert any(obs.value_numeric is not None for obs in observations)
-    assert all(obs.attribute_key == "population_total" for obs in observations)
+    # The value still exists — in the grid's layer, where vintage belongs.
+    assert any(value is not None for value in values)
 
 
 @pytest.mark.unit
@@ -358,18 +385,18 @@ def test_canonical_values_match_rasterio_own_pixel_lookup(tmp_path: Path) -> Non
     implementation of "which pixel is this?", so a systematic off-by-one in the block
     offsets cannot agree with it by construction.
     """
-    cells, observations, _ = _run(tmp_path, _aoi_4326())
+    cells, values, _ = _run(tmp_path, _aoi_4326())
     grid = get_grid(GRID_NAME)
 
     checked = 0
     with rasterio.open(GHS_POP) as src:
-        for cell, obs in zip(cells, observations, strict=True):
+        for cell, obs in zip(cells, values, strict=True):
             row, col = cell.attributes_json["row"], cell.attributes_json["col"]
             expected = _source_pixel(src, grid, row, col)
             if expected is None:
                 continue
-            assert obs.value_numeric == pytest.approx(expected, abs=0.0), (
-                f"cell ({row}, {col}) allocated {obs.value_numeric} but its source "
+            assert obs == pytest.approx(expected, abs=0.0), (
+                f"cell ({row}, {col}) allocated {obs} but its source "
                 f"pixel holds {expected}"
             )
             checked += 1
@@ -381,7 +408,7 @@ def test_canonical_conserves_the_aoi_total(tmp_path: Path) -> None:
     """Σ(cells) == Σ(the source pixels they cover), exactly — k=1 block-sums are a
     permutation of the source, so anything but exact equality means cells were dropped,
     duplicated or misindexed."""
-    cells, observations, _ = _run(tmp_path, _aoi_4326())
+    cells, values, _ = _run(tmp_path, _aoi_4326())
     grid = get_grid(GRID_NAME)
 
     with rasterio.open(GHS_POP) as src:
@@ -393,7 +420,7 @@ def test_canonical_conserves_the_aoi_total(tmp_path: Path) -> None:
             for cell in cells
         )
 
-    allocated = sum(obs.value_numeric or 0.0 for obs in observations)
+    allocated = sum(obs or 0.0 for obs in values)
     assert allocated == pytest.approx(source_total, rel=1e-12)
     assert allocated > 0.0, "a zero-population AOI would make this test vacuous"
 
@@ -430,8 +457,8 @@ _BOTH_PATHS = pytest.mark.parametrize(
 _EDGE_CASE_PIXEL = (133, 213)
 
 
-def _total(observations: Any) -> float:
-    return math.fsum(o.value_numeric or 0.0 for o in observations)
+def _total(values: Any) -> float:
+    return math.fsum(o or 0.0 for o in values)
 
 
 def _off_phase_raster(
@@ -543,22 +570,21 @@ def test_congruent_and_off_frame_take_different_paths(tmp_path: Path) -> None:
 
     The two are only comparable under a matching reference, so a downstream conservation
     check that cannot tell them apart is checking nothing."""
-    _, observations, _ = _run(tmp_path, _aoi_4326())
-    assert {o.lineage_json["allocation"] for o in observations} == {"aligned_block_sum"}
-    assert all(o.lineage_json["block_shape"] == [1, 1] for o in observations)
+    [layer] = _run(tmp_path, _aoi_4326(), _whole_batch=True).grid_layers
+    assert layer.lineage_json["allocation"] == "aligned_block_sum"
+    assert layer.lineage_json["block_shape"] == [1, 1]
 
     path, transform, _ = _off_phase_raster(tmp_path)
-    _, off_obs, _ = _run(tmp_path, _off_phase_aoi(transform), source_path=path)
-    assert {o.lineage_json["allocation"] for o in off_obs} == {
-        "off_frame_coverage_fraction"
-    }
+    [layer] = _run(
+        tmp_path, _off_phase_aoi(transform), source_path=path, _whole_batch=True
+    ).grid_layers
+    assert layer.lineage_json["allocation"] == "off_frame_coverage_fraction"
     # The residual that routed it is stamped, so a product drifting off-frame between
     # vintages is visible in the data rather than merely rerouted.
-    for obs in off_obs:
-        assert obs.lineage_json["congruence_residual_m"] == pytest.approx(
-            [_PHASE_OFFSET_M, _PHASE_OFFSET_M], abs=1e-6
-        )
-    assert all(o.lineage_json["block_shape"] is None for o in off_obs)
+    assert layer.lineage_json["congruence_residual_m"] == pytest.approx(
+        [_PHASE_OFFSET_M, _PHASE_OFFSET_M], abs=1e-6
+    )
+    assert layer.lineage_json["block_shape"] is None
 
 
 @pytest.mark.unit
@@ -574,10 +600,10 @@ def test_off_frame_conserves_against_a_matching_reference(tmp_path: Path) -> Non
     from exactextract import exact_extract
 
     path, transform, (_values, crs) = _off_phase_raster(tmp_path)
-    cells, observations, _ = _run(tmp_path, _off_phase_aoi(transform), source_path=path)
+    cells, values, _ = _run(tmp_path, _off_phase_aoi(transform), source_path=path)
     grid = get_grid(GRID_NAME)
 
-    allocated = math.fsum(o.value_numeric or 0.0 for o in observations)
+    allocated = math.fsum(o or 0.0 for o in values)
     assert allocated > 0.0, "an empty AOI would make this vacuous"
 
     footprints = [
@@ -608,7 +634,7 @@ def test_off_frame_per_cell_oracle_in_people(tmp_path: Path) -> None:
     absolute people. Checking exactextract against exactextract would be circular.
     """
     path, transform, (values, _crs) = _off_phase_raster(tmp_path)
-    cells, observations, _ = _run(tmp_path, _off_phase_aoi(transform), source_path=path)
+    cells, people, _ = _run(tmp_path, _off_phase_aoi(transform), source_path=path)
     grid = get_grid(GRID_NAME)
 
     footprints = [
@@ -616,7 +642,7 @@ def test_off_frame_per_cell_oracle_in_people(tmp_path: Path) -> None:
         for c in cells
     ]
     oracle = _brute_force_coverage_sums(footprints, values, transform)
-    got = np.array([o.value_numeric or 0.0 for o in observations], dtype="float64")
+    got = np.array([p or 0.0 for p in people], dtype="float64")
 
     worst = float(np.abs(got - oracle).max())
     assert worst <= ATOL_PER_CELL_PEOPLE, (
@@ -633,7 +659,7 @@ def test_off_frame_oracle_catches_a_one_cell_shift(tmp_path: Path) -> None:
     Compares the emitted values against the oracle for the cell ONE COLUMN over. Global
     conservation is unmoved by that shift; the per-cell oracle must reject it loudly."""
     path, transform, (values, _crs) = _off_phase_raster(tmp_path)
-    cells, observations, _ = _run(tmp_path, _off_phase_aoi(transform), source_path=path)
+    cells, people, _ = _run(tmp_path, _off_phase_aoi(transform), source_path=path)
     grid = get_grid(GRID_NAME)
 
     shifted = [
@@ -641,7 +667,7 @@ def test_off_frame_oracle_catches_a_one_cell_shift(tmp_path: Path) -> None:
         for c in cells
     ]
     oracle = _brute_force_coverage_sums(shifted, values, transform)
-    got = np.array([o.value_numeric or 0.0 for o in observations], dtype="float64")
+    got = np.array([p or 0.0 for p in people], dtype="float64")
     worst = float(np.abs(got - oracle).max())
     assert worst > ATOL_PER_CELL_PEOPLE * 1e3, (
         f"a one-cell shift only moved the worst cell by {worst:.3e} people — the oracle "
@@ -914,7 +940,7 @@ def test_off_frame_allocates_a_geographic_source(tmp_path: Path) -> None:
 
     path, _transform, _hole, dense = _worldpop_style_raster(tmp_path)
 
-    cells, observations, _ = _run(
+    cells, values, _ = _run(
         tmp_path,
         box(*dense),
         source_path=path,
@@ -922,10 +948,7 @@ def test_off_frame_allocates_a_geographic_source(tmp_path: Path) -> None:
     )
     grid = get_grid(GRID_NAME)
 
-    assert {o.lineage_json["allocation"] for o in observations} == {
-        "off_frame_coverage_fraction"
-    }
-    allocated = math.fsum(o.value_numeric or 0.0 for o in observations)
+    allocated = math.fsum(o or 0.0 for o in values)
     assert allocated > 0.0, "an empty AOI would make this vacuous"
 
     footprints = [
@@ -970,7 +993,7 @@ def test_off_frame_per_cell_oracle_on_a_geographic_source(tmp_path: Path) -> Non
     """
     path, transform, _hole, dense = _worldpop_style_raster(tmp_path)
 
-    cells, observations, _ = _run(
+    cells, people, _ = _run(
         tmp_path,
         box(*dense),
         source_path=path,
@@ -999,7 +1022,7 @@ def test_off_frame_per_cell_oracle_on_a_geographic_source(tmp_path: Path) -> Non
         for c in cells
     ]
     expected = _brute_force_coverage_sums(converged, values, transform)
-    got = np.array([o.value_numeric or 0.0 for o in observations], dtype="float64")
+    got = np.array([p or 0.0 for p in people], dtype="float64")
 
     linf = float(np.abs(got - expected).max())
     assert linf <= ATOL_PER_CELL_PEOPLE, (
@@ -1011,7 +1034,7 @@ def test_off_frame_per_cell_oracle_on_a_geographic_source(tmp_path: Path) -> Non
 
 @pytest.mark.unit
 def test_off_frame_coverage_accounting_holds_in_the_degree_plane(
-    tmp_path: Path,
+    tmp_path: Path, allocations: list[Any]
 ) -> None:
     """The ``count(coverage_weight=area_cartesian)`` -> valid/nodata -> pixel chain, on a
     source where a degree is not a metre.
@@ -1032,12 +1055,7 @@ def test_off_frame_coverage_accounting_holds_in_the_degree_plane(
     # Straddle the hole's north-west corner: some cells all-valid, some part NoData.
     aoi = box(lon_w - 0.012, lat_n - 0.012, lon_w + 0.012, lat_n + 0.012)
 
-    _cells, observations, _ = _run(
-        tmp_path,
-        aoi,
-        source_path=path,
-        dataset_id=f"custom:{'a' * 64}",
-    )
+    _run(tmp_path, aoi, source_path=path, dataset_id=f"custom:{'a' * 64}")
 
     lat_mid = lat_n
     geod = pyproj.Geod(ellps="WGS84")
@@ -1046,26 +1064,23 @@ def test_off_frame_coverage_accounting_holds_in_the_degree_plane(
     expected = (100.0 / px_lon_m) * (100.0 / px_lat_m)
 
     interior = [
-        o
-        for o in observations
-        if o.lineage_json["outside_pixels"] < 1e-9
-        and o.lineage_json["nodata_pixels"] < 1e-9
+        o for o in allocations if o.outside_pixels < 1e-9 and o.nodata_pixels < 1e-9
     ]
     assert len(interior) > 50, f"only {len(interior)} all-valid cells — AOI too small"
     for obs in interior:
-        assert obs.lineage_json["valid_pixels"] == pytest.approx(expected, rel=0.02), (
-            f"a fully valid cell covers {obs.lineage_json['valid_pixels']} source pixels; "
+        assert obs.valid_pixels == pytest.approx(expected, rel=0.02), (
+            f"a fully valid cell covers {obs.valid_pixels} source pixels; "
             f"a 100 m cell over a {px_lon_m:.1f} x {px_lat_m:.1f} m pixel covers "
             f"{expected:.4f}. The degree-plane area chain is not measuring pixels."
         )
 
-    holed = [o for o in observations if o.lineage_json["nodata_pixels"] > 1e-9]
+    holed = [o for o in allocations if o.nodata_pixels > 1e-9]
     assert len(holed) > 5, (
         f"only {len(holed)} cells see the NoData hole — the accounting is unexercised, "
         "which is exactly how `nodata_area = 0.0` shipped green"
     )
     for obs in holed:
-        total = obs.lineage_json["valid_pixels"] + obs.lineage_json["nodata_pixels"]
+        total = obs.valid_pixels + obs.nodata_pixels
         assert total == pytest.approx(expected, rel=0.02), (
             f"valid+nodata = {total} but the cell covers {expected:.4f} pixels — the "
             "NoData portion is not being accounted against the same denominator"
@@ -1097,10 +1112,10 @@ def test_canonical_honours_a_mask_band_source(
         mask_pixel=_EDGE_CASE_PIXEL,
     )
     aoi = _off_phase_aoi(transform)
-    _, base_observations, _ = _run(tmp_path, aoi, source_path=base)
-    _, masked_observations, _ = _run(tmp_path, aoi, source_path=masked)
+    _, base_values, _ = _run(tmp_path, aoi, source_path=base)
+    _, masked_values, _ = _run(tmp_path, aoi, source_path=masked)
 
-    removed = _total(base_observations) - _total(masked_observations)
+    removed = _total(base_values) - _total(masked_values)
     assert removed == pytest.approx(float(values[_EDGE_CASE_PIXEL]), rel=RTOL_OFF_FRAME)
 
 
@@ -1130,12 +1145,10 @@ def test_canonical_applies_scale_metadata(
         nodata_pixel=_EDGE_CASE_PIXEL,
     )
     aoi = _off_phase_aoi(transform)
-    _, base_observations, _ = _run(tmp_path, aoi, source_path=base)
-    _, scaled_observations, _ = _run(tmp_path, aoi, source_path=scaled)
+    _, base_values, _ = _run(tmp_path, aoi, source_path=base)
+    _, scaled_values, _ = _run(tmp_path, aoi, source_path=scaled)
 
-    assert _total(scaled_observations) == pytest.approx(
-        _total(base_observations) * 0.5, rel=1e-12
-    )
+    assert _total(scaled_values) == pytest.approx(_total(base_values) * 0.5, rel=1e-12)
 
 
 @pytest.mark.unit
@@ -1159,9 +1172,9 @@ def test_the_two_paths_remove_the_same_masked_pixel(tmp_path: Path) -> None:
             mask_pixel=_EDGE_CASE_PIXEL,
         )
         aoi = _off_phase_aoi(transform)
-        _, base_observations, _ = _run(tmp_path, aoi, source_path=base)
-        _, masked_observations, _ = _run(tmp_path, aoi, source_path=masked)
-        deltas.append(_total(base_observations) - _total(masked_observations))
+        _, base_values, _ = _run(tmp_path, aoi, source_path=base)
+        _, masked_values, _ = _run(tmp_path, aoi, source_path=masked)
+        deltas.append(_total(base_values) - _total(masked_values))
 
     aligned, off_frame = deltas
     assert off_frame == pytest.approx(aligned, rel=RTOL_OFF_FRAME), (
@@ -1244,12 +1257,12 @@ def test_infinity_is_missing_data_on_both_paths(
         inf_pixel=_EDGE_CASE_PIXEL,
     )
     aoi = _off_phase_aoi(transform)
-    _, base_observations, _ = _run(tmp_path, aoi, source_path=base)
-    _, inf_observations, _ = _run(tmp_path, aoi, source_path=infinite)
+    _, base_values, _ = _run(tmp_path, aoi, source_path=base)
+    _, inf_values, _ = _run(tmp_path, aoi, source_path=infinite)
 
-    removed = _total(base_observations) - _total(inf_observations)
+    removed = _total(base_values) - _total(inf_values)
     assert removed == pytest.approx(float(values[_EDGE_CASE_PIXEL]), rel=RTOL_OFF_FRAME)
-    assert math.isfinite(_total(inf_observations))
+    assert math.isfinite(_total(inf_values))
 
 
 # ---- lattice membership --------------------------------------------
@@ -1399,7 +1412,7 @@ def test_membership_does_not_depend_on_how_empty_ground_is_encoded(
 @pytest.mark.unit
 @pytest.mark.parametrize("overhang", ["west", "north"])
 def test_aligned_cells_off_the_window_edge_come_back_empty_not_slabbed(
-    tmp_path: Path, overhang: str
+    tmp_path: Path, overhang: str, allocations: list[Any]
 ) -> None:
     """A cell with no source pixels under it must slice to nothing, not wrap the window.
 
@@ -1443,7 +1456,7 @@ def test_aligned_cells_off_the_window_edge_come_back_empty_not_slabbed(
         origin_x + 1_000.0, origin_y - 5_000.0, origin_x + 5_000.0, origin_y - 1_000.0
     )
 
-    cells, observations, _ = _run(
+    cells, values, _ = _run(
         tmp_path,
         sops.transform(to_4326, acquisition),
         source_path=path,
@@ -1451,16 +1464,16 @@ def test_aligned_cells_off_the_window_edge_come_back_empty_not_slabbed(
     )
 
     bogus = [
-        (c.attributes_json["row"], c.attributes_json["col"], o.value_numeric)
-        for c, o in zip(cells, observations, strict=True)
-        if o.value_numeric is not None and o.value_numeric > 1.0
+        (c.attributes_json["row"], c.attributes_json["col"], o)
+        for c, o in zip(cells, values, strict=True)
+        if o is not None and o > 1.0
     ]
     assert not bogus, (
         f"{len(bogus)} of {len(cells)} cells hold more than one pixel's worth of people "
         f"on an all-ones k=1 raster (max {max(v for *_, v in bogus)}) — the block slice "
         f"wrapped: {bogus[:3]}"
     )
-    worst = min(o.lineage_json["outside_pixels"] for o in observations)
+    worst = min(o.outside_pixels for o in allocations)
     assert worst >= 0, (
         f"outside_pixels went to {worst}: a block covered MORE than it was asked for, "
         "which lets the `outside > 0` extent guard pass on a short read"
@@ -1564,10 +1577,12 @@ def test_a_coarse_cell_brings_the_people_its_pixels_put_inside_the_region(
     totals: dict[str, float] = {}
     by_area: dict[str, float] = {}
     for grid_name in ("g1_mollweide_100m", "g1_mollweide_1000m"):
-        cells, observations, _ = _run(
+        cells, values, _ = _run(
             tmp_path, acquisition, analysis, active_grid_name=grid_name
         )
-        population = {o.feature_id: o.value_numeric or 0.0 for o in observations}
+        population = {
+            c.id: value or 0.0 for c, value in zip(cells, values, strict=True)
+        }
         totals[grid_name] = math.fsum(
             population[c.id] * c.attributes_json["analysis_region_overlap_fraction"]
             for c in cells
@@ -1646,15 +1661,17 @@ def test_derive_emits_canonical_batch(tmp_path: Path) -> None:
     assert manifest["allocation_id"]
     assert manifest["audit"]["passed"] is True
     assert manifest["runtime_versions"]["exactextract"]
-    assert {
-        observation.lineage_json["allocation_id"] for observation in batch.observations
-    } == {manifest["allocation_id"]}
+    [layer] = batch.grid_layers
+    assert layer.attribute_key == "population_total"
+    assert layer.lineage_json["allocation_id"] == manifest["allocation_id"]
 
     columnar = RasterGridLoader().derive_columnar(ctx, upstreams)
     assert isinstance(columnar, ColumnarCuratedBatch)
     materialized = columnar.materialize()
     assert materialized.features == batch.features
-    assert materialized.observations == batch.observations
+    assert grid_rows(columnar)[1] == [
+        None if math.isnan(v) else v for v in layer.values.tolist()
+    ]
     assert materialized.relationships == batch.relationships
     assert materialized.details_json == batch.details_json
 
@@ -1748,7 +1765,7 @@ def test_ladder_grain_aligned_block_sum_conserves_exactly(
     dropped, duplicated or misindexed at that grain."""
     grid = get_grid(grid_name)
     k = int(round(grid.cell_size_m / 100.0))
-    cells, observations, _ = _run(
+    cells, values, _ = _run(
         tmp_path, _aoi_4326(size_m=4000.0), active_grid_name=grid_name
     )
 
@@ -1766,7 +1783,7 @@ def test_ladder_grain_aligned_block_sum_conserves_exactly(
             block = src.read(1, window=((r0, r0 + k), (c0, c0 + k)))
             source_total += float(np.where(block == src.nodata, 0.0, block).sum())
 
-    allocated = sum(obs.value_numeric or 0.0 for obs in observations)
+    allocated = sum(obs or 0.0 for obs in values)
     assert allocated == pytest.approx(source_total, rel=1e-12)
     assert allocated > 0.0, "a zero-population AOI would make this test vacuous"
 
@@ -1787,7 +1804,7 @@ def test_ladder_grain_off_frame_conserves_within_tolerance(
     _, baseline_obs, _ = _run(tmp_path, aoi, source_path=path)
     _, ladder_obs, _ = _run(tmp_path, aoi, source_path=path, active_grid_name=grid_name)
 
-    baseline = sum(obs.value_numeric or 0.0 for obs in baseline_obs)
-    ladder = sum(obs.value_numeric or 0.0 for obs in ladder_obs)
+    baseline = sum(obs or 0.0 for obs in baseline_obs)
+    ladder = sum(obs or 0.0 for obs in ladder_obs)
     assert baseline > 0.0
     assert ladder == pytest.approx(baseline, rel=10 * RTOL_OFF_FRAME)

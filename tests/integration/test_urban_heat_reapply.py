@@ -302,18 +302,14 @@ def test_a_method_change_leaves_no_layer_of_the_old_one(
     offline(monkeypatch)
     _apply(backends, tmp_path, "open")
     values = _current_values(project_backend)
-    people = project_backend.observation.list_current_values(
-        attribute_key="population_total", feature_type_slug="grid_cell"
-    )
+    people = project_backend.grid_layers.values("population_total")
     for slug in HEAT_FEATURE_TYPES:
         project_backend.feature.retire_current_features_of_type(slug)
 
     assert _retire_heat_of_other_method(project_backend, "legacy_ee") is True
-    assert project_backend.grid_layers.keys() == []
-    assert _current_values(project_backend) == {}
-    assert people and people == project_backend.observation.list_current_values(
-        attribute_key="population_total", feature_type_slug="grid_cell"
-    )
+    assert project_backend.grid_layers.keys() == ["population_total"]
+    assert people and people == project_backend.grid_layers.values("population_total")
+    assert {key for _, key in _current_values(project_backend)} == {"population_total"}
 
     _apply(backends, tmp_path, "open-again")
     assert _current_values(project_backend) == values

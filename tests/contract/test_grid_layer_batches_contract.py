@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from dataclasses import fields
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -13,6 +14,7 @@ from uuid import uuid4
 import pytest
 
 from ghsci.loaders import LoaderRunner, loader_registry, source_loader
+from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.performance import TaskPerformanceRecorder, bind_task_performance
@@ -20,7 +22,7 @@ from ghsci.storage.ids import FeatureId, RunId, new_row_id
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
-from tests._support.grid import grid_source, layer_write, write_grid
+from tests._support.grid import grid_batch, grid_source, layer_write, write_grid
 
 pytestmark = pytest.mark.contract
 
@@ -165,54 +167,60 @@ def _rows(backend: Any, type_slug: str) -> dict[str, float | None]:
     }
 
 
-def test_a_grid_value_cannot_be_a_row(backend: Any, places: Places) -> None:
+def test_no_observation_on_the_grid_is_accepted(backend: Any, places: Places) -> None:
     on_region = _number(backend, places.region, "ndvi_mean")
-    on_square = _number(backend, places.squares[1], "lst_c")
-    with pytest.raises(ValueError, match="lst_c"):
-        backend.apply_curated_write_batch(
-            CuratedWriteBatch(observations=[on_region, on_square])
-        )
+    for key in ("lst_c", "population_total"):
+        on_square = _number(backend, places.squares[1], key)
+        with pytest.raises(ValueError, match=key):
+            backend.apply_curated_write_batch(
+                CuratedWriteBatch(observations=[on_region, on_square])
+            )
     assert _rows(backend, "region") == _rows(backend, "grid_cell") == {}
 
     # A square the same batch brings is a square too.
-    [old] = [
-        s
-        for s in backend.feature.list_current_features(feature_type_slug="grid_cell")
-        if s.id == places.squares[0]
-    ]
-    square = FeatureWrite(
-        id=FeatureId(new_row_id()),
-        feature_type_id=old.feature_type_id,
-        type_slug="grid_cell",
-        source_id=old.source_id,
-        ingestion_run_id=old.ingestion_run_id,
-        geometry_wkb_hex=_POLY_WKB_HEX,
-        source_record_ref="new",
-        valid_from=datetime.now(UTC),
-    )
-    with pytest.raises(ValueError, match="utfvi"):
+    squares = grid_batch(backend, {"new": (0, 0)}).materialize()
+    [new] = squares.features
+    with pytest.raises(ValueError, match="population_total"):
         backend.apply_curated_write_batch(
-            CuratedWriteBatch(
-                features=[square], observations=[_number(backend, square.id, "utfvi")]
+            squares.model_copy(
+                update={"observations": [_number(backend, new.id, "population_total")]}
             )
         )
+
+    # The columnar form has nowhere to put one.
+    assert "observations" not in {f.name for f in fields(ColumnarCuratedBatch)}
 
     # The same key elsewhere is a row, as ever.
     backend.apply_curated_write_batch(CuratedWriteBatch(observations=[on_region]))
     assert _rows(backend, "region") == {"ndvi_mean": 1.0}
 
 
-def test_population_is_still_a_row(backend: Any, places: Places) -> None:
-    people = _number(backend, places.squares[0], "population_total", 12.0)
-    backend.apply_curated_write_batch(CuratedWriteBatch(observations=[people]))
-    assert _rows(backend, "grid_cell") == {"population_total": 12.0}
+@pytest.mark.parametrize("columnar", [True, False])
+def test_layers_land_under_the_ids_their_squares_were_stored_with(
+    backend: Any, columnar: bool
+) -> None:
+    """A batch names its squares by ids of its own; a square that changed is stored
+    under another."""
 
-    backend.apply_curated_write_batch(
-        CuratedWriteBatch(
-            retired_observation_scopes=[("grid_cell", "population_total")]
+    def write(cells: dict[str, tuple[int, int]], people: list[float | None]) -> Any:
+        batch = grid_batch(backend, cells)
+        given = dict(zip(batch.features.ids, people, strict=True))
+        batch.grid_layers.append(layer_write(backend, "population_total", given))
+        return backend.apply_curated_write_batch(
+            batch if columnar else batch.materialize()
         )
-    )
-    assert _rows(backend, "grid_cell") == {}
+
+    write({"a": (0, 0), "b": (0, 1)}, [1.0, 2.0])
+    applied = write({"a": (0, 0), "b": (0, 2)}, [3.0, None])
+
+    stored = {
+        s.source_record_ref: s.id
+        for s in backend.feature.list_current_features(feature_type_slug="grid_cell")
+    }
+    want = {stored["a"]: 3.0, stored["b"]: None}
+    layers = backend.grid_layers
+    assert layers.values("population_total", include_nulls=True) == want
+    assert applied["grid_layers"] == {"population_total": want}
 
 
 def test_retiring_a_key_on_the_grid_leaves_the_others(

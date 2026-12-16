@@ -140,9 +140,9 @@ class PostgresProjectBackend:
         """Nothing to close. The connections belong to the pool, which belongs
         to the global backend."""
 
-    def apply_curated_write_batch(self, batch: Any) -> Mapping[str, list[Any]]:
-        """Features, observations and relationships from one loader step, applied
-        as one unit.
+    def apply_curated_write_batch(self, batch: Any) -> Mapping[str, Any]:
+        """Features, observations, relationships and grid layers from one loader
+        step, applied as one unit.
 
         The row-form composition is SHARED with the DuckDB backend
         (``ghsci.storage.curated_batch.apply_row_batch``) — the ordering is
@@ -155,21 +155,19 @@ class PostgresProjectBackend:
 
         from ghsci.loaders.columnar import ColumnarCuratedBatch
         from ghsci.storage.curated_batch import (
+            apply_grid,
             apply_row_batch,
-            record_grid,
-            writes_grid,
         )
         from ghsci_server.storage_postgres.columnar_apply import apply_columnar_batch
 
-        applied: Mapping[str, list[Any]]
+        applied: Mapping[str, Any]
         try:
             with self.unit_of_work():
                 if isinstance(batch, ColumnarCuratedBatch):
                     applied = apply_columnar_batch(self, batch)
                 else:
                     applied = apply_row_batch(self, batch)
-                if writes_grid(batch):
-                    record_grid(self, batch)
+                applied = apply_grid(self, batch, applied)
         except UniqueViolation as exc:
             # Migration 0016. A partition reports its own index name, so the
             # key in the detail is what identifies the invariant.

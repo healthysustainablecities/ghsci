@@ -75,7 +75,7 @@ class RasterGridLoaderParams(BaseModel):
     """Validated input for ``RasterGridLoader``.
 
     The selected ``grid_method`` defines cell geometry and identity. Every mode
-    emits EPSG:4326 ``grid_cell`` features plus numeric observations, with
+    emits EPSG:4326 ``grid_cell`` features and their values as a grid layer, with
     analysis-boundary weighting stored separately from the full-cell value.
     """
 
@@ -182,8 +182,8 @@ class RasterGridLoaderParams(BaseModel):
     - ``"zero"``: NoData means zero population. Valid **only** where the product's
       documentation says so — cite it in the preset. The shipped population presets
       set this.
-    - ``"missing"``: NoData means unknown. The cell is emitted with a *null* population
-      observation, which makes the regional aggregate raise rather than quietly
+    - ``"missing"``: NoData means unknown. The cell is emitted with a *null* population,
+      which makes the regional aggregate raise rather than quietly
       understate itself.
 
     Under ``"zero"`` and ``"missing"`` the cell is still **emitted**, with its
@@ -221,8 +221,8 @@ class RasterGridLoaderParams(BaseModel):
     grid indicators."""
 
     threshold: Threshold = Threshold()
-    """Minimum-value filter on the cell's stamped value (the
-    ``attribute_key`` observation, e.g. ``population_total``). Applied in
+    """Minimum-value filter on the cell's value (its ``attribute_key`` in the grid's
+    layer, e.g. ``population_total``). Applied in
     the ingestion Filter phase (``loaders/filters.py``), NOT during the
     pixel read — the grid is built complete, then sub-threshold cells are
     dropped. ``enabled=False`` (default) keeps every cell."""
@@ -458,10 +458,9 @@ class RasterGridLoaderParams(BaseModel):
             if self.threshold.enabled:
                 raise ValueError(
                     "grid_method='canonical' does not support an ingestion threshold. "
-                    "Canonical feature content is required to be dataset-independent, so "
-                    "the cell value is not stamped into attributes_json — the Filter "
-                    "phase would find nothing to compare and silently fall back to its "
-                    "on_missing policy instead of thresholding. Curated canonical grids "
+                    "Which cells a canonical grid has is required to be "
+                    "dataset-independent, and a threshold would drop cells by their "
+                    "values. Curated canonical grids "
                     "are complete by contract; filter for VISUALISATION downstream "
                     "(settings.population.threshold)."
                 )
@@ -616,13 +615,12 @@ def _lattice_cover_bbox(
 
 
 class RasterGridExpectations(ExpectationSet):
-    """At least one cell + one observation, else the run is empty
+    """At least one cell, else the run is empty
     (region doesn't intersect raster, or filter is too strict).
     The relationship floor is independent: buffered acquisition cells outside the
     analysis region intentionally have no containment edge."""
 
     expected_min_features: int = 1
-    expected_min_observations: int = 1
     expected_min_relationships: int = 1
 
 
@@ -639,18 +637,18 @@ class RasterGridExpectations(ExpectationSet):
 )
 class RasterGridLoader:
     """Allocate a raster onto the configured analysis grid and emit cells,
-    observations, and analysis-region containment edges."""
+    the layer of their values, and analysis-region containment edges."""
 
     @staticmethod
     def build_filters(params: dict[str, Any]) -> list[FeatureFilter]:
-        """Filter phase: drop cells whose value (stamped under ``attribute_key``,
-        e.g. ``population_total``) is below the configured threshold. Off by
+        """Filter phase: drop cells whose value (under ``attribute_key``, e.g.
+        ``population_total``, in the batch's layer) is below the configured threshold. Off by
         default — the grid is complete unless an operator enables it."""
         p = RasterGridLoaderParams.model_validate(params)
         if not p.threshold.enabled:
             return []
-        # Raster-pixel compatibility mode compares the same rounded value that was
-        # stamped. Other allocation modes reject round_value because it breaks
+        # Raster-pixel compatibility mode compares the same rounded value that is
+        # stored. Other allocation modes reject round_value because it breaks
         # conservation.
         return [
             ThresholdFilter(p.attribute_key, p.threshold, round_value=p.round_value)
@@ -1244,14 +1242,7 @@ class RasterGridLoader:
         from ghsci.roi._geometry import AnalysisRegionOverlap
 
         attributes = batch.features.attributes_json
-        people = np.zeros(len(attributes), dtype="float64")
-        if batch.observations is not None:
-            for i, value in zip(
-                batch.observations.feature_idx,
-                batch.observations.value_numeric,
-                strict=True,
-            ):
-                people[int(i)] = 0.0 if value is None else float(value)
+        people = np.nan_to_num(batch.grid_layers[0].values)
         fractions = [float(a["analysis_region_area_fraction"]) for a in attributes]
         split = [
             i

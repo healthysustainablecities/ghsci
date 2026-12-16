@@ -351,20 +351,20 @@ class DuckdbProjectBackend:
         )
         self.serving: ServingRepository = DuckdbServingRepository(connection)
 
-    def apply_curated_write_batch(self, batch: Any) -> Mapping[str, list[Any]]:
+    def apply_curated_write_batch(self, batch: Any) -> Mapping[str, Any]:
         """Apply a ``CuratedWriteBatch`` (row or columnar form) atomically.
 
         Per ``05_DATA_PIPELINE.md`` "CuratedWriteBatch with
-        relationships": features + observations + relationships
-        produced by one loader step are written in a single
+        relationships": features, observations, relationships and grid
+        layers produced by one loader step are written in a single
         transaction. The reentrant ``atomic()`` lets each underlying
         repo method keep its own atomic guard while this composer
         owns the outer commit/rollback.
         """
         from ghsci.loaders.columnar import ColumnarCuratedBatch
         from ghsci.storage.curated_batch import (
+            apply_grid,
             apply_row_batch,
-            record_grid,
             writes_grid,
         )
         from ghsci.storage.duckdb.columnar_apply import apply_columnar_batch
@@ -373,7 +373,7 @@ class DuckdbProjectBackend:
         columnar = isinstance(batch, ColumnarCuratedBatch)
         # The shared row composer runs under unit_of_work(), which delegates to
         # the same reentrant atomic() as the columnar apply, so the cell check
-        # below rolls back with the write it refuses, and the grid's record with both.
+        # below rolls back with the write it refuses, and the grid's part with both.
         with atomic(self._con):
             applied = (
                 apply_columnar_batch(self._con, batch)
@@ -382,8 +382,7 @@ class DuckdbProjectBackend:
             )
             if writes_grid(batch):
                 _refuse_two_current_cells_per_key(self._con)
-                record_grid(self, batch)
-        return applied
+            return apply_grid(self, batch, applied)
 
     def unit_of_work(self) -> AbstractContextManager[None]:
         """Application-level Unit of Work over this project DB (delegates to the

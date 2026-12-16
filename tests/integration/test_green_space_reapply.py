@@ -31,7 +31,6 @@ from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.orchestration import Orchestrator
 from ghsci.orchestration.resolver.apply_provisioning import Provisioned, provision_apply
 from ghsci.settings.green_space import GreenSpaceConfig
-from ghsci.storage.grid_layers import is_grid_layer
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.input_generation import feature_term, observation_term
 from ghsci.storage.interfaces.feature import FeatureWrite
@@ -323,7 +322,7 @@ def test_a_new_scene_rebuilds_what_reuse_would_otherwise_keep(
     assert applies[1].details_json["scene_ids"] == ["S2A_a", "S2B_b"]
     after = _current_rows(project_backend)
     assert after["green"] and after["green"] != before["green"]
-    assert len(after["grid"]) == 2
+    assert len(after["grid"]) == 3  # with the population
     assert after["grid"] != before["grid"]
     assert after["layer"] != before["layer"]
     assert after["features"] == before["features"]
@@ -429,10 +428,11 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
     # No custom areas in this project, so none of their green_share; the grid's are
     # layers.
     written = {
-        s for s in OBSERVATION_SCOPES if s[0] != "custom_area" and not is_grid_layer(*s)
+        s for s in OBSERVATION_SCOPES if s[0] not in ("custom_area", "grid_cell")
     }
     assert scopes == written
-    assert len(built["grid"]) == 2
+    people = [k for k in built["grid"] if k.startswith("population_total:")]
+    assert len(built["grid"]) == 3 and len(people) == 1
     assert planned() == {"green_cover_pct", "grid_green_cover_pct"}
     generations = _generations(project_backend)
     applies = _count_applies(project_backend, monkeypatch)
@@ -441,7 +441,7 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
     # current, and what read those rows sees them move.
     _apply(backends, park_loader, tmp_path, _YEAR_2024, "nothing")
     assert [a.details_json["outcome"] for a in applies] == outcomes
-    assert _kept(project_backend) == {**built, "green": [], "grid": []}
+    assert _kept(project_backend) == {**built, "green": [], "grid": people}
     empty = _generations(project_backend)
     assert {g[:2] for g in set(empty) - set(generations)} == {
         observation_term(*scope) for scope in written
@@ -467,7 +467,7 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
     applies.clear()
     _apply(backends, park_loader, tmp_path, _YEAR_2024, "nothing-again")
     assert [a.details_json["outcome"] for a in applies] == outcomes
-    assert _kept(project_backend) == {**built, "green": [], "grid": []}
+    assert _kept(project_backend) == {**built, "green": [], "grid": people}
     assert planned() == set()
 
     # The scenes come: the same year writes them.

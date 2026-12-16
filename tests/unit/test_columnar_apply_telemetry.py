@@ -22,15 +22,12 @@ def test_stage_spans_preserve_apply_behavior(monkeypatch, failure: bool) -> None
             connection=lambda: nullcontext(connection),
         ),
     )
-    features, observations, relationships = [object()], [object()], [object()]
+    features, relationships = [object()], [object()]
     monkeypatch.setattr(
         apply, "_apply_features", Mock(return_value=(["id"], features, False, []))
     )
     monkeypatch.setattr(
         apply, "_retire_dependents_of_retired_features", Mock(return_value=[])
-    )
-    monkeypatch.setattr(
-        apply, "_apply_observations", Mock(return_value=(observations, False))
     )
     writer = Mock(return_value=(relationships, False))
     error = RuntimeError("write failed")
@@ -39,7 +36,7 @@ def test_stage_spans_preserve_apply_behavior(monkeypatch, failure: bool) -> None
     monkeypatch.setattr(apply, "_apply_relationships", writer)
     generations = Mock()
     monkeypatch.setattr(apply, "bump_generations", generations)
-    batch = SimpleNamespace(observations=None, relationships=None)
+    batch = SimpleNamespace(relationships=None)
     recorder = TaskPerformanceRecorder()
     with bind_task_performance(recorder):
         if failure:
@@ -49,15 +46,10 @@ def test_stage_spans_preserve_apply_behavior(monkeypatch, failure: bool) -> None
             generations.assert_not_called()
         else:
             result = apply.apply_columnar_batch(backend, batch)
-            assert result == {
-                "features": features,
-                "observations": observations,
-                "relationships": relationships,
-            }
+            assert result == {"features": features, "relationships": relationships}
             generations.assert_called_once_with(connection, "project", [])
     assert set(recorder.snapshot().phases) == {
         "persist_curated.features",
         "persist_curated.retire_dependents",
-        "persist_curated.observations",
         "persist_curated.relationships",
     }

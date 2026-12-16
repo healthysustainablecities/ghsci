@@ -49,6 +49,7 @@ from ghsci.loaders.types import (
     CuratedWriteBatch,
     ExpectationSet,
     LoaderContext,
+    grid_layer,
 )
 from ghsci.storage.grid_layers import GridLayerWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
@@ -216,15 +217,13 @@ class GreennessLoader:
         on_cells = slice(len(spaces), len(spaces) + len(cells))
 
         def layer_of(attribute: str, stat: str, unit: str) -> GridLayerWrite:
-            values = stats[stat][on_cells]
-            return GridLayerWrite(
-                attribute_key=attribute,
+            return grid_layer(
+                ctx,
+                attribute,
                 unit=unit,
-                lineage_json=lineage,
-                source_id=ctx.source_id,
-                ingestion_run_id=ctx.ingestion_run_id,
+                lineage=lineage,
                 feature_ids=cell_ids,
-                values=np.where(np.isfinite(values), values, np.nan),
+                values=stats[stat][on_cells],
             )
 
         out: list[ObservationWrite] = []

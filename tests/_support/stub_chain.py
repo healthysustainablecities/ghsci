@@ -172,6 +172,7 @@ def stub_loader_chain(
                         ingestion_run_id=ctx.ingestion_run_id,
                         geometry_wkb_hex=_POLY_WKB_HEX,
                         source_record_ref=f"cell_{i}",
+                        attributes_json={"row": 0, "col": i},
                         valid_from=datetime.now(UTC),
                     )
                     for i in range(3)

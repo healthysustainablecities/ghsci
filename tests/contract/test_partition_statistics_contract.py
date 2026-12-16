@@ -24,14 +24,14 @@ from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
-import numpy as np
 import pytest
 
 from ghsci.loaders.columnar import (
     ColumnarCuratedBatch,
     ColumnarFeatures,
-    ColumnarObservations,
 )
+from ghsci.loaders.types import CuratedWriteBatch
+from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import open_backend, open_project
 
 pytestmark = pytest.mark.contract
@@ -50,7 +50,7 @@ def _reltuples(handle: Any, table: str) -> float:
 
 
 def _cell_batch(handle: Any, n: int) -> ColumnarCuratedBatch:
-    """One uniform grid-cell batch with its population observations."""
+    """One uniform batch of places."""
     ftype = handle.feature_type.upsert_feature_type(
         type_slug="cell", name="Cell", geometry_family="point"
     )
@@ -72,17 +72,6 @@ def _cell_batch(handle: Any, n: int) -> ColumnarCuratedBatch:
             attributes_json=[{} for _ in range(n)],
             feature_type_id=ftype.id,
             type_slug="cell",
-            source_id=source.id,
-            ingestion_run_id=handle.contract_ingestion_run_id,
-            valid_from=now,
-        ),
-        observations=ColumnarObservations(
-            feature_idx=np.arange(n, dtype=np.int64),
-            value_numeric=[1.0] * n,
-            quality_flag=["ok"] * n,
-            lineage_json=[{"band": 1}] * n,
-            attribute_key="population_total",
-            unit="people",
             source_id=source.id,
             ingestion_run_id=handle.contract_ingestion_run_id,
             valid_from=now,
@@ -132,6 +121,23 @@ def test_apply_analyzes_partitions_inside_transaction(
                         "SELECT row_security_active('feature'::regclass)"
                     ).fetchone()[0]
             handle.apply_curated_write_batch(batch)
+            handle.apply_curated_write_batch(
+                CuratedWriteBatch(
+                    observations=[
+                        ObservationWrite(
+                            feature_id=fid,
+                            source_id=batch.features.source_id,
+                            ingestion_run_id=batch.features.ingestion_run_id,
+                            attribute_key="share",
+                            value_type="numeric",
+                            value_numeric=1.0,
+                            lineage_json={"band": 1},
+                            valid_from=batch.features.valid_from,
+                        )
+                        for fid in batch.features.ids
+                    ]
+                )
+            )
             # Still inside the transaction: the post-commit ANALYZE has not run,
             # so any statistics here came from the apply itself.
             assert _reltuples(handle, "feature") == n

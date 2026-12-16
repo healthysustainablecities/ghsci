@@ -31,7 +31,6 @@ from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.orchestration.resolver.apply_provisioning import provision_apply
 from ghsci.orchestration.resolver.apply_resolution import planned_loader_classes
-from ghsci.storage.grid_layers import is_grid_layer
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
@@ -422,7 +421,7 @@ def test_retiring_green_observations_takes_its_indicators_out_of_the_run(
     def write(keys: set[str]) -> None:
         # no custom areas in this project: their green_share has no feature
         scopes = {s for s in _observation_inputs(keys) if s[0] in features}
-        layers = {(slug, key) for slug, key in scopes if is_grid_layer(slug, key)}
+        layers = {(slug, key) for slug, key in scopes if slug == "grid_cell"}
         for slug, key in layers:
             write_layer(backend, key, {features[slug].id: 1.0})
         backend.observation.write_current_observations(

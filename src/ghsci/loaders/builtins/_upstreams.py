@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
-from uuid import UUID
 
 import shapely.wkb
 from shapely.geometry.base import BaseGeometry
@@ -78,19 +77,15 @@ def grid_cells(grid_result: LoaderRunResult) -> list[Any]:
 
 
 def grid_cell_ids(grid_result: LoaderRunResult) -> list[FeatureId]:
-    """The ids of the project grid's cells, in the grid's order. A grid written in this
-    run gives them as text, one read back as UUIDs."""
-    return [FeatureId(UUID(str(cell.id))) for cell in grid_cells(grid_result)]
+    """The ids of the project grid's cells, in the grid's order."""
+    return [FeatureId(cell.id) for cell in grid_cells(grid_result)]
 
 
 def population_by_cell(grid_result: LoaderRunResult) -> dict[Any, float]:
-    """Each cell's ``population_total`` observation (the curated contract for a
-    cell's people), by cell id; a cell whose value is null is left out."""
-    return {
-        o.feature_id: float(o.value_numeric)
-        for o in grid_result.applied.get("observations", [])
-        if o.attribute_key == "population_total" and o.value_numeric is not None
-    }
+    """The people of each cell, from the grid's ``population_total`` layer, by cell
+    id; a cell whose value is null is left out."""
+    people = grid_result.applied.get("grid_layers", {}).get("population_total", {})
+    return {fid: value for fid, value in people.items() if value is not None}
 
 
 def grid_raster(grid_result: LoaderRunResult, *, owner: str) -> RasterGridLoaderParams:

@@ -2,8 +2,8 @@
 
 The stripewise path is the retained oracle (itself gated against the scalar
 reference in ``test_raster_grid_loader.py``); the array-ops path must produce
-the SAME triple — features, observations, relationships — field-for-field:
-same order, ids, WKB, values, fractions, areas, lineage. Every configuration
+the SAME features, values and relationships, field-for-field: same order, ids,
+WKB, values, fractions, areas. Every configuration
 axis that changes emit behaviour gets a case: pixel_inclusion, thresholds via
 min_intersection_pct, round_value, and all three nodata policies including
 ``"error"``'s first-offending-pixel determinism.
@@ -23,14 +23,14 @@ import shapely.geometry
 from rasterio.transform import from_origin
 
 from ghsci.loaders.builtins._raster_grid_core import (
-    _iterate_pixels_arrayops,
-    _iterate_pixels_stripewise,
-    iterate_pixels_vectorized,
+    _iterate_pixels_arrayops_columnar,
+    _iterate_pixels_stripewise_columnar,
     iterate_pixels_vectorized_columnar,
 )
 from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
 from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.types import LoaderContext
+from tests._support.grid import grid_rows
 
 
 @pytest.fixture()
@@ -116,7 +116,7 @@ def _run_both(params: RasterGridLoaderParams, tmp: Path):
     ft = UUID(params.feature_type_id)
     region_id = uuid4()
     analysis_id = uuid4()
-    a = _iterate_pixels_stripewise(
+    a = _iterate_pixels_stripewise_columnar(
         ctx,
         params,
         REGION,
@@ -125,7 +125,7 @@ def _run_both(params: RasterGridLoaderParams, tmp: Path):
         analysis_region_polygon_4326=ANALYSIS,
         analysis_region_id=analysis_id,
     )
-    b = _iterate_pixels_arrayops(
+    b = _iterate_pixels_arrayops_columnar(
         ctx,
         params,
         REGION,
@@ -134,17 +134,15 @@ def _run_both(params: RasterGridLoaderParams, tmp: Path):
         analysis_region_polygon_4326=ANALYSIS,
         analysis_region_id=analysis_id,
     )
-    return a, b
+    return grid_rows(a), grid_rows(b)
 
 
 def _assert_identical(a, b) -> None:
     (af, ao, ar), (bf, bo, br) = a, b
     assert len(af) == len(bf) > 0
-    assert len(ao) == len(bo)
+    assert ao == bo
     assert len(ar) == len(br)
     for x, y in zip(af, bf, strict=True):
-        assert x.model_dump() == y.model_dump()
-    for x, y in zip(ao, bo, strict=True):
         assert x.model_dump() == y.model_dump()
     for x, y in zip(ar, br, strict=True):
         assert x.model_dump() == y.model_dump()
@@ -170,13 +168,10 @@ def test_parity_round_value(raster_4326: str, tmp_path: Path) -> None:
     _assert_identical(*[_run_both(_params(raster_4326, round_value=True), tmp_path)][0])
 
 
-def test_parity_missing_policy_null_observations(
-    raster_4326: str, tmp_path: Path
-) -> None:
+def test_parity_missing_policy_null_values(raster_4326: str, tmp_path: Path) -> None:
     a, b = _run_both(_params(raster_4326, nodata_policy="missing"), tmp_path)
     _assert_identical(a, b)
-    flags = {o.quality_flag for o in b[1]}
-    assert "null" in flags  # the NaN hole inside the analysis region surfaced
+    assert None in b[1]  # the NaN hole inside the analysis region surfaced
 
 
 def test_error_policy_same_first_pixel(raster_4326: str, tmp_path: Path) -> None:
@@ -184,7 +179,7 @@ def test_error_policy_same_first_pixel(raster_4326: str, tmp_path: Path) -> None
     ctx = _ctx(params, tmp_path)
     ft = UUID(params.feature_type_id)
     refs: list[str] = []
-    for fn in (_iterate_pixels_stripewise, _iterate_pixels_arrayops):
+    for fn in (_iterate_pixels_stripewise_columnar, _iterate_pixels_arrayops_columnar):
         with pytest.raises(ValueError) as exc:
             fn(
                 ctx,
@@ -237,16 +232,6 @@ def test_dispatcher_routes_non_4326_to_stripewise(
     region_m = shapely.geometry.box(w4326, s4326, e4326, n4326)
     ctx = _ctx(params, tmp_path)
     analysis_id = uuid4()
-    out = iterate_pixels_vectorized(
-        ctx,
-        params,
-        region_m,
-        UUID(params.feature_type_id),
-        uuid4(),
-        analysis_region_polygon_4326=region_m,
-        analysis_region_id=analysis_id,
-    )
-    assert len(out[0]) > 0
     columnar = iterate_pixels_vectorized_columnar(
         ctx,
         params,
@@ -257,4 +242,4 @@ def test_dispatcher_routes_non_4326_to_stripewise(
         analysis_region_id=analysis_id,
     )
     assert isinstance(columnar, ColumnarCuratedBatch)
-    assert columnar.n_features == len(out[0])
+    assert columnar.n_features > 0

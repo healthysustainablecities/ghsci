@@ -3,11 +3,12 @@
 Pipeline phase + Strategy: a loader's Build step produces a ``CuratedWriteBatch``;
 the runner's Filter phase then drops features that fail the layer's configured
 filters, cascading each dropped feature's observations and relationships. The one
-concrete filter, ``ThresholdFilter``, keeps a feature iff a stamped attribute meets
-a minimum. A filterable layer stamps the value it filters on onto the feature's
-``attributes_json`` during Build (grid stamps ``area_km2``/``population_total``,
-open-space ``area_ha``, sample-point ``cell_population``), so this phase never needs
-per-layer code — it reads an attribute and compares.
+concrete filter, ``ThresholdFilter``, keeps a feature iff an attribute meets a
+minimum. A filterable layer stamps the value it filters on onto the feature's
+``attributes_json`` during Build (open-space ``area_ha``, sample-point
+``cell_population``), so this phase never needs per-layer code — it reads an attribute
+and compares. The values of the grid's squares are in the batch's grid layers, and a
+columnar batch shows a filter those as attributes too (``apply_filters_columnar``).
 
 See ``05_DATA_PIPELINE.md`` "Build vs Filter": Build rejects the *invalid* (nodata /
 NaN / empty geometry); Filter removes the *configured-out* (policy thresholds).

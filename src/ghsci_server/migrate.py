@@ -131,8 +131,8 @@ class _Source:
         # migration pass every normal RW open performs, run once here because
         # a read-only connection cannot, and the digest ports (rightly) assume
         # a migrated file. The migrations are not only schema: 0020 deletes the
-        # grid's values, but for the population, and every loader manifest, so
-        # the project asks for a run afterwards. A file that has that table gets
+        # grid's values and every loader manifest, so the project asks for a run
+        # afterwards. A file that has that table gets
         # no write at all, which the byte-identical test pins.
         self._upgrade_schema_if_stale(project_path)
         self._global = duckdb.connect(str(global_path), read_only=True)

@@ -24,16 +24,19 @@ CREATE TABLE curated.grid_input (
     updated_at        TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- The population is still a row per square.
 DELETE FROM curated.observation_lineage WHERE observation_id IN (
     SELECT o.id FROM curated.observation o
     JOIN curated.feature f ON f.id = o.feature_id
-    WHERE f.type_slug = 'grid_cell' AND o.attribute_key <> 'population_total'
+    WHERE f.type_slug = 'grid_cell'
 );
-DELETE FROM curated.observation
-WHERE attribute_key <> 'population_total' AND feature_id IN (
+DELETE FROM curated.observation WHERE feature_id IN (
     SELECT id FROM curated.feature WHERE type_slug = 'grid_cell'
 );
+-- A square's copy of its population.
+UPDATE curated.feature
+SET attributes_json = json_merge_patch(attributes_json, '{"population_total": null}')
+WHERE type_slug = 'grid_cell'
+  AND json_exists(attributes_json, '$.population_total');
 
 -- With its manifest a step would be judged current with no layer stored.
 DELETE FROM catalog.loader_output_manifest;

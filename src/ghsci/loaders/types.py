@@ -7,11 +7,12 @@ these typed values; the loader DAG runner consumes them.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, InstanceOf
 
 from ghsci.domain import SourceUpdateMode
@@ -19,6 +20,7 @@ from ghsci.storage.grid_layers import GridLayerWrite
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
+    FeatureId,
     IngestionRunId,
     ProjectId,
     ScenarioId,
@@ -226,6 +228,29 @@ class LoaderContext(BaseModel):
 
     # Wall-clock at run start; loaders use this for ``valid_from``.
     started_at: datetime
+
+
+def grid_layer(
+    ctx: LoaderContext,
+    attribute_key: str,
+    *,
+    unit: str | None,
+    lineage: dict[str, Any],
+    feature_ids: Sequence[FeatureId],
+    values: Sequence[float | None] | np.ndarray,
+) -> GridLayerWrite:
+    """The layer a loader writes for ``attribute_key``: one value per square of
+    ``feature_ids``, a null where it is ``None`` or not finite."""
+    numbers = np.asarray(values, dtype=np.float64)
+    return GridLayerWrite(
+        attribute_key=attribute_key,
+        unit=unit,
+        lineage_json=lineage,
+        source_id=ctx.source_id,
+        ingestion_run_id=ctx.ingestion_run_id,
+        feature_ids=feature_ids,
+        values=np.where(np.isfinite(numbers), numbers, np.nan),
+    )
 
 
 class ExpectationSet(BaseModel):

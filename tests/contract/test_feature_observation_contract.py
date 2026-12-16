@@ -62,11 +62,13 @@ def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
 _POLY_WKB_HEX = "0103000000010000000500000000000000000000000000000000000000000000000000F03F0000000000000000000000000000F03F000000000000F03F0000000000000000000000000000F03F00000000000000000000000000000000"
 
 
-def _seed(backend: Any) -> tuple[FeatureTypeId, DataSourceId, IngestionRunId]:
+def _seed(
+    backend: Any, type_slug: str = "grid_cell"
+) -> tuple[FeatureTypeId, DataSourceId, IngestionRunId]:
     """Insert the FK ancestors for a feature row."""
     ftype = backend.feature_type.upsert_feature_type(
-        type_slug="grid_cell",
-        name="Grid Cell",
+        type_slug=type_slug,
+        name=type_slug,
         geometry_family="polygon",
     )
     source = backend.source_catalog.register_or_get_source(
@@ -759,7 +761,7 @@ def test_apply_batch_remaps_observations_to_replaced_feature(
     batch boundary must attach the new observation to the actual current row id
     and retire the old observation on the retired feature.
     """
-    ftype, src, run = _seed(project_backend)
+    ftype, src, run = _seed(project_backend, "region")
     provisional = FeatureId(uuid4())
 
     first_feature = _feature_write_with_id(
@@ -769,7 +771,7 @@ def test_apply_batch_remaps_observations_to_replaced_feature(
         feature_id=provisional,
         record_ref="px_1_1",
         attrs={"version": 1},
-    )
+    ).model_copy(update={"type_slug": "region"})
     project_backend.apply_curated_write_batch(
         CuratedWriteBatch(
             features=[first_feature],
@@ -792,7 +794,7 @@ def test_apply_batch_remaps_observations_to_replaced_feature(
         feature_id=provisional,
         record_ref="px_1_1",
         attrs={"version": 2},
-    )
+    ).model_copy(update={"type_slug": "region"})
     applied = project_backend.apply_curated_write_batch(
         CuratedWriteBatch(
             features=[second_feature],
@@ -810,7 +812,7 @@ def test_apply_batch_remaps_observations_to_replaced_feature(
     assert current_feature.id != provisional
 
     values = project_backend.observation.list_current_values(
-        attribute_key="population_total", feature_type_slug="grid_cell"
+        attribute_key="population_total", feature_type_slug="region"
     )
     assert values == {current_feature.id: 2.0}
     # Nothing stays current on the retired feature. The export does not gate on
@@ -1077,27 +1079,22 @@ def test_geoparquet_export_streams_current_layer(
     [feature] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
     )
-    project_backend.observation.write_current_observations(
-        [_obs_write(feature_id=feature.id, src_id=src, run_id=run)]
-    )
     output = tmp_path / "grid.parquet"
 
     project_backend.feature.export_layer_geoparquet(
         type_slug="grid_cell",
         output_path=output,
-        include_observation="population_total",
     )
 
     assert output.read_bytes()[:4] == b"PAR1"
     con = _duckdb.connect()
     con.execute("INSTALL spatial; LOAD spatial")
-    coltype, fid, pop = con.execute(
-        "SELECT typeof(geometry), id, population_total FROM read_parquet(?)",
+    coltype, fid = con.execute(
+        "SELECT typeof(geometry), id FROM read_parquet(?)",
         [str(output)],
     ).fetchone()
     assert coltype.startswith("GEOMETRY")
     assert fid == str(feature.id)
-    assert pop == pytest.approx(100.0)
 
 
 @pytest.mark.contract

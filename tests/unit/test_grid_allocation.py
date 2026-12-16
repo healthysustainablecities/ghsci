@@ -184,11 +184,11 @@ def test_all_nodata_analysis_cell_follows_policy() -> None:
 
 
 @pytest.mark.parametrize(
-    ("policy", "expected_value", "wants_diagnostic"),
-    [("zero", 0.0, False), ("missing", None, False), ("error", None, True)],
+    ("policy", "expected_value"),
+    [("zero", 0.0), ("missing", None), ("error", None)],
 )
 def test_all_nodata_buffer_cell_follows_the_policy_like_an_analysis_cell(
-    policy: str, expected_value: float | None, wants_diagnostic: bool
+    policy: str, expected_value: float | None
 ) -> None:
     """NoData is decided once. A buffer cell the raster covers but holds no valid pixel
     for is what the policy says NoData is: WorldPop's constrained rasters spell
@@ -199,7 +199,6 @@ def test_all_nodata_buffer_cell_follows_the_policy_like_an_analysis_cell(
     got = _alloc([[-200.0, -200.0]], policy=policy, overlap=0.0)
     assert got.value == expected_value
     assert got.nodata_pixels == 2
-    assert (got.diagnostic is not None) is wants_diagnostic
 
 
 def test_all_nodata_buffer_cell_hanging_off_the_raster_stays_unknown() -> None:
@@ -230,8 +229,7 @@ def test_off_frame_all_nodata_buffer_cell_follows_the_policy_too() -> None:
     covered = box(-1, -1, 3, 3)
     assert resolve("zero", covered).value == 0.0
     assert resolve("missing", covered).value is None
-    strict = resolve("error", covered)
-    assert strict.value is None and strict.diagnostic is not None
+    assert resolve("error", covered).value is None
     assert resolve("zero", box(0, 0, 2, 1)).value is None  # hangs off the raster
 
 
@@ -244,17 +242,16 @@ def test_nan_counts_as_nodata_even_without_a_sentinel() -> None:
 
 
 @pytest.mark.parametrize(
-    ("policy", "expected_value", "wants_diagnostic"),
-    [("zero", 10.0, False), ("missing", None, False), ("error", None, True)],
+    ("policy", "expected_value"),
+    [("zero", 10.0), ("missing", None), ("error", None)],
 )
 def test_buffer_only_partial_nodata_follows_the_adr_table(
-    policy: str, expected_value: float | None, wants_diagnostic: bool
+    policy: str, expected_value: float | None
 ) -> None:
-    """A strict policy must NOT fail the run over a buffer-only cell — it records
-    unknown plus a diagnostic."""
+    """A strict policy must NOT fail the run over a buffer-only cell — it is
+    unknown."""
     got = _alloc([[10.0, -200.0]], policy=policy, overlap=0.0)
     assert got.value == expected_value
-    assert (got.diagnostic is not None) is wants_diagnostic
 
 
 # ---- integration with the congruence gate -----------------------------

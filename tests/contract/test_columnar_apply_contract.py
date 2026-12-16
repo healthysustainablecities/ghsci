@@ -232,10 +232,10 @@ def test_terminal_sample_points_skip_applied_row_reconstruction(
     """Indicators consume canonical tables, so terminal rows stay in DuckDB."""
     rows, _digest, extra = _run(backend_kind, tmp_path, "compact", columnar=True)
     assert len(rows) == 16
-    assert extra["applied"] == {
+    assert dict(extra["applied"]) == {
         "features": [],
-        "observations": [],
         "relationships": [],
+        "grid_layers": {},
     }
 
 

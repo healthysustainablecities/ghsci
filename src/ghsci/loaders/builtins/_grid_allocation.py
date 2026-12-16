@@ -59,7 +59,7 @@ if TYPE_CHECKING:
 MAX_MATERIALIZED_GRID_CELLS = 500_000
 """Safety ceiling for list-returning grid strategies.
 
-The loader contract retains a feature, observation, and usually a relationship object
+The loader contract retains a feature, a value, and usually a relationship object
 per cell until one transaction can persist the batch. A measured 25,921-cell canonical
 run retained about 194 MB (~7.5 kB/cell), so the old 2,000,000-cell limit admitted a
 roughly 15 GB result before transient geometry/allocation memory and storage copies.
@@ -104,7 +104,7 @@ def estimate_retained_cells(
 
 @dataclass(frozen=True)
 class CellAllocation:
-    """One cell's aggregated value plus the diagnostics reporting/validation needs.
+    """One cell's aggregated value plus its coverage accounting.
 
     ``value is None`` means *unknown* (``nodata_policy="missing"``, a buffer-only cell
     under a strict policy, or a buffer cell hanging off the raster) — never "zero".
@@ -134,35 +134,22 @@ class CellAllocation:
     #: public value is null under ``nodata_policy="missing"``. Conservation audits
     #: compare this quantity with a reference that excludes NoData identically.
     valid_value: float = 0.0
-    #: Set when a buffer-only cell could not be resolved under a strict policy.
-    diagnostic: str | None = None
 
 
-def _buffer_only_partial_nodata(
-    params: RasterGridLoaderParams, *, record_ref: str, missing_detail: str
-) -> tuple[bool, str | None]:
-    """Policy for a **buffer-only** cell with NoData under it (some or all of it).
+def _buffer_only_partial_nodata(params: RasterGridLoaderParams) -> bool:
+    """Whether a **buffer-only** cell with NoData under it (some or all of it) keeps its
+    computed value.
 
     Shared by both allocators on purpose: this is the one rule where the obvious
     implementation differs from the correct one, so two copies would drift. NoData means
     what ``nodata_policy`` says it means wherever the raster covers the cell, so ``zero``
     keeps what the valid pixels hold (nothing, when none are valid). A buffer cell has no
     analysis-region overlap, so a strict policy must **not** fail the regional ingestion
-    over it: it records "unknown" plus a diagnostic instead, consistent with
+    over it: the cell is unknown instead, consistent with
     ``resolve_partial_nodata_value``, which guards on positive analysis overlap for the
     same reason.
-
-    Returns ``(keep_the_computed_value, diagnostic)``.
     """
-    if params.nodata_policy == "zero":
-        return True, None
-    if params.nodata_policy == "missing":
-        return False, None
-    return False, (
-        f"buffer-only cell {record_ref} {missing_detail}; recorded as unknown rather "
-        f"than failing the run (nodata_policy={params.nodata_policy!r} applies to "
-        "analysis-participating cells)"
-    )
+    return params.nodata_policy == "zero"
 
 
 def _sum_valid(values: Any, valid: Any) -> float:
@@ -243,20 +230,13 @@ def allocate_block(
         # for unsettled land), and `zero` reads it as such wherever the raster covers the
         # cell; only a cell hanging off the raster stays unknown.
         if not participates:
-            keep, diagnostic = (
-                (False, None)
-                if truncated
-                else _buffer_only_partial_nodata(
-                    params, record_ref=record_ref, missing_detail="has no valid pixels"
-                )
-            )
+            keep = not truncated and _buffer_only_partial_nodata(params)
             return CellAllocation(
                 value=0.0 if keep else None,
                 valid_pixels=0,
                 nodata_pixels=nodata_count,
                 outside_pixels=outside,
                 valid_value=0.0,
-                diagnostic=diagnostic,
             )
         value = resolve_partial_nodata_value(
             params,
@@ -308,18 +288,13 @@ def allocate_block(
             valid_value=combined,
         )
 
-    keep, diagnostic = _buffer_only_partial_nodata(
-        params,
-        record_ref=record_ref,
-        missing_detail=f"has {nodata_count} NoData pixels",
-    )
+    keep = _buffer_only_partial_nodata(params)
     return CellAllocation(
         value=combined if keep and not truncated else None,
         valid_pixels=valid_count,
         nodata_pixels=nodata_count,
         outside_pixels=outside,
         valid_value=combined,
-        diagnostic=diagnostic,
     )
 
 
@@ -717,7 +692,6 @@ def _resolve_off_frame_cell(
         value: float | None,
         *,
         valid_value: float = 0.0,
-        diagnostic: str | None = None,
     ) -> CellAllocation:
         """Every return below carries the same coverage accounting, in pixel units."""
         return CellAllocation(
@@ -726,7 +700,6 @@ def _resolve_off_frame_cell(
             nodata_pixels=nodata_area / pixel_area,
             outside_pixels=outside_area / pixel_area,
             valid_value=valid_value,
-            diagnostic=diagnostic,
         )
 
     # 1. Extent shortfall. NOT NoData, and not negotiable for a participating cell.
@@ -749,10 +722,7 @@ def _resolve_off_frame_cell(
         if not participates:
             if truncated:
                 return allocated(None)
-            keep, diagnostic = _buffer_only_partial_nodata(
-                params, record_ref=record_ref, missing_detail="has no valid pixels"
-            )
-            return allocated(0.0 if keep else None, diagnostic=diagnostic)
+            return allocated(0.0 if _buffer_only_partial_nodata(params) else None)
         return allocated(
             resolve_partial_nodata_value(
                 params,
@@ -784,7 +754,6 @@ def _resolve_off_frame_cell(
         return allocated(None if truncated else value, valid_value=value)
 
     # 4. Part valid, part NoData.
-    missing_detail = f"is {nodata_area / in_raster_area:.1%} NoData by area"
     if participates:
         return allocated(
             resolve_partial_nodata_value(
@@ -794,17 +763,17 @@ def _resolve_off_frame_cell(
                 # delete real population from every part-NoData cell.
                 valid_value_sum=value,
                 record_ref=record_ref,
-                detail=f"the source raster {missing_detail} over that cell",
+                detail=(
+                    f"the source raster is {nodata_area / in_raster_area:.1%} NoData by "
+                    "area over that cell"
+                ),
             ),
             valid_value=value,
         )
-    keep, diagnostic = _buffer_only_partial_nodata(
-        params, record_ref=record_ref, missing_detail=missing_detail
-    )
+    keep = _buffer_only_partial_nodata(params)
     return allocated(
         value if keep and not truncated else None,
         valid_value=value,
-        diagnostic=diagnostic,
     )
 
 

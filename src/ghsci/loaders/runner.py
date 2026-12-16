@@ -66,8 +66,7 @@ from ghsci.loaders.types import (
     SourceSelectorHook,
 )
 from ghsci.performance import current_task_performance
-from ghsci.storage.curated_batch import LazyApplied
-from ghsci.storage.grid_layers import is_grid_layer
+from ghsci.storage.curated_batch import LazyApplied, layer_values
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -93,13 +92,9 @@ def _observation_pairs(batch: Any, columnar: bool) -> set[tuple[str, str]] | Non
     retired, or ``None`` when a type cannot be resolved from the batch itself. A grid
     layer is not one (``_grid_layer_digests``)."""
     if columnar:
-        return (
-            {(batch.features.type_slug, batch.observations.attribute_key)}
-            if batch.n_observations
-            else set()
-        )
+        return set()
     type_of = {f.id: f.type_slug for f in batch.features}
-    pairs = {s for s in batch.retired_observation_scopes if not is_grid_layer(*s)}
+    pairs = {s for s in batch.retired_observation_scopes if s[0] != "grid_cell"}
     for observation in batch.observations:
         type_slug = type_of.get(observation.feature_id)
         if type_slug is None:
@@ -736,7 +731,7 @@ class LoaderRunner:
                 # is a batch-uniform scalar, not a column.
                 produced_types = [batch.features.type_slug]
                 n_features = batch.n_features
-                n_observations = batch.n_observations
+                n_observations = 0
                 n_relationships = batch.n_relationships
             else:
                 produced_types = sorted({f.type_slug for f in batch.features})
@@ -747,11 +742,10 @@ class LoaderRunner:
                 t: self._backend.feature.digest_current_features(feature_type_slug=t)
                 for t in produced_types
             }
-            # A canonical grid carries its population ONLY as observations on
-            # features whose ids and lineage do not change when the source does, so
-            # the feature digest alone cannot tell "same lattice, other source"
-            # apart. Without these a return to an earlier source (A -> B -> A)
-            # rehydrated B's observations under A's identity.
+            # The features' ids and lineage can stay when the source changes, so the
+            # feature digest alone cannot tell "same features, other source" apart.
+            # Without these, and the layers' below, a return to an earlier source
+            # (A -> B -> A) rehydrated B's values under A's identity.
             pairs = _observation_pairs(batch, isinstance(batch, _Col))
             if pairs is None:
                 # Written on features other loaders keep (greenness): the batch
@@ -777,8 +771,7 @@ class LoaderRunner:
                         relationship_kind=cast(Any, kind), child_type_slug=type_slug
                     )
                 )
-            if isinstance(batch, CuratedWriteBatch):
-                digests |= self._grid_layer_digests(batch)
+            digests |= self._grid_layer_digests(batch)
             self._backend.loader_manifest.commit_manifest(
                 LoaderOutputManifest(
                     ingestion_run_id=str(ingestion_run_id),
@@ -812,13 +805,15 @@ class LoaderRunner:
             return None
         return digests
 
-    def _grid_layer_digests(self, batch: CuratedWriteBatch) -> dict[str, str]:
+    def _grid_layer_digests(
+        self, batch: CuratedWriteBatch | ColumnarCuratedBatch
+    ) -> dict[str, str]:
         """The store's digest of each layer ``batch`` wrote, "" for each it retired.
         Raises when a written layer is not there."""
         digests = {
             f"{_GRID_LAYER_DIGEST_PREFIX}{key}": ""
-            for type_slug, key in batch.retired_observation_scopes
-            if is_grid_layer(type_slug, key)
+            for type_slug, key in getattr(batch, "retired_observation_scopes", ())
+            if type_slug == "grid_cell"
         }
         for layer in batch.grid_layers:
             key = layer.attribute_key
@@ -1096,19 +1091,23 @@ class LoaderRunner:
                 [asset.path for asset in (std_asset, raw_asset) if asset is not None]
             )
 
-            # Reuse must reproduce what the upstream run produced — features AND
-            # observations. This used to hand downstream loaders a hardcoded
-            # ``"observations": []``, which is a lie the manifest itself
-            # contradicts (it records the count). A canonical grid carries its
-            # population ONLY as observations, so on every re-apply the
-            # sample-point loader saw no population at all and dropped 100% of
-            # origins. Attribute keys are not in the manifest, so list all
-            # observations of each produced type. Read only when a downstream
-            # loader asks (``LazyApplied``): the digests above already proved
-            # these rows are the ones the original run wrote.
+            # Reuse must reproduce what the upstream run produced: features,
+            # observations AND grid layers (a canonical grid carries its population
+            # only as a layer, and the sample-point loader needs it on every
+            # re-apply). Attribute keys are not in the manifest, so list all
+            # observations of each produced type; the layers are named by their
+            # digests. Read only when a downstream loader asks (``LazyApplied``):
+            # the digests above already proved these are the ones the original run
+            # wrote.
             produced = list(manifest.produced_feature_types)
             features = self._backend.feature
             observations = self._backend.observation
+            layers = self._backend.grid_layers
+            layer_keys = [
+                key.removeprefix(_GRID_LAYER_DIGEST_PREFIX)
+                for key, digest in manifest.feature_digests.items()
+                if key.startswith(_GRID_LAYER_DIGEST_PREFIX) and digest
+            ]
             applied = LazyApplied(
                 {
                     "features": lambda: [
@@ -1131,6 +1130,7 @@ class LoaderRunner:
                     # Record produced kinds in the manifest the day a downstream
                     # loader reads upstream relationships from ``applied``.
                     "relationships": list,
+                    "grid_layers": lambda: layer_values(layers, layer_keys),
                 }
             )
             batch_features: list[FeatureWrite] = []

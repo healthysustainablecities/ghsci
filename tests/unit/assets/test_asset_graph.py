@@ -34,7 +34,6 @@ from ghsci.reports.build import REPORT_SLUGS
 from ghsci.settings import DatasetMetadata, ProjectConfig, SourceSelection
 from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.indicators import IndicatorSettings
-from ghsci.storage.grid_layers import is_grid_layer
 from ghsci.storage.ids import IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
@@ -189,7 +188,7 @@ def _write_what_the_plan_writes(project: Any, config: ProjectConfig) -> None:
     }
     project.grid_layers.record_grid(LATTICE)
     [square] = [f for f in features if f.type_slug == "grid_cell"]
-    for key in keys - {"population_total"}:
+    for key in keys:
         write_layer(project, key, {square.id: 1.0})
     project.observation.write_current_observations(
         [
@@ -204,7 +203,7 @@ def _write_what_the_plan_writes(project: Any, config: ProjectConfig) -> None:
             )
             for feature in features
             for key in keys
-            if not is_grid_layer(feature.type_slug, key)
+            if feature.type_slug != "grid_cell"
         ]
     )
 

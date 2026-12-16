@@ -15,7 +15,7 @@ from ghsci.indicators.idl import ObservationInput
 from ghsci.loaders.columnar import ColumnarCuratedBatch, ColumnarFeatures
 from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.spatial.lattice import Lattice
-from ghsci.storage.grid_layers import GridLayerWrite, is_grid_layer
+from ghsci.storage.grid_layers import GridLayerWrite
 from ghsci.storage.ids import ConfigSnapshotId, FeatureId, new_row_id
 from ghsci.testing.synthetic import Scale, seed_synthetic_city
 from tests._support.backends import ingestion_run
@@ -106,24 +106,19 @@ def write_layer(
 def seed_city_with_layers(
     backend: Any, *, scale: Scale, config_snapshot_id: ConfigSnapshotId
 ) -> dict[str, int | str]:
-    """The synthetic city, ready for the whole catalog: its squares are a recorded grid
-    and every layer the catalog reads is stored. The layers are all null: the city has
-    no heat or greenness values, and a layer that is not stored fails its indicators."""
+    """The synthetic city, ready for the whole catalog: every layer the catalog reads is
+    stored. All but the population are null: the city has no heat or greenness values,
+    and a layer that is not stored fails its indicators."""
     counts = seed_synthetic_city(
         backend, scale=scale, config_snapshot_id=config_snapshot_id
     )
     squares = backend.feature.list_current_feature_ids(feature_type_slug="grid_cell")
-    size = 1 / math.isqrt(len(squares))
-    backend.grid_layers.record_grid(
-        Lattice("EPSG:4326", (size, 0.0, 0.0, 0.0, -size, 1.0))
-    )
     keys = {
         i.attribute_key
         for spec in indicator_registry.all_specs()
         for i in spec.inputs.values()
-        if isinstance(i, ObservationInput)
-        and is_grid_layer(i.feature_type_slug, i.attribute_key)
-    }
+        if isinstance(i, ObservationInput) and i.feature_type_slug == "grid_cell"
+    } - {"population_total"}
     for key in sorted(keys):
         write_layer(backend, key, dict.fromkeys(squares))
     return counts
@@ -139,3 +134,14 @@ def batch_values(batch: CuratedWriteBatch) -> dict[tuple[Any, str], float | None
     return layers | {
         (o.feature_id, o.attribute_key): o.value_numeric for o in batch.observations
     }
+
+
+def grid_rows(
+    batch: ColumnarCuratedBatch,
+) -> tuple[list[Any], list[float | None], list[Any]]:
+    """A grid batch's squares, the value of each (``None`` is a null) and its edges."""
+    rows = batch.materialize()
+    [layer] = batch.grid_layers
+    assert list(layer.feature_ids) == [f.id for f in rows.features]
+    values = [None if math.isnan(v) else v for v in layer.values.tolist()]
+    return rows.features, values, rows.relationships

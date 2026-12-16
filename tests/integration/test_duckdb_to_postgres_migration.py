@@ -1,7 +1,7 @@
 """The migration tool, end to end: a real DuckDB city into a real Postgres.
 
 The synthetic city is the same one the perf suite benchmarks — region, grid,
-sample points, containment relationships, population observations, a routable
+sample points, containment relationships, a population layer, a routable
 network sentinel and destination layers — so the copy is exercised by data
 shaped like production's, including the case that breaks naive copies:
 ``sample_point`` geometry stored in the network's metric CRS while everything
@@ -29,8 +29,12 @@ from ghsci.indicators.registry import indicator_registry  # noqa: E402
 from ghsci.settings.deployment import DeploymentConfig  # noqa: E402
 from ghsci.storage.duckdb import DuckdbBackend  # noqa: E402
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId  # noqa: E402
+from ghsci.storage.project_lifecycle import ProjectLifecycle  # noqa: E402
 from ghsci.testing.synthetic import seed_synthetic_city  # noqa: E402
 from ghsci_server.migrate import MigrationError, migrate_project  # noqa: E402
+from ghsci_server.storage_postgres.project_backend import (  # noqa: E402
+    PostgresProjectBackend,
+)
 from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
 
 pytestmark = pytest.mark.integration
@@ -109,6 +113,7 @@ def test_a_seeded_city_migrates_and_its_digests_agree(
         counts["grid_cells"] + counts["sample_points"] + 1  # + region
     )
     assert copied["observation"] > 0
+    assert copied["grid_input"] == 1
     assert copied["feature_relationship"] > 0
     assert "projects" not in copied  # the anchor is ensure()d, not copied
     # The migrated rows serve through the Postgres ports, not merely exist:
@@ -116,9 +121,13 @@ def test_a_seeded_city_migrates_and_its_digests_agree(
     project = target.open_project_backend(project_id)
     grid = project.feature.list_current_features(feature_type_slug="grid_cell")
     assert len(grid) == counts["grid_cells"]
-    values = project.observation.list_current_values(
-        attribute_key="population_total", feature_type_slug="grid_cell"
+    # The layers' files are the operator's to copy: with them, their records serve.
+    with_files = PostgresProjectBackend(
+        target._connections,
+        project_id,
+        grid_dir=ProjectLifecycle(deployment).grid_dir(project_id),
     )
+    values = with_files.grid_layers.values("population_total")
     assert len(values) == counts["grid_cells"]
     # sample_point survived the SRID stamping with its metric CRS intact.
     with target._connections.connection() as conn:
