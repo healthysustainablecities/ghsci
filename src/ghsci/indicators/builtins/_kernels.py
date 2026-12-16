@@ -613,39 +613,6 @@ def z_score_sum_against_benchmark(
     )
 
 
-# ---- Pattern E: group-and-mean (Family 4) ---------------------------
-
-
-def grouped_mean(
-    grouped_rows: dict[Any, list[Any]],
-) -> Iterable[IndicatorResultRow]:
-    """Per group_id (parent feature_id), emit the mean of
-    ``value_numeric`` over the children.
-
-    The worker has already done the parent-relationship grouping;
-    this kernel just averages each group. Groups whose values are
-    all None are skipped.
-
-    5 callers: Family 4 ``pct_access_500m_*_score`` and
-    ``local_walkability``.
-    """
-    for parent_id, rows in grouped_rows.items():
-        values: list[float] = []
-        for r in rows:
-            if r.value_numeric is None:
-                continue
-            fv = float(r.value_numeric)
-            if not math.isfinite(fv):
-                continue
-            values.append(fv)
-        if not values:
-            continue
-        yield IndicatorResultRow(
-            feature_id=parent_id,
-            value=sum(values) / len(values),
-        )
-
-
 # ---- Pattern F: group-and-population-weighted-mean (Family 5) ------
 
 
@@ -715,9 +682,7 @@ def aggregated_mean_passthrough(
 
     The single ``IndicatorResultInput(grouped_by="grid_cell", aggregation="mean")``
     each indicator declares is delivered by the worker ALREADY reduced to
-    ``dict[parent_feature_id, mean_value]`` via the SQL-pushdown path, so this just
-    re-emits it. (Distinct from :func:`grouped_mean`, which averages a
-    ``dict[parent, list[rows]]`` in Python for the scenario-overlay fallback.) The
+    ``dict[parent_feature_id, mean_value]`` so this just re-emits it. The
     input is read by value, so the alias (``sp_density`` / ``sp_scores``) is
     irrelevant — each aggregation indicator declares exactly one upstream.
     The mean passes through unscaled; the value scale is the upstream's
@@ -732,7 +697,6 @@ __all__ = [
     "binary_access_score",
     "element_wise_max",
     "element_wise_weighted_mean",
-    "grouped_mean",
     "grouped_population_weighted_mean",
     "soft_threshold_score",
     "sum_components",

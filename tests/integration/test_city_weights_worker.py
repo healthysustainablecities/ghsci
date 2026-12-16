@@ -33,6 +33,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.grid import LATTICE, write_layer
+from tests._support.indicator_results import stored_values
 
 pytestmark = pytest.mark.integration
 
@@ -237,9 +238,6 @@ def test_the_regional_mean_weighs_cells_as_the_methodology_does(
         rs = worker.run_indicator(
             "m41_region", scenario_id=scenario_id, methodology=methodology
         )
-        rows = {
-            r.feature_id: r.value_numeric
-            for r in backend.indicator_result.list_results(rs.id)
-        }
+        rows = stored_values(backend, rs)
         assert list(rows) == [region.id]
         assert rows[region.id] == pytest.approx(expected, rel=1e-12)

@@ -29,6 +29,7 @@ from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.grid import layer_write, write_layer
+from tests._support.indicator_results import stored_values
 from tests._support.progress import plane_progress
 from tests._support.real_chain import (
     POPULATION_DENSITY_SLUGS,
@@ -168,7 +169,7 @@ def test_equal_values_from_a_new_run_keep_the_indicator(
     first = _worker(project_backend, project_id, snap, tmp_path / "w1").run_indicator(
         _HEAT
     )
-    assert project_backend.indicator_result.list_results(first.id)
+    assert stored_values(project_backend, first)
     row = project_backend.grid_layers.input("lst_c")
 
     _store_heat(project_backend, 30.0, "second")
@@ -193,5 +194,4 @@ def test_a_changed_value_moves_the_reuse_key(
     first, second = run(30.0, "w1"), run(30.0 + 1e-12, "w2")
     assert second.id != first.id
     assert second.input_fingerprint != first.input_fingerprint
-    stored = project_backend.indicator_result.list_results(second.id)
-    assert {row.value_numeric for row in stored} == {30.0 + 1e-12}
+    assert set(stored_values(project_backend, second).values()) == {30.0 + 1e-12}

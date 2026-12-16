@@ -20,6 +20,7 @@ from ghsci.storage.ids import ConfigSnapshotId, IndicatorResultSetId, ProjectId,
 from ghsci.testing.indicators import evaluate_indicator
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.grid import write_layer
+from tests._support.indicator_results import stored_values
 from tests.integration.test_indicator_worker_m10_4a import _seed_minimal_project
 
 pytestmark = pytest.mark.integration
@@ -101,8 +102,5 @@ def test_examples_schedule_compute_and_reuse_without_engine_changes(examples, tm
                 slug, upstream_result_sets={s: r.id for s, r in sets.items()}
             )
             sets[slug] = result
-        assert [
-            r.value_numeric
-            for r in pb.indicator_result.list_results(sets[slugs[-1]].id)
-        ] == [7.0, 7.0]
+        assert list(stored_values(pb, sets[slugs[-1]]).values()) == [7.0, 7.0]
         assert worker.run_indicator(slugs[0]).id == sets[slugs[0]].id

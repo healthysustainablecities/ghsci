@@ -34,7 +34,7 @@ import pyarrow as pa
 from psycopg.types.json import Jsonb
 
 from ghsci.performance import task_performance_phase
-from ghsci.storage._fk import unknown_feature_ids_error
+from ghsci.storage._fk import grid_rows_error, unknown_feature_ids_error
 from ghsci.storage.errors import (
     DuplicateRunError,
     NotFoundError,
@@ -68,7 +68,7 @@ _SET_COLUMNS = (
     "id, indicator_slug, task_run_id, scenario_id, source_ingestion_run_id, "
     "config_snapshot_id, parameters_hash, parameters_json, "
     "input_fingerprint, code_version, status, lineage_json, "
-    "created_at, completed_at, network_mode"
+    "created_at, completed_at, network_mode, grid_layer_digest, grid_digest"
 )
 
 _RESULT_COLUMNS = (
@@ -224,6 +224,7 @@ class PostgresIndicatorResultRepository:
         status: Literal["succeeded", "failed", "cancelled"],
         completed_at: datetime,
         lineage_json: dict[str, Any] | None = None,
+        grid_layer: tuple[str, str] | None = None,
     ) -> IndicatorResultSetRow:
         with self._connections.connection() as conn:
             return self._complete_on(
@@ -232,6 +233,7 @@ class PostgresIndicatorResultRepository:
                 status=status,
                 completed_at=completed_at,
                 lineage_json=lineage_json,
+                grid_layer=grid_layer,
             )
 
     def _complete_on(
@@ -242,24 +244,24 @@ class PostgresIndicatorResultRepository:
         status: str,
         completed_at: datetime,
         lineage_json: dict[str, Any] | None,
+        grid_layer: tuple[str, str] | None = None,
     ) -> IndicatorResultSetRow:
         """The UPDATE on a caller-held connection, so the write-and-complete
         paths keep rows and status transition in ONE transaction — the
         interface's whole point — instead of a second pooled connection."""
-        lineage_sql = "" if lineage_json is None else ", lineage_json = %s"
-        lineage_params: list[Any] = (
-            [] if lineage_json is None else [Jsonb(lineage_json)]
-        )
         with dict_cursor(conn) as cur:
             cur.execute(
                 "UPDATE indicator_result_set "
-                f"SET status = %s::result_set_status, completed_at = %s{lineage_sql} "
+                "SET status = %s::result_set_status, completed_at = %s, "
+                "lineage_json = COALESCE(%s::jsonb, lineage_json), "
+                "grid_layer_digest = %s, grid_digest = %s "
                 "WHERE project_id = %s AND id = %s "
                 f"RETURNING {_SET_COLUMNS}",
                 (
                     status,
                     completed_at,
-                    *lineage_params,
+                    None if lineage_json is None else Jsonb(lineage_json),
+                    *(grid_layer or (None, None)),
                     self._project_id,
                     str(result_set_id),
                 ),
@@ -826,6 +828,7 @@ class PostgresIndicatorResultRepository:
                 chunk = []
         if chunk:
             written += self._write_chunk(conn, result_set_id, chunk, seen_feature_ids)
+        self._refuse_grid_rows(conn, result_set_id)
         if written:
             # Once per result set, after its last chunk, not after every chunk:
             # nothing reads this partition between the chunks of one write
@@ -983,8 +986,20 @@ class PostgresIndicatorResultRepository:
                     quality_param,
                 ),
             )
+        self._refuse_grid_rows(conn, result_set_id)
         self._analyze_partition(conn)
         return len(feature_ids)
+
+    def _refuse_grid_rows(self, conn: Any, result_set_id: IndicatorResultSetId) -> None:
+        """Undo the write (its transaction) if it put a row on a grid square."""
+        if conn.execute(
+            "SELECT 1 FROM indicator_result r "
+            "JOIN feature f ON f.project_id = r.project_id AND f.id = r.feature_id "
+            "WHERE r.project_id = %s AND r.result_set_id = %s "
+            "AND f.type_slug = 'grid_cell' LIMIT 1",
+            (self._project_id, str(result_set_id)),
+        ).fetchone():
+            raise grid_rows_error()
 
     def _analyze_partition(self, conn: Any) -> None:
         """Refresh this project's ``indicator_result`` statistics, in the

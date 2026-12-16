@@ -1,6 +1,6 @@
--- migration-lint: destructive delete-rows -- values on the grid become raster files (ADR 0028) and existing projects are run again, as the owner accepted.
+-- migration-lint: destructive delete-rows, truncate -- values on the grid become raster files (ADR 0028) and existing projects are run again, as the owner accepted.
 --
--- 0027 — the records of the grid and of its input layers. The values are in
+-- 0027 — the records of the grid, of its input layers and of its results. The values are in
 -- `artifacts/{project}/grid/{digest}.tif`; these rows say which file is current.
 
 -- One row per project: the lattice the squares' `row` and `col` count in, and the
@@ -51,6 +51,29 @@ WHERE type_slug = 'grid_cell' AND attributes_json ? 'population_total';
 
 -- With its manifest a step would be judged current with no layer stored.
 DELETE FROM @catalog@.loader_output_manifest;
+
+-- A result on the grid is a layer too, and its set names the file. Every stored result
+-- goes: nearly all are made from the grid's, and a publication is whole or not at all.
+TRUNCATE @curated@.indicator_result_publication,
+    @curated@.indicator_result_generation_member, @curated@.indicator_result_generation,
+    @curated@.indicator_result, @curated@.indicator_result_set;
+
+-- Both set for a succeeded set on the grid that stored values, else neither.
+ALTER TABLE @curated@.indicator_result_set
+    ADD COLUMN grid_layer_digest TEXT, ADD COLUMN grid_digest TEXT;
+
+-- 0009's view again: its `*` was read when it was made.
+CREATE OR REPLACE VIEW @serving@.indicator_result_set_v
+WITH (security_invoker = true) AS
+SELECT result.*
+FROM @curated@.indicator_result_publication publication
+JOIN @curated@.indicator_result_generation_member member
+  ON member.project_id = publication.project_id
+ AND member.generation_id = publication.generation_id
+JOIN @curated@.indicator_result_set result
+  ON result.project_id = member.project_id
+ AND result.id = member.result_set_id
+WHERE result.status = 'succeeded';
 
 -- 0026's two functions, unchanged but for the two tables.
 -- Only these fixed lifecycle operations run with ownership. The caller cannot

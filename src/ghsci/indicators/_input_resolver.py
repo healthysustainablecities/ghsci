@@ -4,17 +4,18 @@ Extracted from the worker: ``InputResolver.resolve`` maps each declared input
 (``FeatureInput`` / ``ObservationInput`` / ``IndicatorResultInput``) to a
 ``_ResolvedInput`` (the kernel-facing data + the sidecar lineage the fingerprint
 needs). Handles the projection pushdowns, the ``grouped_by`` parent-relationship
-walk, the SQL mean of a group with its scenario twin in Python, and the
-population-weighted mean.
+walk, the mean of a group (in SQL over rows, in Python over a grid layer's values
+or a scenario's edges), and the population-weighted mean.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from itertools import repeat
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 from ghsci._hashing import canonical_digest
 from ghsci.indicators._ephemeral import (
@@ -41,6 +42,7 @@ from ghsci.indicators.methodology import MethodologyPolicy
 from ghsci.indicators.registry import IndicatorRegistry
 from ghsci.performance import current_task_performance
 from ghsci.storage.errors import GridLayerUnavailable
+from ghsci.storage.grid_layers import result_set_values
 from ghsci.storage.ids import IndicatorResultSetId, ScenarioId
 from ghsci.storage.interfaces.feature import PointFeatures, SpatialFeature
 from ghsci.storage.scenario_overlay import grid_values
@@ -92,11 +94,11 @@ class _ResolvedInput:
 
 
 @dataclass(frozen=True, slots=True)
-class _EphemeralResultRow:
-    """A compute intermediate's value, in the shape the grouping paths read.
+class _ValueRow:
+    """A value of a result that stores no rows, in the shape the grouping paths read.
 
-    Deliberately NOT an ``IndicatorResultRow``: an intermediate's store keeps
-    values, not the quality flags, confidence or lineage the storage row
+    Deliberately NOT an ``IndicatorResultRow``: an intermediate and a grid layer
+    keep values, not the quality flags, confidence or lineage the storage row
     carries, and a full-looking row with those fields silently blanked is how a
     consumer ends up branching on a ``quality_flag`` that was never asked for.
     Two attributes, so a kernel that needs more fails loudly at the attribute it
@@ -105,6 +107,10 @@ class _EphemeralResultRow:
 
     feature_id: Any
     value_numeric: float | None
+
+
+def _value_rows(values: Mapping[Any, float | None]) -> list[_ValueRow]:
+    return [_ValueRow(feature_id, value) for feature_id, value in values.items()]
 
 
 def _parent_index(relationships: list[Any]) -> tuple[list[Any], dict[Any, int]]:
@@ -138,14 +144,10 @@ def grouped_mean_of_values(
     parents: list[Any],
     parent_of_child: Mapping[Any, int],
 ) -> dict[Any, float]:
-    """``{parent: mean}`` of an intermediate's values over their parents.
-
-    Exactly what grouping the values into rows by parent and running
-    ``grouped_mean`` returns, without an object per child: each parent's
-    finite values are summed with the builtin ``sum`` in the values' own order
-    and divided by their count, a child without a parent is dropped, and
-    parents come out in the order their first child appears — a child whose
-    value is null or non-finite still places its parent, as its row did."""
+    """``{parent: mean}`` of a result's values over their parents: ``math.fsum`` of each
+    parent's finite values over their count, as ``aggregate_by_parent`` computes it, so
+    the two agree bit for bit. A child without a parent is dropped, and parents come out
+    in the order their first child appears."""
     import numpy as np
 
     codes = np.fromiter(
@@ -165,7 +167,7 @@ def grouped_mean_of_values(
     ends = np.r_[starts[1:], order.size]
     ordered = numbers[order].tolist()
     means = {
-        code: sum(ordered[start:end]) / (end - start)
+        code: math.fsum(ordered[start:end]) / (end - start)
         for code, start, end in zip(
             grouped[starts].tolist(), starts.tolist(), ends.tolist(), strict=True
         )
@@ -848,14 +850,8 @@ class InputResolver:
                 policy=policy,
             )
         if input_obj.aggregation == "weighted_mean":
-            values = self._cached(
-                ("ir_values", str(upstream_rs.id), True),
-                lambda: self._backend.indicator_result.list_values_for_set(
-                    upstream_rs.id, include_nulls=True
-                ),
-            )
             return self._weighted_mean(
-                values,
+                self._result_values(upstream_rs, include_nulls=True),
                 spec=spec,
                 alias=alias,
                 input_obj=input_obj,
@@ -864,22 +860,26 @@ class InputResolver:
                 scenario_id=scenario_id,
                 policy=policy,
             )
-        # SQL-pushdown fast path (Slice 2): when the input declares both
-        # ``grouped_by`` AND ``aggregation``, skip the full row
-        # materialisation and run the aggregate as a single SQL query.
-        # The kernel receives ``dict[parent_feature_id, float]`` instead
-        # of the ``dict[parent, list[row]]`` it would otherwise see.
-        if (
-            input_obj.grouped_by is not None
-            and input_obj.aggregation is not None
-            and scenario_id is None
-        ):
+        if input_obj.grouped_by is not None and input_obj.aggregation is not None:
             self._validate_direct_grouping(
                 alias=alias,
                 indicator_slug=spec.slug,
                 child_type_slug=child_type_slug,
                 parent_type_slug=input_obj.grouped_by,
             )
+            # A result on the grid has no rows to aggregate in SQL; nor can SQL group
+            # rows by a scenario's edges.
+            on_grid = child_type_slug == "grid_cell"
+            if on_grid or scenario_id is not None:
+                return self._mean(
+                    self._result_values(upstream_rs, include_nulls=True),
+                    upstream_rs=upstream_rs,
+                    child_type_slug=child_type_slug,
+                    parent_type_slug=input_obj.grouped_by,
+                    scenario_id=scenario_id,
+                    strategy="rollup_values" if on_grid else "rollup_python",
+                )
+            # SQL pushdown: a single aggregate query, no row materialised.
             agg_map = self._backend.indicator_result.aggregate_by_parent(
                 upstream_rs.id,
                 parent_type_slug=input_obj.grouped_by,
@@ -898,41 +898,6 @@ class InputResolver:
                 ),
                 strategy="rollup_pushdown",
             )
-        # Scenario path (Slice 2 generalisation): the SQL pushdown above
-        # is gated on ``scenario_id is None`` because it cannot apply the
-        # scenario overlay to the grouping relationships. Under a scenario,
-        # group by the overlaid edges and run the SAME aggregation Python-side
-        # so the kernel still receives ``dict[parent, float]`` — the shape
-        # Family-4 kernels require. Without this their ``float(value)`` crashed on a
-        # ``list[row]`` for every scenario apply.
-        if input_obj.grouped_by is not None and input_obj.aggregation is not None:
-            self._validate_direct_grouping(
-                alias=alias,
-                indicator_slug=spec.slug,
-                child_type_slug=child_type_slug,
-                parent_type_slug=input_obj.grouped_by,
-            )
-            value_rows = self._cached(
-                ("ir_rows", str(upstream_rs.id)),
-                lambda: self._backend.indicator_result.list_results(upstream_rs.id),
-            )
-            value_grouped, relationships = self._group_rows_by_parent(
-                value_rows,
-                child_type_slug=child_type_slug,
-                parent_type_slug=input_obj.grouped_by,
-                scenario_id=scenario_id,
-            )
-            from ghsci.indicators.builtins._kernels import grouped_mean
-
-            return _ResolvedInput(
-                data={
-                    row.feature_id: cast(float, row.value)
-                    for row in grouped_mean(value_grouped)
-                },
-                strategy="rollup_python",
-                relationships=relationships,
-                upstream_result_set=upstream_rs,
-            )
         # Per-feature values pushdown for non-grouped IR inputs. Slice 10:
         # same Pydantic-skip pattern as Slice 9 for ObservationInput.
         # Family-3 composites (4 upstream IR inputs × ~30k rows) saved
@@ -942,16 +907,8 @@ class InputResolver:
             and input_obj.grouped_by is None
             and input_obj.aggregation is None
         ):
-            include_nulls = input_obj.projection == "values_with_nulls"
-            values = self._cached(
-                # Safe to key by set id alone: a succeeded result_set's rows
-                # are immutable (only the current-set LOOKUP shifts mid-phase,
-                # and that is never cached).
-                ("ir_values", str(upstream_rs.id), include_nulls),
-                lambda: self._backend.indicator_result.list_values_for_set(
-                    upstream_rs.id,
-                    include_nulls=include_nulls,
-                ),
+            values = self._result_values(
+                upstream_rs, include_nulls=input_obj.projection == "values_with_nulls"
             )
             return _ResolvedInput(
                 data=values,
@@ -959,9 +916,13 @@ class InputResolver:
                 upstream_result_set=upstream_rs,
                 strategy="result_values_pushdown",
             )
-        rows = self._cached(
-            ("ir_rows", str(upstream_rs.id)),
-            lambda: self._backend.indicator_result.list_results(upstream_rs.id),
+        rows: list[Any] = (
+            _value_rows(self._result_values(upstream_rs, include_nulls=True))
+            if child_type_slug == "grid_cell"
+            else self._cached(
+                ("ir_rows", str(upstream_rs.id)),
+                lambda: self._backend.indicator_result.list_results(upstream_rs.id),
+            )
         )
         return self._grouped_or_flat(
             rows,
@@ -972,6 +933,64 @@ class InputResolver:
             upstream_rs=upstream_rs,
             scenario_id=scenario_id,
             kind="result",
+        )
+
+    def _result_values(
+        self, upstream_rs: Any, *, include_nulls: bool
+    ) -> dict[Any, float | None]:
+        # Safe to key by set id alone: a succeeded result_set's values are immutable
+        # (only the current-set LOOKUP shifts mid-phase, and that is never cached).
+        return self._cached(
+            ("ir_values", str(upstream_rs.id), include_nulls),
+            lambda: result_set_values(
+                self._backend, upstream_rs, include_nulls=include_nulls
+            ),
+        )
+
+    def _mean(
+        self,
+        values: Mapping[Any, float | None],
+        *,
+        upstream_rs: Any,
+        child_type_slug: str,
+        parent_type_slug: str,
+        scenario_id: ScenarioId | None,
+        strategy: InputStrategy,
+    ) -> _ResolvedInput:
+        """``{parent: mean}`` of an upstream's ``values``, over the containment edges
+        read once per run."""
+        relationships = self._relationships_for_grouping(
+            child_type_slug=child_type_slug,
+            parent_type_slug=parent_type_slug,
+            scenario_id=scenario_id,
+        )
+        parents, parent_of_child = self._cached(
+            (
+                "rels_parent_index",
+                child_type_slug,
+                parent_type_slug,
+                str(scenario_id),
+            ),
+            lambda: _parent_index(relationships),
+        )
+        data = grouped_mean_of_values(values, parents, parent_of_child)
+        if scenario_id is None:
+            # The SQL rollup's identity terms: the edges grouped here are the
+            # current containment those digests cover, so fingerprinting ~1.6M
+            # relationship pairs per rollup would add nothing but time.
+            return _ResolvedInput(
+                data=data,
+                upstream_result_set=upstream_rs,
+                database_digests=self._rollup_digests(
+                    upstream_rs, child_type_slug, parent_type_slug
+                ),
+                strategy=strategy,
+            )
+        return _ResolvedInput(
+            data=data,
+            relationships=relationships,
+            upstream_result_set=upstream_rs,
+            strategy=strategy,
         )
 
     def _resolve_ephemeral_result(
@@ -1031,38 +1050,12 @@ class InputResolver:
                 child_type_slug=child_type_slug,
                 parent_type_slug=input_obj.grouped_by,
             )
-            relationships = self._relationships_for_grouping(
+            return self._mean(
+                values,
+                upstream_rs=upstream_rs,
                 child_type_slug=child_type_slug,
                 parent_type_slug=input_obj.grouped_by,
                 scenario_id=scenario_id,
-            )
-            parents, parent_of_child = self._cached(
-                (
-                    "rels_parent_index",
-                    child_type_slug,
-                    input_obj.grouped_by,
-                    str(scenario_id),
-                ),
-                lambda: _parent_index(relationships),
-            )
-            data = grouped_mean_of_values(values, parents, parent_of_child)
-            if scenario_id is None:
-                # The persisted rollup pushdown's identity terms: the edges
-                # grouped here are the current containment those digests
-                # cover, so fingerprinting ~1.6M relationship pairs per
-                # rollup would add nothing but time.
-                return _ResolvedInput(
-                    data=data,
-                    upstream_result_set=upstream_rs,
-                    database_digests=self._rollup_digests(
-                        upstream_rs, child_type_slug, input_obj.grouped_by
-                    ),
-                    strategy="ephemeral_rollup",
-                )
-            return _ResolvedInput(
-                data=data,
-                relationships=relationships,
-                upstream_result_set=upstream_rs,
                 strategy="ephemeral_rollup",
             )
         if input_obj.aggregation == "weighted_mean":
@@ -1076,12 +1069,8 @@ class InputResolver:
                 scenario_id=scenario_id,
                 policy=policy,
             )
-        rows: list[Any] = [
-            _EphemeralResultRow(feature_id, value)
-            for feature_id, value in values.items()
-        ]
         return self._grouped_or_flat(
-            rows,
+            _value_rows(values),
             spec=spec,
             alias=alias,
             input_obj=input_obj,

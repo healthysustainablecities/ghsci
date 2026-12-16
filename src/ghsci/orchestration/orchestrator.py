@@ -1370,8 +1370,7 @@ class Orchestrator:
                             task.indicator_result_set_id
                         )
                         if (
-                            resumed.status != "succeeded"
-                            or resumed.indicator_slug != slug
+                            resumed.indicator_slug != slug
                             or resumed.scenario_id != self._scenario_id
                             or resumed.network_mode != self._network_mode
                         ):
@@ -1379,20 +1378,27 @@ class Orchestrator:
                                 "completed indicator task references an incompatible "
                                 f"result set: {slug} ({resumed.id})"
                             )
-                        worker.adopt_completed_result(
-                            resumed,
-                            task_id=tid_by_slug[slug],
-                            parameters_json=self._params_by_slug.get(slug),
-                            methodology=self._methodology,
-                            unavailable_upstreams=set(
-                                self._disabled_slugs | failed_slugs
-                            ),
-                            upstream_result_sets=dict(succeeded),
-                        )
-                        succeeded[slug] = resumed.id
-                        terminal.add(slug)
-                        sorter.done(slug)
-                        continue
+                        # Without its values (a grid layer lost since, and the
+                        # set then retired) the indicator is computed again below;
+                        # its task stays the succeeded one.
+                        if (
+                            resumed.status == "succeeded"
+                            and self._project.grid_layers.readable([resumed])
+                        ):
+                            worker.adopt_completed_result(
+                                resumed,
+                                task_id=tid_by_slug[slug],
+                                parameters_json=self._params_by_slug.get(slug),
+                                methodology=self._methodology,
+                                unavailable_upstreams=set(
+                                    self._disabled_slugs | failed_slugs
+                                ),
+                                upstream_result_sets=dict(succeeded),
+                            )
+                            succeeded[slug] = resumed.id
+                            terminal.add(slug)
+                            sorter.done(slug)
+                            continue
                     # The planned graph, not the live registry — the same
                     # source the sorter was built from. Asking the registry
                     # here could skip a slug whose edge does not exist in

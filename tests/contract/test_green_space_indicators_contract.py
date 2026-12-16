@@ -28,6 +28,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
 from tests._support.grid import write_grid, write_layer
+from tests._support.indicator_results import stored_values
 
 LPUGS = next(d for d in ROUTED if d.key == "large_public_green_space")
 
@@ -142,7 +143,4 @@ def test_green_cover_through_the_worker(project_backend: tuple[Any, ProjectId]) 
     assert row.value_numeric == pytest.approx(42.35)
 
     on_grid = worker.run_indicator("grid_green_cover_pct")
-    assert {
-        r.feature_id: r.value_numeric
-        for r in backend.indicator_result.list_results(on_grid.id)
-    } == {cells["a"]: 25.0}
+    assert stored_values(backend, on_grid) == {cells["a"]: 25.0}

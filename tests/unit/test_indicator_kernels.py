@@ -19,7 +19,6 @@ import pytest
 from ghsci.indicators.builtins._kernels import (
     element_wise_max,
     element_wise_weighted_mean,
-    grouped_mean,
     grouped_population_weighted_mean,
     soft_threshold_score,
     z_score_sum_against_benchmark,
@@ -337,32 +336,6 @@ def test_z_score_sum_rejects_non_object_value_type() -> None:
         )
 
 
-# ---- grouped_mean (Pattern E) ---------------------------------------
-
-
-def test_grouped_mean_per_group_average() -> None:
-    grouped: dict[Any, list[_Row]] = {
-        _fid("g0"): [_Row(_fid("sp0"), 4.0), _Row(_fid("sp1"), 6.0)],
-        _fid("g1"): [_Row(_fid("sp2"), 10.0), _Row(_fid("sp3"), 20.0)],
-    }
-    rows = {r.feature_id: r.value for r in grouped_mean(grouped)}
-    assert rows[_fid("g0")] == pytest.approx(5.0)
-    assert rows[_fid("g1")] == pytest.approx(15.0)
-
-
-def test_grouped_mean_skips_none_values() -> None:
-    grouped: dict[Any, list[_Row]] = {
-        _fid("g0"): [
-            _Row(_fid("sp0"), None),
-            _Row(_fid("sp1"), 10.0),
-        ],
-        _fid("g1"): [_Row(_fid("sp2"), None)],  # all None → skipped
-    }
-    rows = {r.feature_id: r.value for r in grouped_mean(grouped)}
-    assert rows[_fid("g0")] == 10.0
-    assert _fid("g1") not in rows
-
-
 # ---- grouped_population_weighted_mean (Pattern F) -------------------
 
 _REGION, _G0, _G1, _G2 = (_fid(name) for name in ("R", "g0", "g1", "g2"))
@@ -485,18 +458,6 @@ def test_grouped_pop_weighted_rejects_out_of_range_multiplier(bad: float) -> Non
 
 
 # ---- numeric corruption guards (NaN / Inf / negative weight) -------
-
-
-def test_grouped_mean_skips_nan_and_inf_values() -> None:
-    grouped: dict[Any, list[_Row]] = {
-        _fid("g0"): [
-            _Row(_fid("sp0"), float("nan")),
-            _Row(_fid("sp1"), float("inf")),
-            _Row(_fid("sp2"), 8.0),
-        ],
-    }
-    rows = list(grouped_mean(grouped))
-    assert rows[0].value == pytest.approx(8.0)
 
 
 def test_element_wise_max_drops_features_with_nan_in_any_input() -> None:

@@ -153,6 +153,7 @@ class _ResultSet:
         self.id = UUID(int=1)
         self.input_fingerprint = "fp-1"
         self.lineage_json = lineage
+        self.grid_layer_digest: str | None = None
 
 
 def test_a_consumer_is_keyed_on_the_values_its_upstream_recorded() -> None:
@@ -164,6 +165,13 @@ def test_a_consumer_is_keyed_on_the_values_its_upstream_recorded() -> None:
     assert upstream_identity(_ResultSet({VALUES_DIGEST_KEY: "d2"})) != (
         upstream_identity(first)
     )
+
+
+def test_a_consumer_of_a_grid_result_is_keyed_on_its_layer() -> None:
+    first, recomputed = _ResultSet({}), _ResultSet({})
+    recomputed.id, recomputed.input_fingerprint = UUID(int=2), "fp-2"
+    first.grid_layer_digest = recomputed.grid_layer_digest = "d1"
+    assert upstream_identity(first) == upstream_identity(recomputed) == "layer:d1"
 
 
 def test_an_upstream_without_a_digest_keeps_its_id_and_fingerprint() -> None:

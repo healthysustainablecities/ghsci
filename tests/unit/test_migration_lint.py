@@ -61,7 +61,7 @@ _KNOWN_DESTRUCTIVE = {
         "drop-index",
     ],
     "postgres/0026_drop_grid_pyramid.sql": ["drop-table"],
-    "postgres/0027_grid_layers.sql": ["delete-rows"],
+    "postgres/0027_grid_layers.sql": ["delete-rows", "truncate"],
     "embedded/control_sqlite/0008_drop_workflow_events.sql": [
         "drop-column",
         "drop-table",

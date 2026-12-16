@@ -36,6 +36,7 @@ from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
 from tests._support.grid import LATTICE, write_layer
+from tests._support.indicator_results import stored_values
 
 #: Cells from coolest to hottest; the first has no index (legacy wrote none).
 CELLS = 6
@@ -125,10 +126,7 @@ def test_from_the_inputs_to_the_most_vulnerable_cells(
     def run(slug: str) -> dict[Any, float]:
         result_set = worker.run_indicator(slug)
         assert result_set.status == "succeeded", slug
-        return {
-            row.feature_id: row.value_numeric
-            for row in backend.indicator_result.list_results(result_set.id)
-        }
+        return stored_values(backend, result_set)
 
     for index, key in zip(HEAT_SUB_INDICES, ("hei", "hsi", "aci"), strict=True):
         assert _by_cell(run(index.slug), rows) == LAYERS[LEGACY_RESULT_KEYS[key]]

@@ -6,7 +6,7 @@ Joins what lives in different places on purpose:
   and never rewritten (but for a change of how the digest is encoded,
   ``api.fingerprint_backfill``, which never changes what it names);
 * **what is wanted now** — the fingerprint of the current draft configuration;
-* **what still stands** — the files data preparation recorded with its publication
+* **what still stands** — the files a phase recorded with its publication
   (``artifact_files``). One that is gone makes it out of date. The project's database
   is not read: a worker may hold it, and this is asked on every poll.
 
@@ -48,8 +48,9 @@ _FINGERPRINT_FIELD: dict[str, str] = {
     "report_generation": "reports",
 }
 
-# The phase whose output is also files: the grid layers (ADR 0028).
-_WRITES_FILES = "data_preparation"
+# The phases whose output is also files: the input layers and the results on the
+# grid (ADR 0028).
+WRITES_FILES = frozenset({"data_preparation", "indicator_computation"})
 
 
 def fingerprint_for(desired: AnalysisFingerprints, phase_key: str) -> str | None:
@@ -114,7 +115,7 @@ def phase_states(
     wanted = desired_fingerprints(registry=registry, desired=desired)
 
     def gone(current: ProjectPhaseStateRow) -> bool:
-        if current.phase_key != _WRITES_FILES or lifecycle is None:
+        if current.phase_key not in WRITES_FILES or lifecycle is None:
             return False
         return not _stands(
             outputs.get_output(current.current_output_id),

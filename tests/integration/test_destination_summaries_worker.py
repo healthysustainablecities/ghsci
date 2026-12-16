@@ -23,6 +23,7 @@ from ghsci.indicators import IndicatorWorker, indicator_registry
 from ghsci.storage.ids import ConfigSnapshotId, IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.indicator_results import stored_values
 from tests.integration.test_city_weights_worker import _SQUARE_WKB, _seed
 
 pytestmark = pytest.mark.integration
@@ -122,10 +123,7 @@ def test_every_summary_resolves_its_real_inputs(
             rs = worker.run_indicator(
                 slug, scenario_id=scenario_id, methodology=methodology
             )
-            return {
-                r.feature_id: r.value_numeric
-                for r in backend.indicator_result.list_results(rs.id)
-            }
+            return stored_values(backend, rs)
 
         area = run("region_area_sqkm")[region.id]
         assert run("region_population") == {region.id: population}

@@ -46,6 +46,13 @@ class DuckdbGridRecords:
         found = [GridInputRow(*row) for row in rows]
         return [r._replace(lineage_json=coerce_json(r.lineage_json)) for r in found]
 
+    def result_digests(self) -> set[str]:
+        rows = self._con.execute(
+            "SELECT DISTINCT grid_layer_digest FROM curated.indicator_result_set "
+            "WHERE grid_layer_digest IS NOT NULL"
+        ).fetchall()
+        return {digest for (digest,) in rows}
+
     def put_input(self, row: GridInputRow) -> None:
         self._con.execute(
             "INSERT OR REPLACE INTO curated.grid_input "  # noqa: S608 - constant columns

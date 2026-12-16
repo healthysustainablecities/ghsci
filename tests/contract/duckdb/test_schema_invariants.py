@@ -426,6 +426,8 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         "lineage_json",
         "created_at",
         "completed_at",
+        "grid_layer_digest",
+        "grid_digest",
     },
     ("curated", "indicator_result_generation"): {
         "id",

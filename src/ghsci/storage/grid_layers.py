@@ -4,7 +4,7 @@ the records (``GridRecords``)."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from operator import attrgetter
 from pathlib import Path
@@ -23,11 +23,18 @@ from ghsci.spatial.grid_file import (
 )
 from ghsci.spatial.lattice import Lattice
 from ghsci.storage.errors import GridLayerUnavailable
-from ghsci.storage.ids import DataSourceId, FeatureId, IngestionRunId
+from ghsci.storage.ids import DataSourceId, FeatureId, IngestionRunId, ScenarioId
 from ghsci.storage.interfaces.feature import FeatureRepository
+from ghsci.storage.interfaces.indicator_result import (
+    IndicatorResultRepository,
+    IndicatorResultSetRow,
+)
+from ghsci.storage.interfaces.serving import ServingComparisonRow
 
 if TYPE_CHECKING:
     import pyarrow as pa
+
+    from ghsci.storage.interfaces.backend import ProjectBackend
 
 _GRID = "grid_cell"
 
@@ -73,6 +80,10 @@ class GridRecords(Protocol):
     def put_input(self, row: GridInputRow) -> None: ...
     def delete_inputs(self, keys: Collection[str] | None = None) -> None:
         """The rows of ``keys``; every row without it."""
+        ...
+
+    def result_digests(self) -> set[str]:
+        """The digest of every layer a result set names."""
         ...
 
 
@@ -125,27 +136,16 @@ class GridLayers:
     def put(self, write: GridLayerWrite) -> None:
         """Store a layer: the file, then its row. The same content and facts leave
         both as they are."""
-        if self._directory is None:
-            raise RuntimeError("this handle has no artifact folder for grid layers")
-        index = self._current_index()
-        if index is None:
-            raise ValueError(
-                "the project has no grid, or its squares changed after it was recorded"
-            )
-        value, state = _place(write, index)
+        digest, grid = self._store(write.feature_ids, write.values)
         row = GridInputRow(
             attribute_key=write.attribute_key,
-            digest=layer_digest(index.digest, value, state),
-            grid_digest=index.digest,
+            digest=digest,
+            grid_digest=grid,
             unit=write.unit,
             lineage_json=write.lineage_json,
             source_id=write.source_id,
             ingestion_run_id=write.ingestion_run_id,
         )
-        path = self._directory / f"{row.digest}.tif"
-        if not path.is_file():
-            self._directory.mkdir(parents=True, exist_ok=True)
-            write_grid_file(path, index.window, value, state)
         old = self.input(write.attribute_key)
         if old is not None:
             # As JSON, which is how a stored lineage comes back.
@@ -153,6 +153,34 @@ class GridLayers:
             if canonical_json(old) == canonical_json(row):
                 return
         self._records.put_input(row)
+
+    def put_result(
+        self, feature_ids: Sequence[FeatureId], values: np.ndarray
+    ) -> tuple[str, str]:
+        """Store an indicator's values, given as in ``GridLayerWrite``. Returns the
+        digests of the layer and of its grid, for ``complete_result_set``: until the
+        set names the file, it is one ``prune`` removes."""
+        return self._store(feature_ids, values)
+
+    def _store(
+        self, feature_ids: Sequence[FeatureId], values: np.ndarray
+    ) -> tuple[str, str]:
+        """Write the file of ``values`` unless it is there; its digest and the
+        grid's."""
+        if self._directory is None:
+            raise RuntimeError("this handle has no artifact folder for grid layers")
+        index = self._current_index()
+        if index is None:
+            raise ValueError(
+                "the project has no grid, or its squares changed after it was recorded"
+            )
+        value, state = _place(feature_ids, values, index)
+        digest = layer_digest(index.digest, value, state)
+        path = self._directory / f"{digest}.tif"
+        if not path.is_file():
+            self._directory.mkdir(parents=True, exist_ok=True)
+            write_grid_file(path, index.window, value, state)
+        return digest, index.digest
 
     def retire(self, keys: Collection[str]) -> None:
         """Leave ``keys`` with no layer."""
@@ -175,6 +203,13 @@ class GridLayers:
         digests = {self.digest(key) for key in self.keys()} - {None}
         return [self._directory / f"{digest}.tif" for digest in digests]
 
+    def result_files(self, result_sets: Iterable[IndicatorResultSetRow]) -> list[Path]:
+        """The file of every one of ``result_sets`` whose layer can be read."""
+        if self._directory is None:
+            return []
+        digests = {s.grid_layer_digest for s in self.readable(result_sets)}
+        return [self._directory / f"{digest}.tif" for digest in digests - {None}]
+
     def keys(self) -> list[str]:
         """Every key with a row, sorted. One whose layer cannot be read is here too,
         so a reader of them all can name it."""
@@ -186,17 +221,74 @@ class GridLayers:
         """Each square's value; the squares with a null too, as ``None``, when asked.
         Raises ``GridLayerUnavailable`` when there is no current layer, or its file
         cannot be read."""
+
+        def layer() -> tuple[str, str] | None:
+            row = self._layer(key)
+            return None if row is None else (row.digest, row.grid_digest)
+
+        return self._read(
+            layer,
+            f"the grid layer {key!r}",
+            "data preparation",
+            {"attribute_key": key},
+            include_nulls=include_nulls,
+        )
+
+    def readable(
+        self, result_sets: Iterable[IndicatorResultSetRow]
+    ) -> list[IndicatorResultSetRow]:
+        """Those of ``result_sets`` whose values are there: every one that names no
+        layer, and those whose layer can be read. The files are not opened."""
+        grid = self._records.grid()
+        return [
+            s
+            for s in result_sets
+            if s.grid_layer_digest is None
+            or self._is_there(grid, s.grid_layer_digest, s.grid_digest)
+        ]
+
+    def result_values(
+        self, result_set: IndicatorResultSetRow, *, include_nulls: bool = False
+    ) -> dict[FeatureId, float | None]:
+        """The values of a result on the grid, read as ``values`` reads an input's."""
+        digest, grid = result_set.grid_layer_digest, result_set.grid_digest
+
+        def layer() -> tuple[str, str] | None:
+            if digest is None or grid is None or not self._current(digest, grid):
+                return None
+            return digest, grid
+
+        return self._read(
+            layer,
+            f"the result of {result_set.indicator_slug!r} on the grid",
+            "the analysis",
+            {"indicator_slug": result_set.indicator_slug},
+            include_nulls=include_nulls,
+        )
+
+    def _read(
+        self,
+        layer: Callable[[], tuple[str, str] | None],
+        name: str,
+        again: str,
+        context: dict[str, Any],
+        *,
+        include_nulls: bool,
+    ) -> dict[FeatureId, float | None]:
+        """The values of the layer ``layer`` finds, by its digest and its grid's.
+        ``name`` and ``again``, the run that makes it, word the error."""
         unreadable: OSError | None = None
         # Twice: a writer may replace the grid or the layer between the reads.
         for _ in range(2):
-            row, index = self._layer(key), self._current_index()
-            if row is None or self._directory is None:
+            found_layer, index = layer(), self._current_index()
+            if found_layer is None or self._directory is None:
                 break
-            if index is None or index.digest != row.grid_digest:
+            digest, grid = found_layer
+            if index is None or index.digest != grid:
                 continue
-            path = self._directory / f"{row.digest}.tif"
+            path = self._directory / f"{digest}.tif"
             try:
-                value, state = read_grid_file(path, row.grid_digest, row.digest)
+                value, state = read_grid_file(path, grid, digest)
             except OSError as exc:
                 unreadable = exc if path.is_file() else None
                 continue
@@ -210,14 +302,14 @@ class GridLayers:
                 for i in np.flatnonzero(wanted)
             }
         if unreadable is None:
-            why = f"the grid layer {key!r} is not computed for the current grid"
+            why = f"{name} is not computed for the current grid"
         else:
             why = (
-                f"the grid layer {key!r} cannot be read from its file, "
-                f"grid/{path.name}. If the file is damaged, remove it from the "
-                "project's artifacts and run data preparation again"
+                f"{name} cannot be read from its file, grid/{path.name}. If the file "
+                "is damaged, remove it from the project's artifacts and run "
+                f"{again} again"
             )
-        raise GridLayerUnavailable(why, context={"attribute_key": key}) from unreadable
+        raise GridLayerUnavailable(why, context=context) from unreadable
 
     def table(self, key: str) -> pa.Table:
         """The layer as rows of ``observations.parquet``, by feature id. Raises as
@@ -245,13 +337,15 @@ class GridLayers:
         )
 
     def prune(self) -> int:
-        """Remove the files no row names and the temporary files of a write that
-        died; how many. Never beside a writer: it may be about to name an old file.
+        """Remove the files no input row or result set names and the temporary files
+        of a write that died; how many. Never beside a writer: it may be about to name an old file.
         Nothing goes without a grid record: Postgres answers a user who may not see
         the project with no rows, not with an error."""
         if self._directory is None or self._records.grid() is None:
             return 0
-        named = {f"{row.digest}.tif" for row in self._records.inputs()}
+        digests = {row.digest for row in self._records.inputs()}
+        digests |= self._records.result_digests()
+        named = {f"{digest}.tif" for digest in digests}
         stale = [p for p in self._directory.glob("*.tif") if p.name not in named]
         stale += self._directory.glob(".*.tmp")
         for path in stale:
@@ -260,12 +354,25 @@ class GridLayers:
 
     def _layer(self, key: str) -> GridInputRow | None:
         """The row of ``key`` if it is of the current grid and its file is there."""
-        grid, row, directory = self._records.grid(), self.input(key), self._directory
-        if grid is None or row is None or directory is None:
+        row = self.input(key)
+        if row is None or not self._current(row.digest, row.grid_digest):
             return None
-        if row.grid_digest != grid.grid_digest:
-            return None
-        return row if (directory / f"{row.digest}.tif").is_file() else None
+        return row
+
+    def _current(self, digest: str, grid_digest: str) -> bool:
+        return self._is_there(self._records.grid(), digest, grid_digest)
+
+    def _is_there(
+        self, grid: GridRow | None, digest: str, grid_digest: str | None
+    ) -> bool:
+        """Whether the layer ``digest`` is of ``grid``, the current one, and its file
+        is there."""
+        return (
+            grid is not None
+            and grid.grid_digest == grid_digest
+            and self._directory is not None
+            and (self._directory / f"{digest}.tif").is_file()
+        )
 
     def _current_index(self) -> _GridIndex | None:
         """The index of the stored grid, kept while its digest stands. ``None`` with no
@@ -315,10 +422,62 @@ class GridLayers:
         )
 
 
-def _place(write: GridLayerWrite, index: _GridIndex) -> tuple[np.ndarray, np.ndarray]:
-    """The value and state rasters of ``write``, each value on its own square."""
-    values = np.asarray(write.values, dtype=np.float64)
-    ids = write.feature_ids
+def result_set_values(
+    backend: ProjectBackend,
+    result_set: IndicatorResultSetRow,
+    *,
+    include_nulls: bool = False,
+) -> dict[FeatureId, float | None]:
+    """The values of any result set, from its layer or from its rows; the nulls too, as
+    ``None``, when asked. Raises ``GridLayerUnavailable`` when its layer cannot be
+    read."""
+    if result_set.grid_layer_digest is not None:
+        return backend.grid_layers.result_values(
+            result_set, include_nulls=include_nulls
+        )
+    return backend.indicator_result.list_values_for_set(
+        result_set.id, include_nulls=include_nulls
+    )
+
+
+def compare_grid_results(
+    results: IndicatorResultRepository,
+    layers: GridLayers,
+    *,
+    indicator_slug: str,
+    scenario_id: ScenarioId,
+    network_mode: str,
+) -> list[ServingComparisonRow] | None:
+    """The squares with a record in the current result of the baseline and in the
+    scenario's, by id; ``None`` unless both are layers."""
+    sets = [
+        results.current_succeeded_sets_by_slug(
+            network_mode=network_mode, scenario_id=scenario
+        ).get(indicator_slug)
+        for scenario in (None, scenario_id)
+    ]
+    if any(s is None or s.grid_layer_digest is None for s in sets):
+        return None
+    base, scen = (layers.result_values(s, include_nulls=True) for s in sets if s)
+    return [
+        ServingComparisonRow(
+            feature_id=fid,
+            indicator_slug=indicator_slug,
+            scenario_id=scenario_id,
+            baseline_value_numeric=was,
+            scenario_value_numeric=(now := scen[fid]),
+            delta_numeric=None if was is None or now is None else now - was,
+        )
+        for fid, was in base.items()
+        if fid in scen
+    ]
+
+
+def _place(
+    ids: Sequence[FeatureId], values: np.ndarray, index: _GridIndex
+) -> tuple[np.ndarray, np.ndarray]:
+    """The value and state rasters, each value on the square of its id."""
+    values = np.asarray(values, dtype=np.float64)
     if values.shape != (len(ids),):
         raise ValueError(f"{len(ids)} squares but values of shape {values.shape}")
     if len(set(ids)) != len(ids):

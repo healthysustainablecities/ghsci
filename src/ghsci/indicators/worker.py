@@ -5,8 +5,9 @@ worker is the only layer that performs canonical I/O for one indicator request.
 It (1) resolves typed inputs (``InputResolver``), (2) fingerprints them
 (``compute_input_fingerprint``), (3) reuses a matching active result_set if one
 exists (duplicate-run guard), else (4) opens a new ``running`` result_set,
-invokes the kernel, writes the mapped rows (``to_persisted_rows``), and
-transitions to ``succeeded`` — or to ``failed`` + re-raise on any exception.
+invokes the kernel, writes its values (a layer for a result on the grid, rows
+for any other) and transitions to ``succeeded`` — or to ``failed`` + re-raise on
+any exception.
 
 Input resolution, fingerprinting, and result-row mapping live in the
 ``_input_resolver`` / ``_input_fingerprint`` / ``_result_writer`` collaborators;
@@ -23,6 +24,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
+
+import numpy as np
 
 from ghsci._abort import IndicatorAbortedError
 from ghsci._code_identity import software_versions
@@ -99,20 +102,18 @@ def _values_from_kernel_output(
     result_set_id: IndicatorResultSetId,
     kernel_rows: IndicatorResultBatch | list[Any],
 ) -> dict[Any, float | None]:
-    """A compute intermediate's values, validated exactly as if they were stored.
+    """The values of a result that stores no rows: a compute intermediate, or a
+    result on the grid, whose values are a layer.
 
-    Both branches apply the ``_result_writer`` checks the persisted path does,
+    Both branches apply the ``_result_writer`` checks the row path does,
     so the declared-contract checks (numeric shape, finiteness, integrality)
-    still raise and the out-of-range warning still fires. Skipping
-    the disk write must not also skip the validation that write performed —
-    that is how a NaN would reach a grid rollup unannounced.
+    still raise and the out-of-range warning still fires.
     """
     if spec.value_type not in {"numeric", "integer"}:
         raise IndicatorWorkerError(
-            f"indicator {spec.slug!r} reports at the compute-intermediate grain "
-            f"{spec.result_grain!r} but declares value_type={spec.value_type!r}; "
-            "only numeric intermediates can be held in memory for downstream "
-            "aggregation"
+            f"indicator {spec.slug!r} reports at the grain {spec.result_grain!r} "
+            f"but declares value_type={spec.value_type!r}; only numeric results "
+            "can be stored without rows"
         )
     if isinstance(kernel_rows, IndicatorResultBatch):
         persisted = to_persisted_batch(spec, result_set_id, kernel_rows)
@@ -361,7 +362,8 @@ class IndicatorWorker:
             spec, persist_intermediates=self._persist_intermediates
         )
         if existing is not None:
-            if existing.status == "succeeded":
+            stands = bool(self._backend.grid_layers.readable([existing]))
+            if existing.status == "succeeded" and stands:
                 recorder = current_task_performance()
                 if recorder is not None:
                     recorder.increment("reused_result_set")
@@ -379,14 +381,19 @@ class IndicatorWorker:
             # downstream inputs fail because they correctly look for
             # ``succeeded`` upstreams. Orchestration already allows one in-flight
             # run per project, so a matching running row observed by a later task
-            # is stale; retire it and recompute.
+            # is stale; retire it and recompute. So is a succeeded one whose grid
+            # layer is gone, or of an earlier grid: it has no values to give.
             self._backend.indicator_result.complete_result_set(
                 existing.id,
                 status="failed",
                 completed_at=datetime.now(UTC),
                 lineage_json={
                     **(existing.lineage_json or {}),
-                    "reason": "stale_running_duplicate_recomputed",
+                    "reason": (
+                        "stale_running_duplicate_recomputed"
+                        if stands
+                        else "grid_layer_unavailable_recomputed"
+                    ),
                 },
             )
 
@@ -487,6 +494,20 @@ class IndicatorWorker:
                         kernel_rows,
                         completion_lineage=completion_lineage,
                         scenario_id=scenario_id,
+                    )
+                if spec.result_grain == "grid_cell":
+                    values = _values_from_kernel_output(spec, rs.id, kernel_rows)
+                    return self._backend.indicator_result.complete_result_set(
+                        rs.id,
+                        status="succeeded",
+                        completed_at=datetime.now(UTC),
+                        lineage_json=completion_lineage,
+                        # A kernel that found nothing has no values to store.
+                        grid_layer=self._backend.grid_layers.put_result(
+                            list(values), np.array(list(values.values()), dtype=float)
+                        )
+                        if values
+                        else None,
                     )
                 if isinstance(kernel_rows, IndicatorResultBatch):
                     # Mapped first, so its contract checks raise before

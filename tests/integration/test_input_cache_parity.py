@@ -24,6 +24,7 @@ from ghsci.storage.ids import ProjectId
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.indicator_results import stored_values
 from tests._support.progress import plane_progress
 from tests._support.real_chain import (
     POPULATION_DENSITY_SLUGS,
@@ -110,5 +111,4 @@ def test_cached_and_uncached_workers_agree_on_fingerprint_and_values(
     assert uncached_rs.id == cached_rs.id
 
     # 0.2°×0.2° region over 0.05° pixels → 16 grid cells.
-    rows = project_backend.indicator_result.list_results(cached_rs.id)
-    assert len(rows) == 16
+    assert len(stored_values(project_backend, cached_rs)) == 16

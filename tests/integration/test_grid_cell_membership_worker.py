@@ -29,6 +29,7 @@ from ghsci.storage.ids import ConfigSnapshotId, IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.grid import LATTICE, write_layer
+from tests._support.indicator_results import stored_values
 
 pytestmark = pytest.mark.integration
 
@@ -178,7 +179,7 @@ def _seed(backend: Any) -> dict[str, Any]:
 
 
 def _stored(backend: Any, rs: Any) -> set[str]:
-    return {str(r.feature_id) for r in backend.indicator_result.list_results(rs.id)}
+    return {str(fid) for fid in stored_values(backend, rs)}
 
 
 @pytest.mark.parametrize(

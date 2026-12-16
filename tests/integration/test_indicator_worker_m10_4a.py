@@ -45,6 +45,7 @@ from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.grid import LATTICE, write_layer
+from tests._support.indicator_results import stored_values
 
 # A simple square polygon (2 m x 2 m) for grid_cell test fixtures.
 _SQUARE_WKB = "010300000001000000050000000000000000000000000000000000000000000000000000000000000000000040000000000000004000000000000000400000000000000040000000000000000000000000000000000000000000000000"
@@ -321,8 +322,7 @@ def test_composite_reads_upstream_and_fingerprint_changes_on_recompute(
     assert up_rs1.status == "succeeded"
 
     comp_rs1 = worker.run_indicator("m10test_composite")
-    rows = backend.indicator_result.list_results(comp_rs1.id)
-    values = sorted(r.value_numeric for r in rows)
+    values = sorted(stored_values(backend, comp_rs1).values())
     # composite = upstream * 2 + 1 → {10*2+1, 20*2+1} = {21, 41}
     assert values == [21.0, 41.0]
 
@@ -507,16 +507,13 @@ def test_worker_failure_records_structured_lineage(
     }
 
 
-def test_worker_flags_out_of_range_values_instead_of_failing_the_run(
+def test_worker_warns_of_out_of_range_values_instead_of_failing_the_run(
     project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A value outside the declared range is persisted as ``suspect``, not raised.
+    """A value outside the declared range is stored and logged, not raised.
 
-    This asserted a raise until ``_result_writer`` made the declared-range gate
-    flag-don't-fail: a whole-city run must not die because one cell lands just
-    outside a bound, and ``suspect`` is what the closed quality vocabulary carries
-    the value for. The violation stays durable, queryable and countable, which a
-    refusal to persist would not."""
+    A whole-city run must not die because one cell lands just outside a bound."""
     backend, project_id, snap_id = project_backend
     _, _, grids, _, _, _ = _seed_minimal_project(backend)
     write_layer(backend, "population_total", {grids[0].id: 10.0})
@@ -557,12 +554,9 @@ def test_worker_flags_out_of_range_values_instead_of_failing_the_run(
     task_id = TaskId(uuid4())
     rs = worker.run_indicator("m10test_invalid_output", task_id=task_id)
 
-    # The run succeeds and the row is kept — flagged, so the violation is
-    # queryable rather than lost with the rest of the indicator's output.
     assert rs.status == "succeeded"
-    rows = backend.indicator_result.list_results(rs.id)
-    assert [r.value_numeric for r in rows] == [2.0]
-    assert [r.quality_flag for r in rows] == ["suspect"]
+    assert stored_values(backend, rs) == {grids[0].id: 2.0}
+    assert "m10test_invalid_output" in caplog.text
 
 
 # ---- 4. grouped_by direct + 5. relationship lineage in fingerprint ------
@@ -754,10 +748,7 @@ def test_grouped_by_direct_aggregates_sample_points_to_grid_cells(
     # Run upstream first so the composite has something to read.
     worker.run_indicator("m10test_sp_metric")
     rs = worker.run_indicator("m10test_grouped_mean")
-    rows = {
-        r.feature_id: r.value_numeric
-        for r in backend.indicator_result.list_results(rs.id)
-    }
+    rows = stored_values(backend, rs)
     assert rows[grids[0].id] == 5.0
     assert rows[grids[1].id] == 15.0
 
@@ -981,10 +972,7 @@ def test_grouped_by_filters_relationships_to_requested_parent_type(
     )
     worker.run_indicator("m10test_sp_metric")
     rs = worker.run_indicator("m10test_grouped_mean")
-    rows = {
-        r.feature_id: r.value_numeric
-        for r in backend.indicator_result.list_results(rs.id)
-    }
+    rows = stored_values(backend, rs)
 
     # region.id must NOT appear (the decoy's wrong-grain row was
     # filtered out). The legitimate groupings still hold:
@@ -1180,10 +1168,7 @@ def test_family4_aggregation_runs_under_scenario(
     worker.run_indicator("m10test_sp_metric", scenario_id=scenario_id)
 
     rs_mean = worker.run_indicator("m10test_grid_mean", scenario_id=scenario_id)
-    mean_rows = {
-        r.feature_id: r.value_numeric
-        for r in backend.indicator_result.list_results(rs_mean.id)
-    }
+    mean_rows = stored_values(backend, rs_mean)
     assert mean_rows[grids[0].id] == 5.0
     assert mean_rows[grids[1].id] == 15.0
 
@@ -1399,7 +1384,7 @@ def test_unavailable_optional_upstream_resolves_to_empty_fallback(
     # Healthy control: the prior upstream result_set IS consumed.
     healthy = worker.run_indicator("m10test_opt_consumer")
     assert healthy.status == "succeeded"
-    assert len(backend.indicator_result.list_results(healthy.id)) == 2
+    assert len(stored_values(backend, healthy)) == 2
 
     # Unavailable upstream → empty fallback, never the frozen result_set;
     # distinct fingerprint → a NEW result_set, not a cache hit on ``healthy``.
@@ -1410,7 +1395,7 @@ def test_unavailable_optional_upstream_resolves_to_empty_fallback(
     assert degraded.status == "succeeded"
     assert degraded.id != healthy.id
     assert degraded.input_fingerprint != healthy.input_fingerprint
-    assert backend.indicator_result.list_results(degraded.id) == []
+    assert stored_values(backend, degraded) == {}
 
 
 def test_unavailable_required_upstream_raises_instead_of_serving_stale(

@@ -370,8 +370,7 @@ def _warn_out_of_bounds(spec: IndicatorSpec, out_of_bounds: int) -> None:
     # One record per indicator run, not per row: a systematically broken
     # kernel would otherwise emit one line per grid cell.
     _log.warning(
-        "indicator %s produced %d value(s) outside its declared range "
-        "[%s, %s]; persisted with quality_flag='suspect'",
+        "indicator %s produced %d value(s) outside its declared range [%s, %s]",
         spec.slug,
         out_of_bounds,
         spec.valid_min,

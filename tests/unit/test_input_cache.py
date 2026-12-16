@@ -456,14 +456,17 @@ def test_many_weighted_averages_read_their_edges_people_and_shares_once() -> Non
         grid_layers=SimpleNamespace(
             values=read("people", {"c1": 100.0, "c2": 200.0}),
             digest=read("people digest", "w"),
+            result_values=read("values", {"c1": 10.0, "c2": 40.0}),
         ),
         indicator_result=SimpleNamespace(
             find_latest_succeeded_result_set=lambda *, indicator_slug, **_: (
                 SimpleNamespace(
-                    id=indicator_slug, input_fingerprint="fp", lineage_json={}
+                    id=indicator_slug,
+                    input_fingerprint="fp",
+                    lineage_json={},
+                    grid_layer_digest=indicator_slug,
                 )
             ),
-            list_values_for_set=read("values", {"c1": 10.0, "c2": 40.0}),
         ),
     )
     grid = SimpleNamespace(__indicator_spec__=SimpleNamespace(result_grain="grid_cell"))
@@ -498,7 +501,7 @@ def test_many_weighted_averages_read_their_edges_people_and_shares_once() -> Non
         assert got.data == {"city": 25.0}
         assert got.relationships == []  # the digests say what it read
         assert got.database_digests == {
-            "upstream_result_set": f"grid_{n}|fp",
+            "upstream_result_set": f"layer:grid_{n}",
             "relationships": "e",
             "parents": "p",
             "weights": "w",

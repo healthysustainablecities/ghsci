@@ -63,6 +63,7 @@ class _ResultSet:
     id = UUID("11111111-1111-1111-1111-111111111111")
     input_fingerprint = "upstream-fingerprint"
     status = "succeeded"
+    grid_layer_digest = None
 
 
 _UPSTREAM = _ResultSet()
@@ -228,7 +229,9 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +1 (urban heat): the regional share of people with an index.
         # -34 (ADR 0028): the population-weighted ones, one average in Python whatever
         # the run; their people are a layer on the grid, not rows to join.
-        "rollup_pushdown": 9,
+        # -4 (ADR 0028): the regional means of grid results, which are no rows either.
+        "rollup_pushdown": 5,
+        "rollup_values": 4,
         "rollup_weighted": 34,
         # +3 (S3.6): the cells ``grid_area_sqkm`` and the two ``grid_intersection_*``
         # indicators read for their area, bounds and footprint.

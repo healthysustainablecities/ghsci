@@ -485,11 +485,14 @@ def test_two_projects_do_not_see_each_other(home: Any, backend: Any) -> None:
 _KEPT = {("green_share", "region")}
 
 
-def test_the_migration_clears_grid_rows_and_manifests(
-    backend_kind: str, tmp_path: Path
+def test_the_migration_clears_grid_rows_results_and_manifests(
+    backend_kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    upgrade = _upgraded_duckdb if backend_kind == "duckdb" else _upgraded_postgres
-    kept, notes, manifests, attributes = upgrade(tmp_path)
+    if backend_kind == "duckdb":
+        upgraded = _upgraded_duckdb(tmp_path)
+    else:
+        upgraded = _upgraded_postgres(tmp_path, monkeypatch)
+    (kept, notes, manifests, attributes), results = upgraded
 
     assert kept == _KEPT
     assert notes == len(_KEPT)
@@ -499,8 +502,18 @@ def test_the_migration_clears_grid_rows_and_manifests(
         "grid_cell": {"row": 0, "col": None, "share": 0.1},
         "region": {"population_total": 7.0},
     }
+    # Every result goes, with its rows, its generation and its publication: nearly
+    # all of them are made from the grid's.
+    assert results == dict.fromkeys(_RESULT_TABLES, 0)
 
 
+_RESULT_TABLES = (
+    "indicator_result",
+    "indicator_result_set",
+    "indicator_result_generation",
+    "indicator_result_generation_member",
+    "indicator_result_publication",
+)
 _ATTRIBUTES: dict[str, dict[str, Any]] = {
     "grid_cell": {"row": 0, "col": None, "share": 0.1, "population_total": 9.0},
     "region": {"population_total": 7.0},
@@ -608,6 +621,62 @@ def _seed(execute: Any, curated: str, catalog: str, project: str | None) -> None
             observation_id=observation,
             lineage_json=json.dumps({"n": 1}),
         )
+    generation = str(uuid4())
+    insert(
+        f"{curated}.indicator_result_generation",
+        id=generation,
+        config_snapshot_id=str(uuid4()),
+        published_at=now,
+    )
+    for slug in ("grid_cell", "region"):
+        result_set = str(uuid4())
+        # The one table here that all projects share.
+        execute(
+            f"INSERT INTO {curated}.indicator_definition (slug, name, version, "  # noqa: S608
+            "status, computation_kind, implementation_ref, result_grain, value_type) "
+            "VALUES (%s, 'n', 'v1', 'active', 'direct', 't', %s, 'numeric')",
+            [f"on_{slug}", slug],
+        )
+        insert(
+            f"{curated}.indicator_result_set",
+            id=result_set,
+            indicator_slug=f"on_{slug}",
+            task_run_id=str(uuid4()),
+            config_snapshot_id=str(uuid4()),
+            parameters_hash="h",
+            input_fingerprint="f",
+            code_version="v",
+            status="succeeded",
+        )
+        insert(
+            f"{curated}.indicator_result",
+            id=str(uuid4()),
+            result_set_id=result_set,
+            feature_id=ids[slug],
+            value_type="numeric",
+            value_numeric=1.0,
+        )
+        insert(
+            f"{curated}.indicator_result_generation_member",
+            generation_id=generation,
+            indicator_slug=f"on_{slug}",
+            result_set_id=result_set,
+        )
+    insert(
+        f"{curated}.indicator_result_publication",
+        generation_id=generation,
+        published_at=now,
+    )
+
+
+_Upgraded = tuple[tuple[set[Any], int, int, Any], dict[str, int]]
+
+
+def _results(query: Any, curated: str) -> dict[str, int]:
+    return {
+        table: query(f"SELECT count(*) FROM {curated}.{table}")[0][0]  # noqa: S608
+        for table in _RESULT_TABLES
+    }
 
 
 def _stored(query: Any, curated: str, catalog: str) -> tuple[set[Any], int, int, Any]:
@@ -628,7 +697,7 @@ def _stored(query: Any, curated: str, catalog: str) -> tuple[set[Any], int, int,
     return {tuple(r) for r in kept}, notes[0][0], manifests[0][0], attributes
 
 
-def _upgraded_duckdb(tmp_path: Path) -> tuple[set[Any], int, int, Any]:
+def _upgraded_duckdb(tmp_path: Path) -> _Upgraded:
     import duckdb  # noqa: TID251 - this test builds the earlier schema itself
 
     from ghsci.storage.duckdb.backend import _PROJECT_MIGRATIONS
@@ -647,23 +716,36 @@ def _upgraded_duckdb(tmp_path: Path) -> tuple[set[Any], int, int, Any]:
         "catalog",
         None,
     )
+
+    def query(sql: str) -> Any:
+        return con.execute(sql).fetchall()
+
+    assert set(_results(query, "curated").values()) == {1, 2}
     MigrationRunner(con).apply_directory(_PROJECT_MIGRATIONS)
-    return _stored(lambda sql: con.execute(sql).fetchall(), "curated", "catalog")
+    return _stored(query, "curated", "catalog"), _results(query, "curated")
 
 
-def _upgraded_postgres(tmp_path: Path) -> tuple[set[Any], int, int, Any]:
-    """One release behind: the tables 0027 adds are dropped and its ledger row
-    with them, then the deployment boots again."""
+def _upgraded_postgres(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Upgraded:
+    """A deployment made without 0027, which then boots again."""
     dsn = os.environ.get(POSTGRES_DSN_ENV)
     if not dsn:
         pytest.skip(f"{POSTGRES_DSN_ENV} is not set")
     import psycopg
 
-    from ghsci_server.storage_postgres import PostgresBackend
+    from ghsci_server.storage_postgres import PostgresBackend, _connection
 
     schema = _unique_schema(tmp_path)
     curated, catalog = f"{schema}_curated", f"{schema}_catalog"
-    handle = PostgresBackend(dsn=dsn, schema=schema)
+    earlier = [name for name in _connection._MIGRATIONS if name < "0027"]
+    discover = _connection.discover_migrations
+    with monkeypatch.context() as patched:
+        patched.setattr(_connection, "_MIGRATIONS", tuple(earlier))
+        patched.setattr(
+            _connection,
+            "discover_migrations",
+            lambda directory: [m for m in discover(directory) if m.id in earlier],
+        )
+        handle = PostgresBackend(dsn=dsn, schema=schema)
     try:
         project = str(open_project(handle, ProjectId(uuid4())).project_id)
         with psycopg.connect(dsn) as conn:
@@ -673,15 +755,15 @@ def _upgraded_postgres(tmp_path: Path) -> tuple[set[Any], int, int, Any]:
             ).fetchone()
             assert extension is not None
             conn.execute(f"SET search_path TO {schema}, {extension[0]}")
-            conn.execute(f"DROP TABLE {curated}.grid, {curated}.grid_input")
-            conn.execute(
-                f"DELETE FROM {schema}._migration WHERE name = '0027_grid_layers.sql'"  # noqa: S608
-            )
             _seed(conn.execute, curated, catalog, project)
         handle.close()
         handle = PostgresBackend(dsn=dsn, schema=schema)
         with psycopg.connect(dsn) as conn:
-            return _stored(lambda sql: conn.execute(sql).fetchall(), curated, catalog)
+
+            def query(sql: str) -> Any:
+                return conn.execute(sql).fetchall()
+
+            return _stored(query, curated, catalog), _results(query, curated)
     finally:
         handle.drop_schemas()
         handle.close()

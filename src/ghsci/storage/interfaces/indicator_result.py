@@ -53,6 +53,10 @@ class IndicatorResultSetRow(BaseModel):
     lineage_json: dict[str, Any] = {}
     created_at: datetime
     completed_at: datetime | None = None
+    #: The layer file holding the values, and the grid it is of. Both set for a
+    #: succeeded set on the grid that stored values, else both ``None`` (ADR 0028).
+    grid_layer_digest: str | None = None
+    grid_digest: str | None = None
 
 
 class IndicatorResultGenerationRow(BaseModel):
@@ -174,7 +178,8 @@ class IndicatorResultRepository(Protocol):
         result_set_id: IndicatorResultSetId,
         rows: Iterable[IndicatorResultRow],
     ) -> int:
-        """Bulk-insert result rows under one result_set.
+        """Bulk-insert result rows under one result_set. Refuses a row on a grid
+        square (``PreconditionFailedError``): the grid's values are a layer.
 
         Atomic with the result_set status update if the caller is
         inside a repository transaction; otherwise atomic per call.
@@ -214,8 +219,11 @@ class IndicatorResultRepository(Protocol):
         status: Literal["succeeded", "failed", "cancelled"],
         completed_at: datetime,
         lineage_json: dict[str, Any] | None = None,
+        grid_layer: tuple[str, str] | None = None,
     ) -> IndicatorResultSetRow:
-        """Atomic transition out of ``running``."""
+        """Atomic transition out of ``running``. ``grid_layer`` is what
+        ``GridLayers.put_result`` returned: the set's layer and its grid. Without
+        it the set names none."""
 
     def publish_generation(
         self,
@@ -365,7 +373,8 @@ class IndicatorResultRepository(Protocol):
         """
 
     def export_current_results_parquet(self, *, output_path: Path) -> None:
-        """Stream every current baseline result to a long-format parquet file.
+        """Stream every current baseline result stored as rows to a long-format
+        parquet file. Results on the grid are layers, which the snapshot appends.
 
         Covers every indicator slug and EVERY network mode in one pass — the
         snapshot's results file is rebuilt wholesale, so exporting only the

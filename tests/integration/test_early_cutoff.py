@@ -46,6 +46,7 @@ from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.grid import write_layer
+from tests._support.indicator_results import stored_values
 from tests._support.progress import phase_tasks, plane_progress, run_status
 from tests._support.real_chain import (
     POPULATION_DENSITY_SLUGS,
@@ -247,12 +248,7 @@ class _Project:
         return rs
 
     def values(self, slug: str) -> dict[Any, float | None]:
-        return {
-            row.feature_id: row.value_numeric
-            for row in self.backend.indicator_result.list_results(
-                self.result_set(slug).id
-            )
-        }
+        return stored_values(self.backend, self.result_set(slug))
 
 
 def _counters(plane: SqliteControlPlane, run: Any) -> dict[str, dict[str, int]]:
@@ -270,7 +266,10 @@ def _reused(counters: dict[str, dict[str, int]]) -> set[str]:
 
 
 def _digest(result_set: Any) -> str:
-    digest: str = result_set.lineage_json[VALUES_DIGEST_KEY]
+    """What says which values a set holds: its layer's digest, or its rows'."""
+    digest: str = (
+        result_set.grid_layer_digest or result_set.lineage_json[VALUES_DIGEST_KEY]
+    )
     return digest
 
 
@@ -466,18 +465,17 @@ def test_a_recomputed_consumer_reads_the_upstream_set_of_its_own_run(
 ) -> None:
     published = _leave_newer_unpublished_producers(project, monkeypatch)
     expected = {
-        row.feature_id: 2.0 * (row.value_numeric or 0.0)
-        for row in project.backend.indicator_result.list_results(published[_CELLS].id)
+        feature_id: 2.0 * (value or 0.0)
+        for feature_id, value in stored_values(
+            project.backend, published[_CELLS]
+        ).items()
     }
 
     counters = project.run(params_by_slug={_DOUBLED: {"label": "b"}})
 
     assert _reused(counters) == set(_CHAIN) - {_DOUBLED}
     rs = _published(project, _DOUBLED)
-    assert {
-        row.feature_id: row.value_numeric
-        for row in project.backend.indicator_result.list_results(rs.id)
-    } == expected
+    assert stored_values(project.backend, rs) == expected
 
 
 # ---- the data preparation phase and deploys, on the real chain ---------------

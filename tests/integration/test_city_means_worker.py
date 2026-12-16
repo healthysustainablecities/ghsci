@@ -23,6 +23,7 @@ from ghsci.indicators.builtins._rollups import Rollup, _build
 from ghsci.indicators.decorator import indicator
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.indicator_results import stored_values
 from tests.integration.test_city_weights_worker import (
     CELLS,
     _register,
@@ -88,9 +89,6 @@ def test_the_unweighted_regional_mean_counts_every_cell_with_a_value_once(
         rs = worker.run_indicator(
             "m42_region", scenario_id=scenario_id, methodology=methodology
         )
-        rows = {
-            r.feature_id: r.value_numeric
-            for r in backend.indicator_result.list_results(rs.id)
-        }
+        rows = stored_values(backend, rs)
         assert list(rows) == [region.id]
         assert rows[region.id] == 15.0

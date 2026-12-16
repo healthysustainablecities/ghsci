@@ -250,6 +250,8 @@
   completed_at	TIMESTAMP	NULL
   config_snapshot_id	UUID	NOT NULL
   created_at	TIMESTAMP	NOT NULL
+  grid_digest	VARCHAR	NULL
+  grid_layer_digest	VARCHAR	NULL
   id	UUID	NOT NULL
   indicator_slug	VARCHAR	NOT NULL
   input_fingerprint	VARCHAR	NOT NULL
@@ -658,6 +660,8 @@
   completed_at	TIMESTAMP	NULL
   config_snapshot_id	UUID	NOT NULL
   created_at	TIMESTAMP	NOT NULL
+  grid_digest	VARCHAR	NULL
+  grid_layer_digest	VARCHAR	NULL
   id	UUID	NOT NULL
   indicator_slug	VARCHAR	NOT NULL
   input_fingerprint	VARCHAR	NOT NULL

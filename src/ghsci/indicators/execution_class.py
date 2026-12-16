@@ -59,6 +59,7 @@ InputStrategy = Literal[
     # IndicatorResultInput
     "rollup_pushdown",
     "rollup_python",
+    "rollup_values",
     "rollup_weighted",
     "ephemeral_rollup",
     "ephemeral_values",
@@ -73,13 +74,20 @@ InputStrategy = Literal[
 layer) and no per-row Python object was built for it; ``*_materialized`` /
 ``*_rows_*`` / ``rollup_python`` / ``feature_count_python`` mean rows came back into
 Python. The distinction is the whole point — see the module docstring. ``rollup_weighted``
-is the one way a population-weighted mean runs: in Python, on maps of values.
+is the one way a population-weighted mean runs, and ``rollup_values`` the one way a mean
+of a result on the grid does: in Python, on maps of values.
 """
 
 _DEGRADED_SUFFIX = ".python"
 
 _ROLLUP_STRATEGIES = frozenset(
-    {"rollup_pushdown", "rollup_python", "rollup_weighted", "ephemeral_rollup"}
+    {
+        "rollup_pushdown",
+        "rollup_python",
+        "rollup_values",
+        "rollup_weighted",
+        "ephemeral_rollup",
+    }
 )
 
 _PYTHON_ROLLUP_STRATEGIES = frozenset({"rollup_python", "ephemeral_rollup"})

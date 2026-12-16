@@ -27,6 +27,7 @@ from uuid import UUID
 import duckdb
 
 from ghsci.performance import task_performance_phase
+from ghsci.storage._fk import grid_rows_error
 from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.duckdb._shared import (
     bulk_insert_arrow,
@@ -80,7 +81,7 @@ _SET_COLUMNS = (
     "id, indicator_slug, task_run_id, scenario_id, source_ingestion_run_id, "
     "config_snapshot_id, parameters_hash, parameters_json, "
     "input_fingerprint, code_version, status, lineage_json, "
-    "created_at, completed_at, network_mode"
+    "created_at, completed_at, network_mode, grid_layer_digest, grid_digest"
 )
 
 _RESULT_COLUMNS = (
@@ -151,7 +152,8 @@ class DuckdbIndicatorResultRepository:
             now = datetime.now(UTC)
             self._con.execute(
                 f"INSERT INTO curated.indicator_result_set ({_SET_COLUMNS}) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, NULL, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, NULL, ?, "
+                "NULL, NULL)",
                 [
                     str(new_id),
                     indicator_slug,
@@ -300,7 +302,18 @@ class DuckdbIndicatorResultRepository:
                 )
         finally:
             self._con.unregister(relation)
+        self._refuse_grid_rows(result_set_id)
         return len(batch.feature_ids)
+
+    def _refuse_grid_rows(self, result_set_id: IndicatorResultSetId) -> None:
+        """Undo the write (its transaction) if it put a row on a grid square."""
+        if self._con.execute(
+            "SELECT 1 FROM curated.indicator_result r "
+            "JOIN curated.feature f ON f.id = r.feature_id "
+            "WHERE r.result_set_id = ? AND f.type_slug = 'grid_cell' LIMIT 1",
+            [str(result_set_id)],
+        ).fetchone():
+            raise grid_rows_error()
 
     def _ensure_result_set_exists(self, result_set_id: IndicatorResultSetId) -> None:
         existing = self._con.execute(
@@ -331,6 +344,7 @@ class DuckdbIndicatorResultRepository:
             written += self._write_indicator_results_chunk(
                 result_set_id, chunk, seen_feature_ids
             )
+        self._refuse_grid_rows(result_set_id)
         return written
 
     def _write_indicator_results_chunk(
@@ -412,6 +426,7 @@ class DuckdbIndicatorResultRepository:
         status: Literal["succeeded", "failed", "cancelled"],
         completed_at: datetime,
         lineage_json: dict[str, Any] | None = None,
+        grid_layer: tuple[str, str] | None = None,
     ) -> IndicatorResultSetRow:
         existing = self._con.execute(
             "SELECT 1 FROM curated.indicator_result_set WHERE id = ?",
@@ -420,24 +435,19 @@ class DuckdbIndicatorResultRepository:
         if existing is None:
             raise NotFoundError(str(result_set_id))
 
-        if lineage_json is None:
-            self._con.execute(
-                "UPDATE curated.indicator_result_set "
-                "SET status = ?, completed_at = ? WHERE id = ?",
-                [status, completed_at, str(result_set_id)],
-            )
-        else:
-            self._con.execute(
-                "UPDATE curated.indicator_result_set "
-                "SET status = ?, completed_at = ?, lineage_json = ? "
-                "WHERE id = ?",
-                [
-                    status,
-                    completed_at,
-                    json.dumps(lineage_json),
-                    str(result_set_id),
-                ],
-            )
+        self._con.execute(
+            "UPDATE curated.indicator_result_set "
+            "SET status = ?, completed_at = ?, "
+            "lineage_json = COALESCE(CAST(? AS JSON), lineage_json), "
+            "grid_layer_digest = ?, grid_digest = ? WHERE id = ?",
+            [
+                status,
+                completed_at,
+                None if lineage_json is None else json.dumps(lineage_json),
+                *(grid_layer or (None, None)),
+                str(result_set_id),
+            ],
+        )
         return self.get_result_set(result_set_id)
 
     def publish_generation(
@@ -929,8 +939,8 @@ class DuckdbIndicatorResultRepository:
         per parent.
 
         Returns ``{parent_feature_id: float}``; NULL aggregates are
-        dropped (mirrors ``grouped_mean`` semantics that emits no
-        result row when all upstream values are None/NaN).
+        dropped, so a parent whose values are all None/NaN gets no
+        result.
         """
         from ghsci.storage.errors import PreconditionFailedError
 

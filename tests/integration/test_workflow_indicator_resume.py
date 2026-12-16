@@ -21,13 +21,16 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.mark.parametrize("backend_kind", CONTRACT_BACKENDS)
-@pytest.mark.parametrize("intermediate", [False, True])
+@pytest.mark.parametrize("case", ["grid", "intermediate", "lost"])
 def test_indicator_resume_adopts_a_completed_result_without_a_new_attempt(
     backend_kind: str,
-    intermediate: bool,
+    case: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A grid result whose file is lost since (``lost``) is computed again, still
+    without a new attempt of its task."""
+    intermediate = case == "intermediate"
     monkeypatch.delenv("GHSCI_PERSIST_SAMPLE_GRAIN", raising=False)
     monkeypatch.setattr(
         indicator_registry, "_kernels", dict(indicator_registry._kernels)
@@ -105,6 +108,12 @@ def test_indicator_resume_adopts_a_completed_result_without_a_new_attempt(
         finally:
             plane.close()
 
+        layers = project.grid_layers
+        if case == "lost":
+            lost = f"{result.grid_layer_digest}.tif"
+            (file,) = (tmp_path / "backend").rglob(lost)
+            file.unlink()
+
         # A fresh control-plane connection has no completion-call arguments
         # or in-memory task state to rescue a broken read projection.
         reopened = SqliteControlPlane(path)
@@ -116,7 +125,8 @@ def test_indicator_resume_adopts_a_completed_result_without_a_new_attempt(
             assert adopted.status == "succeeded"
             assert adopted.current_attempt_number == 1
             assert adopted.canonical_output_reference == str(result.id)
-            assert project.indicator_result.get_result_set(result.id) == result
+            if case != "lost":
+                assert project.indicator_result.get_result_set(result.id) == result
             computed = tasks[consumer]
             assert computed.status == "succeeded"
             assert computed.current_attempt_number == 1
@@ -126,12 +136,12 @@ def test_indicator_resume_adopts_a_completed_result_without_a_new_attempt(
                 .indicator_result_set_id
             )
             assert reference is not None
-            assert len(project.indicator_result.list_results(reference)) == len(cells)
+            values = layers.result_values(
+                project.indicator_result.get_result_set(reference)
+            )
+            assert len(values) == len(cells)
             if intermediate:
-                assert sorted(
-                    row.value_numeric
-                    for row in project.indicator_result.list_results(reference)
-                ) == pytest.approx([5.4, 15.6])
+                assert sorted(values.values()) == pytest.approx([5.4, 15.6])
                 assert project.indicator_result.list_results(result.id) == []
         finally:
             reopened.close()

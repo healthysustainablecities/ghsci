@@ -26,9 +26,10 @@ from ghsci.launch.run_launcher import should_use_worker
 from ghsci.orchestration.resource_budget import ApplyAdmission
 from ghsci.redaction import Redactor
 from ghsci.settings.deployment import DeploymentConfig
+from ghsci.spatial.snapshots import published_result_sets
 from ghsci.storage import project_lease
 from ghsci.storage.duckdb.backend import _resolve_project_path
-from ghsci.storage.ids import ProjectId
+from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.incident import IncidentWrite
 from ghsci.storage.manager import StorageManager
@@ -117,7 +118,7 @@ def install_workflow(
     from ghsci.code_version import code_version
     from ghsci.launch.run_launcher import LaunchContext
     from ghsci.workflow.engine import WorkflowExecutionEngine
-    from ghsci.workflow.freshness import artifact_files
+    from ghsci.workflow.freshness import WRITES_FILES, artifact_files
     from ghsci.workflow.launchers import make_launcher
     from ghsci.workflow.phase_thunks import (
         PhaseAlreadyFailedError,
@@ -257,9 +258,9 @@ def install_workflow(
         every desired one, so the next run recomputes it, which is the safe
         direction to be wrong in.
 
-        Data preparation also records the files of its grid layers, read from the
-        project's database as the marker is written to it: freshness then checks
-        them without that database.
+        A phase that writes values on the grid also records their files, read from
+        the project's database as the marker is written to it: freshness then
+        checks them without that database.
         """
 
         implementation = registry.get(phase.phase_key, version=phase.phase_version)
@@ -267,9 +268,20 @@ def install_workflow(
         validation = implementation.output_validator(workflow=workflow, phase=phase)
         try:
             manifest = None
-            if phase.phase_key == "data_preparation":
+            if phase.phase_key in WRITES_FILES:
+                project = _project_backend(workflow.project_id)
+                layers = project.grid_layers
                 manifest = artifact_files(
-                    _project_backend(workflow.project_id).grid_layers.files(),
+                    layers.files()
+                    if phase.phase_key == "data_preparation"
+                    else layers.result_files(
+                        published_result_sets(
+                            project,
+                            ScenarioId(UUID(workflow.scenario_id))
+                            if workflow.scenario_id
+                            else None,
+                        )
+                    ),
                     ProjectLifecycle(deployment).artifacts_dir(
                         ProjectId(UUID(workflow.project_id))
                     ),

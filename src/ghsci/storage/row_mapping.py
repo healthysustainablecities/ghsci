@@ -304,6 +304,8 @@ def indicator_result_set_row(
         created_at=aware(d["created_at"]),
         completed_at=aware(d["completed_at"]),
         network_mode=d["network_mode"],
+        grid_layer_digest=d["grid_layer_digest"],
+        grid_digest=d["grid_digest"],
     )
 
 
@@ -388,6 +390,21 @@ def phase_output_marker_row(
     )
 
 
+def page_of(rows: list[Any], cursor: str | None, limit: int | None) -> list[Any]:
+    """The shared post-fetch pagination: everything after ``cursor`` (empty if
+    the cursor is unknown), then ``limit``."""
+    if cursor is not None:
+        for index, row in enumerate(rows):
+            if str(row.feature_id) == cursor:
+                rows = rows[index + 1 :]
+                break
+        else:
+            return []
+    if limit is not None:
+        rows = rows[: int(limit)]
+    return rows
+
+
 __all__ = [
     "Aware",
     "JsonOf",
@@ -402,6 +419,7 @@ __all__ = [
     "indicator_result_set_row",
     "ingestion_run_row",
     "observation_row",
+    "page_of",
     "phase_output_marker_row",
     "relationship_row",
     "scenario_delta_row",

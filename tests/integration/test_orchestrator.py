@@ -24,6 +24,7 @@ from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.control_plane import register_project
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.indicator_results import stored_values
 from tests._support.progress import phase_tasks, plane_progress
 from tests._support.real_chain import (
     POPULATION_DENSITY_SLUGS,
@@ -141,7 +142,7 @@ def test_orchestrator_runs_apply_end_to_end(
     # ``population_per_sqkm`` produces one result per cell.
     rs_id = density.indicator_result_set_id
     assert rs_id is not None
-    rows = project_backend.indicator_result.list_results(rs_id)
+    rows = stored_values(project_backend, rs_id)
     assert len(rows) >= 100, f"expected ~400 result rows; got {len(rows)}"
 
 
@@ -601,7 +602,7 @@ def test_indicator_computation_run_computes_against_prior_ingest(
     task = tasks["population_per_sqkm"]
     assert set(task.depends_on_task_ids) == producers
     assert task.indicator_result_set_id is not None
-    rows = project_backend.indicator_result.list_results(task.indicator_result_set_id)
+    rows = stored_values(project_backend, task.indicator_result_set_id)
     assert len(rows) >= 100, f"expected ~400 result rows; got {len(rows)}"
 
 
@@ -681,7 +682,7 @@ def test_publish_auto_prunes_superseded_result_history(
         indicator_slug="population_per_sqkm", scenario_id=None
     )
     assert current.id != prior.id
-    assert project_backend.indicator_result.list_results(current.id)
+    assert stored_values(project_backend, current)
     # The superseded set is already gone — pruned by the publish, not by a
     # later reclaim call.
     with pytest.raises(NotFoundError):
@@ -1057,8 +1058,7 @@ def test_parallel_dispatch_runs_independent_producers_concurrently_then_composit
     tasks = {t.node_ref: t for t in phase_tasks(plane, final.id)}
     assert all(t.status == "succeeded" for t in tasks.values())
     comp_rs = tasks["orchpar_composite"].indicator_result_set_id
-    [row] = project_backend.indicator_result.list_results(comp_rs)
-    assert row.value_numeric == 3.0
+    assert list(stored_values(project_backend, comp_rs).values()) == [3.0]
 
 
 @pytest.mark.integration

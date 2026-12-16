@@ -59,6 +59,15 @@ class PostgresGridRecords:
             ).fetchall()
         return [GridInputRow(*row) for row in rows]
 
+    def result_digests(self) -> set[str]:
+        with self._connections.connection() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT grid_layer_digest FROM indicator_result_set "
+                "WHERE project_id = %s AND grid_layer_digest IS NOT NULL",
+                (self._project_id,),
+            ).fetchall()
+        return {digest for (digest,) in rows}
+
     def put_input(self, row: GridInputRow) -> None:
         facts = [c for c in GridInputRow._fields if c != "attribute_key"]
         with self._connections.connection() as conn:
