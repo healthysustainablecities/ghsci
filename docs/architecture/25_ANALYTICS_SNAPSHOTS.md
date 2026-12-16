@@ -59,8 +59,8 @@ indicator-only rerun rewrites only values.
 **Each file records what it was written from**, as `identity` in its manifest
 entry: a layer file, its rows' input generations (`digest_current_features`,
 and the observation it carries) and its credits; `indicator_results.parquet`,
-the ids of the current baseline result sets (a set's rows never change once it
-succeeded, and the file names them); `scope.parquet`, the region, grid and
+the ids of the current baseline result sets (a set's values never change once it
+succeeded, and the file names them), unless a layer had to be left out; `scope.parquet`, the region, grid and
 containment edges. A pass does not write a file whose identity is unchanged:
 this generation's copy is kept, and another generation's is hard-linked in. So
 a data preparation that left a layer alone exports nothing for it, and the
@@ -76,6 +76,11 @@ row. A layer that is not available (its file is missing or damaged, or it is not
 the current grid) is left out: the pass logs a warning, and the file's manifest
 entry lists its key in `missing_layers`, a field only such a file has. The next
 pass writes the layer once it is back. Any other error fails the pass.
+
+**`indicator_results.parquet` holds the results on the grid the same way:** the
+rows first, then each result's layer in a row group of its own. `missing_layers`
+names one that cannot be read as `slug (travel mode)`. The report phase fails if
+the report needs it.
 
 **The long tables are long, not pivoted**, because attribute keys and indicator
 slugs are open-ended. A wide file would need columns discovered at write time

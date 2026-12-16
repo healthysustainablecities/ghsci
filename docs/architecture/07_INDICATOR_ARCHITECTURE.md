@@ -28,7 +28,7 @@ flowchart TD
     repos --> serving["serving views"]
     serving --> kernel["Indicator compute kernel"]
     kernel --> set["curated.indicator_result_set"]
-    set --> result["curated.indicator_result"]
+    set --> result["curated.indicator_result<br/>or a raster file on the grid"]
     set --> mat["optional materializations<br/>(file_asset)"]
 
     result --> api["API / tiles / frontend"]
@@ -47,7 +47,7 @@ flowchart TD
     cat["2. Catalog<br/>curated.indicator_definition / _input / _dependency"]
     plan["3. Planning<br/>DAG, fingerprint, staleness"]
     exec["4. Execution<br/>Worker (shell) → Kernel (core)"]
-    persist["5. Persistence<br/>indicator_result_set + indicator_result"]
+    persist["5. Persistence<br/>indicator_result_set + indicator_result<br/>or a grid layer"]
     mat["Materialization<br/>file_asset (lazy)"]
     serv["Serving<br/>views (read-only)"]
 
@@ -65,7 +65,7 @@ flowchart TD
 | 2 | Catalog | Hold the runtime/read-side projection of registered Python indicators. | Rows in `curated.indicator_definition`, `_input`, `_dependency`. | Computing values; mutating outside the sync algorithm. |
 | 3 | Planning | Resolve dependencies, decide what is stale, schedule jobs. | The execution DAG and the input fingerprint. | Invoking the kernel; writing canonical rows. |
 | 4 | Execution | Run an indicator: resolve inputs, invoke kernel, persist results. | Worker (imperative shell) + kernel (functional core). | Bypassing repository ports; writing materializations as the durable result. |
-| 5 | Persistence | Hold canonical, queryable results long-format. | `indicator_result_set` (lineage/run metadata) + `indicator_result` (per-feature values). | Carrying file-only results; embedding kernel logic. |
+| 5 | Persistence | Hold canonical, queryable results long-format. | `indicator_result_set` (lineage/run metadata) + `indicator_result` (per-feature values), or a grid layer for a result on the grid ([ADR 0028](../adr/0028-grid-values-are-stored-as-raster-files.md)). | Carrying results the database does not name; embedding kernel logic. |
 | Materialization | Project canonical rows into files (COG, MVT, GeoParquet, GeoJSON). | `catalog.file_asset` rows with `role='materialization'`. | Being the only durable representation of a result. |
 | Serving | Stable read views over canonical rows for API / tiles / workers. | Logical `serving.*` views. | Mutating canonical state; backend-specific SQL leaking to clients. |
 
@@ -74,7 +74,7 @@ Rules between layers:
 - Arrows in the diagram point downward. Upward calls are forbidden.
 - The planner may **read** the catalog but **cannot invoke** kernels.
 - The kernel may **not** read or write canonical tables. It receives typed inputs from the worker and returns typed result rows; the worker persists.
-- Materializations are *post-write* projections only. A consumer may receive a materialization for performance, but the canonical answer always lives in `indicator_result`.
+- Materializations are *post-write* projections only. A consumer may receive a materialization for performance, but the canonical answer always lives in `indicator_result`, or in the grid layer its result set names.
 
 ## Authoring contract (summary)
 
@@ -121,7 +121,7 @@ Full contracts in [`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md).
 ## Canonical results vs artifacts
 
 - `curated.indicator_result_set` carries run/job, config snapshot, parameters, input fingerprint, status, code version, and lineage. One per logical execution.
-- `curated.indicator_result` holds long-format per-feature values, with `quality_flag`, `confidence`, and optional row-level lineage. One row per (feature, result_set).
+- `curated.indicator_result` holds long-format per-feature values, with `quality_flag`, `confidence`, and optional row-level lineage. One row per (feature, result_set). A result on the grid has no rows: its set names a raster file.
 - A **file artifact** is a materialization, used for downloads, maps, and legacy compatibility. It must not be the only durable representation of a published indicator result once that indicator has migrated.
 
 Schemas and invariants live in [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md).
@@ -133,7 +133,7 @@ These are stable and are not re-decided per indicator:
 - Python decorators are the authoring interface and remain so.
 - Indicator code depends on **repository ports**, not concrete databases. No `import duckdb` in indicator code.
 - Indicator metadata syncs into project spatial catalogs; the catalog never owns metadata that the decorator does not.
-- Long-format result rows are canonical. File artifacts are projections.
+- Long-format result rows are canonical, and on the grid the layer the result set names. Every other file artifact is a projection.
 - Scenario / intervention behavior **is implemented in v1** (data model, repository overlay, worker propagation, fingerprint participation, comparison endpoints). Scenario UX polish (authoring forms, multi-scenario aggregate reports, materialization-on-apply) lands in Phase 9. Kernels are scenario-blind by contract. See [`14_SCENARIO_ARCHITECTURE.md`](14_SCENARIO_ARCHITECTURE.md).
 
 ## Migration approach (summary)

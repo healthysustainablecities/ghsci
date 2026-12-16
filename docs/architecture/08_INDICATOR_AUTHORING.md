@@ -376,7 +376,7 @@ IndicatorResultRow
                                                         # via result_set_id
 ```
 
-The kernel returns `Iterable[IndicatorResultRow]`. The worker bulk-writes these to `curated.indicator_result` per `10_INDICATOR_EXECUTION.md`.
+The kernel returns `Iterable[IndicatorResultRow]`. The worker bulk-writes these to `curated.indicator_result`, or to a raster file for `result_grain="grid_cell"`, per `10_INDICATOR_EXECUTION.md`.
 
 ### `Inputs` — what the kernel receives
 
@@ -732,7 +732,7 @@ Run through this before opening a review. Each item maps to a sync-time or plan-
 
 - **Reading files inside the kernel.** Use `AssetInput` and let the worker hand the kernel a `FileAssetHandle`. Never `open(...)` raw paths.
 - **Calling `duckdb.connect(...)` or any project-DB connection from the kernel.** Canonical I/O is the worker's job.
-- **Returning artifacts as the only result.** A canonical result row per feature is required. File outputs are projections, not the result.
+- **Returning artifacts as the only result.** The kernel returns a value per feature. File outputs are projections, not the result.
 - **Cross-indicator imports.** A composite must declare its upstream via `IndicatorResultInput`. `from ghsci.indicators.builtins.foo import compute_foo` is a bug.
 - **Implicit parameter defaults.** All defaults belong in the JSON Schema or in the decorator declaration. Defaulting inside the kernel hides behavior from the planner and the fingerprint.
 - **Parameterless variants that should be different indicators.** If an indicator's behavior changes meaningfully based on a parameter (e.g. "distance" vs "duration"), make it two indicators with different slugs.

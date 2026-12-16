@@ -88,7 +88,7 @@ sequenceDiagram
     Pipeline->>Catalog: complete ingestion_run
     Curated->>Serving: expose stable read views
     Serving->>Indicator: provide canonical inputs
-    Indicator->>Curated: write indicator_result rows
+    Indicator->>Curated: write the result: rows, or a raster file on the grid
 ```
 
 ## Configuration as intent
@@ -425,7 +425,7 @@ Rules:
 - Spatial objects go to `curated.feature`.
 - Measurements go to `curated.observation`; values on the project grid go to raster files, one layer per key, with a row each in `curated.grid_input` ([ADR 0028](../adr/0028-grid-values-are-stored-as-raster-files.md)).
 - Indicator metadata goes to `curated.indicator_definition` (synced from the Python registry).
-- Published computed metrics go to `curated.indicator_result`.
+- Published computed metrics go to `curated.indicator_result`; those on the project grid go to raster files, each named by its `curated.indicator_result_set` ([ADR 0028](../adr/0028-grid-values-are-stored-as-raster-files.md)).
 - Curated tables do not depend on source filenames for identity.
 - Current-row replacement is atomic and enforced by the repository layer (see `06_CANONICAL_DATA_MODEL.md`, "Current-row uniqueness").
 - **Spatial indexing.** `curated.feature.geometry` is indexed by an R-tree via the **DuckDB spatial extension** (`INSTALL spatial; LOAD spatial;`); the migration that creates the column also creates `CREATE INDEX feature_geom_idx ON curated.feature USING RTREE (geometry)` (or the backend-equivalent). Use it for supported index-scan shapes such as a column predicate against a constant geometry. Do not assume it accelerates arbitrary many-to-many spatial joins: DuckDB's R-tree index scan currently requires a constant geometry. Those paths use DuckDB's native spatial-join operators where supported, or explicit bulk candidate generation with STRtree/cKDTree followed by the exact predicate. PostgreSQL/PostGIS adapters use GiST instead — the migration template differs but the contract is identical: every queryable geometry column is spatially indexed.

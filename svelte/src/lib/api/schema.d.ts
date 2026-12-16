@@ -2088,6 +2088,8 @@ export interface paths {
          *     - 404 ``not_found`` when the project or the result_set doesn't exist (the
          *       result_set is looked up inside *this* project's DB, so a foreign id 404s).
          *     - 409 ``pipeline_running`` while a run holds the project DB.
+         *     - 409 ``grid_layer_unavailable`` when the result was computed on an earlier grid
+         *       or its file is gone: the indicator has to run again.
          *
          *     ``include_nulls=true`` keeps features whose value is NULL (value ``null`` in
          *     the map) — e.g. a no-GTFS project's transit-distance rows; the default omits
@@ -2139,6 +2141,7 @@ export interface paths {
          *
          *     - 404 ``not_found`` when the project or the result_set doesn't exist.
          *     - 409 ``pipeline_running`` while a run holds the project DB.
+         *     - 409 ``grid_layer_unavailable``, as for the values.
          *
          *     GeoJSON geometry comes from ``list_current_features_geojson`` for the
          *     indicator's result grain, which already reprojects ``sample_point`` from the

@@ -1,6 +1,6 @@
 # 28. Every value on the grid is stored once, as a raster file
 
-- **Status:** Accepted, 2026-12-15. Slice 1 of 5 (urban heat and greenness) is built and passed its gate on real Rome and Las Palmas, 2026-12-16. The owner chose one raster file per layer after the comparison below.
+- **Status:** Accepted, 2026-12-15. Slice 1 of 5 (urban heat and greenness) is built and passed its gate on real Rome and Las Palmas, 2026-12-16. Slices 2 (population) and 3 (results) are built; slice 3 has not passed the gate yet. The owner chose one raster file per layer after the comparison below.
 - **Deciders:** Rossano (owner)
 - **Amends:**
   - [ADR 0027](0027-rasters-are-served-as-value-tiles.md), decisions 2 to 5: the map reads the stored layers, so the map's own copies of the grid values go. The tiles, their encoding, the block rule and the browser side stay.
@@ -45,7 +45,7 @@ Almost every reader wants only "the value of each square". The grid is a regular
    - **Format:** a tiled GeoTIFF in the grid's own CRS: 256 px blocks, DEFLATE, `PREDICTOR=3`, no overviews. It spans every current square of the grid, the buffer ring included. Rows and columns can be negative, so the raster starts at the smallest of each, as the map's files do now.
    - **Two float64 bands:**
      - **value**, exactly as computed, NaN where there is none;
-     - **state**, the `quality_flag`: 0 no record for this square, 1 `ok`, 2 `null`, 3 `low_coverage`, 4 `imputed`, 5 `interpolated`, 6 `suspect`. Today's data holds only `ok` and `null`.
+     - **state**, the `quality_flag`: 0 no record for this square, 1 `ok`, 2 `null`, 3 `low_coverage`, 4 `imputed`, 5 `interpolated`, 6 `suspect`. Today's data holds only `ok` and `null`, and only those two are written: a value an indicator puts outside its declared range, or found only by fallback, is stored as `ok` and the first is logged.
    - Both bands are float64 because a GeoTIFF has one data type. The sizes measured below include the state band.
    - **Numbers only.** No input or result on the grid holds text or JSON today. Writing one is an error.
 
@@ -160,13 +160,13 @@ Almost every reader wants only "the value of each square". The grid is a regular
 
 - **Time, Rome:** the heat step took 125 s, against 397 s. Writing its 16 layers takes 3 s (limit 10).
 - **Memory, Rome:** data preparation with only the heat step to compute peaks at 1.8 GB (limit 2).
-- **Indicators are not faster yet.** Of 395 s, over 40 % are inserts of result rows. Those on the grid go with slice 3.
+- **Indicators are not faster yet.** Of 395 s, over 40 % were inserts of result rows. Those on the grid went with slice 3, not timed yet.
 - **Deleted files:** a file removed by hand came back byte for byte after an ordinary run, on Las Palmas in both editions.
 - **The upgrade** took about 1 min 45 s on a 6 GB database, and the server does not answer meanwhile. Every prepared project then asks for one run.
 
 ## Not proven yet
 
-- **Population, results and the map** on the stored layers: slices 2 to 5.
+- **The results on a real city**, and **the map** on the stored layers: slices 3 to 5.
 - **A change of heat method, or of the grid, and back on a real city.** Tests cover the method both ways, and that a changed grid drops its layers; the other method needs other imagery.
 - **Canonical Mollweide grids.** Neither test city has one; rows and columns come from the same code.
 - **Tile time with the scope mask and the population read from files of their own.** It was measured without them.

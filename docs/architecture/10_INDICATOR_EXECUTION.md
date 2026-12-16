@@ -30,13 +30,13 @@ sequenceDiagram
         Worker->>DB: insert indicator_result_set (status=running)
         Worker->>Kernel: invoke (ctx, inputs, params)
         Kernel-->>Worker: Iterable[IndicatorResultRow]
-        Worker->>DB: bulk-insert indicator_result rows
+        Worker->>DB: store the values: indicator_result rows, or a grid layer
         Worker->>DB: update result_set (status=succeeded)
         Worker-->>Client: result_set id
     end
 
     Client->>Mat: request materialization (e.g. MVT)
-    Mat->>Repos: read indicator_result rows
+    Mat->>Repos: read the result's values
     Mat->>DB: register file_asset (role=materialization)
     Mat-->>Client: artifact pointer
 ```
@@ -61,7 +61,7 @@ Outputs: an execution DAG. Each node carries:
 - the resolved typed input plan (per alias: kind, source identity, `valid_at`)
 - a `staleness` decision: `reuse` | `recompute` | `block` - `reuse` — an existing `indicator_result_set` with `status='succeeded'` and matching `input_fingerprint` is current. - `recompute` — no matching successful result_set, or the values of upstream dependencies have moved. - `block` — a plan-time validation surface (see [`09_INDICATOR_LIFECYCLE.md`](09_INDICATOR_LIFECYCLE.md)) failed.
 
-DAG edges come from `indicator_dependency`. The planner schedules upstream nodes first; an upstream `recompute` forces a fingerprint recheck on its consumers, which recompute only when the values it stored differ from those they were computed from (early cutoff: a consumer is keyed on its upstream's `values_sha256`, see [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md), "Idempotency at task dispatch").
+DAG edges come from `indicator_dependency`. The planner schedules upstream nodes first; an upstream `recompute` forces a fingerprint recheck on its consumers, which recompute only when the values it stored differ from those they were computed from (early cutoff: a consumer is keyed on its upstream's `values_sha256`, or on its layer's digest on the grid, see [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md), "Idempotency at task dispatch").
 
 The planner must:
 
@@ -104,7 +104,9 @@ The `input_fingerprint` automatically captures relationship state because the re
 7. **Close the result set** via
    `IndicatorResultRepository.complete_result_set(...)`: update to
    `status='succeeded'` and record `completed_at`. The set remains a private,
-   immutable build record. Its `lineage_json` records `values_sha256`, the
+   immutable build record. A result on the grid is written to its raster file first,
+   and this update records the file's digest (ADR 0028), which every consumer is
+   keyed on. For any other, `lineage_json` records `values_sha256`, the
    digest of the rows just stored (`_values_digest.result_values_digest`), which
    every consumer of the set is keyed on; a compute intermediate, which stores
    no rows, records the digest of the rows it would have stored.
@@ -165,7 +167,8 @@ Where:
 - `IndicatorResultBatch` is the typed dense numeric/integer shape: aligned
   feature-ID and value arrays plus shared quality, confidence, and lineage.
   The worker assigns either shape to the same durable `indicator_result` value
-  columns.
+  columns, or to a grid layer, which keeps the value and whether it is null, and
+  no quality flag, confidence or lineage of its own.
 
 Kernel rules:
 
@@ -181,7 +184,7 @@ This contract is what makes indicator code portable across DuckDB and a later Po
 
 ## Materialization (v1 minimal)
 
-Materializations declared in the decorator (`geojson`, `mvt`, `cog`, `geoparquet`, …) are *post-write projections* of canonical result rows. They are not the durable result and never replace `indicator_result`.
+Materializations declared in the decorator (`geojson`, `mvt`, `cog`, `geoparquet`, …) are *post-write projections* of canonical results. They are not the durable result and never replace it.
 
 V1 posture:
 

@@ -27,7 +27,7 @@ Configuration snapshots are part of the global orchestration/config layer, not t
 | `curated` | `indicator_input` | Per-indicator typed input contract rows |
 | `curated` | `indicator_dependency` | Indicator-to-indicator DAG edges (derived) |
 | `curated` | `indicator_result_set` | Run/batch metadata per execution |
-| `curated` | `indicator_result` | Long-format per-feature values |
+| `curated` | `indicator_result` | Long-format per-feature values, except on the grid |
 | `curated` | `report_definition` | Synced from Python `@report` registry. Schema details: see [`13_REPORTS.md`](13_REPORTS.md). |
 | `curated` | `report_run` | One render of one report (per language). Schema details: see [`13_REPORTS.md`](13_REPORTS.md). |
 | `serving` | views | Stable read contracts over curated tables |
@@ -628,7 +628,7 @@ Rules:
 
 - One result set represents one logical execution of one indicator.
 - Result sets can be `running`, `succeeded`, `failed`, `stale`, or `cancelled`.
-- Result rows reference the result set.
+- Result rows reference the result set. A result on the project grid has no rows: the set names its raster file (`grid_layer_digest`) and the grid the file is of (`grid_digest`) ([ADR 0028](../adr/0028-grid-values-are-stored-as-raster-files.md)). Both are null for every other set.
 - Recomputing an indicator creates a new result set. Result sets are immutable
   compute/cache records; serving state changes only through generation
   publication rather than per-set mutation.
@@ -693,13 +693,13 @@ The hash is computed over a canonical, ordered serialization of:
 4. `parameters_hash` — a stable hash of the resolved parameter object after defaults are applied and config-snapshot overrides are merged (including any scenario-level parameter overrides).
 5. The ordered list of resolved inputs, one tuple per declared `indicator_input.input_alias`: - `input_alias` - `input_kind` (`feature` | `observation` | `indicator_result` | `asset` | `parameter`) - source identity for that kind: - `feature`: `feature_type_slug` + the set of `ingestion_run_id`s that produced the current features of that type. - `observation`: `attribute_key` + `feature_type_slug` (if scoped) + the set of `ingestion_run_id`s that produced the current observations. - `indicator_result`: `dependency_indicator_slug` + the digest of the values the upstream result set stored (`values_sha256` in its `lineage_json`), or, for a set computed before that digest existed, its `indicator_result_set.id` and `input_fingerprint`. - `asset`: `file_asset.id`. - `parameter`: not duplicated here (already covered by `parameters_hash`). - `valid_at` (the temporal slice the worker resolved against, or `null` if temporal scoping is not used).
 
-V1 uses **lineage-based identity** for canonical inputs (ingestion-run IDs, or the generations that stand for them, and asset IDs) rather than content hashes of their rows. This is cheaper and trusts upstream lineage; an identical re-derive keeps the rows and their lineage, so it moves nothing. An upstream indicator result set is the exception: it is identified by the content hash of its values, because its id and fingerprint move on every recompute, and keying on them invalidated every consumer of an upstream that recomputed to the same values (early cutoff, `12_ORCHESTRATION.md`, "Idempotency at task dispatch").
+V1 uses **lineage-based identity** for canonical inputs (ingestion-run IDs, or the generations that stand for them, and asset IDs) rather than content hashes of their rows. This is cheaper and trusts upstream lineage; an identical re-derive keeps the rows and their lineage, so it moves nothing. An upstream indicator result set is the exception: it is identified by the content hash of its values (on the grid, its layer's digest), because its id and fingerprint move on every recompute, and keying on them invalidated every consumer of an upstream that recomputed to the same values (early cutoff, `12_ORCHESTRATION.md`, "Idempotency at task dispatch").
 
 The exact hash function and serialization format are an implementation decision, but the input set above is stable contract. Backends must use the same composition to remain interchangeable.
 
 ## `curated.indicator_result`
 
-Stores user-facing computed metric values, one row per feature and result set.
+Stores user-facing computed metric values, one row per feature and result set. A row on a grid square is refused: a result on the grid is a raster file named by its result set, and a missing or outdated file is an error, never an empty or zero value.
 
 Minimum fields:
 
@@ -780,8 +780,8 @@ Minimum v1 serving views:
 - `serving.indicator_input_v`: indicator input contracts.
 - `serving.indicator_result_set_v`: result-set metadata for the one atomically
   published generation in each scenario/network-mode scope.
-- `serving.indicator_result_current_v`: current indicator results with feature metadata.
-- `serving.indicator_result_compare_v`: per-`(scenario_id, indicator_slug)` comparison view + `ServingRepository.list_indicator_compare`. The HTTP scenario-compare endpoint that wrapped it was parked in slice 2c (the view/repository remain); see `14_SCENARIO_ARCHITECTURE.md` "Status".
+- `serving.indicator_result_current_v`: current indicator results with feature metadata. It holds rows only, so no result on the grid; those are read through `GridLayers`.
+- `serving.indicator_result_compare_v`: per-`(scenario_id, indicator_slug)` comparison view + `ServingRepository.list_indicator_compare`, which compares results on the grid in Python, from their two layers. The HTTP scenario-compare endpoint that wrapped it was parked in slice 2c (the view/repository remain); see `14_SCENARIO_ARCHITECTURE.md` "Status".
 
 Serving views are the preferred read interface for APIs, tiles, and workers. They are logical contracts. DuckDB may implement them as views; a later PostgreSQL backend may implement them as views, materialized views, or functions as long as repository/API behavior is equivalent.
 
