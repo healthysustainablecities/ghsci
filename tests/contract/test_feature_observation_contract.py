@@ -1268,8 +1268,16 @@ def test_long_table_exports_stream_current_rows(
             for feature, value in zip(features, (1.0, 2.0, 3.0), strict=True)
         ]
     )
+    region_type, _, _ = _seed(project_backend, "region")
+    [region] = project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(
+                ftype_id=region_type, src_id=src, run_id=run, record_ref="region"
+            ).model_copy(update={"type_slug": "region"})
+        ]
+    )
     _seed_indicator_value(
-        project_backend, feature_id=features[0].id, slug="walkability", value=9.0
+        project_backend, feature_id=region.id, slug="walkability", value=9.0
     )
     obs_out = tmp_path / "observations.parquet"
     res_out = tmp_path / "indicator_results.parquet"

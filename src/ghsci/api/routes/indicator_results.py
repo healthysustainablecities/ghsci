@@ -4,7 +4,7 @@ The web Results explorer paints a choropleth + distribution from the per-feature
 numeric values of a computed indicator. The catalog/status listing
 (``/indicators``) deliberately carries no values; this is the one route that
 returns them, as a thin wrapper over
-``IndicatorResultRepository.list_values_for_set`` (no new storage code).
+``storage.grid_layers.result_set_values`` (no new storage code).
 
 A ``succeeded`` result_set is immutable (its ``input_fingerprint`` pins its
 inputs), so responses are ETag-cached like the layers reads. ``async def``: the
@@ -48,6 +48,7 @@ from ghsci.distributions import class_totals, painted, percentile_sample
 from ghsci.indicators.methodology import recorded_methodology
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.spatial.layer_registry import LAYER_REGISTRY
+from ghsci.storage.grid_layers import result_set_values
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId, ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
 
@@ -273,6 +274,8 @@ async def get_indicator_result_values(
     - 404 ``not_found`` when the project or the result_set doesn't exist (the
       result_set is looked up inside *this* project's DB, so a foreign id 404s).
     - 409 ``pipeline_running`` while a run holds the project DB.
+    - 409 ``grid_layer_unavailable`` when the result was computed on an earlier grid
+      or its file is gone: the indicator has to run again.
 
     ``include_nulls=true`` keeps features whose value is NULL (value ``null`` in
     the map) — e.g. a no-GTFS project's transit-distance rows; the default omits
@@ -317,9 +320,7 @@ async def get_indicator_result_values(
         rsid = IndicatorResultSetId(result_set_id)
         rs = project_backend.indicator_result.get_result_set(rsid)  # → 404 if absent
         _reject_compute_intermediate(rs)
-        values = project_backend.indicator_result.list_values_for_set(
-            rsid, include_nulls=include_nulls
-        )
+        values = result_set_values(project_backend, rs, include_nulls=include_nulls)
         grain = project_backend.indicator_catalog.get(rs.indicator_slug).result_grain
 
         if fmt != "json":
@@ -443,6 +444,7 @@ async def export_indicator_result(
 
     - 404 ``not_found`` when the project or the result_set doesn't exist.
     - 409 ``pipeline_running`` while a run holds the project DB.
+    - 409 ``grid_layer_unavailable``, as for the values.
 
     GeoJSON geometry comes from ``list_current_features_geojson`` for the
     indicator's result grain, which already reprojects ``sample_point`` from the
@@ -457,9 +459,7 @@ async def export_indicator_result(
         _reject_compute_intermediate(rs)
         # include_nulls: an export is a faithful dump within the reporting scope —
         # keep NULL-valued analysis-region features.
-        values = project_backend.indicator_result.list_values_for_set(
-            rsid, include_nulls=True
-        )
+        values = result_set_values(project_backend, rs, include_nulls=True)
         grain = project_backend.indicator_catalog.get(rs.indicator_slug).result_grain
         values = _in_scope(
             values,

@@ -30,6 +30,7 @@ from ghsci.orchestration.worker_adapters import WorkerGlobalBackend
 from ghsci.orchestration.worker_ipc import TaskComplete, TasksPlanned
 from ghsci.storage.interfaces.run import RunRow
 from ghsci.testing import synthetic
+from tests._support.indicator_results import stored_values
 
 
 def run_phase(
@@ -150,7 +151,7 @@ def test_indicator_pipeline(
         result = pb.indicator_result.get_result_set(task.indicator_result_set_id)
         count = (result.lineage_json or {}).get("ephemeral_row_count")
         if count is None:
-            count = len(pb.indicator_result.list_results(result.id))
+            count = len(stored_values(pb, result))
         logical_counts[slug] = count
 
     server = None

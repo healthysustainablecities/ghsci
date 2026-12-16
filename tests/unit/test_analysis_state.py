@@ -83,6 +83,7 @@ class _Backend:
             indicator_result = _IndicatorResultRepo(
                 cast(set[str], self._stored_results)
             )
+            grid_layers = SimpleNamespace(readable=list)
             ingestion_run = SimpleNamespace(list_by_phase_run=lambda _id: loader_runs)
 
         return _Opened()

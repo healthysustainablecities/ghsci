@@ -349,7 +349,9 @@ class DuckdbProjectBackend:
         self.indicator_result: IndicatorResultRepository = (
             DuckdbIndicatorResultRepository(connection)
         )
-        self.serving: ServingRepository = DuckdbServingRepository(connection)
+        self.serving: ServingRepository = DuckdbServingRepository(
+            connection, self.indicator_result, self.grid_layers
+        )
 
     def apply_curated_write_batch(self, batch: Any) -> Mapping[str, Any]:
         """Apply a ``CuratedWriteBatch`` (row or columnar form) atomically.

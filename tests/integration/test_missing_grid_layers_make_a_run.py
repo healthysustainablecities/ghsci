@@ -24,6 +24,7 @@ from ghsci.loaders import CuratedWriteBatch, LoaderContext, source_loader
 from ghsci.orchestration.resolver import ResolvedApplyArgs
 from ghsci.settings import RegionFromBounds
 from ghsci.settings.deployment import DeploymentConfig
+from ghsci.spatial.snapshots import published_result_sets
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.backends import CONTRACT_BACKENDS, POSTGRES_DSN_ENV
@@ -152,6 +153,13 @@ class Chain:
         class _Grid:
             def derive(self, ctx: LoaderContext, upstreams: dict[str, Any]) -> Any:
                 batch = grid_batch(chain.backend, chain.squares)
+                # As the real grid declares it, which the regional figures need.
+                chain.backend.feature_type.upsert_feature_type(
+                    type_slug="grid_cell",
+                    name="Grid cell",
+                    geometry_family="polygon",
+                    parent_type_slug="region",
+                )
                 squares = replace(batch.features, ingestion_run_id=ctx.ingestion_run_id)
                 people = dict(zip(squares.ids, (10.0, 20.0), strict=True))
                 layer = layer_write(chain.backend, "population_total", people)
@@ -255,8 +263,9 @@ def _files(server: Server, pid: str) -> list[Path]:
 
 
 def _heat_files(server: Server, client: TestClient, pid: str) -> list[Path]:
-    people = _layers(client, pid).digest("population_total")
-    return [file for file in _files(server, pid) if file.stem != people]
+    """The file the heat layer's row names, if it is there."""
+    row = _layers(client, pid).input(LAYER)
+    return [file for file in _files(server, pid) if row and file.stem == row.digest]
 
 
 CURRENT = {DATA: "current", INDICATORS: "current"}
@@ -289,6 +298,113 @@ def test_a_deleted_layer_file_is_made_again(server: Server, chain: Chain) -> Non
         assert _heat_files(server, client, pid) == [file]
 
 
+def test_a_lost_result_file_is_computed_again(server: Server, chain: Chain) -> None:
+    """The file of a published result: the data stands, the indicators do not."""
+    with server.open() as client:
+        pid = _new_project(client, server.home)
+        _ordinary_run(client, pid)
+        backend = client.app.state.backend  # type: ignore[attr-defined]
+        project = backend.open_project_backend(ProjectId(UUID(pid)))
+
+        def published() -> Any:
+            [current] = [
+                s
+                for s in published_result_sets(project)
+                if s.indicator_slug == "population_per_sqkm"
+            ]
+            return current
+
+        before = published()
+        values = project.grid_layers.result_values(before)
+        assert values
+        [file] = [f for f in _files(server, pid) if f.stem == before.grid_layer_digest]
+        file.unlink()
+
+        assert _freshness(client, pid) == {DATA: "current", INDICATORS: "stale"}
+        assert _ordinary_run(client, pid) == [INDICATORS]
+
+        assert published().id != before.id
+        assert project.grid_layers.result_values(published()) == values
+        assert _freshness(client, pid) == CURRENT
+        assert _ordinary_run(client, pid) == []
+
+
+def _listed(client: TestClient, pid: str, slug: str) -> dict[str, Any]:
+    items = client.get(f"/api/v1/projects/{pid}/indicators").json()["items"]
+    [item] = [i for i in items if i["slug"] == slug]
+    return dict(item)
+
+
+def _mapped(client: TestClient, pid: str) -> set[str]:
+    """The indicators of the grid the workspace offers the map."""
+    manifest = client.get(f"/api/v1/projects/{pid}/workspace").json()
+    return {i["slug"] for i in manifest["map_indicators"]["items"]}
+
+
+def test_the_api_reads_a_grid_result_from_its_layer(
+    server: Server, chain: Chain
+) -> None:
+    """The same numbers in both editions, in every format."""
+    with server.open() as client:
+        pid = _new_project(client, server.home)
+        _ordinary_run(client, pid)
+        result = _listed(client, pid, "grid_population")["result_set_id"]
+        squares = {
+            f["properties"]["feature_id"]: f["properties"]["value"]
+            for f in client.get(
+                f"/api/v1/projects/{pid}/indicator-results/{result}/export",
+                params={"format": "geojson"},
+            ).json()["features"]
+        }
+        assert sorted(squares.values()) == [10.0, 20.0]
+
+        def read(what: str, **params: Any) -> Any:
+            response = client.get(
+                f"/api/v1/projects/{pid}/indicator-results/{result}/{what}",
+                params=params,
+            )
+            assert response.status_code == 200, response.text
+            return response
+
+        assert read("values").json()["values"] == squares
+        rows = [
+            line.split(",")[:2]
+            for line in read("export", format="csv").text.splitlines()[1:]
+        ]
+        assert {fid: float(value) for fid, value in rows} == squares
+        summary = read("values", format="summary").json()
+        assert (summary["finite_count"], summary["min"], summary["max"]) == (2, 10, 20)
+        classes = read("values", format="classes", breaks=[15.0]).json()
+        assert (classes["cells"], classes["population"]) == ([1, 1], [10.0, 20.0])
+        assert "grid_population" in _mapped(client, pid)
+
+
+def test_results_of_an_old_grid_are_not_shown(server: Server, chain: Chain) -> None:
+    """The data is prepared again with other squares; the indicators have not run."""
+    slug = "grid_population"
+    with server.open() as client:
+        pid = _new_project(client, server.home)
+        _ordinary_run(client, pid)
+        result = _listed(client, pid, slug)["result_set_id"]
+        city = _listed(client, pid, "region_population")
+        assert city["computed"]
+
+        chain.squares = {"a": (0, 0), "b": (1, 1)}
+        _forget_reuse(server, client, pid)
+        _data_preparation(client, pid)
+
+        item = _listed(client, pid, slug)
+        assert (item["computed"], item["result_set_id"]) == (False, None)
+        assert _listed(client, pid, "region_population") == city  # it has its rows
+        assert _mapped(client, pid) == set()
+        for what in ("values", "export"):
+            response = client.get(
+                f"/api/v1/projects/{pid}/indicator-results/{result}/{what}"
+            )
+            assert response.status_code == 409, response.text
+            assert response.json()["code"] == "grid_layer_unavailable"
+
+
 def _forget_reuse(server: Server, client: TestClient, pid: str) -> None:
     """No loader finds its earlier result: each works again."""
     backend = client.app.state.backend  # type: ignore[attr-defined]
@@ -302,9 +418,10 @@ def _forget_reuse(server: Server, client: TestClient, pid: str) -> None:
 
 def _back_to_before_the_layers(server: Server, client: TestClient, pid: str) -> None:
     """Leave ``pid`` as the migration to grid layers leaves a project: no grid record,
-    no layer, no loader manifest, and an output that says nothing of its files."""
+    no layer, no result, no loader manifest, and an output that says nothing of its files."""
     backend = client.app.state.backend  # type: ignore[attr-defined]
     project = backend.open_project_backend(ProjectId(UUID(pid)))
+    project.indicator_result.delete_all()
     project.grid_layers._records.delete_inputs()
     project.grid_layers._records.put_grid(None)
     _forget_reuse(server, client, pid)

@@ -28,19 +28,20 @@ import hashlib
 import inspect
 import json
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from ghsci.indicators import indicator_registry
 from ghsci.storage.ids import ProjectId
-from tests.perf.certify_indicator_execution import seed_population
+from tests.perf.certify_indicator_execution import (
+    assert_same_values,
+    seed_population,
+    seed_weighted_upstream,
+)
 
 DSN_ENV = "GHSCI_TEST_POSTGRES_DSN"
-
-_FINITE = (
-    "(ir.value_numeric > '-Infinity'::float8 AND ir.value_numeric < 'Infinity'::float8)"
-)
 
 
 def require_dsn() -> str:
@@ -247,7 +248,7 @@ def seed_fixture(
                 ],
             )
         seed_population(pb)
-        _ensure_weighted_upstream(backend, project_id)
+        seed_weighted_upstream(pb)
         with backend._connections.connection() as conn:  # noqa: SLF001
             conn.execute(
                 "ANALYZE feature, feature_relationship, "
@@ -259,7 +260,7 @@ def seed_fixture(
 
     seeder_source = "".join(
         inspect.getsource(fn)
-        for fn in (seed_fixture, seed_population, _ensure_weighted_upstream)
+        for fn in (seed_fixture, seed_population, seed_weighted_upstream)
     )
     fixture_identity = hashlib.sha256(
         json.dumps(
@@ -282,52 +283,6 @@ def seed_fixture(
         "fixture_identity": fixture_identity,
         "fixture_content_digest": digest,
     }
-
-
-def _ensure_weighted_upstream(backend: Any, project_id: ProjectId) -> None:
-    """The grid-level upstream the weighted rollup consumes, seeded at prepare
-    time for the same reason as on DuckDB (its build must not pollute a
-    measured trial). Derived by the same aggregate, in this dialect."""
-    with backend._connections.connection() as conn, conn.transaction():  # noqa: SLF001
-        existing = conn.execute(
-            "SELECT 1 FROM indicator_result_set WHERE project_id = %s AND "
-            "indicator_slug = 'local_walkability' AND status = 'succeeded'",
-            (project_id,),
-        ).fetchone()
-        if existing is not None:
-            return
-        result_set_id = str(uuid5(NAMESPACE_URL, f"{project_id}:weighted-upstream"))
-        conn.execute(
-            "INSERT INTO indicator_result_set (id, project_id, indicator_slug, "
-            "task_run_id, config_snapshot_id, parameters_hash, parameters_json, "
-            "input_fingerprint, code_version, status, lineage_json, "
-            "completed_at) VALUES (%s::uuid, %s, 'local_walkability', "
-            "gen_random_uuid(), gen_random_uuid(), 'cert-weighted-params', "
-            "'{}', 'cert-weighted-upstream', 'certification-v1', 'succeeded', "
-            "'{}', now())",
-            (result_set_id, project_id),
-        )
-        conn.execute(
-            "INSERT INTO indicator_result (id, project_id, result_set_id, "
-            "feature_id, value_type, value_numeric, unit, quality_flag, "
-            "status, lineage_json) "
-            "SELECT md5('cert-grid-upstream-result:' || fr.parent_feature_id)"
-            "::uuid, %s, %s::uuid, fr.parent_feature_id, 'numeric', "
-            "AVG(ir.value_numeric), 'index', 'ok', 'ok', '{}' "
-            "FROM indicator_result ir "
-            "JOIN indicator_result_set rs "
-            "  ON rs.project_id = ir.project_id AND rs.id = ir.result_set_id "
-            "JOIN feature_relationship fr "
-            "  ON fr.project_id = ir.project_id "
-            " AND fr.child_feature_id = ir.feature_id "
-            "WHERE ir.project_id = %s "
-            "  AND rs.indicator_slug = 'sp_walkability_index' "
-            "  AND rs.status = 'succeeded' "
-            "  AND fr.is_current AND fr.scenario_id IS NULL "
-            "  AND fr.relationship_kind = 'spatial_containment' "
-            "GROUP BY fr.parent_feature_id",
-            (project_id, result_set_id, project_id),
-        )
 
 
 def fixture_digest(backend: Any, project_id: ProjectId) -> str:
@@ -383,104 +338,38 @@ def canonical_result_snapshot(
 
 
 def assert_mean_parity(
-    backend: Any, project_id: ProjectId, result_set_id: UUID
+    backend: Any, project_id: ProjectId, values: Mapping[Any, float | None]
 ) -> None:
     with backend._connections.connection() as conn:  # noqa: SLF001
-        mismatch = conn.execute(
-            "WITH expected AS ("
-            " SELECT fr.parent_feature_id AS feature_id, "
-            "        AVG(ir.value_numeric) AS value "
+        expected = conn.execute(
             # Every join carries project_id: these tables are partitioned by
             # it (migration 0011), and an id-only join appends every
             # partition AND leaves the planner estimating one row where
             # there are thousands — the misestimated nested loop #388 fixed
             # in the production aggregate. Measured on the medium fixture:
-            # 4.30 s and 4.2 M shared buffers as written below without it,
-            # 0.02 s and 60 k with it, identical result.
-            " FROM indicator_result ir "
-            " JOIN indicator_result_set rs "
-            "   ON rs.project_id = ir.project_id AND rs.id = ir.result_set_id "
-            " JOIN feature_relationship fr "
-            "   ON fr.project_id = ir.project_id "
-            "  AND fr.child_feature_id = ir.feature_id "
-            " WHERE ir.project_id = %s "
-            "   AND rs.indicator_slug = 'sp_walkability_index' "
-            "   AND rs.status = 'succeeded' "
-            "   AND fr.is_current AND fr.scenario_id IS NULL "
-            "   AND fr.relationship_kind = 'spatial_containment' "
-            " GROUP BY fr.parent_feature_id"
-            "), actual AS ("
-            " SELECT feature_id, value_numeric AS value FROM indicator_result "
-            " WHERE project_id = %s AND result_set_id = %s"
-            ") SELECT count(*) FROM expected e FULL JOIN actual a USING (feature_id) "
-            "WHERE e.feature_id IS NULL OR a.feature_id IS NULL "
-            "   OR abs(e.value - a.value) > 1e-12 + 1e-12 * abs(e.value)",
-            (project_id, project_id, str(result_set_id)),
-        ).fetchone()[0]
-    if mismatch:
-        raise AssertionError(f"mean parity failed for {mismatch} grid-cell results")
-
-
-def assert_weighted_parity(
-    backend: Any, project_id: ProjectId, result_set_id: UUID
-) -> None:
-    # The people ``seed_population`` gives each square, from its number.
-    people = "(50.0 + split_part(child.source_record_ref, '-', 3)::bigint %% 4951)"
-    with backend._connections.connection() as conn:  # noqa: SLF001
-        mismatch = conn.execute(
-            "WITH expected AS ("
-            " SELECT fr.parent_feature_id AS feature_id, "
-            f"  SUM(ir.value_numeric * {people} * "
-            "      (child.attributes_json ->> "
-            "       'analysis_region_overlap_fraction')::float8) / "
-            f"  NULLIF(SUM({people} * "
-            "      (child.attributes_json ->> "
-            "       'analysis_region_overlap_fraction')::float8), 0) AS value "
-            # Every join carries project_id: these tables are partitioned by
-            # it (migration 0011), and an id-only join appends every
-            # partition AND leaves the planner estimating one row where
-            # there are thousands — the misestimated nested loop #388 fixed
-            # in the production aggregate. Measured on the medium fixture:
-            # 4.30 s and 4.2 M shared buffers as written below without it,
-            # 0.02 s and 60 k with it, identical result.
-            " FROM indicator_result ir "
-            " JOIN indicator_result_set rs "
-            "   ON rs.project_id = ir.project_id AND rs.id = ir.result_set_id "
-            " JOIN feature child "
-            "   ON child.project_id = ir.project_id AND child.id = ir.feature_id "
-            " JOIN feature_relationship fr "
-            "   ON fr.project_id = ir.project_id "
-            "  AND fr.child_feature_id = ir.feature_id "
-            " JOIN feature parent "
-            "   ON parent.project_id = ir.project_id "
-            "  AND parent.id = fr.parent_feature_id "
-            " WHERE ir.project_id = %s "
-            "   AND rs.indicator_slug = 'local_walkability' "
-            "   AND rs.status = 'succeeded' "
-            f"  AND ir.value_numeric IS NOT NULL AND {_FINITE} "
-            "   AND child.is_current AND child.type_slug = 'grid_cell' "
-            "   AND fr.is_current AND fr.scenario_id IS NULL "
-            "   AND fr.relationship_kind = 'spatial_containment' "
-            "   AND parent.is_current AND parent.type_slug = 'region' "
-            " GROUP BY fr.parent_feature_id"
-            "), actual AS ("
-            " SELECT feature_id, value_numeric AS value FROM indicator_result "
-            " WHERE project_id = %s AND result_set_id = %s"
-            ") SELECT count(*) FROM expected e FULL JOIN actual a USING (feature_id) "
-            "WHERE e.feature_id IS NULL OR a.feature_id IS NULL "
-            "   OR abs(e.value - a.value) > 1e-12 + 1e-12 * abs(e.value)",
-            (project_id, project_id, str(result_set_id)),
-        ).fetchone()[0]
-    if mismatch:
-        raise AssertionError(
-            f"weighted-mean parity failed for {mismatch} regional results"
-        )
+            # 4.30 s and 4.2 M shared buffers without it, 0.02 s and 60 k
+            # with it, identical result.
+            "SELECT fr.parent_feature_id, AVG(ir.value_numeric) "
+            "FROM indicator_result ir "
+            "JOIN indicator_result_set rs "
+            "  ON rs.project_id = ir.project_id AND rs.id = ir.result_set_id "
+            "JOIN feature_relationship fr "
+            "  ON fr.project_id = ir.project_id "
+            " AND fr.child_feature_id = ir.feature_id "
+            "WHERE ir.project_id = %s "
+            "  AND rs.indicator_slug = 'sp_walkability_index' "
+            "  AND rs.status = 'succeeded' "
+            "  AND fr.is_current AND fr.scenario_id IS NULL "
+            "  AND fr.relationship_kind = 'spatial_containment' "
+            "GROUP BY fr.parent_feature_id",
+            (project_id,),
+        ).fetchall()
+    assert_same_values("mean", dict(expected), values)
 
 
 __all__ = [
     "DSN_ENV",
     "assert_mean_parity",
-    "assert_weighted_parity",
     "canonical_result_snapshot",
     "clear_slug_results",
     "fixture_digest",

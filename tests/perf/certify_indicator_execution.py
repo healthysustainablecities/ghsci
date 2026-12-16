@@ -46,6 +46,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -70,6 +71,7 @@ from ghsci.storage.duckdb.migrations import MigrationRunner
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, TaskId
 from tests._support.grid import LATTICE, write_layer
+from tests._support.indicator_results import complete_on_grid, open_set
 
 REPORT_SCHEMA_VERSION = 1
 REFERENCE_COMMIT = "e99c30e1eefb9ab7a2fb63bc99f3e44eab033cf5"
@@ -410,6 +412,7 @@ def _seed_fixture(db_path: Path, *, scale: Scale) -> dict[str, Any]:
             ],
         )
         seed_population(pb)
+        seed_weighted_upstream(pb)
         con.execute("CHECKPOINT")
     finally:
         pb.close()
@@ -426,7 +429,7 @@ def _seed_fixture(db_path: Path, *, scale: Scale) -> dict[str, Any]:
     # deterministic (uuid5 + set-based SQL), so equal identity means equal data.
     seeder_source = "".join(
         inspect.getsource(fn)
-        for fn in (_seed_fixture, seed_population, _ensure_weighted_upstream)
+        for fn in (_seed_fixture, seed_population, seed_weighted_upstream)
     )
     fixture_identity = hashlib.sha256(
         json.dumps(
@@ -440,10 +443,6 @@ def _seed_fixture(db_path: Path, *, scale: Scale) -> dict[str, Any]:
             sort_keys=True,
         ).encode()
     ).hexdigest()
-    # Seed the weighted rollup's upstream INTO the fixture, before the file is
-    # hashed, so it is paid once at prepare time rather than inside every
-    # measured trial (where it corrupted the weighted class's RSS figure).
-    _seed_weighted_upstream(db_path, project_id, fixture_identity)
     digest = _sha256_file(db_path)
     manifest = {
         "schema_version": REPORT_SCHEMA_VERSION,
@@ -488,17 +487,26 @@ def _seed_postgres_fixture(fixture: Path, *, scale: Scale) -> dict[str, Any]:
     return manifest
 
 
-def _canonical_result_snapshot(
-    con: Any, result_set_id: UUID
-) -> tuple[str, list[list[Any]]]:
-    rows = con.execute(
+def _layer_rows(pb: Any, result_set: Any) -> list[tuple[Any, ...]]:
+    """A result on the grid in the shape of the raw rows below."""
+    unit = indicator_registry.get_spec(result_set.indicator_slug).unit
+    values = pb.grid_layers.result_values(result_set, include_nulls=True)
+    return [
+        (str(fid), "numeric", value, None, None, unit)
+        + ("null" if value is None else "ok", None, "ok")
+        for fid, value in sorted(values.items(), key=lambda item: str(item[0]))
+    ]
+
+
+def _raw_rows(con: Any, result_set_id: UUID) -> list[Any]:
+    rows: list[Any] = con.execute(
         "SELECT feature_id::VARCHAR, value_type, value_numeric, value_text, "
         "       value_json::VARCHAR, unit, quality_flag, confidence, status "
         "FROM curated.indicator_result WHERE result_set_id = ? "
         "ORDER BY feature_id",
         [str(result_set_id)],
     ).fetchall()
-    return _snapshot_from_rows(rows)
+    return rows
 
 
 def _snapshot_from_rows(rows: list[Any]) -> tuple[str, list[list[Any]]]:
@@ -572,7 +580,7 @@ def _result_snapshot_failures(
     return []
 
 
-def _assert_mean_parity(con: Any, result_set_id: UUID) -> None:
+def _assert_mean_parity(con: Any, values: Mapping[Any, float | None]) -> None:
     # The oracle below re-derives the grid mean from the upstream's persisted
     # sample-point rows. Those are a compute intermediate now (see
     # indicators/_ephemeral.py) and a fixture regenerated under the default
@@ -591,130 +599,68 @@ def _assert_mean_parity(con: Any, result_set_id: UUID) -> None:
             "this fixture. Re-seed it with GHSCI_PERSIST_SAMPLE_GRAIN=1 so the "
             "grid mean has an independent oracle to be compared against."
         )
-    mismatch = con.execute(
-        "WITH expected AS ("
-        " SELECT fr.parent_feature_id AS feature_id, AVG(ir.value_numeric) AS value "
-        " FROM curated.indicator_result ir "
-        " JOIN curated.indicator_result_set rs ON rs.id=ir.result_set_id "
-        " JOIN curated.feature_relationship fr ON fr.child_feature_id=ir.feature_id "
-        " WHERE rs.indicator_slug='sp_walkability_index' AND rs.status='succeeded' "
-        "   AND fr.is_current AND fr.scenario_id IS NULL "
-        "   AND fr.relationship_kind='spatial_containment' "
-        " GROUP BY fr.parent_feature_id"
-        "), actual AS ("
-        " SELECT feature_id, value_numeric AS value FROM curated.indicator_result "
-        " WHERE result_set_id=?"
-        ") SELECT count(*) FROM expected e FULL JOIN actual a USING(feature_id) "
-        "WHERE e.feature_id IS NULL OR a.feature_id IS NULL "
-        "   OR abs(e.value - a.value) > 1e-12 + 1e-12 * abs(e.value)",
-        [str(result_set_id)],
-    ).fetchone()[0]
-    if mismatch:
-        raise AssertionError(f"mean parity failed for {mismatch} grid-cell results")
+    expected = con.execute(
+        "SELECT fr.parent_feature_id, AVG(ir.value_numeric) "
+        "FROM curated.indicator_result ir "
+        "JOIN curated.indicator_result_set rs ON rs.id=ir.result_set_id "
+        "JOIN curated.feature_relationship fr ON fr.child_feature_id=ir.feature_id "
+        "WHERE rs.indicator_slug='sp_walkability_index' AND rs.status='succeeded' "
+        "  AND fr.is_current AND fr.scenario_id IS NULL "
+        "  AND fr.relationship_kind='spatial_containment' "
+        "GROUP BY fr.parent_feature_id"
+    ).fetchall()
+    assert_same_values("mean", dict(expected), values)
 
 
-def _seed_weighted_upstream(
-    db_path: Path, project_id: ProjectId, fixture_identity: str
+def assert_same_values(
+    what: str, expected: Mapping[Any, float], actual: Mapping[Any, float | None]
 ) -> None:
-    """Open the freshly seeded fixture and add the weighted rollup's upstream."""
-    con, pb = _open_project(db_path, project_id, _grid_dir(_manifest_path(db_path)))
-    try:
-        _ensure_weighted_upstream(con, fixture_identity)
-        con.execute("CHECKPOINT")
-    finally:
-        pb.close()
+    mismatch = [
+        fid
+        for fid in expected.keys() | actual.keys()
+        if (want := expected.get(fid)) is None
+        or (got := actual.get(fid)) is None
+        or not math.isclose(want, got, rel_tol=1e-12, abs_tol=1e-12)
+    ]
+    if mismatch:
+        raise AssertionError(f"{what} parity failed for {len(mismatch)} results")
 
 
-def _ensure_weighted_upstream(con: Any, fixture_identity: str) -> None:
-    """Build the deterministic grid-level input the weighted rollup consumes.
+def seed_weighted_upstream(pb: Any) -> None:
+    """Build the deterministic grid-level layer the weighted rollup consumes.
 
-    Called from ``prepare``, so it lands in the immutable fixture and is paid
-    ONCE. It used to run inside the measured child, where it made the weighted
-    class's memory figure meaningless: the parent samples peak RSS across the
-    child's whole lifetime while ``rss_before`` is captured after this 1.38M-row
-    join, so the build's footprint was attributed to the indicator.
+    Called from ``prepare``, so it is paid ONCE, outside the measured child: the
+    parent samples peak RSS over the child's whole lifetime.
 
     The trial clears result sets for the slug under test (see ``_worker``), so
     seeding this here does not let the mean class reuse a pre-existing result
     instead of computing one.
     """
-    existing = con.execute(
-        "SELECT 1 FROM curated.indicator_result_set "
-        "WHERE indicator_slug = 'local_walkability' AND status = 'succeeded'"
-    ).fetchone()
-    if existing is not None:
-        return
-    result_set_id = str(
-        uuid5(
-            NAMESPACE_URL,
-            f"{fixture_identity}:weighted-upstream-result-set",
-        )
+    points = pb.indicator_result.find_latest_succeeded_result_set(
+        indicator_slug="sp_walkability_index", scenario_id=None
     )
-    con.execute(
-        "INSERT INTO curated.indicator_result_set "
-        "(id, indicator_slug, task_run_id, config_snapshot_id, parameters_hash, "
-        " parameters_json, input_fingerprint, code_version, status, lineage_json, "
-        " completed_at) VALUES "
-        "(?::UUID, 'local_walkability', uuid(), uuid(), 'cert-weighted-params', "
-        " '{}', 'cert-weighted-upstream', 'certification-v1', 'succeeded', '{}', "
-        " CURRENT_TIMESTAMP)",
-        [result_set_id],
+    means = pb.indicator_result.aggregate_by_parent(
+        points.id, parent_type_slug="grid_cell", agg="mean"
     )
-    con.execute(
-        "INSERT INTO curated.indicator_result "
-        "(id, result_set_id, feature_id, value_type, value_numeric, unit, "
-        " quality_flag, status, lineage_json) "
-        "SELECT md5('cert-grid-upstream-result:' || fr.parent_feature_id)::UUID, "
-        "       ?::UUID, fr.parent_feature_id, 'numeric', AVG(ir.value_numeric), "
-        "       'index', 'ok', 'ok', '{}' "
-        "FROM curated.indicator_result ir "
-        "JOIN curated.indicator_result_set rs ON rs.id = ir.result_set_id "
-        "JOIN curated.feature_relationship fr ON fr.child_feature_id = ir.feature_id "
-        "WHERE rs.indicator_slug = 'sp_walkability_index' "
-        "  AND rs.status = 'succeeded' "
-        "  AND fr.is_current = TRUE AND fr.scenario_id IS NULL "
-        "  AND fr.relationship_kind = 'spatial_containment' "
-        "GROUP BY fr.parent_feature_id",
-        [result_set_id],
-    )
+    upstream = open_set(pb, "local_walkability")
+    complete_on_grid(pb, upstream.id, means)
 
 
-def _assert_weighted_parity(con: Any, result_set_id: UUID) -> None:
-    # The people ``seed_population`` gives each square, from its number.
-    people = "(50.0 + split_part(child.source_record_ref, '-', 3)::BIGINT % 4951)"
-    mismatch = con.execute(
-        "WITH expected AS ("
-        " SELECT fr.parent_feature_id AS feature_id, "
-        f"        SUM(ir.value_numeric * {people} * "
-        "            TRY_CAST(child.attributes_json ->> "
-        "              '$.analysis_region_overlap_fraction' AS DOUBLE)) / "
-        f"        NULLIF(SUM({people} * "
-        "            TRY_CAST(child.attributes_json ->> "
-        "              '$.analysis_region_overlap_fraction' AS DOUBLE)), 0) AS value "
-        " FROM curated.indicator_result ir "
-        " JOIN curated.indicator_result_set rs ON rs.id = ir.result_set_id "
-        " JOIN curated.feature child ON child.id = ir.feature_id "
-        " JOIN curated.feature_relationship fr ON fr.child_feature_id=ir.feature_id "
-        " JOIN curated.feature parent ON parent.id = fr.parent_feature_id "
-        " WHERE rs.indicator_slug='local_walkability' AND rs.status='succeeded' "
-        "   AND ir.value_numeric IS NOT NULL AND isfinite(ir.value_numeric) "
-        "   AND child.is_current AND child.type_slug='grid_cell' "
-        "   AND fr.is_current AND fr.scenario_id IS NULL "
-        "   AND fr.relationship_kind='spatial_containment' "
-        "   AND parent.is_current AND parent.type_slug='region' "
-        " GROUP BY fr.parent_feature_id"
-        "), actual AS ("
-        " SELECT feature_id, value_numeric AS value FROM curated.indicator_result "
-        " WHERE result_set_id=?"
-        ") SELECT count(*) FROM expected e FULL JOIN actual a USING(feature_id) "
-        "WHERE e.feature_id IS NULL OR a.feature_id IS NULL "
-        "   OR abs(e.value - a.value) > 1e-12 + 1e-12 * abs(e.value)",
-        [str(result_set_id)],
-    ).fetchone()[0]
-    if mismatch:
-        raise AssertionError(
-            f"weighted-mean parity failed for {mismatch} regional results"
-        )
+def _assert_weighted_parity(pb: Any, result_set: Any) -> None:
+    """The city's mean against a plain loop over its squares, all inside it."""
+    upstream = pb.indicator_result.find_latest_succeeded_result_set(
+        indicator_slug="local_walkability", scenario_id=None
+    )
+    values = pb.grid_layers.result_values(upstream)
+    share = pb.feature.list_current_feature_attribute(
+        feature_type_slug="grid_cell", attribute_key="analysis_region_overlap_fraction"
+    )
+    people = pb.grid_layers.values("population_total")
+    weights = {fid: people[fid] * float(share[fid]) for fid in values}
+    mean = sum(v * weights[fid] for fid, v in values.items()) / sum(weights.values())
+    actual = pb.indicator_result.list_values_for_set(result_set.id)
+    (region,) = actual
+    assert_same_values("weighted-mean", {region: mean}, actual)
 
 
 def _worker(
@@ -763,10 +709,12 @@ def _worker(
             result_set = worker.run_indicator(indicator_slug, task_id=TaskId(uuid4()))
         elapsed = time.perf_counter() - started
         if indicator_slug == "local_walkability":
-            _assert_mean_parity(con, result_set.id)
+            rows = _layer_rows(pb, result_set)
+            _assert_mean_parity(con, pb.grid_layers.result_values(result_set))
         else:
-            _assert_weighted_parity(con, result_set.id)
-        structure_digest, results = _canonical_result_snapshot(con, result_set.id)
+            rows = _raw_rows(con, result_set.id)
+            _assert_weighted_parity(pb, result_set)
+        structure_digest, results = _snapshot_from_rows(rows)
         metrics = recorder.snapshot().model_dump(mode="json")
         payload = {
             "wall_seconds": elapsed,
@@ -792,7 +740,7 @@ def _worker_postgres(
 ) -> int:
     """The measured body, server edition. Same shape as the DuckDB worker:
     clear the certified slug, run the production IndicatorWorker, assert
-    parity against an independent SQL aggregate, snapshot canonically."""
+    parity against an independent aggregate, snapshot canonically."""
     from tests.perf import _certify_postgres as pg
 
     project_id = ProjectId(UUID(manifest["project_id"]))
@@ -815,10 +763,13 @@ def _worker_postgres(
             result_set = worker.run_indicator(indicator_slug, task_id=TaskId(uuid4()))
         elapsed = time.perf_counter() - started
         if indicator_slug == "local_walkability":
-            pg.assert_mean_parity(backend, project_id, result_set.id)
+            rows = _layer_rows(pb, result_set)
+            pg.assert_mean_parity(
+                backend, project_id, pb.grid_layers.result_values(result_set)
+            )
         else:
-            pg.assert_weighted_parity(backend, project_id, result_set.id)
-        rows = pg.canonical_result_snapshot(backend, project_id, result_set.id)
+            rows = pg.canonical_result_snapshot(backend, project_id, result_set.id)
+            _assert_weighted_parity(pb, result_set)
         structure_digest, results = _snapshot_from_rows(rows)
         metrics = recorder.snapshot().model_dump(mode="json")
         payload = {

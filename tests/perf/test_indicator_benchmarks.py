@@ -55,6 +55,7 @@ from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.planner import catalog_execution_order
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.storage.ids import TaskId
+from tests._support.indicator_results import stored_values
 
 _SPECS_IN_TOPO_ORDER = [
     indicator_registry.get_spec(slug) for slug in catalog_execution_order()
@@ -124,7 +125,7 @@ def test_indicator_end_to_end(
     # so downstream summary renderers can read it back.
     logical_rows = (result_set.lineage_json or {}).get("ephemeral_row_count")
     if logical_rows is None:
-        logical_rows = len(pb.indicator_result.list_results(result_set.id))
+        logical_rows = len(stored_values(pb, result_set))
     benchmark.extra_info["slug"] = spec.slug
     benchmark.extra_info["category"] = spec.category
     benchmark.extra_info["computation_kind"] = spec.computation_kind

@@ -2,8 +2,7 @@
 
 ``GET /api/v1/projects/{id}/indicator-results/{result_set_id}/values`` is the one
 route that returns per-feature indicator numbers (the catalog listing is
-status-only). Exercised over BOTH backends so the thin route + the underlying
-``list_values_for_set`` agree on memory and DuckDB.
+status-only). Its values are on the grid, so they come from the result's layer.
 """
 
 from __future__ import annotations

@@ -48,8 +48,8 @@ from ghsci.storage.ids import (
     TaskId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
-from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from tests._support.backends import CONTRACT_BACKENDS, open_backend, open_project
+from tests._support.indicator_results import complete_on_grid, stored_values
 from tests._support.real_chain import seed_real_chain_backend, write_population_raster
 
 pytestmark = pytest.mark.integration
@@ -152,21 +152,7 @@ def _seed_results(pb: Any) -> dict[str, Any]:
             )
             for i, fid in enumerate(cells)
         }
-        pb.indicator_result.write_results_and_complete(
-            rs.id,
-            [
-                IndicatorResultRow(
-                    result_set_id=rs.id,
-                    feature_id=fid,
-                    value_type="numeric",
-                    value_numeric=value,
-                    quality_flag="ok" if value is not None else "null",
-                    computed_at=_NOW,
-                )
-                for fid, value in values.items()
-            ],
-            completed_at=_NOW,
-        )
+        complete_on_grid(pb, rs.id, values)
         sets[name] = rs.id
     pb.indicator_result.publish_generation(
         generation_id=IndicatorResultGenerationId(uuid4()),
@@ -230,9 +216,9 @@ def test_buffer_ring_cells_are_nan(city: dict[str, Any]) -> None:
 
     for slug in ("t_mean", "t_count"):
         path = _path(city, grid_raster_key(city["pb"], city["sets"][slug]))
-        stored = city["pb"].indicator_result.list_values_for_set(city["sets"][slug])
+        stored = stored_values(city["pb"], city["sets"][slug])
         for fid, value in _cell_values(city, path, 1).items():
-            if fid in scope and fid in stored:
+            if fid in scope and stored.get(fid) is not None:
                 assert value == pytest.approx(stored[fid])
             else:
                 assert np.isnan(value), fid

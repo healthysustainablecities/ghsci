@@ -22,12 +22,13 @@ from ghsci.diagnostics import FailureEnvelopeFactory
 from ghsci.indicators.methodology import methodology_identity, resolve_methodology
 from ghsci.redaction import Redactor
 from ghsci.reports import phase as P
-from ghsci.reports.build import _bundled_only
+from ghsci.reports.build import MAPS, _bundled_only
 from ghsci.reports.context import ReportBasemap
 from ghsci.reports.render import RenderFailed
 from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.deployment import COPERNICUS_SENTINEL2, ReportingSettings
 from ghsci.settings.examples import las_palmas_template
+from ghsci.spatial.snapshots import result_name
 from tests.unit.test_report_build import (
     GENERATION,
     REGION_VALUES,
@@ -253,6 +254,29 @@ def _phase(
     )
     runner.prepare()
     return runner, progress, backend, lineage
+
+
+@pytest.mark.parametrize("slug", [*list(MAPS.values())[:1], "not_in_the_report"])
+def test_a_result_the_report_needs_and_cannot_read_is_named(
+    root: Path, slug: str
+) -> None:
+    """The snapshot left a result of the grid out: no map is drawn without it."""
+    path = root / "snapshots" / GENERATION / "manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["files"]["indicator_results.parquet"]["missing_layers"] = [
+        result_name(slug, las_palmas_template().street_network.profile)
+    ]
+    path.write_text(json.dumps(manifest))
+
+    runner, progress, backend, _ = _phase(root)
+    runner.dispatch()
+
+    if slug == "not_in_the_report":
+        assert progress.run.status == "succeeded"
+        return
+    assert progress.run.status == "failed" and backend.runs == {}
+    [incident] = progress.incidents
+    assert slug in str(incident)
 
 
 def test_each_language_is_rendered_recorded_and_registered(root: Path) -> None:

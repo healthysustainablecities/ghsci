@@ -845,7 +845,7 @@ class AnalysisStateService:
         )
 
     def _has_results(self, project_id: ProjectId, config: ProjectConfig) -> bool | None:
-        """Whether any indicator result set is actually stored for ``config``.
+        """Whether any indicator result can be read for ``config``.
 
         Three answers, not two: ``None`` means the question could not be asked
         because another process owns the database. That is a different fact from
@@ -859,12 +859,11 @@ class AnalysisStateService:
         """
         try:
             project_backend = self._backend.open_project_backend(project_id)
-            return bool(
-                project_backend.indicator_result.current_succeeded_sets_by_slug(
-                    network_mode=config.street_network.profile,
-                    scenario_id=None,
-                )
+            sets = project_backend.indicator_result.current_succeeded_sets_by_slug(
+                network_mode=config.street_network.profile,
+                scenario_id=None,
             )
+            return bool(project_backend.grid_layers.readable(sets.values()))
         except (DbLockedError, DbConnectionClosedError, ProjectDbBusy):
             # Somebody else owns the project database — an apply worker, almost
             # always. We did not learn that there are no results; we learned we

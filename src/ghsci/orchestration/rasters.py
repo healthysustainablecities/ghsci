@@ -31,8 +31,9 @@ from ghsci.spatial._publish import durable_link, durable_replace
 from ghsci.spatial.lattice import Lattice
 from ghsci.spatial.layer_registry import LAYER_REGISTRY
 from ghsci.spatial.pmtiles import scope_digest
-from ghsci.spatial.snapshots import published_baseline_result_sets
+from ghsci.spatial.snapshots import published_result_sets
 from ghsci.storage.errors import OrchestrationInvariantError
+from ghsci.storage.grid_layers import result_set_values
 from ghsci.storage.ids import IndicatorResultSetId
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.feature import BlockRule, block_rule
@@ -121,7 +122,8 @@ def grid_raster_key(
     attribute: str | None = None,
 ) -> str | None:
     """The key of the grid raster of ``result_set_id``, or of the grid layer
-    ``attribute``: exactly one is given. ``None`` with no lattice, or no such layer."""
+    ``attribute``: exactly one is given. ``None`` with no lattice, or when its layer
+    cannot be read."""
     if (result_set_id is None) == (attribute is None):
         raise ValueError("give exactly one of result_set_id and attribute")
     if attribute is not None:
@@ -131,6 +133,8 @@ def grid_raster_key(
     result_set = project_backend.indicator_result.get_result_set(
         IndicatorResultSetId(result_set_id)
     )
+    if not project_backend.grid_layers.readable([result_set]):
+        return None
     definition = project_backend.indicator_catalog.get(result_set.indicator_slug)
     rule = block_rule(definition.unit, definition.aggregation_method)
     return grid_raster_keys(project_backend, {result_set_id: rule}).get(result_set_id)
@@ -327,7 +331,10 @@ def _grid_wanted(
     if population_key is not None:
         read_population = partial(project_backend.grid_layers.values, POPULATION)
         wanted.append((POPULATION, population_key, _ATTRIBUTE_RULE, read_population))
-    for result_set in published_baseline_result_sets(project_backend):
+    published = project_backend.grid_layers.readable(
+        published_result_sets(project_backend)
+    )
+    for result_set in published:
         try:
             definition = project_backend.indicator_catalog.get(
                 result_set.indicator_slug
@@ -347,10 +354,7 @@ def _grid_wanted(
                 f"{result_set.indicator_slug} ({result_set.id})",
                 key,
                 rule,
-                partial(
-                    project_backend.indicator_result.list_values_for_set,
-                    result_set.id,
-                ),
+                partial(result_set_values, project_backend, result_set),
             )
         )
     return wanted, complete

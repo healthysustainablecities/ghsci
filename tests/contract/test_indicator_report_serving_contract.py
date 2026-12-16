@@ -144,8 +144,8 @@ def _seed_feature(
     backend: Any,
 ) -> tuple[FeatureId, FeatureTypeId, DataSourceId, IngestionRunId]:
     ftype = backend.feature_type.upsert_feature_type(
-        type_slug="grid_cell",
-        name="Grid Cell",
+        type_slug="region",
+        name="Region",
         geometry_family="polygon",
     )
     source = backend.source_catalog.register_or_get_source(
@@ -171,7 +171,7 @@ def _seed_feature(
         [
             FeatureWrite(
                 feature_type_id=ftype.id,
-                type_slug="grid_cell",
+                type_slug="region",
                 source_id=source.id,
                 ingestion_run_id=run,
                 geometry_wkb_hex=_POLY_WKB_HEX,
@@ -195,7 +195,7 @@ def _insert_feature(
         [
             FeatureWrite(
                 feature_type_id=ftype_id,
-                type_slug="grid_cell",
+                type_slug="region",
                 source_id=source_id,
                 ingestion_run_id=run_id,
                 geometry_wkb_hex=_POLY_WKB_HEX,

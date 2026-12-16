@@ -152,10 +152,15 @@ def build_indicator_list(
     result_sets: dict[str, Any] = {}
     if ingested and project_backend_factory is not None:
         project_backend = project_backend_factory()
-        result_sets = project_backend.indicator_result.current_succeeded_sets_by_slug(
+        current = project_backend.indicator_result.current_succeeded_sets_by_slug(
             network_mode=network_mode,
             scenario_id=None,
         )
+        # One on the grid whose layer cannot be read is not computed.
+        result_sets = {
+            s.indicator_slug: s
+            for s in project_backend.grid_layers.readable(current.values())
+        }
 
     items = []
     for definition in definitions:
