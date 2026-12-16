@@ -109,17 +109,10 @@ were performed for these experiments.
 
 ## Reproduction
 
-Use an explicitly disposable local PostgreSQL database. The harness creates and
-drops its own uniquely named test schemas, never the canonical fixture schemas:
-
-```sh
-export GHSCI_TEST_POSTGRES_DSN=postgresql:///your_disposable_test_database
-.venv/bin/python -m tests.perf.postgres_apply_smoke --candidate tests/perf/_copy_stage_candidate.py --rls
-.venv/bin/python -m tests.perf.postgres_apply_smoke --candidate tests/perf/_copy_stage_candidate.py --rls --maintain --fresh-only
-```
-
-Use `--repeats 1 --fresh-only --trace` for a short SQL diagnostic.
-COPY timings are included in wall/phase times, not in the execute-only SQL trace.
+The harness and its COPY prototype (`tests/perf/postgres_apply_smoke.py`,
+`tests/perf/_copy_stage_candidate.py`) were removed once the writer had COPY of its
+own (`ghsci_server/storage_postgres/_bulk.py`). They are in the history up to
+`40a3d7244`.
 
 References: [PostgreSQL COPY and RLS](https://www.postgresql.org/docs/17/sql-copy.html),
 [bulk loading and statistics](https://www.postgresql.org/docs/17/populate.html).

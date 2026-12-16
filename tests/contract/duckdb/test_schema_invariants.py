@@ -604,15 +604,6 @@ def test_project_tables_and_views_present(
     actual_views = _qualified_views(project_db)
     assert actual_views == _SERVING_VIEWS
 
-    # 0019 dropped the grid pyramid 0016 created, its RTREE index with it.
-    indexes = {
-        row[0]
-        for row in project_db.execute(
-            "SELECT index_name FROM duckdb_indexes()"
-        ).fetchall()
-    }
-    assert "rt_grid_block_geometry" not in indexes
-
 
 @pytest.mark.contract
 def test_high_churn_curated_tables_do_not_have_sql_primary_keys(

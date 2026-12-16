@@ -7,6 +7,7 @@ promises here are about the artifact, not about one adapter's SQL.
 from __future__ import annotations
 
 import json
+import operator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -523,50 +524,45 @@ def _observations(root: Path) -> pq.ParquetFile:
 
 
 @pytest.mark.integration
-def test_the_export_holds_layers_as_rows_did(
+def test_the_export_holds_the_rows_then_each_layer(
     project_backend: Any, tmp_path: Path
 ) -> None:
-    """The same values, as rows and then as layers, are the same file content."""
     squares = write_grid(project_backend, {"a": (0, 0), "b": (0, 1), "c": (1, 0)})
     a, b, _ = squares.values()
     region, _ = _seed_regions(project_backend)
-    on_grid = {"ndvi_mean": {b: None, a: 1.5}, "green_share": {a: 0.1 + 0.2}}
     _observe(project_backend, "population_total", {a: 7.0})
     _observe(project_backend, "green_share", {region.id: 0.4})
-    for key, values in on_grid.items():
-        _observe(project_backend, key, values)
-    _build(project_backend, tmp_path / "rows", "results")
+    write_layer(project_backend, "ndvi_mean", {b: None, a: 1.5})
+    write_layer(project_backend, "green_share", {a: 0.1 + 0.2})
+    _build(project_backend, tmp_path, "results")
 
-    for key in on_grid:
-        project_backend.observation.retire_current_observations_of_key(key)
-    _observe(project_backend, "green_share", {region.id: 0.4})
-    for key, values in on_grid.items():
-        write_layer(project_backend, key, values)
-    _build(project_backend, tmp_path / "layers", "results")
+    exported = _observations(tmp_path)
 
-    order = [("attribute_key", "ascending"), ("feature_id", "ascending")]
-    before, after = (_observations(tmp_path / n) for n in ("rows", "layers"))
-    # names and types: whether DuckDB declares NOT NULL depends on the data
-    columns = [[(f.name, f.type) for f in x.schema_arrow] for x in (before, after)]
-    assert columns[0] == columns[1]
-    assert (
-        after.read().sort_by(order).to_pylist()
-        == before.read().sort_by(order).to_pylist()
-    )
-    ndvi = [r for r in after.read().to_pylist() if r["attribute_key"] == "ndvi_mean"]
-    assert [
-        (r["feature_id"], r["value_type"], r["value_numeric"], r["quality_flag"])
-        for r in ndvi
-    ] == sorted([(str(a), "numeric", 1.5, "ok"), (str(b), "numeric", None, "null")])
+    def row(feature_id: Any, key: str, value: float | None) -> dict[str, Any]:
+        return {
+            "feature_id": str(feature_id),
+            "attribute_key": key,
+            "value_type": "numeric",
+            "value_numeric": value,
+            "value_text": None,
+            "value_json": None,
+            "unit": "u",
+            "quality_flag": "null" if value is None else "ok",
+        }
+
+    by_id = operator.itemgetter("feature_id")
     # the rows, then a row group per layer
     groups = [
-        set(after.read_row_group(i).column("attribute_key").to_pylist())
-        for i in range(after.num_row_groups)
+        sorted(exported.read_row_group(i).to_pylist(), key=by_id)
+        for i in range(exported.num_row_groups)
     ]
     assert groups == [
-        {"population_total", "green_share"},
-        {"green_share"},
-        {"ndvi_mean"},
+        sorted(
+            [row(a, "population_total", 7.0), row(region.id, "green_share", 0.4)],
+            key=by_id,
+        ),
+        [row(a, "green_share", 0.1 + 0.2)],
+        sorted([row(a, "ndvi_mean", 1.5), row(b, "ndvi_mean", None)], key=by_id),
     ]
 
 
