@@ -4,6 +4,7 @@ the records (``GridRecords``)."""
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -37,6 +38,8 @@ if TYPE_CHECKING:
     import pyarrow as pa
 
     from ghsci.storage.interfaces.backend import ProjectBackend
+
+_log = logging.getLogger(__name__)
 
 _GRID = "grid_cell"
 
@@ -310,9 +313,17 @@ class GridLayers:
 
     def remove(self, digest: str) -> None:
         """Remove a damaged file: the phase that recorded it is then out of date, and
-        the ordinary run makes it again."""
-        if self._directory is not None:
-            (self._directory / f"{digest}.tif").unlink(missing_ok=True)
+        the ordinary run makes it again. A file the system does not let us read stays,
+        as its values may be good."""
+        if self._directory is None:
+            return
+        path = self._directory / f"{digest}.tif"
+        try:
+            path.read_bytes()
+        except OSError as exc:
+            _log.warning("the grid layer %s cannot be read and stays: %s", path, exc)
+            return
+        path.unlink(missing_ok=True)
 
     def _read(
         self,

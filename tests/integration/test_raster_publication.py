@@ -44,6 +44,7 @@ from ghsci.orchestration.rasters import (
     publish_rasters,
     raster_files,
     rasters_dir,
+    recorded_layers,
 )
 from ghsci.spatial.geo import transformer
 from ghsci.spatial.lattice import cell_square
@@ -697,6 +698,31 @@ def test_superseded_raster_is_pruned_after_rerun(city: dict[str, Any]) -> None:
     assert not stale.exists() and not leftover.exists()
     assert len(list(rasters_dir(city["root"]).glob("*.scope.tif"))) == 1
     assert _on_disk(city["root"]) == published.keys
+
+
+def test_a_damaged_mask_is_written_again(city: dict[str, Any]) -> None:
+    """Every layer of the grid is drawn through it."""
+    keys = publish_rasters(city["pb"], city["root"]).keys
+    [mask] = rasters_dir(city["root"]).glob("*.scope.tif")
+    good = mask.read_bytes()
+    mask.write_bytes(good[:60])
+
+    assert publish_rasters(city["pb"], city["root"]).keys == keys
+    assert mask.read_bytes() == good
+
+
+def test_a_record_that_cannot_be_read_is_pruned(city: dict[str, Any]) -> None:
+    published = publish_rasters(city["pb"], city["root"])
+    record = _path(city, raster_key(city["pb"], city["sets"]["t_mean"]))
+    good = record.read_bytes()
+    record.write_bytes(good[:20])
+
+    recorded_layers(city["root"])
+    prune_rasters(city["root"], published)
+
+    assert not record.exists()
+    publish_rasters(city["pb"], city["root"])
+    assert record.read_bytes() == good
 
 
 def test_current_keys_cover_every_published_file(city: dict[str, Any]) -> None:

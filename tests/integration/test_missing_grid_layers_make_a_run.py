@@ -514,6 +514,29 @@ def test_a_damaged_layer_is_named_repaired_and_made_again(
         assert _heat_files(server, client, pid) == [heat]
 
 
+def test_the_repair_keeps_a_file_it_may_not_read(server: Server, chain: Chain) -> None:
+    """Restored with another owner, say: the values may well be good."""
+    with server.open() as client:
+        pid = _new_project(client, server.home)
+        _ordinary_run(client, pid)
+        damaged, *_ = files = _files(server, pid)
+        [heat] = _heat_files(server, client, pid)
+        if damaged == heat:
+            damaged = files[1]
+        damaged.write_bytes(b"cut")
+        heat.chmod(0)
+        try:
+            repaired = client.post(f"/api/v1/projects/{pid}/curated-integrity/repair")
+        finally:
+            heat.chmod(0o644)
+
+        assert repaired.status_code == 200, repaired.text
+        left = repaired.json()["unreadable_grid_layers"]
+        assert {"name": LAYER, "problem": "damaged"} in left
+        assert set(_files(server, pid)) == set(files) - {damaged}
+        assert set(_layers(client, pid).values(LAYER).values()) == {30.0}
+
+
 def test_cleared_results_leave_no_file(server: Server, chain: Chain) -> None:
     """The rows, the files that held the values and the map's records go together;
     the inputs and their maps stay."""

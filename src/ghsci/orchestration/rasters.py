@@ -22,7 +22,9 @@ from typing import Annotated, NamedTuple
 from uuid import UUID, uuid4
 
 import numpy as np
+import rasterio
 from pydantic import BaseModel, StringConstraints
+from rasterio.errors import RasterioIOError
 
 from ghsci._hashing import tagged_digest
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
@@ -93,14 +95,18 @@ def _layer_path(artifact_root: Path, digest: str) -> Path:
     return artifact_root / "grid" / f"{digest}.tif"
 
 
-def _read_record(path: Path) -> _Record:
-    return _Record.model_validate_json(path.read_bytes())
+def _read_record(path: Path) -> _Record | None:
+    """``None`` when it is not there or cannot be read: nothing is drawn from it, and
+    the next publication writes it again."""
+    try:
+        return _Record.model_validate_json(path.read_bytes())
+    except (FileNotFoundError, ValueError):
+        return None
 
 
 def raster_files(artifact_root: Path, key: str) -> RasterFiles | None:
     """The files ``key`` draws from; ``None`` for a malformed key, refused before any
-    disk access, and when one of them is not there or the record cannot be read: the
-    next publication writes it again."""
+    disk access, and when one of them is not there or the record cannot be read."""
     if composite := COMPOSITE_KEY.fullmatch(key):
         files = RasterFiles(
             rasters_dir(artifact_root) / f"{key}.tif", band=int(composite[1])
@@ -108,9 +114,8 @@ def raster_files(artifact_root: Path, key: str) -> RasterFiles | None:
         return files if files.value.is_file() else None
     if not _GRID_KEY.fullmatch(key):
         return None
-    try:
-        record = _read_record(_record_path(artifact_root, key))
-    except (FileNotFoundError, ValueError):
+    record = _read_record(_record_path(artifact_root, key))
+    if record is None:
         return None
     people = record.people and _layer_path(artifact_root, record.people)
     files = RasterFiles(
@@ -332,6 +337,7 @@ def publish_rasters(project_backend: ProjectBackend, artifact_root: Path) -> Ras
     if grid is None:
         return RasterKeys(keys, complete=False)
     mask_path = _mask_path(artifact_root, grid.scope)
+    _remove_damaged_mask(mask_path)
 
     @cache
     def mask() -> np.ndarray:
@@ -360,10 +366,22 @@ def publish_rasters(project_backend: ProjectBackend, artifact_root: Path) -> Ras
     return RasterKeys(keys, complete and grid_complete)
 
 
+def _remove_damaged_mask(path: Path) -> None:
+    """So that it is written again: every layer of the grid is drawn through it."""
+    if not path.is_file():
+        return
+    try:
+        with rasterio.open(path) as mask:
+            mask.read(1)
+    except RasterioIOError:
+        _log.warning("the scope mask %s cannot be read: it is made again", path)
+        path.unlink(missing_ok=True)
+
+
 def recorded_layers(artifact_root: Path) -> set[str]:
     """The digest of every grid layer a record on disk names: the map may draw it, so
     its file stays (``GridLayers.prune``)."""
-    records = [_read_record(path) for path in _records(artifact_root)]
+    records = [r for p in _records(artifact_root) if (r := _read_record(p))]
     return {r.value for r in records} | {r.people for r in records if r.people}
 
 
@@ -380,7 +398,8 @@ def published_composites(artifact_root: Path) -> set[str]:
 def prune_rasters(
     artifact_root: Path, keep: RasterKeys, *, dry_run: bool = False
 ) -> int:
-    """Remove the records and links not in ``keep``, then the masks no record is left
+    """Remove the records and links not in ``keep`` and the records that cannot be
+    read, then the masks no record is left
     to name, and the temporary files of a write that
     died; the bytes freed. A composite is a hard link: removing it frees nothing
     while its loader's file stands, and never touches that file. An incomplete
@@ -389,12 +408,14 @@ def prune_rasters(
         _log.warning("a raster key lookup failed: rasters not pruned")
         return 0
     directory = rasters_dir(artifact_root)
-    stale = [p for p in _records(artifact_root) if p.stem not in keep.keys]
-    masks = {
-        _read_record(path).scope
-        for path in _records(artifact_root)
-        if path.stem in keep.keys
-    }
+    stale: list[Path] = []
+    masks: set[str] = set()
+    for path in _records(artifact_root):
+        record = _read_record(path) if path.stem in keep.keys else None
+        if record is None:
+            stale.append(path)
+        else:
+            masks.add(record.scope)
     for path in directory.glob("*.tif"):
         mask = path.name.endswith(_MASK_SUFFIX)
         name = path.name.removesuffix(_MASK_SUFFIX) if mask else path.stem
