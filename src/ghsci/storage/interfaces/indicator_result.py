@@ -283,7 +283,7 @@ class IndicatorResultRepository(Protocol):
     def current_succeeded_sets_by_slug(
         self,
         *,
-        network_mode: str,
+        network_mode: str | None,
         scenario_id: ScenarioId | None = None,
     ) -> dict[str, IndicatorResultSetRow]:
         """The *current* succeeded result set for every indicator slug, keyed by

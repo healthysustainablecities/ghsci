@@ -691,7 +691,7 @@ class DuckdbIndicatorResultRepository:
     def current_succeeded_sets_by_slug(
         self,
         *,
-        network_mode: str,
+        network_mode: str | None,
         scenario_id: ScenarioId | None = None,
     ) -> dict[str, IndicatorResultSetRow]:
         # One query over the deduped serving view (status='succeeded', current per
