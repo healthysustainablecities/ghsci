@@ -223,7 +223,9 @@ def test_observation_bulk_upsert_rolls_back_on_value_constraint(
     backend = project_backend
     ftype, src, run = _seed_ftype_src(backend)
     [feat] = backend.feature.bulk_insert_features([_feat(ftype, src, run)])
-    [orig] = written_rows(backend.observation, [_obs(feat.id, src, run, value=10.0)])
+    [orig] = written_rows(
+        backend.observation, [_obs(feat.id, src, run, value=10.0)], type_slug="cell"
+    )
 
     # Build a malformed write that bypasses Pydantic validation by
     # constructing via model_construct (no value populated, quality_flag

@@ -1091,17 +1091,13 @@ class LoaderRunner:
                 [asset.path for asset in (std_asset, raw_asset) if asset is not None]
             )
 
-            # Reuse must reproduce what the upstream run produced: features,
-            # observations AND grid layers (a canonical grid carries its population
-            # only as a layer, and the sample-point loader needs it on every
-            # re-apply). Attribute keys are not in the manifest, so list all
-            # observations of each produced type; the layers are named by their
-            # digests. Read only when a downstream loader asks (``LazyApplied``):
-            # the digests above already proved these are the ones the original run
-            # wrote.
+            # Reuse must give a downstream loader what the upstream run gave it:
+            # features AND grid layers (the sample-point loader needs the population
+            # on every re-apply). The layers are named by their digests. Read only
+            # when a downstream loader asks (``LazyApplied``): the digests above
+            # already proved these are the ones the original run wrote.
             produced = list(manifest.produced_feature_types)
             features = self._backend.feature
-            observations = self._backend.observation
             layers = self._backend.grid_layers
             layer_keys = [
                 key.removeprefix(_GRID_LAYER_DIGEST_PREFIX)
@@ -1115,13 +1111,6 @@ class LoaderRunner:
                         for type_slug in produced
                         for row in features.list_current_features(
                             feature_type_slug=type_slug
-                        )
-                    ],
-                    "observations": lambda: [
-                        row
-                        for type_slug in produced
-                        for row in observations.list_current_observations(
-                            attribute_key=None, feature_type_slug=type_slug
                         )
                     ],
                     # ponytail: relationships are still fabricated as empty. The

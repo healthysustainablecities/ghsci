@@ -13,7 +13,7 @@ features.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -190,18 +190,6 @@ class PostgresObservationRepository:
                     ),
                 )
         return [kept.get(i) or new_ids[i] for i in range(len(writes))]
-
-    def list_observations_by_ids(self, ids: Sequence[str]) -> list[ObservationRow]:
-        if not ids:
-            return []
-        with self._connections.connection() as conn, dict_cursor(conn) as cur:
-            cur.execute(
-                f"SELECT {_COLUMNS} FROM observation o {_LINEAGE_JOIN} "  # noqa: S608 - constant columns
-                "WHERE o.project_id = %s AND o.id = ANY(%s)",
-                (self._project_id, list(ids)),
-            )
-            by_id = {str(d["id"]): d for d in cur.fetchall()}
-        return [_row(by_id[i]) for i in ids]
 
     def _current_identical(
         self, conn: Any, writes: list[ObservationWrite]

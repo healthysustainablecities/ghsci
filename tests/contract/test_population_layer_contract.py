@@ -20,6 +20,7 @@ import rasterio
 
 from ghsci.api.layers_service import _choropleth_stats
 from ghsci.indicators import indicator_registry
+from ghsci.indicators._input_resolver import InputResolver
 from ghsci.indicators._weights import ANALYSIS_REGION_OVERLAP_ATTRIBUTE
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.loaders import LoaderRunner
@@ -189,9 +190,7 @@ def test_the_people_of_each_square_read_back(
     assert note["band"] == 1
     assert note["nodata_policy"] == "missing"
     assert note["grid_method"] == grid["grid_method"]
-    assert not {"row", "col", "valid_pixels", "nodata_pixels", "outside_pixels"} & set(
-        note
-    )
+    assert not {"row", "col"} & set(note)
 
 
 _GHS_POP = (
@@ -318,6 +317,12 @@ def test_a_scenario_weighs_by_its_own_people(city: City, tmp_path: Path) -> None
         ),
     )
     moved = city.average(scenario_id=sid)
+    # Its people are in what the result is recorded as made from.
+    resolved = InputResolver(backend, indicator_registry).resolve(
+        indicator_registry.get_spec("pop_urban_heat_land_surface_temp_c"),
+        scenario_id=sid,
+    )
+    assert resolved["cell_value"].weights == {**people, hottest: 0.0}
     inside = backend.feature.list_current_feature_attribute(
         feature_type_slug="grid_cell", attribute_key=ANALYSIS_REGION_OVERLAP_ATTRIBUTE
     )
@@ -376,7 +381,12 @@ def test_files_and_maps_show_the_people_or_say_they_are_missing(
     assert table.column_names == ["id", "name", "geometry"]
     assert entry["missing_layers"] == [PEOPLE]
 
-    # The file is back: the layer it lacked is not taken from what was written.
+    # A damaged file still has its digest. Once it is whole again, the snapshot written
+    # without the column is not taken for the whole one. (A new folder: the snapshot
+    # "with" would be reused.)
+    root = tmp_path / "damaged"
+    file.write_bytes(b"damaged")
+    assert snapshot("damaged")[1]["missing_layers"] == [PEOPLE]
     file.write_bytes(content)
-    table, entry = snapshot("without")
+    table, entry = snapshot("damaged")
     assert PEOPLE in table.column_names and "missing_layers" not in entry

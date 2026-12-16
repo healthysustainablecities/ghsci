@@ -183,26 +183,6 @@ def _run(
     return batch if _whole_batch else grid_rows(batch)
 
 
-@pytest.fixture
-def allocations(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
-    """What each cell was allocated, with its pixel accounting."""
-    from ghsci.loaders.builtins import _raster_grid_canonical as canonical
-
-    kept: list[Any] = []
-
-    def keeping(real: Any) -> Any:
-        def allocate(*args: Any, **kwargs: Any) -> Any:
-            made = real(*args, **kwargs)
-            kept.extend(made)
-            return made
-
-        return allocate
-
-    for name in ("_allocate_aligned", "allocate_off_frame"):
-        monkeypatch.setattr(canonical, name, keeping(getattr(canonical, name)))
-    return kept
-
-
 # ---- config → loader transport -----------------------------------
 
 
@@ -802,7 +782,6 @@ def test_off_frame_zero_coverage_follows_the_policy(
         )
 
     assert [a.value for a in got] == [300.0, over_nodata, None]
-    assert got[2].outside_pixels == pytest.approx(1.0)
 
 
 @pytest.mark.unit
@@ -1033,58 +1012,39 @@ def test_off_frame_per_cell_oracle_on_a_geographic_source(tmp_path: Path) -> Non
 
 
 @pytest.mark.unit
-def test_off_frame_coverage_accounting_holds_in_the_degree_plane(
-    tmp_path: Path, allocations: list[Any]
+def test_off_frame_finds_the_cells_over_nodata_in_the_degree_plane(
+    tmp_path: Path,
 ) -> None:
-    """The ``count(coverage_weight=area_cartesian)`` -> valid/nodata -> pixel chain, on a
-    source where a degree is not a metre.
+    """A cell that overlaps NoData, however little, is unknown under
+    ``nodata_policy="missing"``; every other cell has its value.
 
-    No off-frame fixture contained a single NoData pixel, and ``nodata_policy="zero"``
-    makes the cell *value* insensitive to one, so three separate mutations to this chain
-    all shipped green: unweighted ``count`` (a sum of coverage fractions, not an area),
-    ``nodata_area = 0.0``, and ``pixel_area = 1.0``. In a geographic plane the gap is
-    enormous — a 3-arcsec pixel is ~6.9e-7 deg^2 against ~1e4 m^2 — so the stamped
-    pixel counts are where it has to be caught.
-
-    The oracle is geodesic, not planar: ``Geod`` measures the pixel's true ground size at
-    this latitude and the expected count follows from 100 m / that. It never divides one
-    degree-space area by another, so it cannot agree with a broken degree-plane ratio.
-    """
+    ``zero`` makes a cell's value insensitive to the NoData share, so a wrong one
+    passed every other test: ``count`` without ``coverage_weight=area_cartesian`` (a
+    sum of coverage fractions, not an area), or ``nodata_area = 0.0``. The oracle is
+    the hole's own rectangle."""
     path, _transform, hole, _dense = _worldpop_style_raster(tmp_path)
-    lon_w, _lat_s, _lon_e, lat_n = hole
-    # Straddle the hole's north-west corner: some cells all-valid, some part NoData.
+    lon_w, lat_s, lon_e, lat_n = hole
+    # Straddle the hole's north-west corner.
     aoi = box(lon_w - 0.012, lat_n - 0.012, lon_w + 0.012, lat_n + 0.012)
 
-    _run(tmp_path, aoi, source_path=path, dataset_id=f"custom:{'a' * 64}")
-
-    lat_mid = lat_n
-    geod = pyproj.Geod(ellps="WGS84")
-    _, _, px_lon_m = geod.inv(0.0, lat_mid, _ARCSEC3, lat_mid)
-    _, _, px_lat_m = geod.inv(0.0, lat_mid, 0.0, lat_mid + _ARCSEC3)
-    expected = (100.0 / px_lon_m) * (100.0 / px_lat_m)
-
-    interior = [
-        o for o in allocations if o.outside_pixels < 1e-9 and o.nodata_pixels < 1e-9
-    ]
-    assert len(interior) > 50, f"only {len(interior)} all-valid cells — AOI too small"
-    for obs in interior:
-        assert obs.valid_pixels == pytest.approx(expected, rel=0.02), (
-            f"a fully valid cell covers {obs.valid_pixels} source pixels; "
-            f"a 100 m cell over a {px_lon_m:.1f} x {px_lat_m:.1f} m pixel covers "
-            f"{expected:.4f}. The degree-plane area chain is not measuring pixels."
-        )
-
-    holed = [o for o in allocations if o.nodata_pixels > 1e-9]
-    assert len(holed) > 5, (
-        f"only {len(holed)} cells see the NoData hole — the accounting is unexercised, "
-        "which is exactly how `nodata_area = 0.0` shipped green"
+    cells, values, _ = _run(
+        tmp_path,
+        aoi,
+        source_path=path,
+        dataset_id=f"custom:{'a' * 64}",
+        nodata_policy="missing",
     )
-    for obs in holed:
-        total = obs.valid_pixels + obs.nodata_pixels
-        assert total == pytest.approx(expected, rel=0.02), (
-            f"valid+nodata = {total} but the cell covers {expected:.4f} pixels — the "
-            "NoData portion is not being accounted against the same denominator"
-        )
+
+    nothing = box(lon_w, lat_s, lon_e, lat_n)
+    over: list[bool] = []
+    for cell, value in zip(cells, values, strict=True):
+        shape = shapely.wkb.loads(cell.geometry_wkb_hex, hex=True)
+        share = shape.intersection(nothing).area / shape.area
+        if 0.0 < share < 1e-3:  # the hole's edge against the cell's drawn outline
+            continue
+        over.append(share > 0.0)
+        assert (value is None) == over[-1], (cell.source_record_ref, share, value)
+    assert over.count(True) > 5 and over.count(False) > 50
 
 
 # ---- the two paths must not disagree about the same bytes -----------
@@ -1412,7 +1372,7 @@ def test_membership_does_not_depend_on_how_empty_ground_is_encoded(
 @pytest.mark.unit
 @pytest.mark.parametrize("overhang", ["west", "north"])
 def test_aligned_cells_off_the_window_edge_come_back_empty_not_slabbed(
-    tmp_path: Path, overhang: str, allocations: list[Any]
+    tmp_path: Path, overhang: str
 ) -> None:
     """A cell with no source pixels under it must slice to nothing, not wrap the window.
 
@@ -1420,8 +1380,8 @@ def test_aligned_cells_off_the_window_edge_come_back_empty_not_slabbed(
     buffer hanging off the *west* or *north* edge yields cells at strongly negative
     ``r0``/``c0``. Clamping only the slice START left the stop negative, which Python
     reads as "N from the end": on an all-ones k=1 raster — where a cell can only ever be
-    1.0 or None — 819 of 2,911 cells came back holding up to 51.0, with ``outside_pixels``
-    stamped as far as -50. That negative ``outside`` also walked straight past the
+    1.0 or None — 819 of 2,911 cells came back holding up to 51.0, with
+    ``outside`` as far as -50. That negative ``outside`` also walked straight past the
     ``if outside > 0`` extent guard, and buffer-only cells never raise, so the fabricated
     population shipped silently into the choropleth. East and south were always clamped
     by the ``min(..., win_cols/win_rows)`` term, which is why only these two regress.
@@ -1472,11 +1432,6 @@ def test_aligned_cells_off_the_window_edge_come_back_empty_not_slabbed(
         f"{len(bogus)} of {len(cells)} cells hold more than one pixel's worth of people "
         f"on an all-ones k=1 raster (max {max(v for *_, v in bogus)}) — the block slice "
         f"wrapped: {bogus[:3]}"
-    )
-    worst = min(o.outside_pixels for o in allocations)
-    assert worst >= 0, (
-        f"outside_pixels went to {worst}: a block covered MORE than it was asked for, "
-        "which lets the `outside > 0` extent guard pass on a short read"
     )
 
 

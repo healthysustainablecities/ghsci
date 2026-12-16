@@ -84,7 +84,7 @@ def grid_cell_ids(grid_result: LoaderRunResult) -> list[FeatureId]:
 def population_by_cell(grid_result: LoaderRunResult) -> dict[Any, float]:
     """The people of each cell, from the grid's ``population_total`` layer, by cell
     id; a cell whose value is null is left out."""
-    people = grid_result.applied.get("grid_layers", {}).get("population_total", {})
+    people = grid_result.applied["grid_layers"]["population_total"]
     return {fid: value for fid, value in people.items() if value is not None}
 
 

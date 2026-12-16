@@ -41,7 +41,6 @@ from ghsci.indicators import _input_fingerprint
 from ghsci.indicators._input_resolver import (
     bound_upstream_result_set,
     consumed_weight_aliases,
-    weight_digest,
 )
 from ghsci.indicators._values_digest import upstream_identity
 from ghsci.indicators.decorator import IndicatorSpec
@@ -344,8 +343,8 @@ def _indicator_result_terms(
         if weight_type is None:
             raise _Unsupported("weight_missing_feature_type")
         weights = cached(
-            ("digest_weights", weight_obs.attribute_key, weight_type),
-            lambda: weight_digest(backend, weight_obs.attribute_key, weight_type),
+            ("digest_weights", weight_obs.attribute_key),
+            lambda: backend.grid_layers.digest(weight_obs.attribute_key),
         )
         if weights is None:
             raise _Unsupported("grid_layer_unavailable")

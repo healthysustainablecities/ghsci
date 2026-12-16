@@ -88,7 +88,7 @@ def _upstream(backend: Any, role: str, slug: str, refs: dict[str, Any]) -> Any:
         ),
         ingestion_run_id=rows[0].ingestion_run_id,
         batch=CuratedWriteBatch(),
-        applied={"features": rows, "observations": []},
+        applied={"features": rows},
     )
 
 

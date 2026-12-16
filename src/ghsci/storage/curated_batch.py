@@ -47,8 +47,7 @@ __all__ = [
 class LazyApplied(Mapping[str, Any]):
     """A loader's ``applied``: each kind of row read from canonical state the
     first time a downstream loader asks for it, not when the loader is reused or
-    its batch saved (nearly every saved observation has no reader: a city's heat
-    values were 3.8 s of reading back, unread).
+    its batch saved. Observations are not among them: no loader reads them.
 
     Most reuses have no reader at all (a GTFS-only change reuses the grid, and
     the sample points that read it reuse too), and the rows of a city's grid
@@ -150,7 +149,7 @@ def apply_row_batch(backend: Any, batch: Any) -> LazyApplied:
         scopes = batch.retired_observation_scopes
         for attribute_key in {key for slug, key in scopes if slug != "grid_cell"}:
             backend.observation.retire_current_observations_of_key(attribute_key)
-        observation_ids = backend.observation.write_current_observations(
+        backend.observation.write_current_observations(
             resolve_observation_writes(batch.observations, ref_map)
         )
         relationships = backend.feature_relationship.bulk_upsert_current_relationships(
@@ -160,9 +159,6 @@ def apply_row_batch(backend: Any, batch: Any) -> LazyApplied:
     return LazyApplied(
         {
             "features": lambda: features,
-            "observations": lambda: backend.observation.list_observations_by_ids(
-                observation_ids
-            ),
             "relationships": lambda: relationships,
         }
     )

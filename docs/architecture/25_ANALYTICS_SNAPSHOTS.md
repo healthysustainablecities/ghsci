@@ -221,8 +221,7 @@ incomplete build must not be able to masquerade as an empty city.
 
 ## Measured
 
-`bench/bench_snapshots.py`, PostgreSQL 17.10 / PostGIS 3.5.6 and DuckDB 1.5.5,
-synthetic grid, one generation:
+PostgreSQL 17.10 / PostGIS 3.5.6 and DuckDB 1.5.5, synthetic grid, one generation:
 
 | Cells | Engine | Export (geometry + values) | Snapshot size | Store query | Snapshot query |
 |---|---|---|---|---|---|

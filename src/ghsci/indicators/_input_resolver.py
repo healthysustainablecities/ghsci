@@ -282,19 +282,6 @@ def bound_upstream_result_set(
     return backend.indicator_result.get_result_set(result_set_id)
 
 
-def weight_digest(backend: Any, attribute_key: str, type_slug: str) -> str | None:
-    """Identity of the current weights behind a ``weighted_mean``; ``None`` when they
-    are a layer that is not stored. The resolver and the reuse key both read this."""
-    digest: str | None = (
-        backend.grid_layers.digest(attribute_key)
-        if type_slug == "grid_cell"
-        else backend.observation.digest_current_observations(
-            attribute_key=attribute_key, feature_type_slug=type_slug
-        )
-    )
-    return digest
-
-
 def _keeps_null_weights(policy: MethodologyPolicy | None) -> bool:
     """Whether a cell with no value still counts in a weighted mean's denominator
     (legacy GHSCI's ``pop_est.sum()``), by the run's methodology."""
@@ -1277,8 +1264,8 @@ class InputResolver:
             )
         digests = self._rollup_digests(upstream_rs, child_type_slug, parent_type_slug)
         weights_digest = self._cached(
-            ("digest_weights", weight_key, weight_type),
-            lambda: weight_digest(self._backend, weight_key, weight_type),
+            ("digest_weights", weight_key),
+            lambda: self._backend.grid_layers.digest(weight_key),
         )
         assert weights_digest is not None  # its values were read above
         digests["weights"] = weights_digest

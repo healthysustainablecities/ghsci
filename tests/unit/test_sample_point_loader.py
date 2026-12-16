@@ -202,7 +202,7 @@ def _make_grid_upstream(
             ),
             ingestion_run_id=IngestionRunId(uuid4()),
             batch=CuratedWriteBatch(),
-            applied={"features": []},
+            applied={"features": [], "grid_layers": {"population_total": {}}},
         )
     # 2x2 grid of 500m cells covering a 1km × 1km AOI.
     cells_per_side = int(num_cells**0.5)
@@ -651,8 +651,6 @@ def test_derive_raises_when_grid_cells_empty(
     region_upstream = _make_region_upstream()
     network_upstream = _make_network_upstream(graph, tmp_path)
     grid_upstream = _make_grid_upstream(num_cells=0)
-    # Override applied to be empty.
-    grid_upstream = grid_upstream.model_copy(update={"applied": {"features": []}})
 
     ctx = LoaderContext(
         project_id=ProjectId(uuid4()),
@@ -815,7 +813,7 @@ def test_derive_handles_mixed_crs_metric_network_4326_grid(
         ),
         ingestion_run_id=IngestionRunId(uuid4()),
         batch=CuratedWriteBatch(),
-        applied={"features": [cell_feat]},
+        applied={"features": [cell_feat], "grid_layers": {"population_total": {}}},
     )
 
     region_upstream = _make_region_upstream()

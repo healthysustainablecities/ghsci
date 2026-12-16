@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -102,14 +102,8 @@ class ObservationRepository(Protocol):
 
         The only legal path to flip ``is_current``. Direct UPDATEs are
         forbidden; the contract tier (parameterized over every registered
-        backend) enforces the invariant. The rows: :meth:`list_observations_by_ids`.
+        backend) enforces the invariant.
         """
-        ...
-
-    def list_observations_by_ids(self, ids: Sequence[str]) -> list[ObservationRow]:
-        """The observations of ``ids``, in that order, current or not (a step's
-        rows stay readable after a later step retired them); ``KeyError`` for an
-        id it does not hold."""
         ...
 
     def retire_current_for_retired_features(self) -> int:

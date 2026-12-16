@@ -21,7 +21,7 @@ snapshot materializer can share them without importing DuckDB.
   ``geo`` key without one stands for, so the key stays as it was.
 * **zstd at level 3, 100,000-row groups**, for the snapshot's long tables and
   scope too. Level 3 is zstd's own default and what DuckDB already wrote.
-  Level 15 was measured on ``bench/bench_snapshots.py`` at 200,000 cells: the
+  Level 15 was measured on a synthetic grid of 200,000 cells: the
   DuckDB export took 18.3 s instead of 2.4 s for a snapshot 2% smaller, and
   the DuckDB edition spends that time holding the process-wide DuckDB lock,
   which every tile and API read waits on.

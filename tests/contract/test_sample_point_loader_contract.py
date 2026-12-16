@@ -239,7 +239,7 @@ def _make_grid_upstream(backend: Any) -> LoaderRunResult:
         ),
         ingestion_run_id=ingestion_run(backend),
         batch=CuratedWriteBatch(),
-        applied={"features": cells},
+        applied={"features": cells, "grid_layers": {"population_total": {}}},
     )
 
 

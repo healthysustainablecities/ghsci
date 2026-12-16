@@ -289,7 +289,10 @@ def test_row_path_keeps_identical_observations_and_edges(
         observations = backend.observation
         edges = backend.feature_relationship
         for write, upsert in (
-            (observation, lambda w: written_rows(observations, w)),
+            (
+                observation,
+                lambda w: written_rows(observations, w, type_slug="sample_point"),
+            ),
             (containment, edges.bulk_upsert_current_relationships),
             (proximity, edges.bulk_upsert_current_relationships),
         ):

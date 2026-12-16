@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import geopandas as gpd
 import numpy as np
@@ -321,11 +321,27 @@ def test_a_scenario_cell_is_counted_without_any_stored_edge_to_maintain(
 
 @pytest.mark.contract
 def test_one_area_over_the_whole_city_has_the_citys_mean_to_the_bit(
-    city: tuple[Any, ProjectId], tmp_path: Path
+    city: tuple[Any, ProjectId], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The city and its areas are averaged by one function, over the same squares."""
+    """The city and its areas are averaged by one function, over the same squares and
+    the same shares of them, one below 1."""
     backend, project_id = city
-    _seed_areas(backend, [box(*_bounds(backend))])
+    square = shapely.from_wkb(
+        backend.feature.list_current_features(feature_type_slug="grid_cell")[
+            0
+        ].geometry_wkb_hex
+    )
+    x0, y0, x1, y1 = square.bounds
+    half = box(x0, y0, (x0 + x1) / 2, y1)
+    [area] = _seed_areas(backend, [box(*_bounds(backend)).difference(half)])
+    shares = area.attributes_json["cell_people_shares"]
+    assert min(shares.values()) == pytest.approx(0.5)
+    # The synthetic city's squares are all whole: give it the area's shares.
+    monkeypatch.setattr(
+        backend.feature,
+        "list_current_feature_attribute",
+        lambda **_kw: {FeatureId(UUID(key)): share for key, share in shares.items()},
+    )
     slugs = (
         "pop_pct_access_500m_convenience_score",
         "area_pop_pct_access_500m_convenience_score",

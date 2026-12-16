@@ -10,7 +10,7 @@ with no current row.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -222,24 +222,6 @@ class DuckdbObservationRepository:
             )
 
         return ids
-
-    def list_observations_by_ids(self, ids: Sequence[str]) -> list[ObservationRow]:
-        if not ids:
-            return []
-        with registered(
-            self._con, "_obs_by_id", {"id": list(ids), "ord": list(range(len(ids)))}
-        ):
-            dicts = fetch_all_dicts(
-                self._con.execute(
-                    f"SELECT {_COLUMNS} FROM _obs_by_id t "
-                    "JOIN curated.observation o ON o.id = CAST(t.id AS UUID) "
-                    f"{_LINEAGE_JOIN} ORDER BY t.ord"
-                )
-            )
-        if len(dicts) < len(ids):
-            found = {str(d["id"]) for d in dicts}
-            raise KeyError(next(i for i in ids if i not in found))
-        return [_row_from_dict(d) for d in dicts]
 
     def retire_current_for_retired_features(self) -> int:
         """Retire current observations whose feature row is no longer current;
