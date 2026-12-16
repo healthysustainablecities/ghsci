@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
-import pytest
 import shapely
 
 from ghsci.indicators import indicator_registry
@@ -18,7 +17,6 @@ from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.spatial.lattice import Lattice
 from ghsci.storage.grid_layers import GridLayerWrite, is_grid_layer
 from ghsci.storage.ids import ConfigSnapshotId, FeatureId, new_row_id
-from ghsci.storage.interfaces.feature import FeatureRow, FeatureWrite
 from ghsci.testing.synthetic import Scale, seed_synthetic_city
 from tests._support.backends import ingestion_run
 
@@ -111,32 +109,9 @@ def seed_city_with_layers(
     """The synthetic city, ready for the whole catalog: its squares are a recorded grid
     and every layer the catalog reads is stored. The layers are all null: the city has
     no heat or greenness values, and a layer that is not stored fails its indicators."""
-    insert = backend.feature.bulk_insert_features
-
-    def insert_placed(features: Iterable[FeatureWrite]) -> list[FeatureRow]:
-        writes = list(features)
-        if writes and writes[0].type_slug == "grid_cell":
-            # synth_cell_{column}_{row from the south}; a lattice counts from the north.
-            places = [
-                tuple(map(int, w.source_record_ref.split("_")[2:])) for w in writes
-            ]
-            side = 1 + max(col for col, _ in places)
-            writes = [
-                w.model_copy(
-                    update={
-                        "attributes_json": w.attributes_json
-                        | {"row": side - 1 - south, "col": col}
-                    }
-                )
-                for w, (col, south) in zip(writes, places, strict=True)
-            ]
-        return insert(writes)
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(backend.feature, "bulk_insert_features", insert_placed)
-        counts = seed_synthetic_city(
-            backend, scale=scale, config_snapshot_id=config_snapshot_id
-        )
+    counts = seed_synthetic_city(
+        backend, scale=scale, config_snapshot_id=config_snapshot_id
+    )
     squares = backend.feature.list_current_feature_ids(feature_type_slug="grid_cell")
     size = 1 / math.isqrt(len(squares))
     backend.grid_layers.record_grid(

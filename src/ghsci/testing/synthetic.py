@@ -224,6 +224,9 @@ def seed_synthetic_city(
                     attributes_json={
                         "acquisition_region_overlap_fraction": 1.0,
                         "analysis_region_overlap_fraction": 1.0,
+                        # The cell's place in the grid, rows from the north.
+                        "row": grid_side - 1 - j,
+                        "col": i,
                     },
                     valid_from=now,
                 )
