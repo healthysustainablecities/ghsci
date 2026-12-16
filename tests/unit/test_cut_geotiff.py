@@ -58,7 +58,7 @@ else:
     ("share", "kept"),
     [
         (0.5, False),  # blocks past the end of the file: reading them fails
-        (0.95, False),  # no block in the index: it would read as an empty raster
+        (0.95, False),  # the index itself is cut: it reads as empty, or does not open
         (1.0, True),
     ],
 )
@@ -75,7 +75,7 @@ def test_a_cut_geotiff_is_not_kept(
     assert "the writer returned" in ran.stdout, ran.stderr
     assert bool(list((tmp_path / "kept").rglob("*.tif"))) is kept
     assert (ran.returncode == 0) is kept, ran.stderr
-    assert kept or "cells.tif was cut short" in ran.stderr
+    assert kept or "disk full?" in ran.stderr
 
 
 _TEMPORARY = """
