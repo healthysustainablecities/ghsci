@@ -44,8 +44,11 @@ Differences between the editions, and how each is handled:
   would only preserve staleness. Nor is the retired run/task/incident ledger,
   which nothing reads since run history moved to the control plane.
 
-Safety contract: the source is opened **read-only** (the tool cannot damage
-what it migrates from); the target refuses a project that already exists
+Safety contract: the copy reads the source through **read-only** connections. One
+write may come first: a project file from before ``catalog.input_generation`` is
+upgraded in place, which deletes its grid values and loader manifests (project
+migration 0020), so keep a copy of such a file if you may need the old version. The
+target refuses a project that already exists
 (re-running after a partial failure means deleting the target project first,
 through the API's own deletion, not overwriting); and each project is one
 transaction — there is no state in which half a project is visible.
@@ -118,7 +121,7 @@ class _Source:
                 f"project {project_id} has no database file at {project_path}"
             )
         # read_only is the safety contract, not an optimisation: whatever goes
-        # wrong from here, the source cannot be what it went wrong to. It also
+        # wrong in the copy, the source cannot be what it went wrong to. It also
         # refuses to open while the API holds the file RW, which enforces the
         # "API stopped" precondition instead of documenting it.
         #
@@ -127,7 +130,9 @@ class _Source:
         # `catalog.input_generation`) is upgraded IN PLACE first — the same
         # migration pass every normal RW open performs, run once here because
         # a read-only connection cannot, and the digest ports (rightly) assume
-        # a migrated file. Data rows are untouched; a current-schema file gets
+        # a migrated file. The migrations are not only schema: 0020 deletes the
+        # grid's values, but for the population, and every loader manifest, so
+        # the project asks for a run afterwards. A file that has that table gets
         # no write at all, which the byte-identical test pins.
         self._upgrade_schema_if_stale(project_path)
         self._global = duckdb.connect(str(global_path), read_only=True)
