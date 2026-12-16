@@ -19,6 +19,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+from ghsci._geotiff import require_whole_geotiff
 from ghsci.imagery.ee_emulation import Layer, Points
 from ghsci.imagery.grid import Grid
 from ghsci.spatial.geo import reproject
@@ -117,6 +118,7 @@ def write_grid(path: Path, grid: Grid, stack: npt.NDArray[np.float64]) -> None:
 
     with rasterio.open(path, "w", **grid.profile(len(stack), "float64", None)) as out:
         out.write(stack)
+    require_whole_geotiff(path)
 
 
 def write_grids(

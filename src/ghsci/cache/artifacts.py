@@ -20,6 +20,7 @@ from typing import Any
 from uuid import uuid4
 
 from ghsci._abort import raise_if_aborted
+from ghsci._geotiff import require_whole_geotiff
 from ghsci._hashing import sha256_file
 from ghsci.domain import CacheAccessOutcome
 from ghsci.storage.interfaces.cache_catalog import (
@@ -67,34 +68,6 @@ def _fsync(path: Path) -> None:
             os.close(descriptor)
 
 
-def _require_whole_geotiff(path: Path) -> None:
-    """Raise unless ``path`` holds the blocks its own index lists.
-
-    GDAL writes a GeoTIFF's last blocks and its index when the file closes, and
-    rasterio drops the error a full disk gives there. The file left behind does not
-    open, ends before one of its blocks, or lists none and reads as an empty raster.
-    Only the index is read, never a pixel. A block missing among others is a sparse
-    file, which a download may be.
-    """
-    import rasterio
-    from rasterio.errors import RasterioIOError
-
-    try:
-        with rasterio.open(path) as src:
-            end = max(
-                int(src.get_tag_item(f"BLOCK_OFFSET_{x}_{y}", "TIFF", bidx=band) or 0)
-                + int(src.get_tag_item(f"BLOCK_SIZE_{x}_{y}", "TIFF", bidx=band) or 0)
-                for band in src.indexes
-                for (y, x), _ in src.block_windows(band)
-            )
-    except RasterioIOError as exc:
-        raise OSError(
-            f"{path.name} does not open as a GeoTIFF (disk full?): {exc}"
-        ) from exc
-    if not 0 < end <= path.stat().st_size:
-        raise OSError(f"{path.name} was cut short while it was written: disk full?")
-
-
 def stage_members(
     staging: Path, members: Sequence[str], build: Callable[[Path], None]
 ) -> None:
@@ -114,7 +87,7 @@ def stage_members(
         )
     for name in members:
         if name.endswith(".tif"):
-            _require_whole_geotiff(staging / name)
+            require_whole_geotiff(staging / name)
 
 
 def _reap_orphan_staging(parent: Path, *, now: datetime) -> None:
