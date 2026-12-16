@@ -249,7 +249,7 @@ class RasterKeys(NamedTuple):
     complete: bool
 
 
-def _composite_sources(
+def composite_sources(
     project_backend: ProjectBackend,
 ) -> tuple[list[tuple[str, str, Path]], bool]:
     """``(layer, key, loader file)`` of each composite band the map shows, and
@@ -306,7 +306,7 @@ def current_raster_keys(project_backend: ProjectBackend) -> RasterKeys:
     """Every key the map may draw: the files of ``publish_rasters`` and those of a
     layer with no value yet. Writes nothing, so a caller that must not publish
     (maintenance) can still tell a current file from a superseded one."""
-    sources, complete = _composite_sources(project_backend)
+    sources, complete = composite_sources(project_backend)
     keys = {key for _, key, _ in sources}
     grid = _Grid.read_for_files(project_backend)
     if grid is None:
@@ -323,7 +323,7 @@ def publish_rasters(project_backend: ProjectBackend, artifact_root: Path) -> Ras
     directory = rasters_dir(artifact_root)
     directory.mkdir(parents=True, exist_ok=True)
     keys: set[str] = set()
-    sources, complete = _composite_sources(project_backend)
+    sources, complete = composite_sources(project_backend)
     for slug, key, source in sources:
         try:
             destination = directory / f"{key}.tif"
@@ -399,9 +399,8 @@ def prune_rasters(
     artifact_root: Path, keep: RasterKeys, *, dry_run: bool = False
 ) -> int:
     """Remove the records and links not in ``keep`` and the records that cannot be
-    read, then the masks no record is left
-    to name, and the temporary files of a write that
-    died; the bytes freed. A composite is a hard link: removing it frees nothing
+    read, then the masks no record is left to name, and the temporary files of a write
+    that died; the bytes freed. A composite is a hard link: removing it frees nothing
     while its loader's file stands, and never touches that file. An incomplete
     ``keep`` removes nothing: a layer whose key was not found may be current."""
     if not keep.complete:
@@ -443,6 +442,7 @@ __all__ = [
     "attribute_raster_key",
     "composite_raster_key",
     "composite_raster_source",
+    "composite_sources",
     "current_raster_keys",
     "grid_raster_keys",
     "prune_rasters",

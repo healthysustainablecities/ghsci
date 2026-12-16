@@ -16,6 +16,7 @@ migrated project actually serves through the Postgres API surface.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import runpy
 from pathlib import Path
@@ -30,6 +31,7 @@ psycopg = pytest.importorskip("psycopg", reason="the server extra is not install
 from ghsci.indicators.registry import indicator_registry  # noqa: E402
 from ghsci.orchestration.rasters import (  # noqa: E402
     attribute_raster_key,
+    composite_raster_key,
     raster_files,
 )
 from ghsci.settings.deployment import DeploymentConfig  # noqa: E402
@@ -45,7 +47,7 @@ from ghsci_server.migrate import (  # noqa: E402
 )
 from ghsci_server.storage_postgres.project_anchor import ensure_anchor  # noqa: E402
 from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
-from tests._support.grid import write_grid, write_layer  # noqa: E402
+from tests._support.grid import grid_batch, write_grid, write_layer  # noqa: E402
 from tests._support.indicator_results import (  # noqa: E402
     complete_on_grid,
     open_set,
@@ -199,7 +201,7 @@ def test_an_older_project_moves_without_grid_rows(tmp_path: Path, target: Any) -
 
 
 def _back_to_0019(connection: Any) -> None:
-    """Undo migration 0020."""
+    """Undo migrations 0020 and 0021."""
     connection.execute("""
         INSTALL spatial; LOAD spatial;
         DROP TABLE curated.grid;
@@ -207,7 +209,9 @@ def _back_to_0019(connection: Any) -> None:
         DROP VIEW serving.indicator_result_set_v;
         ALTER TABLE curated.indicator_result_set DROP COLUMN grid_layer_digest;
         ALTER TABLE curated.indicator_result_set DROP COLUMN grid_digest;
-        DELETE FROM _migration WHERE id = '0020_grid_layers.sql';
+        ALTER TABLE curated.indicator_result_generation DROP COLUMN grid_digest;
+        DELETE FROM _migration WHERE id IN
+            ('0020_grid_layers.sql', '0021_generation_grid.sql');
     """)
 
 
@@ -315,6 +319,86 @@ def test_the_move_brings_the_grid_files(small_city: Any, target: Any) -> None:
     assert {(str(project), digest) for project, digest in named} == {
         (str(project_id), digest) for digest in digests.values()
     }
+
+
+def _add_greenness(deployment: DeploymentConfig, project_id: ProjectId) -> Path:
+    """A satellite layer, as its loader leaves it; its file in the loaders' store."""
+    backend = DuckdbBackend(deployment)
+    project = backend.open_project_backend(project_id)
+    stored = Path(deployment.storage.data_dir) / "cache" / "ndvi.tif"
+    stored.parent.mkdir(parents=True)
+    stored.write_bytes(b"pixels")
+    facts = {"layer_key": "ab" * 32, "path": str(stored), "bands": ["ndvi"]}
+    scene = project.feature_type.upsert_feature_type(
+        type_slug="ndvi_year", name="Greenness", geometry_family="polygon"
+    )
+    batch = grid_batch(project, {"scene": (0, 0)}, lattice=None)
+    features = dataclasses.replace(
+        batch.features,
+        attributes_json=[facts],
+        type_slug="ndvi_year",
+        feature_type_id=scene.id,
+    )
+    project.apply_curated_write_batch(dataclasses.replace(batch, features=features))
+    backend.close()
+    return stored
+
+
+@pytest.mark.parametrize("image", ["linked", "stored", "gone"])
+def test_the_move_brings_the_satellite_images(
+    small_city: Any, target: Any, image: str
+) -> None:
+    """From the map's own link, or from the loaders' store; one that is nowhere is
+    named, and the project has moved."""
+    deployment, project_id, *_ = small_city
+    stored = _add_greenness(deployment, project_id)
+    link = ProjectLifecycle(deployment).artifacts_dir(project_id) / "rasters"
+    name = f"{composite_raster_key('ab' * 32, 1)}.tif"
+    if image == "linked":
+        link.mkdir(parents=True, exist_ok=True)
+        (link / name).write_bytes(b"pixels")
+    if image != "stored":
+        stored.unlink()
+    said: list[str] = []
+
+    migrate_project(deployment, target, project_id, report=said.append)
+
+    moved = target.project_lifecycle.artifacts_dir(project_id) / "rasters" / name
+    assert moved.is_file() == (image != "gone")
+    assert ("ndvi_year" in "".join(said)) == (image == "gone")
+
+
+def test_a_map_that_cannot_be_made_does_not_undo_the_move(
+    small_city: Any, target: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ghsci_server.migrate as migrate
+
+    def full(*_: Any) -> None:
+        raise OSError("is the disk full?")
+
+    monkeypatch.setattr(migrate, "publish_rasters", full)
+    deployment, project_id, result_id, stored, *_ = small_city
+    said: list[str] = []
+
+    migrate_project(deployment, target, project_id, report=said.append)
+
+    assert "disk full" in "".join(said)
+    project = target.open_project_backend(project_id)
+    result = project.indicator_result.get_result_set(result_id)
+    assert project.grid_layers.result_values(result) == stored["result"]
+
+
+def test_a_short_name_the_target_has_is_refused(small_city: Any, target: Any) -> None:
+    deployment, project_id, *_ = small_city
+    record = _plane_projects(deployment)[project_id]
+    other = record.model_copy(update={"id": ProjectId(uuid4())})
+    with target._connections.unit_of_work(), target._connections.connection() as conn:
+        ensure_anchor(conn, other)
+
+    with pytest.raises(MigrationError, match=f"{other.id}.*{record.codename}"):
+        migrate_project(deployment, target, project_id, report=lambda _: None)
+
+    assert not target.project_lifecycle.grid_dir(project_id).exists()
 
 
 @pytest.mark.parametrize("damage", ["damaged", "missing"])

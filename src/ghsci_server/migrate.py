@@ -11,8 +11,8 @@ It copies rows, not behaviour: every table the Postgres edition scopes by
 ``project_id`` with row ids preserved so every
 foreign key survives. The values on the grid are files (ADR 0028): each one a row
 names is checked, and copied when the server's data folder (``--target-data-dir``) is
-another one. No other artifact moves: they are made from the data, and both editions
-look for them under their ``data_dir``.
+another one; so are the satellite images the map shows. No other artifact moves: they
+are made from the data, and both editions look for them under their ``data_dir``.
 
 Why a table-level copy rather than replaying writes through the repositories:
 the ports are the API's surface, and an API deliberately does not expose
@@ -71,7 +71,11 @@ from uuid import UUID
 
 import duckdb
 
-from ghsci.orchestration.rasters import publish_rasters
+from ghsci.orchestration.rasters import (
+    composite_sources,
+    publish_rasters,
+    rasters_dir,
+)
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.spatial._publish import durable_replace
 from ghsci.spatial.grid_file import read_grid_file
@@ -92,6 +96,7 @@ from ghsci.storage.duckdb.observation import DuckdbObservationRepository
 from ghsci.storage.duckdb.scenario import DuckdbScenarioRepository
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 from ghsci.storage.ids import IndicatorResultSetId, ProjectId
+from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.project_config import ProjectRecord
 from ghsci.storage.project_lifecycle import ProjectLifecycle
 from ghsci_server.storage_postgres import PostgresBackend
@@ -440,11 +445,8 @@ def _copy_layers(layers: list[_Layer], source: Path, target: Path) -> list[Path]
             if not file.is_file():
                 raise _unreadable(layer, "missing")
             if not same and place not in added:
-                target.mkdir(parents=True, exist_ok=True)
-                staged = target / f".{file.name}.tmp"
                 added.append(place)
-                shutil.copyfile(file, staged)
-                durable_replace(staged, place)
+                _copy_file(file, place)
             try:
                 read_grid_file(place, layer.grid_digest, layer.digest)
             except OSError as error:
@@ -453,6 +455,36 @@ def _copy_layers(layers: list[_Layer], source: Path, target: Path) -> list[Path]
         _remove_layers(added)
         raise
     return added
+
+
+def _copy_file(file: Path, place: Path) -> None:
+    place.parent.mkdir(parents=True, exist_ok=True)
+    staged = place.with_name(f".{place.name}.tmp")
+    try:
+        shutil.copyfile(file, staged)
+        durable_replace(staged, place)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def _publish_map(project: ProjectBackend, source: Path, target: Path) -> list[str]:
+    """Make what the map of the moved project reads under ``target``, its artifact
+    folder; the satellite layers whose image is gone. Their images are copied from
+    ``source``, the folder of the original, or from the loaders' store."""
+    lost: list[str] = []
+    for slug, key, stored in composite_sources(project)[0]:
+        place = rasters_dir(target) / f"{key}.tif"
+        if place.is_file():
+            continue
+        image = rasters_dir(source) / place.name
+        if not image.is_file():
+            image = stored
+        if image.is_file():
+            _copy_file(image, place)
+        else:
+            lost.append(slug)
+    publish_rasters(project, target)
+    return lost
 
 
 def _unreadable(layer: _Layer, problem: str) -> MigrationError:
@@ -466,7 +498,6 @@ def _unreadable(layer: _Layer, problem: str) -> MigrationError:
 def _remove_layers(files: list[Path]) -> None:
     for file in files:
         file.unlink(missing_ok=True)
-        file.with_name(f".{file.name}.tmp").unlink(missing_ok=True)
     for folder in {file.parent for file in files}:
         if not any(folder.iterdir()):
             folder.rmdir()
@@ -573,7 +604,7 @@ def migrate_project(
     # DuckDB file read-write, which a read-only open in this process forbids.
     record = _plane_projects(deployment).get(project_id)
     connections = target._connections  # noqa: SLF001 - same edition
-    # Both refusals come before the source opens, which may upgrade it.
+    # The refusals come before the source opens, which may upgrade it.
     with connections.connection() as probe:
         exists = probe.execute(
             "SELECT 1 FROM projects WHERE id = %s", (str(project_id),)
@@ -588,6 +619,18 @@ def migrate_project(
         raise MigrationError(
             f"project {project_id} is not in the control plane's projects "
             "(deleted, or created on another deployment?)"
+        )
+    with connections.connection() as probe:
+        namesake = probe.execute(
+            "SELECT id FROM projects "
+            "WHERE codename = %s AND owner_id IS NOT DISTINCT FROM %s",
+            (record.codename, record.owner_id),
+        ).fetchone()
+    if namesake:
+        raise MigrationError(
+            f"another project on the target, {namesake[0]}, has the short name "
+            f"{record.codename!r} and the same owner. Rename or delete one of the "
+            "two and re-run."
         )
     with _open_source(deployment, project_id) as source:
         srids = source.layer_srids()
@@ -651,8 +694,22 @@ def migrate_project(
             "disagrees with the source; delete the target project and report "
             "this:\n  " + "\n  ".join(problems)
         )
-    # A project that is up to date asks for no run, so the map's records are made here.
-    publish_rasters(target.open_project_backend(project_id), artifacts)
+    # A project that is up to date asks for no run, so what its map reads is made here.
+    # The move stands without it, and a second one would be refused.
+    try:
+        lost = _publish_map(
+            target.open_project_backend(project_id),
+            ProjectLifecycle(deployment).artifacts_dir(project_id),
+            artifacts,
+        )
+    except Exception as error:  # noqa: BLE001 - the project itself has moved
+        report(f"  moved, but its map is not ready ({error}): run the project again")
+    else:
+        if lost:
+            report(
+                f"  moved without the satellite images of {', '.join(lost)}, which "
+                "are not on this disk: run its data preparation again"
+            )
     copied = sum(counts.values())
     report(
         f"  {copied} rows across {len(counts)} tables, {len(layers)} grid layers; "
