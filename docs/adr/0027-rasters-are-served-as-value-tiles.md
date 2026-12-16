@@ -30,6 +30,13 @@
     - [ADR 0005](0005-single-worker-api-retained.md): one API process.
     - [ADR 0008](0008-server-edition-first-cloud-compatible.md) D2: asset locations are relative keys.
 
+**Changed by [ADR 0028](0028-grid-values-are-stored-as-raster-files.md), decision 11.** The map no longer has copies of the grid's values: it reads the stored layers, at their full float64 precision. What that replaces below:
+- **Decision 2, grid rasters:** the float32 file per result set and the three bands of a weighted one. Values, population and reporting scope are now three files, and a small record per map layer names them. What a cell shows is the same.
+- **Decision 5:** a grid raster in `rasters/` is that record, `{key}.json`, with the scope masks beside it, `{mask key}.scope.tif`. The key is the digest of the record, which holds the digests of the files.
+- **Decision 6:** a key is the name of a record or of a composite's file. A layer that is missing, damaged or of another grid is 404.
+
+Composites, the tiles and their encoding, the block rule and the browser side did not change.
+
 ## Context
 
 Every grid the app builds is a north-up lattice:

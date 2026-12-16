@@ -1,6 +1,6 @@
 # 28. Every value on the grid is stored once, as a raster file
 
-- **Status:** Accepted, 2026-12-15. Slice 1 of 5 (urban heat and greenness) is built and passed its gate on real Rome and Las Palmas, 2026-12-16. Slices 2 (population) and 3 (results) are built; slice 3 has not passed the gate yet. The owner chose one raster file per layer after the comparison below.
+- **Status:** Accepted, 2026-12-15. Slice 1 of 5 (urban heat and greenness) is built and passed its gate on real Rome and Las Palmas, 2026-12-16. All five slices are built. The results, the map, the checks, the move and the backup have not passed the gate on real cities yet. The owner chose one raster file per layer after the comparison below.
 - **Deciders:** Rossano (owner)
 - **Amends:**
   - [ADR 0027](0027-rasters-are-served-as-value-tiles.md), decisions 2 to 5: the map reads the stored layers, so the map's own copies of the grid values go. The tiles, their encoding, the block rule and the browser side stay.
@@ -42,7 +42,7 @@ Almost every reader wants only "the value of each square". The grid is a regular
 ## Decision
 
 1. **One layer is one file.** A layer is one value per square: an input key (`lst_c`, `population_total`) or one result set of an indicator whose `result_grain` is `grid_cell`.
-   - **Format:** a tiled GeoTIFF in the grid's own CRS: 256 px blocks, DEFLATE, `PREDICTOR=3`, no overviews. It spans every current square of the grid, the buffer ring included. Rows and columns can be negative, so the raster starts at the smallest of each, as the map's files do now.
+   - **Format:** a tiled GeoTIFF in the grid's own CRS: 256 px blocks, DEFLATE, `PREDICTOR=3`, the bands one after the other (`INTERLEAVE=BAND`) so that the map reads the values alone, no overviews. It spans every current square of the grid, the buffer ring included. Rows and columns can be negative, so the raster starts at the smallest of each, as the map's files do now.
    - **Two float64 bands:**
      - **value**, exactly as computed, NaN where there is none;
      - **state**, the `quality_flag`: 0 no record for this square, 1 `ok`, 2 `null`, 3 `low_coverage`, 4 `imputed`, 5 `interpolated`, 6 `suspect`. An input holds only `ok` and `null`. A result keeps the flag its kernel gives, and `suspect` for a value outside the declared range of its indicator.
@@ -92,29 +92,30 @@ Almost every reader wants only "the value of each square". The grid is a regular
 
 11. **The map reads the same files.**
     - **What goes:** the float32 copies and the three-band weighted files.
-    - **What replaces them:** publication writes a small immutable record per map layer, `{artifact root}/rasters/{key}.json`: the value layer's digest, the block rule, the population layer's digest for a weighted rule, and the key of the reporting-scope mask. The key is the digest of that record.
+    - **What replaces them:** publication writes a small immutable record per map layer, `{artifact root}/rasters/{key}.json`: the value layer's digest, the block rule, the population layer's digest for a weighted rule, the key of the reporting-scope mask, and the grid's digest, without which a file cannot be checked. The key is the digest of that record.
     - **The scope mask** is one `uint8` GeoTIFF per grid and scope, in the same folder, 1 inside. It is keyed by `scope_digest`, as now, so building a URL does not read every containment edge.
     - The tile route reads the record and the files it names, and needs no database, so the map still draws during a run. Off-scope squares and states 0 and 2 read as no data. A value with any other flag is drawn, as now.
+    - The two layers are checked against their digests once, when the raster's facts are first read. A tile reads a few blocks and is not checked: a file damaged later, and that still opens, draws wrong until the server restarts.
     - Composites keep their hard links, and URLs and TileJSON keep their shape.
 
 12. **A missing or outdated layer is "not computed", in every reader.**
     - Reading one raises `GridLayerUnavailable`. The resolver stops the indicator, the API answers as it does for an indicator that has not run, the map says the layer is not available, and an export leaves the layer out and says so. None returns an empty or partial result.
-    - A damaged file is the same to a reader: each read checks the values against the digest. Only opening the file shows it, so the phase stays current. The error names the file; once it is removed, the ordinary run rebuilds it.
+    - A damaged file is the same to a reader: each read checks the values against the digest. Only opening the file shows it, so the phase stays current. Maintenance's integrity check names it, its repair removes the file, and the ordinary run rebuilds it.
     - A missing file makes its phase out of date, so the ordinary run rebuilds it: data preparation records the files it published with, and is current only while they exist. The check reads no project database, which a run may hold locked.
     - A run that was stopped part-way keeps the published output current only if it used the same app version and the same pinned sources. Another version may have moved the grid and dropped its layers.
     - A heat or greenness step that fails, such as when Earth Engine is down, still publishes without its layer, as on a first run.
     - The worker marks the result set whose file is missing as `failed` before it computes again, as it does for a stale `running` one. Otherwise the same fingerprint raises `DuplicateRunError`.
 
 13. **Pruning.** A file goes when no input row, no result set and no map record names it.
-    - It runs inside a run, after superseded results are pruned, and in maintenance when the project is admitted as idle. It never runs beside a writer: Postgres has no project lease, and a writer may be about to reuse an old file.
+    - It runs inside a run, after superseded results are pruned, and in maintenance when the project is admitted as idle; "Clear results" does it too. It never runs beside a writer: Postgres has no project lease, and a writer may be about to reuse an old file.
     - A reader that found the record and then not the file looks the record up once more before it raises.
     - A failed lookup removes nothing, and neither does a project with no grid record: its files stay until it has a grid again, or is reset or deleted. Reset and delete already remove the artifact folder.
 
-14. **Exports keep their columns and values.** `observations.parquet`, `indicator_results.parquet`, the grid's GeoParquet, CSV and GeoJSON are filled for the grid from the layers. So are the choropleth statistics. Maintenance's integrity audit checks layers: the file is there, and its grid is the current one. The move from DuckDB to Postgres copies `grid/` and checks digests.
+14. **Exports keep their columns and values.** `observations.parquet`, `indicator_results.parquet`, the grid's GeoParquet, CSV and GeoJSON are filled for the grid from the layers. So are the choropleth statistics. Maintenance's integrity audit checks layers: the file is there, and its grid is the current one. The move from DuckDB to Postgres checks every file a copied row names, copies it when the server has another data folder, and writes the map's records there. A missing or damaged file stops the move of that project by name, and nothing of it stays.
 
 15. **Access.** Files have no row-level security. Every route that reads one passes `require_project` and looks the digest up in that project's own folder, as tiles do today. A digest is validated and never used as a path.
 
-16. **Backups must include the folder.** The documented server backup covers Postgres and the two SQLite files, not the artifacts. Files never change, so a one-way copy of `grid/` to the same store is enough. It keeps removed files for as long as the database can be restored to a past moment (14 days). A restore that lacks a file falls under decision 12. Like the rest of that section, it stays off until the owner provisions the store.
+16. **Backups must include the folder.** The documented server backup covers Postgres and the two SQLite files, not the artifacts. Files never change, so a one-way copy of `grid/` to the same store is enough: `rclone copy` of new files every 30 minutes, encrypted with the passphrase of the Postgres backups. The store keeps removed files for ever, so a database restored to a past moment finds its files. A rule that expires objects by age cannot replace that: it counts from the upload, not from the removal. The restore drill fails when the store lacks a file the restored database names. A restore that lacks one falls under decision 12. Like the rest of that section, it stays off until the owner provisions the store.
 
 17. **Scenarios.** Overrides apply to the values after they are read, with the overlay used now, and a scenario result on the grid is a layer like any other. A square added by a scenario is refused: the API offers no scenarios and no project holds one. The comparison view is computed in Python for the grid.
 
@@ -166,10 +167,12 @@ Almost every reader wants only "the value of each square". The grid is a regular
 
 ## Not proven yet
 
-- **The results on a real city**, and **the map** on the stored layers: slices 3 to 5.
+- **The results on a real city**, **the map** on the stored layers, and **the move** into another folder. Tests on small grids cover each.
+- **The backup** against a real store. The copy, the restore and the refusal without a passphrase were tried with rclone on a local folder.
 - **A change of heat method, or of the grid, and back on a real city.** Tests cover the method both ways, and that a changed grid drops its layers; the other method needs other imagery.
 - **Canonical Mollweide grids.** Neither test city has one; rows and columns come from the same code.
-- **Tile time with the scope mask and the population read from files of their own.** It was measured without them.
+- **Tile time on real layers.** On a synthetic weighted layer of 171,988 random values, a busy Mac and zooms 9 to 14, the median cold tile takes 15 to 18 ms, against 16 to 19 ms for the old files on the same tiles. It is under 15 ms only from zoom 12. Random values do not compress; real ones do, so the files read are smaller.
+- **A changed grid after a run that fails in part.** No new results are then published, and the project reads as up to date with results of the old grid, which no reader shows. Decision 6 says it should ask for a run.
 - **Zarr's failures** come partly from how the test replaced its folders; a transactional Zarr store was not tested.
 
 ## Gate
@@ -195,7 +198,7 @@ Each slice is reviewed before the next, and all ship in one PR: between slices a
 2. **Population,** with its readers in sample points, custom areas and the map, and the end of the copy in the squares' attributes.
 3. **Grid results** and the weighted average.
 4. **The map** on the same files.
-5. **The rest:** the other exports, the audit, the move between editions, scenarios, backup, the migration's clean-up, the removal of every grid-only row path, and the documents named above.
+5. **The rest,** built together with slice 4: the other exports, the audit, the move between editions, scenarios, backup, the migration's clean-up, the removal of every grid-only row path, and the documents named above.
 
 ## Alternatives considered
 

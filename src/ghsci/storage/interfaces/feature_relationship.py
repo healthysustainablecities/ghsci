@@ -154,8 +154,7 @@ class FeatureRelationshipRepository(Protocol):
         """Identity of the current ``relationship_kind`` edges into
         ``child_type_slug`` features: their input-generation tokens when both
         are recorded, else a digest of the rows' lineage. Changes whenever an
-        edge, or a child feature, does. Backs the indicators' reuse key and the
-        grid block pyramid's."""
+        edge, or a child feature, does. Backs the indicators' reuse key."""
         ...
 
     def count_current_children_by_parent(
