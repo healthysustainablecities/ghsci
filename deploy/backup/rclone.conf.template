@@ -17,7 +17,7 @@ region = @S3_REGION@
 force_path_style = @S3_PATH_STYLE@
 no_check_bucket = true
 
-# Encrypted before it leaves the box, with the passphrase of the Postgres backups.
+# Encrypted before it leaves the box, with a passphrase of its own.
 # The names stay readable: they are project ids and digests.
 [grid]
 type = crypt

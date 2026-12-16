@@ -23,7 +23,9 @@ User=ghsci
 Group=ghsci
 LoadCredential=ghsci-backup-s3-key:/etc/credstore/ghsci-backup-s3-key
 LoadCredential=ghsci-backup-s3-secret:/etc/credstore/ghsci-backup-s3-secret
-LoadCredential=ghsci-backup-cipher-pass:/etc/credstore/ghsci-backup-cipher-pass
+# Its own passphrase: this user is the app's, and must not read the one of the
+# database backups.
+LoadCredential=ghsci-backup-grid-pass:/etc/credstore/ghsci-backup-grid-pass
 StateDirectory=ghsci-backup/grid
 ExecStart=/usr/local/lib/ghsci/with-backup-credentials /usr/bin/rclone copy --config=/etc/ghsci-backup/rclone.conf --ignore-existing --include=/*/grid/*.tif --include=/*/rasters/*.json --include=/*/rasters/*.scope.tif data: grid:
 ExecStartPost=/usr/bin/touch /var/lib/ghsci-backup/grid/copy.ok

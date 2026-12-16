@@ -311,9 +311,13 @@ def test_the_wrapper_and_the_drop_in_name_the_same_credentials() -> None:
         assert name in wrapper, name
     dropin = bc.render_credentials_dropin(_settings())
     named = re.findall(r"^LoadCredential=([^:]+):", dropin, re.M)
-    assert sorted(named) == sorted(
-        n for n, (_, use) in bc.CREDENTIALS.items() if use == "write"
+    grid = re.findall(
+        r"^LoadCredential=([^:]+):", _unit("ghsci-grid-backup.service"), re.M
     )
+    # The grid copy runs as the app's user: it never gets the database's passphrase.
+    store = {"ghsci-backup-s3-key", "ghsci-backup-s3-secret"}
+    assert set(named) == store | {"ghsci-backup-cipher-pass"}
+    assert set(grid) == store | {"ghsci-backup-grid-pass"}
 
 
 def test_each_backup_unit_stamps_the_file_its_freshness_is_judged_by() -> None:
@@ -519,14 +523,14 @@ def test_the_wrapper_gives_rclone_the_passphrase_and_the_store_key(
 
     assert run().split() == [
         "copy",
-        "obscured-ghsci-backup-cipher-pass",
+        "obscured-ghsci-backup-grid-pass",
         "ghsci-backup-s3-key",
         "ghsci-backup-s3-secret",
     ]
     # With no passphrase, no password: rclone then refuses the encrypted remote.
-    (tmp_path / "ghsci-backup-cipher-pass").write_text("\n")
+    (tmp_path / "ghsci-backup-grid-pass").write_text("\n")
     assert "obscured" not in run()
-    (tmp_path / "ghsci-backup-cipher-pass").unlink()
+    (tmp_path / "ghsci-backup-grid-pass").unlink()
     assert "obscured" not in run()
 
 
@@ -547,10 +551,10 @@ def test_the_grid_files_are_restored_by_hand_as_the_service_user(
     other = tmp_path / "other"
     other.mkdir()
     rc, argv, out = _backup_run(
-        other, "rclone", "copy", "grid:", "data:", missing="ghsci-backup-cipher-pass"
+        other, "rclone", "copy", "grid:", "data:", missing="ghsci-backup-grid-pass"
     )
     assert rc != 0 and argv == ""
-    assert "ghsci-backup-cipher-pass is missing" in out
+    assert "ghsci-backup-grid-pass is missing" in out
 
 
 def test_a_missing_credential_is_named_before_anything_runs(tmp_path: Path) -> None:

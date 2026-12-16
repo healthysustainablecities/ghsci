@@ -64,7 +64,8 @@ PG_CLUSTER="${PG_CLUSTER:-main}"
 
 say "checking the systemd credentials in $CREDSTORE"
 missing=""
-for name in ghsci-backup-s3-key ghsci-backup-s3-secret ghsci-backup-cipher-pass; do
+for name in ghsci-backup-s3-key ghsci-backup-s3-secret ghsci-backup-cipher-pass \
+	ghsci-backup-grid-pass; do
 	file="$CREDSTORE/$name"
 	if [ ! -s "$file" ]; then
 		missing="$missing $name"

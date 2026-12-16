@@ -62,7 +62,7 @@ export_from ghsci-backup-cipher-pass PGBACKREST_REPO1_CIPHER_PASS || true
 export_from ghsci-backup-age-identity LITESTREAM_AGE_IDENTITY || true
 # rclone takes a password only in its own encoding. Without one it refuses the
 # encrypted remote, so nothing is ever sent in the clear.
-if [ "${1##*/}" = rclone ] && value="$(credential ghsci-backup-cipher-pass)" && [ -n "$value" ]; then
+if [ "${1##*/}" = rclone ] && value="$(credential ghsci-backup-grid-pass)" && [ -n "$value" ]; then
 	RCLONE_CONFIG_GRID_PASSWORD="$(printf '%s\n' "$value" | "$1" obscure -)"
 	export RCLONE_CONFIG_GRID_PASSWORD
 fi

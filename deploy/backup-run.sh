@@ -65,7 +65,7 @@ case "$tool" in
 	rclone)
 		user="$SERVICE_USER"
 		group="$SERVICE_USER"
-		credentials=(s3-key s3-secret cipher-pass)
+		credentials=(s3-key s3-secret grid-pass)
 		command=(/usr/bin/rclone --config=/etc/ghsci-backup/rclone.conf "$@")
 		;;
 	*) die "unknown tool '$tool': pgbackrest, litestream or rclone" ;;

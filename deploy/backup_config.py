@@ -8,7 +8,7 @@
 ``backup.env`` is the only file an operator edits; everything pgBackRest,
 Litestream, rclone, Postgres and systemd read is rendered from it, so the files
 cannot disagree about a bucket, a port or a path. It holds nothing secret: the
-S3 key, its secret and the repository passphrase are systemd credentials (root-
+S3 key, its secret and the two passphrases are systemd credentials (root-
 only files under /etc/credstore), loaded per unit.
 
 Rendering refuses anything that would quietly weaken a backup: a value with a
@@ -52,7 +52,8 @@ RPO_SECONDS = 3600
 CREDENTIALS = {
     "ghsci-backup-s3-key": ("S3 access key id", "write"),
     "ghsci-backup-s3-secret": ("S3 secret access key", "write"),
-    "ghsci-backup-cipher-pass": ("pgBackRest and rclone passphrase", "write"),
+    "ghsci-backup-cipher-pass": ("pgBackRest passphrase", "write"),
+    "ghsci-backup-grid-pass": ("rclone passphrase of the grid files", "write"),
     "ghsci-backup-age-identity": ("age private key for Litestream replicas", "restore"),
 }
 

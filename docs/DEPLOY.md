@@ -1029,7 +1029,7 @@ recovered. What follows closes that against the pilot objectives in
 | Proof that WAL reaches the store | `pgbackrest check` (`ghsci-pg-archive-check.timer`) | every 15 minutes | — |
 | `auth.sqlite` and `global.sqlite` | Litestream v0.3.13 to the same store, age-encrypted (`ghsci-litestream.service`) | continuously, within 10 s | 14 days of snapshots and WAL |
 | The same two, on the box | `ghsci-auth-backup.timer`, unchanged | hourly | 14 generations |
-| The grid files, `artifacts/<project>/grid/`, and the map's records and masks beside them in `rasters/` | rclone to the same store, encrypted before they leave the box with the passphrase of the Postgres backups (`ghsci-grid-backup.timer`) | every 30 minutes, new files only | for ever (see below) |
+| The grid files, `artifacts/<project>/grid/`, and the map's records and masks beside them in `rasters/` | rclone to the same store, encrypted before they leave the box with a passphrase of their own (`ghsci-grid-backup.timer`) | every 30 minutes, new files only | for ever (see below) |
 | Proof that a backup restores | `deploy/restore_drill.py` (`ghsci-restore-drill.timer`) | monthly, once a first drill has passed by hand | `/var/lib/ghsci-backup/drills/` |
 
 The values on the grid are in those files, and the database only names them, so a
@@ -1080,9 +1080,11 @@ pgBackRest, Litestream and rclone read, for one process at a time.
      the same cluster, so it is backed up too.
 2. **An access key** for that bucket only (list, get, put, delete), ideally only
    for the prefix in `backup.env`.
-3. **The repository passphrase**, `openssl rand -base64 48`. Without it every
-   Postgres backup and every grid file is unreadable, so it goes in the team's password manager as
-   well as on the box.
+3. **Two passphrases**, each from `openssl rand -base64 48`: one for the Postgres
+   backups and another for the grid files. Their copy runs as `ghsci`, the app's own
+   user, who must not be able to read the database backups. Without its passphrase a
+   backup is unreadable, so both go in the team's password manager as well as on the
+   box.
 4. **An age key pair** for the identity replicas: `sudo apt-get install age`, then
    `age-keygen -o identity.txt`. The public key (`age1…`) goes in `backup.env`.
    The private key (`AGE-SECRET-KEY-1…`) is a credential, and also goes in the
@@ -1091,11 +1093,11 @@ pgBackRest, Litestream and rclone read, for one process at a time.
 
    ```bash
    sudo install -d -m 0700 /etc/credstore
-   for name in ghsci-backup-s3-key ghsci-backup-s3-secret ghsci-backup-cipher-pass ghsci-backup-age-identity; do
+   for name in ghsci-backup-s3-key ghsci-backup-s3-secret ghsci-backup-cipher-pass ghsci-backup-grid-pass ghsci-backup-age-identity; do
      echo "paste $name, then Ctrl-D"
      sudo sh -c "umask 077; cat > /etc/credstore/$name"
    done
-   sudo ls -l /etc/credstore        # four files, -rw------- root root
+   sudo ls -l /etc/credstore        # five files, -rw------- root root
    ```
 
    Ubuntu 22.04's systemd (249) loads these with `LoadCredential=`. On systemd 250
