@@ -16,7 +16,7 @@ special principal string. No additional package, broker or database is needed.
    maintenance leases remain mandatory; selecting a backend is not authorization.
 2. `ghsci_maintenance` is a non-owner, non-superuser, NOBYPASSRLS role with explicit
    RLS policies. It is not granted to `ghsci_app`. A maintenance pool is bounded
-   to at most two connections plus its existing liveness session. Embedded and
+   to at most two connections. Embedded and
    compatibility-owner deployments reuse their sole handle.
 3. Partition creation/statistics and project reset/deletion/purge use narrowly
    scoped SECURITY DEFINER functions with fixed schemas/table inventories,

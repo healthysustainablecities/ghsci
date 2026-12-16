@@ -25,6 +25,7 @@ from ghsci.storage.project_lease import ProjectDbLease
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
 from tests._support.backends import CONTRACT_BACKENDS
+from tests._support.control_plane import seed_project
 
 
 @pytest.fixture
@@ -76,7 +77,7 @@ def _seed_project(
 
     pid = uuid4()
     cfg = make_project_config()
-    control.project_config.save_intent(pid, cfg)
+    seed_project(control.project_config, pid, cfg)
     control.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
     if open_backend:
         backend.open_project_backend(pid)  # materialises the on-disk project dir

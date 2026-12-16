@@ -593,6 +593,7 @@ def test_runs_publish_rasters_after_data_preparation_and_indicators(
     """And each run removes the superseded files, the map's and the grid's."""
     from ghsci.settings import RegionFromBounds
     from ghsci.testing import make_population_source, make_project_config
+    from tests._support.control_plane import seed_project
     from tests._support.duckdb_backend import duckdb_backend
     from tests._support.progress import plane_progress
     from tests._support.real_chain import build_real_orchestrator
@@ -602,7 +603,7 @@ def test_runs_publish_rasters_after_data_preparation_and_indicators(
         region=RegionFromBounds(bbox=(0.0, 0.0, 1.0, 1.0)),
         population=make_population_source(),
     )
-    plane.project_config.save_intent(project_id, config)
+    seed_project(plane.project_config, project_id, config)
     snap = plane.project_config.create_snapshot(
         project_id, config, source="api", code_version="test"
     )

@@ -24,6 +24,7 @@ from ghsci.settings import DeploymentConfig
 from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
+from tests._support.control_plane import seed_project
 
 
 @pytest.fixture
@@ -71,7 +72,7 @@ def _reconciler(
 def _seed_project(backend: DuckdbBackend, control: SqliteControlPlane):
     pid = uuid4()
     cfg = make_project_config()
-    control.project_config.save_intent(pid, cfg)
+    seed_project(control.project_config, pid, cfg)
     control.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
     backend.open_project_backend(pid)
     return pid

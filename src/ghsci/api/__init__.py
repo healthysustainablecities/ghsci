@@ -1,7 +1,7 @@
 """FastAPI surface — minimal in M1; expanded incrementally.
 
-The application is constructed via ``ghsci.api.app.create_app(backend)``
-so tests can inject an in-memory backend without touching globals. The
+The application is constructed via ``ghsci.api.app.create_app`` so tests
+can inject their own stores without touching globals. The
 full HTTP surface is described in ``docs/architecture/17_API_DESIGN.md``.
 
 **Service-layer boundary (when to add a ``*_service.py``).** Extract a service

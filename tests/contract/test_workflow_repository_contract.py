@@ -538,6 +538,34 @@ def test_a_task_is_claimed_by_exactly_one_caller(
     )
 
 
+def test_a_task_that_is_not_ready_cannot_be_claimed(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    """Only ``ready`` moves to ``running``: a pending task's dependencies have
+    not succeeded, so claiming it would run work out of order."""
+    phase = _phase(plane, _workflow(plane, project).id)
+    task = _tasks(plane, phase.id, ["region"])[0]
+
+    claimed = plane.workflow.claim_task(
+        task.id, attempt_id=str(uuid4()), token="a", boot_id="b", now=NOW
+    )
+
+    assert claimed is None
+    stored = plane.workflow.get_task(task.id)
+    assert stored is not None and stored.status == "pending"
+    assert plane.workflow.get_current_attempt(task.id) is None
+
+
+def test_tasks_for_an_unknown_phase_are_refused(plane: SqliteControlPlane) -> None:
+    """A task DAG belongs to a phase run that exists; none is written otherwise."""
+    phase_id = str(uuid4())
+
+    with pytest.raises(Exception, match="FOREIGN KEY constraint failed"):
+        _tasks(plane, phase_id, ["region"])
+
+    assert plane.workflow.list_tasks(phase_id) == []
+
+
 def test_the_claim_opens_the_matching_attempt(
     plane: SqliteControlPlane, project: str
 ) -> None:

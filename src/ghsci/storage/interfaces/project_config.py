@@ -8,9 +8,8 @@ The per-project tier returns separate backends via
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
-from typing import Any, Literal, Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -91,70 +90,6 @@ class ConfigSnapshot(BaseModel):
     created_at: datetime
 
 
-class ExportedOrigin(BaseModel):
-    """The template a project was created from. ``TemplateOrigin`` also
-    requires the idempotency key and fingerprint; an export carries those
-    separately, so a stored row with only some of the columns set still
-    exports instead of failing the whole import."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    template_id: str
-    template_version: str | None
-    template_hash: str | None
-
-
-class ProjectExport(BaseModel):
-    """One global-store project, as the one-time import copies it into the
-    control plane (spec D7). Deleted with the global tables."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    record: ProjectRecord
-    origin: ExportedOrigin | None
-    draft: dict[str, object] | None
-    creation_idempotency_key: str | None
-    creation_request_fingerprint: str | None
-    snapshots: list[ConfigSnapshot]
-
-
-def project_export(
-    row: dict[str, Any], snapshots: list[ConfigSnapshot]
-) -> ProjectExport:
-    """Build an export from a ``projects`` row read as a column-name dict."""
-
-    draft = row["draft_config_json"]
-    return ProjectExport(
-        record=ProjectRecord(
-            id=ProjectId(row["id"]),
-            codename=row["codename"],
-            name=row["name"],
-            created_at=row["created_at"],
-            owner_id=row["owner_id"],
-            origin_template_id=row["origin_template_id"],
-        ),
-        origin=None
-        if row["origin_template_id"] is None
-        else ExportedOrigin(
-            template_id=row["origin_template_id"],
-            template_version=row["origin_template_version"],
-            template_hash=row["origin_template_hash"],
-        ),
-        draft=json.loads(draft) if isinstance(draft, str) else draft,
-        creation_idempotency_key=row["creation_idempotency_key"],
-        creation_request_fingerprint=row["creation_request_fingerprint"],
-        snapshots=snapshots,
-    )
-
-
-EXPORT_PROJECT_COLUMNS = (
-    "id, codename, name, created_at, owner_id, draft_config_json, "
-    "origin_template_id, origin_template_version, origin_template_hash, "
-    "creation_idempotency_key, creation_request_fingerprint"
-)
-"""The ``projects`` columns :func:`project_export` reads, in both editions."""
-
-
 # --- Typed errors (per 03_STORAGE_ABSTRACTION.md "Typed errors") -----
 
 
@@ -188,16 +123,7 @@ class ProjectInUseError(RuntimeError):
 
 
 class ProjectConfigRepository(Protocol):
-    """Save intent + create / fetch immutable snapshots."""
-
-    def save_intent(
-        self, project_id: ProjectId, config: ProjectConfig
-    ) -> ProjectRecord:
-        """Upsert the user's current intent for ``project_id``.
-
-        Snapshots are not created here; ``create_snapshot`` is the
-        point at which intent is frozen for an apply.
-        """
+    """Project identity + drafts, and immutable config snapshots."""
 
     def create_snapshot(
         self,
@@ -250,13 +176,14 @@ class ProjectConfigRepository(Protocol):
         ...
 
     def delete_project_if_present(self, project_id: ProjectId) -> bool:
-        """``delete_project`` where an absent project is success, not a 404.
+        """Delete the project's control-plane rows: the ``projects`` identity
+        row and its ``project_config_snapshot`` rows. Does **not** touch the
+        per-project DB/filesystem (the ``Backend`` orchestrates those).
 
-        Every stage of a resumable deletion must re-run cleanly, and the
-        authoritative row is the first thing removed — so on a retry "already
-        gone" is the normal case. ``delete_project`` keeps raising because the
-        route's 404 depends on it; resumable callers use this. Returns whether
-        a row was actually removed."""
+        An absent project is success, not a 404: every stage of a resumable
+        deletion must re-run cleanly, and the authoritative row is the first
+        thing removed, so on a retry "already gone" is the normal case.
+        Returns whether a row was actually removed."""
         ...
 
     def transfer_owner_and_draft(
@@ -342,8 +269,7 @@ class ProjectConfigRepository(Protocol):
         authenticated user in enforced mode (so a create can never mint an
         unowned project) and ``None`` in ``disabled`` mode (legacy).
 
-        Unlike ``save_intent`` (which takes a fully-validated
-        ``ProjectConfig``), the draft is **permissive**: ``config`` is
+        The draft is **permissive**: ``config`` is
         an arbitrary, possibly-incomplete JSON object stored verbatim
         as ``projects.draft_config_json``. This is the incremental
         authoring path — sections are filled over time and the config
@@ -374,11 +300,3 @@ class ProjectConfigRepository(Protocol):
 
     def list_snapshots(self, project_id: ProjectId) -> list[ConfigSnapshot]:
         """Newest-first list of snapshots for ``project_id``."""
-
-    def delete_project(self, project_id: ProjectId) -> None:
-        """Delete the project's rows in the control plane — the ``projects``
-        identity row and all its ``project_config_snapshot`` rows. Raises
-        ``UnknownProjectError`` if the project does not exist. Does **not**
-        touch the per-project DB/filesystem (the ``Backend`` orchestrates
-        those)."""
-        ...

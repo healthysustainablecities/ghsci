@@ -32,7 +32,7 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
 
 def _partial(name: str = "Atlas", codename: str = "atlas") -> dict:
     # Deliberately INCOMPLETE — no metric_crs / country / sources. This
-    # would 422 on save_intent/apply, but the draft path accepts it.
+    # would 422 on apply, but the draft path accepts it.
     return {
         "name": name,
         "codename": codename,
@@ -57,7 +57,7 @@ def test_put_then_get_draft_round_trips_partial_config(client: TestClient) -> No
 @pytest.mark.e2e
 def test_partial_draft_is_200_not_422(client: TestClient) -> None:
     """The core promise: an incomplete config saves cleanly as a draft
-    where save_intent would reject it."""
+    where apply would reject it."""
     pid = str(uuid4())
     incomplete = {"name": "Atlas", "codename": "atlas"}  # no region/sources/crs
     assert (

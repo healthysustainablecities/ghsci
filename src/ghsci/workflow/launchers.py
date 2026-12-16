@@ -26,6 +26,7 @@ from uuid import UUID
 
 from ghsci.launch.run_launcher import (
     LaunchContext,
+    PhaseProgressBackend,
     owner_id_or_none,
     resolve_paths,
     should_use_worker,
@@ -39,7 +40,7 @@ _log = logging.getLogger("ghsci.workflow.launchers")
 # Builds the pair of thunks launch_run needs for one phase. Kept as a callable
 # rather than a class per phase: the difference between the two phases is which
 # thunks they build, and nothing else.
-ThunkFactory = Callable[..., tuple[Callable[[], Any], Callable[[], tuple[Any, Any]]]]
+ThunkFactory = Callable[..., tuple[Callable[[], Any], Callable[[], Any]]]
 
 
 class PhaseLaunchError(RuntimeError):
@@ -56,7 +57,7 @@ def make_launcher(
     context: LaunchContext,
     backend: Any,
     thunks_for: dict[str, ThunkFactory],
-    progress_for: Callable[[Any, Any, bool], Any] | None = None,
+    progress_for: Callable[[Any, Any, bool], PhaseProgressBackend],
     principal_for: Callable[[ProjectId], str | None] | None = None,
 ) -> Callable[[LaunchRequest], None]:
     """Build the ``PhaseLauncherFn`` the engine calls.
@@ -109,11 +110,7 @@ def make_launcher(
         # A subprocess phase does NOT advance the workflow when it reports
         # terminal; ``launch_run`` defers that to the supervisor's on_exit,
         # once the process has released the project database.
-        progress = (
-            progress_for(request.workflow, request.phase, use_worker)
-            if progress_for
-            else None
-        )
+        progress = progress_for(request.workflow, request.phase, use_worker)
         build_job, build_orch = factory(
             context=context,
             backend=backend,
@@ -125,10 +122,9 @@ def make_launcher(
         # Through the context's launcher rather than calling `launch_run`
         # directly: this is the one place a run is started, so it is the one place
         # an edition that runs applies on a worker pool has to substitute.
-        orch, handle, _ = context.launcher().launch(
+        orch = context.launcher().launch(
             context=context,
             backend=backend,
-            run_row=None,
             use_worker=use_worker,
             project_id=project_id,
             build_job=build_job,
@@ -141,7 +137,7 @@ def make_launcher(
             "launched phase %s for workflow %s (worker=%s)",
             request.phase.phase_key,
             request.workflow.id,
-            handle is not None,
+            use_worker,
         )
 
     return launch

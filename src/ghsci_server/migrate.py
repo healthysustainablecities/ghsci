@@ -42,8 +42,7 @@ Differences between the editions, and how each is handled:
   and friends, ``report_definition``) are NOT copied: they are derived from
   code and the server syncs them itself at startup. ``project_layers_manifest``
   is not copied either — it is a cache the API rebuilds lazily, and copying it
-  would only preserve staleness. Nor is the retired run/task/incident ledger,
-  which nothing reads since run history moved to the control plane.
+  would only preserve staleness.
 
 Safety contract: the copy reads the source through **read-only** connections. One
 write may come first: a project file with a schema migration pending is upgraded in
@@ -82,7 +81,6 @@ from ghsci.spatial.grid_file import layer_file, read_grid_file
 from ghsci.spatial.snapshots import result_name
 from ghsci.storage.duckdb.backend import (
     _PROJECT_MIGRATIONS,
-    DuckdbBackend,
     _resolve_project_path,
 )
 from ghsci.storage.duckdb.feature import DuckdbFeatureRepository
@@ -99,22 +97,18 @@ from ghsci.storage.ids import IndicatorResultSetId, ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.project_config import ProjectRecord
 from ghsci.storage.project_lifecycle import ProjectLifecycle
+from ghsci.storage.sqlite.backend import default_control_db_path
+from ghsci.storage.sqlite.connection import open_readonly
+from ghsci.storage.sqlite.repositories import SqliteProjectConfigRepository
 from ghsci_server.storage_postgres import PostgresBackend
 from ghsci_server.storage_postgres.backend import _PROJECT_TABLES_CHILD_FIRST
 from ghsci_server.storage_postgres.project_anchor import ensure_anchor
 
 #: Copied per project, parents before children — the delete order reversed,
 #: which is not a coincidence: both lists answer to the same foreign keys.
-#: The derived tables the module docstring names are excluded on purpose.
-#: ``project_config_snapshot`` is the control plane's now (it travels in
-#: ``global.sqlite``, the same file in both editions), and the target's
-#: ``projects`` anchor row is written by ``project_anchor.ensure``.
-_SKIPPED = frozenset(
-    {
-        "project_layers_manifest",
-        "project_config_snapshot",
-    }
-)
+#: The derived tables the module docstring names are excluded on purpose,
+#: and the target's ``projects`` anchor row is written by ``ensure_anchor``.
+_SKIPPED = frozenset({"project_layers_manifest"})
 _COPY_ORDER: tuple[str, ...] = tuple(
     table for table in reversed(_PROJECT_TABLES_CHILD_FIRST) if table not in _SKIPPED
 )
@@ -596,8 +590,6 @@ def migrate_project(
     artifacts = lifecycle.artifacts_dir(project_id)
     wrapper = _Target(target)
     counts: dict[str, int] = {}
-    # Before the source opens: the plane's one-time import needs the global
-    # DuckDB file read-write, which a read-only open in this process forbids.
     record = _plane_projects(deployment).get(project_id)
     connections = target._connections  # noqa: SLF001 - same edition
     # The refusals come before the source opens, which may upgrade it.
@@ -615,18 +607,6 @@ def migrate_project(
         raise MigrationError(
             f"project {project_id} is not in the control plane's projects "
             "(deleted, or created on another deployment?)"
-        )
-    with connections.connection() as probe:
-        namesake = probe.execute(
-            "SELECT id FROM projects "
-            "WHERE codename = %s AND owner_id IS NOT DISTINCT FROM %s",
-            (record.codename, record.owner_id),
-        ).fetchone()
-    if namesake:
-        raise MigrationError(
-            f"another project on the target, {namesake[0]}, has the short name "
-            f"{record.codename!r} and the same owner. Rename or delete one of the "
-            "two and re-run."
         )
     with _open_source(deployment, project_id) as source:
         srids = source.layer_srids()
@@ -717,25 +697,17 @@ def migrate_project(
 def _plane_projects(deployment: DeploymentConfig) -> dict[ProjectId, ProjectRecord]:
     """Every project in the source deployment's control plane, hidden ones too.
 
-    Opened through the manager so the one-time import of the frozen global
-    store runs if this deployment has not opened its plane since the cutover.
-    Everything is released before returning: the DuckDB source files are then
-    opened read-only by ``_Source`` in this same process.
+    Read-only like every other source file: opening it as a ``SqliteControlPlane``
+    would apply pending plane migrations to the source. No plane, no projects.
     """
-    from ghsci.storage.manager import StorageManager
-
-    manager = StorageManager(deployment=deployment)
+    path = default_control_db_path(deployment)
+    if not path.is_file():
+        return {}
+    con = open_readonly(path)
     try:
-        records = manager.open_control_plane().project_config.list_projects(
-            visible=False
-        )
+        records = SqliteProjectConfigRepository(con).list_projects(visible=False)
     finally:
-        manager.close_control_plane()
-        # Only if the plane's open needed it (the one-time import): opening
-        # the global file just to close it could create it.
-        opened = manager._global_backend  # noqa: SLF001
-        if opened is not None:
-            cast("DuckdbBackend", opened).close()
+        con.close()
     return {record.id: record for record in records}
 
 

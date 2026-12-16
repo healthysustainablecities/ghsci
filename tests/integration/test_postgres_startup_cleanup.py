@@ -1,9 +1,9 @@
 """A failed backend startup leaves no server connections behind.
 
-`PostgresBackend.__init__` opens the pool and the liveness connection before it
-bootstraps; a bootstrap failure (checksum drift is the realistic one — an
-edited applied migration) used to leak both. A crash-looping startup then eats
-`max_size + 1` server connections per attempt until the server refuses logins.
+`PostgresBackend.__init__` opens the pool before it bootstraps; a bootstrap
+failure (checksum drift is the realistic one — an edited applied migration)
+used to leak it. A crash-looping startup then eats `max_size` server
+connections per attempt until the server refuses logins.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ def _count_named_connections(dsn: str) -> int:
     return int(row[0])
 
 
-def test_a_bootstrap_failure_closes_the_pool_and_liveness(tmp_path: Any) -> None:
+def test_a_bootstrap_failure_closes_the_pool(tmp_path: Any) -> None:
     dsn = os.environ.get(POSTGRES_DSN_ENV)
     if not dsn:
         pytest.skip(f"{POSTGRES_DSN_ENV} is not set")
@@ -57,8 +57,8 @@ def test_a_bootstrap_failure_closes_the_pool_and_liveness(tmp_path: Any) -> None
             PostgresBackend(
                 dsn=dsn, schema=schema, application_name=_APP_NAME, max_size=3
             )
-        # Pool connections carry _APP_NAME, the liveness one _APP_NAME-liveness;
-        # both gone means __init__ cleaned up after the failure.
+        # Pool connections carry _APP_NAME; none left means __init__ cleaned
+        # up after the failure.
         assert _count_named_connections(dsn) == 0
     finally:
         first.drop_schemas()

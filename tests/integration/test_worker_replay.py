@@ -24,6 +24,7 @@ from ghsci.storage.ids import ProjectId, RunId
 from ghsci.storage.interfaces.run import RunRow
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
+from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.progress import plane_progress
 from tests._support.stub_chain import (
@@ -68,7 +69,7 @@ def test_worker_events_replay_mirrors_in_process_dispatch(
     with duckdb_backend(tmp_path / "worker") as worker_backend:
         # The plane holds the snapshot; its phase run below receives the
         # worker's events.
-        plane.project_config.save_intent(pid, cfg)
+        seed_project(plane.project_config, pid, cfg)
         snap = plane.project_config.create_snapshot(
             pid, cfg, source="api", code_version="test"
         )

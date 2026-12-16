@@ -107,21 +107,20 @@ class TemplateInstantiationService:
         existing = self._control.project_config.find_instantiation(
             owner_id, idempotency_key, visible=False
         )
-        if (
-            existing is not None
-            and self._control.project_deletion.active_deletion_for_project(
-                str(existing.record.id)
-            )
-        ):
-            raise ProjectInUseError(
-                str(existing.record.id),
-                reason="the project this idempotency key created is being deleted",
-            )
         if existing is not None:
+            # The fingerprint first: a key reused for different work is a
+            # conflict whatever state its project is in.
             if existing.origin.request_fingerprint != fingerprint:
                 raise IdempotencyKeyConflictError(
                     f"idempotency key {idempotency_key!r} was already used "
                     "for a different instantiation; use a new key"
+                )
+            if self._control.project_deletion.active_deletion_for_project(
+                str(existing.record.id)
+            ):
+                raise ProjectInUseError(
+                    str(existing.record.id),
+                    reason="the project this idempotency key created is being deleted",
                 )
             # A replay. The project is already there; its anchor may not be, if
             # the original attempt died between the two (spec D3).

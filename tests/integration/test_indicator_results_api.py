@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -40,6 +40,7 @@ from ghsci.storage.interfaces.indicator_catalog import (
 )
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from ghsci.testing import make_project_config
+from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.indicator_results import SLUG as _SLUG
 from tests._support.indicator_results import seed_grid_result_set
@@ -81,7 +82,7 @@ def _seed_result_set(
     """Register the project, seed 3 grid cells, and a succeeded result_set with
     values [10, 20, None] over them; with ``population``, each cell's
     ``population_total`` too. Returns (result_set_id, [feature_ids])."""
-    plane.project_config.save_intent(pid, _config())
+    seed_project(plane.project_config, pid, _config())
     return seed_grid_result_set(
         backend.open_project_backend(pid), [10.0, 20.0, None], population
     )
@@ -92,7 +93,7 @@ def _seed_scoped_sample_point_result_set(
 ) -> tuple[Any, list[Any]]:
     """Seed a sample-point result with one analysis-region point and one
     buffer-only point. Public result surfaces should expose only the former."""
-    plane.project_config.save_intent(pid, _config())
+    seed_project(plane.project_config, pid, _config())
     pb = backend.open_project_backend(pid)
     slug = "sp_access_test_score"
     pb.indicator_catalog.sync(
@@ -925,9 +926,14 @@ def _area_summary(
             items=items, methodology=listing_methodology
         ),
     )
-    resp = TestClient(
-        create_app(backend, control_plane=plane_with_project(Path(mkdtemp()), pid))
-    ).get(f"/api/v1/projects/{pid}/area-summary")
+    with TemporaryDirectory() as scratch:
+        plane = plane_with_project(Path(scratch), pid)
+        try:
+            resp = TestClient(create_app(backend, control_plane=plane)).get(
+                f"/api/v1/projects/{pid}/area-summary"
+            )
+        finally:
+            plane.close()
     assert resp.status_code == 200, resp.text
     return resp.json()
 

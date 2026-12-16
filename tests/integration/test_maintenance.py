@@ -35,6 +35,7 @@ from ghsci.storage.project_lease import ProjectDbLease
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
 from tests._support.backends import CONTRACT_BACKENDS
+from tests._support.control_plane import seed_project
 from tests._support.grid import write_grid
 from tests._support.workflow_plane import (
     attach_workflow_plane,
@@ -82,7 +83,7 @@ def _register(plane: SqliteControlPlane, *, codename: str = "test") -> ProjectId
     """A project with one snapshot, in the control plane."""
     pid = ProjectId(uuid4())
     cfg = make_project_config(codename=codename)
-    plane.project_config.save_intent(pid, cfg)
+    seed_project(plane.project_config, pid, cfg)
     plane.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
     return pid
 
@@ -96,7 +97,7 @@ def _seed_applied_project(
 ) -> ProjectId:
     """A project with a snapshot, an opened (on-disk) per-project DB, and a
     derived-artifact file. ``codename`` must be unique per
-    project (``save_intent`` enforces codename uniqueness)."""
+    project."""
     pid = _register(plane, codename=codename)
     backend.open_project_backend(pid)  # materialises the per-project DB file
     # Materialized Explore manifest row in the GLOBAL DB (cleared on teardown).
@@ -536,7 +537,7 @@ def test_delete_indicator_results_guards(
         clear_indicator_results(backend, plane, [ProjectId(uuid4())])
     # Draft-only project (never applied): no-op, and NO empty DB file created.
     pid = ProjectId(uuid4())
-    plane.project_config.save_intent(pid, make_project_config(codename="draft"))
+    seed_project(plane.project_config, pid, make_project_config(codename="draft"))
     assert backend.delete_indicator_results(pid) == 0
     assert not (tmp_path / "projects" / str(pid)).exists()
 
@@ -549,7 +550,7 @@ def test_clearing_all_indicator_results_clears_every_project(
     pid_b = _seed_project_with_results(backend, plane, tmp_path, codename="rb")
     # A draft-only project must be skipped (no empty DB created).
     draft = ProjectId(uuid4())
-    plane.project_config.save_intent(draft, make_project_config(codename="draft"))
+    seed_project(plane.project_config, draft, make_project_config(codename="draft"))
 
     total = clear_indicator_results(backend, plane, None)
 

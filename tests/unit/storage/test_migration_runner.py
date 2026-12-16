@@ -156,6 +156,12 @@ _REVIEWED_EXEMPTIONS = frozenset(
         # no stored draft changes meaning. Decided 2026-11-08 (Rossano). The
         # Postgres half is storage_postgres migration 0025.
         "global/0004_pin_legacy_defaults.sql",
+        # Drops `incidents`, `tasks`, `runs`, `project_config_snapshot` and
+        # `projects` from the global DuckDB store: ADR 0026 moved projects to
+        # the control plane and left these frozen, now read and written by no
+        # code. `project_layers_manifest` stays. Decided 2026-12-14 (Rossano).
+        # The Postgres half is storage_postgres migration 0026.
+        "global/0005_drop_frozen_tables.sql",
         # Drops `workflow_events` and its allocator `workflow_runs.
         # next_event_sequence`: a log written for an SSE stream that was never
         # served, read by no code path, whose rows restate status changes the
@@ -169,6 +175,11 @@ _REVIEWED_EXEMPTIONS = frozenset(
         # recreated verbatim, so no pin is lost. Unified source pins design,
         # 2026-12-07; the rebuild approved by the owner.
         "control_sqlite/0013_unified_source_pins.sql",
+        # Drops `control_plane_import`, the marker of the one-time project
+        # import (0014, ADR 0026), deleted with the import itself: no
+        # compatibility path, nothing reads or writes it. Decided 2026-12-14
+        # (Rossano). Control plane only.
+        "control_sqlite/0015_drop_control_plane_import.sql",
         # UPDATEs `ingestion_run.parameters_json` to remove only
         # `transitland_api_key`: a deployment credential the GTFS loader's
         # params used to carry into every stored run. Every other key and value

@@ -38,6 +38,7 @@ from ghsci.api.map_generation import MapGeneration
 from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
+from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.workflow_plane import (
     attach_workflow_plane,
@@ -58,7 +59,7 @@ def _seeded(tmp_path: Path) -> Iterator[tuple[TestClient, DuckdbBackend, Project
         )
         pid = ProjectId(uuid4())
         cfg = make_project_config()
-        client.app.state.control_plane.project_config.save_intent(pid, cfg)  # type: ignore[attr-defined]
+        seed_project(client.app.state.control_plane.project_config, pid, cfg)  # type: ignore[attr-defined]
         yield client, backend, pid
 
 

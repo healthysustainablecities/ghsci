@@ -1,7 +1,6 @@
-"""Tier 4 — the control plane is the only project store (spec D1), and every
-path that creates a project gives the Postgres edition its anchor (D3): the
-``projects`` row its foreign keys, partitions and row-level security need,
-before the project's first workflow writes data."""
+"""Tier 4 — every path that creates a project gives the Postgres edition its
+anchor (D3): the ``projects`` row its foreign keys, partitions and row-level
+security need, before the project's first workflow writes data."""
 
 from __future__ import annotations
 
@@ -21,7 +20,6 @@ from tests._support.backends import (
     open_backend,
     postgres_anchor,
 )
-from tests._support.duckdb_backend import duckdb_backend
 from tests._support.workflow_plane import app_over
 
 pytestmark = pytest.mark.integration
@@ -170,22 +168,3 @@ def test_adopt_unowned_anchors_the_projects_it_adopts(tmp_path: Path) -> None:
         manager.close_control_plane()
         backend.drop_schemas()  # type: ignore[attr-defined]
         backend.close()  # type: ignore[attr-defined]
-
-
-def test_the_plane_is_the_only_project_store(tmp_path: Path) -> None:
-    with duckdb_backend(tmp_path) as backend:
-        client = TestClient(app_over(backend, tmp_path))
-        pid = str(uuid4())
-        assert (
-            client.put(
-                f"/api/v1/projects/{pid}/draft?create_if_absent=true",
-                json={"name": "Atlas", "codename": "atlas"},
-            ).status_code
-            == 200
-        )
-
-        assert pid in {p["project_id"] for p in client.get("/api/v1/projects").json()}
-        (count,) = backend._global_con.execute(  # noqa: SLF001 - the frozen table
-            "SELECT count(*) FROM projects"
-        ).fetchone()
-        assert count == 0

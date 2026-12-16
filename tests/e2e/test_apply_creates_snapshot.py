@@ -37,7 +37,7 @@ def test_two_projects_never_share_a_codename(
     """Codename is a UNIQUE identity, and nothing may end up violating it.
 
     The mechanism changed with the write that owns it. Apply used to refuse a
-    taken codename with a 409 out of `save_intent`; identity is established by
+    taken codename with a 409; identity is established by
     the draft now, and `save_draft` resolves the collision instead — it
     suffixes, so several blank projects can share the default
     "untitled-project" without the second one failing to save. The user's

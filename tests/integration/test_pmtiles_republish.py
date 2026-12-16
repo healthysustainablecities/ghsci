@@ -29,6 +29,7 @@ from ghsci.api.map_generation import MapGeneration
 from ghsci.settings import DeploymentConfig
 from ghsci.spatial.pmtiles import TileBuildSpec, materialize_pmtiles
 from ghsci.storage.ids import ProjectId
+from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.workflow_plane import attach_workflow_plane, make_control_plane
 from tests.integration.test_layers_api import (
@@ -99,7 +100,7 @@ def served(tmp_path: Path) -> Iterator[_Served]:
         )
         app.state.deployment = DeploymentConfig(storage={"data_dir": str(tmp_path)})
         project_id = ProjectId(uuid4())
-        app.state.control_plane.project_config.save_intent(project_id, _config())
+        seed_project(app.state.control_plane.project_config, project_id, _config())
         _seed_features(backend, project_id)
         _seed_sample_points(backend, project_id)
         yield _Served(

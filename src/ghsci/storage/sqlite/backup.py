@@ -17,6 +17,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from ghsci.storage.sqlite.connection import open_readonly
+
 
 class BackupVerificationError(RuntimeError):
     """A copy failed ``PRAGMA integrity_check``; it is not a usable backup."""
@@ -30,7 +32,7 @@ def online_backup(source: Path, destination: Path) -> None:
     sidecar is one that arrives at the restore missing half its recent writes.
     """
 
-    src = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
+    src = open_readonly(source)
     try:
         dst = sqlite3.connect(str(destination))
         try:
@@ -51,7 +53,7 @@ def verify(path: Path) -> None:
     """
 
     try:
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        con = open_readonly(path)
     except sqlite3.Error as exc:
         raise BackupVerificationError(f"{path}: {exc}") from exc
     try:

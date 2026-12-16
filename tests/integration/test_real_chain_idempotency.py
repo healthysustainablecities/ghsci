@@ -34,6 +34,7 @@ from ghsci.settings import RegionFromBounds
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
+from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.progress import plane_progress
 from tests._support.real_chain import (
@@ -44,11 +45,10 @@ from tests._support.real_chain import (
 
 
 @pytest.fixture
-def backends(tmp_path: Path) -> Iterator[tuple[Any, Any, ProjectId]]:
+def backends(tmp_path: Path) -> Iterator[tuple[Any, ProjectId]]:
     project_id = ProjectId(uuid4())
     with duckdb_backend(tmp_path) as global_backend:
-        project_backend = global_backend.open_project_backend(project_id)
-        yield global_backend, project_backend, project_id
+        yield global_backend.open_project_backend(project_id), project_id
 
 
 def _make_snapshot(
@@ -67,7 +67,7 @@ def _make_snapshot(
             params={"source_path": str(raster_path), "validate_as_cog": False}
         ),
     )
-    plane.project_config.save_intent(project_id, cfg)
+    seed_project(plane.project_config, project_id, cfg)
     return plane.project_config.create_snapshot(
         project_id, cfg, source="api", code_version="test"
     )
@@ -84,7 +84,6 @@ def _ingestion_ids(plane: SqliteControlPlane, run_id: Any) -> dict[str, Any]:
 
 
 def _run_variation(
-    global_backend: Any,
     project_backend: Any,
     project_id: ProjectId,
     seeded: dict[str, Any],
@@ -112,7 +111,7 @@ def _run_variation(
 
 @pytest.mark.integration
 def test_changed_loader_params_create_distinct_ingestion_runs(
-    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
+    backends: tuple[Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """Regression (Codex M6 adversarial review): the deterministic
     idempotency key must include validated loader params / source bytes
@@ -120,7 +119,7 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
     creates fresh ingestion_run rows instead of silently reusing the
     prior succeeded ones (which would leave lineage rows claiming the
     new run used old logical inputs)."""
-    global_backend, project_backend, project_id = backends
+    project_backend, project_id = backends
     seeded = seed_real_chain_backend(project_backend)
 
     # Both rasters cover 0.4 deg: the 3rd apply widens the region to that, and a region
@@ -132,7 +131,6 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
     bbox = (0.0, 0.0, 0.2, 0.2)
 
     a = _run_variation(
-        global_backend,
         project_backend,
         project_id,
         seeded,
@@ -148,7 +146,6 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
     # loader's idempotency key (params + source bytes) must differ → a
     # fresh ingestion_run. region params are unchanged.
     b = _run_variation(
-        global_backend,
         project_backend,
         project_id,
         seeded,
@@ -178,7 +175,6 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
     # raster_grid's key (which folds the upstream ingestion_run_id) also
     # changes.
     c = _run_variation(
-        global_backend,
         project_backend,
         project_id,
         seeded,
@@ -203,7 +199,7 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
 
 @pytest.mark.integration
 def test_changed_bytes_at_same_path_create_distinct_ingestion_runs(
-    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
+    backends: tuple[Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """Regression (Codex M6 review #3): if the file at ``source_path``
     is REWRITTEN between applies (same path, different bytes), the
@@ -212,7 +208,7 @@ def test_changed_bytes_at_same_path_create_distinct_ingestion_runs(
     Without that, the second apply collides on the prior key, reuses
     the succeeded ingestion_run, and writes canonical rows under stale
     lineage."""
-    global_backend, project_backend, project_id = backends
+    project_backend, project_id = backends
     seeded = seed_real_chain_backend(project_backend)
 
     raster = tmp_path / "pop.tif"
@@ -220,7 +216,6 @@ def test_changed_bytes_at_same_path_create_distinct_ingestion_runs(
     bbox = (0.0, 0.0, 0.2, 0.2)
 
     a = _run_variation(
-        global_backend,
         project_backend,
         project_id,
         seeded,
@@ -235,7 +230,6 @@ def test_changed_bytes_at_same_path_create_distinct_ingestion_runs(
     # Rewrite the SAME path with byte-distinct contents.
     write_population_raster(raster, base=9999.0)
     b = _run_variation(
-        global_backend,
         project_backend,
         project_id,
         seeded,
@@ -258,7 +252,7 @@ def test_changed_bytes_at_same_path_create_distinct_ingestion_runs(
 
 @pytest.mark.integration
 def test_re_apply_preserves_feature_ids_for_scenario_stability(
-    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
+    backends: tuple[Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """Regression (Codex M6 review #28): re-applying the same config
     used to generate fresh ``feature_id`` values for every cell,
@@ -267,14 +261,13 @@ def test_re_apply_preserves_feature_ids_for_scenario_stability(
     ``uuid5`` over the identity tuple so the SAME logical row keeps the
     SAME id across applies, and ``bulk_insert_features`` no-ops when an
     existing current row already matches."""
-    global_backend, project_backend, project_id = backends
+    project_backend, project_id = backends
     seeded = seed_real_chain_backend(project_backend)
 
     raster = write_population_raster(tmp_path / "pop.tif", base=1.0)
     bbox = (0.0, 0.0, 0.2, 0.2)
 
     a = _run_variation(
-        global_backend,
         project_backend,
         project_id,
         seeded,
@@ -291,7 +284,6 @@ def test_re_apply_preserves_feature_ids_for_scenario_stability(
     assert len(ids_a) == 4
 
     b = _run_variation(
-        global_backend,
         project_backend,
         project_id,
         seeded,
@@ -316,7 +308,7 @@ def test_re_apply_preserves_feature_ids_for_scenario_stability(
 
 @pytest.mark.integration
 def test_re_apply_reaches_same_end_state_and_reuses_ingestion_runs(
-    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
+    backends: tuple[Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
     """Drill (was ``test_re_apply_after_cancellation_reaches_same_end_state``):
     re-applying the same config reaches the same terminal succeeded end
@@ -331,14 +323,13 @@ def test_re_apply_reaches_same_end_state_and_reuses_ingestion_runs(
     succeeded) and reused ingestion runs — without simulating the cancel
     step. The orphaned-run reconciliation path is covered separately by
     ``tests/e2e/test_resume_drill.py``."""
-    global_backend, project_backend, project_id = backends
+    project_backend, project_id = backends
     seeded = seed_real_chain_backend(project_backend)
 
     raster = write_population_raster(tmp_path / "pop.tif", base=1.0)
     bbox = (0.0, 0.0, 0.2, 0.2)
 
     first = _run_variation(
-        global_backend,
         project_backend,
         project_id,
         seeded,
@@ -361,7 +352,6 @@ def test_re_apply_reaches_same_end_state_and_reuses_ingestion_runs(
     # Re-apply identical inputs → same terminal state, deterministic
     # idempotency keys collide with the prior succeeded rows → reuse.
     second = _run_variation(
-        global_backend,
         project_backend,
         project_id,
         seeded,

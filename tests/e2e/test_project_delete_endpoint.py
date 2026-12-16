@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from ghsci.api import create_app
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
+from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.workflow_plane import (
     attach_workflow_plane,
@@ -81,7 +82,7 @@ def test_delete_in_flight_project_returns_409(tmp_path: Path) -> None:
         cfg = make_project_config()
         app = create_app(backend, control_plane=make_control_plane(tmp_path))
         plane = app.state.control_plane
-        plane.project_config.save_intent(pid, cfg)
+        seed_project(plane.project_config, pid, cfg)
         plane.project_config.create_snapshot(pid, cfg, source="api", code_version="t")
         attach_workflow_plane(app)
         open_running_data_preparation(plane, pid)

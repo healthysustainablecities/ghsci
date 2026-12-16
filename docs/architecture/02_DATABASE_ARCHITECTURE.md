@@ -1,6 +1,6 @@
 # Database Architecture
 
-GHSCI uses two database responsibilities. A single global database holds orchestration state (projects, config snapshots, runs, tasks). Each project gets a separate spatial database that holds canonical data (sources, ingestion runs, features, observations, indicator results, scenarios, reports). **DuckDB with the spatial extension** is the v1 backend for both tiers; the storage layer must be backend-swappable through repository interfaces (see [`03_STORAGE_ABSTRACTION.md`](03_STORAGE_ABSTRACTION.md)) so PostgreSQL/PostGIS can be added later without changing application code.
+GHSCI uses two database responsibilities. The SQLite control plane holds orchestration state (projects, config snapshots, workflow runs, phases, tasks); the global DuckDB holds only the layers manifest. Each project gets a separate spatial database that holds canonical data (sources, ingestion runs, features, observations, indicator results, scenarios, reports). **DuckDB with the spatial extension** is the v1 backend for both tiers; the storage layer must be backend-swappable through repository interfaces (see [`03_STORAGE_ABSTRACTION.md`](03_STORAGE_ABSTRACTION.md)) so PostgreSQL/PostGIS can be added later without changing application code.
 
 Configuration is managed separately from loaded canonical state. YAML, web forms, and API calls produce validated project intent. Applied intent is stored as immutable config snapshots. The project spatial DB records what actually happened: sources registered, assets created, observations loaded, and results computed.
 
@@ -26,11 +26,16 @@ Configuration is managed separately from loaded canonical state. YAML, web forms
 
 ```mermaid
 flowchart LR
-    subgraph GlobalDB["Global orchestration DB"]
+    subgraph Plane["SQLite control plane"]
       projects["projects"]
       config["project_config_snapshot"]
-      runs["runs<br/>(scenario_id active)"]
-      tasks["tasks"]
+      wruns["workflow_runs"]
+      pruns["phase_runs"]
+      truns["task_runs<br/>(canonical_output_reference)"]
+    end
+
+    subgraph GlobalDB["Global DuckDB"]
+      manifest["project_layers_manifest"]
     end
 
     subgraph ProjectDB["Per-project spatial DB"]
@@ -54,11 +59,12 @@ flowchart LR
       views["serving views"]
     end
 
-    config -->|snapshots used by| runs
-    runs --> tasks
-    tasks -->|FK| run
-    tasks -->|FK| irs
-    tasks -->|FK| rrun
+    projects --> config
+    config -->|snapshots used by| wruns
+    wruns --> pruns --> truns
+    truns -.app-level ref.-> run
+    truns -.app-level ref.-> irs
+    truns -.app-level ref.-> rrun
     source --> run --> asset
     run --> quar
     ftype --> feature
@@ -87,19 +93,19 @@ The legacy `jobs` and `artifacts` tables from the pre-rebuild schema are **not p
 
 ## Global orchestration DB
 
-> **Update (ADR 0026).** The projects, drafts and snapshots described below now live in the SQLite control plane (`data/global.sqlite`, both editions). The global DuckDB keeps only the layers manifest (plus the frozen old `projects`/`project_config_snapshot` tables, read once by the startup import and dropped in the next release); Postgres keeps a thin `projects` anchor row (`id`, `codename`, `name`, `owner_id`). The `runs`/`tasks` tables have no reader or writer.
+> **Update (ADR 0026).** The projects, drafts and snapshots described below now live in the SQLite control plane (`data/global.sqlite`, both editions). The global DuckDB keeps only the layers manifest; Postgres keeps a thin `projects` anchor row (`id`, `owner_id`, `created_at`) for foreign keys and row-level security.
 
-The global DB owns application execution state:
+The control plane owns application execution state (the section name is historical):
 
-- **Project registry** — the `projects` table: `id`, `codename` (unique), `name`, `created_at`, `owner_id` (v2 multi-tenancy reservation, nullable in v1), and `draft_config_json` (the work-in-progress draft config; see below).
+- **Project registry** — the control plane's `projects` table: `id`, `codename` (unique per owner), `name`, `created_at`, `owner_id`, and `draft_config_json` (the work-in-progress draft config; see below).
 - **Two config tiers, kept distinct:**
   - **Draft** (`projects.draft_config_json`) — the *mutable, possibly-incomplete* config a user authors incrementally, section by section (general + region first; population/OSM later). Written permissively (no full `ProjectConfig` validation) by `save_draft`; this is the autosave target for the web authoring UI. Stored as one whole-document JSON blob.
   - **Snapshot** (`project_config_snapshot`) — an *immutable, fully-validated* config frozen at **apply**. Completeness is enforced only here. The lifecycle and the draft↔snapshot distinction are owned by `04_CONFIGURATION_MANAGEMENT.md`, "Draft vs snapshot".
-- **Run lifecycle (historical; the tables are frozen, see ADR 0026)** (`runs` table — one row per project apply, includes `scenario_id` active in v1) and **task lifecycle** (`tasks` table — one row per DAG node within a run). Full column-level schema is owned by `12_ORCHESTRATION.md`, "Run model" and "Task model".
+- **Run lifecycle** — `workflow_runs`, `phase_runs` and `task_runs` in the control plane; see `12_ORCHESTRATION.md`, "Workflow layer". The old global `runs`/`tasks` tables are dropped (ADR 0026).
 
-The global DB **must not** become the canonical spatial data store. It may carry application-level identifiers pointing at per-project records (next section) but it does not duplicate curated features, observations, or indicator results.
+The control plane **must not** become the canonical spatial data store. It may carry application-level identifiers pointing at per-project records (see "Cross-DB references" below) but it does not duplicate curated features, observations, or indicator results.
 
-Configuration tables in the global DB are allowed because they represent user intent and run reproducibility, not loaded spatial facts.
+Configuration tables in the control plane are allowed because they represent user intent and run reproducibility, not loaded spatial facts.
 
 ## Per-project ownership
 
@@ -191,17 +197,13 @@ Every DuckDB write path that mutates more than one statement (retire-then-insert
 
 ## Cross-DB references and transaction policy
 
-`tasks` rows in the global DB carry application-level identifiers pointing at per-step canonical-state records in the per-project spatial DB:
+A `task_runs` row in the SQLite control plane carries one application-level identifier, `canonical_output_reference`, pointing at the per-step canonical record the task produced in the per-project spatial DB: a `catalog.ingestion_run.id`, a `curated.indicator_result_set.id` or a `curated.report_run.id`, depending on the task.
 
-- `tasks.ingestion_run_id` references `catalog.ingestion_run.id` in the project DB.
-- `tasks.indicator_result_set_id` references `curated.indicator_result_set.id` in the project DB.
-- `tasks.report_run_id` references `curated.report_run.id` in the project DB.
-
-These are **application-level reference identifiers, not database-enforced foreign keys**. DuckDB enforces foreign keys only within a single database file; references that span two `.duckdb` files (the global file and a per-project file) are not validated by the database. The storage manager *can* `ATTACH` both files in one connection for cross-DB SELECT joins (used by the orchestrator's reconciliation pass), but FK constraints are deliberately not declared across the boundary.
+This is an **application-level reference identifier, not a database-enforced foreign key**. The plane is a SQLite file and the project DB a separate DuckDB file, so no database can validate a reference across the two, and none is declared.
 
 ### Commit-order policy
 
-Every task that produces a per-step canonical record follows the **same commit order**, chosen so that the per-project canonical state is always the source of truth and the global task row is a derived label:
+Every task that produces a per-step canonical record follows the **same commit order**, chosen so that the per-project canonical state is always the source of truth and the task row is a derived label:
 
 ```text
 1. Worker opens a per-project transaction.
@@ -209,16 +211,16 @@ Every task that produces a per-step canonical record follows the **same commit o
    `ingestion_run` row with status='running'; later updates it to
    'succeeded' alongside the curated rows it produces).
 3. Worker COMMITs the per-project transaction.
-4. Worker writes a separate update to the global `tasks` row,
-   stamping `ingestion_run_id`, `status='succeeded'`, and
+4. The orchestrator writes a separate update to the control-plane task row,
+   stamping `canonical_output_reference`, `status='succeeded'`, and
    `completed_at`. This is a second, independent transaction.
 ```
 
-If the worker process crashes between steps 3 and 4, the per-project canonical state is committed but the global task is still `running`. This is reconciled at startup (next subsection). If the worker crashes between 1 and 3, the per-project transaction rolls back; no per-step row exists; the global task remains `running` and is reconciled to `failed` on the next pass. Either way, **the per-project canonical state is never inconsistent with itself**, and the global task is at most temporarily out of date.
+If the worker process crashes between steps 3 and 4, the per-project canonical state is committed but the task is still `running`. This is reconciled at startup (next subsection). If the worker crashes between 1 and 3, the per-project transaction rolls back; no per-step row exists; the task remains `running` and is reconciled to `failed` on the next pass. Either way, **the per-project canonical state is never inconsistent with itself**, and the task is at most temporarily out of date.
 
 ### Reconciliation on startup
 
-When the API starts (`executor.reconcile_orphaned_at_startup`, on by default), the workflow reconciler recovers the phases and tasks a previous process left non-terminal in the control plane: an interrupted phase whose attempts remain is requeued, the rest fail. Opening a project's storage does the same, under the same setting, for that project's `running` ingestion runs and indicator result sets, marking them `failed`. The global `runs`, `tasks` and `incidents` tables are frozen: nothing writes or sweeps them. Nothing is promoted to `succeeded` from a per-step record.
+When the API starts (`executor.reconcile_orphaned_at_startup`, on by default), the workflow reconciler recovers the phases and tasks a previous process left non-terminal in the control plane: an interrupted phase whose attempts remain is requeued, the rest fail. Opening a project's storage does the same, under the same setting, for that project's `running` ingestion runs and indicator result sets, marking them `failed`.  Nothing is promoted to `succeeded` from a per-step record.
 
 This is the standard "outbox + reconciliation" pattern for transactional consistency without two-phase commit. It is the explicit alternative to a distributed-transaction system: GHSCI's deployment model (one machine, one Python process, one DuckDB-per-tier) does not justify a 2PC infrastructure.
 
@@ -248,7 +250,7 @@ For a future PostgreSQL/PostGIS backend, the same logical schemas and repository
 | DB | Schema | Tables / Responsibility | Documentation owner |
 |---|---|---|---|
 | SQLite control | (default) | Projects, snapshots, workflow/phase/task state, incidents, layer manifests and the cache catalog. This is the authoritative control plane. | This doc + [`adr/0003-server-owned-project-workflow.md`](../adr/0003-server-owned-project-workflow.md) |
-| Legacy global DuckDB | (default) | The layers manifest, plus frozen old tables dropped in the next release (ADR 0026): `projects`/`project_config_snapshot`, read once by the startup import, and `runs`/`tasks`, with no reader or writer. No new control-plane responsibility belongs here. | [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md) |
+| Legacy global DuckDB | (default) | The layers manifest only (the old project and run tables were dropped, ADR 0026). No new control-plane responsibility belongs here. | [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md) |
 | Per-project | `catalog` | Source registration, presets, ingestion attempts, file assets, ingestion quarantine, scenarios. | [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md) |
 | Per-project | `curated` | Feature types, features, observations, feature_relationship, scenario deltas, indicator definitions / inputs / dependencies / result sets / results, report definitions + runs. | [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md) + [`13_REPORTS.md`](13_REPORTS.md) |
 | Per-project | `serving` | Read-only views over curated tables (preferred read interface for APIs and tile services). | [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md) |
