@@ -12,7 +12,7 @@
   - It encodes integer codes in an RGB PNG.
 - **Browser:** MapLibre decodes the codes with `raster-dem` custom encoding and colours them with `color-relief` class runs. Hover projects the pointer into the lattice with proj4js.
 
-**Tech Stack:** Python 3.12, FastAPI, rasterio/GDAL 3.12, pyproj, numpy; SvelteKit, MapLibre GL JS 6.18 through svelte-maplibre-gl 2.2 (`RasterDEMTileSource`, `ColorReliefLayer`), proj4js 2.23.
+**Tech Stack:** Python 3.12, rasterio with GDAL 3.12, pyproj, numpy, FastAPI; SvelteKit, MapLibre GL JS 6.18 through svelte-maplibre-gl 2.2 (`RasterDEMTileSource`, `ColorReliefLayer`), proj4js 2.23.
 
 **Spec:** `docs/adr/0027-rasters-are-served-as-value-tiles.md`. Background on the code: ADR 0015 (block rule), ADR 0022 (composites).
 
