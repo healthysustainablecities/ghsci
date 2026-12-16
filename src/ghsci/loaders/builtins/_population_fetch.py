@@ -45,6 +45,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from ghsci._abort import raise_if_aborted
+from ghsci._geotiff import require_whole_geotiff
 from ghsci._hashing import sha256_file, tagged_digest
 from ghsci.loaders._download import (
     DownloadHTTPError,
@@ -457,6 +458,7 @@ def _window_clip_to_4326(
         with rasterio.open(part, "w", **profile) as dst:
             dst.write(data)
             dst.update_tags(**tags)
+        require_whole_geotiff(part)
 
     atomic_write(out_path, _write)
 

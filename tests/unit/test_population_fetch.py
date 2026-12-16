@@ -494,7 +494,7 @@ def test_fetch_worldpop_concurrent_callers_download_once(
 
     def fake_clip(src: Path, bbox: object, clip: Path) -> None:
         clip.parent.mkdir(parents=True, exist_ok=True)
-        clip.write_bytes(b"clipped")
+        write_population_raster(clip, shape=(2, 2))
 
     monkeypatch.setattr(pf, "download_to_file", fake_download)
     monkeypatch.setattr(pf, "_window_clip_to_4326", fake_clip)
