@@ -34,7 +34,6 @@ from ghsci.spatial.pmtiles import scope_digest
 from ghsci.spatial.snapshots import published_result_sets
 from ghsci.storage.errors import OrchestrationInvariantError
 from ghsci.storage.grid_layers import result_set_values
-from ghsci.storage.ids import IndicatorResultSetId
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.feature import BlockRule, block_rule
 
@@ -115,29 +114,11 @@ class _KeyBase:
         )
 
 
-def grid_raster_key(
-    project_backend: ProjectBackend,
-    result_set_id: UUID | None,
-    *,
-    attribute: str | None = None,
-) -> str | None:
-    """The key of the grid raster of ``result_set_id``, or of the grid layer
-    ``attribute``: exactly one is given. ``None`` with no lattice, or when its layer
-    cannot be read."""
-    if (result_set_id is None) == (attribute is None):
-        raise ValueError("give exactly one of result_set_id and attribute")
-    if attribute is not None:
-        base = _KeyBase.read(project_backend)
-        return None if base is None else base.attribute_key(attribute)
-    assert result_set_id is not None
-    result_set = project_backend.indicator_result.get_result_set(
-        IndicatorResultSetId(result_set_id)
-    )
-    if not project_backend.grid_layers.readable([result_set]):
-        return None
-    definition = project_backend.indicator_catalog.get(result_set.indicator_slug)
-    rule = block_rule(definition.unit, definition.aggregation_method)
-    return grid_raster_keys(project_backend, {result_set_id: rule}).get(result_set_id)
+def attribute_raster_key(project_backend: ProjectBackend, attribute: str) -> str | None:
+    """The key of the raster of the grid layer ``attribute``; ``None`` with no lattice,
+    or when the layer cannot be read."""
+    base = _KeyBase.read(project_backend)
+    return None if base is None else base.attribute_key(attribute)
 
 
 def grid_raster_keys(
@@ -461,10 +442,10 @@ __all__ = [
     "COMPOSITE_KEY",
     "RASTER_FORMAT_VERSION",
     "RasterKeys",
+    "attribute_raster_key",
     "composite_raster_key",
     "composite_raster_source",
     "current_raster_keys",
-    "grid_raster_key",
     "grid_raster_keys",
     "prune_rasters",
     "publish_rasters",

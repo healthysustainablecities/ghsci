@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 
 import numpy as np
 
+from ghsci.orchestration.rasters import grid_raster_keys
 from ghsci.spatial.grid_file import STATE_OF
 from ghsci.storage.grid_layers import result_set_values
 from ghsci.storage.ids import (
@@ -24,6 +25,7 @@ from ghsci.storage.ids import (
     IndicatorResultGenerationId,
     TaskId,
 )
+from ghsci.storage.interfaces.feature import block_rule
 from ghsci.storage.interfaces.indicator_catalog import (
     CatalogManifest,
     IndicatorDefinitionRow,
@@ -136,3 +138,11 @@ def stored_flags(pb: Any, result_set: Any) -> dict[FeatureId, str]:
         fid: flag_of[state]
         for fid, state in zip(squares.ids, squares.state.tolist(), strict=True)
     }
+
+
+def raster_key(pb: Any, result_set_id: Any) -> str | None:
+    """The key of the map's raster of a result on the grid."""
+    result_set = pb.indicator_result.get_result_set(result_set_id)
+    definition = pb.indicator_catalog.get(result_set.indicator_slug)
+    rule = block_rule(definition.unit, definition.aggregation_method)
+    return grid_raster_keys(pb, {result_set_id: rule}).get(result_set_id)

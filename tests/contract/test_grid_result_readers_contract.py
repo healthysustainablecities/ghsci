@@ -15,7 +15,6 @@ import shapely
 from ghsci.indicators import indicator_registry
 from ghsci.orchestration.rasters import (
     current_raster_keys,
-    grid_raster_key,
     publish_rasters,
 )
 from ghsci.spatial.snapshots import (
@@ -28,7 +27,12 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from tests._support.backends import open_backend, open_project
 from tests._support.grid import grid_source, write_grid
-from tests._support.indicator_results import complete_on_grid, open_set, publish
+from tests._support.indicator_results import (
+    complete_on_grid,
+    open_set,
+    publish,
+    raster_key,
+)
 
 pytestmark = pytest.mark.contract
 
@@ -208,11 +212,10 @@ def test_the_map_has_no_key_for_a_lost_result(grid: Grid, tmp_path: Path) -> Non
     result = grid.result({grid.a: 1.0})
     publish(grid.backend, result)
     root = tmp_path / "artifacts"
-    key = grid_raster_key(grid.backend, result.id)
+    key = raster_key(grid.backend, result.id)
     assert key is not None and key in publish_rasters(grid.backend, root).keys
 
     grid.file(result).unlink()
 
-    assert grid_raster_key(grid.backend, result.id) is None
     assert key not in current_raster_keys(grid.backend).keys
     assert key not in publish_rasters(grid.backend, root).keys

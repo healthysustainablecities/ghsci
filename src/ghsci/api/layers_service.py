@@ -22,8 +22,8 @@ from ghsci._hashing import canonical_digest
 from ghsci.api.analysis_state import AnalysisStatus
 from ghsci.distributions import percentile_sample
 from ghsci.orchestration.rasters import (
+    attribute_raster_key,
     composite_raster_source,
-    grid_raster_key,
     rasters_dir,
 )
 from ghsci.spatial.layer_registry import (
@@ -417,9 +417,7 @@ def _raster_key_of(
         source = composite_raster_source(project_backend, slug, style.raster_band)
         return source[0] if source is not None else None
     if slug == "grid_cell" and style.choropleth_attribute:
-        return grid_raster_key(
-            project_backend, None, attribute=style.choropleth_attribute
-        )
+        return attribute_raster_key(project_backend, style.choropleth_attribute)
     return None
 
 

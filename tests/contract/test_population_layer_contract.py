@@ -29,8 +29,8 @@ from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.orchestration.rasters import (
+    attribute_raster_key,
     current_raster_keys,
-    grid_raster_key,
     publish_rasters,
     rasters_dir,
 )
@@ -357,7 +357,7 @@ def test_files_and_maps_show_the_people_or_say_they_are_missing(
             "grid_cell.parquet"
         ]
 
-    key = grid_raster_key(backend, None, attribute=PEOPLE)
+    key = attribute_raster_key(backend, PEOPLE)
     assert key in publish_rasters(backend, root).keys
     with rasterio.open(rasters_dir(root) / f"{key}.tif") as src:
         assert np.nansum(src.read(1)) == pytest.approx(sum(some))
@@ -374,7 +374,7 @@ def test_files_and_maps_show_the_people_or_say_they_are_missing(
     [file] = backend.grid_layers.files()
     content = file.read_bytes()
     file.unlink()
-    assert grid_raster_key(backend, None, attribute=PEOPLE) is None
+    assert attribute_raster_key(backend, PEOPLE) is None
     assert key not in current_raster_keys(backend).keys
     assert _choropleth_stats(backend, style) is None
     table, entry = snapshot("without")
