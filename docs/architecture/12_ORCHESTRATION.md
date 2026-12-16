@@ -144,7 +144,9 @@ artifact_manifest_json`, ADR 0028), and `workflow/freshness.py` checks that each
 still there. An output with no such record was published before the layers were files,
 so it is out of date too. The state routes and the creation of a run get this one
 answer from the control plane and the project's folder, never from the project's
-database, which a worker may hold.
+database, which a worker may hold. A run that stops part-way through data preparation
+also leaves its output out of date, unless it could only write the same data again: same
+settings, same sources, same version of the app.
 
 The client says what it *wants* ("bring this project up to date"), not which
 phases that means. A client that named the sequence would need updating whenever

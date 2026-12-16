@@ -8,7 +8,7 @@ import hashlib
 import os
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+import ghsci.code_version
 import ghsci.loaders.builtins.urban_heat  # noqa: F401 - before the registry is set aside
 from ghsci.api import create_app_from_deployment
 from ghsci.loaders import CuratedWriteBatch, LoaderContext, source_loader
@@ -114,6 +115,8 @@ class Chain:
 
     def __init__(self) -> None:
         self.heat: float | bool | None = 30.0
+        self.squares = {"a": (0, 0), "b": (0, 1)}
+        self.before_heat: Callable[[], None] = lambda: None
         self.backend: Any = None
         self._args: dict[str, Any] | None = None
 
@@ -151,7 +154,7 @@ class Chain:
         )
         class _Grid:
             def derive(self, ctx: LoaderContext, upstreams: dict[str, Any]) -> Any:
-                batch = grid_batch(chain.backend, {"a": (0, 0), "b": (0, 1)})
+                batch = grid_batch(chain.backend, chain.squares)
                 squares = replace(batch.features, ingestion_run_id=ctx.ingestion_run_id)
                 people = ColumnarObservations(
                     feature_idx=np.arange(2),
@@ -179,6 +182,7 @@ class Chain:
             def derive(
                 self, ctx: LoaderContext, upstreams: dict[str, Any]
             ) -> CuratedWriteBatch:
+                chain.before_heat()
                 if not chain.heat:
                     return CuratedWriteBatch(
                         retired_observation_scopes=[("grid_cell", LAYER)]
@@ -266,11 +270,12 @@ CURRENT = {DATA: "current", INDICATORS: "current"}
 OUT_OF_DATE = {DATA: "stale", INDICATORS: "blocked"}
 
 
-def _assert_rebuilt_once(client: TestClient, pid: str) -> None:
+def _assert_rebuilt_once(
+    client: TestClient, pid: str, *, because: str = "missing_map_layers"
+) -> None:
     assert _freshness(client, pid) == OUT_OF_DATE
     reasons = client.get(f"/api/v1/projects/{pid}/analysis/state").json()
-    assert reasons["map_layers"]["status"] == "stale"
-    assert reasons["map_layers"]["reason_codes"] == ["missing_map_layers"]
+    assert reasons["map_layers"]["reason_codes"] == [because]
     assert _ordinary_run(client, pid) == [DATA, INDICATORS]
     assert set(_layers(client, pid).values(LAYER).values()) == {30.0}
     assert _freshness(client, pid) == CURRENT
@@ -291,6 +296,17 @@ def test_a_deleted_layer_file_is_made_again(server: Server, chain: Chain) -> Non
         assert _files(server, pid) == [file]
 
 
+def _forget_reuse(server: Server, client: TestClient, pid: str) -> None:
+    """No loader finds its earlier result: each works again."""
+    backend = client.app.state.backend  # type: ignore[attr-defined]
+    project = backend.open_project_backend(ProjectId(UUID(pid)))
+    if server.kind == "postgres":
+        with project._connections.connection() as conn:
+            conn.execute("DELETE FROM loader_output_manifest")
+    else:
+        project._con.execute("DELETE FROM catalog.loader_output_manifest")
+
+
 def _back_to_before_the_layers(server: Server, client: TestClient, pid: str) -> None:
     """Leave ``pid`` as the migration to grid layers leaves a project: no grid record,
     no layer, no loader manifest, and an output that says nothing of its files."""
@@ -298,11 +314,7 @@ def _back_to_before_the_layers(server: Server, client: TestClient, pid: str) -> 
     project = backend.open_project_backend(ProjectId(UUID(pid)))
     project.grid_layers._records.delete_inputs()
     project.grid_layers._records.put_grid(None)
-    if server.kind == "postgres":
-        with project._connections.connection() as conn:
-            conn.execute("DELETE FROM loader_output_manifest")
-    else:
-        project._con.execute("DELETE FROM catalog.loader_output_manifest")
+    _forget_reuse(server, client, pid)
     for file in _files(server, pid):
         file.unlink()
     plane = client.app.state.control_plane._con  # type: ignore[attr-defined]
@@ -317,6 +329,73 @@ def test_an_upgraded_project_is_asked_to_run(server: Server, chain: Chain) -> No
         _back_to_before_the_layers(server, client, pid)
 
         _assert_rebuilt_once(client, pid)
+
+
+@pytest.fixture
+def release(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], None]]:
+    """Name the app's version; a server opened after it is that version."""
+    current = ghsci.code_version.code_version
+
+    def install(version: str) -> None:
+        monkeypatch.setenv(ghsci.code_version.CODE_VERSION_ENV, version)
+        current.cache_clear()
+
+    yield install
+    monkeypatch.undo()
+    current.cache_clear()
+
+
+def _cancelled_after_the_grid(client: TestClient, chain: Chain, pid: str) -> None:
+    """Everything again, cancelled once the grid step has written its squares."""
+
+    def cancel() -> None:
+        active = client.get(f"/api/v1/projects/{pid}/workflow-state").json()
+        run = active["workflow_run_id"]
+        assert client.post(f"/api/v1/workflow-runs/{run}/cancel").status_code < 300
+        raise RuntimeError("cancelled")
+
+    chain.before_heat = cancel
+    status, created = start_workflow(client, pid, **TARGET, recompute_policy="always")
+    assert status == 202, created
+    state = wait_for_workflow(client, created["workflow_run_id"])
+    assert state["status"] == "cancelled"
+    chain.before_heat = lambda: None
+
+
+def test_a_rerun_by_an_updated_app_that_stops_is_out_of_date(
+    server: Server, chain: Chain, release: Callable[[str], None]
+) -> None:
+    """The update writes other squares, so the stopped run dropped every layer; the
+    files it recorded are still there and no setting changed."""
+    release("one/1")
+    with server.open() as client:
+        pid = _new_project(client, server.home)
+        _ordinary_run(client, pid)
+
+    release("two/1")
+    chain.squares = {"a": (0, 0), "b": (1, 1)}
+    with server.open() as client:
+        _forget_reuse(server, client, pid)
+        _cancelled_after_the_grid(client, chain, pid)
+
+        assert _layers(client, pid).keys() == []
+        assert len(_files(server, pid)) == 1
+        _assert_rebuilt_once(client, pid, because="previous_run_failed")
+
+
+def test_a_rerun_by_the_same_app_that_stops_needs_no_other_run(
+    server: Server, chain: Chain, release: Callable[[str], None]
+) -> None:
+    release("one/1")
+    with server.open() as client:
+        pid = _new_project(client, server.home)
+        _ordinary_run(client, pid)
+        _forget_reuse(server, client, pid)
+        _cancelled_after_the_grid(client, chain, pid)
+
+        assert set(_layers(client, pid).values(LAYER).values()) == {30.0}
+        assert _freshness(client, pid) == CURRENT
+        assert _ordinary_run(client, pid) == []
 
 
 def test_a_new_project_has_never_run(server: Server, chain: Chain) -> None:

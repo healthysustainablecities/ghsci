@@ -528,8 +528,15 @@ class AnalysisStateService:
                 if state.input_fingerprint != fingerprint_for(desired, phase_key):
                     reasons.append("settings_changed")
             elif state.input_fingerprint == fingerprint_for(desired, phase_key):
-                # Built from these very settings: what it wrote is gone.
-                reasons = [missing_reason]
+                # Built from these very settings. A run that was to replace what is
+                # upstream marked it out of date and is still going, or stopped before
+                # it did; with any other cause, what it wrote is gone.
+                if not (state.invalidation_reason or "").startswith("upstream_"):
+                    reasons = [missing_reason]
+                elif active is not None:
+                    reasons = ["upstream_output_changed"]
+                else:
+                    reasons = ["previous_run_failed"]
             else:
                 reasons = ["settings_changed"]
                 if not revision_free:

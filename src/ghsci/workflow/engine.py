@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from ghsci.code_version import code_version as running_code_version
 from ghsci.retrying import RetryPolicy, retry_transient
 from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
 from ghsci.storage.interfaces.workflow import (
@@ -42,6 +43,7 @@ from ghsci.storage.interfaces.workflow import (
     WorkflowStatus,
 )
 from ghsci.storage.project_lease import ProjectDbBusy
+from ghsci.workflow.publication import current_publication
 from ghsci.workflow.registry import PhaseRegistry
 
 _log = logging.getLogger("ghsci.workflow.engine")
@@ -145,7 +147,9 @@ class WorkflowExecutionEngine:
         admit: AdmitPhaseFn | None = None,
         admit_reason: AdmitReasonFn | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        code_version: str | None = None,
     ) -> None:
+        self._code_version = code_version or running_code_version()
         self._workflows = workflows
         self._registry = registry
         self._launch = launch
@@ -387,12 +391,20 @@ class WorkflowExecutionEngine:
         skipped, so indicators ran on a store that was part new, part old and were
         published as if it were the old one.
 
-        A run on the SAME inputs rewrites the same data from the same pinned
-        sources, so the published output still holds and nothing is invalidated.
+        A run on the SAME inputs by the SAME code rewrites the same data from the
+        same pinned sources, so the published output still holds and nothing is
+        invalidated. Another version of the app may write other data from them (a new
+        grid drops every layer of the old one), so the run must have been both created
+        and finished by the version that created the output's run: a run taken up again
+        after an update has two. The version is the commit, so any update counts, and
+        uncommitted edits in a development checkout do not.
+
         A source REFRESH (``check_for_updates`` / ``force_redownload``) re-reads
         upstreams that may have moved under an unchanged fingerprint, so once its
         phase has started it gets no such shortcut: "possibly refreshed" is not
-        "current". One that never started read nothing and keeps the output.
+        "current". With unchanged inputs, a phase that never started keeps the output:
+        it wrote nothing.
+
         Phases that publish a new versioned output instead of rewriting shared
         state (indicators) are untouched: their failure cannot disturb what is
         current.
@@ -413,21 +425,30 @@ class WorkflowExecutionEngine:
             current = self._outputs.get_current(
                 workflow.project_id, workflow.scenario_key, phase.phase_key
             )
+            if current is None or current.stale_since is not None:
+                continue
+            published = current_publication(
+                self._outputs,
+                self._workflows,
+                workflow.project_id,
+                phase.phase_key,
+                workflow.scenario_key,
+            )
+            same_code = published is not None and (
+                published.workflow.code_version
+                == workflow.code_version
+                == self._code_version
+            )
             # ponytail: "started" stands in for "rewrote". The control plane keeps no
-            # per-loader write marker, so a refresh whose loaders only rehydrated is
-            # invalidated too (one cheap re-run); stamping the phase at a loader's
-            # first write would let that case keep serving.
-            reads_pinned_sources = (
-                workflow.source_update_mode == "use_available"
-                or phase.started_at is None
+            # per-loader write marker, so a refresh or another version whose loaders
+            # only rehydrated is invalidated too (one cheap re-run); stamping the phase
+            # at a loader's first write would let that case keep serving.
+            writes_the_same = phase.started_at is None or (
+                workflow.source_update_mode == "use_available" and same_code
             )
             if (
-                current is None
-                or current.stale_since is not None
-                or (
-                    reads_pinned_sources
-                    and phase.desired_input_fingerprint == current.input_fingerprint
-                )
+                writes_the_same
+                and phase.desired_input_fingerprint == current.input_fingerprint
             ):
                 continue
             self._outputs.invalidate_current(

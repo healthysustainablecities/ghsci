@@ -90,6 +90,7 @@ def engine(plane: SqliteControlPlane, launcher: _Launcher) -> WorkflowExecutionE
         boot_id="boot-1",
         outputs=plane.phase_output,
         now=lambda: NOW,
+        code_version="v1",
     )
 
 
@@ -108,6 +109,7 @@ def _workflow(
     *,
     stop_after_phase: bool = False,
     source_update_mode: SourceUpdateMode = "use_available",
+    code_version: str = "v1",
 ) -> WorkflowRunRow:
     return plane.workflow.create_workflow(
         WorkflowRunRow(
@@ -128,7 +130,7 @@ def _workflow(
             idempotency_key=None,
             request_fingerprint=None,
             created_by="tester",
-            code_version="v1",
+            code_version=code_version,
             trace_context=None,
             created_at=NOW,
         )
@@ -850,13 +852,19 @@ def _data_prep_run(
     source_update_mode: SourceUpdateMode = "use_available",
     started: bool = True,
     descendants_stale: str | None = None,
+    code_version: str = "v1",
 ) -> None:
     """Run data preparation at ``desired`` to ``outcome`` (failed / cancelled).
 
     ``started=False`` is a run whose executor never claimed the phase.
     ``descendants_stale`` is the reason the command service stamps on the
     indicators when it admits the run."""
-    workflow = _workflow(plane, project_id, source_update_mode=source_update_mode)
+    workflow = _workflow(
+        plane,
+        project_id,
+        source_update_mode=source_update_mode,
+        code_version=code_version,
+    )
     (phase, _) = _plan(plane, workflow.id, (DATA, INDICATORS), desired=desired)
     if descendants_stale is not None:
         plane.phase_output.invalidate_current(
@@ -913,6 +921,46 @@ def test_a_same_input_rerun_that_fails_keeps_the_output_current(
 
     state = plane.phase_output.get_current(project, "", DATA)
     assert state is not None and state.stale_since is None
+
+
+@pytest.mark.parametrize(
+    ("created_by", "finished_by", "started", "stale"),
+    [
+        ("v2", "v2", True, True),
+        # Created before the update and taken up again after the restart.
+        ("v1", "v2", True, True),
+        # Worked by an update that was then rolled back.
+        ("v2", "v1", True, True),
+        ("v2", "v2", False, False),
+    ],
+)
+def test_a_same_input_rerun_by_other_code_that_stops_stops_vouching(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    project: str,
+    created_by: str,
+    finished_by: str,
+    started: bool,
+    stale: bool,
+) -> None:
+    """Other code may write other data from the same inputs, so a run that started
+    may have left the store part one, part the other."""
+    _publish_output(plane, project, "fp-A")
+    engine._code_version = finished_by
+
+    _data_prep_run(
+        plane,
+        engine,
+        project,
+        desired="fp-A",
+        outcome="cancelled",
+        started=started,
+        code_version=created_by,
+    )
+
+    state = plane.phase_output.get_current(project, "", DATA)
+    assert state is not None
+    assert state.invalidation_reason == ("partial_apply" if stale else None)
 
 
 @pytest.mark.parametrize("mode", ["check_for_updates", "force_redownload"])
