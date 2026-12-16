@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import duckdb
 import pytest
 
 psycopg = pytest.importorskip("psycopg", reason="the server extra is not installed")
@@ -37,7 +38,12 @@ from ghsci.storage.duckdb.backend import _resolve_project_path  # noqa: E402
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId  # noqa: E402
 from ghsci.storage.project_lifecycle import ProjectLifecycle  # noqa: E402
 from ghsci.testing.synthetic import seed_synthetic_city  # noqa: E402
-from ghsci_server.migrate import MigrationError, migrate_project  # noqa: E402
+from ghsci_server.migrate import (  # noqa: E402
+    MigrationError,
+    _plane_projects,
+    migrate_project,
+)
+from ghsci_server.storage_postgres.project_anchor import ensure_anchor  # noqa: E402
 from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
 from tests._support.grid import write_grid, write_layer  # noqa: E402
 from tests._support.indicator_results import (  # noqa: E402
@@ -151,8 +157,6 @@ def test_a_seeded_city_migrates_and_its_digests_agree(
 def test_an_older_project_moves_without_grid_rows(tmp_path: Path, target: Any) -> None:
     """A file the previous release wrote last (migration 0019) holds the grid's values
     as rows. None arrives, and without loader manifests the project asks for a run."""
-    import duckdb
-
     deployment = _deployment(tmp_path)
     backend = DuckdbBackend(deployment)
     project_id = ProjectId(uuid4())
@@ -167,6 +171,17 @@ def test_an_older_project_moves_without_grid_rows(tmp_path: Path, target: Any) -
         _grid_values_as_rows(connection, list(squares.values()))
     finally:
         connection.close()
+
+    # A refused move changes nothing: opening the file to copy it would upgrade it.
+    file = _resolve_project_path(deployment, project_id)
+    before = file.read_bytes()
+    with target._connections.unit_of_work(), target._connections.connection() as conn:
+        ensure_anchor(conn, _plane_projects(deployment)[project_id])
+    with pytest.raises(MigrationError, match="already exists"):
+        migrate_project(deployment, target, project_id, report=lambda _: None)
+    assert file.read_bytes() == before
+    with target._connections.connection() as conn:
+        conn.execute("DELETE FROM projects")
 
     copied = migrate_project(deployment, target, project_id, report=lambda _: None)
 
@@ -251,7 +266,10 @@ def small_city(tmp_path: Path) -> Any:
     a, b = write_grid(project, {"a": (0, 0), "b": (0, 1)}).values()
     write_layer(project, PEOPLE, {a: 10.0, b: None})
     result = complete_on_grid(
-        project, open_set(project).id, {a: 0.1 + 0.2, b: 4.0}, {b: "suspect"}
+        project,
+        open_set(project, network_mode="walking").id,
+        {a: 0.1 + 0.2, b: 4.0},
+        {b: "suspect"},
     )
     publish(project, result)
     _seed_global_project(backend, project_id)
@@ -313,8 +331,11 @@ def test_a_move_refuses_a_layer_it_cannot_read(
     else:
         file.unlink()
 
-    name = PEOPLE if layer == PEOPLE else "population_per_sqkm"
-    with pytest.raises(MigrationError, match=f"{name}.*{file.name}.* {damage}"):
+    # A result is named with its travel mode: only a run of that mode makes it again.
+    name = PEOPLE if layer == PEOPLE else r"population_per_sqkm \(walking\)"
+    with pytest.raises(
+        MigrationError, match=f"{name}.*{file.name}.* {damage}.*or clear its results"
+    ):
         migrate_project(deployment, target, project_id, report=lambda _: None)
 
     with target._connections.connection() as conn:
@@ -369,7 +390,7 @@ def test_an_unknown_project_fails_before_touching_the_target(
     deployment, _, _ = duckdb_city
     missing = ProjectId(uuid4())
 
-    with pytest.raises(MigrationError, match="no database file"):
+    with pytest.raises(MigrationError, match="not in the control plane"):
         migrate_project(deployment, target, missing, report=lambda _: None)
     with target._connections.connection() as conn:
         (projects,) = conn.execute("SELECT count(*) FROM projects").fetchone()
@@ -386,8 +407,6 @@ def test_layer_srids_resolve_the_network_metric_crs(duckdb_city: Any) -> None:
     import json
     import shutil
 
-    import duckdb as _duckdb
-
     from ghsci_server.migrate import _Source
 
     deployment, project_id, _ = duckdb_city
@@ -396,7 +415,7 @@ def test_layer_srids_resolve_the_network_metric_crs(duckdb_city: Any) -> None:
     doctored = _resolve_project_path(deployment, doctored_id)
     doctored.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(original, doctored)
-    con = _duckdb.connect(str(doctored))
+    con = duckdb.connect(str(doctored))
     try:
         # The feature table carries an RTREE index; modifying the table needs
         # the extension that owns it, same as every real writer loads it.
@@ -441,8 +460,6 @@ def test_a_retired_indicator_slug_does_not_break_the_generation_copy(
     source is perfectly valid and only the target disagrees. It was found on
     hpc4ai, mid-cutover, with the API already stopped.
     """
-
-    import duckdb
 
     import ghsci.indicators.builtins  # noqa: F401 - registers the catalog
 
@@ -578,10 +595,15 @@ def test_a_project_file_absent_from_the_plane_is_refused_before_any_write(
     orphan = ProjectId(uuid4())
     backend.open_project_backend(orphan)
     backend.close()
-    assert _resolve_project_path(deployment, orphan).is_file()
+    file = _resolve_project_path(deployment, orphan)
+    connection = duckdb.connect(str(file))
+    _back_to_0019(connection)
+    connection.close()
+    before = file.read_bytes()
 
     with pytest.raises(MigrationError, match="not in the control plane"):
         migrate_project(deployment, target, orphan, report=lambda _: None)
+    assert file.read_bytes() == before
     with target._connections.connection() as conn:  # noqa: SLF001
         (anchors,) = conn.execute("SELECT count(*) FROM projects").fetchone()
     assert anchors == 0

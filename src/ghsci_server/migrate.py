@@ -75,6 +75,7 @@ from ghsci.orchestration.rasters import publish_rasters
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.spatial._publish import durable_replace
 from ghsci.spatial.grid_file import read_grid_file
+from ghsci.spatial.snapshots import result_name
 from ghsci.storage.duckdb.backend import (
     _PROJECT_MIGRATIONS,
     DuckdbBackend,
@@ -244,14 +245,22 @@ class _Source:
     def grid_layers(self, known_slugs: list[str]) -> list[_Layer]:
         """Every grid layer a copied row names."""
         rows = self._project.execute(
-            "SELECT attribute_key, NULL, digest, grid_digest FROM curated.grid_input "
-            "UNION ALL "
-            "SELECT indicator_slug, id, grid_layer_digest, grid_digest "
+            "SELECT attribute_key, NULL, digest, grid_digest, NULL "
+            "FROM curated.grid_input UNION ALL "
+            "SELECT indicator_slug, id, grid_layer_digest, grid_digest, network_mode "
             "FROM curated.indicator_result_set WHERE grid_layer_digest IS NOT NULL "
             "AND list_contains(?::VARCHAR[], indicator_slug) ORDER BY 1, 2",
             [known_slugs],
         ).fetchall()
-        return [_Layer(*row) for row in rows]
+        return [
+            _Layer(
+                name if result_set is None else result_name(name, mode),
+                result_set,
+                digest,
+                grid,
+            )
+            for name, result_set, digest, grid, mode in rows
+        ]
 
     def layer_srids(self) -> dict[str, int]:
         """``type_slug -> SRID`` for the feature copy.
@@ -450,7 +459,7 @@ def _unreadable(layer: _Layer, problem: str) -> MigrationError:
     return MigrationError(
         f"the grid layer {layer.name!r}, grid/{layer.digest}.tif, is {problem}. Open "
         "the project in the desktop app, repair it in Settings, Maintenance, run it "
-        "again, and re-run this"
+        "again, or clear its results there, and re-run this"
     )
 
 
@@ -563,23 +572,24 @@ def migrate_project(
     # Before the source opens: the plane's one-time import needs the global
     # DuckDB file read-write, which a read-only open in this process forbids.
     record = _plane_projects(deployment).get(project_id)
+    connections = target._connections  # noqa: SLF001 - same edition
+    # Both refusals come before the source opens, which may upgrade it.
+    with connections.connection() as probe:
+        exists = probe.execute(
+            "SELECT 1 FROM projects WHERE id = %s", (str(project_id),)
+        ).fetchone()
+    if exists:
+        raise MigrationError(
+            f"project {project_id} already exists on the target. Refusing to "
+            "overwrite: delete it there first (through the API's own project "
+            "deletion) and re-run."
+        )
+    if record is None:
+        raise MigrationError(
+            f"project {project_id} is not in the control plane's projects "
+            "(deleted, or created on another deployment?)"
+        )
     with _open_source(deployment, project_id) as source:
-        connections = target._connections  # noqa: SLF001 - same edition
-        with connections.connection() as probe:
-            exists = probe.execute(
-                "SELECT 1 FROM projects WHERE id = %s", (str(project_id),)
-            ).fetchone()
-        if exists:
-            raise MigrationError(
-                f"project {project_id} already exists on the target. Refusing to "
-                "overwrite: delete it there first (through the API's own project "
-                "deletion) and re-run."
-            )
-        if record is None:
-            raise MigrationError(
-                f"project {project_id} is not in the control plane's projects "
-                "(deleted, or created on another deployment?)"
-            )
         srids = source.layer_srids()
         # The registry-synced tables are skipped by the copy because the app
         # syncs them itself — at STARTUP, which by definition has not happened
