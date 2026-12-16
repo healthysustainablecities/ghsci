@@ -641,6 +641,9 @@
 	"maintenance_description": "Comprueba, restablece o elimina los datos de este proyecto.",
 	"maintenance_integrity": "Integridad de los datos curados",
 	"maintenance_integrity_failed": "No se ha podido auditar la integridad de los datos curados.",
+	"maintenance_layer_damaged": "archivo dañado",
+	"maintenance_layer_missing": "falta el archivo",
+	"maintenance_layer_other_grid": "calculada en otra cuadrícula",
 	"maintenance_no_repairable": "No se han encontrado problemas reparables.",
 	"maintenance_no_results": "No hay resultados calculados de indicadores que eliminar.",
 	"maintenance_nothing_built": "Aún no se ha construido nada: no hay nada que restablecer.",
@@ -650,7 +653,7 @@
 	"maintenance_open_project_reset": "Abre primero un proyecto para restablecer sus datos.",
 	"maintenance_page_title": "Mantenimiento — GHSCI",
 	"maintenance_repair_confirm": "Reparar",
-	"maintenance_repair_confirm_description": "Retira las filas de observaciones y relaciones que apuntan a elementos retirados. NO reconstruye los huecos de cobertura de las coropletas: vuelve a aplicar el proyecto para regenerar los valores de referencia. No se puede deshacer.",
+	"maintenance_repair_confirm_description": "Retira las filas de observaciones y relaciones que apuntan a elementos retirados y elimina los archivos dañados de las capas de la cuadrícula. NO reconstruye los huecos de cobertura de las coropletas: vuelve a aplicar el proyecto para regenerar los valores de referencia y esas capas. No se puede deshacer.",
 	"maintenance_repair_confirm_title": "¿Reparar la integridad de los datos curados?",
 	"maintenance_repair_failed": "No se ha podido reparar la integridad de los datos curados.",
 	"maintenance_repair_rows": [
@@ -658,8 +661,8 @@
 			"declarations": ["input count", "local countPlural = count: plural"],
 			"selectors": ["countPlural"],
 			"match": {
-				"countPlural=one": "Reparar {count} fila",
-				"countPlural=other": "Reparar {count} filas"
+				"countPlural=one": "Reparar {count} problema",
+				"countPlural=other": "Reparar {count} problemas"
 			}
 		}
 	],
@@ -682,6 +685,8 @@
 	"maintenance_retired_relationships": "Relaciones con extremos retirados",
 	"maintenance_run_check": "Ejecuta una comprobación para auditar las filas de elementos retirados y la cobertura de las coropletas.",
 	"maintenance_this_project": "este proyecto",
+	"maintenance_unreadable_layers": "Capas de la cuadrícula que no se pueden leer",
+	"maintenance_unreadable_layers_hint": "Reparar elimina los archivos dañados. Después, vuelve a ejecutar el proyecto para generar estas capas.",
 	"map_behavior_description": "Controles de cómo responde la geometría del mapa cuando lo desplazas o haces zoom.",
 	"map_behavior_title": "Comportamiento del mapa",
 	"map_card_updating": "Este valor se está actualizando.",

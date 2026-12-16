@@ -9207,6 +9207,13 @@
             },
             "type": "array",
             "title": "Choropleth Coverage"
+          },
+          "unreadable_grid_layers": {
+            "items": {
+              "$ref": "#/components/schemas/UnreadableGridLayer"
+            },
+            "type": "array",
+            "title": "Unreadable Grid Layers"
           }
         },
         "additionalProperties": false,
@@ -9214,10 +9221,11 @@
         "required": [
           "current_observations_on_retired_features",
           "current_relationships_with_retired_endpoints",
-          "choropleth_coverage"
+          "choropleth_coverage",
+          "unreadable_grid_layers"
         ],
         "title": "CuratedIntegrityAudit",
-        "description": "Canonical dependent-row integrity report for one project backend."
+        "description": "What a project's stored data lacks: dependent rows of retired features, values\nof current ones, and files of the grid's layers."
       },
       "CurrentRegionResponse": {
         "properties": {
@@ -15500,6 +15508,31 @@
           "items"
         ],
         "title": "UiLanguagesResponse"
+      },
+      "UnreadableGridLayer": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "problem": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "damaged",
+              "other_grid"
+            ],
+            "title": "Problem"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "problem"
+        ],
+        "title": "UnreadableGridLayer",
+        "description": "A layer of the grid whose values cannot be read (ADR 0028, decision 12)."
       },
       "UploadProfileInfo": {
         "properties": {

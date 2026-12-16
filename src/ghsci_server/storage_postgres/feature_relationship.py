@@ -235,6 +235,21 @@ class PostgresFeatureRelationshipRepository:
             found.update({start + int(idx) - 1: str(rid) for idx, rid in rows})
         return found
 
+    def count_current_for_retired_features(self) -> int:
+        with self._connections.connection() as conn:
+            row = conn.execute(
+                "SELECT count(*) FROM feature_relationship r "
+                "JOIN feature p ON p.project_id = r.project_id "
+                "  AND p.id = r.parent_feature_id "
+                "JOIN feature c ON c.project_id = r.project_id "
+                "  AND c.id = r.child_feature_id "
+                "WHERE r.project_id = %s AND r.is_current "
+                "AND r.scenario_id IS NULL "
+                "AND NOT (p.is_current AND c.is_current)",
+                (self._project_id,),
+            ).fetchone()
+        return int(row[0]) if row else 0
+
     def retire_current_for_retired_features(self) -> int:
         """Retire baseline edges with a retired endpoint. The generations of what was
         retired move with it: an unbumped retirement leaves every digest of those edges

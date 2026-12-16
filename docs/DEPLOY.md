@@ -1926,6 +1926,7 @@ Switching does not have to mean starting over. With the API **stopped**:
 python -m ghsci_server.migrate --data-dir /opt/ghsci/data \
     --dsn "$GHSCI_STORAGE__DSN" --all
 # or --project <id>, repeatable. The DSN is the owner/maintenance one, never ghsci_app.
+# Add --target-data-dir <folder> when the server's data folder is not --data-dir.
 ```
 
 It lists projects from the SQLite control plane (`global.sqlite`, the same
@@ -1934,8 +1935,16 @@ legacy DuckDB projects), writes each project's anchor row on the target, and
 copies every project-scoped table, ids preserved so foreign keys survive, one
 transaction per project. The source is
 opened read-only — the tool cannot damage what it migrates from, and the open
-itself refuses to run while the API still holds the files. Artifacts do not
-move: both editions resolve them under the same `data_dir`.
+itself refuses to run while the API still holds the files.
+
+The values on the grid are files, `data/artifacts/<project>/grid/`, and they are
+data. The tool checks each one the project uses against its digest, and copies it
+when the server has another data folder. A missing or damaged file stops the move
+of that project, by name, and nothing of it stays on the server: open the project
+on the desktop, repair it in Settings, Maintenance, run it again, and repeat the
+move. The map's records are made on the server at the end. With another data folder,
+copy `global.sqlite`, the uploads and the report files there yourself: nothing else
+is copied.
 
 Verification is built in and is not a row count: after the copy, the tool
 computes the repositories' own content digests on BOTH engines — the same

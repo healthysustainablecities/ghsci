@@ -9,7 +9,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from operator import attrgetter
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Protocol
 
 import numpy as np
 
@@ -39,6 +39,8 @@ if TYPE_CHECKING:
     from ghsci.storage.interfaces.backend import ProjectBackend
 
 _GRID = "grid_cell"
+
+LayerProblem = Literal["missing", "damaged", "other_grid"]
 
 
 @dataclass(frozen=True)
@@ -292,6 +294,26 @@ class GridLayers:
             {"indicator_slug": result_set.indicator_slug},
         )
 
+    def problem(self, digest: str, grid_digest: str | None) -> LayerProblem | None:
+        """Why the layer ``digest`` of the grid ``grid_digest`` cannot be read; ``None``
+        when it can. Opens the file."""
+        grid = self._records.grid()
+        if grid is None or grid.grid_digest != grid_digest:
+            return "other_grid"
+        if not self._is_there(grid, digest, grid_digest) or self._directory is None:
+            return "missing"
+        try:
+            read_grid_file(self._directory / f"{digest}.tif", grid_digest, digest)
+        except OSError:
+            return "damaged"
+        return None
+
+    def remove(self, digest: str) -> None:
+        """Remove a damaged file: the phase that recorded it is then out of date, and
+        the ordinary run makes it again."""
+        if self._directory is not None:
+            (self._directory / f"{digest}.tif").unlink(missing_ok=True)
+
     def _read(
         self,
         layer: Callable[[], tuple[str, str] | None],
@@ -328,7 +350,7 @@ class GridLayers:
         else:
             why = (
                 f"{name} cannot be read from its file, grid/{path.name}. If the file "
-                "is damaged, remove it from the project's artifacts and run "
+                "is damaged, repair the project in Settings, Maintenance, and run "
                 f"{again} again"
             )
         raise GridLayerUnavailable(why, context=context) from unreadable

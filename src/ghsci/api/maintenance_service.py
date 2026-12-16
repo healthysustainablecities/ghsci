@@ -26,7 +26,7 @@ import shutil
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -36,6 +36,8 @@ from ghsci.api.layers_service import choropleth_values
 from ghsci.loaders.pins import dataset_name
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.spatial.layer_registry import LAYER_REGISTRY
+from ghsci.spatial.snapshots import published_result_sets, result_name
+from ghsci.storage.grid_layers import LayerProblem
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
 from ghsci.storage.interfaces.cache_catalog import CacheCatalogRepository
@@ -73,7 +75,7 @@ _CATEGORY_LABELS: dict[str, str] = {
     "downloads": "Downloaded sources",
     "scratch": "Temporary files",
     "staging": "Upload staging",
-    "artifacts": "Derived artifacts",
+    "artifacts": "Project files",
     "project_dbs": "Project databases",
     "uploads": "Uploaded files",
     "lineage": "Lineage logs",
@@ -161,14 +163,27 @@ class ChoroplethCoverageIssue(BaseModel):
     features_missing_current_value: int
 
 
+class UnreadableGridLayer(BaseModel):
+    """A layer of the grid whose values cannot be read (ADR 0028, decision 12)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    """An input's key, or a result's indicator and travel mode."""
+    problem: LayerProblem
+    """Repair removes a ``damaged`` file; the next run makes every one again."""
+
+
 class CuratedIntegrityAudit(BaseModel):
-    """Canonical dependent-row integrity report for one project backend."""
+    """What a project's stored data lacks: dependent rows of retired features, values
+    of current ones, and files of the grid's layers."""
 
     model_config = ConfigDict(extra="forbid")
 
     current_observations_on_retired_features: int
     current_relationships_with_retired_endpoints: int
     choropleth_coverage: list[ChoroplethCoverageIssue]
+    unreadable_grid_layers: list[UnreadableGridLayer]
 
 
 # ---- Reset manifest -------------------------------------------------
@@ -567,25 +582,33 @@ def storage_usage(deployment: DeploymentConfig | None) -> StorageUsage:
     return StorageUsage(categories=categories, total_bytes=total, warnings=warnings)
 
 
-# ---- Curated integrity (unchanged) ----------------------------------
+# ---- Curated integrity ----------------------------------------------
+
+
+def _unreadable_layers(
+    project_backend: ProjectBackend,
+) -> list[tuple[str, str, LayerProblem]]:
+    """(name, digest, problem) of every input and current result of the grid that
+    cannot be read."""
+    layers = project_backend.grid_layers
+    named = [
+        (key, row.digest, row.grid_digest)
+        for key in layers.keys()
+        if (row := layers.input(key)) is not None
+    ] + [
+        (result_name(s.indicator_slug, s.network_mode), digest, s.grid_digest)
+        for s in published_result_sets(project_backend)
+        if (digest := s.grid_layer_digest) is not None
+    ]
+    return [
+        (name, digest, problem)
+        for name, digest, grid in named
+        if (problem := layers.problem(digest, grid)) is not None
+    ]
 
 
 def audit_curated_integrity(project_backend: ProjectBackend) -> CuratedIntegrityAudit:
-    """Audit canonical dependent rows for one project backend."""
-    con = cast(Any, project_backend)._con  # noqa: SLF001 - project maintenance surface.
-    obs_bad = con.execute(
-        "SELECT COUNT(*) FROM curated.observation o "
-        "LEFT JOIN curated.feature f ON f.id = o.feature_id "
-        "WHERE o.is_current = TRUE AND (f.id IS NULL OR f.is_current = FALSE)"
-    ).fetchone()[0]
-    rel_bad = con.execute(
-        "SELECT COUNT(*) FROM curated.feature_relationship r "
-        "LEFT JOIN curated.feature p ON p.id = r.parent_feature_id "
-        "LEFT JOIN curated.feature c ON c.id = r.child_feature_id "
-        "WHERE r.is_current = TRUE AND r.scenario_id IS NULL "
-        "AND (p.id IS NULL OR p.is_current = FALSE "
-        "     OR c.id IS NULL OR c.is_current = FALSE)"
-    ).fetchone()[0]
+    """Audit one project's stored rows and grid layers; every layer is opened."""
     coverage: list[ChoroplethCoverageIssue] = []
     for type_slug, style in LAYER_REGISTRY.items():
         attr = style.choropleth_attribute
@@ -609,18 +632,30 @@ def audit_curated_integrity(project_backend: ProjectBackend) -> CuratedIntegrity
                 )
             )
     return CuratedIntegrityAudit(
-        current_observations_on_retired_features=int(obs_bad),
-        current_relationships_with_retired_endpoints=int(rel_bad),
+        current_observations_on_retired_features=(
+            project_backend.observation.count_current_for_retired_features()
+        ),
+        current_relationships_with_retired_endpoints=(
+            project_backend.feature_relationship.count_current_for_retired_features()
+        ),
         choropleth_coverage=coverage,
+        unreadable_grid_layers=[
+            UnreadableGridLayer(name=name, problem=problem)
+            for name, _, problem in _unreadable_layers(project_backend)
+        ],
     )
 
 
 def repair_curated_integrity(project_backend: ProjectBackend) -> CuratedIntegrityAudit:
-    """Retire invalid current dependent rows, then return a fresh audit.
+    """Retire invalid current dependent rows and remove the damaged files of grid
+    layers, then return a fresh audit.
 
     This intentionally does not guess-remap values. Projects with choropleth
     coverage issues should be rebuilt so loaders re-emit authoritative values.
     """
+    for _, digest, problem in _unreadable_layers(project_backend):
+        if problem == "damaged":
+            project_backend.grid_layers.remove(digest)
     project_backend.observation.retire_current_for_retired_features()
     project_backend.feature_relationship.retire_current_for_retired_features()
     return audit_curated_integrity(project_backend)
@@ -674,8 +709,8 @@ def clear_indicator_results(
     backend: GlobalBackend, plane: SqliteControlPlane, ids: list[ProjectId] | None
 ) -> int:
     """Delete the indicator results of the projects ``ids`` (every project for
-    ``None``), keeping their features and config. Returns the result-set count
-    removed.
+    ``None``), and the grid layers and map records that held them, keeping their
+    features and config. Returns the result-set count removed.
 
     The projection must not keep promising results the storage no longer holds:
     the indicator phase and every phase built on it go stale first, so the next
@@ -695,10 +730,43 @@ def clear_indicator_results(
             now=now,
             reason="results_deleted",
         )
-    return sum(backend.delete_indicator_results(pid) for pid in targets)
+    removed = 0
+    for pid in targets:
+        if count := backend.delete_indicator_results(pid):
+            removed += count
+            lifecycle = backend.project_lifecycle
+            if lifecycle is not None:
+                _prune_layers(
+                    backend.open_project_backend(pid),
+                    lifecycle.artifacts_dir(pid),
+                    dry_run=False,
+                )
+    return removed
 
 
 # ---- Per-project disk reclaim (retention + tiles) ---------------------------
+
+
+def _prune_layers(
+    project_backend: ProjectBackend, artifacts: Path, *, dry_run: bool
+) -> int:
+    """Remove the map's superseded records and links, then the grid files nothing
+    names any more; the bytes the first freed."""
+    from ghsci.orchestration.rasters import (
+        current_raster_keys,
+        prune_rasters,
+        recorded_layers,
+    )
+
+    freed = prune_rasters(
+        artifacts, current_raster_keys(project_backend), dry_run=dry_run
+    )
+    if not dry_run:
+        try:
+            project_backend.grid_layers.prune(recorded_layers(artifacts))
+        except Exception:  # noqa: BLE001 - the rest is still worth reclaiming
+            _log.exception("superseded grid layers not removed")
+    return freed
 
 
 class ProjectReclaimReport(BaseModel):
@@ -747,11 +815,6 @@ def reclaim_project_space(
     """
     from ghsci.api.map_generation import resolve_current_map_generation
     from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
-    from ghsci.orchestration.rasters import (
-        current_raster_keys,
-        prune_rasters,
-        recorded_layers,
-    )
     from ghsci.spatial.pmtiles import prune_tile_generations
 
     pid = ProjectId(project_id)
@@ -761,17 +824,7 @@ def reclaim_project_space(
     )
 
     artifacts = backend.project_lifecycle.artifacts_dir(pid)
-    raster_bytes = prune_rasters(
-        artifacts,
-        current_raster_keys(project_backend),
-        dry_run=dry_run,
-    )
-
-    if not dry_run:
-        try:
-            project_backend.grid_layers.prune(recorded_layers(artifacts))
-        except Exception:  # noqa: BLE001 - the rest is still worth reclaiming
-            _log.exception("superseded grid layers not removed")
+    raster_bytes = _prune_layers(project_backend, artifacts, dry_run=dry_run)
 
     tile_dirs = 0
     tile_bytes = 0

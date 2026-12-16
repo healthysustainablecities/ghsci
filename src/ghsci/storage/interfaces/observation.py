@@ -106,6 +106,11 @@ class ObservationRepository(Protocol):
         """
         ...
 
+    def count_current_for_retired_features(self) -> int:
+        """How many current observations ``retire_current_for_retired_features`` would
+        retire."""
+        ...
+
     def retire_current_for_retired_features(self) -> int:
         """Retire current observations whose feature is no longer current;
         returns the number retired (0 == the zero-orphan invariant holds).

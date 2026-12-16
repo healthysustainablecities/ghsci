@@ -100,6 +100,11 @@ class FeatureRelationshipRepository(Protocol):
         (checked by walking the base containment edges).
         """
 
+    def count_current_for_retired_features(self) -> int:
+        """How many relationships ``retire_current_for_retired_features`` would
+        retire."""
+        ...
+
     def retire_current_for_retired_features(self) -> int:
         """Retire current relationships with retired endpoints; returns the
         number retired (0 == the zero-orphan invariant holds). Audit path —

@@ -26,6 +26,10 @@ import pytest
 pytest.importorskip("psycopg", reason="the server extra is not installed")
 
 from ghsci.indicators.registry import indicator_registry  # noqa: E402
+from ghsci.orchestration.rasters import (  # noqa: E402
+    attribute_raster_key,
+    raster_files,
+)
 from ghsci.settings.deployment import DeploymentConfig  # noqa: E402
 from ghsci.storage.duckdb import DuckdbBackend  # noqa: E402
 from ghsci.storage.duckdb.backend import _resolve_project_path  # noqa: E402
@@ -33,13 +37,18 @@ from ghsci.storage.ids import ConfigSnapshotId, ProjectId  # noqa: E402
 from ghsci.storage.project_lifecycle import ProjectLifecycle  # noqa: E402
 from ghsci.testing.synthetic import seed_synthetic_city  # noqa: E402
 from ghsci_server.migrate import MigrationError, migrate_project  # noqa: E402
-from ghsci_server.storage_postgres.project_backend import (  # noqa: E402
-    PostgresProjectBackend,
-)
 from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
-from tests._support.grid import write_grid  # noqa: E402
+from tests._support.grid import write_grid, write_layer  # noqa: E402
+from tests._support.indicator_results import (  # noqa: E402
+    complete_on_grid,
+    open_set,
+    publish,
+    stored_flags,
+)
 
 pytestmark = pytest.mark.integration
+
+PEOPLE = "population_total"
 
 
 def _deployment(home: Path) -> DeploymentConfig:
@@ -96,7 +105,8 @@ def target(tmp_path: Path) -> Any:
 
     worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
     schema = f"ghsci_mig_{worker}_{abs(hash(str(tmp_path))) % 10**8}"
-    handle = PostgresBackend(dsn=dsn, schema=schema)
+    server = DeploymentConfig(storage={"data_dir": str(tmp_path / "server")})
+    handle = PostgresBackend(dsn=dsn, schema=schema, deployment=server)
     try:
         yield handle
     finally:
@@ -127,14 +137,6 @@ def test_a_seeded_city_migrates_and_its_digests_agree(
     project = target.open_project_backend(project_id)
     grid = project.feature.list_current_features(feature_type_slug="grid_cell")
     assert len(grid) == counts["grid_cells"]
-    # The layers' files are the operator's to copy: with them, their records serve.
-    with_files = PostgresProjectBackend(
-        target._connections,
-        project_id,
-        grid_dir=ProjectLifecycle(deployment).grid_dir(project_id),
-    )
-    values = with_files.grid_layers.values("population_total")
-    assert len(values) == counts["grid_cells"]
     # sample_point survived the SRID stamping with its metric CRS intact.
     with target._connections.connection() as conn:
         (srid,) = conn.execute(
@@ -235,6 +237,92 @@ def _grid_values_as_rows(connection: Any, squares: list[Any]) -> None:
         "INSERT INTO catalog.loader_output_manifest (ingestion_run_id, "
         "integration_role) SELECT id, 'raster_grid' FROM catalog.ingestion_run LIMIT 1"
     )
+
+
+@pytest.fixture
+def small_city(tmp_path: Path) -> Any:
+    """Two squares with their people, and a published result on them."""
+    deployment = _deployment(tmp_path / "desktop")
+    backend = DuckdbBackend(deployment)
+    project_id = ProjectId(uuid4())
+    project = backend.open_project_backend(project_id)
+    project.indicator_catalog.sync(indicator_registry.to_manifest())
+    a, b = write_grid(project, {"a": (0, 0), "b": (0, 1)}).values()
+    write_layer(project, PEOPLE, {a: 10.0, b: None})
+    result = complete_on_grid(
+        project, open_set(project).id, {a: 0.1 + 0.2, b: 4.0}, {b: "suspect"}
+    )
+    publish(project, result)
+    _seed_global_project(backend, project_id)
+    layers = project.grid_layers
+    stored = {
+        "people": layers.values(PEOPLE, include_nulls=True),
+        "result": layers.result_values(result),
+        "flags": stored_flags(project, result),
+    }
+    grid = backend.project_lifecycle.grid_dir(project_id)
+    digests = {PEOPLE: layers.digest(PEOPLE), "result": result.grid_layer_digest}
+    backend.close()
+    return deployment, project_id, result.id, stored, grid, digests
+
+
+def test_the_move_brings_the_grid_files(small_city: Any, target: Any) -> None:
+    """Into a server with another data folder: every value reads there, and the map
+    draws."""
+    deployment, project_id, result_id, stored, grid, digests = small_city
+    (grid / f"{'0' * 64}.tif").write_bytes(b"named by no row")
+
+    migrate_project(deployment, target, project_id, report=lambda _: None)
+
+    project = target.open_project_backend(project_id)
+    result = project.indicator_result.get_result_set(result_id)
+    layers = project.grid_layers
+    assert layers.values(PEOPLE, include_nulls=True) == stored["people"]
+    assert layers.result_values(result) == stored["result"]
+    assert stored_flags(project, result) == stored["flags"]
+    moved = target.project_lifecycle.grid_dir(project_id)
+    assert moved != grid
+    assert {p.stem for p in moved.iterdir()} == set(digests.values())
+    key = attribute_raster_key(project, PEOPLE)
+    assert raster_files(moved.parent, key) is not None
+
+
+@pytest.mark.parametrize("damage", ["damaged", "missing"])
+@pytest.mark.parametrize("layer", [PEOPLE, "result"])
+def test_a_move_refuses_a_layer_it_cannot_read(
+    small_city: Any, target: Any, layer: str, damage: str
+) -> None:
+    """By name, and it leaves no project and no file behind."""
+    deployment, project_id, _, _, grid, digests = small_city
+    file = grid / f"{digests[layer]}.tif"
+    content = file.read_bytes()
+    if damage == "damaged":
+        file.write_bytes(content[:-100])
+    else:
+        file.unlink()
+
+    name = PEOPLE if layer == PEOPLE else "population_per_sqkm"
+    with pytest.raises(MigrationError, match=f"{name}.*{file.name}.* {damage}"):
+        migrate_project(deployment, target, project_id, report=lambda _: None)
+
+    with target._connections.connection() as conn:
+        (projects,) = conn.execute("SELECT count(*) FROM projects").fetchone()
+    assert projects == 0
+    assert not target.project_lifecycle.grid_dir(project_id).exists()
+    file.write_bytes(content)
+    migrate_project(deployment, target, project_id, report=lambda _: None)
+
+
+def test_a_move_inside_one_folder_copies_nothing(small_city: Any, target: Any) -> None:
+    deployment, project_id, _, _, grid, _ = small_city
+    before = {p: p.stat().st_mtime_ns for p in grid.iterdir()}
+    target.project_lifecycle = ProjectLifecycle(deployment)
+
+    migrate_project(deployment, target, project_id, report=lambda _: None)
+
+    assert {p: p.stat().st_mtime_ns for p in grid.iterdir()} == before
+    layers = target.open_project_backend(project_id).grid_layers
+    assert layers.digest(PEOPLE) is not None
 
 
 def test_migration_refuses_an_existing_target_project(

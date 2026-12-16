@@ -223,6 +223,14 @@ class DuckdbObservationRepository:
 
         return ids
 
+    def count_current_for_retired_features(self) -> int:
+        row = self._con.execute(
+            "SELECT count(*) FROM curated.observation WHERE is_current = TRUE "
+            "AND feature_id NOT IN "
+            "(SELECT id FROM curated.feature WHERE is_current = TRUE)"
+        ).fetchone()
+        return int(row[0]) if row else 0
+
     def retire_current_for_retired_features(self) -> int:
         """Retire current observations whose feature row is no longer current;
         returns the count (0 == zero-orphan invariant holds). The generations of what

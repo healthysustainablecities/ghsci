@@ -698,6 +698,9 @@
 	"maintenance_description": "Check, reset or delete this project's data.",
 	"maintenance_integrity": "Curated integrity",
 	"maintenance_integrity_failed": "Could not audit curated integrity.",
+	"maintenance_layer_damaged": "damaged file",
+	"maintenance_layer_missing": "missing file",
+	"maintenance_layer_other_grid": "computed on another grid",
 	"maintenance_no_repairable": "No repairable issues found.",
 	"maintenance_no_results": "No computed indicator results to delete.",
 	"maintenance_nothing_built": "Nothing built yet — nothing to reset.",
@@ -707,7 +710,7 @@
 	"maintenance_open_project_reset": "Open a project first to reset its data.",
 	"maintenance_page_title": "Maintenance — GHSCI",
 	"maintenance_repair_confirm": "Repair",
-	"maintenance_repair_confirm_description": "Retires observation and relationship rows that point at retired features. This does NOT rebuild choropleth coverage gaps — re-apply the project to regenerate authoritative values. This cannot be undone.",
+	"maintenance_repair_confirm_description": "Retires observation and relationship rows that point at retired features, and removes the damaged files of grid layers. This does NOT rebuild choropleth coverage gaps — re-apply the project to regenerate authoritative values and those layers. This cannot be undone.",
 	"maintenance_repair_confirm_title": "Repair curated integrity?",
 	"maintenance_repair_failed": "Could not repair curated integrity.",
 	"maintenance_repair_rows": [
@@ -715,8 +718,8 @@
 			"declarations": ["input count", "local countPlural = count: plural"],
 			"selectors": ["countPlural"],
 			"match": {
-				"countPlural=one": "Repair {count} row",
-				"countPlural=other": "Repair {count} rows"
+				"countPlural=one": "Repair {count} problem",
+				"countPlural=other": "Repair {count} problems"
 			}
 		}
 	],
@@ -739,6 +742,8 @@
 	"maintenance_retired_relationships": "Relationships with retired endpoints",
 	"maintenance_run_check": "Run a check to audit retired-feature rows and choropleth coverage.",
 	"maintenance_this_project": "this project",
+	"maintenance_unreadable_layers": "Grid layers that cannot be read",
+	"maintenance_unreadable_layers_hint": "Repair removes the damaged files. Then run the project again to make these layers.",
 	"map_behavior_description": "Controls that affect how map geometry responds while you pan and zoom.",
 	"map_behavior_title": "Map behavior",
 	"map_card_updating": "This value is being updated.",

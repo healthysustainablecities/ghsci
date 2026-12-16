@@ -373,6 +373,74 @@ def test_a_lost_result_comes_back_when_a_run_goes_badly(
         assert _ordinary_run(client, pid) == []
 
 
+def test_a_damaged_layer_is_named_repaired_and_made_again(
+    server: Server, chain: Chain
+) -> None:
+    """A damaged file leaves its phase current, so no run would make it again: the
+    repair removes it, and the ordinary run does the rest."""
+    with server.open() as client:
+        pid = _new_project(client, server.home)
+        _ordinary_run(client, pid)
+        integrity = f"/api/v1/projects/{pid}/curated-integrity"
+
+        def unreadable(response: Any) -> dict[str, str]:
+            assert response.status_code == 200, response.text
+            layers = response.json()["unreadable_grid_layers"]
+            return {layer["name"]: layer["problem"] for layer in layers}
+
+        assert unreadable(client.get(integrity)) == {}
+
+        [heat] = _heat_files(server, client, pid)
+        heat.write_bytes(heat.read_bytes()[:-100])
+        slug = "population_per_sqkm"
+        result = _listed(client, pid, slug)["result_set_id"]
+        project = client.app.state.backend.open_project_backend(  # type: ignore[attr-defined]
+            ProjectId(UUID(pid))
+        )
+        found = project.indicator_result.get_result_set(UUID(result))
+        [lost] = [f for f in _files(server, pid) if f.stem == found.grid_layer_digest]
+        lost.unlink()
+        assert _freshness(client, pid)[DATA] == "current"
+
+        seen = unreadable(client.get(integrity))
+        assert seen[LAYER] == "damaged"
+        assert seen[f"{slug} ({found.network_mode})"] == "missing"
+        others = set(_files(server, pid)) - {heat}
+
+        assert set(unreadable(client.post(f"{integrity}/repair")).values()) == {
+            "missing"
+        }
+        assert set(_files(server, pid)) == others
+        assert _ordinary_run(client, pid) == [DATA, INDICATORS]
+        assert unreadable(client.get(integrity)) == {}
+        assert _heat_files(server, client, pid) == [heat]
+
+
+def test_cleared_results_leave_no_file(server: Server, chain: Chain) -> None:
+    """The rows, the files that held the values and the map's records go together;
+    the inputs and their maps stay."""
+    with server.open() as client:
+        pid = _new_project(client, server.home)
+        _data_preparation(client, pid)
+        root = server.home / "artifacts" / pid
+
+        def on_disk() -> set[str]:
+            return {
+                str(p.relative_to(root))
+                for d in ("grid", "rasters")
+                for p in (root / d).iterdir()
+            }
+
+        prepared = on_disk()
+        _ordinary_run(client, pid)
+        assert on_disk() > prepared
+
+        response = client.delete(f"/api/v1/projects/{pid}/indicator-results")
+
+        assert response.status_code == 204, response.text
+        assert on_disk() == prepared
+
+
 def _listed(client: TestClient, pid: str, slug: str) -> dict[str, Any]:
     items = client.get(f"/api/v1/projects/{pid}/indicators").json()["items"]
     [item] = [i for i in items if i["slug"] == slug]

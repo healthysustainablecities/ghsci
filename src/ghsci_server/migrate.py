@@ -9,9 +9,10 @@ never ``ghsci_app``:
 
 It copies rows, not behaviour: every table the Postgres edition scopes by
 ``project_id`` with row ids preserved so every
-foreign key survives. Artifacts do not move — both editions resolve them under
-the same ``data_dir``, so the files are already where the server edition will
-look for them.
+foreign key survives. The values on the grid are files (ADR 0028): each one a row
+names is checked, and copied when the server's data folder (``--target-data-dir``) is
+another one. No other artifact moves: they are made from the data, and both editions
+look for them under their ``data_dir``.
 
 Why a table-level copy rather than replaying writes through the repositories:
 the ports are the API's surface, and an API deliberately does not expose
@@ -51,23 +52,29 @@ a copy of such a file if you may need the old version. The
 target refuses a project that already exists
 (re-running after a partial failure means deleting the target project first,
 through the API's own deletion, not overwriting); and each project is one
-transaction — there is no state in which half a project is visible.
+transaction — there is no state in which half a project is visible. Its grid files are
+in place before that transaction commits, and go if it does not.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
+from uuid import UUID
 
 import duckdb
 
+from ghsci.orchestration.rasters import publish_rasters
 from ghsci.settings.deployment import DeploymentConfig
+from ghsci.spatial._publish import durable_replace
+from ghsci.spatial.grid_file import read_grid_file
 from ghsci.storage.duckdb.backend import (
     _PROJECT_MIGRATIONS,
     DuckdbBackend,
@@ -83,8 +90,9 @@ from ghsci.storage.duckdb.migrations import (
 from ghsci.storage.duckdb.observation import DuckdbObservationRepository
 from ghsci.storage.duckdb.scenario import DuckdbScenarioRepository
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
-from ghsci.storage.ids import ProjectId
+from ghsci.storage.ids import IndicatorResultSetId, ProjectId
 from ghsci.storage.interfaces.project_config import ProjectRecord
+from ghsci.storage.project_lifecycle import ProjectLifecycle
 from ghsci_server.storage_postgres import PostgresBackend
 from ghsci_server.storage_postgres.backend import _PROJECT_TABLES_CHILD_FIRST
 from ghsci_server.storage_postgres.project_anchor import ensure_anchor
@@ -115,6 +123,15 @@ class MigrationError(RuntimeError):
 # ---------------------------------------------------------------------------
 # source (DuckDB)
 # ---------------------------------------------------------------------------
+
+
+class _Layer(NamedTuple):
+    """One grid layer: an input by its key, or the result set ``result_set``."""
+
+    name: str
+    result_set: UUID | None
+    digest: str
+    grid_digest: str
 
 
 class _Source:
@@ -223,6 +240,18 @@ class _Source:
         )
         while page := cursor.fetchmany(_PAGE_ROWS):
             yield page
+
+    def grid_layers(self, known_slugs: list[str]) -> list[_Layer]:
+        """Every grid layer a copied row names."""
+        rows = self._project.execute(
+            "SELECT attribute_key, NULL, digest, grid_digest FROM curated.grid_input "
+            "UNION ALL "
+            "SELECT indicator_slug, id, grid_layer_digest, grid_digest "
+            "FROM curated.indicator_result_set WHERE grid_layer_digest IS NOT NULL "
+            "AND list_contains(?::VARCHAR[], indicator_slug) ORDER BY 1, 2",
+            [known_slugs],
+        ).fetchall()
+        return [_Layer(*row) for row in rows]
 
     def layer_srids(self) -> dict[str, int]:
         """``type_slug -> SRID`` for the feature copy.
@@ -389,12 +418,59 @@ def _copy_table(
     return total
 
 
+def _copy_layers(layers: list[_Layer], source: Path, target: Path) -> list[Path]:
+    """Check the file of each layer against its digest, copied into ``target`` first
+    unless that is ``source``; the files this added. Raises ``MigrationError``, and
+    leaves none, when one is missing or damaged."""
+    added: list[Path] = []
+    same = source.resolve() == target.resolve()
+    try:
+        for layer in layers:
+            file = source / f"{layer.digest}.tif"
+            place = target / file.name
+            if not file.is_file():
+                raise _unreadable(layer, "missing")
+            if not same and place not in added:
+                target.mkdir(parents=True, exist_ok=True)
+                staged = target / f".{file.name}.tmp"
+                added.append(place)
+                shutil.copyfile(file, staged)
+                durable_replace(staged, place)
+            try:
+                read_grid_file(place, layer.grid_digest, layer.digest)
+            except OSError as error:
+                raise _unreadable(layer, "damaged") from error
+    except BaseException:
+        _remove_layers(added)
+        raise
+    return added
+
+
+def _unreadable(layer: _Layer, problem: str) -> MigrationError:
+    return MigrationError(
+        f"the grid layer {layer.name!r}, grid/{layer.digest}.tif, is {problem}. Open "
+        "the project in the desktop app, repair it in Settings, Maintenance, run it "
+        "again, and re-run this"
+    )
+
+
+def _remove_layers(files: list[Path]) -> None:
+    for file in files:
+        file.unlink(missing_ok=True)
+        file.with_name(f".{file.name}.tmp").unlink(missing_ok=True)
+    for folder in {file.parent for file in files}:
+        if not any(folder.iterdir()):
+            folder.rmdir()
+
+
 # ---------------------------------------------------------------------------
 # verification — the ports' own digests, both sides
 # ---------------------------------------------------------------------------
 
 
-def _verify(source: _Source, target: PostgresBackend) -> list[str]:
+def _verify(
+    source: _Source, target: PostgresBackend, layers: list[_Layer]
+) -> list[str]:
     """Value-level comparison through the repository ports.
 
     These are the digests the cross-backend parity suite already trusts:
@@ -438,6 +514,19 @@ def _verify(source: _Source, target: PostgresBackend) -> list[str]:
                 f"value digest mismatch for ({attribute_key!r}, {slug!r}): "
                 f"{mine} != {theirs}"
             )
+
+    for layer in layers:
+        stored = (
+            pg.grid_layers.digest(layer.name)
+            if layer.result_set is None
+            else pg.indicator_result.get_result_set(
+                IndicatorResultSetId(layer.result_set)
+            ).grid_layer_digest
+        )
+        if layer.digest != stored:
+            problems.append(
+                f"grid layer mismatch for {layer.name!r}: {layer.digest} != {stored}"
+            )
     return problems
 
 
@@ -465,6 +554,10 @@ def migrate_project(
     report: Any = print,
 ) -> dict[str, int]:
     """Copy one project and verify it. Returns per-table row counts."""
+    lifecycle = target.project_lifecycle
+    if lifecycle is None:
+        raise MigrationError("the target has no data folder for the grid's values")
+    artifacts = lifecycle.artifacts_dir(project_id)
     wrapper = _Target(target)
     counts: dict[str, int] = {}
     # Before the source opens: the plane's one-time import needs the global
@@ -514,14 +607,24 @@ def migrate_project(
                 f"  skipping {retired} result set(s) whose indicator slug is "
                 "no longer in the registry (nothing could serve them)"
             )
-        with connections.unit_of_work(), connections.connection() as conn:
-            # The anchor the data copy's foreign keys point at, written INSIDE
-            # this transaction so a failed copy leaves nothing behind.
-            ensure_anchor(conn, record)
-            for table in _COPY_ORDER:
-                counts[table] = _copy_table(
-                    source, wrapper, conn, table, project_id, srids, known
-                )
+        layers = source.grid_layers(known)
+        files = _copy_layers(
+            layers,
+            ProjectLifecycle(deployment).grid_dir(project_id),
+            lifecycle.grid_dir(project_id),
+        )
+        try:
+            with connections.unit_of_work(), connections.connection() as conn:
+                # The anchor the data copy's foreign keys point at, written INSIDE
+                # this transaction so a failed copy leaves nothing behind.
+                ensure_anchor(conn, record)
+                for table in _COPY_ORDER:
+                    counts[table] = _copy_table(
+                        source, wrapper, conn, table, project_id, srids, known
+                    )
+        except BaseException:
+            _remove_layers(files)
+            raise
         # Fresh statistics on EVERY copied table before the digests — the same
         # post-bulk-write duty the apply path carries, and the list must be the
         # copy list, not the "big three". The first cut analyzed only
@@ -531,15 +634,20 @@ def migrate_project(
         # project's relationships: the values endpoint ran for minutes and the
         # UI showed an empty map. One ANALYZE took it to 1.2 s.
         connections.analyze(tuple(counts))
-        problems = _verify(source, target)
+        problems = _verify(source, target, layers)
     if problems:
         raise MigrationError(
             "verification failed AFTER commit — the copy is complete but "
             "disagrees with the source; delete the target project and report "
             "this:\n  " + "\n  ".join(problems)
         )
+    # A project that is up to date asks for no run, so the map's records are made here.
+    publish_rasters(target.open_project_backend(project_id), artifacts)
     copied = sum(counts.values())
-    report(f"  {copied} rows across {len(counts)} tables; digests match")
+    report(
+        f"  {copied} rows across {len(counts)} tables, {len(layers)} grid layers; "
+        "digests match"
+    )
     return counts
 
 
@@ -586,6 +694,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "Run with the API stopped.",
     )
     parser.add_argument("--data-dir", required=True, type=Path)
+    parser.add_argument(
+        "--target-data-dir",
+        type=Path,
+        help="the server's data folder, when it is not --data-dir",
+    )
     parser.add_argument("--dsn", required=True)
     parser.add_argument("--schema", default="ghsci")
     parser.add_argument(
@@ -605,11 +718,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     selected = (
         _project_ids(deployment)
         if arguments.all
-        else [ProjectId(__import__("uuid").UUID(p)) for p in arguments.project]
+        else [ProjectId(UUID(p)) for p in arguments.project]
     )
     print(f"{len(selected)} project(s) to migrate")
 
-    target = PostgresBackend(dsn=arguments.dsn, schema=arguments.schema)
+    target_dir = arguments.target_data_dir or arguments.data_dir
+    target = PostgresBackend(
+        dsn=arguments.dsn,
+        schema=arguments.schema,
+        deployment=DeploymentConfig.model_validate(
+            {"storage": {"data_dir": str(target_dir)}}
+        ),
+    )
     failures = 0
     try:
         for project_id in selected:

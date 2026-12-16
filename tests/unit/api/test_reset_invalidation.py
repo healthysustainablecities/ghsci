@@ -98,7 +98,9 @@ def test_project_http_clear_invalidates_descendants_before_deletion(
     )
     app.dependency_overrides[require_recent_admin_gate] = lambda: None
     app.state.maintenance = MaintenanceCoordinator()
-    app.state.backend = SimpleNamespace(delete_indicator_results=delete)
+    app.state.backend = SimpleNamespace(
+        delete_indicator_results=delete, project_lifecycle=None
+    )
     app.state.control_plane = SimpleNamespace(
         phase_output=outputs,
         project_config=SimpleNamespace(

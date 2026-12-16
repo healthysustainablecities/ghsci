@@ -258,6 +258,14 @@ class DuckdbFeatureRelationshipRepository:
         by_id = {str(r["id"]): r for r in rows}
         return [_row_from_dict(by_id[i]) for i in ids]
 
+    def count_current_for_retired_features(self) -> int:
+        row = self._con.execute(
+            "SELECT count(*) FROM curated.feature_relationship "
+            "WHERE is_current = TRUE AND scenario_id IS NULL "
+            f"AND {_ORPHAN_ENDPOINT_PREDICATE}"
+        ).fetchone()
+        return int(row[0]) if row else 0
+
     def retire_current_for_retired_features(self) -> int:
         """Retire current baseline relationships with retired endpoints;
         returns the count (0 == zero-orphan invariant holds). The generations of what

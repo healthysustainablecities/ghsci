@@ -3340,7 +3340,8 @@ export interface components {
         };
         /**
          * CuratedIntegrityAudit
-         * @description Canonical dependent-row integrity report for one project backend.
+         * @description What a project's stored data lacks: dependent rows of retired features, values
+         *     of current ones, and files of the grid's layers.
          */
         CuratedIntegrityAudit: {
             /** Current Observations On Retired Features */
@@ -3349,6 +3350,8 @@ export interface components {
             current_relationships_with_retired_endpoints: number;
             /** Choropleth Coverage */
             choropleth_coverage: components["schemas"]["ChoroplethCoverageIssue"][];
+            /** Unreadable Grid Layers */
+            unreadable_grid_layers: components["schemas"]["UnreadableGridLayer"][];
         };
         /** CurrentRegionResponse */
         CurrentRegionResponse: {
@@ -5706,6 +5709,19 @@ export interface components {
         UiLanguagesResponse: {
             /** Items */
             items: components["schemas"]["UiLanguageEntry"][];
+        };
+        /**
+         * UnreadableGridLayer
+         * @description A layer of the grid whose values cannot be read (ADR 0028, decision 12).
+         */
+        UnreadableGridLayer: {
+            /** Name */
+            name: string;
+            /**
+             * Problem
+             * @enum {string}
+             */
+            problem: "missing" | "damaged" | "other_grid";
         };
         /**
          * UploadProfileInfo

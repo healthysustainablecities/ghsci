@@ -240,6 +240,17 @@ class PostgresObservationRepository:
             found.update({start + int(idx) - 1: str(oid) for idx, oid in rows})
         return found
 
+    def count_current_for_retired_features(self) -> int:
+        with self._connections.connection() as conn:
+            row = conn.execute(
+                "SELECT count(*) FROM observation o "
+                "JOIN feature f ON f.project_id = o.project_id "
+                "  AND f.id = o.feature_id "
+                "WHERE o.project_id = %s AND o.is_current AND NOT f.is_current",
+                (self._project_id,),
+            ).fetchone()
+        return int(row[0]) if row else 0
+
     def retire_current_for_retired_features(self) -> int:
         """Retire current observations whose feature is no longer current.
 
