@@ -45,9 +45,9 @@ Differences between the editions, and how each is handled:
   which nothing reads since run history moved to the control plane.
 
 Safety contract: the copy reads the source through **read-only** connections. One
-write may come first: a project file from before ``catalog.input_generation`` is
-upgraded in place, which deletes its grid values and loader manifests (project
-migration 0020), so keep a copy of such a file if you may need the old version. The
+write may come first: a project file with a schema migration pending is upgraded in
+place. Migration 0020 deletes its grid values, results and loader manifests, so keep
+a copy of such a file if you may need the old version. The
 target refuses a project that already exists
 (re-running after a partial failure means deleting the target project first,
 through the API's own deletion, not overwriting); and each project is one
@@ -68,8 +68,18 @@ from typing import Any, cast
 import duckdb
 
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.storage.duckdb.backend import DuckdbBackend, _resolve_project_path
+from ghsci.storage.duckdb.backend import (
+    _PROJECT_MIGRATIONS,
+    DuckdbBackend,
+    _resolve_project_path,
+)
 from ghsci.storage.duckdb.feature import DuckdbFeatureRepository
+from ghsci.storage.duckdb.migrations import (
+    MigrationRunner,
+    applied_migrations,
+    discover_migrations,
+    pending_migrations,
+)
 from ghsci.storage.duckdb.observation import DuckdbObservationRepository
 from ghsci.storage.duckdb.scenario import DuckdbScenarioRepository
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
@@ -125,15 +135,13 @@ class _Source:
         # refuses to open while the API holds the file RW, which enforces the
         # "API stopped" precondition instead of documenting it.
         #
-        # One amendment, made explicitly rather than discovered: a project
-        # file created before the current schema (the first cities predate
-        # `catalog.input_generation`) is upgraded IN PLACE first — the same
-        # migration pass every normal RW open performs, run once here because
-        # a read-only connection cannot, and the digest ports (rightly) assume
-        # a migrated file. The migrations are not only schema: 0020 deletes the
-        # grid's values and every loader manifest, so the project asks for a run
-        # afterwards. A file that has that table gets
-        # no write at all, which the byte-identical test pins.
+        # One amendment: a file the current release has not opened yet is upgraded
+        # IN PLACE first. It is the migration pass every normal open performs, which a
+        # read-only connection cannot, and both the copy and the digests assume a
+        # migrated file. The migrations are not only schema: 0020 deletes the grid's
+        # values, the results and the loader manifests, so the project asks for a run
+        # afterwards. A file with nothing pending gets no write at all, which the
+        # byte-identical test pins.
         self._upgrade_schema_if_stale(project_path)
         self._global = duckdb.connect(str(global_path), read_only=True)
         self._project = duckdb.connect(str(project_path), read_only=True)
@@ -157,27 +165,18 @@ class _Source:
 
     @staticmethod
     def _upgrade_schema_if_stale(project_path: Path) -> None:
+        migrations = discover_migrations(_PROJECT_MIGRATIONS)
         probe = duckdb.connect(str(project_path), read_only=True)
         try:
-            missing = (
-                probe.execute(
-                    "SELECT count(*) = 0 FROM information_schema.tables "
-                    "WHERE table_schema = 'catalog' "
-                    "AND table_name = 'input_generation'"
-                ).fetchone()
-                or (True,)
-            )[0]
+            pending = pending_migrations(migrations, applied_migrations(probe))
         finally:
             probe.close()
-        if not missing:
+        if not pending:
             return
-        from ghsci.storage.duckdb.backend import _PROJECT_MIGRATIONS
-        from ghsci.storage.duckdb.migrations import MigrationRunner
-
-        print("  upgrading a pre-current-schema project file in place")
+        print("  upgrading a project file of an earlier release in place")
         writer = duckdb.connect(str(project_path))
         try:
-            MigrationRunner(writer).apply_directory(_PROJECT_MIGRATIONS)
+            MigrationRunner(writer).apply_migrations(migrations)
         finally:
             writer.close()
 
@@ -298,17 +297,7 @@ def _copy_table(
     pg_types = target.column_types(conn, table)
     if not pg_types:
         raise MigrationError(f"target has no table {table!r}")
-    try:
-        duck_columns = source.columns(table)
-    except MigrationError:
-        # Project files are created at different points in the schema's
-        # history, and an old project legitimately predates a newer table —
-        # `input_generation` did not exist for the first cities. Absent in the
-        # SOURCE means "this project has no such rows", which is zero to copy,
-        # not a failure. Absent in the TARGET stays fatal above: that is a
-        # deployment whose bootstrap did not run, and copying around it would
-        # hide real breakage.
-        return 0
+    duck_columns = source.columns(table)
     shared = [c for c in duck_columns if c in pg_types]
     stamp_project = "project_id" in pg_types and "project_id" not in duck_columns
     is_feature = table == "feature"

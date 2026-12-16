@@ -28,6 +28,7 @@ pytest.importorskip("psycopg", reason="the server extra is not installed")
 from ghsci.indicators.registry import indicator_registry  # noqa: E402
 from ghsci.settings.deployment import DeploymentConfig  # noqa: E402
 from ghsci.storage.duckdb import DuckdbBackend  # noqa: E402
+from ghsci.storage.duckdb.backend import _resolve_project_path  # noqa: E402
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId  # noqa: E402
 from ghsci.storage.project_lifecycle import ProjectLifecycle  # noqa: E402
 from ghsci.testing.synthetic import seed_synthetic_city  # noqa: E402
@@ -36,8 +37,21 @@ from ghsci_server.storage_postgres.project_backend import (  # noqa: E402
     PostgresProjectBackend,
 )
 from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
+from tests._support.grid import write_grid  # noqa: E402
 
 pytestmark = pytest.mark.integration
+
+
+def _deployment(home: Path) -> DeploymentConfig:
+    return DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(home),
+                "global_db_path": str(home / "global.duckdb"),
+                "project_db_dir": str(home / "projects"),
+            }
+        }
+    )
 
 
 @pytest.fixture(scope="module")
@@ -47,15 +61,7 @@ def duckdb_city(tmp_path_factory: pytest.TempPathFactory) -> Any:
     import ghsci.indicators.builtins  # noqa: F401 - registers the catalog
 
     home = tmp_path_factory.mktemp("duck_city")
-    deployment = DeploymentConfig.model_validate(
-        {
-            "storage": {
-                "data_dir": str(home),
-                "global_db_path": str(home / "global.duckdb"),
-                "project_db_dir": str(home / "projects"),
-            }
-        }
-    )
+    deployment = _deployment(home)
     backend = DuckdbBackend(deployment)
     project_id = ProjectId(uuid4())
     project = backend.open_project_backend(project_id)
@@ -139,6 +145,98 @@ def test_a_seeded_city_migrates_and_its_digests_agree(
     assert srid not in (0, None)
 
 
+def test_an_older_project_moves_without_grid_rows(tmp_path: Path, target: Any) -> None:
+    """A file the previous release wrote last (migration 0019) holds the grid's values
+    as rows. None arrives, and without loader manifests the project asks for a run."""
+    import duckdb
+
+    deployment = _deployment(tmp_path)
+    backend = DuckdbBackend(deployment)
+    project_id = ProjectId(uuid4())
+    project = backend.open_project_backend(project_id)
+    project.indicator_catalog.sync(indicator_registry.to_manifest())
+    squares = write_grid(project, {"a": (0, 0), "b": (0, 1)})
+    _seed_global_project(backend, project_id)
+    backend.close()
+    connection = duckdb.connect(str(_resolve_project_path(deployment, project_id)))
+    try:
+        _back_to_0019(connection)
+        _grid_values_as_rows(connection, list(squares.values()))
+    finally:
+        connection.close()
+
+    copied = migrate_project(deployment, target, project_id, report=lambda _: None)
+
+    assert copied["feature"] == 2
+    for table in (
+        "observation",
+        "indicator_result",
+        "indicator_result_set",
+        "indicator_result_publication",
+        "loader_output_manifest",
+        "grid_input",
+        "grid",
+    ):
+        assert copied[table] == 0, table
+
+
+def _back_to_0019(connection: Any) -> None:
+    """Undo migration 0020."""
+    connection.execute("""
+        INSTALL spatial; LOAD spatial;
+        DROP TABLE curated.grid;
+        DROP TABLE curated.grid_input;
+        DROP VIEW serving.indicator_result_set_v;
+        ALTER TABLE curated.indicator_result_set DROP COLUMN grid_layer_digest;
+        ALTER TABLE curated.indicator_result_set DROP COLUMN grid_digest;
+        DELETE FROM _migration WHERE id = '0020_grid_layers.sql';
+    """)
+
+
+def _grid_values_as_rows(connection: Any, squares: list[Any]) -> None:
+    """The population of each square, as an observation and as a published result."""
+    snapshot, result_set, generation = uuid4(), uuid4(), uuid4()
+    connection.execute(
+        "INSERT INTO curated.observation (id, feature_id, source_id, "
+        "ingestion_run_id, attribute_key, value_type, value_numeric, valid_from, "
+        "is_current) SELECT uuid(), id, source_id, ingestion_run_id, "
+        "'population_total', 'numeric', 1.0, valid_from, TRUE FROM curated.feature"
+    )
+    connection.execute(
+        "INSERT INTO curated.indicator_result_set (id, indicator_slug, "
+        "task_run_id, config_snapshot_id, parameters_hash, input_fingerprint, "
+        "code_version, status) VALUES (?, 'grid_population', ?, ?, 'h', 'f', 'v', "
+        "'succeeded')",
+        [result_set, uuid4(), snapshot],
+    )
+    for square in squares:
+        connection.execute(
+            "INSERT INTO curated.indicator_result (id, result_set_id, feature_id, "
+            "value_type, value_numeric) VALUES (uuid(), ?, ?, 'numeric', 1.0)",
+            [result_set, square],
+        )
+    connection.execute(
+        "INSERT INTO curated.indicator_result_generation (id, config_snapshot_id, "
+        "published_at) VALUES (?, ?, now())",
+        [generation, snapshot],
+    )
+    connection.execute(
+        "INSERT INTO curated.indicator_result_generation_member "
+        "(generation_id, indicator_slug, result_set_id) "
+        "VALUES (?, 'grid_population', ?)",
+        [generation, result_set],
+    )
+    connection.execute(
+        "INSERT INTO curated.indicator_result_publication "
+        "(generation_id, published_at) VALUES (?, now())",
+        [generation],
+    )
+    connection.execute(
+        "INSERT INTO catalog.loader_output_manifest (ingestion_run_id, "
+        "integration_role) SELECT id, 'raster_grid' FROM catalog.ingestion_run LIMIT 1"
+    )
+
+
 def test_migration_refuses_an_existing_target_project(
     duckdb_city: Any, target: Any
 ) -> None:
@@ -157,8 +255,6 @@ def test_the_source_survives_migration_untouched(
     """Read-only is the contract, so prove it with bytes: the project file
     must be identical before and after."""
     deployment, project_id, _ = duckdb_city
-    from ghsci.storage.duckdb.backend import _resolve_project_path
-
     source_file = _resolve_project_path(deployment, project_id)
     before = source_file.read_bytes()
 
@@ -192,7 +288,6 @@ def test_layer_srids_resolve_the_network_metric_crs(duckdb_city: Any) -> None:
 
     import duckdb as _duckdb
 
-    from ghsci.storage.duckdb.backend import _resolve_project_path
     from ghsci_server.migrate import _Source
 
     deployment, project_id, _ = duckdb_city
@@ -250,17 +345,8 @@ def test_a_retired_indicator_slug_does_not_break_the_generation_copy(
     import duckdb
 
     import ghsci.indicators.builtins  # noqa: F401 - registers the catalog
-    from ghsci.storage.duckdb.backend import _resolve_project_path
 
-    deployment = DeploymentConfig.model_validate(
-        {
-            "storage": {
-                "data_dir": str(tmp_path),
-                "global_db_path": str(tmp_path / "global.duckdb"),
-                "project_db_dir": str(tmp_path / "projects"),
-            }
-        }
-    )
+    deployment = _deployment(tmp_path)
     backend = DuckdbBackend(deployment)
     project_id = ProjectId(uuid4())
     project = backend.open_project_backend(project_id)
@@ -330,15 +416,7 @@ def test_a_project_created_after_the_cutover_is_ported(
     from ghsci.testing import make_project_config
     from ghsci_server.migrate import _project_ids
 
-    deployment = DeploymentConfig.model_validate(
-        {
-            "storage": {
-                "data_dir": str(tmp_path),
-                "global_db_path": str(tmp_path / "global.duckdb"),
-                "project_db_dir": str(tmp_path / "projects"),
-            }
-        }
-    )
+    deployment = _deployment(tmp_path)
     manager = StorageManager(deployment=deployment)
     plane = manager.open_control_plane()
     project_id = ProjectId(uuid4())
@@ -395,17 +473,7 @@ def test_a_failed_copy_leaves_no_anchor_and_a_rerun_succeeds(
 def test_a_project_file_absent_from_the_plane_is_refused_before_any_write(
     tmp_path: Path, target: Any
 ) -> None:
-    from ghsci.storage.duckdb.backend import _resolve_project_path
-
-    deployment = DeploymentConfig.model_validate(
-        {
-            "storage": {
-                "data_dir": str(tmp_path),
-                "global_db_path": str(tmp_path / "global.duckdb"),
-                "project_db_dir": str(tmp_path / "projects"),
-            }
-        }
-    )
+    deployment = _deployment(tmp_path)
     backend = DuckdbBackend(deployment)
     orphan = ProjectId(uuid4())
     backend.open_project_backend(orphan)

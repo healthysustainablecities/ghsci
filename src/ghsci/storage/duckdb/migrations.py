@@ -43,6 +43,15 @@ from ghsci.storage.duckdb.transactions import atomic
 # --- Runner ----------------------------------------------------------
 
 
+def applied_migrations(connection: duckdb.DuckDBPyConnection) -> dict[str, str]:
+    """``{migration_id: applied_checksum}`` of a database the runner has migrated.
+    Reads only, so a read-only connection can ask."""
+    rows: list[Any] = connection.execute(
+        "SELECT id, checksum FROM _migration"
+    ).fetchall()
+    return {row[0]: row[1] for row in rows}
+
+
 class MigrationRunner:
     """Apply ``.sql`` migrations to a DuckDB connection.
 
@@ -72,12 +81,7 @@ class MigrationRunner:
         self._con.execute(self._TRACK_TABLE_DDL)
 
     def applied(self) -> dict[str, str]:
-        """Return ``{migration_id: applied_checksum}`` for already-applied rows."""
-
-        rows: list[Any] = self._con.execute(
-            "SELECT id, checksum FROM _migration"
-        ).fetchall()
-        return {row[0]: row[1] for row in rows}
+        return applied_migrations(self._con)
 
     def apply_directory(self, directory: Path) -> list[Migration]:
         """Apply every ``.sql`` file in ``directory``, lexical order.
@@ -121,5 +125,7 @@ __all__ = [
     "MigrationChecksumMismatch",
     "MigrationError",
     "MigrationRunner",
+    "applied_migrations",
     "discover_migrations",
+    "pending_migrations",
 ]
