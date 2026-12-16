@@ -9,10 +9,10 @@ import pytest
 from ghsci.indicators import IndicatorWorker, indicator_registry
 from ghsci.orchestration import Orchestrator
 from ghsci.storage.ids import TaskId
-from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.workflow.progress import WorkflowProgressBackend
 from tests._support.backends import CONTRACT_BACKENDS, open_backend, open_project
+from tests._support.grid import LATTICE, write_layer
 from tests._support.workflow_plane import open_running_phase
 from tests.contract.test_layer_transport_contract import _seed
 from tests.integration.test_ephemeral_sample_grain import _seed as _seed_intermediate
@@ -44,20 +44,9 @@ def test_indicator_resume_adopts_a_completed_result_without_a_new_attempt(
             # The density divides the cell's population too, computed fresh on resume.
             siblings = ["grid_population"]
         cells = project.feature.list_current_features(feature_type_slug="grid_cell")
-        project.observation.write_current_observations(
-            [
-                ObservationWrite(
-                    feature_id=cell.id,
-                    source_id=cell.source_id,
-                    ingestion_run_id=cell.ingestion_run_id,
-                    attribute_key="population_total",
-                    value_type="numeric",
-                    value_numeric=500.0,
-                    valid_from=datetime.now(UTC),
-                )
-                for cell in cells
-            ]
-        )
+        project.grid_layers.record_grid(LATTICE)
+        people = dict.fromkeys((cell.id for cell in cells), 500.0)
+        write_layer(project, "population_total", people)
         project.indicator_catalog.sync(indicator_registry.to_manifest())
         path = tmp_path / "control.sqlite"
         plane = SqliteControlPlane(path)

@@ -29,7 +29,7 @@ from tests.e2e.conftest import phase_of, run_workflow, seed_draft, workflow_conf
 from tests.e2e.test_indicator_run_endpoint import (
     _INDICATORS,
     _ingest,
-    _seed_population_observations,
+    seed_population,
 )
 
 
@@ -137,7 +137,7 @@ def test_an_indicator_phase_emits_lineage_under_its_own_job(
     preparation, and its events used to carry that phase's job name."""
     pid = str(uuid4())
     _ingest(workflow_client, pid, tmp_path)
-    _seed_population_observations(workflow_client, pid, stub_apply_chain)
+    seed_population(workflow_client, pid)
 
     state = run_workflow(workflow_client, pid, **_INDICATORS)
 

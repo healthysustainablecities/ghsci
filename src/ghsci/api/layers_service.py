@@ -37,8 +37,10 @@ from ghsci.spatial.layer_registry import (
     ValueUnit,
 )
 from ghsci.spatial.pmtiles import DEFAULT_TILE_BUILDS
-from ghsci.storage.ids import ProjectId, ScenarioId
+from ghsci.storage.errors import GridLayerUnavailable
+from ghsci.storage.ids import FeatureId, ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import ProjectBackend
+from ghsci.storage.scenario_overlay import grid_values
 
 if TYPE_CHECKING:
     # Import-time only: ``map_generation`` imports ``manifest_schema_version``
@@ -103,14 +105,14 @@ class LayerManifestEntry(BaseModel):
     default_visible: bool
     scenario_aware: bool
     choropleth_attribute: str | None = None
-    """The observation key this layer is a choropleth on (a layer-registry fact),
+    """The grid layer this layer is a choropleth on (a layer-registry fact),
     or ``None`` for a flat-fill layer. CLASSIFICATION is a visualization concern
     owned entirely by the frontend (`$lib/choropleth`): it computes the scheme, class
     count, and colour ramp client-side. The data layer never computes breaks — so a
     viz change needs no backend edit and can't stale the manifest cache."""
     choropleth_stats: ChoroplethStats | None = None
     """The value distribution summary for a choropleth layer (``None`` until the layer
-    has numeric observations), so the client can classify globally even when geometry
+    has numeric values), so the client can classify globally even when geometry
     is delivered as viewport-subset MVT tiles. See ``ChoroplethStats``."""
     geojson_url: str | None = None
     tile_url_template: str | None = None
@@ -218,28 +220,35 @@ class LayerFeatureCollection(BaseModel):
     truncated: bool = False
 
 
-def _choropleth_stats(
+def choropleth_values(
     project_backend: ProjectBackend,
-    *,
     style: LayerStyle,
-    type_slug: str,
-    scenario_id: ScenarioId | None,
+    scenario_id: ScenarioId | None = None,
+) -> dict[FeatureId, float | None] | None:
+    """The values a choropleth layer is coloured by, from its grid layer. ``None`` for
+    a flat layer, and where the grid layer is not available: the map is drawn without
+    it, and an export names it."""
+    if style.choropleth_attribute is None:
+        return None
+    try:
+        return grid_values(
+            project_backend, style.choropleth_attribute, scenario_id=scenario_id
+        )
+    except GridLayerUnavailable as exc:
+        _log.warning("not shown: %s", exc)
+        return None
+
+
+def _choropleth_stats(
+    project_backend: ProjectBackend, style: LayerStyle
 ) -> ChoroplethStats | None:
     """The value distribution summary for a choropleth layer, or ``None`` when it has
     no numeric values yet (caller renders a flat fill). DATA only — min/max + a
-    percentile resample; the frontend owns the classification. Reuses
-    ``observation.list_current_values`` (both backends); the same value scan the
-    former ``_choropleth_meta`` ran, now yielding a summary instead of baked breaks."""
+    percentile resample; the frontend owns the classification."""
     attr = style.choropleth_attribute
-    if attr is None:
-        return None
-    values_by_feature = project_backend.observation.list_current_values(
-        attribute_key=attr,
-        feature_type_slug=type_slug,
-        scenario_id=scenario_id,
-    )
+    values_by_feature = choropleth_values(project_backend, style) or {}
     values = [v for v in values_by_feature.values() if v is not None]
-    if not values:
+    if attr is None or not values:
         return None
     return ChoroplethStats(
         attribute=attr,
@@ -531,12 +540,7 @@ def build_layers_manifest(
                 default_visible=style.default_visible,
                 scenario_aware=style.scenario_aware,
                 choropleth_attribute=style.choropleth_attribute,
-                choropleth_stats=_choropleth_stats(
-                    project_backend,
-                    style=style,
-                    type_slug=slug,
-                    scenario_id=scenario_id,
-                ),
+                choropleth_stats=_choropleth_stats(project_backend, style),
                 geojson_url=(
                     f"{base}/geojson" + (f"?v={version}" if version else "")
                     if transport == "geojson"
@@ -570,17 +574,34 @@ def build_layers_manifest(
     )
 
 
-def feature_collection(rows: list[Any], *, cap: int) -> LayerFeatureCollection:
+def feature_collection(
+    rows: list[Any],
+    *,
+    cap: int,
+    attribute: str | None = None,
+    values: Mapping[FeatureId, float | None] | None = None,
+) -> LayerFeatureCollection:
     """Shape ``FeatureGeoJSONRow``s into a GeoJSON FeatureCollection,
-    truncating to ``cap`` and flagging when the cap was hit."""
+    truncating to ``cap`` and flagging when the cap was hit. ``values`` by feature
+    become the property ``attribute``; a feature with none omits it."""
     truncated = len(rows) > cap
     kept = rows[:cap]
+    values = values or {}
     features = [
         {
             "type": "Feature",
             "id": str(row.id),
             "geometry": row.geometry,
-            "properties": {**row.properties, "name": row.name, "_id": str(row.id)},
+            "properties": {
+                **row.properties,
+                **(
+                    {attribute: value}
+                    if attribute and (value := values.get(row.id)) is not None
+                    else {}
+                ),
+                "name": row.name,
+                "_id": str(row.id),
+            },
         }
         for row in kept
     ]
@@ -599,6 +620,7 @@ __all__ = [
     "LayersManifestResponse",
     "MaterializedLayersManifest",
     "build_layers_manifest",
+    "choropleth_values",
     "feature_collection",
     "manifest_cache_miss",
     "raster_tilejson_url",

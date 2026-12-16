@@ -27,9 +27,8 @@ Shape, and the reasons for it:
   hard-linked (``_publish.durable_link``), so a data preparation that left a
   layer alone, or a report phase following the indicator run's own pass,
   exports nothing. ``observations.parquet`` has no identity (the store keeps
-  none across every attribute) and is rewritten each results pass. Its entry
-  lists the grid layers it had to leave out, when there are any
-  (``missing_layers``).
+  none across every attribute) and is rewritten each results pass. The entry
+  of a file that had to leave a grid layer out names it (``missing_layers``).
 * **The long tables are long, not pivoted.** Attribute keys and indicator
   slugs are open-ended, so a wide file would need columns discovered at write
   time and would change shape between generations of the same project.
@@ -77,8 +76,8 @@ from ghsci.spatial.geoparquet import (
     PARQUET_COMPRESSION_LEVEL,
     PARQUET_ROW_GROUP_SIZE,
 )
-from ghsci.spatial.pmtiles import layer_inputs
 from ghsci.storage.errors import GridLayerUnavailable
+from ghsci.storage.ids import FeatureId
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.file_asset import FileAssetRow
 from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
@@ -101,11 +100,11 @@ SnapshotPhase = Literal["geometry", "results"]
 
 @dataclass(frozen=True)
 class SnapshotLayerSpec:
-    """A layer to write, and the observation and feature attributes to carry
+    """A layer to write, and the grid layer and feature attributes to carry
     inline on it."""
 
     type_slug: str
-    include_observation: str | None = None
+    include_grid_layer: str | None = None
     include_attributes: tuple[str, ...] = ()
 
 
@@ -114,7 +113,7 @@ class SnapshotLayerSpec:
 #: snapshot covers what the map covers.
 DEFAULT_SNAPSHOT_LAYERS: tuple[SnapshotLayerSpec, ...] = (
     SnapshotLayerSpec("region"),
-    SnapshotLayerSpec("grid_cell", include_observation="population_total"),
+    SnapshotLayerSpec("grid_cell", include_grid_layer="population_total"),
     SnapshotLayerSpec("sample_point"),
     # whether the file's areas overlap (``FILE_OVERLAPS_ATTRIBUTE``) decides how
     # the report draws them (filled, or outlines only)
@@ -213,6 +212,55 @@ def _write(
         "seconds": round(time.perf_counter() - started, 3),
         **({"identity": identity} if identity is not None else {}),
     }
+
+
+def _export_layer(
+    project_backend: ProjectBackend,
+    spec: SnapshotLayerSpec,
+    output: Path,
+    *,
+    values: Mapping[FeatureId, float | None] | None,
+    layer_metadata: Mapping[str, str] | None,
+) -> None:
+    """The layer's GeoParquet, with ``values`` as the column of its grid layer."""
+
+    def export(path: Path) -> None:
+        project_backend.feature.export_layer_geoparquet(
+            type_slug=spec.type_slug,
+            output_path=path,
+            include_attributes=spec.include_attributes,
+            file_metadata=layer_metadata,
+        )
+
+    if spec.include_grid_layer is None or values is None:
+        export(output)
+        return
+    from ghsci.storage.duckdb.geoparquet import add_value_column
+
+    plain = output.with_name(f"{output.name}.plain")
+    try:
+        export(plain)
+        add_value_column(
+            plain,
+            column=spec.include_grid_layer,
+            values=values,
+            output_path=output,
+            file_metadata=layer_metadata,
+        )
+    finally:
+        plain.unlink(missing_ok=True)
+
+
+def _grid_layer_values(
+    project_backend: ProjectBackend, key: str | None
+) -> dict[FeatureId, float | None] | None:
+    if key is None:
+        return None
+    try:
+        return project_backend.grid_layers.values(key)
+    except GridLayerUnavailable as exc:
+        _log.warning("left out of the snapshot: %s", exc)
+        return None
 
 
 def _export_observations(project_backend: ProjectBackend, output: Path) -> list[str]:
@@ -414,31 +462,38 @@ def materialize_generation_snapshots(
             name = f"{spec.type_slug}.parquet"
             if not project_backend.feature.exists_current_feature_type(spec.type_slug):
                 continue
+            key = spec.include_grid_layer
             identity = tagged_digest(
                 "snapshot_layer",
                 SNAPSHOT_SCHEMA_VERSION,
                 spec.type_slug,
-                layer_inputs(project_backend, spec.type_slug, spec.include_observation),
+                project_backend.feature.digest_current_features(
+                    feature_type_slug=spec.type_slug
+                ),
                 dict(layer_metadata or {}),
                 # only when set: every other layer keeps its identity
                 *([list(spec.include_attributes)] if spec.include_attributes else []),
+                *([key, project_backend.grid_layers.digest(key)] if key else []),
             )
             if reuse(name, identity):
                 continue
+            values = _grid_layer_values(project_backend, key)
+            left_out = key is not None and values is None
             files[name] = _write(
                 generation_dir,
                 name,
-                lambda staged, spec=spec: (
-                    project_backend.feature.export_layer_geoparquet(
-                        type_slug=spec.type_slug,
-                        output_path=staged,
-                        include_observation=spec.include_observation,
-                        include_attributes=spec.include_attributes,
-                        file_metadata=layer_metadata,
-                    )
+                lambda staged, spec=spec, values=values: _export_layer(
+                    project_backend,
+                    spec,
+                    staged,
+                    values=values,
+                    layer_metadata=layer_metadata,
                 ),
-                identity,
+                # A file that lacks its column is never taken for the whole one.
+                None if left_out else identity,
             )
+            if left_out:
+                files[name]["missing_layers"] = [key]
     else:
         missing: list[str] = []
         files[OBSERVATIONS_NAME] = _write(

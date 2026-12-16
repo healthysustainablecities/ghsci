@@ -115,8 +115,8 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         # Served as the value raster of ``population_total`` (ADR 0027).
         transport_hint="raster",
         default_visible=True,
-        # Grid cells carry the vectorised population raster as a per-cell
-        # ``population_total`` observation; render them as a population choropleth.
+        # The people of each grid cell are the grid layer ``population_total``; render
+        # the cells as a population choropleth.
         choropleth_attribute="population_total",
     ),
     "open_space": LayerStyle(

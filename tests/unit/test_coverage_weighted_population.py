@@ -137,10 +137,9 @@ def _fingerprint(multipliers: dict[Any, float | None]) -> str:
         "cell_value": _ResolvedInput(
             data={_REGION_ID: 0.5},
             relationships=[],
-            weight_observations=[],
             weight_multipliers=multipliers,
             upstream_result_set=_RS(),
-            strategy="rollup_pushdown",
+            strategy="rollup_weighted",
         )
     }
     return compute_input_fingerprint(_rollup_spec(), {}, resolved, None)

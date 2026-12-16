@@ -102,7 +102,7 @@ class FeatureWrite(BaseModel):
     a fresh persisted row id. Pre-allocating ids client-side remains
     the supported pattern when a loader needs to reference its own
     features inside one ``CuratedWriteBatch`` (e.g.
-    ``RasterGridLoader`` emitting cells + observations + containment
+    ``RasterGridLoader`` emitting cells + their values + containment
     relationships in one atomic apply), but ``apply_curated_write_batch``
     resolves those provisional ids to the actual current row ids before
     dependent rows are written.
@@ -291,7 +291,6 @@ class FeatureRepository(Protocol):
         scenario_id: ScenarioId | None = None,
         bbox: tuple[float, float, float, float] | None = None,
         limit: int | None = None,
-        include_observations: list[str] | None = None,
     ) -> list[FeatureGeoJSONRow]:
         """Current features of one type, geometry as parsed GeoJSON.
 
@@ -300,12 +299,6 @@ class FeatureRepository(Protocol):
         truncation). Geometry serialization is DuckDB-native
         (``ST_AsGeoJSON``); a non-spatial backend would implement its own
         serialization — see ``docs/architecture/03_STORAGE_ABSTRACTION.md``.
-
-        ``include_observations`` merges each named ``curated.observation``
-        ``attribute_key``'s current numeric value into the feature's
-        ``properties`` (keyed by attribute_key). Powers choropleth layers (e.g.
-        grid cells coloured by ``population_total``). Features with no current
-        observation for a key simply omit it.
         """
 
     def read_layer_tile(
@@ -365,7 +358,6 @@ class FeatureRepository(Protocol):
         *,
         type_slug: str,
         output_path: Path,
-        include_observation: str | None = None,
         file_metadata: Mapping[str, str] | None = None,
         include_attributes: tuple[str, ...] = (),
     ) -> None:

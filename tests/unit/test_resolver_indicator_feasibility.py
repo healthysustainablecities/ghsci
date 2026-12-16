@@ -27,9 +27,7 @@ from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.orchestration.resolver import _resolve_schedulable_indicator_slugs
 from ghsci.storage.ids import ProjectId
 from tests._support.duckdb_backend import duckdb_backend
-
-# A 2 x 2 square grid cell.
-_CELL_WKB_HEX = "010300000001000000050000000000000000000000000000000000000000000000000000000000000000000040000000000000004000000000000000400000000000000040000000000000000000000000000000000000000000000000"
+from tests._support.grid import write_grid, write_layer
 
 pytestmark = pytest.mark.unit
 
@@ -47,7 +45,7 @@ def test_population_loader_chain_schedules_only_population_per_sqkm(
 ) -> None:
     """The population vertical-slice apply (RegionLoader +
     RasterGridLoader configured for population) produces region +
-    grid_cell features and population_total observations. Four region/population
+    grid_cell features and the population layer. Four region/population
     covariates are schedulable from that chain: ``population_per_sqkm`` and
     ``pop_per_sqkm`` (grid_cell + ``population_total``), ``region_area_sqkm``
     (region feature only), and ``region_population`` (region + ``population_total``
@@ -90,7 +88,7 @@ def test_empty_loader_chain_schedules_nothing(empty_backend: Any) -> None:
     assert slugs == []
 
 
-def test_population_total_observations_already_present_satisfies_population_per_sqkm(
+def test_population_already_present_satisfies_population_per_sqkm(
     empty_backend: Any,
 ) -> None:
     """Pre-existing project state from prior applies counts as
@@ -123,65 +121,14 @@ def test_prior_observation_satisfies_input_when_loader_absent(
 ) -> None:
     """Codex feasibility-filter round-1 finding: an
     ObservationInput must be satisfiable from prior project state
-    even if the producing loader isn't in this apply. Verifies the
-    'clause (b)' contract via the per-input
-    ``list_current_observations`` probe.
+    even if the producing loader isn't in this apply: here, from a stored
+    grid layer.
     """
-    from datetime import UTC, datetime
-
     import ghsci.indicators.builtins  # noqa: F401
-    from ghsci.storage.ids import IngestionRunId
-    from ghsci.storage.interfaces.feature import FeatureWrite
-    from ghsci.storage.interfaces.observation import ObservationWrite
 
     # Seed the data the loader chain would normally produce.
-    grid_type = empty_backend.feature_type.upsert_feature_type(
-        type_slug="grid_cell",
-        name="Grid Cell",
-        geometry_family="polygon",
-    )
-    src = empty_backend.source_catalog.register_or_get_source(
-        slot_name="population",
-        provider="ghs",
-        storage_type="raster",
-        integration_role="population",
-        loader="ghs_pop",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "GHS-POP",
-            "attribution": "JRC",
-            "license": "CC-BY-4.0",
-            "citations": ["GHS-POP"],
-        },
-    )
-    run_id = IngestionRunId(uuid4())
-    cells = empty_backend.feature.bulk_insert_features(
-        [
-            FeatureWrite(
-                feature_type_id=grid_type.id,
-                type_slug="grid_cell",
-                source_id=src.id,
-                ingestion_run_id=run_id,
-                geometry_wkb_hex=_CELL_WKB_HEX,
-                source_record_ref="cell-1",
-                valid_from=datetime.now(UTC),
-            )
-        ]
-    )
-    empty_backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=cells[0].id,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=100.0,
-                source_id=src.id,
-                ingestion_run_id=run_id,
-                valid_from=datetime.now(UTC),
-            )
-        ]
-    )
+    cells = write_grid(empty_backend, {"cell-1": (0, 0)})
+    write_layer(empty_backend, "population_total", {cells["cell-1"]: 100.0})
 
     # Apply with NO loaders — population_per_sqkm should still be
     # schedulable because its inputs are present from prior state.
@@ -382,66 +329,16 @@ def test_indicator_run_args_empty_project_schedules_nothing(
 def test_indicator_run_args_schedules_from_prior_ingested_state(
     empty_backend: Any,
 ) -> None:
-    """Prior ingested state (grid_cell features + population_total
-    observations) makes ``population_per_sqkm`` schedulable in an
+    """Prior ingested state (grid_cell features and the
+    population layer) makes ``population_per_sqkm`` schedulable in an
     indicator-only run — clause (b) of the planner contract via the
     ``resolve_indicator_run_args`` entry point the API actually calls."""
-    from datetime import UTC, datetime
-
     import ghsci.indicators.builtins  # noqa: F401
     from ghsci.orchestration.resolver import resolve_indicator_run_args
-    from ghsci.storage.ids import IngestionRunId
-    from ghsci.storage.interfaces.feature import FeatureWrite
-    from ghsci.storage.interfaces.observation import ObservationWrite
     from ghsci.testing import make_project_config
 
-    grid_type = empty_backend.feature_type.upsert_feature_type(
-        type_slug="grid_cell",
-        name="Grid Cell",
-        geometry_family="polygon",
-    )
-    src = empty_backend.source_catalog.register_or_get_source(
-        slot_name="population",
-        provider="ghs",
-        storage_type="raster",
-        integration_role="population",
-        loader="raster_grid",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "GHS-POP",
-            "attribution": "JRC",
-            "license": "CC-BY-4.0",
-            "citations": ["GHS-POP"],
-        },
-    )
-    run_id = IngestionRunId(uuid4())
-    cells = empty_backend.feature.bulk_insert_features(
-        [
-            FeatureWrite(
-                feature_type_id=grid_type.id,
-                type_slug="grid_cell",
-                source_id=src.id,
-                ingestion_run_id=run_id,
-                geometry_wkb_hex=_CELL_WKB_HEX,
-                source_record_ref="cell-1",
-                valid_from=datetime.now(UTC),
-            )
-        ]
-    )
-    empty_backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=cells[0].id,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=100.0,
-                source_id=src.id,
-                ingestion_run_id=run_id,
-                valid_from=datetime.now(UTC),
-            )
-        ]
-    )
+    cells = write_grid(empty_backend, {"cell-1": (0, 0)})
+    write_layer(empty_backend, "population_total", {cells["cell-1"]: 100.0})
 
     args = resolve_indicator_run_args(make_project_config(), empty_backend)
     assert "population_per_sqkm" in args.indicator_slugs

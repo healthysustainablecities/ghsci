@@ -3,7 +3,7 @@
 Pins the three behaviours that make the cheap path safe AND fast:
 - an unchanged indicator short-circuits BEFORE input resolution (proven by
   the absence of the resolve_inputs phase on the second run);
-- a data mutation (observation value change) forces a full recompute into a
+- a data mutation (one square's population) forces a full recompute into a
   NEW result set — no false cache hit;
 - the audit trail keeps the detailed row-level fingerprint on every real
   compute.
@@ -28,7 +28,7 @@ from ghsci.storage.ids import ProjectId
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
-from tests._support.grid import layer_write
+from tests._support.grid import layer_write, write_layer
 from tests._support.progress import plane_progress
 from tests._support.real_chain import (
     POPULATION_DENSITY_SLUGS,
@@ -127,27 +127,16 @@ def test_unchanged_rerun_short_circuits_before_resolution(
 
 
 @pytest.mark.integration
-def test_observation_value_change_forces_a_full_recompute(
+def test_a_changed_population_forces_a_full_recompute(
     prepared: tuple[Any, Any, ProjectId, Any], tmp_path: Path
 ) -> None:
     _, project_backend, project_id, snap = prepared
 
     first_rs, _ = _run(_worker(project_backend, project_id, snap, tmp_path / "w1"))
 
-    # Mutate one population observation value through the write path the
-    # loaders use (retire + reinsert with a fresh lineage).
-    obs = project_backend.observation.list_current_observations(
-        attribute_key="population_total", feature_type_slug="grid_cell"
-    )
-    assert obs
-    target = obs[0]
-    project_backend.observation.write_current_observations(
-        [
-            target.model_copy(
-                update={"value_numeric": (target.value_numeric or 0.0) + 123.0}
-            )
-        ]
-    )
+    people = project_backend.grid_layers.values("population_total")
+    people[next(iter(people))] += 123.0
+    write_layer(project_backend, "population_total", people)
 
     third_rs, third_phases = _run(
         _worker(project_backend, project_id, snap, tmp_path / "w3")

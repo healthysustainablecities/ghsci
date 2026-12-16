@@ -251,9 +251,7 @@ def test_weighted_indicator_has_three_bands_with_one_mask(
     assert (np.isnan(w) == mask).all() and (np.isnan(vw) == mask).all()
     assert np.isfinite(v).any()
     assert vw[~mask] == pytest.approx((v * w)[~mask], rel=1e-6)
-    population = city["pb"].observation.list_current_values(
-        attribute_key="population_total", feature_type_slug="grid_cell"
-    )
+    population = city["pb"].grid_layers.values("population_total")
     weights = _cell_values(city, path, 2)
     for fid, weight in weights.items():
         if not np.isnan(weight):
@@ -607,7 +605,6 @@ def test_runs_publish_rasters_after_data_preparation_and_indicators(
         stale = rasters_dir(root) / f"{'0' * 64}.tif"
         stale.write_bytes(b"superseded")
         grid_dir = global_backend.project_lifecycle.grid_dir(project_id)
-        grid_dir.mkdir(parents=True)
         orphan = grid_dir / f"{'0' * 64}.tif"
         orphan.write_bytes(b"superseded")
 
@@ -741,88 +738,21 @@ def test_a_file_another_prune_removed_frees_nothing(city: dict[str, Any]) -> Non
     assert not leftover.exists()
 
 
-def _count_digest_reads(
-    city: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> list[str]:
-    """The attributes digested from here on, in order."""
-    observation = city["pb"].observation
-    digest = observation.digest_current_observations
-    reads: list[str] = []
-
-    def counted(*, attribute_key: str, feature_type_slug: str) -> str:
-        reads.append(attribute_key)
-        return digest(attribute_key=attribute_key, feature_type_slug=feature_type_slug)
-
-    monkeypatch.setattr(observation, "digest_current_observations", counted)
-    return reads
-
-
-def test_publication_reads_the_population_digest_once(
-    city: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+def test_without_the_population_only_the_rasters_that_need_it_are_gone(
+    city: dict[str, Any],
 ) -> None:
-    reads = _count_digest_reads(city, monkeypatch)
-
-    publish_rasters(city["pb"], city["root"])
-
-    assert reads.count("population_total") == 1
-
-
-def test_the_population_key_reads_its_digest_once(
-    city: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The manifest build asks for this one key; nothing else it shares needs the
-    digest."""
-    reads = _count_digest_reads(city, monkeypatch)
-
-    assert grid_raster_key(city["pb"], None, attribute="population_total")
-    assert reads == ["population_total"]
-
-
-def test_a_failed_population_digest_stops_only_the_rasters_that_need_it(
-    city: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Population is in the key of its own raster and of the weighted ones. The
-    others publish, and nothing is pruned: the missing keys may be current."""
+    """Population is in its own raster and in the weighted ones: without its layer they
+    have no key, so no URL; the others are published."""
     pb, root = city["pb"], city["root"]
     rest = {grid_raster_key(pb, city["sets"][name]) for name in ("t_count", "t_mean")}
     ring_only = grid_raster_key(pb, city["sets"]["t_ring_only"])
-    rasters_dir(root).mkdir(parents=True)
-    stale, _ = _stray_files(city)
+    [layer] = pb.grid_layers.files()
+    layer.unlink()
 
-    def unreadable(**_: Any) -> str:
-        raise RuntimeError("digest unreadable")
-
-    monkeypatch.setattr(pb.observation, "digest_current_observations", unreadable)
-
-    published = publish_rasters(pb, root)
-    assert published == RasterKeys(rest, complete=False)
-    assert all(_path(city, key).exists() for key in rest)
-    current = current_raster_keys(pb)
-    assert current == RasterKeys(rest | {ring_only}, complete=False)
-    assert prune_rasters(root, published) == prune_rasters(root, current) == 0
-    assert stale.exists()
-
-
-def test_a_failed_population_key_alone_prunes_nothing(
-    city: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """With no weighted raster, only Population's own key is missing."""
-    pb, root = city["pb"], city["root"]
-    published_sets = rasters.published_baseline_result_sets
-    unweighted = {city["sets"][name] for name in ("t_count", "t_mean")}
-    monkeypatch.setattr(
-        rasters,
-        "published_baseline_result_sets",
-        lambda backend: [s for s in published_sets(backend) if s.id in unweighted],
-    )
-
-    def unreadable(**_: Any) -> str:
-        raise RuntimeError("digest unreadable")
-
-    monkeypatch.setattr(pb.observation, "digest_current_observations", unreadable)
-
-    assert not publish_rasters(pb, root).complete
-    assert not current_raster_keys(pb).complete
+    assert grid_raster_key(pb, None, attribute="population_total") is None
+    assert grid_raster_key(pb, city["sets"]["t_weighted"]) is None
+    assert publish_rasters(pb, root) == RasterKeys(rest, complete=True)
+    assert current_raster_keys(pb) == RasterKeys(rest | {ring_only}, complete=True)
 
 
 def test_a_grid_with_no_lattice_prunes_nothing(

@@ -191,9 +191,7 @@ def test_tiled_areas_give_each_person_to_one_area(
 
     sets = _run(_worker(backend, project_id, tmp_path), "area_population")
     people = _values(backend, sets["area_population"])
-    everyone = backend.observation.list_current_values(
-        attribute_key="population_total", feature_type_slug="grid_cell"
-    )
+    everyone = backend.grid_layers.values("population_total")
 
     assert set(people) == {west.id, east.id}
     assert sum(v for v in people.values() if v) == pytest.approx(sum(everyone.values()))
@@ -322,13 +320,36 @@ def test_a_scenario_cell_is_counted_without_any_stored_edge_to_maintain(
 
 
 @pytest.mark.contract
-def test_an_empty_scenario_gives_the_baseline_to_the_bit(
+def test_one_area_over_the_whole_city_has_the_citys_mean_to_the_bit(
     city: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """The city and its areas are averaged by one function, over the same squares."""
+    backend, project_id = city
+    _seed_areas(backend, [box(*_bounds(backend))])
+    slugs = (
+        "pop_pct_access_500m_convenience_score",
+        "area_pop_pct_access_500m_convenience_score",
+    )
+    sets = _run(_worker(backend, project_id, tmp_path), *slugs)
+    [of_city], [of_area] = (_values(backend, sets[slug]).values() for slug in slugs)
+    assert of_city == of_area
+
+
+@pytest.mark.contract
+@pytest.mark.parametrize(
+    "slug",
+    [
+        "area_population",
+        "pop_pct_access_500m_convenience_score",
+        "area_pop_pct_access_500m_convenience_score",
+    ],
+)
+def test_an_empty_scenario_gives_the_baseline_to_the_bit(
+    city: tuple[Any, ProjectId], tmp_path: Path, slug: str
 ) -> None:
     backend, project_id = city
     _seed_areas(backend, _halves(backend))
     worker = _worker(backend, project_id, tmp_path)
-    slug = "area_population"
     baseline = _values(backend, _run(worker, slug)[slug])
 
     scenario_id = backend.scenario.create_scenario(
@@ -399,14 +420,7 @@ def _grid_result(backend: Any, population: dict[str, Any]) -> Any:
     return SimpleNamespace(
         applied={
             "features": cells,
-            "observations": [
-                SimpleNamespace(
-                    feature_id=cell.id,
-                    attribute_key="population_total",
-                    value_numeric=1.0,
-                )
-                for cell in cells
-            ],
+            "grid_layers": {"population_total": {cell.id: 1.0 for cell in cells}},
         },
         params=population,
         source_content_sha256="sha256-of-population",

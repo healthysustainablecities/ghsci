@@ -47,12 +47,6 @@ def test_a_schema_name_is_one_whole_identifier(name: str) -> None:
 def test_an_exported_attribute_is_one_whole_identifier(
     tmp_path: Path, name: str
 ) -> None:
-    with pytest.raises(ValueError, match="invalid observation attribute"):
-        _reader().export_layer_geoparquet(
-            type_slug="grid_cell",
-            output_path=tmp_path / "a.parquet",
-            include_observation=name,
-        )
     with pytest.raises(ValueError, match="invalid feature attribute"):
         _reader().export_layer_geoparquet(
             type_slug="custom_area",

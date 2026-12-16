@@ -18,7 +18,7 @@ from tests.e2e.conftest import phase_of, run_workflow
 from tests.e2e.test_indicator_run_endpoint import (
     _INDICATORS,
     _ingest,
-    _seed_population_observations,
+    seed_population,
 )
 from tests.e2e.test_lineage_emission import _emitted_through_terminal
 
@@ -38,7 +38,7 @@ def test_a_report_is_rendered_from_the_published_results(
     # the stub chain's region lies at 0.5 deg E; the report projects it into
     # its local UTM zone
     _ingest(workflow_client, pid, tmp_path, metric_crs=None)
-    _seed_population_observations(workflow_client, pid, stub_apply_chain)
+    seed_population(workflow_client, pid)
     assert run_workflow(workflow_client, pid, **_INDICATORS)["status"] == "succeeded"
 
     state = run_workflow(workflow_client, pid, timeout_s=60, **_REPORTS)
@@ -137,7 +137,7 @@ def test_a_project_without_reports_publishes_an_empty_phase(
         metric_crs=None,
         reporting=ReportingConfig(templates=[]),
     )
-    _seed_population_observations(workflow_client, pid, stub_apply_chain)
+    seed_population(workflow_client, pid)
     assert run_workflow(workflow_client, pid, **_INDICATORS)["status"] == "succeeded"
 
     state = run_workflow(workflow_client, pid, **_REPORTS)

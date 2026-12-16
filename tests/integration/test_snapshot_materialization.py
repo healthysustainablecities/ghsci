@@ -51,7 +51,7 @@ _POLY_WKB_HEX = (
     "0000000000000000000000000000F03F000000000000F03F00000000000000000000000000"
     "00F03F00000000000000000000000000000000"
 )
-_LAYERS = (SnapshotLayerSpec("grid_cell", include_observation="population_total"),)
+_LAYERS = (SnapshotLayerSpec("grid_cell", include_grid_layer="population_total"),)
 _GENERATION = "11111111-1111-1111-1111-111111111111"
 
 
@@ -62,54 +62,9 @@ def project_backend(request: Any, tmp_path: Path) -> Any:
 
 
 def _seed(backend: Any) -> None:
-    ftype = backend.feature_type.upsert_feature_type(
-        type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
-    )
-    source = backend.source_catalog.register_or_get_source(
-        slot_name="population",
-        provider="GHS-POP",
-        storage_type="raster",
-        integration_role="population",
-        loader="raster_grid_loader",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "GHS-POP",
-            "attribution": "© JRC",
-            "license": "CC-BY-4.0",
-            "citations": ["x"],
-        },
-    )
-    run = ingestion_run(backend)
-    features = backend.feature.bulk_insert_features(
-        [
-            FeatureWrite(
-                feature_type_id=ftype.id,
-                type_slug="grid_cell",
-                source_id=source.id,
-                ingestion_run_id=run,
-                geometry_wkb_hex=_POLY_WKB_HEX,
-                source_record_ref=f"cell-{index}",
-                valid_from=datetime.now(UTC),
-            )
-            for index in range(3)
-        ]
-    )
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=feature.id,
-                source_id=source.id,
-                ingestion_run_id=run,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=float(index),
-                unit="people",
-                valid_from=datetime.now(UTC),
-            )
-            for index, feature in enumerate(features)
-        ]
-    )
+    squares = write_grid(backend, {f"cell-{i}": (0, i) for i in range(3)})
+    people = dict(zip(squares.values(), (0.0, 1.0, 2.0), strict=True))
+    write_layer(backend, "population_total", people)
 
 
 def _build(backend: Any, root: Path, phase: str, **kwargs: Any) -> Any:
@@ -221,10 +176,14 @@ def test_each_layer_file_credits_the_generations_data(
         upstream_version="v1",
         citation={"title": "OSM", "attribution": "OSM", "license": "ODbL"},
     )
-    population = next(
-        s
-        for s in project_backend.source_catalog.list()
-        if s.integration_role == "population"
+    population = project_backend.source_catalog.register_or_get_source(
+        slot_name="population",
+        provider="WorldPop",
+        storage_type="raster",
+        integration_role="population",
+        loader="raster_grid_loader",
+        upstream_version="v1",
+        citation={"title": "P", "attribution": "P", "license": "CC-BY-4.0"},
     )
     run = project_backend.ingestion_run.start_ingestion_run(
         source_id=population.id,
@@ -424,7 +383,7 @@ def test_an_unchanged_file_is_kept_and_a_changed_one_rewritten(
 
     import pyarrow.parquet as pq
 
-    result_set, _ = seed_grid_result_set(project_backend, [1.0, 2.0])
+    result_set, _ = seed_grid_result_set(project_backend, [1.0, 2.0], [5.0, 6.0])
     # mode-less, like the sets of an indicator that reads no network
     project_backend.indicator_result.publish_generation(
         generation_id=IndicatorResultGenerationId(uuid4()),
@@ -529,7 +488,6 @@ def test_the_export_holds_the_rows_then_each_layer(
     squares = write_grid(project_backend, {"a": (0, 0), "b": (0, 1), "c": (1, 0)})
     a, b, _ = squares.values()
     region, _ = _seed_regions(project_backend)
-    _observe(project_backend, "population_total", {a: 7.0})
     _observe(project_backend, "green_share", {region.id: 0.4})
     write_layer(project_backend, "ndvi_mean", {b: None, a: 1.5})
     write_layer(project_backend, "green_share", {a: 0.1 + 0.2})
@@ -556,10 +514,7 @@ def test_the_export_holds_the_rows_then_each_layer(
         for i in range(exported.num_row_groups)
     ]
     assert groups == [
-        sorted(
-            [row(a, "population_total", 7.0), row(region.id, "green_share", 0.4)],
-            key=by_id,
-        ),
+        [row(region.id, "green_share", 0.4)],
         [row(a, "green_share", 0.1 + 0.2)],
         sorted([row(a, "ndvi_mean", 1.5), row(b, "ndvi_mean", None)], key=by_id),
     ]
@@ -569,8 +524,9 @@ def test_the_export_holds_the_rows_then_each_layer(
 def test_a_grid_without_layers_exports_its_rows_alone(
     project_backend: Any, tmp_path: Path
 ) -> None:
-    a, *_ = write_grid(project_backend, {"a": (0, 0)}).values()
-    _observe(project_backend, "population_total", {a: 7.0})
+    write_grid(project_backend, {"a": (0, 0)})
+    region, _ = _seed_regions(project_backend)
+    _observe(project_backend, "green_share", {region.id: 0.4})
     _build(project_backend, tmp_path, "results")
 
     rows = tmp_path / "rows.parquet"

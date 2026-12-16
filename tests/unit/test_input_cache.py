@@ -126,27 +126,18 @@ class _CountingBackend:
             )
             return {}
 
-    class _Observation:
+    class _GridLayers:
         def __init__(self, counts: dict[str, int]) -> None:
             self._counts = counts
 
-        def list_current_values(
-            self,
-            *,
-            attribute_key: str,
-            feature_type_slug: str,
-            scenario_id,
-            include_nulls: bool,
-        ):
-            self._counts[f"obs:{attribute_key}"] = (
-                self._counts.get(f"obs:{attribute_key}", 0) + 1
-            )
+        def values(self, key: str, *, include_nulls: bool):
+            self._counts[f"layer:{key}"] = self._counts.get(f"layer:{key}", 0) + 1
             return {"f1": 10.0}
 
     def __init__(self) -> None:
         self.counts: dict[str, int] = {}
         self.feature = self._Feature(self.counts)
-        self.observation = self._Observation(self.counts)
+        self.grid_layers = self._GridLayers(self.counts)
 
 
 def test_resolver_queries_each_shared_projection_once() -> None:
@@ -173,7 +164,7 @@ def test_resolver_queries_each_shared_projection_once() -> None:
 
     assert backend.counts == {
         "features:sample_point": 1,
-        "obs:population_total": 1,
+        "layer:population_total": 1,
     }
     # Parity: both resolutions see identical data (the same shared copy).
     assert first["points"].data is second["points"].data
@@ -186,7 +177,7 @@ def test_resolver_queries_each_shared_projection_once() -> None:
     uncached.resolve(_Spec(), scenario_id=None)  # type: ignore[arg-type]
     assert uncached_backend.counts == {
         "features:sample_point": 2,
-        "obs:population_total": 2,
+        "layer:population_total": 2,
     }
 
 
@@ -422,6 +413,101 @@ def test_grouped_indicator_result_uses_database_proofs_not_lineage_rows() -> Non
     }
 
 
+def test_many_weighted_averages_read_their_edges_people_and_shares_once() -> None:
+    """Thirty averages of one run weigh by the same people: a read each would be
+    thirty reads of a city."""
+    from collections import Counter
+    from types import SimpleNamespace
+
+    from ghsci.indicators._input_resolver import InputResolver
+    from ghsci.indicators.idl import (
+        FeatureAttributeInput,
+        IndicatorResultInput,
+        ObservationInput,
+    )
+
+    reads: Counter[str] = Counter()
+
+    def read(name: str, answer: Any) -> Any:
+        def call(*_: Any, **__: Any) -> Any:
+            reads[name] += 1
+            return answer
+
+        return call
+
+    edges = [
+        SimpleNamespace(id=c, parent_feature_id="city", child_feature_id=c)
+        for c in ("c1", "c2")
+    ]
+    backend = SimpleNamespace(
+        feature=SimpleNamespace(
+            list_current_feature_attribute=read("shares", {"c1": 1.0, "c2": 0.5}),
+            digest_current_feature_attribute=read("shares digest", "a"),
+            digest_current_features=read("parents digest", "p"),
+            list_current_feature_ids=read("cities", ["city"]),
+        ),
+        feature_relationship=SimpleNamespace(
+            list_relationship_lineage_by_kind=read("edges", edges),
+            digest_current_relationship_lineage=read("edges digest", "e"),
+        ),
+        feature_type=SimpleNamespace(
+            get_by_slug=lambda slug: SimpleNamespace(parent_type_slug="region")
+        ),
+        grid_layers=SimpleNamespace(
+            values=read("people", {"c1": 100.0, "c2": 200.0}),
+            digest=read("people digest", "w"),
+        ),
+        indicator_result=SimpleNamespace(
+            find_latest_succeeded_result_set=lambda *, indicator_slug, **_: (
+                SimpleNamespace(
+                    id=indicator_slug, input_fingerprint="fp", lineage_json={}
+                )
+            ),
+            list_values_for_set=read("values", {"c1": 10.0, "c2": 40.0}),
+        ),
+    )
+    grid = SimpleNamespace(__indicator_spec__=SimpleNamespace(result_grain="grid_cell"))
+    resolver = InputResolver(
+        backend,
+        registry=SimpleNamespace(get=lambda slug: grid),  # type: ignore[arg-type]
+        input_cache=RunScopedInputCache(),
+    )
+    for n in range(3):
+        spec = SimpleNamespace(
+            slug=f"city_{n}",
+            inputs={
+                "value": IndicatorResultInput(
+                    dependency_indicator_slug=f"grid_{n}",
+                    grouped_by="region",
+                    aggregation="weighted_mean",
+                    weight_input="people",
+                    weight_multiplier_input="share",
+                ),
+                "people": ObservationInput(
+                    attribute_key="population_total",
+                    feature_type_slug="grid_cell",
+                    grouped_by="region",
+                ),
+                "share": FeatureAttributeInput(
+                    feature_type_slug="grid_cell",
+                    attribute_key="analysis_region_overlap_fraction",
+                ),
+            },
+        )
+        got = resolver.resolve(spec, scenario_id=None)["value"]  # type: ignore[arg-type]
+        assert got.data == {"city": 25.0}
+        assert got.relationships == []  # the digests say what it read
+        assert got.database_digests == {
+            "upstream_result_set": f"grid_{n}|fp",
+            "relationships": "e",
+            "parents": "p",
+            "weights": "w",
+            "weight_multipliers": "a",
+        }
+    assert reads.pop("values") == 3
+    assert set(reads.values()) == {1}, reads
+
+
 class _ShapeBackend:
     """Non-empty typed data for every resolver payload shape, so the
     fingerprint exercises its values branch, its rows branch, its
@@ -480,8 +566,8 @@ def test_fingerprint_is_identical_with_and_without_the_cache() -> None:
         inputs = {
             "features": FeatureInput(feature_type_slug="sample_point"),
             "values": ObservationInput(
-                attribute_key="population_total",
-                feature_type_slug="grid_cell",
+                attribute_key="green_share",
+                feature_type_slug="custom_area",
                 projection="values",
             ),
             "obs_rows": ObservationInput(

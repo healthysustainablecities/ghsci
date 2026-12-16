@@ -45,6 +45,7 @@ from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.grid import write_layer
 from tests._support.progress import phase_tasks, plane_progress, run_status
 from tests._support.real_chain import (
     POPULATION_DENSITY_SLUGS,
@@ -112,17 +113,18 @@ def _register_chain() -> None:
         aggregation_method="mean",
         inputs={
             "obs": ObservationInput(
-                attribute_key="population_total", feature_type_slug="grid_cell"
+                attribute_key="population_total",
+                feature_type_slug="grid_cell",
+                projection="values",
             ),
         },
     )
     def cells(
         ctx: IndicatorContext, inputs: dict, params: Any
     ) -> Iterable[IndicatorResultRow]:
-        for obs in inputs["obs"]:
+        for feature_id, value in inputs["obs"].items():
             yield IndicatorResultRow(
-                feature_id=obs.feature_id,
-                value=float(obs.value_numeric or 0.0) * _SCALE["factor"],
+                feature_id=feature_id, value=value * _SCALE["factor"]
             )
 
     @indicator(
@@ -288,21 +290,19 @@ def project(tmp_path: Path, plane: SqliteControlPlane) -> Iterator[_Project]:
         backend.observation.write_current_observations(
             [
                 ObservationWrite(
-                    feature_id=feature.id,
-                    attribute_key=key,
+                    feature_id=point.id,
+                    attribute_key="metric",
                     value_type="numeric",
                     value_numeric=value,
                     source_id=src_id,
                     ingestion_run_id=run_id,
                     valid_from=_now(),
                 )
-                for features, key, values in (
-                    (sps, "metric", (4.1, 6.7, 10.3, 20.9)),
-                    (grids, "population_total", (3.5, 8.25)),
-                )
-                for feature, value in zip(features, values, strict=True)
+                for point, value in zip(sps, (4.1, 6.7, 10.3, 20.9), strict=True)
             ]
         )
+        people = {grids[0].id: 3.5, grids[1].id: 8.25}
+        write_layer(backend, "population_total", people)
         _register_chain()
         backend.indicator_catalog.sync(indicator_registry.to_manifest())
         yield _Project(plane, backend, project_id, snapshot.id, tmp_path)

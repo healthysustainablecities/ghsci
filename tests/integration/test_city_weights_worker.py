@@ -31,8 +31,8 @@ from ghsci.indicators.idl import (
 from ghsci.storage.ids import ConfigSnapshotId, IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
-from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.grid import LATTICE, write_layer
 
 pytestmark = pytest.mark.integration
 
@@ -170,13 +170,15 @@ def _seed(backend: Any) -> Any:
                 geometry_wkb_hex=_SQUARE_WKB,
                 source_record_ref=name,
                 attributes_json={
+                    "row": 0,
+                    "col": col,
                     "analysis_region_overlap_fraction": share,
                     "analysis_region_planar_fraction": share,
                     "value": CELLS[name][2],
                 },
                 valid_from=datetime.now(UTC),
             )
-            for name, (_, share, _) in CELLS.items()
+            for col, (name, (_, share, _)) in enumerate(CELLS.items())
         ]
     )
     backend.feature_relationship.bulk_upsert_current_relationships(
@@ -191,26 +193,13 @@ def _seed(backend: Any) -> Any:
             for cell in cells
         ]
     )
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=cell.id,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=CELLS[cell.source_record_ref][0],
-                source_id=src.id,
-                ingestion_run_id=run,
-                valid_from=datetime.now(UTC),
-            )
-            for cell in cells
-        ]
-    )
+    backend.grid_layers.record_grid(LATTICE)
+    people = {cell.id: CELLS[cell.source_record_ref][0] for cell in cells}
+    write_layer(backend, "population_total", people)
     return region
 
 
-@pytest.mark.parametrize(
-    "scenario", [False, True], ids=["baseline_sql", "scenario_python"]
-)
+@pytest.mark.parametrize("scenario", [False, True], ids=["baseline", "scenario"])
 @pytest.mark.parametrize(
     ("methodology", "expected"),
     [

@@ -65,12 +65,12 @@ def composite_raster_key(layer_key: str, band: int) -> str:
 class _KeyBase:
     """What the grid rasters' keys share: read once per publication.
 
-    ``digest`` names an observation attribute's current values, each read once and
-    only for a key that holds it, so one that cannot be read stops those alone."""
+    ``digest`` is a grid layer's (``GridLayers.digest``), read once and only for a key
+    that holds it."""
 
     lattice: Lattice
     scope: str
-    digest: Callable[[str], str]
+    digest: Callable[[str], str | None]
 
     @classmethod
     def read(cls, project_backend: ProjectBackend) -> _KeyBase | None:
@@ -80,7 +80,7 @@ class _KeyBase:
         return cls(
             lattice=lattice,
             scope=scope_digest(project_backend, GRID),
-            digest=cache(partial(_attribute_digest, project_backend)),
+            digest=cache(project_backend.grid_layers.digest),
         )
 
     @classmethod
@@ -91,7 +91,11 @@ class _KeyBase:
             _log.warning("no grid lattice recorded: the grid has no rasters")
         return base
 
-    def key(self, identity: Any, rule: BlockRule) -> str:
+    def key(self, identity: Any, rule: BlockRule) -> str | None:
+        """``None`` for a weighted raster when the population is not stored."""
+        people = self.digest(POPULATION) if rule == "weighted" else None
+        if rule == "weighted" and people is None:
+            return None
         return tagged_digest(
             "grid_raster",
             RASTER_FORMAT_VERSION,
@@ -99,18 +103,15 @@ class _KeyBase:
             rule,
             self.scope,
             [self.lattice.crs, list(self.lattice.transform)],
-            self.digest(POPULATION) if rule == "weighted" else None,
+            people,
         )
 
-    def attribute_key(self, attribute: str) -> str:
-        """The key of the ``grid_cell`` observation ``attribute``."""
-        return self.key([attribute, self.digest(attribute)], _ATTRIBUTE_RULE)
-
-
-def _attribute_digest(project_backend: ProjectBackend, attribute: str) -> str:
-    return project_backend.observation.digest_current_observations(
-        attribute_key=attribute, feature_type_slug=GRID
-    )
+    def attribute_key(self, attribute: str) -> str | None:
+        """The key of the grid layer ``attribute``; ``None`` when it is not stored."""
+        digest = self.digest(attribute)
+        return (
+            None if digest is None else self.key([attribute, digest], _ATTRIBUTE_RULE)
+        )
 
 
 def grid_raster_key(
@@ -119,8 +120,8 @@ def grid_raster_key(
     *,
     attribute: str | None = None,
 ) -> str | None:
-    """The key of the grid raster of ``result_set_id``, or of the ``grid_cell``
-    observation ``attribute``: exactly one is given. ``None`` with no lattice."""
+    """The key of the grid raster of ``result_set_id``, or of the grid layer
+    ``attribute``: exactly one is given. ``None`` with no lattice, or no such layer."""
     if (result_set_id is None) == (attribute is None):
         raise ValueError("give exactly one of result_set_id and attribute")
     if attribute is not None:
@@ -139,13 +140,15 @@ def grid_raster_keys(
     project_backend: ProjectBackend, rules: Mapping[UUID, BlockRule]
 ) -> dict[UUID, str]:
     """The key of the grid raster of each result set, given its block rule: what
-    every key shares is read once. Empty with no lattice."""
+    every key shares is read once. Empty with no lattice; a weighted one is left out
+    with no population."""
     base = _KeyBase.read(project_backend)
     if base is None:
         return {}
     return {
-        result_set_id: base.key(str(result_set_id), rule)
+        result_set_id: key
         for result_set_id, rule in rules.items()
+        if (key := base.key(str(result_set_id), rule)) is not None
     }
 
 
@@ -309,13 +312,6 @@ def _composite_sources(
     return sources, complete
 
 
-def _read_population(project_backend: ProjectBackend) -> dict[Any, float | None]:
-    values: dict[Any, float | None] = project_backend.observation.list_current_values(
-        attribute_key=POPULATION, feature_type_slug=GRID
-    )
-    return values
-
-
 _Wanted = tuple[str, str, BlockRule, Callable[[], dict[Any, float | None]]]
 
 
@@ -327,18 +323,10 @@ def _grid_wanted(
     file that is missing."""
     wanted: list[_Wanted] = []
     complete = True
-    try:
-        wanted.append(
-            (
-                POPULATION,
-                base.attribute_key(POPULATION),
-                _ATTRIBUTE_RULE,
-                partial(_read_population, project_backend),
-            )
-        )
-    except Exception:  # noqa: BLE001 - one layer never blocks the others
-        _log.exception("no raster key for %s", POPULATION)
-        complete = False
+    population_key = base.attribute_key(POPULATION)
+    if population_key is not None:
+        read_population = partial(project_backend.grid_layers.values, POPULATION)
+        wanted.append((POPULATION, population_key, _ATTRIBUTE_RULE, read_population))
     for result_set in published_baseline_result_sets(project_backend):
         try:
             definition = project_backend.indicator_catalog.get(
@@ -351,6 +339,8 @@ def _grid_wanted(
         except Exception:  # noqa: BLE001 - one layer never blocks the others
             _log.exception("no raster key for %s", result_set.indicator_slug)
             complete = False
+            continue
+        if key is None:
             continue
         wanted.append(
             (
@@ -407,7 +397,7 @@ def publish_rasters(project_backend: ProjectBackend, artifact_root: Path) -> Ras
 
     @cache
     def population() -> np.ndarray:
-        return cells().band(_read_population(project_backend))
+        return cells().band(project_backend.grid_layers.values(POPULATION))
 
     wanted, grid_complete = _grid_wanted(project_backend, base)
     for what, key, rule, read in wanted:

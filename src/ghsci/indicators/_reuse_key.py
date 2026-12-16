@@ -41,6 +41,7 @@ from ghsci.indicators import _input_fingerprint
 from ghsci.indicators._input_resolver import (
     bound_upstream_result_set,
     consumed_weight_aliases,
+    weight_digest,
 )
 from ghsci.indicators._values_digest import upstream_identity
 from ghsci.indicators.decorator import IndicatorSpec
@@ -51,7 +52,6 @@ from ghsci.indicators.idl import (
     ObservationInput,
 )
 from ghsci.performance import current_task_performance
-from ghsci.storage.grid_layers import is_grid_layer
 from ghsci.storage.ids import IndicatorResultSetId, ScenarioId
 
 _log = logging.getLogger("ghsci.indicators.reuse_key")
@@ -192,7 +192,7 @@ def _compute(
         elif isinstance(input_obj, ObservationInput):
             if input_obj.feature_type_slug is None:
                 raise _Unsupported("observation_missing_feature_type")
-            if is_grid_layer(input_obj.feature_type_slug, input_obj.attribute_key):
+            if input_obj.feature_type_slug == "grid_cell":
                 layer = cached(
                     ("digest_grid_layer", input_obj.attribute_key),
                     lambda o=input_obj: backend.grid_layers.digest(o.attribute_key),
@@ -343,13 +343,13 @@ def _indicator_result_terms(
         weight_type = weight_obs.feature_type_slug
         if weight_type is None:
             raise _Unsupported("weight_missing_feature_type")
-        entry["weights"] = cached(
-            ("digest_obs_rows", weight_obs.attribute_key, weight_type),
-            lambda: backend.observation.digest_current_observations(
-                attribute_key=weight_obs.attribute_key,
-                feature_type_slug=weight_type,
-            ),
+        weights = cached(
+            ("digest_weights", weight_obs.attribute_key, weight_type),
+            lambda: weight_digest(backend, weight_obs.attribute_key, weight_type),
         )
+        if weights is None:
+            raise _Unsupported("grid_layer_unavailable")
+        entry["weights"] = weights
         if input_obj.weight_multiplier_input is not None:
             multiplier = spec.inputs.get(input_obj.weight_multiplier_input)
             if multiplier is None or not isinstance(multiplier, FeatureAttributeInput):

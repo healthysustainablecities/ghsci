@@ -126,9 +126,9 @@ def _spec(inputs: dict[str, Any]) -> Any:
 
 _FULL_SPEC_INPUTS = {
     "points": FeatureInput(feature_type_slug="sample_point"),
-    "pop_values": ObservationInput(
-        attribute_key="population_total",
-        feature_type_slug="grid_cell",
+    "green": ObservationInput(
+        attribute_key="green_share",
+        feature_type_slug="custom_area",
         projection="values",
     ),
     "heat": ObservationInput(

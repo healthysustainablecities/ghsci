@@ -438,8 +438,7 @@ class MethodologyPolicy:
     moves there; a city whose transit feed covers only part of it would. Legacy parity
     only.
 
-    Read by the input resolver, which hands it to the weighted-mean aggregation
-    (``aggregate_weighted_by_parent`` and its Python twin);
+    Read by the input resolver, which hands it to ``grouped_population_weighted_mean``;
     ``legacy_v4_16`` sets it to ``"count_weight"``."""
     region_sample_points: Literal["inside", "analysed_cells"]
     """What the city's sample-point count counts (``urban_sample_point_count``).

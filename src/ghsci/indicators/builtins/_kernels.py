@@ -19,7 +19,7 @@ result, not a row object per feature); the grouping helpers yield
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from ghsci.indicators._weights import (
@@ -32,6 +32,7 @@ from ghsci.indicators.idl import (
     IndicatorResultBatch,
     IndicatorResultRow,
 )
+from ghsci.storage.ids import FeatureId
 
 type CompositeInput = list[Any] | dict[Any, float | None]
 
@@ -649,79 +650,58 @@ def grouped_mean(
 
 
 def grouped_population_weighted_mean(
-    value_grouped: dict[Any, list[Any]],
-    weight_grouped: dict[Any, list[Any]],
-    multiplier_by_feature: dict[Any, float | None] | None = None,
+    members: Mapping[FeatureId, Sequence[FeatureId]],
+    values: Mapping[FeatureId, float | None],
+    weights: Mapping[FeatureId, float | None],
+    multipliers: Mapping[FeatureId, float | None] | None,
     *,
     multiplier_attribute_key: str = ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
     keep_null_weights: bool = False,
-) -> Iterable[IndicatorResultRow]:
-    """Per group_id, the population-weighted mean ``Σ(v·w·m) / Σ(w·m)``.
+) -> dict[FeatureId, float]:
+    """Each group's population-weighted mean ``Σ(v·w·m) / Σ(w·m)``: the one weighted
+    average of the regions, the scenarios and the custom areas, by the rules of
+    ``ghsci.indicators._weights``.
 
-    This is the **scenario** path. The baseline runs the same arithmetic as a DuckDB
-    pushdown (``aggregate_weighted_by_parent``); both obey the rules stated in
-    ``ghsci.indicators._weights``, which is the single reference for them. Keep the two
-    in step — a scenario whose city number silently disagrees with its baseline is a
-    very expensive bug to notice.
+    ``members`` are each group's children. A child ``values`` does not name takes no
+    part; one it names ``None``, or not finite, is a null: left out of both sums, or,
+    under ``keep_null_weights`` (legacy GHSCI's denominator), only of the numerator.
+    A child that counts and has no population, or no multiplier, raises. ``multipliers``
+    is the share of each child inside the group; ``None`` is a plain ``Σ(v·w)/Σw``.
 
-    ``multiplier_by_feature`` is each child's ``analysis_region_overlap_fraction``: the
-    share of the cell that lies inside the unbuffered analysis region. Population is
-    extensive, so a cell half inside brings half its people. ``None`` (no multiplier
-    declared) reduces to the plain ``Σ(v·w)/Σw``.
-
-    Participation, and therefore what is checked: a child counts only if it has both a
-    finite indicator value and a containment edge into the group. A non-finite value
-    excludes it from numerator *and* denominator, and its population is then nobody's
-    business. But a child that *does* count and has no population — or no coverage
-    fraction — raises. Dropping it (which this function used to do) would quietly
-    shrink the city.
-
-    ``keep_null_weights`` is legacy GHSCI's denominator: a child with a null or
-    non-finite value is still validated, and its weight still reaches the denominator,
-    but it adds nothing to the numerator. A group with no valued child yields no row.
+    A group with no valued child, or whose weights sum to zero, has no entry. Both sums
+    are ``math.fsum``, so the result does not depend on the order of the children.
     """
-    for group_id, value_rows in value_grouped.items():
-        context = (
-            f"grouped_population_weighted_mean (scenario path), group_id={group_id!r}"
-        )
-        weight_by_feature: dict[Any, float | None] = {
-            w.feature_id: w.value_numeric for w in weight_grouped.get(group_id, [])
-        }
-        numerator = 0.0
-        denominator = 0.0
-        valued = False
-        for v_row in value_rows:
-            value = None if v_row.value_numeric is None else float(v_row.value_numeric)
+    means: dict[FeatureId, float] = {}
+    for group_id, children in members.items():
+        context = f"population-weighted mean of group {group_id!r}"
+        numerator: list[float] = []
+        denominator: list[float] = []
+        for child in children:
+            if child not in values:
+                continue
+            value = values[child]
             has_value = value is not None and math.isfinite(value)
             if not has_value and not keep_null_weights:
                 continue
-            # Participating: from here on, missing inputs are errors, not skips.
-            # Note the two branches are NOT "multiplier or 1.0" — a *declared*
-            # multiplier that resolves to None is a missing attribute and must raise,
-            # so the undeclared case is distinguished by the dict being absent, never
-            # by a lookup coming back empty.
             weight = validated_population_weight(
-                weight_by_feature.get(v_row.feature_id),
-                feature_id=v_row.feature_id,
-                context=context,
+                weights.get(child), feature_id=child, context=context
             )
-            if multiplier_by_feature is not None:
+            if multipliers is not None:
+                # A declared multiplier that is absent is an error, never 1.0.
                 weight *= validated_multiplier(
-                    multiplier_by_feature.get(v_row.feature_id),
-                    feature_id=v_row.feature_id,
+                    multipliers.get(child),
+                    feature_id=child,
                     attribute_key=multiplier_attribute_key,
                     context=context,
                 )
             if has_value:
                 assert value is not None
-                numerator += value * weight
-                valued = True
-            denominator += weight
-        if valued and denominator > 0:
-            yield IndicatorResultRow(
-                feature_id=group_id,
-                value=numerator / denominator,
-            )
+                numerator.append(value * weight)
+            denominator.append(weight)
+        total = math.fsum(denominator)
+        if numerator and total > 0:
+            means[group_id] = math.fsum(numerator) / total
+    return means
 
 
 def aggregated_mean_passthrough(

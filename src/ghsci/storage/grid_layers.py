@@ -32,12 +32,6 @@ if TYPE_CHECKING:
 _GRID = "grid_cell"
 
 
-def is_grid_layer(type_slug: str | None, attribute_key: str) -> bool:
-    """Whether the values of ``attribute_key`` on ``type_slug`` are a layer. The
-    population is still rows."""
-    return type_slug == _GRID and attribute_key != "population_total"
-
-
 @dataclass(frozen=True)
 class GridLayerWrite:
     """One value per square, by feature id, in any order. A NaN is a null; a square

@@ -18,10 +18,15 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.api.layers_service import build_layers_manifest, served_manifest
+from ghsci.api.layers_service import (
+    build_layers_manifest,
+    choropleth_values,
+    feature_collection,
+    served_manifest,
+)
 from ghsci.api.map_generation import MapGeneration
 from ghsci.orchestration.rasters import composite_raster_key, rasters_dir
-from ghsci.spatial.layer_registry import MAX_TILE_ZOOM
+from ghsci.spatial.layer_registry import LAYER_REGISTRY, MAX_TILE_ZOOM
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -29,8 +34,8 @@ from ghsci.storage.ids import (
     ProjectId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
-from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.grid import LATTICE, write_layer
 
 # A VALID unit-square polygon in EPSG:4326 — POLYGON((0 0,1 0,1 1,0 1,0 0)).
 # (The shared fixture constant elsewhere is a self-crossing ring that
@@ -88,6 +93,11 @@ def _write(
         ingestion_run_id=run_id,
         geometry_wkb_hex=_POLY_WKB_HEX,
         source_record_ref=ref,
+        attributes_json=(
+            {"row": 0, "col": int(ref.removeprefix("cell_"))}
+            if slug == "grid_cell"
+            else {}
+        ),
         valid_from=datetime.now(UTC),
     )
 
@@ -228,45 +238,28 @@ def test_scenario_geojson_matches_the_baseline_geometries(
 
 
 @pytest.mark.contract
-def test_geojson_include_observations_merges_choropleth_value(
-    project_backend: Any,
-) -> None:
-    """``include_observations`` joins each named observation's current numeric
-    value into the feature's ``properties`` (the choropleth data path). Cells
-    with no observation simply omit the key. DuckDB-only (geojson is native)."""
+def test_geojson_carries_the_choropleth_value(project_backend: Any) -> None:
+    """The layer's value of each cell is a property of its feature; a cell with none
+    omits it, as the frontend reads a missing value as "no data", not zero."""
     backend = project_backend
+    style = LAYER_REGISTRY["grid_cell"]
     _seed(backend)
-    grid = backend.feature.list_current_features(feature_type_slug="grid_cell")
-    src = _source(backend, slot="population", role="population")
-    # One cell gets a population value; the other deliberately gets none.
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=grid[0].id,
-                source_id=src,
-                ingestion_run_id=ingestion_run(project_backend),
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=1234.0,
-                unit="people",
-                valid_from=datetime.now(UTC),
-            )
-        ]
-    )
-    by_id = {
-        str(r.id): r
-        for r in backend.feature.list_current_features_geojson(
-            feature_type_slug="grid_cell",
-            include_observations=["population_total"],
-        )
+    rows = backend.feature.list_current_features_geojson(feature_type_slug="grid_cell")
+    assert choropleth_values(backend, style) is None
+    first, second = (r.id for r in rows)
+    backend.grid_layers.record_grid(LATTICE)
+    write_layer(backend, "population_total", {first: 1234.0, second: None})
+
+    values = choropleth_values(backend, style)
+    features = {
+        f["id"]: f["properties"]
+        for f in feature_collection(
+            rows, cap=2, attribute=style.choropleth_attribute, values=values
+        ).features
     }
-    assert by_id[str(grid[0].id)].properties["population_total"] == 1234.0
-    # The cell with no observation must not carry the key (frontend treats a
-    # missing value as "no data", not zero).
-    assert "population_total" not in by_id[str(grid[1].id)].properties
-    # Without include_observations the value is NOT merged (flat-fill default).
-    plain = backend.feature.list_current_features_geojson(feature_type_slug="grid_cell")
-    assert all("population_total" not in r.properties for r in plain)
+    assert features[str(first)]["population_total"] == 1234.0
+    assert "population_total" not in features[str(second)]
+    assert choropleth_values(backend, LAYER_REGISTRY["region"]) is None
 
 
 @pytest.mark.contract
@@ -283,7 +276,7 @@ def test_build_layers_manifest_parity(project_backend: Any, tmp_path: Path) -> N
     # Classification (breaks/class-count/ramp) is owned by the frontend.
     assert by_slug["grid_cell"].choropleth_attribute == "population_total"
     assert by_slug["region"].choropleth_attribute is None
-    # No population observations seeded → no distribution summary (flat-fill fallback).
+    # No population layer stored → no distribution summary (flat-fill fallback).
     assert by_slug["grid_cell"].choropleth_stats is None
     # region present but does not by itself constitute "data".
     assert manifest.has_data is True
@@ -591,28 +584,14 @@ def test_manifest_states_no_ceiling_for_an_archive_missing_zoom_metadata(
 
 @pytest.mark.contract
 def test_manifest_choropleth_stats(project_backend: Any, tmp_path: Path) -> None:
-    """With population observations, a choropleth layer carries a DATA distribution
+    """With a population, a choropleth layer carries a DATA distribution
     summary (attribute + min/max + a monotonic percentile array) so the client can
-    classify globally — no server-side breaks. Backend-agnostic (list_current_values)."""
+    classify globally — no server-side breaks."""
     backend = project_backend
     _seed(backend)
     grid = backend.feature.list_current_features(feature_type_slug="grid_cell")
-    src = _source(backend, slot="population", role="population")
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=grid[i].id,
-                source_id=src,
-                ingestion_run_id=ingestion_run(project_backend),
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=value,
-                unit="people",
-                valid_from=datetime.now(UTC),
-            )
-            for i, value in enumerate((10.0, 200.0))
-        ]
-    )
+    backend.grid_layers.record_grid(LATTICE)
+    write_layer(backend, "population_total", {grid[0].id: 10.0, grid[1].id: 200.0})
     manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
     stats = {e.type_slug: e for e in manifest.layers}["grid_cell"].choropleth_stats
     assert stats is not None

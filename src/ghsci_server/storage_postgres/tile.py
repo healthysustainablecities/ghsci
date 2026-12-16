@@ -68,19 +68,21 @@ def _scratch_duckdb() -> Any:
     return _SCRATCH_DUCK
 
 
-# Same identifier guard as the baseline: observation attribute_keys are trusted
-# registry constants, but they are interpolated as column aliases. ``\Z``, not
+# Same identifier guard as the baseline: the feature attribute keys are trusted
+# constants, but they are interpolated as column aliases. ``\Z``, not
 # ``$``: ``$`` also matches before a trailing newline.
 _IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*\Z")
 
-# A choropleth observation's current value, joined onto ``feature f``; binds
-# the attribute key.
-_OBS_JOIN = (
-    " LEFT JOIN observation o "
-    "ON o.project_id = f.project_id AND o.feature_id = f.id "
-    "AND o.is_current AND o.quality_flag != 'null' "
-    "AND o.attribute_key = %s"
-)
+
+def _export_schema(columns: list[str]) -> pa.Schema:
+    """Arrow schema for the export SELECT, positionally aligned with it: text, and
+    the trailing WKB column as plain binary."""
+    return pa.schema(
+        [
+            *(pa.field(column, pa.string()) for column in columns[:-1]),
+            pa.field(GEOMETRY_COLUMN, pa.binary()),
+        ]
+    )
 
 
 def _record_batches(cur: Any, schema: pa.Schema) -> Iterator[pa.RecordBatch]:
@@ -258,7 +260,7 @@ class PostgresTileReader:
         # fetch becomes one RecordBatch, so peak memory is the batch, never
         # the layer. The WKB stays raw binary end to end — GDAL parses it;
         # no Python geometry object is built anywhere.
-        schema = self._export_schema(columns, geometry_name=GEOMETRY_COLUMN)
+        schema = _export_schema(columns)
         with (
             self._connections.connection() as conn,
             conn.cursor(name=f"ghsci_export_fgb_{uuid4().hex[:12]}") as cur,
@@ -279,7 +281,6 @@ class PostgresTileReader:
         *,
         type_slug: str,
         output_path: Path,
-        include_observation: str | None = None,
         file_metadata: Mapping[str, str] | None = None,
         include_attributes: tuple[str, ...] = (),
     ) -> None:
@@ -304,8 +305,6 @@ class PostgresTileReader:
                 "lives in an immutable GeoParquet artifact, which a snapshot "
                 "references rather than copies"
             )
-        if include_observation is not None and not _IDENT_RE.match(include_observation):
-            raise ValueError(f"invalid observation attribute: {include_observation!r}")
         for key in include_attributes:
             if not _IDENT_RE.match(key):
                 raise ValueError(f"invalid feature attribute: {key!r}")
@@ -314,14 +313,11 @@ class PostgresTileReader:
         columns, sql, params = self._export_sql(
             type_slug=type_slug,
             src_srid=_srid(self._layer_crs(type_slug)),
-            include_observation=include_observation,
             include_attributes=include_attributes,
         )
         # The geometry column carries the name the writer expects, not the SQL
         # alias; the batches map columns positionally.
-        schema = self._export_schema(
-            columns, geometry_name=GEOMETRY_COLUMN, text=include_attributes
-        )
+        schema = _export_schema(columns)
         with (
             self._connections.connection() as conn,
             conn.cursor(name=f"ghsci_export_layer_{uuid4().hex[:12]}") as cur,
@@ -339,30 +335,15 @@ class PostgresTileReader:
         *,
         type_slug: str,
         src_srid: int,
-        include_observation: str | None = None,
         include_attributes: tuple[str, ...] = (),
     ) -> tuple[list[str], str, list[Any]]:
         """One Postgres query returning the export's attribute columns plus
         EPSG:4326 WKB — as (columns, sql, params), UNEXECUTED, so both
         exporters can feed it to a server-side cursor and stream instead of
         materialising the layer. Identifiers are pre-validated by the caller."""
-        obs_join = ""
-        params: list[Any] = []
-        if include_observation is not None:
-            obs_join = _OBS_JOIN
-            params.append(include_observation)
-        columns = ["id", "name"]
-        if include_observation is not None:
-            columns.append(include_observation)
-        columns.extend(include_attributes)
-        columns.append("wkb")
+        columns = ["id", "name", *include_attributes, "wkb"]
         sql = (
             "SELECT f.id::text AS id, f.name AS name"
-            + (
-                f", o.value_numeric AS {include_observation}"
-                if include_observation is not None
-                else ""
-            )
             # validated names: each key's value as JSON text, as DuckDB writes it
             + "".join(
                 f", (f.attributes_json -> '{key}')::text AS {key}"
@@ -370,35 +351,13 @@ class PostgresTileReader:
             )
             + ", ST_AsBinary(ST_Transform(f.geometry, 4326)) AS wkb"
             + " FROM feature f"
-            + obs_join
             + " WHERE f.project_id = %s AND f.is_current AND f.type_slug = %s"
             # Ordered by the id's TEXT form, the DuckDB export's `f.id::VARCHAR`.
             # The GeoParquet writer re-orders by Hilbert index and breaks ties
             # on this same text, so both editions emit one row sequence.
             + " ORDER BY id"
         )
-        params.extend([self._project_id, type_slug])
-        return columns, sql, params
-
-    def _export_schema(
-        self,
-        columns: list[str],
-        *,
-        geometry_name: str,
-        text: tuple[str, ...] = (),
-    ) -> pa.Schema:
-        """Arrow schema for the export SELECT, positionally aligned with it:
-        id/name and the ``text`` columns are strings, every metric is float64,
-        and the trailing WKB column becomes ``geometry_name`` as plain binary."""
-        fields = []
-        for column in columns:
-            if column == "wkb":
-                fields.append(pa.field(geometry_name, pa.binary()))
-            elif column in ("id", "name", *text):
-                fields.append(pa.field(column, pa.string()))
-            else:
-                fields.append(pa.field(column, pa.float64()))
-        return pa.schema(fields)
+        return columns, sql, [self._project_id, type_slug]
 
     # -- layer CRS ----------------------------------------------------
 

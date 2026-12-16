@@ -240,11 +240,11 @@ def test_family_5_groups_grid_cell_inputs_by_region() -> None:
 
 def test_family_5_kernel_emits_population_weighted_mean() -> None:
     """Family 5 kernels now consume cell_value as
-    ``dict[region, weighted_mean]`` from the SQL-pushdown path
+    ``dict[region, weighted_mean]`` from the input resolver
     (declared via ``IndicatorResultInput(aggregation='weighted_mean',
     weight_input='cell_population')``); the kernel just emits one row
-    per (region, value). The weighted-mean math is exercised by the
-    aggregate_weighted_by_parent contract on each backend."""
+    per (region, value). The weighted-mean math is tested in
+    ``test_indicator_kernels.py``."""
     _all_specs()
     kernel = indicator_registry.get("pop_walkability")
     region = _fid("R")

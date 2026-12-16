@@ -26,7 +26,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.indicators.registry import indicator_registry
 from ghsci.storage.errors import UnresolvableConfigError
-from ghsci.storage.grid_layers import is_grid_layer
 
 _log = logging.getLogger("ghsci.indicators.planner")
 
@@ -134,7 +133,7 @@ def _resolve_schedulable_indicator_slugs(
         # Per-instance ``attribute_key`` augments the static spec for
         # general-purpose loaders (e.g. RasterGridLoader, configurable for any
         # raster product). Without this, a pop-configured RasterGridLoader
-        # writes ``population_total`` observations but the planner thinks no
+        # writes ``population_total`` but the planner thinks no
         # loader produces them and silently schedules zero indicators (Codex
         # M10.6.4 round-2 finding #1).
         if params_by_role is not None:
@@ -204,7 +203,7 @@ def _resolve_schedulable_indicator_slugs(
         observation, or its layer if it is on the grid. Treats repository errors as "not
         present" — better to under-schedule than crash the planner."""
         try:
-            if is_grid_layer(feature_type_slug, attribute_key):
+            if feature_type_slug == "grid_cell":
                 return project_backend.grid_layers.digest(attribute_key) is not None
             return bool(
                 project_backend.observation.exists_current_observation(

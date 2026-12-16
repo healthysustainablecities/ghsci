@@ -40,6 +40,7 @@ from ghsci.api.layers_service import (
     LayersManifestResponse,
     MaterializedLayersManifest,
     build_layers_manifest,
+    choropleth_values,
     composite_unlisted,
     feature_collection,
     manifest_cache_miss,
@@ -373,23 +374,25 @@ async def get_layer_geojson(
     if requested is not None and scenario_id is None:
         await _require_current_generation(request, project_id, requested)
     # A choropleth layer (e.g. grid_cell coloured by population_total) carries its
-    # observation value as a per-feature property so the frontend can build a
+    # value as a per-feature property so the frontend can build a
     # data-driven ramp + matching legend; flat-fill layers request none.
-    choropleth_attr = style.choropleth_attribute
+    scenario = ScenarioId(scenario_id) if scenario_id is not None else None
 
     def _read() -> Any:
         project_backend = open_project_backend_or_404(request, project_id)
         # Fetch cap+1 so the response can flag truncation honestly.
-        return project_backend.feature.list_current_features_geojson(
+        rows = project_backend.feature.list_current_features_geojson(
             feature_type_slug=type_slug,
-            scenario_id=ScenarioId(scenario_id) if scenario_id is not None else None,
+            scenario_id=scenario,
             bbox=bbox,
             limit=limit + 1,
-            include_observations=[choropleth_attr] if choropleth_attr else None,
         )
+        return rows, choropleth_values(project_backend, style, scenario)
 
-    rows = await get_db_gate(request).run(_read, label="layers:geojson")
-    payload = feature_collection(rows, cap=limit).model_dump(mode="json")
+    rows, values = await get_db_gate(request).run(_read, label="layers:geojson")
+    payload = feature_collection(
+        rows, cap=limit, attribute=style.choropleth_attribute, values=values
+    ).model_dump(mode="json")
     return etagged_json(
         payload,
         request,
@@ -412,12 +415,13 @@ async def export_layer(project_id: UUID, type_slug: str, request: Request) -> Re
     attribute the map colours it by (population on the grid). The ``/geojson``
     feed above is capped for drawing; this is the file a user takes away, so it
     carries the data's credits (``catalog.attribution``) in a top-level
-    ``attribution`` member.
+    ``attribution`` member. A top-level ``missing_layers`` names that attribute when
+    the project has no values of it to export.
 
     - 404 ``not_found`` for an unknown layer or project.
     - 409 ``pipeline_running`` while a run holds the project DB.
     """
-    choropleth_attr = _layer_or_404(type_slug, project_id).choropleth_attribute
+    style = _layer_or_404(type_slug, project_id)
     ensure_project_readable(request, project_id)
 
     def _export() -> Response:
@@ -425,10 +429,15 @@ async def export_layer(project_id: UUID, type_slug: str, request: Request) -> Re
         # metro-scale street network ever makes this response too large.
         project_backend = open_project_backend_or_404(request, project_id)
         rows = project_backend.feature.list_current_features_geojson(
-            feature_type_slug=type_slug,
-            include_observations=[choropleth_attr] if choropleth_attr else None,
+            feature_type_slug=type_slug
         )
-        collection = feature_collection(rows, cap=len(rows)).model_dump(mode="json")
+        attribute = style.choropleth_attribute
+        values = choropleth_values(project_backend, style)
+        collection = feature_collection(
+            rows, cap=len(rows), attribute=attribute, values=values
+        ).model_dump(mode="json")
+        if attribute is not None and values is None:
+            collection["missing_layers"] = [attribute]
         # A foreign member (RFC 7946 §6.1): readers that do not know it skip it.
         collection["attribution"] = [
             c.model_dump(mode="json")

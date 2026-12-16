@@ -452,9 +452,7 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
         return value
 
     cells = project.feature.list_current_features(feature_type_slug="grid_cell")
-    people = project.observation.list_current_values(
-        attribute_key="population_total", feature_type_slug="grid_cell"
-    )
+    people = project.grid_layers.values("population_total")
     footprints = shapely.from_wkb([cell.geometry_wkb_hex for cell in cells])
     touching = shapely.area(shapely.intersection(footprints, REGION)) > 0
     area_rows = project.feature.list_current_features(feature_type_slug="custom_area")

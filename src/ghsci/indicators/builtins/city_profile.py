@@ -209,7 +209,7 @@ def compute_region_area_sqkm(
     description=(
         "Modelled population of each grid cell: its ``population_total`` "
         "observation (legacy ``pop_est``). The grid-grain twin of "
-        "``region_population``; a cell with no population observation is omitted."
+        "``region_population``; a cell with no population is omitted."
     ),
     category=Topic.CITY_PROFILE,
     metric_family="region_population",

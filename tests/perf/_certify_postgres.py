@@ -11,7 +11,7 @@ SCHEMA in the target cluster rather than a file.
 Trial isolation differs by necessity and is safe by the same mechanism the
 DuckDB edition relies on: the worker deletes the certified slug's result sets
 before computing, so each trial starts from the same logical state. The seeded
-tables the digest covers (features, relationships, observations, the
+tables the digest covers (features, relationships, grid layers, the
 sample-point upstream) are never written by a trial; the immutability check
 hashes their counts rather than a file that does not exist.
 
@@ -28,11 +28,13 @@ import hashlib
 import inspect
 import json
 import os
+from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from ghsci.indicators import indicator_registry
 from ghsci.storage.ids import ProjectId
+from tests.perf.certify_indicator_execution import seed_population
 
 DSN_ENV = "GHSCI_TEST_POSTGRES_DSN"
 
@@ -57,6 +59,12 @@ def open_backend(schema: str) -> Any:
     return PostgresBackend(dsn=require_dsn(), schema=schema)
 
 
+def open_project(backend: Any, project_id: ProjectId, grid_dir: Path) -> Any:
+    from ghsci_server.storage_postgres.project_backend import PostgresProjectBackend
+
+    return PostgresProjectBackend(backend._connections, project_id, grid_dir=grid_dir)  # noqa: SLF001
+
+
 def schema_for(scale: str) -> str:
     return f"ghsci_cert_{scale}"
 
@@ -67,6 +75,7 @@ def seed_fixture(
     n_cells: int,
     n_points: int,
     generator_version: int,
+    grid_dir: Path,
 ) -> dict[str, Any]:
     """Seed the certification schema; returns the manifest fields this backend
     owns. Drops and recreates the schema set, so `prepare` is the only writer
@@ -97,7 +106,7 @@ def seed_fixture(
                 created_at=datetime.now(UTC),
             )
         )
-        pb = backend.open_project_backend(project_id)
+        pb = open_project(backend, project_id, grid_dir)
         pb.indicator_catalog.sync(indicator_registry.to_manifest())
 
         ids = {
@@ -163,7 +172,8 @@ def seed_fixture(
                 "source_record_ref, attributes_json, valid_from, is_current) "
                 "SELECT g.id, %s, ft.id, 'grid_cell', %s::uuid, %s::uuid, "
                 "ST_SetSRID(ST_Point(0, 0), 4326), 'cert-grid-' || g.i, "
-                "'{\"analysis_region_overlap_fraction\":1.0}', now(), TRUE "
+                "jsonb_build_object('analysis_region_overlap_fraction', 1.0, "
+                "'row', g.i / 1000, 'col', g.i %% 1000), now(), TRUE "
                 "FROM _bench_grid g CROSS JOIN (SELECT id FROM feature_type "
                 "WHERE project_id = %s AND type_slug = 'grid_cell') ft",
                 (pid, ids["source"], ids["run"], pid),
@@ -200,21 +210,6 @@ def seed_fixture(
                 (pid, ids["region"], ids["run"]),
             )
             conn.execute(
-                # `lineage_json` moved to `observation_lineage` in migration
-                # 0010. This seeder wrote `'{}'`, which is exactly the value the
-                # satellite does not store — an absent row and an empty object
-                # are the same to every reader — so nothing replaces it.
-                "INSERT INTO observation (id, project_id, feature_id, "
-                "source_id, ingestion_run_id, attribute_key, value_type, "
-                "value_numeric, unit, quality_flag, valid_from, "
-                "is_current) "
-                "SELECT md5('cert-population:' || g.i)::uuid, %s, g.id, "
-                "%s::uuid, %s::uuid, 'population_total', 'numeric', "
-                "50.0 + (g.i %% 4951), 'people', 'ok', now(), TRUE "
-                "FROM _bench_grid g",
-                (pid, ids["source"], ids["run"]),
-            )
-            conn.execute(
                 "INSERT INTO indicator_result_set (id, project_id, "
                 "indicator_slug, task_run_id, config_snapshot_id, "
                 "parameters_hash, parameters_json, input_fingerprint, "
@@ -237,7 +232,6 @@ def seed_fixture(
             from ghsci_server.storage_postgres.input_generation import (
                 bump_generations,
                 feature_term,
-                observation_term,
                 relationship_term,
             )
 
@@ -248,15 +242,15 @@ def seed_fixture(
                     feature_term("region"),
                     feature_term("grid_cell"),
                     feature_term("sample_point"),
-                    observation_term("grid_cell", "population_total"),
                     relationship_term("sample_point", "spatial_containment"),
                     relationship_term("grid_cell", "spatial_containment"),
                 ],
             )
+        seed_population(pb)
         _ensure_weighted_upstream(backend, project_id)
         with backend._connections.connection() as conn:  # noqa: SLF001
             conn.execute(
-                "ANALYZE feature, feature_relationship, observation, "
+                "ANALYZE feature, feature_relationship, "
                 "indicator_result, indicator_result_set"
             )
         digest = fixture_digest(backend, project_id)
@@ -264,7 +258,8 @@ def seed_fixture(
         backend.close()
 
     seeder_source = "".join(
-        inspect.getsource(fn) for fn in (seed_fixture, _ensure_weighted_upstream)
+        inspect.getsource(fn)
+        for fn in (seed_fixture, seed_population, _ensure_weighted_upstream)
     )
     fixture_identity = hashlib.sha256(
         json.dumps(
@@ -344,7 +339,7 @@ def fixture_digest(backend: Any, project_id: ProjectId) -> str:
             "SELECT "
             " (SELECT count(*) FROM feature WHERE project_id = %(p)s), "
             " (SELECT count(*) FROM feature_relationship WHERE project_id = %(p)s), "
-            " (SELECT count(*) FROM observation WHERE project_id = %(p)s), "
+            " (SELECT count(*) FROM grid_input WHERE project_id = %(p)s), "
             " (SELECT count(*) FROM indicator_result ir "
             "  JOIN indicator_result_set rs "
             "    ON rs.project_id = ir.project_id AND rs.id = ir.result_set_id "
@@ -429,14 +424,16 @@ def assert_mean_parity(
 def assert_weighted_parity(
     backend: Any, project_id: ProjectId, result_set_id: UUID
 ) -> None:
+    # The people ``seed_population`` gives each square, from its number.
+    people = "(50.0 + split_part(child.source_record_ref, '-', 3)::bigint %% 4951)"
     with backend._connections.connection() as conn:  # noqa: SLF001
         mismatch = conn.execute(
             "WITH expected AS ("
             " SELECT fr.parent_feature_id AS feature_id, "
-            "  SUM(ir.value_numeric * o.value_numeric * "
+            f"  SUM(ir.value_numeric * {people} * "
             "      (child.attributes_json ->> "
             "       'analysis_region_overlap_fraction')::float8) / "
-            "  NULLIF(SUM(o.value_numeric * "
+            f"  NULLIF(SUM({people} * "
             "      (child.attributes_json ->> "
             "       'analysis_region_overlap_fraction')::float8), 0) AS value "
             # Every join carries project_id: these tables are partitioned by
@@ -457,8 +454,6 @@ def assert_weighted_parity(
             " JOIN feature parent "
             "   ON parent.project_id = ir.project_id "
             "  AND parent.id = fr.parent_feature_id "
-            " JOIN observation o "
-            "   ON o.project_id = ir.project_id AND o.feature_id = ir.feature_id "
             " WHERE ir.project_id = %s "
             "   AND rs.indicator_slug = 'local_walkability' "
             "   AND rs.status = 'succeeded' "
@@ -467,7 +462,6 @@ def assert_weighted_parity(
             "   AND fr.is_current AND fr.scenario_id IS NULL "
             "   AND fr.relationship_kind = 'spatial_containment' "
             "   AND parent.is_current AND parent.type_slug = 'region' "
-            "   AND o.is_current AND o.attribute_key = 'population_total' "
             " GROUP BY fr.parent_feature_id"
             "), actual AS ("
             " SELECT feature_id, value_numeric AS value FROM indicator_result "

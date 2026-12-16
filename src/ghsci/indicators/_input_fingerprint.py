@@ -215,11 +215,11 @@ def compute_input_fingerprint(
     result_set's values digest, the projected (feature_id, value) items, or the
     sorted per-row ``(row_id, ingestion_run_id)`` tuples — plus, for grouped
     inputs, the sorted relationship lineage tuples, and for ``weighted_mean``
-    inputs the sorted weight-observation lineage tuples.
+    inputs the weights.
 
     ``code_version`` (two-level: shared engine/helper hash ⊕ the slug's
     defining-module hash) is what makes a kernel/helper edit invalidate the
-    cache; the weight-observation lineage is what makes a population (weight)
+    cache; the weights are what makes a population
     re-ingest invalidate Family-5 weighted means.
     """
     payload: dict[str, Any] = {
@@ -311,39 +311,22 @@ def compute_input_fingerprint(
             entry["relationships"] = sorted(
                 _relationship_lineage_tuple(r) for r in resolved.relationships
             )
-        if resolved.weight_observations:
-            # weighted_mean reads the *current* weight observations at compute
-            # time (SQL pushdown when scenario_id is None, Python under a
-            # scenario). Fold their lineage in so a weight (population) re-ingest
-            # with an unchanged upstream result_set + containment still forces a
-            # recompute. ObservationRow satisfies HasLineage (id, ingestion_run_id).
-            entry["weights"] = sorted(
-                _row_lineage_tuple(r) for r in resolved.weight_observations
-            )
-        if resolved.weight_multipliers:
-            # The coverage multipliers (each cell's analysis_region_overlap_fraction)
-            # behind a weighted_mean. These are *values*, not row lineage: the
-            # multiplier lives in curated.feature.attributes_json, so a re-derivation
-            # that changes a fraction leaves row ids and ingestion runs looking
-            # untouched — only the number moves. Fingerprinting the numbers is
-            # therefore the only thing that makes "changing only the overlap fraction"
-            # invalidate every population-weighted regional result.
-            #
-            # Conservatively the WHOLE current set, not just the cells that
-            # participated: the pushdown returns aggregates, so the resolver cannot
-            # know which children the SQL actually touched without another query. Over-
-            # invalidation is safe; under-invalidation serves stale science.
-            #
-            # `float(m)` alone would crash here — the repository deliberately preserves
-            # a missing attribute as None (distinct from 0.0), so None must survive
-            # into the payload rather than blow up on the way in.
-            entry["weight_multipliers"] = sorted(
-                (
-                    (str(feature_id), float(m) if m is not None else None)
-                    for feature_id, m in resolved.weight_multipliers.items()
-                ),
-                key=lambda t: t[0],
-            )
+        # What a weighted_mean weighed by under a scenario: values, as a fraction or a
+        # grid's population can change with no row of its own to show it. The whole
+        # set, not only the cells that took part: over-invalidation is safe. ``None``
+        # stays apart from 0.0.
+        for name, weights in (
+            ("weights", resolved.weights),
+            ("weight_multipliers", resolved.weight_multipliers),
+        ):
+            if weights:
+                entry[name] = sorted(
+                    (
+                        (str(feature_id), float(w) if w is not None else None)
+                        for feature_id, w in weights.items()
+                    ),
+                    key=lambda t: t[0],
+                )
         payload["inputs"][alias] = entry
     return canonical_digest(payload)
 

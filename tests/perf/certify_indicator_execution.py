@@ -64,16 +64,16 @@ from ghsci.storage.duckdb.connection import open_connection
 from ghsci.storage.duckdb.input_generation import (
     bump_generations,
     feature_term,
-    observation_term,
     relationship_term,
 )
 from ghsci.storage.duckdb.migrations import MigrationRunner
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, TaskId
+from tests._support.grid import LATTICE, write_layer
 
 REPORT_SCHEMA_VERSION = 1
 REFERENCE_COMMIT = "e99c30e1eefb9ab7a2fb63bc99f3e44eab033cf5"
-FIXTURE_GENERATOR_VERSION = 1
+FIXTURE_GENERATOR_VERSION = 2
 Scale = Literal["small", "medium", "melbourne", "stress"]
 Backend = Literal["duckdb", "postgres"]
 CertifiedIndicator = Literal["local_walkability", "pop_walkability"]
@@ -265,12 +265,24 @@ def _deployment_for(db_path: Path) -> DeploymentConfig:
     )
 
 
-def _open_project(db_path: Path, project_id: ProjectId) -> tuple[Any, Any]:
+def _open_project(
+    db_path: Path, project_id: ProjectId, grid_dir: Path
+) -> tuple[Any, Any]:
     deployment = _deployment_for(db_path)
     raw = open_connection(db_path, deployment=deployment)
     MigrationRunner(raw, load_spatial=False).apply_directory(_PROJECT_MIGRATIONS)
     con = ThreadSafeConnection(raw)
-    return con, DuckdbProjectBackend(project_id, con)
+    return con, DuckdbProjectBackend(project_id, con, grid_dir=grid_dir)
+
+
+def seed_population(pb: Any) -> None:
+    """The people of the seeded squares, as the grid layer the weighted rollup reads."""
+    pb.grid_layers.record_grid(LATTICE)
+    people = {
+        square.id: 50.0 + int(square.source_record_ref.rpartition("-")[2]) % 4951
+        for square in pb.feature.list_current_features(feature_type_slug="grid_cell")
+    }
+    write_layer(pb, "population_total", people)
 
 
 def _seed_fixture(db_path: Path, *, scale: Scale) -> dict[str, Any]:
@@ -283,7 +295,7 @@ def _seed_fixture(db_path: Path, *, scale: Scale) -> dict[str, Any]:
         )
 
     project_id = ProjectId(deterministic_id("project"))
-    con, pb = _open_project(db_path, project_id)
+    con, pb = _open_project(db_path, project_id, _grid_dir(_manifest_path(db_path)))
     try:
         pb.indicator_catalog.sync(indicator_registry.to_manifest())
         ids = {
@@ -329,7 +341,8 @@ def _seed_fixture(db_path: Path, *, scale: Scale) -> dict[str, Any]:
             " source_record_ref, attributes_json, valid_from, is_current) "
             "SELECT g.id, ft.id, 'grid_cell', ?::UUID, ?::UUID, ST_Point(0, 0), "
             "'cert-grid-' || g.i, "
-            "'{\"analysis_region_overlap_fraction\":1.0}', "
+            "json_object('analysis_region_overlap_fraction', 1.0, "
+            "            'row', g.i // 1000, 'col', g.i % 1000), "
             "CURRENT_TIMESTAMP, TRUE FROM _bench_grid g "
             "CROSS JOIN (SELECT id FROM curated.feature_type "
             "            WHERE type_slug='grid_cell') ft",
@@ -365,20 +378,6 @@ def _seed_fixture(db_path: Path, *, scale: Scale) -> dict[str, Any]:
             [ids["region"], ids["run"]],
         )
         con.execute(
-            # `lineage_json` moved to `curated.observation_lineage` in 0015.
-            # This seeder wrote `'{}'`, which is exactly the value the satellite
-            # does not store — an absent row and an empty object are the same to
-            # every reader — so there is nothing to write in its place.
-            "INSERT INTO curated.observation "
-            "(id, feature_id, source_id, ingestion_run_id, attribute_key, value_type, "
-            " value_numeric, unit, quality_flag, valid_from, is_current) "
-            "SELECT md5('cert-population:' || g.i)::UUID, "
-            "g.id, ?::UUID, ?::UUID, 'population_total', 'numeric', "
-            "50.0 + (g.i % 4951), 'people', 'ok', CURRENT_TIMESTAMP, TRUE "
-            "FROM _bench_grid g",
-            [ids["source"], ids["run"]],
-        )
-        con.execute(
             "INSERT INTO curated.indicator_result_set "
             "(id, indicator_slug, task_run_id, config_snapshot_id, parameters_hash, "
             " parameters_json, input_fingerprint, code_version, status, lineage_json, "
@@ -406,11 +405,11 @@ def _seed_fixture(db_path: Path, *, scale: Scale) -> dict[str, Any]:
                 feature_term("region"),
                 feature_term("grid_cell"),
                 feature_term("sample_point"),
-                observation_term("grid_cell", "population_total"),
                 relationship_term("sample_point", "spatial_containment"),
                 relationship_term("grid_cell", "spatial_containment"),
             ],
         )
+        seed_population(pb)
         con.execute("CHECKPOINT")
     finally:
         pb.close()
@@ -426,7 +425,8 @@ def _seed_fixture(db_path: Path, *, scale: Scale) -> dict[str, Any]:
     # candidate cannot share a fixture FILE across CI runners, but the seeder is
     # deterministic (uuid5 + set-based SQL), so equal identity means equal data.
     seeder_source = "".join(
-        inspect.getsource(fn) for fn in (_seed_fixture, _ensure_weighted_upstream)
+        inspect.getsource(fn)
+        for fn in (_seed_fixture, seed_population, _ensure_weighted_upstream)
     )
     fixture_identity = hashlib.sha256(
         json.dumps(
@@ -473,6 +473,7 @@ def _seed_postgres_fixture(fixture: Path, *, scale: Scale) -> dict[str, Any]:
         n_cells=n_cells,
         n_points=n_points,
         generator_version=FIXTURE_GENERATOR_VERSION,
+        grid_dir=_grid_dir(_manifest_path(fixture)),
     )
     manifest = {
         "schema_version": REPORT_SCHEMA_VERSION,
@@ -616,7 +617,7 @@ def _seed_weighted_upstream(
     db_path: Path, project_id: ProjectId, fixture_identity: str
 ) -> None:
     """Open the freshly seeded fixture and add the weighted rollup's upstream."""
-    con, pb = _open_project(db_path, project_id)
+    con, pb = _open_project(db_path, project_id, _grid_dir(_manifest_path(db_path)))
     try:
         _ensure_weighted_upstream(con, fixture_identity)
         con.execute("CHECKPOINT")
@@ -679,13 +680,15 @@ def _ensure_weighted_upstream(con: Any, fixture_identity: str) -> None:
 
 
 def _assert_weighted_parity(con: Any, result_set_id: UUID) -> None:
+    # The people ``seed_population`` gives each square, from its number.
+    people = "(50.0 + split_part(child.source_record_ref, '-', 3)::BIGINT % 4951)"
     mismatch = con.execute(
         "WITH expected AS ("
         " SELECT fr.parent_feature_id AS feature_id, "
-        "        SUM(ir.value_numeric * o.value_numeric * "
+        f"        SUM(ir.value_numeric * {people} * "
         "            TRY_CAST(child.attributes_json ->> "
         "              '$.analysis_region_overlap_fraction' AS DOUBLE)) / "
-        "        NULLIF(SUM(o.value_numeric * "
+        f"        NULLIF(SUM({people} * "
         "            TRY_CAST(child.attributes_json ->> "
         "              '$.analysis_region_overlap_fraction' AS DOUBLE)), 0) AS value "
         " FROM curated.indicator_result ir "
@@ -693,14 +696,12 @@ def _assert_weighted_parity(con: Any, result_set_id: UUID) -> None:
         " JOIN curated.feature child ON child.id = ir.feature_id "
         " JOIN curated.feature_relationship fr ON fr.child_feature_id=ir.feature_id "
         " JOIN curated.feature parent ON parent.id = fr.parent_feature_id "
-        " JOIN curated.observation o ON o.feature_id = ir.feature_id "
         " WHERE rs.indicator_slug='local_walkability' AND rs.status='succeeded' "
         "   AND ir.value_numeric IS NOT NULL AND isfinite(ir.value_numeric) "
         "   AND child.is_current AND child.type_slug='grid_cell' "
         "   AND fr.is_current AND fr.scenario_id IS NULL "
         "   AND fr.relationship_kind='spatial_containment' "
         "   AND parent.is_current AND parent.type_slug='region' "
-        "   AND o.is_current AND o.attribute_key='population_total' "
         " GROUP BY fr.parent_feature_id"
         "), actual AS ("
         " SELECT feature_id, value_numeric AS value FROM curated.indicator_result "
@@ -730,8 +731,10 @@ def _worker(
     # imports; inside, a per-process cost was certified as a per-indicator one.
     indicator_code_version(indicator_registry.get_spec(indicator_slug))
     if manifest.get("backend", "duckdb") == "postgres":
-        return _worker_postgres(db_path, manifest, output, indicator_slug)
-    con, pb = _open_project(db_path, project_id)
+        return _worker_postgres(
+            db_path, manifest, _grid_dir(manifest_path), output, indicator_slug
+        )
+    con, pb = _open_project(db_path, project_id, _grid_dir(manifest_path))
     # Clear any result set for the slug under test: the fixture ships a seeded
     # upstream, and the duplicate guard would otherwise hand back a stored
     # result instead of running the kernel, certifying nothing.
@@ -783,6 +786,7 @@ def _worker(
 def _worker_postgres(
     db_path: Path,
     manifest: dict[str, Any],
+    grid_dir: Path,
     output: Path,
     indicator_slug: CertifiedIndicator,
 ) -> int:
@@ -794,7 +798,7 @@ def _worker_postgres(
     project_id = ProjectId(UUID(manifest["project_id"]))
     backend = pg.open_backend(manifest["schema"])
     try:
-        pb = backend.open_project_backend(project_id)
+        pb = pg.open_project(backend, project_id, grid_dir)
         pg.clear_slug_results(backend, project_id, indicator_slug)
         recorder = TaskPerformanceRecorder()
         process = psutil.Process()
@@ -1030,6 +1034,11 @@ def _sha256_file(path: Path) -> str:
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             hasher.update(chunk)
     return hasher.hexdigest()
+
+
+def _grid_dir(manifest_path: Path) -> Path:
+    """Beside the manifest; its files are never changed, so the trials share them."""
+    return manifest_path.with_suffix(".grid")
 
 
 def _manifest_path(fixture: Path) -> Path:

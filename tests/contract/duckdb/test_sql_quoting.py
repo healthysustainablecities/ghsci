@@ -60,9 +60,15 @@ def test_a_quote_in_a_table_name_is_quoted_not_trusted(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("name", ["population_total\n", "a b", "a'", 'a"', "A"])
-def test_an_interpolated_attribute_is_one_whole_identifier(name: str) -> None:
+def test_an_interpolated_attribute_is_one_whole_identifier(
+    tmp_path: Path, name: str
+) -> None:
     """``$`` matches before a trailing newline, so ``^...$`` with ``match``
     let ``"population_total\\n"`` through as a column name."""
     reader = DuckdbTileReader(duckdb.connect())
-    with pytest.raises(ValueError, match="invalid observation attribute"):
-        reader._layer_projection("grid_cell", name)  # noqa: SLF001
+    with pytest.raises(ValueError, match="invalid feature attribute"):
+        reader.export_layer_geoparquet(
+            type_slug="custom_area",
+            output_path=tmp_path / "a.parquet",
+            include_attributes=(name,),
+        )

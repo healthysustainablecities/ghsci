@@ -22,7 +22,6 @@ would too).
 
 from __future__ import annotations
 
-from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -37,6 +36,7 @@ from ghsci.storage.ids import (
     ScenarioId,
     new_row_id,
 )
+from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.feature import FeatureRow
 from ghsci.storage.interfaces.feature_relationship import (
     RelationshipKind,
@@ -228,7 +228,6 @@ def apply_observation_overlay(
     scenarios: ScenarioRepository,
     scenario_id: ScenarioId,
     attribute_key: str | None = None,
-    feature_ids: Collection[FeatureId] | None = None,
 ) -> list[ObservationRow]:
     """Apply scenario deltas to a baseline list of observation rows.
 
@@ -236,12 +235,9 @@ def apply_observation_overlay(
     query already filtered.
     """
     chain = _resolved_chain_root_to_leaf(scenarios, scenario_id)
-    selected = set(feature_ids) if feature_ids is not None else None
 
     baseline_by_key: dict[tuple[FeatureId, str], ObservationRow] = {
-        (r.feature_id, r.attribute_key): r
-        for r in baseline
-        if selected is None or r.feature_id in selected
+        (r.feature_id, r.attribute_key): r for r in baseline
     }
 
     # Apply each scenario in order; later scenarios supersede earlier.
@@ -250,8 +246,6 @@ def apply_observation_overlay(
             target_fid = delta.target_feature_id
             target_attr = delta.target_attribute_key
             if target_fid is None or target_attr is None:
-                continue
-            if selected is not None and target_fid not in selected:
                 continue
             if attribute_key is not None and target_attr != attribute_key:
                 continue
@@ -264,6 +258,33 @@ def apply_observation_overlay(
                 )
 
     return list(baseline_by_key.values())
+
+
+def grid_values(
+    backend: ProjectBackend,
+    attribute_key: str,
+    *,
+    scenario_id: ScenarioId | None = None,
+    include_nulls: bool = False,
+) -> dict[FeatureId, float | None]:
+    """``grid_layers.values`` with a scenario's observation deltas on top, as
+    ``apply_observation_overlay`` lays them on rows: an override sets a square's value,
+    a removal takes the square out."""
+    if scenario_id is None:
+        return backend.grid_layers.values(attribute_key, include_nulls=include_nulls)
+    values = dict(backend.grid_layers.values(attribute_key, include_nulls=True))
+    for sid in _resolved_chain_root_to_leaf(backend.scenario, scenario_id):
+        for delta in backend.scenario.list_deltas(sid):
+            feature_id = delta.target_feature_id
+            if feature_id is None or delta.target_attribute_key != attribute_key:
+                continue
+            if delta.delta_kind == "observation_remove":
+                values.pop(feature_id, None)
+            elif delta.delta_kind == "observation_override":
+                values[feature_id] = delta.payload_json.get("value_numeric")
+    if include_nulls:
+        return values
+    return {fid: value for fid, value in values.items() if value is not None}
 
 
 # ---- Relationship overlay (slice 6c) ---------------------------------
@@ -397,6 +418,7 @@ def apply_relationship_overlay(
 
 
 __all__ = [
+    "grid_values",
     "apply_feature_get_overlay",
     "apply_feature_overlay",
     "apply_observation_overlay",

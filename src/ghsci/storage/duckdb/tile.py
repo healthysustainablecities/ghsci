@@ -20,7 +20,7 @@ import json
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 
 import duckdb
 
@@ -31,20 +31,11 @@ from ghsci.storage.duckdb.geoparquet import write_geoparquet
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ScenarioId
 
-# A SQL-identifier guard for observation attribute_keys that get interpolated
-# into MVT struct field names / column aliases (DuckDB can't bind identifiers).
+# A SQL-identifier guard for the feature attribute keys that get interpolated
+# into column aliases (DuckDB can't bind identifiers).
 # The keys are trusted registry constants; this is defence-in-depth. ``\Z``, not
 # ``$``: ``$`` also matches before a trailing newline.
 _IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*\Z")
-
-
-class _LayerProjection(NamedTuple):
-    """SQL fragments and bind parameters shared by the two layer exports."""
-
-    obs_join: str
-    obs_field: str
-    obs_params: tuple[str, ...]
-    src_crs: str
 
 
 def scratch_spatial_connection() -> duckdb.DuckDBPyConnection:
@@ -258,43 +249,11 @@ class DuckdbTileReader:
         blob = row[0]
         return bytes(blob) if blob is not None else None
 
-    def _layer_projection(
-        self, type_slug: str, include_observation: str | None
-    ) -> _LayerProjection:
-        """The SELECT scaffolding the GeoParquet export uses.
-
-        Identifier validation lives here rather than at each call site because
-        the observation attribute reaches SQL by interpolation — it names a
-        column, which cannot be a parameter.
-        """
-        obs_join = obs_field = ""
-        obs_params: list[Any] = []
-        if include_observation is not None:
-            if not _IDENT_RE.match(include_observation):
-                raise ValueError(
-                    f"invalid observation attribute: {include_observation!r}"
-                )
-            obs_join = (
-                " LEFT JOIN curated.observation o "
-                "ON o.feature_id = f.id AND o.is_current = TRUE "
-                "AND o.quality_flag != 'null' AND o.attribute_key = ?"
-            )
-            obs_field = f", o.value_numeric AS {include_observation}"
-            obs_params.append(include_observation)
-
-        return _LayerProjection(
-            obs_join=obs_join,
-            obs_field=obs_field,
-            obs_params=tuple(obs_params),
-            src_crs=layer_geometry_crs(self._con, type_slug),
-        )
-
     def export_layer_geoparquet(
         self,
         *,
         type_slug: str,
         output_path: Path,
-        include_observation: str | None = None,
         file_metadata: Mapping[str, str] | None = None,
         include_attributes: tuple[str, ...] = (),
     ) -> None:
@@ -316,12 +275,10 @@ class DuckdbTileReader:
         for key in include_attributes:
             if not _IDENT_RE.match(key):
                 raise ValueError(f"invalid feature attribute: {key!r}")
-        p = self._layer_projection(type_slug, include_observation)
         write_geoparquet(
             self._con,
             select_sql=(
                 'SELECT f.id::VARCHAR AS id, f.name AS "name"'
-                + p.obs_field
                 # validated names: each key's value as JSON text
                 + "".join(
                     f", json_extract(f.attributes_json, '$.{key}')::VARCHAR AS {key}"
@@ -329,11 +286,10 @@ class DuckdbTileReader:
                 )
                 + ", ST_Transform(f.geometry, ?, 'EPSG:4326', "
                 "always_xy := true) AS geometry "
-                "FROM curated.feature f"
-                + p.obs_join
-                + " WHERE f.is_current = TRUE AND f.type_slug = ?"
+                "FROM curated.feature f "
+                "WHERE f.is_current = TRUE AND f.type_slug = ?"
             ),
-            params=[p.src_crs, *p.obs_params, type_slug],
+            params=[layer_geometry_crs(self._con, type_slug), type_slug],
             output_path=output_path,
             file_metadata=file_metadata,
         )

@@ -44,6 +44,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.grid import LATTICE, write_layer
 
 # A simple square polygon (2 m x 2 m) for grid_cell test fixtures.
 _SQUARE_WKB = "010300000001000000050000000000000000000000000000000000000000000000000000000000000000000040000000000000004000000000000000400000000000000040000000000000000000000000000000000000000000000000"
@@ -125,11 +126,13 @@ def _seed_minimal_project(
                 ingestion_run_id=run,
                 geometry_wkb_hex=_SQUARE_WKB,
                 source_record_ref=f"cell-{i}",
+                attributes_json={"row": 0, "col": i},
                 valid_from=_now(),
             )
             for i in (1, 2)
         ]
     )
+    backend.grid_layers.record_grid(LATTICE)
     sps = backend.feature.bulk_insert_features(
         [
             FeatureWrite(
@@ -259,17 +262,15 @@ def _register_test_indicators() -> tuple[Any, Any]:
             "obs": ObservationInput(
                 attribute_key="population_total",
                 feature_type_slug="grid_cell",
+                projection="values",
             ),
         },
     )
     def upstream(
         ctx: IndicatorContext, inputs: dict, params: Any
     ) -> Iterable[IndicatorResultRow]:
-        for obs in inputs["obs"]:
-            yield IndicatorResultRow(
-                feature_id=obs.feature_id,
-                value=float(obs.value_numeric or 0.0) * 2.0,
-            )
+        for feature_id, value in inputs["obs"].items():
+            yield IndicatorResultRow(feature_id=feature_id, value=value * 2.0)
 
     @indicator(
         slug="m10test_composite",
@@ -304,28 +305,7 @@ def test_composite_reads_upstream_and_fingerprint_changes_on_recompute(
 ) -> None:
     backend, project_id, snap_id = project_backend
     grid_type, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=grids[0].id,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=10.0,
-                source_id=src_id,
-                ingestion_run_id=run_id,
-                valid_from=_now(),
-            ),
-            ObservationWrite(
-                feature_id=grids[1].id,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=20.0,
-                source_id=src_id,
-                ingestion_run_id=run_id,
-                valid_from=_now(),
-            ),
-        ]
-    )
+    write_layer(backend, "population_total", {grids[0].id: 10.0, grids[1].id: 20.0})
 
     _register_test_indicators()
     backend.indicator_catalog.sync(indicator_registry.to_manifest())
@@ -346,23 +326,11 @@ def test_composite_reads_upstream_and_fingerprint_changes_on_recompute(
     # composite = upstream * 2 + 1 → {10*2+1, 20*2+1} = {21, 41}
     assert values == [21.0, 41.0]
 
-    # Recompute upstream with NEW observations (different values).
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=grids[0].id,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=100.0,
-                source_id=src_id,
-                ingestion_run_id=IngestionRunId(uuid4()),
-                valid_from=_now(),
-            ),
-        ]
-    )
+    # Recompute upstream with a NEW population.
+    write_layer(backend, "population_total", {grids[0].id: 100.0, grids[1].id: 20.0})
     up_rs2 = worker.run_indicator("m10test_upstream")
     assert up_rs2.id != up_rs1.id, (
-        "upstream should produce a new result_set after observations changed"
+        "upstream should produce a new result_set after the population changed"
     )
 
     # Composite re-run should produce a NEW result_set because its
@@ -398,20 +366,8 @@ def test_worker_recomputes_stale_running_duplicate_result_set(
     """A stale running result_set from an orphaned worker must not be returned as
     task success; downstream indicators only consume succeeded upstreams."""
     backend, project_id, snap_id = project_backend
-    _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=grids[0].id,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=10.0,
-                source_id=src_id,
-                ingestion_run_id=run_id,
-                valid_from=_now(),
-            )
-        ]
-    )
+    _, _, grids, _, _, _ = _seed_minimal_project(backend)
+    write_layer(backend, "population_total", {grids[0].id: 10.0})
 
     _register_test_indicators()
     backend.indicator_catalog.sync(indicator_registry.to_manifest())
@@ -450,20 +406,8 @@ def test_worker_context_uses_persisted_task_id(
     project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
 ) -> None:
     backend, project_id, snap_id = project_backend
-    _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=grids[0].id,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=10.0,
-                source_id=src_id,
-                ingestion_run_id=run_id,
-                valid_from=_now(),
-            )
-        ]
-    )
+    _, _, grids, _, _, _ = _seed_minimal_project(backend)
+    write_layer(backend, "population_total", {grids[0].id: 10.0})
 
     indicator_registry.clear()
     captured: dict[str, TaskId] = {}
@@ -478,6 +422,7 @@ def test_worker_context_uses_persisted_task_id(
             "obs": ObservationInput(
                 attribute_key="population_total",
                 feature_type_slug="grid_cell",
+                projection="values",
             ),
         },
     )
@@ -485,8 +430,8 @@ def test_worker_context_uses_persisted_task_id(
         ctx: IndicatorContext, inputs: dict, params: Any
     ) -> Iterable[IndicatorResultRow]:
         captured["task_id"] = ctx.task_id
-        for obs in inputs["obs"]:
-            yield IndicatorResultRow(feature_id=obs.feature_id, value=1.0)
+        for feature_id in inputs["obs"]:
+            yield IndicatorResultRow(feature_id=feature_id, value=1.0)
 
     backend.indicator_catalog.sync(indicator_registry.to_manifest())
     worker = IndicatorWorker(
@@ -508,20 +453,8 @@ def test_worker_failure_records_structured_lineage(
     project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
 ) -> None:
     backend, project_id, snap_id = project_backend
-    _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=grids[0].id,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=10.0,
-                source_id=src_id,
-                ingestion_run_id=run_id,
-                valid_from=_now(),
-            )
-        ]
-    )
+    _, _, grids, _, _, _ = _seed_minimal_project(backend)
+    write_layer(backend, "population_total", {grids[0].id: 10.0})
 
     indicator_registry.clear()
 
@@ -535,6 +468,7 @@ def test_worker_failure_records_structured_lineage(
             "obs": ObservationInput(
                 attribute_key="population_total",
                 feature_type_slug="grid_cell",
+                projection="values",
             ),
         },
     )
@@ -584,20 +518,8 @@ def test_worker_flags_out_of_range_values_instead_of_failing_the_run(
     the value for. The violation stays durable, queryable and countable, which a
     refusal to persist would not."""
     backend, project_id, snap_id = project_backend
-    _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=grids[0].id,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=10.0,
-                source_id=src_id,
-                ingestion_run_id=run_id,
-                valid_from=_now(),
-            )
-        ]
-    )
+    _, _, grids, _, _, _ = _seed_minimal_project(backend)
+    write_layer(backend, "population_total", {grids[0].id: 10.0})
 
     indicator_registry.clear()
 
@@ -613,14 +535,15 @@ def test_worker_flags_out_of_range_values_instead_of_failing_the_run(
             "obs": ObservationInput(
                 attribute_key="population_total",
                 feature_type_slug="grid_cell",
+                projection="values",
             ),
         },
     )
     def invalid_output(
         ctx: IndicatorContext, inputs: dict, params: Any
     ) -> Iterable[IndicatorResultRow]:
-        for obs in inputs["obs"]:
-            yield IndicatorResultRow(feature_id=obs.feature_id, value=2.0)
+        for feature_id in inputs["obs"]:
+            yield IndicatorResultRow(feature_id=feature_id, value=2.0)
 
     backend.indicator_catalog.sync(indicator_registry.to_manifest())
     worker = IndicatorWorker(
@@ -1426,6 +1349,8 @@ def test_kernel_error_not_masked_by_failed_completion(
     the kernel's exception must propagate (the task row records the root
     cause) — not the cleanup failure."""
     backend, project_id, snap_id = project_backend
+    _, _, grids, _, _, _ = _seed_minimal_project(backend)
+    write_layer(backend, "population_total", {grids[0].id: 10.0})
     indicator_registry.clear()
 
     @indicator(
@@ -1440,7 +1365,9 @@ def test_kernel_error_not_masked_by_failed_completion(
         aggregation_method="mean",
         inputs={
             "obs": ObservationInput(
-                attribute_key="population_total", feature_type_slug="grid_cell"
+                attribute_key="population_total",
+                feature_type_slug="grid_cell",
+                projection="values",
             )
         },
     )
@@ -1480,21 +1407,8 @@ def test_unavailable_optional_upstream_resolves_to_empty_fallback(
     fingerprint differs from the healthy run so the cache flips correctly on
     disable/re-enable."""
     backend, project_id, snap_id = project_backend
-    _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=grids[i].id,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=float(10 * (i + 1)),
-                source_id=src_id,
-                ingestion_run_id=run_id,
-                valid_from=_now(),
-            )
-            for i in range(2)
-        ]
-    )
+    _, _, grids, _, _, _ = _seed_minimal_project(backend)
+    write_layer(backend, "population_total", {grids[0].id: 10.0, grids[1].id: 20.0})
 
     _register_test_indicators()
 
@@ -1560,20 +1474,8 @@ def test_unavailable_required_upstream_raises_instead_of_serving_stale(
     a live consumer with dead upstream data (the planner/skip-cascade should
     have prevented scheduling; direct calls must not bypass the guard)."""
     backend, project_id, snap_id = project_backend
-    _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=grids[0].id,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=10.0,
-                source_id=src_id,
-                ingestion_run_id=run_id,
-                valid_from=_now(),
-            )
-        ]
-    )
+    _, _, grids, _, _, _ = _seed_minimal_project(backend)
+    write_layer(backend, "population_total", {grids[0].id: 10.0})
     _register_test_indicators()
     backend.indicator_catalog.sync(indicator_registry.to_manifest())
     worker = IndicatorWorker(
@@ -1748,20 +1650,8 @@ def test_methodology_stamps_only_non_default_versions(
     (no key, unchanged fingerprints, reuse intact); v1 mints NEW result sets
     with the version in parameters_json; kernels see the resolved policy."""
     backend, project_id, snap_id = project_backend
-    _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=grids[0].id,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=10.0,
-                source_id=src_id,
-                ingestion_run_id=run_id,
-                valid_from=_now(),
-            ),
-        ]
-    )
+    _, _, grids, _, _, _ = _seed_minimal_project(backend)
+    write_layer(backend, "population_total", {grids[0].id: 10.0})
     _register_test_indicators()
     seen_policies: list[Any] = []
 
@@ -1777,7 +1667,9 @@ def test_methodology_stamps_only_non_default_versions(
         aggregation_method="mean",
         inputs={
             "obs": ObservationInput(
-                attribute_key="population_total", feature_type_slug="grid_cell"
+                attribute_key="population_total",
+                feature_type_slug="grid_cell",
+                projection="values",
             ),
         },
     )
@@ -1785,10 +1677,8 @@ def test_methodology_stamps_only_non_default_versions(
         ctx: IndicatorContext, inputs: dict, params: Any
     ) -> Iterable[IndicatorResultRow]:
         seen_policies.append(ctx.methodology)
-        for obs in inputs["obs"]:
-            yield IndicatorResultRow(
-                feature_id=obs.feature_id, value=float(obs.value_numeric or 0.0)
-            )
+        for feature_id, value in inputs["obs"].items():
+            yield IndicatorResultRow(feature_id=feature_id, value=value)
 
     backend.indicator_catalog.sync(indicator_registry.to_manifest())
     worker = IndicatorWorker(

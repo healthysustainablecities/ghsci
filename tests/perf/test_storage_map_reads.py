@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from shapely.geometry import shape
 
-from ghsci.storage._geojson import enrich_geojson, scenario_geojson
+from ghsci.storage._geojson import scenario_geojson
 
 
 @pytest.mark.parametrize(
@@ -18,7 +18,7 @@ from ghsci.storage._geojson import enrich_geojson, scenario_geojson
     [(False, False), (True, False), (True, True)],
     ids=["baseline", "scenario", "scenario_materialized_reference"],
 )
-def test_viewport_with_population(
+def test_viewport(
     seeded_project_backend: Any,
     benchmark: Any,
     scenario: bool,
@@ -44,30 +44,23 @@ def test_viewport_with_population(
         bbox=(west + dx, south + dy, east - dx, north - dy),
         limit=100,
         scenario_id=sid,
-        include_observations=["population_total"],
     )
     expected = pb.feature.list_current_features_geojson(**args)
-    assert len(expected) == 1 and "population_total" in expected[0].properties
+    assert len(expected) == 1
 
     def read() -> Any:
         if not reference:
             return pb.feature.list_current_features_geojson(**args)
         # The pre-optimization algorithm is a correctness/performance oracle,
         # not a second runtime implementation. grid_cell is canonically 4326.
-        return enrich_geojson(
-            scenario_geojson(
-                pb.feature.list_current_features(
-                    feature_type_slug="grid_cell",
-                    scenario_id=sid,
-                ),
-                src_crs="EPSG:4326",
-                bbox=args["bbox"],
-                limit=100,
+        return scenario_geojson(
+            pb.feature.list_current_features(
+                feature_type_slug="grid_cell",
+                scenario_id=sid,
             ),
-            observations=pb.observation,
-            feature_type_slug="grid_cell",
-            scenario_id=sid,
-            attribute_keys=["population_total"],
+            src_crs="EPSG:4326",
+            bbox=args["bbox"],
+            limit=100,
         )
 
     result = benchmark.pedantic(

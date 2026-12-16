@@ -8,6 +8,7 @@ backend — pure-functional tests.
 from __future__ import annotations
 
 import math
+import random
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
@@ -364,60 +365,91 @@ def test_grouped_mean_skips_none_values() -> None:
 
 # ---- grouped_population_weighted_mean (Pattern F) -------------------
 
+_REGION, _G0, _G1, _G2 = (_fid(name) for name in ("R", "g0", "g1", "g2"))
+
+
+def _weighted(
+    values: dict[Any, float | None],
+    people: dict[Any, float | None],
+    multipliers: dict[Any, float | None] | None = None,
+    *,
+    members: dict[Any, list[Any]] | None = None,
+    **kwargs: Any,
+) -> dict[Any, float]:
+    return grouped_population_weighted_mean(
+        members or {_REGION: [_G0, _G1, _G2]}, values, people, multipliers, **kwargs
+    )
+
 
 def test_grouped_population_weighted_mean_basic() -> None:
-    # region R has 2 grid_cells: g0 with value=10, weight=100;
-    #                            g1 with value=20, weight=300.
-    # weighted = (10*100 + 20*300) / (100+300) = 7000/400 = 17.5
-    region = _fid("R")
-    g0 = _fid("g0")
-    g1 = _fid("g1")
-    values = {region: [_Row(g0, 10.0), _Row(g1, 20.0)]}
-    weights = {region: [_Row(g0, 100.0), _Row(g1, 300.0)]}
-    rows = list(grouped_population_weighted_mean(values, weights))
-    assert len(rows) == 1
-    assert rows[0].feature_id == region
-    assert rows[0].value == pytest.approx(17.5)
+    got = _weighted({_G0: 10.0, _G1: 20.0}, {_G0: 100.0, _G1: 300.0})
+    assert got == {_REGION: (10 * 100 + 20 * 300) / 400}
 
 
-def test_grouped_pop_weighted_ignores_weight_without_a_value() -> None:
-    """A cell with population but no indicator value participates in neither the
-    numerator nor the denominator — it is not evidence of anything, so it must not
-    pull the mean, and equally must not pad it."""
-    region = _fid("R")
-    g0 = _fid("g0")
-    g1 = _fid("g1")
-    values = {region: [_Row(g0, 10.0)]}
-    weights = {region: [_Row(g0, 5.0), _Row(g1, 999.0)]}  # g1: weight, no value
-    rows = list(grouped_population_weighted_mean(values, weights))
-    # Only g0 contributes: 10 * 5 / 5 = 10.0 — g1's 999 people do NOT inflate Σw.
-    assert rows[0].value == pytest.approx(10.0)
+def test_a_member_without_a_value_row_takes_no_part() -> None:
+    """``values`` does not name g1, so its 999 people are nobody's business, whatever
+    the rule for nulls; nor is g2, which no one knows anything about."""
+    for keep in (False, True):
+        got = _weighted({_G0: 10.0}, {_G0: 5.0, _G1: 999.0}, keep_null_weights=keep)
+        assert got == {_REGION: 10.0}
 
 
-def test_grouped_pop_weighted_raises_on_participating_cell_with_no_population() -> None:
-    """Missing population is not zero population.
-
-    This kernel used to silently drop such a cell, which quietly shrank the city: its
-    indicator value vanished from the numerator AND its people from the denominator. A
-    scenario that means "nobody lives here" must override population_total to 0."""
-    region = _fid("R")
-    g0 = _fid("g0")
-    g_orphan = _fid("g_orphan")
-    values = {region: [_Row(g0, 10.0), _Row(g_orphan, 99.0)]}
-    weights = {region: [_Row(g0, 5.0)]}  # g_orphan has a value but no population
-    with pytest.raises(PreconditionFailedError, match="no population observation"):
-        list(grouped_population_weighted_mean(values, weights))
+def test_a_null_counts_in_the_weight_only_when_asked() -> None:
+    """Legacy: ``(pop_est * value).sum() / pop_est.sum()``. g1 has people and a null."""
+    values = {_G0: 10.0, _G1: None}
+    people: dict[Any, float | None] = {_G0: 100.0, _G1: 900.0}
+    assert _weighted(values, people) == {_REGION: 10.0}
+    assert _weighted(values, people, keep_null_weights=True) == {_REGION: 1.0}
+    # Its people are checked only when they count.
+    del people[_G1]
+    assert _weighted(values, people) == {_REGION: 10.0}
+    with pytest.raises(PreconditionFailedError, match="has no population"):
+        _weighted(values, people, keep_null_weights=True)
 
 
-def test_grouped_pop_weighted_skips_zero_total_weight_groups() -> None:
-    """An all-zero-population group yields no row — zero is a real weight of nothing,
-    and dividing by it is undefined."""
-    region = _fid("R")
-    g0 = _fid("g0")
-    values = {region: [_Row(g0, 10.0)]}
-    weights = {region: [_Row(g0, 0.0)]}
-    rows = list(grouped_population_weighted_mean(values, weights))
-    assert rows == []
+def test_a_valued_square_without_population_raises() -> None:
+    """Missing population is not zero population: leaving the square out would take its
+    value from the numerator and its people from the denominator, and quietly shrink
+    the city. A scenario that means "nobody lives here" sets the population to 0."""
+    for people in ({_G0: 5.0}, {_G0: 5.0, _G1: None}):
+        with pytest.raises(
+            PreconditionFailedError, match="has no population"
+        ) as caught:
+            _weighted({_G0: 10.0, _G1: 99.0}, people)
+        assert repr(_G1) in str(caught.value)
+
+
+def test_a_group_of_no_people_or_no_values_has_no_mean() -> None:
+    assert _weighted({_G0: 10.0}, {_G0: 0.0}) == {}
+    for keep in (False, True):
+        assert _weighted({_G0: None}, {_G0: 5.0}, keep_null_weights=keep) == {}
+
+
+def test_each_group_averages_its_own_members() -> None:
+    other = _fid("S")
+    got = _weighted(
+        {_G0: 1.0, _G1: 2.0, _G2: 3.0},
+        {_G0: 1.0, _G1: 1.0, _G2: 2.0},
+        members={_REGION: [_G0, _G1], other: [_G1, _G2]},
+    )
+    assert got == {_REGION: 1.5, other: 8 / 3}
+
+
+def test_the_mean_does_not_depend_on_the_order_of_the_squares() -> None:
+    """Both sums are exact before they are rounded, so the bits are the same too."""
+    rng = random.Random(7)
+    squares = [_fid(f"s{i}") for i in range(2_000)]
+    values = {s: rng.uniform(-1e3, 1e3) for s in squares}
+    people = {s: 10 ** rng.uniform(-6, 6) for s in squares}
+    shares = {s: rng.random() for s in squares}
+
+    def mean(order: list[Any]) -> float:
+        return _weighted(values, people, shares, members={_REGION: order})[_REGION]
+
+    first = mean(squares)
+    for _ in range(5):
+        rng.shuffle(squares)
+        assert mean(squares) == first
 
 
 # ---- coverage multiplier: the boundary weighting ---------------------
@@ -430,36 +462,26 @@ def test_grouped_pop_weighted_applies_coverage_multiplier() -> None:
     with 100 people scoring 20. Effective weights are 100 and 25, so the mean pulls
     toward g0: (10·100 + 20·25) / 125 = 12.0. Under the old all-or-nothing rule g1
     would have counted at its FULL 100 people (mean 15.0) or not at all (mean 10.0)."""
-    region = _fid("R")
-    g0, g1 = _fid("g0"), _fid("g1")
-    values = {region: [_Row(g0, 10.0), _Row(g1, 20.0)]}
-    weights = {region: [_Row(g0, 100.0), _Row(g1, 100.0)]}
-    multipliers: dict[Any, float | None] = {g0: 1.0, g1: 0.25}
-    rows = list(grouped_population_weighted_mean(values, weights, multipliers))
-    assert rows[0].value == pytest.approx((10.0 * 100.0 + 20.0 * 25.0) / 125.0)
-    assert rows[0].value == pytest.approx(12.0)
+    values, people = {_G0: 10.0, _G1: 20.0}, {_G0: 100.0, _G1: 100.0}
+    assert _weighted(values, people, {_G0: 1.0, _G1: 0.25}) == {_REGION: 12.0}
+    assert _weighted(values, people) == {_REGION: 15.0}
 
 
 def test_grouped_pop_weighted_raises_on_missing_multiplier() -> None:
     """A *declared* multiplier that resolves to None is a missing attribute, not an
     implicit 1.0 — silently treating it as full coverage would over-count exactly the
     boundary cells the mechanism exists to apportion."""
-    region = _fid("R")
-    g0 = _fid("g0")
-    values = {region: [_Row(g0, 10.0)]}
-    weights = {region: [_Row(g0, 100.0)]}
-    with pytest.raises(PreconditionFailedError, match="no usable"):
-        list(grouped_population_weighted_mean(values, weights, {}))
+    for shares in ({}, {_G0: None}):
+        with pytest.raises(PreconditionFailedError, match="no usable 'share'"):
+            _weighted(
+                {_G0: 10.0}, {_G0: 100.0}, shares, multiplier_attribute_key="share"
+            )
 
 
 @pytest.mark.parametrize("bad", [-0.1, 1.5, float("nan"), float("inf")])
 def test_grouped_pop_weighted_rejects_out_of_range_multiplier(bad: float) -> None:
-    region = _fid("R")
-    g0 = _fid("g0")
-    values = {region: [_Row(g0, 10.0)]}
-    weights = {region: [_Row(g0, 100.0)]}
     with pytest.raises(PreconditionFailedError):
-        list(grouped_population_weighted_mean(values, weights, {g0: bad}))
+        _weighted({_G0: 10.0}, {_G0: 100.0}, {_G0: bad})
 
 
 # ---- numeric corruption guards (NaN / Inf / negative weight) -------
@@ -488,42 +510,23 @@ def test_element_wise_max_drops_features_with_nan_in_any_input() -> None:
     assert rows[_fid("sp2")] == 0.5
 
 
-def test_grouped_pop_weighted_rejects_negative_weight() -> None:
-    region = _fid("R")
-    g0 = _fid("g0")
-    values = {region: [_Row(g0, 10.0)]}
-    weights = {region: [_Row(g0, -1.0)]}
-    with pytest.raises(PreconditionFailedError, match="negative population weight"):
-        list(grouped_population_weighted_mean(values, weights))
+@pytest.mark.parametrize(
+    ("bad", "says"),
+    [
+        (-1.0, "negative population weight"),
+        (float("inf"), "non-finite"),
+        (float("nan"), "non-finite"),
+    ],
+)
+def test_grouped_pop_weighted_rejects_bad_weight(bad: float, says: str) -> None:
+    with pytest.raises(PreconditionFailedError, match=says):
+        _weighted({_G0: 10.0}, {_G0: bad})
 
 
-def test_grouped_pop_weighted_rejects_inf_weight() -> None:
-    region = _fid("R")
-    g0 = _fid("g0")
-    values = {region: [_Row(g0, 10.0)]}
-    weights = {region: [_Row(g0, float("inf"))]}
-    with pytest.raises(PreconditionFailedError, match="non-finite"):
-        list(grouped_population_weighted_mean(values, weights))
-
-
-def test_grouped_pop_weighted_rejects_nan_weight() -> None:
-    region = _fid("R")
-    g0 = _fid("g0")
-    values = {region: [_Row(g0, 10.0)]}
-    weights = {region: [_Row(g0, float("nan"))]}
-    with pytest.raises(PreconditionFailedError, match="non-finite"):
-        list(grouped_population_weighted_mean(values, weights))
-
-
-def test_grouped_pop_weighted_skips_nan_value_keeps_finite() -> None:
-    region = _fid("R")
-    g0 = _fid("g0")
-    g1 = _fid("g1")
-    values = {region: [_Row(g0, float("nan")), _Row(g1, 20.0)]}
-    weights = {region: [_Row(g0, 100.0), _Row(g1, 100.0)]}
-    rows = list(grouped_population_weighted_mean(values, weights))
-    # g0 dropped → only g1 contributes: (20*100)/100 = 20.0
-    assert rows[0].value == pytest.approx(20.0)
+def test_grouped_pop_weighted_reads_a_nonfinite_value_as_a_null() -> None:
+    values, people = {_G0: float("nan"), _G1: 20.0}, {_G0: 300.0, _G1: 100.0}
+    assert _weighted(values, people) == {_REGION: 20.0}
+    assert _weighted(values, people, keep_null_weights=True) == {_REGION: 5.0}
 
 
 # ---- _params: AccessScoreParams -------------------------------------

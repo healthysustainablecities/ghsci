@@ -25,7 +25,6 @@ import duckdb
 
 from ghsci.storage._geojson import (
     drawable_properties,
-    enrich_geojson,
     scenario_geojson,
 )
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
@@ -45,7 +44,6 @@ from ghsci.storage.duckdb.input_generation import (
     feature_term,
     read_generation,
 )
-from ghsci.storage.duckdb.observation import DuckdbObservationRepository
 from ghsci.storage.duckdb.tile import DuckdbTileReader
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import NotFoundError
@@ -759,17 +757,7 @@ class DuckdbFeatureRepository:
         scenario_id: ScenarioId | None = None,
         bbox: tuple[float, float, float, float] | None = None,
         limit: int | None = None,
-        include_observations: list[str] | None = None,
     ) -> list[FeatureGeoJSONRow]:
-        def enriched(rows: list[FeatureGeoJSONRow]) -> list[FeatureGeoJSONRow]:
-            return enrich_geojson(
-                rows,
-                observations=DuckdbObservationRepository(self._con, self._scenarios),
-                feature_type_slug=feature_type_slug,
-                scenario_id=scenario_id,
-                attribute_keys=include_observations,
-            )
-
         if scenario_id is None:
             # Stored CRS: EPSG:4326 for every layer except sample_point (network
             # metric CRS). GeoJSON is always WGS84, so transform the output + the
@@ -831,18 +819,16 @@ class DuckdbFeatureRepository:
                         properties=drawable_properties(base_props),
                     )
                 )
-            return enriched(out)
+            return out
 
-        return enriched(
-            scenario_geojson(
-                self.list_current_features(
-                    feature_type_slug=feature_type_slug,
-                    scenario_id=scenario_id,
-                ),
-                src_crs=layer_geometry_crs(self._con, feature_type_slug),
-                bbox=bbox,
-                limit=limit,
-            )
+        return scenario_geojson(
+            self.list_current_features(
+                feature_type_slug=feature_type_slug,
+                scenario_id=scenario_id,
+            ),
+            src_crs=layer_geometry_crs(self._con, feature_type_slug),
+            bbox=bbox,
+            limit=limit,
         )
 
     def read_layer_tile(
@@ -885,7 +871,6 @@ class DuckdbFeatureRepository:
         *,
         type_slug: str,
         output_path: Path,
-        include_observation: str | None = None,
         file_metadata: Mapping[str, str] | None = None,
         include_attributes: tuple[str, ...] = (),
     ) -> None:
@@ -893,7 +878,6 @@ class DuckdbFeatureRepository:
         self._tiles.export_layer_geoparquet(
             type_slug=type_slug,
             output_path=output_path,
-            include_observation=include_observation,
             file_metadata=file_metadata,
             include_attributes=include_attributes,
         )

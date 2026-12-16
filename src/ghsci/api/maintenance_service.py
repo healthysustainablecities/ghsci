@@ -32,6 +32,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.errors import MaintenanceCleanupError, MaintenanceSafetyError
+from ghsci.api.layers_service import choropleth_values
 from ghsci.loaders.pins import dataset_name
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.spatial.layer_registry import LAYER_REGISTRY
@@ -590,21 +591,14 @@ def audit_curated_integrity(project_backend: ProjectBackend) -> CuratedIntegrity
         attr = style.choropleth_attribute
         if attr is None:
             continue
-        row = con.execute(
-            "SELECT COUNT(*) AS n_features, "
-            "       COUNT(o.id) AS n_with_value "
-            "FROM curated.feature f "
-            "LEFT JOIN curated.observation o "
-            "  ON o.feature_id = f.id "
-            " AND o.is_current = TRUE "
-            " AND o.quality_flag != 'null' "
-            " AND o.value_numeric IS NOT NULL "
-            " AND o.attribute_key = ? "
-            "WHERE f.is_current = TRUE AND f.type_slug = ?",
-            [attr, type_slug],
-        ).fetchone()
-        current_features = int(row[0])
-        missing = current_features - int(row[1])
+        current_features = len(
+            project_backend.feature.list_current_feature_ids(
+                feature_type_slug=type_slug
+            )
+        )
+        missing = current_features - len(
+            choropleth_values(project_backend, style) or {}
+        )
         if current_features:
             coverage.append(
                 ChoroplethCoverageIssue(

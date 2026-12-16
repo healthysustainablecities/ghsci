@@ -22,7 +22,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from ghsci.storage._geojson import enrich_geojson, geojson_geometries
+from ghsci.storage._geojson import geojson_geometries
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import (
     FeatureId,
@@ -57,7 +57,6 @@ from ghsci_server.storage_postgres.input_generation import (
     feature_term,
     read_generation,
 )
-from ghsci_server.storage_postgres.observation import PostgresObservationRepository
 
 _GEOM_OUT = "upper(encode(ST_AsBinary(geometry), 'hex')) AS geometry_hex"
 
@@ -511,21 +510,7 @@ class PostgresFeatureRepository:
         scenario_id: ScenarioId | None = None,
         bbox: tuple[float, float, float, float] | None = None,
         limit: int | None = None,
-        include_observations: list[str] | None = None,
     ) -> list[FeatureGeoJSONRow]:
-        def enriched(rows: list[FeatureGeoJSONRow]) -> list[FeatureGeoJSONRow]:
-            return enrich_geojson(
-                rows,
-                observations=PostgresObservationRepository(
-                    self._connections,
-                    self._project_id,
-                    self._scenarios,
-                ),
-                feature_type_slug=feature_type_slug,
-                scenario_id=scenario_id,
-                attribute_keys=include_observations,
-            )
-
         removed: set[FeatureId] = set()
         added: list[FeatureRow] = []
         if scenario_id is not None:
@@ -624,7 +609,7 @@ class PostgresFeatureRepository:
             )
             for r, geometry in zip(projected, geometries, strict=True)
         ]
-        return enriched(rows)
+        return rows
 
     # -- MVT tiles (delegated, as on the baseline) --------------------
 

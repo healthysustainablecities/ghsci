@@ -402,61 +402,12 @@ class IndicatorResultRepository(Protocol):
         wiring.
 
         v1 supports ``agg="mean"`` only (arithmetic, value_type ==
-        "numeric", null/NaN-skipping). Weighted-mean lands in a
-        sibling method (``aggregate_weighted_by_parent``).
+        "numeric", null/NaN-skipping). The population-weighted
+        mean is ``grouped_population_weighted_mean``, in Python.
 
         Each mean is ``math.fsum(values) / len(values)``: a correctly
         rounded sum depends on the values alone — never on storage order or
         parallelism — so repeated runs, and the two engines, agree bit for bit.
-        """
-
-    def aggregate_weighted_by_parent(
-        self,
-        result_set_id: IndicatorResultSetId,
-        *,
-        parent_type_slug: str,
-        weight_attribute_key: str,
-        weight_feature_type_slug: str,
-        weight_multiplier_feature_attribute: str | None = None,
-        keep_null_weights: bool = False,
-        relationship_kind: str = "spatial_containment",
-        scenario_id: ScenarioId | None = None,
-    ) -> dict[FeatureId, float]:
-        """SQL-pushdown weighted mean: per-parent
-        ``SUM(value × weight × multiplier) / SUM(weight × multiplier)``.
-
-        ``weight`` is the ``observation.value_numeric`` of ``weight_attribute_key`` on
-        the child feature (population). ``multiplier``, when
-        ``weight_multiplier_feature_attribute`` is given, is a numeric key of the
-        child's ``attributes_json`` — ``analysis_region_overlap_fraction``, the share
-        of the cell lying inside the unbuffered analysis region. Population is
-        extensive, so a boundary cell contributes its people in proportion. Omitted,
-        the mean is the plain ``SUM(v·w)/SUM(w)``.
-
-        Population-weighted regional roll-ups (the ``pop_*`` family). Collapses what
-        would be a Python dict-zip + per-region multiply-add loop into one SQL
-        weighted aggregate.
-
-        A child participates when it has a containment edge and a finite indicator
-        value; a null/non-finite value excludes it from numerator *and* denominator.
-        A participating child with a missing, non-finite or negative weight — or a
-        missing/out-of-[0,1] multiplier — **raises** (``PreconditionFailedError``).
-        Missing population is not zero population: dropping such a child would
-        understate the region silently, so it must be an error rather than a filter.
-        A group whose effective denominator is zero yields no row. Both sums run
-        in ascending child ``feature_id`` order, so repeated runs agree bit for bit.
-
-        ``keep_null_weights`` is legacy GHSCI's denominator: a child whose value is
-        null or non-finite still counts in ``SUM(weight × multiplier)``, and is
-        validated like any other child, but contributes nothing to the numerator
-        (``(pop_est * value).sum() / pop_est.sum()``). A group with no valued child
-        yields no row, as legacy's all-NaN column gives NaN.
-
-        The rules are stated once in ``ghsci.indicators._weights``; this pushdown and
-        the scenario-path Python aggregation must both obey them.
-
-        v1 scope: ``scenario_id is None`` only — under an overlay the caller runs the
-        Python path instead.
         """
 
 

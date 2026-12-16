@@ -224,41 +224,13 @@ def layer_log_extra(
     }
 
 
-def layer_inputs(
-    project_backend: ProjectBackend,
-    type_slug: str,
-    include_observation: str | None = None,
-) -> dict[str, Any]:
-    """The identity of one layer's exported rows: its features' input
-    generation and, when it carries one, its observation's. Each moves on every
-    write to those rows and on nothing else, so two data generations with equal
-    inputs export the same layer. Shared by the archives and the snapshot's
-    layer files."""
-    return {
-        "features": project_backend.feature.digest_current_features(
-            feature_type_slug=type_slug
-        ),
-        "observation": (
-            [
-                include_observation,
-                project_backend.observation.digest_current_observations(
-                    attribute_key=include_observation, feature_type_slug=type_slug
-                ),
-            ]
-            if include_observation is not None
-            else None
-        ),
-    }
-
-
 def _archive_inputs(
     project_backend: ProjectBackend, spec: TileBuildSpec
 ) -> dict[str, Any]:
     """Everything an archive's contents depend on, as a comparable dict. Its
     digest is the archive's revision, so its name.
 
-    ``features`` and ``observation`` are the layer's rows (``layer_inputs``):
-    a new data generation whose layer did not change names the archive another
+    ``features`` is the layer's rows, a digest every write to them moves: a new data generation whose layer did not change names the archive another
     generation already built, and takes it (``published_elsewhere``).
     """
     return {
@@ -266,7 +238,9 @@ def _archive_inputs(
         "maxzoom": spec.maxzoom,
         "max_tile_bytes": spec.max_tile_bytes,
         "feature_policy": spec.feature_policy,
-        **layer_inputs(project_backend, spec.type_slug),
+        "features": project_backend.feature.digest_current_features(
+            feature_type_slug=spec.type_slug
+        ),
     }
 
 
@@ -662,7 +636,6 @@ __all__ = [
     "TileBuildSpec",
     "TippecanoeUnavailableError",
     "archive_name",
-    "layer_inputs",
     "layer_log_extra",
     "materialize_pmtiles",
     "published_archives",

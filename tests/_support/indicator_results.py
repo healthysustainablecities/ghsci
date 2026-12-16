@@ -12,25 +12,15 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from ghsci.storage.ids import ConfigSnapshotId, RunId, TaskId
-from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.storage.ids import ConfigSnapshotId, TaskId
 from ghsci.storage.interfaces.indicator_catalog import (
     CatalogManifest,
     IndicatorDefinitionRow,
 )
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
-from ghsci.storage.interfaces.observation import ObservationWrite
+from tests._support.grid import write_grid, write_layer
 
 _NOW = datetime.now(UTC)
-# WKB POLYGON((0 0,1 0,1 1,0 1,0 0)).
-_BOX_WKB = (
-    "01030000000100000005000000"
-    "00000000000000000000000000000000"
-    "000000000000F03F0000000000000000"
-    "000000000000F03F000000000000F03F"
-    "0000000000000000000000000000F03F"
-    "00000000000000000000000000000000"
-)
 SLUG = "population_per_sqkm"
 
 
@@ -62,65 +52,11 @@ def seed_grid_result_set(
             manifest_hash="results_api_contract",
         )
     )
-    grid_ft = pb.feature_type.upsert_feature_type(
-        type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
-    )
-    src = pb.source_catalog.register_or_get_source(
-        slot_name="population",
-        provider="synthetic",
-        storage_type="vector",
-        integration_role="population",
-        loader="region",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "T",
-            "attribution": "T",
-            "license": "CC0-1.0",
-            "citations": ["T"],
-        },
-    )
-    run = pb.ingestion_run.start_ingestion_run(
-        source_id=src.id,
-        orchestrator="test",
-        phase_run_id=RunId(uuid4()),
-        transformation_step="derive",
-        code_version="v1",
-        idempotency_key=f"seed_{uuid4()}",
-        source_content_sha256=None,
-        parameters_json={},
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-    )
-    feats = pb.feature.bulk_insert_features(
-        [
-            FeatureWrite(
-                feature_type_id=grid_ft.id,
-                type_slug="grid_cell",
-                source_id=src.id,
-                ingestion_run_id=run.id,
-                geometry_wkb_hex=_BOX_WKB,
-                source_record_ref=f"cell_{i}",
-                valid_from=_NOW,
-            )
-            for i in range(len(values))
-        ]
-    )
-    fids = [f.id for f in feats]
+    cells = {f"cell_{i}": (0, i) for i in range(len(values))}
+    stored = write_grid(pb, cells)
+    fids = [stored[name] for name in cells]
     if population is not None:
-        pb.observation.write_current_observations(
-            [
-                ObservationWrite(
-                    feature_id=fid,
-                    attribute_key="population_total",
-                    value_type="numeric",
-                    value_numeric=people,
-                    source_id=src.id,
-                    ingestion_run_id=run.id,
-                    valid_from=_NOW,
-                )
-                for fid, people in zip(fids, population, strict=True)
-            ]
-        )
+        write_layer(pb, "population_total", dict(zip(fids, population, strict=True)))
     rs = pb.indicator_result.open_result_set(
         indicator_slug=SLUG,
         task_run_id=TaskId(uuid4()),

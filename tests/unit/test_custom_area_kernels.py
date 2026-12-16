@@ -182,9 +182,9 @@ def test_the_overlaps_run_once_per_scenario_across_the_slugs() -> None:
 
 def test_missing_population_is_refused_not_counted_as_nobody() -> None:
     inputs = _inputs(people={WEST.id: 100.0})
-    with pytest.raises(PreconditionFailedError, match="no population observation"):
+    with pytest.raises(PreconditionFailedError, match="has no population"):
         list(compute_area_population(WHOLE, inputs, None))
-    with pytest.raises(PreconditionFailedError, match="no population observation"):
+    with pytest.raises(PreconditionFailedError, match="has no population"):
         list(_weighted_mean(WHOLE, inputs, None))
 
 

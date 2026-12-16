@@ -28,6 +28,7 @@ from ghsci.api.attribution import credit_links, published_credits
 from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.downloads import file_response, geojson_file
 from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
+from ghsci.api.layers_service import choropleth_values
 from ghsci.api.maintenance_service import clear_indicator_results
 from ghsci.api.map_generation import resolve_current_map_generation
 from ghsci.api.openapi import content, problem_responses
@@ -46,6 +47,7 @@ from ghsci.api.project_db import (
 from ghsci.distributions import class_totals, painted, percentile_sample
 from ghsci.indicators.methodology import recorded_methodology
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
+from ghsci.spatial.layer_registry import LAYER_REGISTRY
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId, ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
 
@@ -60,10 +62,6 @@ MAX_VALUES_PAGE = 50_000
 
 _MAX_BREAKS = 16
 """More breaks than a legend draws: the web map classes into nine at most."""
-
-_POPULATION_ATTRIBUTE = "population_total"
-"""The people a class's share is of: each cell's whole population, as the map's
-tiles carry it, not the region-overlap weight a city figure uses."""
 
 
 def _reject_compute_intermediate(rs: Any) -> None:
@@ -336,8 +334,13 @@ async def get_indicator_result_values(
                 and (minimum is None or painted(value) >= painted(minimum))
             }
             if fmt == "classes":
-                people = project_backend.observation.list_current_values(
-                    attribute_key=_POPULATION_ATTRIBUTE, feature_type_slug=grain
+                # The people a class's share is of: each cell's whole population, as
+                # the Population map shows it, not the region-overlap weight a city
+                # figure uses. Only the grid has people.
+                people = (
+                    choropleth_values(project_backend, LAYER_REGISTRY[grain])
+                    if grain == "grid_cell"
+                    else None
                 )
                 cells, population = class_totals(shown, cuts, people or None)
                 return IndicatorValueClassesResponse(
