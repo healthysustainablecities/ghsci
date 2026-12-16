@@ -269,6 +269,12 @@ _PARITY = {
         "ON f.project_id = o.project_id AND f.id = o.feature_id "
         "WHERE o.project_id = %s AND o.is_current ORDER BY 1, 2, 3"
     ),
+    # The values on the grid are files named by their digest, which holds the ids of
+    # the squares: clones of one template agree unless a run re-issued them.
+    "grid_input": (
+        "SELECT attribute_key, digest, unit, lineage_json::text "
+        "FROM {c}.grid_input WHERE project_id = %s ORDER BY 1"
+    ),
     "feature_relationship": (
         "SELECT p.type_slug, p.source_record_ref, c.type_slug, c.source_record_ref, "
         "r.relationship_kind::text, r.relationship_metric, r.distance_m::text "

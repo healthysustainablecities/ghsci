@@ -43,7 +43,8 @@ from ghsci.indicators.worker import IndicatorWorker
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, TaskId
-from ghsci.testing.synthetic import Scale, seed_synthetic_city
+from ghsci.testing.synthetic import Scale
+from tests._support.grid import seed_city_with_layers
 
 
 def _topo_sort_to(target_slug: str) -> list[IndicatorSpec]:
@@ -103,7 +104,7 @@ def _open_backend_seeded(
     pb = backend.open_project_backend(project_id)
     pb.indicator_catalog.sync(indicator_registry.to_manifest())
     snapshot_id = ConfigSnapshotId(uuid4())
-    seed_synthetic_city(pb, scale=scale, config_snapshot_id=snapshot_id)
+    seed_city_with_layers(pb, scale=scale, config_snapshot_id=snapshot_id)
     return backend, pb, project_id, snapshot_id
 
 
