@@ -306,8 +306,9 @@ def test_renders_never_exceed_the_limiter(
             pool.submit(client.get, f"{_base(served)}/10/{x}/0.png") for x in tiles
         ]
         deadline = time.monotonic() + 10
+        # A render counts itself only once its thread runs, after it has its token.
         while (
-            limiter.borrowed_tokens < 4 or limiter.statistics().tasks_waiting < 2
+            state["now"] < 4 or limiter.statistics().tasks_waiting < 2
         ) and time.monotonic() < deadline:
             time.sleep(0.01)
         try:
