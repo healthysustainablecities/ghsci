@@ -19,7 +19,6 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-import ghsci.code_version
 import ghsci.loaders.builtins.urban_heat  # noqa: F401 - before the registry is set aside
 from ghsci.api import create_app_from_deployment
 from ghsci.loaders import CuratedWriteBatch, LoaderContext, source_loader
@@ -329,20 +328,6 @@ def test_an_upgraded_project_is_asked_to_run(server: Server, chain: Chain) -> No
         _back_to_before_the_layers(server, client, pid)
 
         _assert_rebuilt_once(client, pid)
-
-
-@pytest.fixture
-def release(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], None]]:
-    """Name the app's version; a server opened after it is that version."""
-    current = ghsci.code_version.code_version
-
-    def install(version: str) -> None:
-        monkeypatch.setenv(ghsci.code_version.CODE_VERSION_ENV, version)
-        current.cache_clear()
-
-    yield install
-    monkeypatch.undo()
-    current.cache_clear()
 
 
 def _cancelled_after_the_grid(client: TestClient, chain: Chain, pid: str) -> None:

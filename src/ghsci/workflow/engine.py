@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from ghsci.code_version import code_version as running_code_version
+from ghsci.code_version import code_version
 from ghsci.retrying import RetryPolicy, retry_transient
 from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
 from ghsci.storage.interfaces.workflow import (
@@ -147,9 +147,8 @@ class WorkflowExecutionEngine:
         admit: AdmitPhaseFn | None = None,
         admit_reason: AdmitReasonFn | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
-        code_version: str | None = None,
     ) -> None:
-        self._code_version = code_version or running_code_version()
+        self._code_version = code_version()
         self._workflows = workflows
         self._registry = registry
         self._launch = launch
@@ -397,7 +396,9 @@ class WorkflowExecutionEngine:
         grid drops every layer of the old one), so the run must have been both created
         and finished by the version that created the output's run: a run taken up again
         after an update has two. The version is the commit, so any update counts, and
-        uncommitted edits in a development checkout do not.
+        uncommitted edits in a development checkout do not. Nor does a region file
+        edited in place: its path is the input, so a stopped rerun that read the new
+        content keeps the output.
 
         A source REFRESH (``check_for_updates`` / ``force_redownload``) re-reads
         upstreams that may have moved under an unchanged fingerprint, so once its

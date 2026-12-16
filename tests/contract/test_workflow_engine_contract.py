@@ -11,7 +11,7 @@ not involved anywhere in it.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -79,8 +79,7 @@ def launcher() -> _Launcher:
     return _Launcher()
 
 
-@pytest.fixture
-def engine(plane: SqliteControlPlane, launcher: _Launcher) -> WorkflowExecutionEngine:
+def _engine(plane: SqliteControlPlane, launcher: _Launcher) -> WorkflowExecutionEngine:
     return WorkflowExecutionEngine(
         workflows=plane.workflow,
         registry=build_default_registry(
@@ -90,8 +89,15 @@ def engine(plane: SqliteControlPlane, launcher: _Launcher) -> WorkflowExecutionE
         boot_id="boot-1",
         outputs=plane.phase_output,
         now=lambda: NOW,
-        code_version="v1",
     )
+
+
+@pytest.fixture
+def engine(
+    plane: SqliteControlPlane, launcher: _Launcher, release: Callable[[str], None]
+) -> WorkflowExecutionEngine:
+    release("v1")
+    return _engine(plane, launcher)
 
 
 @pytest.fixture
@@ -936,7 +942,8 @@ def test_a_same_input_rerun_that_fails_keeps_the_output_current(
 )
 def test_a_same_input_rerun_by_other_code_that_stops_stops_vouching(
     plane: SqliteControlPlane,
-    engine: WorkflowExecutionEngine,
+    launcher: _Launcher,
+    release: Callable[[str], None],
     project: str,
     created_by: str,
     finished_by: str,
@@ -946,11 +953,11 @@ def test_a_same_input_rerun_by_other_code_that_stops_stops_vouching(
     """Other code may write other data from the same inputs, so a run that started
     may have left the store part one, part the other."""
     _publish_output(plane, project, "fp-A")
-    engine._code_version = finished_by
+    release(finished_by)
 
     _data_prep_run(
         plane,
-        engine,
+        _engine(plane, launcher),
         project,
         desired="fp-A",
         outcome="cancelled",
