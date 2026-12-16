@@ -15,7 +15,6 @@ from uuid import UUID, uuid4
 
 import pyarrow.parquet as pq
 import pytest
-from rasterio.errors import RasterioIOError
 
 from ghsci.analytics.snapshots import open_generation_snapshot
 from ghsci.catalog.attribution import credits_metadata, read_credits
@@ -589,7 +588,7 @@ def _exported(root: Path) -> tuple[set[str], dict[str, Any]]:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("lost", ["file", "squares"])
+@pytest.mark.parametrize("lost", ["file", "content", "squares"])
 def test_a_layer_that_cannot_be_read_is_left_out_and_named(
     project_backend: Any,
     tmp_path: Path,
@@ -601,10 +600,13 @@ def test_a_layer_that_cannot_be_read_is_left_out_and_named(
     _observe(project_backend, "green_share", {region.id: 0.4})
     write_layer(project_backend, "lst_c", {a: 1.0})
     write_layer(project_backend, "ndvi_mean", {a: 2.0})
-    if lost == "file":
+    if lost != "squares":
         digest = project_backend.grid_layers.digest("lst_c")
         (path,) = (tmp_path / "home").rglob(f"{digest}.tif")
-        path.unlink()
+        if lost == "file":
+            path.unlink()
+        else:
+            path.write_bytes(b"damaged")
         missing = ["lst_c"]
     else:
         project_backend.feature.retire_current_features_of_type("grid_cell")
@@ -657,15 +659,17 @@ def test_a_layer_that_is_back_is_exported_again(
 
 @pytest.mark.integration
 def test_any_other_read_error_of_a_layer_fails_the_pass(
-    project_backend: Any, tmp_path: Path
+    project_backend: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A damaged file is an error, not a layer that was never computed."""
+    """A database that fails is an error, not a layer that cannot be read."""
     a, *_ = write_grid(project_backend, {"a": (0, 0)}).values()
     write_layer(project_backend, "lst_c", {a: 1.0})
-    (path,) = (tmp_path / "home").rglob("*.tif")
-    path.write_bytes(b"damaged")
 
-    with pytest.raises(RasterioIOError):
+    def fail(key: str) -> Any:
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(project_backend.grid_layers, "table", fail)
+    with pytest.raises(RuntimeError, match="no database"):
         _build(project_backend, tmp_path, "results")
 
     assert not list((snapshots_root(tmp_path) / _GENERATION).iterdir())

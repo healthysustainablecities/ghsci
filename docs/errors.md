@@ -132,7 +132,7 @@ A token that is unknown, expired or revoked is `invalid_credentials` (401), with
 | Code | Status | Meaning and what to do |
 | --- | --- | --- |
 | <a id="superseded_generation"></a>`superseded_generation` | 410 | The map generation in the URL has been replaced. Read the layers again for the current one. `context.current_generation`. |
-| <a id="grid_layer_unavailable"></a>`grid_layer_unavailable` | 409 | A value on the grid is not computed for the current grid. Run the analysis again. |
+| <a id="grid_layer_unavailable"></a>`grid_layer_unavailable` | 409 | A value on the grid is not computed for the current grid, or its file is damaged. Run the analysis again; the message names a damaged file, which must be removed first. |
 | <a id="tile_read_timeout"></a>`tile_read_timeout` | 503 | A map tile took too long to read. Retry after `Retry-After`. |
 
 ## Timetables (GTFS)

@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import numpy as np
 import rasterio
+from rasterio.errors import RasterioIOError
 from rasterio.transform import Affine
 
 from ghsci.spatial._publish import durable_replace
@@ -53,6 +54,7 @@ def layer_digest(grid_digest: str, value: np.ndarray, state: np.ndarray) -> str:
 def write_grid_file(
     path: Path, window: GridWindow, value: np.ndarray, state: np.ndarray
 ) -> None:
+    """Publish the two bands at ``path``, or raise ``OSError`` and leave nothing."""
     a, b, c, d, e, f = window.lattice.transform
     staged = path.with_name(f".{uuid4().hex}-{path.name}.tmp")
     height, width = window.shape
@@ -75,11 +77,27 @@ def write_grid_file(
         ) as dst:
             dst.write(value, 1)
             dst.write(state.astype("f8"), 2)
+        # GDAL writes when the dataset closes, and a full disk is then not an error.
+        try:
+            read_grid_file(staged, "", layer_digest("", value, state))
+        except OSError as exc:
+            raise OSError(f"{path} was not written whole: is the disk full?") from exc
         durable_replace(staged, path)
     finally:
         staged.unlink(missing_ok=True)
 
 
-def read_grid_file(path: Path) -> tuple[np.ndarray, np.ndarray]:
-    with rasterio.open(path) as src:
-        return src.read(1), src.read(2).astype(np.uint8)
+def read_grid_file(
+    path: Path, grid_digest: str, digest: str
+) -> tuple[np.ndarray, np.ndarray]:
+    """The value and the state of each square. Raises ``OSError`` when the file cannot
+    be read or does not hold what ``layer_digest`` named: GDAL reads some cut files as
+    empty."""
+    try:
+        with rasterio.open(path) as src:
+            value, state = src.read(1), src.read(2).astype(np.uint8)
+    except RasterioIOError as exc:
+        raise OSError(f"{path} cannot be read") from exc
+    if layer_digest(grid_digest, value, state) != digest:
+        raise OSError(f"{path} does not hold the values it was written with")
+    return value, state

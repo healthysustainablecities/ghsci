@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import numpy as np
 import pytest
+import rasterio
 
 from ghsci.storage.errors import GridLayerUnavailable
 from ghsci.storage.grid_layers import is_grid_layer
@@ -69,6 +70,16 @@ def test_a_layer_reads_back_with_and_without_nulls(backend: Any) -> None:
         c: 0.1 + 0.2,
     }
     assert layers.keys() == ["lst_c"]
+
+
+def test_the_file_holds_the_state_of_each_square(backend: Any, directory: Path) -> None:
+    """The codes are the format: 0 no record, 1 ok, 2 null."""
+    a, b, c, _ = write_grid(backend, CELLS).values()
+    write_layer(backend, "lst_c", {a: 31.5, b: None, c: 2.5})
+
+    (path,) = directory.iterdir()
+    with rasterio.open(path) as src:
+        assert src.read(2).tolist() == [[1, 2, 0], [0, 0, 0], [1, 0, 0]]
 
 
 def test_values_land_by_id_whatever_the_order(backend: Any) -> None:
@@ -294,22 +305,51 @@ def test_a_file_gone_between_row_and_read_is_looked_up_again(
     write_layer(backend, "k", {a: 1.0})
     read = grid_layers.read_grid_file
 
-    def replaced(path: Path) -> Any:
+    def replaced(path: Path, *digests: str) -> Any:
         monkeypatch.setattr(grid_layers, "read_grid_file", read)
         path.unlink()
         write_layer(backend, "k", {a: 2.0})
-        return read(path)
+        return read(path, *digests)
 
     monkeypatch.setattr(grid_layers, "read_grid_file", replaced)
     assert backend.grid_layers.values("k") == {a: 2.0}
 
-    def removed(path: Path) -> Any:
+    def removed(path: Path, *digests: str) -> Any:
         path.unlink(missing_ok=True)
-        return read(path)
+        return read(path, *digests)
 
     monkeypatch.setattr(grid_layers, "read_grid_file", removed)
     with pytest.raises(GridLayerUnavailable):
         backend.grid_layers.values("k")
+
+
+def _cut(path: Path) -> None:
+    os.truncate(path, path.stat().st_size // 2)
+
+
+def _other_values(path: Path) -> None:
+    """A sound file that is not this layer: what a file GDAL reads as empty is."""
+    with rasterio.open(path, "r+") as dst:
+        dst.write(np.zeros(dst.shape), 2)
+
+
+@pytest.mark.parametrize("damage", [_cut, _other_values])
+def test_a_damaged_file_is_not_a_layer(
+    backend: Any, directory: Path, damage: Any
+) -> None:
+    a, *_ = write_grid(backend, CELLS).values()
+    write_layer(backend, "lst_c", {a: 1.0})
+    (path,) = directory.iterdir()
+    damage(path)
+
+    with pytest.raises(GridLayerUnavailable, match=path.name) as caught:
+        backend.grid_layers.values("lst_c")
+    assert isinstance(caught.value.__cause__, OSError)
+
+    # As the message says: without the file, the same values bring it back.
+    path.unlink()
+    write_layer(backend, "lst_c", {a: 1.0})
+    assert backend.grid_layers.values("lst_c") == {a: 1.0}
 
 
 @pytest.mark.parametrize("bad", ["unknown id", "repeated id", "length", "infinity"])

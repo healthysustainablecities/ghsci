@@ -234,7 +234,7 @@ class DatabaseInvalidatedError(StorageError):
 
 class GridLayerUnavailable(StorageError):
     """A grid layer was asked for that is not stored for the current grid, or whose
-    file is missing: not computed, never an empty result (ADR 0028)."""
+    file is missing or damaged: not computed, never an empty result (ADR 0028)."""
 
     code = "grid_layer_unavailable"
     status = 409

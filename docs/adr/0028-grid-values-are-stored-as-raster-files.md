@@ -61,6 +61,7 @@ Almost every reader wants only "the value of each square". The grid is a regular
    - **The lattice** moves to the database too (`curated.grid`: one row, the CRS, the geotransform and the grid digest), written by the grid loader in the transaction that writes the squares. Today it is in the loader's manifest, which is written after that transaction and may fail to be.
 
 4. **The file is written first, then the record, in the step's own transaction:** the loader step's, or the one that marks the result set `succeeded`. A process killed in between leaves a file that nothing names, which a later prune removes. A record can never name a file that was not completely written.
+   - GDAL raises nothing when the disk fills, so the staged file is read back and compared before the rename. A difference is an error, and nothing is published.
 
 5. **A square is found by its row and column; values travel with feature ids.**
    - `GridIndex` holds the squares of the current grid: feature ids, rows, columns, the lattice and the raster's extent. Reading it from the grid's features takes 0.2 s for Rome. It is kept per grid digest.
@@ -74,7 +75,7 @@ Almost every reader wants only "the value of each square". The grid is a regular
    - the manifest records the digest of every grid key the step wrote, and the absence of every key it retired;
    - another digest, a missing row or a missing file means the step runs again. Without this, changing the heat method and changing it back would skip the step and keep the wrong layers, because only its two season dates would still be compared;
    - the reuse keys of consumers and indicators use the same digests, so an input rebuilt with equal values leaves what is downstream untouched, as now;
-    - a layer's unit and provenance note are not in this proof. A change of either alone does not run the step again.
+   - a layer's unit and provenance note are not in this proof. A change of either alone does not run the step again.
 
 8. **One module reads and writes layers:** `ghsci/storage/grid_layers.py`, reached as `ProjectBackend.grid_layers`. The editions differ only in the SQL of the records. The backend is given the project's artifact folder, which Postgres's does not have today.
    - It gives what the row repositories give for the grid now: current values by feature id, with or without nulls; the values of a result set; the digest; whether a key exists; retirement of a key.
@@ -98,6 +99,7 @@ Almost every reader wants only "the value of each square". The grid is a regular
 
 12. **A missing or outdated layer is "not computed", in every reader.**
     - Reading one raises `GridLayerUnavailable`. The resolver stops the indicator, the API answers as it does for an indicator that has not run, the map says the layer is not available, and an export leaves the layer out and says so. None returns an empty or partial result.
+    - A damaged file is the same to a reader: each read checks the values against the digest. Only opening the file shows it, so the phase stays current. The error names the file; once it is removed, the ordinary run rebuilds it.
     - A missing file makes its phase out of date, so the ordinary run rebuilds it: data preparation records the files it published with, and is current only while they exist. The check reads no project database, which a run may hold locked.
     - A run that was stopped part-way keeps the published output current only if it used the same app version and the same pinned sources. Another version may have moved the grid and dropped its layers.
     - A heat or greenness step that fails, such as when Earth Engine is down, still publishes without its layer, as on a first run.

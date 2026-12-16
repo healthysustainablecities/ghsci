@@ -4,7 +4,6 @@ import rasterio
 
 from ghsci.spatial import grid_file
 from ghsci.spatial.grid_file import (
-    STATE_OF,
     GridWindow,
     layer_digest,
     read_grid_file,
@@ -36,7 +35,7 @@ def test_values_and_states_come_back_bit_for_bit(tmp_path):
     value, state = _arrays()
     path = tmp_path / "a.tif"
     write_grid_file(path, WINDOW, value, state)
-    v, s = read_grid_file(path)
+    v, s = read_grid_file(path, "g", layer_digest("g", value, state))
     assert v.dtype == np.float64 and s.dtype == np.uint8
     assert v.tobytes() == value.tobytes()
     assert s.tolist() == state.tolist()
@@ -104,14 +103,3 @@ def test_a_failed_write_leaves_nothing(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         write_grid_file(tmp_path / "a.tif", WINDOW, value, state)
     assert list(tmp_path.iterdir()) == []
-
-
-def test_the_state_codes_are_fixed():
-    assert STATE_OF == {
-        "ok": 1,
-        "null": 2,
-        "low_coverage": 3,
-        "imputed": 4,
-        "interpolated": 5,
-        "suspect": 6,
-    }

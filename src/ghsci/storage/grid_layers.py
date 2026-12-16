@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 import numpy as np
-from rasterio.errors import RasterioIOError
 
 from ghsci._hashing import canonical_json, tagged_digest
 from ghsci.spatial.grid_file import (
@@ -189,7 +188,9 @@ class GridLayers:
         self, key: str, *, include_nulls: bool = False
     ) -> dict[FeatureId, float | None]:
         """Each square's value; the squares with a null too, as ``None``, when asked.
-        Raises ``GridLayerUnavailable`` when there is no current layer."""
+        Raises ``GridLayerUnavailable`` when there is no current layer, or its file
+        cannot be read."""
+        unreadable: OSError | None = None
         # Twice: a writer may replace the grid or the layer between the reads.
         for _ in range(2):
             row, index = self._layer(key), self._current_index()
@@ -199,10 +200,9 @@ class GridLayers:
                 continue
             path = self._directory / f"{row.digest}.tif"
             try:
-                value, state = read_grid_file(path)
-            except RasterioIOError:
-                if path.is_file():
-                    raise
+                value, state = read_grid_file(path, row.grid_digest, row.digest)
+            except OSError as exc:
+                unreadable = exc if path.is_file() else None
                 continue
             found = value[index.rows, index.cols]
             null = np.isnan(found)
@@ -213,10 +213,15 @@ class GridLayers:
                 index.ids[i]: None if null[i] else float(found[i])
                 for i in np.flatnonzero(wanted)
             }
-        raise GridLayerUnavailable(
-            f"the grid layer {key!r} is not computed for the current grid",
-            context={"attribute_key": key},
-        )
+        if unreadable is None:
+            why = f"the grid layer {key!r} is not computed for the current grid"
+        else:
+            why = (
+                f"the grid layer {key!r} cannot be read from its file, "
+                f"grid/{path.name}. If the file is damaged, remove it from the "
+                "project's artifacts and run data preparation again"
+            )
+        raise GridLayerUnavailable(why, context={"attribute_key": key}) from unreadable
 
     def table(self, key: str) -> pa.Table:
         """The layer as rows of ``observations.parquet``, by feature id. Raises as

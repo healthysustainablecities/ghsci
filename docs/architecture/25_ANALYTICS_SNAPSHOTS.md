@@ -72,10 +72,10 @@ attribute) and is rewritten by each results pass.
 file in the store (ADR 0028); here its values are rows like any other. First
 come the store's rows, ordered by attribute key and feature id, then each layer,
 ordered by feature id, in a row group of its own. A square with no record has no
-row. A layer that is not available (its file is missing, or it is not of the
-current grid) is left out: the pass logs a warning, and the file's manifest
+row. A layer that is not available (its file is missing or damaged, or it is not of
+the current grid) is left out: the pass logs a warning, and the file's manifest
 entry lists its key in `missing_layers`, a field only such a file has. The next
-pass writes the layer once it is back. Any other read error fails the pass.
+pass writes the layer once it is back. Any other error fails the pass.
 
 **The long tables are long, not pivoted**, because attribute keys and indicator
 slugs are open-ended. A wide file would need columns discovered at write time

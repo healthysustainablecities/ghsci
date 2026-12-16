@@ -1,10 +1,11 @@
-"""A process killed while it stores a grid layer (ADR 0028): the earlier values
-stay, the same batch then completes, and a prune removes what was left behind."""
+"""A process killed, or out of disk, while it stores a grid layer (ADR 0028): the
+earlier values stay, the same batch then completes, and nothing is left behind."""
 
 from __future__ import annotations
 
 import multiprocessing
 import os
+import resource
 import signal
 from collections.abc import Callable
 from multiprocessing.connection import Connection
@@ -15,6 +16,7 @@ import pytest
 
 from ghsci.loaders.types import CuratedWriteBatch
 from ghsci.spatial import grid_file
+from ghsci.storage import grid_layers
 from tests._support.backends import (
     CONTRACT_BACKENDS,
     POSTGRES_DSN_ENV,
@@ -116,3 +118,67 @@ def test_a_killed_writer_leaves_the_earlier_layer(
         assert layers.prune() == pruned
         assert layers.values("lst_c") == new
         assert [p.stem for p in directory.iterdir()] == [layers.digest("lst_c")]
+
+
+def _write_on_a_full_disk(kind: str, home: Path, room: int, pipe: Connection) -> None:
+    """The child: replace a layer with ``room`` bytes a file for GDAL, then without a
+    limit; sends what it saw."""
+    write = grid_layers.write_grid_file
+
+    def limited(*args: Any) -> None:
+        free = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (room, free[1]))
+        try:
+            write(*args)
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, free)
+
+    with open_backend(kind, home) as opened:
+        project = open_project(opened)
+        backend, layers = project.backend, project.backend.grid_layers
+        directory = opened.project_lifecycle.artifacts_dir(project.project_id) / "grid"
+        # Far apart, so the raster is wide and its file larger than the limit.
+        corners = {"a": (0, 0), "b": (0, 299), "c": (299, 0), "d": (299, 299)}
+        old = {fid: 1.5 for fid in write_grid(backend, corners).values()}
+        write_layer(backend, "lst_c", old)
+        before = layers.input("lst_c"), sorted(directory.iterdir())
+
+        grid_layers.write_grid_file = limited
+        error = ""
+        try:
+            _replace(backend, old)
+        except OSError as exc:
+            error = str(exc)
+        after = layers.input("lst_c"), sorted(directory.iterdir())
+        kept = layers.values("lst_c") == old
+
+        grid_layers.write_grid_file = write
+        new = _replace(backend, old)
+        pipe.send((error, after == before, kept, layers.values("lst_c") == new))
+
+
+@pytest.mark.parametrize("backend_kind", CONTRACT_BACKENDS)
+# GDAL reports neither: it reads the first file back as empty, and cannot read the other.
+@pytest.mark.parametrize("room", [4096, 2000])
+def test_a_full_disk_is_an_error_and_keeps_the_earlier_layer(
+    backend_kind: str, room: int, tmp_path: Path
+) -> None:
+    if backend_kind == "postgres" and not os.environ.get(POSTGRES_DSN_ENV):
+        pytest.skip(f"{POSTGRES_DSN_ENV} is not set")
+    spawn = multiprocessing.get_context("spawn")
+    pipe, child_end = spawn.Pipe()
+    child = spawn.Process(
+        target=_write_on_a_full_disk, args=(backend_kind, tmp_path, room, child_end)
+    )
+    child.start()
+    child_end.close()  # so that a child that fails ends the wait
+    try:
+        assert pipe.poll(60), "the child did not finish"
+        error, unchanged, kept, replaced = pipe.recv()
+    finally:
+        child.kill()
+        child.join()
+
+    assert "is the disk full?" in error
+    assert unchanged, "a row or a file came out of the failed write"
+    assert kept and replaced

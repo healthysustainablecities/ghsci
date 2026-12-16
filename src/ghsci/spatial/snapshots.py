@@ -217,7 +217,7 @@ def _write(
 
 def _export_observations(project_backend: ProjectBackend, output: Path) -> list[str]:
     """The current observation rows, then each grid layer as a row group. Returns the
-    keys of the layers left out: missing, or not of the current grid."""
+    keys of the layers left out: missing, damaged, or not of the current grid."""
     export_rows = project_backend.observation.export_current_observations_parquet
     layers = project_backend.grid_layers
     keys = layers.keys()
@@ -246,8 +246,8 @@ def _export_observations(project_backend: ProjectBackend, output: Path) -> list[
                 for key in keys:
                     try:
                         table = layers.table(key)
-                    except GridLayerUnavailable:
-                        _log.warning("grid layer %s left out of the snapshot", key)
+                    except GridLayerUnavailable as exc:
+                        _log.warning("left out of the snapshot: %s", exc)
                         missing.append(key)
                         continue
                     writer.write_table(table)
