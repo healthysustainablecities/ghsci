@@ -18,6 +18,8 @@ from rasterio.warp import reproject
 
 from ghsci.spatial.value_raster import (
     RasterFacts,
+    RasterFiles,
+    Rule,
     _nearest,
     encode_codes,
     raster_facts,
@@ -36,25 +38,37 @@ def _write(
     bands: np.ndarray,
     transform: Affine,
     *,
-    rule: str | None,
-    crs: str = MOLLWEIDE,
-) -> Path:
-    count, height, width = bands.shape
-    with rasterio.open(
-        path,
-        "w",
-        driver="GTiff",
-        width=width,
-        height=height,
-        count=count,
-        dtype=bands.dtype,
-        crs=crs,
-        transform=transform,
-    ) as dst:
-        dst.write(bands)
-        if rule is not None:
-            dst.update_tags(GHSCI_RULE=rule)
-    return path
+    rule: Rule = "nearest",
+    people: np.ndarray | None = None,
+    scope: np.ndarray | None = None,
+) -> RasterFiles:
+    """A layer as the map finds it: its values, and the other files its rule reads."""
+
+    def tif(name: str, data: np.ndarray) -> Path:
+        to = path.with_suffix(name)
+        count, height, width = data.shape
+        with rasterio.open(
+            to,
+            "w",
+            driver="GTiff",
+            width=width,
+            height=height,
+            count=count,
+            dtype=data.dtype,
+            crs=MOLLWEIDE,
+            transform=transform,
+        ) as dst:
+            dst.write(data)
+        return to
+
+    return RasterFiles(
+        tif(".tif", bands),
+        rule=rule,
+        people=None if people is None else tif(".people.tif", people[None]),
+        scope=None
+        if scope is None
+        else tif(".scope.tif", scope[None].astype(np.uint8)),
+    )
 
 
 def _origin(lon: float, lat: float) -> tuple[float, float]:
@@ -172,25 +186,28 @@ def test_peak_block_keeps_a_lone_count(tmp_path: Path) -> None:
     values = np.zeros((1, 200, 200), dtype=np.float32)
     values[0, 101, 57] = 3.0
     transform = _lattice()
-    path = _write(tmp_path / "p.tif", values, transform, rule="peak")
-    facts = raster_facts(path)
+    files = _write(tmp_path / "p.tif", values, transform, rule="peak")
+    facts = raster_facts(files)
     assert facts is not None and facts.exact_zoom > 8
     x, y = _tile_of(transform, 101, 57, 8)
-    png = render_tile(path, 1, facts, 8, x, y)
+    png = render_tile(files, facts, 8, x, y)
     assert png is not None
     assert np.nanmax(_decode(png, facts)) == pytest.approx(3.0, abs=facts.step)
 
 
 def _block_case(
-    tmp_path: Path, bands: np.ndarray, rule: str
+    tmp_path: Path,
+    bands: np.ndarray,
+    rule: Rule,
+    people: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, float]:
     """``(decoded tile, pixel of each cell, step)`` of a z8 tile."""
     transform = _lattice()
-    path = _write(tmp_path / f"{rule}.tif", bands, transform, rule=rule)
-    facts = raster_facts(path)
+    files = _write(tmp_path / "b.tif", bands, transform, rule=rule, people=people)
+    facts = raster_facts(files)
     assert facts is not None and facts.exact_zoom > 8
     x, y = _tile_of(transform, 100, 100, 8)
-    png = render_tile(path, 1, facts, 8, x, y)
+    png = render_tile(files, facts, 8, x, y)
     assert png is not None
     pixels = _brute_force_pixels(transform, bands.shape[1:], 8, x, y)
     return _decode(png, facts).ravel(), pixels, facts.step
@@ -208,21 +225,34 @@ def test_mean_block_is_sum_over_count_of_cell_centres(tmp_path: Path) -> None:
     assert np.isnan(decoded[np.setdiff1d(np.arange(65536), pixels)]).all()
 
 
-def _weighted(value: np.ndarray, weight: np.ndarray) -> np.ndarray:
-    return np.stack([value * weight, weight, value]).astype(np.float32)
-
-
 def test_weighted_block_is_sum_vw_over_sum_w(tmp_path: Path) -> None:
     rng = np.random.default_rng(2)
     value = rng.uniform(0, 1, (200, 200))
     weight = rng.uniform(0, 100, (200, 200))
-    bands = _weighted(value, weight)
-    decoded, pixels, step = _block_case(tmp_path, bands, "weighted")
-    vw, w = bands[0].ravel().astype(np.float64), bands[1].ravel().astype(np.float64)
+    decoded, pixels, step = _block_case(tmp_path, value[None], "weighted", weight)
+    v, w = value.ravel(), weight.ravel()
     for pixel in np.unique(pixels[pixels >= 0]):
         held = pixels == pixel
-        expected = vw[held].sum() / w[held].sum()
+        expected = (v[held] * w[held]).sum() / w[held].sum()
         assert decoded[pixel] == pytest.approx(expected, abs=step / 2 + 1e-5)
+
+
+def test_a_square_without_people_weighs_nothing(tmp_path: Path) -> None:
+    """A value where the population is missing weighs 0: its block has the mean of
+    the others, not a hole."""
+    rng = np.random.default_rng(8)
+    value = rng.uniform(0, 1, (200, 200))
+    people = np.full((200, 200), 10.0)
+    people[::2] = np.nan
+    decoded, pixels, step = _block_case(tmp_path, value[None], "weighted", people)
+    v, peopled = value.ravel(), np.isfinite(people.ravel())
+    mixed = 0
+    for pixel in np.unique(pixels[pixels >= 0]):
+        held = pixels == pixel
+        mixed += peopled[held].any() and not peopled[held].all()
+        used = held & peopled if peopled[held].any() else held
+        assert decoded[pixel] == pytest.approx(v[used].mean(), abs=step / 2 + 1e-5)
+    assert mixed
 
 
 def test_weighted_block_with_no_population_falls_back_to_mean(
@@ -230,12 +260,59 @@ def test_weighted_block_with_no_population_falls_back_to_mean(
 ) -> None:
     rng = np.random.default_rng(3)
     value = rng.uniform(0, 1, (200, 200))
-    bands = _weighted(value, np.zeros((200, 200)))
-    decoded, pixels, step = _block_case(tmp_path, bands, "weighted")
-    v = bands[2].ravel().astype(np.float64)
+    nobody = np.zeros((200, 200))
+    decoded, pixels, step = _block_case(tmp_path, value[None], "weighted", nobody)
+    v = value.ravel()
     for pixel in np.unique(pixels[pixels >= 0]):
         expected = v[pixels == pixel].mean()
         assert decoded[pixel] == pytest.approx(expected, abs=step / 2 + 1e-5)
+
+
+@pytest.mark.parametrize(
+    ("rule", "block"),
+    [
+        ("peak", 4.0),
+        ("mean", (1 + 2 + 4) / 3),
+        ("weighted", (1 * 10 + 4 * 30) / 40),
+    ],
+)
+def test_a_tile_holds_the_squares_in_scope_that_have_a_value(
+    tmp_path: Path, rule: Rule, block: float
+) -> None:
+    """Five squares: 1, 2 (nobody counted there) and 4 draw; one has no value, and
+    one is out of scope. One block holds them all; from ``exact_zoom`` each is drawn
+    as itself."""
+    value = np.array([[1.0, 2.0, 4.0, np.nan, 1000.0]])
+    people = np.array([[10.0, np.nan, 30.0, 50.0, 70.0]])
+    scope = np.array([[1, 1, 1, 1, 0]])
+    transform = _lattice()
+    files = _write(
+        tmp_path / "v.tif",
+        value[None],
+        transform,
+        rule=rule,
+        people=people if rule == "weighted" else None,
+        scope=scope,
+    )
+    facts = raster_facts(files)
+    assert facts is not None
+    assert (facts.vmin, facts.step) == (1.0, 3.0 / (TOP_CODE - 1))
+    assert (facts.percentiles[0], facts.percentiles[-1]) == (1.0, 4.0)
+
+    x, y = _tile_of(transform, 0, 0, 2)
+    png = render_tile(files, facts, 2, x, y)
+    assert png is not None
+    decoded = _decode(png, facts)
+    assert decoded[np.isfinite(decoded)] == pytest.approx([block], abs=facts.step)
+
+    z = facts.exact_zoom
+    seen: set[float] = set()
+    for tile in {_tile_of(transform, 0, col, z) for col in range(5)}:
+        png = render_tile(files, facts, z, *tile)
+        if png is not None:
+            decoded = _decode(png, facts)
+            seen |= set(decoded[np.isfinite(decoded)].round(5).tolist())
+    assert seen == {1.0, 2.0, 4.0}
 
 
 def test_nearest_from_exact_zoom_never_mixes_cells(tmp_path: Path) -> None:
@@ -245,12 +322,12 @@ def test_nearest_from_exact_zoom_never_mixes_cells(tmp_path: Path) -> None:
     rng = np.random.default_rng(4)
     values = rng.integers(0, 10, (1, 200, 200)).astype(np.float32)
     transform = _lattice()
-    path = _write(tmp_path / "i.tif", values, transform, rule="mean")
-    facts = raster_facts(path)
+    files = _write(tmp_path / "i.tif", values, transform, rule="mean")
+    facts = raster_facts(files)
     assert facts is not None
     z = facts.exact_zoom
     x, y = _tile_of(transform, 100, 100, z)
-    png = render_tile(path, 1, facts, z, x, y)
+    png = render_tile(files, facts, z, x, y)
     assert png is not None
     decoded = _decode(png, facts)
     painted = decoded[np.isfinite(decoded)]
@@ -269,7 +346,7 @@ def test_nearest_from_exact_zoom_never_mixes_cells(tmp_path: Path) -> None:
     assert np.isfinite(decoded.ravel()[on_lattice]).all()
     # one zoom out the block rule mixes cells
     bx, by = _tile_of(transform, 100, 100, z - 1)
-    binned = render_tile(path, 1, facts, z - 1, bx, by)
+    binned = render_tile(files, facts, z - 1, bx, by)
     assert binned is not None
     means = _decode(binned, facts)
     means = means[np.isfinite(means)]
@@ -283,17 +360,17 @@ def test_nearest_equals_gdal_nearest_warp(tmp_path: Path) -> None:
     values = rng.uniform(0, 50, (1, 300, 300)).astype(np.float32)
     values[0, :40, :] = np.nan
     transform = _lattice()
-    path = _write(tmp_path / "n.tif", values, transform, rule="mean")
-    facts = raster_facts(path)
+    files = _write(tmp_path / "n.tif", values, transform, rule="mean")
+    facts = raster_facts(files)
     assert facts is not None
     compared = 0
-    with rasterio.open(path) as src:
+    with rasterio.open(files.value) as src:
         for z in (facts.exact_zoom, facts.exact_zoom + 1, facts.exact_zoom + 2):
             for row, col in [(0, 0), (40, 150), (150, 150), (299, 299)]:
                 x, y = _tile_of(transform, row, col, z)
                 size = 2 * HALF / 2**z
                 minx, maxy = -HALF + x * size, HALF - y * size
-                ours = _nearest(src, 1, minx, maxy, size / 256)
+                ours = _nearest(src, files, minx, maxy, size / 256)
                 gdal = np.full((256, 256), np.nan)
                 reproject(
                     source=rasterio.band(src, 1),
@@ -326,10 +403,10 @@ def test_block_rule_has_no_raster_edge_error(tmp_path: Path) -> None:
     )
     x, y = _tile_of(transform, 100, 100, 8)
     tiles = []
-    for path in (tight, loose):
-        facts = raster_facts(path)
+    for files in (tight, loose):
+        facts = raster_facts(files)
         assert facts is not None
-        png = render_tile(path, 1, facts, 8, x, y)
+        png = render_tile(files, facts, 8, x, y)
         assert png is not None
         tiles.append(_decode(png, facts))
     np.testing.assert_array_equal(tiles[0], tiles[1])
@@ -337,19 +414,21 @@ def test_block_rule_has_no_raster_edge_error(tmp_path: Path) -> None:
 
 def test_tile_outside_bounds_is_none(tmp_path: Path) -> None:
     values = np.ones((1, 10, 10), dtype=np.float32)
-    path = _write(tmp_path / "o.tif", values, _lattice(), rule="mean")
-    facts = raster_facts(path)
+    files = _write(tmp_path / "o.tif", values, _lattice(), rule="mean")
+    facts = raster_facts(files)
     assert facts is not None
-    assert render_tile(path, 1, facts, 8, 0, 0) is None
-    assert render_tile(path, 1, facts, facts.exact_zoom + 1, 0, 0) is None
+    assert render_tile(files, facts, 8, 0, 0) is None
+    assert render_tile(files, facts, facts.exact_zoom + 1, 0, 0) is None
 
 
 def test_exact_zoom_uses_narrowest_mercator_width(tmp_path: Path) -> None:
     values = np.ones((1, 5, 5), dtype=np.float32)
     zooms = {}
     for lat in (0.0, 60.0):
-        path = _write(tmp_path / f"{lat}.tif", values, _lattice(10.0, lat), rule="mean")
-        facts = raster_facts(path)
+        files = _write(
+            tmp_path / f"{lat}.tif", values, _lattice(10.0, lat), rule="mean"
+        )
+        facts = raster_facts(files)
         assert facts is not None
         zooms[lat] = facts.exact_zoom
         assert facts.maxzoom == facts.exact_zoom + 2
@@ -374,12 +453,12 @@ def test_untagged_float64_composite_is_nearest_at_every_zoom(tmp_path: Path) -> 
     values = np.arange(40000, dtype=np.float64).reshape(1, 200, 200)
     values[0, :, :50] = np.nan
     transform = _lattice()
-    path = _write(tmp_path / "hot.tif", values, transform, rule=None)
-    facts = raster_facts(path)
+    files = _write(tmp_path / "hot.tif", values, transform, rule="nearest")
+    facts = raster_facts(files)
     assert facts is not None and facts.rule == "nearest"
     assert facts.percentiles[0] == facts.vmin and len(facts.percentiles) == 101
     x, y = _tile_of(transform, 100, 100, 8)
-    png = render_tile(path, 1, facts, 8, x, y)
+    png = render_tile(files, facts, 8, x, y)
     assert png is not None
     painted = _decode(png, facts)
     painted = painted[np.isfinite(painted)]
@@ -391,11 +470,11 @@ def test_untagged_float64_composite_is_nearest_at_every_zoom(tmp_path: Path) -> 
 def test_png_has_no_alpha(tmp_path: Path) -> None:
     values = np.ones((1, 10, 10), dtype=np.float32)
     transform = _lattice()
-    path = _write(tmp_path / "a.tif", values, transform, rule="mean")
-    facts = raster_facts(path)
+    files = _write(tmp_path / "a.tif", values, transform, rule="mean")
+    facts = raster_facts(files)
     assert facts is not None
     x, y = _tile_of(transform, 5, 5, 8)
-    png = render_tile(path, 1, facts, 8, x, y)
+    png = render_tile(files, facts, 8, x, y)
     assert png is not None and png[:8] == b"\x89PNG\r\n\x1a\n"
     assert png[25] == 2  # IHDR colour type 2: truecolour, no alpha
 

@@ -1,6 +1,6 @@
 """A lattice raster served as 24-bit value tiles (ADR 0027).
 
-The file holds the facts (``raster_facts``); a tile is the integer code of each pixel's
+The files hold the facts (``raster_facts``); a tile is the integer code of each pixel's
 value in an RGB PNG (``encode_codes``). Below ``exact_zoom`` a pixel holds the block
 rule's value over the cells whose centres fall in it; from ``exact_zoom`` up, and for
 composites at every zoom, it holds the value of the one cell under it.
@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import warnings
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal, NamedTuple
 
 import numpy as np
 import rasterio
@@ -25,6 +25,7 @@ from rasterio.windows import Window, from_bounds
 
 from ghsci.distributions import percentile_sample
 from ghsci.spatial.geo import transformer
+from ghsci.spatial.grid_file import read_grid_file
 
 Rule = Literal["peak", "mean", "weighted", "nearest"]
 
@@ -34,6 +35,20 @@ _HALF = 20037508.342789244
 _MERCATOR = "EPSG:3857"
 # cells sampled along each axis to find the narrowest one in Web Mercator
 _ZOOM_SAMPLES = 65
+
+
+class RasterFiles(NamedTuple):
+    """What one layer is drawn from. A composite is one band of its file. A grid layer
+    (ADR 0028) is band 1 of ``value``, drawn where ``scope`` is 1 and weighted by band 1
+    of ``people``: files on the same squares, the two layers named by their digest for
+    the grid ``grid``."""
+
+    value: Path
+    band: int = 1
+    rule: Rule = "nearest"
+    scope: Path | None = None
+    people: Path | None = None
+    grid: str | None = None
 
 
 class RasterFacts(BaseModel):
@@ -53,15 +68,17 @@ class RasterFacts(BaseModel):
     percentiles: list[float]
 
 
-def raster_facts(path: Path, band: int = 1) -> RasterFacts | None:
-    """The facts of ``band`` of ``path`` (the value band, 3, for ``weighted``);
-    ``None`` when it holds no finite value. A file with no ``GHSCI_RULE`` tag is a
-    composite: ``nearest``."""
-    with rasterio.open(path) as src:
-        rule = cast(Rule, src.tags().get("GHSCI_RULE", "nearest"))
+def raster_facts(files: RasterFiles) -> RasterFacts | None:
+    """The facts of the values that draw; ``None`` when there is none. Raises
+    ``OSError`` when a grid layer's file does not hold what its digest names: a tile
+    reads a part of the file, so only here can it be checked."""
+    if files.grid is not None:
+        for layer in filter(None, (files.value, files.people)):
+            read_grid_file(layer, files.grid, layer.stem)
+    with rasterio.open(files.value) as src:
         # float32, as the codes are; only the finite values are widened, by
         # ``percentile_sample``, whose quantiles are float64's
-        values = src.read(3 if rule == "weighted" else band, out_dtype=np.float32)
+        values = _drawn(src, files).astype(np.float32, copy=False)
         finite = values[np.isfinite(values)]
         if finite.size == 0:
             return None
@@ -74,7 +91,7 @@ def raster_facts(path: Path, band: int = 1) -> RasterFacts | None:
         return RasterFacts(
             vmin=vmin,
             step=(vmax - vmin) / (TOP_CODE - 1) if vmax > vmin else 1.0,
-            rule=rule,
+            rule=files.rule,
             crs=proj4,
             transform=list(src.transform)[:6],
             width=src.width,
@@ -85,6 +102,18 @@ def raster_facts(path: Path, band: int = 1) -> RasterFacts | None:
             maxzoom=exact + 2,
             percentiles=percentile_sample(finite),
         )
+
+
+def _drawn(
+    src: rasterio.DatasetReader, files: RasterFiles, window: Window | None = None
+) -> np.ndarray:
+    """The values in ``window`` of ``src``, the open ``files.value``; NaN off scope."""
+    values: np.ndarray = src.read(files.band, window=window)
+    if files.scope is None:
+        return values
+    with rasterio.open(files.scope) as scope:
+        values[scope.read(1, window=window) != 1] = np.nan
+    return values
 
 
 def _exact_zoom(crs: RioCRS, transform: Affine, width: int, height: int) -> int:
@@ -123,14 +152,13 @@ def encode_codes(values: np.ndarray, facts: RasterFacts) -> np.ndarray:
 
 
 def render_tile(
-    path: Path, band: int, facts: RasterFacts, z: int, x: int, y: int
+    files: RasterFiles, facts: RasterFacts, z: int, x: int, y: int
 ) -> bytes | None:
-    """The PNG of tile ``z/x/y``; ``None`` when no pixel holds a value. ``weighted``
-    reads its three bands whatever ``band`` is."""
+    """The PNG of tile ``z/x/y``; ``None`` when no pixel holds a value."""
     size = 2 * _HALF / 2**z
     minx, maxy = -_HALF + x * size, _HALF - y * size
     tile_bounds = (minx, maxy - size, minx + size, maxy)
-    with rasterio.open(path) as src:
+    with rasterio.open(files.value) as src:
         footprint = transformer(_MERCATOR, src.crs).transform_bounds(*tile_bounds)
         # whole cells, and one more on every side: a densified footprint can miss
         # a bulge
@@ -142,11 +170,10 @@ def render_tile(
         if col1 <= col0 or row1 <= row0:
             return None
         window = Window(col0, row0, col1 - col0, row1 - row0)
-        if facts.rule == "nearest" or z >= facts.exact_zoom:
-            value_band = 3 if facts.rule == "weighted" else band
-            values = _nearest(src, value_band, minx, maxy, size / TILE)
+        if files.rule == "nearest" or z >= facts.exact_zoom:
+            values = _nearest(src, files, minx, maxy, size / TILE)
         else:
-            values = _binned(src, window, facts.rule, minx, maxy, size / TILE)
+            values = _binned(src, files, window, minx, maxy, size / TILE)
     if not np.isfinite(values).any():
         return None
     with MemoryFile() as memfile, warnings.catch_warnings():
@@ -160,7 +187,11 @@ def render_tile(
 
 
 def _nearest(
-    src: rasterio.DatasetReader, band: int, minx: float, maxy: float, res: float
+    src: rasterio.DatasetReader,
+    files: RasterFiles,
+    minx: float,
+    maxy: float,
+    res: float,
 ) -> np.ndarray:
     """Each pixel takes the cell under its centre, NaN outside the lattice; NaN is
     no data even in a file that declares none (the float64 hot-season composites)."""
@@ -178,23 +209,23 @@ def _nearest(
         window = Window(
             col0, row0, int(col[on].max()) + 1 - col0, int(row[on].max()) + 1 - row0
         )
-        out[on] = src.read(band, window=window)[row[on] - row0, col[on] - col0]
+        out[on] = _drawn(src, files, window)[row[on] - row0, col[on] - col0]
     return out
 
 
 def _binned(
     src: rasterio.DatasetReader,
+    files: RasterFiles,
     window: Window,
-    rule: Rule,
     minx: float,
     maxy: float,
     res: float,
 ) -> np.ndarray:
     """ADR 0015's block rule: each cell's centre goes to one pixel, which takes the
     max (``peak``), sum ÷ count (``mean``) or Σ(value × w) ÷ Σw (``weighted``,
-    the plain mean where Σw = 0) of the cells it holds."""
-    bands = src.read(window=window).astype(np.float64)
-    value = bands[2] if rule == "weighted" else bands[0]
+    the plain mean where Σw = 0) of the cells it holds. A cell with no population
+    weighs 0."""
+    value = _drawn(src, files, window)
     rows, cols = np.nonzero(np.isfinite(value))
     transform = src.window_transform(window)
     xs = transform.c + (cols + 0.5) * transform.a
@@ -207,14 +238,17 @@ def _binned(
     rows, cols = rows[inside], cols[inside]
     pixels = TILE * TILE
     count = np.bincount(pixel, minlength=pixels)
-    if rule == "peak":
+    cells = value[rows, cols]
+    if files.rule == "peak":
         out = np.full(pixels, -np.inf)
-        np.maximum.at(out, pixel, value[rows, cols])
+        np.maximum.at(out, pixel, cells)
     else:
         with np.errstate(invalid="ignore", divide="ignore"):
-            out = np.bincount(pixel, value[rows, cols], pixels) / count
-            if rule == "weighted":
-                weights = np.bincount(pixel, bands[1][rows, cols], pixels)
-                ratio = np.bincount(pixel, bands[0][rows, cols], pixels) / weights
+            out = np.bincount(pixel, cells, pixels) / count
+            if files.people is not None:
+                with rasterio.open(files.people) as people:
+                    weight = np.nan_to_num(people.read(1, window=window)[rows, cols])
+                weights = np.bincount(pixel, weight, pixels)
+                ratio = np.bincount(pixel, cells * weight, pixels) / weights
                 out = np.where(weights != 0, ratio, out)
     return np.where(count > 0, out, np.nan).reshape(TILE, TILE)

@@ -266,10 +266,10 @@ def test_a_raster_written_after_the_cache_is_served_while_the_db_is_held(
     it, and needs no project DB to show them, so a held DB never empties the map."""
     from ghsci.api.layers_service import MaterializedLayersManifest
     from ghsci.launch.run_launcher import resolve_paths
-    from ghsci.orchestration.rasters import rasters_dir
+    from ghsci.orchestration.rasters import composite_raster_key, rasters_dir
     from ghsci.settings.deployment import DeploymentConfig
 
-    key = "ab" * 32
+    key = composite_raster_key("ab" * 32, 1)
     with _seeded(tmp_path) as (client, backend, pid):
         client.app.state.deployment = DeploymentConfig(  # type: ignore[attr-defined]
             storage={"data_dir": str(tmp_path / "data")}

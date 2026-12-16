@@ -208,10 +208,10 @@ def test_the_results_file_holds_the_layers(grid: Grid, tmp_path: Path) -> None:
     assert back.read().num_rows == 4 and "missing_layers" not in entry
 
 
-def test_the_map_has_no_key_for_a_lost_result(grid: Grid, tmp_path: Path) -> None:
+def test_the_map_has_no_key_for_a_lost_result(grid: Grid) -> None:
     result = grid.result({grid.a: 1.0})
     publish(grid.backend, result)
-    root = tmp_path / "artifacts"
+    root = grid.directory.parent
     key = raster_key(grid.backend, result.id)
     assert key is not None and key in publish_rasters(grid.backend, root).keys
 

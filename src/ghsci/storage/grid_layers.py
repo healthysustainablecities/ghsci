@@ -133,10 +133,19 @@ class GridLayers:
         self._directory = directory
         self._index: _GridIndex | None = None
 
-    def lattice(self) -> Lattice | None:
-        """The lattice of the stored grid; ``None`` before any grid."""
-        grid = self._records.grid()
-        return None if grid is None else grid.lattice
+    def grid(self) -> GridRow | None:
+        """The stored grid; ``None`` before any."""
+        return self._records.grid()
+
+    def mask(self, ids: Collection[FeatureId] | None) -> tuple[GridWindow, np.ndarray]:
+        """The squares a layer's file covers, and 1 at each one of ``ids``, or at
+        every square of the grid without it."""
+        index = self._need_index()
+        inside = np.zeros(index.window.shape, dtype=np.uint8)
+        inside[index.rows, index.cols] = [
+            ids is None or fid in ids for fid in index.ids
+        ]
+        return index.window, inside
 
     def record_grid(self, lattice: Lattice | None) -> None:
         """Record the current squares, in ``lattice``, as the grid. Every layer of a
@@ -186,11 +195,7 @@ class GridLayers:
         until the set names the file, it is one ``prune`` removes."""
         if self._directory is None:
             raise RuntimeError("this handle has no artifact folder for grid layers")
-        index = self._current_index()
-        if index is None:
-            raise ValueError(
-                "the project has no grid, or its squares changed after it was recorded"
-            )
+        index = self._need_index()
         value, state = _place(feature_ids, values, flags or {}, index)
         digest = layer_digest(index.digest, value, state)
         path = self._directory / f"{digest}.tif"
@@ -354,15 +359,17 @@ class GridLayers:
             }
         )
 
-    def prune(self) -> int:
-        """Remove the files no input row or result set names and the temporary files
-        of a write that died; how many. Never beside a writer: it may be about to name an old file.
+    def prune(self, kept: Collection[str] = ()) -> int:
+        """Remove the files that no input row or result set names and that are not
+        ``kept`` (digests: those the map draws), and the temporary files of a write
+        that died; how many. Never beside a writer: it may be about to name an old
+        file.
         Nothing goes without a grid record: Postgres answers a user who may not see
         the project with no rows, not with an error."""
         if self._directory is None or self._records.grid() is None:
             return 0
         digests = {row.digest for row in self._records.inputs()}
-        digests |= self._records.result_digests()
+        digests |= self._records.result_digests() | set(kept)
         named = {f"{digest}.tif" for digest in digests}
         stale = [p for p in self._directory.glob("*.tif") if p.name not in named]
         stale += self._directory.glob(".*.tmp")
@@ -408,6 +415,14 @@ class GridLayers:
             if index is None or index.digest != grid.grid_digest:
                 return None
             self._index = index
+        return index
+
+    def _need_index(self) -> _GridIndex:
+        index = self._current_index()
+        if index is None:
+            raise ValueError(
+                "the project has no grid, or its squares changed after it was recorded"
+            )
         return index
 
     def _read_index(self, lattice: Lattice) -> _GridIndex | None:

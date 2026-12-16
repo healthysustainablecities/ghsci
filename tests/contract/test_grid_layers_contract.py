@@ -104,7 +104,7 @@ def test_another_handle_reads_the_same_squares(backend: Any, home: Any) -> None:
     other = home.open_project_backend(backend.project_id)
 
     assert other is not backend
-    assert other.grid_layers.lattice() == LATTICE
+    assert other.grid_layers.grid().lattice == LATTICE
     assert other.grid_layers.values("k") == values
 
 
@@ -203,18 +203,18 @@ def test_either_batch_form_records_the_grid(backend: Any, columnar: bool) -> Non
 
     apply(LATTICE)
     layers = backend.grid_layers
-    assert layers.lattice() == LATTICE
+    assert layers.grid().lattice == LATTICE
     a = backend.feature.list_current_feature_ids(feature_type_slug="grid_cell")[0]
     write_layer(backend, "k", {a: 1.0})
 
     # The same squares on another lattice are another grid.
     moved = LATTICE._replace(crs="EPSG:3857")
     apply(moved)
-    assert layers.lattice() == moved and layers.input("k") is None
+    assert layers.grid().lattice == moved and layers.input("k") is None
 
     write_layer(backend, "k", {a: 1.0})
     apply(None)
-    assert layers.lattice() is None and layers.input("k") is None
+    assert layers.grid() is None and layers.input("k") is None
     with pytest.raises(GridLayerUnavailable):
         layers.values("k")
 
@@ -223,13 +223,13 @@ def test_a_failed_apply_records_no_grid(backend: Any) -> None:
     with pytest.raises(RuntimeError), backend.unit_of_work():
         write_grid(backend, CELLS)
         raise RuntimeError("stop")
-    assert backend.grid_layers.lattice() is None
+    assert backend.grid_layers.grid() is None
 
 
 def test_two_squares_at_one_place_are_refused(backend: Any) -> None:
     with pytest.raises(ValueError, match="row and column"):
         write_grid(backend, {"a": (0, 0), "b": (0, 0)})
-    assert backend.grid_layers.lattice() is None
+    assert backend.grid_layers.grid() is None
     # The squares went with the refusal: one transaction holds both.
     assert not backend.feature.list_current_feature_ids(feature_type_slug="grid_cell")
 
@@ -792,5 +792,5 @@ def test_the_folder_goes_with_the_project(home: Any, backend: Any) -> None:
     home.reset_project(project)
 
     again = home.open_project_backend(project).grid_layers
-    assert again.lattice() is None and again.input("k") is None
+    assert again.grid() is None and again.input("k") is None
     assert not (lifecycle.artifacts_dir(project) / "grid").exists()

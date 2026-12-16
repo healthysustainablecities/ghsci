@@ -747,7 +747,11 @@ def reclaim_project_space(
     """
     from ghsci.api.map_generation import resolve_current_map_generation
     from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
-    from ghsci.orchestration.rasters import current_raster_keys, prune_rasters
+    from ghsci.orchestration.rasters import (
+        current_raster_keys,
+        prune_rasters,
+        recorded_layers,
+    )
     from ghsci.spatial.pmtiles import prune_tile_generations
 
     pid = ProjectId(project_id)
@@ -765,7 +769,7 @@ def reclaim_project_space(
 
     if not dry_run:
         try:
-            project_backend.grid_layers.prune()
+            project_backend.grid_layers.prune(recorded_layers(artifacts))
         except Exception:  # noqa: BLE001 - the rest is still worth reclaiming
             _log.exception("superseded grid layers not removed")
 

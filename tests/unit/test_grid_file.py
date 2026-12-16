@@ -57,6 +57,7 @@ def test_the_file_is_what_the_design_says(tmp_path):
             (256, 256),
         )
         assert src.compression.name == "deflate" and src.overviews(1) == []
+        assert src.interleaving.name == "band"
         assert src.tags(ns="IMAGE_STRUCTURE")["PREDICTOR"] == "3"
         assert src.crs.to_epsg() == 3035
         assert src.transform @ (0, 0) == (

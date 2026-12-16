@@ -24,7 +24,7 @@ from ghsci.distributions import percentile_sample
 from ghsci.orchestration.rasters import (
     attribute_raster_key,
     composite_raster_source,
-    rasters_dir,
+    raster_files,
 )
 from ghsci.spatial.layer_registry import (
     GEOJSON_MAX_FEATURES,
@@ -403,7 +403,7 @@ def raster_tilejson_url(
 ) -> str | None:
     """The TileJSON address of the value raster ``key``, or ``None`` until its file
     is written: a key alone (no finite value, a failed publication) is a 404."""
-    if key is None or not (rasters_dir(artifact_root) / f"{key}.tif").exists():
+    if key is None or raster_files(artifact_root, key) is None:
         return None
     return f"/api/v1/projects/{project_id}/rasters/{key}.json"
 

@@ -1,17 +1,15 @@
 """Value tiles of a project's lattice rasters, and their TileJSON (ADR 0027).
 
-A key names a file in the project's raster directory: a grid digest, or a composite
-layer key, format version and band. The route reads that file and nothing else — no
-database — so it answers while a worker holds the project database. Renders run on
+A key names a record in the project's raster directory, or a composite's file. The route
+reads that record and the files it names and nothing else — no database — so it answers while a worker holds the project database. Renders run on
 threads under ``app.state.raster_render_limiter``, so a burst of tiles leaves the rest
 of the API responsive.
 """
 
 from __future__ import annotations
 
-import re
+import logging
 from collections.abc import Callable
-from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -24,17 +22,23 @@ from ghsci.api.etag import PRIVATE_IMMUTABLE
 from ghsci.api.map_tile_cache import cached, cached_or_produced
 from ghsci.api.openapi import content, problem_responses
 from ghsci.launch.run_launcher import resolve_paths
-from ghsci.orchestration.rasters import COMPOSITE_KEY, rasters_dir
+from ghsci.orchestration.rasters import raster_files
 from ghsci.spatial.layer_registry import MAX_TILE_ZOOM
-from ghsci.spatial.value_raster import RasterFacts, raster_facts, render_tile
+from ghsci.spatial.value_raster import (
+    RasterFacts,
+    RasterFiles,
+    raster_facts,
+    render_tile,
+)
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId
 
 router = APIRouter(prefix="/api/v1/projects", tags=["rasters"])
 
-_GRID_KEY = re.compile(r"[0-9a-f]{64}")
+_log = logging.getLogger(__name__)
+
 _HEADERS = {"Cache-Control": PRIVATE_IMMUTABLE}
-#: Facts by ``{project}:{key}``. A key's file is never rewritten, so they never go
+#: Facts by ``{project}:{key}``. A key's files are never rewritten, so they never go
 #: stale and a tile miss reads them once per process, not from the cache each time.
 _FACTS: dict[str, RasterFacts] = {}
 _FACTS_MAX = 1024
@@ -52,46 +56,46 @@ class _Gone(Exception):
     """The client left before its render started: render nothing, cache nothing."""
 
 
-def _raster(request: Request, project_id: UUID, key: str) -> tuple[Path, int]:
-    """The file and band a key names. A malformed key is 404 before any disk access:
-    a key is matched, never taken as a path."""
-    if _GRID_KEY.fullmatch(key):
-        band = 1
-    elif composite := COMPOSITE_KEY.fullmatch(key):
-        band = int(composite[1])
-    else:
-        raise _missing(project_id)
+async def _raster(request: Request, project_id: UUID, key: str) -> RasterFiles:
+    """The files a key names; 404 when it names none, or one of them is gone."""
     root = resolve_paths(request, ProjectId(project_id)).artifact_root
-    return rasters_dir(root) / f"{key}.tif", band
+    files = await anyio.to_thread.run_sync(raster_files, root, key)
+    if files is None:
+        raise _missing(project_id)
+    return files
 
 
 def _missing(project_id: UUID) -> NotFoundError:
     return NotFoundError("unknown raster", context={"project_id": str(project_id)})
 
 
-async def _render(request: Request, work: Callable[[], bytes]) -> bytes:
+async def _render(
+    request: Request, project_id: UUID, work: Callable[[], bytes]
+) -> bytes:
     """``work`` on a thread under the render limit, unless the client has left —
-    checked before the wait for a slot and again once one is free."""
+    checked before the wait for a slot and again once one is free. A file that cannot
+    be read is a layer the map does not have: 404, never cached."""
     if await request.is_disconnected():
         raise _Gone
     async with request.app.state.raster_render_limiter:
         if await request.is_disconnected():
             raise _Gone
-        return await anyio.to_thread.run_sync(work)
+        try:
+            return await anyio.to_thread.run_sync(work)
+        except OSError as exc:
+            _log.warning("a raster of project %s cannot be read: %s", project_id, exc)
+            raise _missing(project_id) from exc
 
 
-def _read_facts(project_id: UUID, path: Path, band: int) -> bytes:
-    """The facts as JSON, ``b""`` for a file with no finite value. A missing file
-    raises, so its absence is never cached: it may be published later."""
-    if not path.exists():
-        raise _missing(project_id)
+def _read_facts(files: RasterFiles) -> bytes:
+    """The facts as JSON, ``b""`` for files with no finite value."""
     with rasterio.Env(GDAL_CACHEMAX=64):
-        facts = raster_facts(path, band)
+        facts = raster_facts(files)
     return facts.model_dump_json().encode() if facts is not None else b""
 
 
 async def _facts(
-    request: Request, project_id: UUID, key: str, path: Path, band: int
+    request: Request, project_id: UUID, key: str, files: RasterFiles
 ) -> RasterFacts:
     memo = f"{project_id}:{key}"
     if (facts := _FACTS.get(memo)) is not None:
@@ -99,7 +103,7 @@ async def _facts(
     payload, _ = await cached_or_produced(
         request,
         f"raster-json:{memo}",
-        lambda: _render(request, lambda: _read_facts(project_id, path, band)),
+        lambda: _render(request, project_id, lambda: _read_facts(files)),
     )
     if not payload:
         raise _missing(project_id)
@@ -124,9 +128,9 @@ def _gone() -> Response:
 async def get_raster_tilejson(
     project_id: UUID, key: str, request: Request, response: Response
 ) -> RasterTileJson | Response:
-    path, band = _raster(request, project_id, key)
+    files = await _raster(request, project_id, key)
     try:
-        facts = await _facts(request, project_id, key, path, band)
+        facts = await _facts(request, project_id, key, files)
     except _Gone:
         return _gone()
     response.headers.update(_HEADERS)
@@ -151,25 +155,23 @@ async def get_raster_tile(
     y: Annotated[int, PathParameter(ge=0)],
     request: Request,
 ) -> Response:
-    path, band = _raster(request, project_id, key)
     tile_key = f"raster:{project_id}:{key}:{z}:{x}:{y}"
     tile = await cached(request, tile_key)
     if tile is None:
         # A file pruned after its facts were cached is still 404, never a render;
         # so is an unknown key, even for a tile outside the pyramid.
-        if not await anyio.Path(path).exists():
-            raise _missing(project_id)
+        files = await _raster(request, project_id, key)
         if x >= 2**z or y >= 2**z:
             return Response(status_code=status.HTTP_204_NO_CONTENT, headers=_HEADERS)
         try:
-            facts = await _facts(request, project_id, key, path, band)
+            facts = await _facts(request, project_id, key, files)
 
             def _draw() -> bytes:
                 with rasterio.Env(GDAL_CACHEMAX=64):
-                    return render_tile(path, band, facts, z, x, y) or b""
+                    return render_tile(files, facts, z, x, y) or b""
 
             tile, _ = await cached_or_produced(
-                request, tile_key, lambda: _render(request, _draw)
+                request, tile_key, lambda: _render(request, project_id, _draw)
             )
         except _Gone:
             return _gone()

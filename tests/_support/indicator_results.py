@@ -78,12 +78,16 @@ def open_set(pb: Any, slug: str = SLUG, **identity: Any) -> Any:
 
 
 def complete_on_grid(
-    pb: Any, result_set_id: Any, values: Mapping[FeatureId, float | None]
+    pb: Any,
+    result_set_id: Any,
+    values: Mapping[FeatureId, float | None],
+    flags: Mapping[FeatureId, Any] | None = None,
 ) -> Any:
     """Store ``values`` as the layer of an open set, as the worker does."""
     layer = pb.grid_layers.put_result(
         list(values),
         np.array([math.nan if v is None else v for v in values.values()]),
+        flags,
     )
     return pb.indicator_result.complete_result_set(
         result_set_id,
@@ -145,4 +149,4 @@ def raster_key(pb: Any, result_set_id: Any) -> str | None:
     result_set = pb.indicator_result.get_result_set(result_set_id)
     definition = pb.indicator_catalog.get(result_set.indicator_slug)
     rule = block_rule(definition.unit, definition.aggregation_method)
-    return grid_raster_keys(pb, {result_set_id: rule}).get(result_set_id)
+    return grid_raster_keys(pb, [(result_set, rule)]).get(result_set_id)

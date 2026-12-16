@@ -1,4 +1,4 @@
-"""The value rasters written at publication (ADR 0027).
+"""What a publication writes for the map (ADR 0027, ADR 0028 decision 11).
 
 A seeded city: the real region and grid loaders, with an edge-effect buffer, so the
 grid holds a ring of cells outside the reporting scope; then published grid result
@@ -8,7 +8,9 @@ sets for each block rule, and one whose only values sit in the ring.
 from __future__ import annotations
 
 import errno
+import json
 import os
+import warnings
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,6 +21,8 @@ from uuid import uuid4
 import numpy as np
 import pytest
 import rasterio
+from rasterio.errors import NotGeoreferencedWarning
+from rasterio.io import MemoryFile
 
 from ghsci.api.layers_service import (
     MaterializedLayersManifest,
@@ -31,15 +35,19 @@ from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.orchestration import rasters
 from ghsci.orchestration.rasters import (
+    COMPOSITE_KEY,
     RasterKeys,
     attribute_raster_key,
     composite_raster_key,
     current_raster_keys,
     prune_rasters,
     publish_rasters,
+    raster_files,
     rasters_dir,
 )
+from ghsci.spatial.geo import transformer
 from ghsci.spatial.lattice import cell_square
+from ghsci.spatial.value_raster import RasterFiles, raster_facts, render_tile
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     IndicatorResultGenerationId,
@@ -52,6 +60,7 @@ from tests._support.backends import CONTRACT_BACKENDS, open_backend, open_projec
 from tests._support.indicator_results import (
     complete_on_grid,
     raster_key,
+    stored_flags,
     stored_values,
 )
 from tests._support.real_chain import seed_real_chain_backend, write_population_raster
@@ -81,7 +90,7 @@ def city(request: Any, tmp_path: Path) -> Iterator[dict[str, Any]]:
             "project_id": project.project_id,
             "pb": pb,
             "sets": sets,
-            "root": tmp_path / "artifacts",
+            "root": backend.project_lifecycle.artifacts_dir(project.project_id),
         }
 
 
@@ -135,17 +144,7 @@ def _seed_results(pb: Any) -> dict[str, Any]:
     assert scope is not None and 0 < len(scope) < len(cells)
     sets: dict[str, Any] = {}
     for name, (slug, _) in _RULES.items():
-        rs = pb.indicator_result.open_result_set(
-            indicator_slug=slug,
-            task_run_id=TaskId(uuid4()),
-            scenario_id=None,
-            network_mode=_MODE,
-            config_snapshot_id=ConfigSnapshotId(uuid4()),
-            parameters_hash="h",
-            parameters_json={},
-            input_fingerprint=f"fp-{name}",
-            code_version="v1",
-        )
+        rs = _result_set(pb, slug, name)
         values = {
             fid: (
                 1000.0
@@ -156,109 +155,160 @@ def _seed_results(pb: Any) -> dict[str, Any]:
             )
             for i, fid in enumerate(cells)
         }
-        complete_on_grid(pb, rs.id, values)
-        sets[name] = rs.id
+        complete_on_grid(pb, rs, values)
+        sets[name] = rs
+    _publish(pb, list(sets.values()))
+    return sets
+
+
+def _result_set(pb: Any, slug: str, name: str) -> Any:
+    return pb.indicator_result.open_result_set(
+        indicator_slug=slug,
+        task_run_id=TaskId(uuid4()),
+        scenario_id=None,
+        network_mode=_MODE,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint=f"fp-{name}",
+        code_version="v1",
+    ).id
+
+
+def _publish(pb: Any, result_sets: list[Any]) -> None:
     pb.indicator_result.publish_generation(
         generation_id=IndicatorResultGenerationId(uuid4()),
         scenario_id=None,
         network_mode=_MODE,
         config_snapshot_id=ConfigSnapshotId(uuid4()),
-        result_set_ids=list(sets.values()),
+        result_set_ids=result_sets,
         published_at=_NOW,
     )
-    return sets
 
 
 def _path(city: dict[str, Any], key: str | None) -> Path:
+    """The record of a grid layer, or the link of a composite."""
     assert key is not None
-    return rasters_dir(city["root"]) / f"{key}.tif"
+    suffix = "tif" if COMPOSITE_KEY.fullmatch(key) else "json"
+    return rasters_dir(city["root"]) / f"{key}.{suffix}"
 
 
-def _cell_values(city: dict[str, Any], path: Path, band: int) -> dict[Any, float]:
-    """Each current cell's pixel in band ``band`` of ``path``."""
-    pb = city["pb"]
-    lattice = pb.grid_layers.lattice()
-    assert lattice is not None
+def _on_disk(root: Path) -> set[str]:
+    """The keys with a file: the scope masks are no layer's."""
+    return {
+        path.stem
+        for path in rasters_dir(root).iterdir()
+        if not path.name.endswith(".scope.tif")
+    }
+
+
+def _files(city: dict[str, Any], key: str | None) -> RasterFiles:
+    assert key is not None
+    files = raster_files(city["root"], key)
+    assert files is not None
+    return files
+
+
+def _drawn(city: dict[str, Any], key: str | None) -> dict[Any, float]:
+    """What the map draws at each current square from ``exact_zoom``: the pixel of
+    the tile over its centre, decoded; NaN for no data."""
+    pb, files = city["pb"], _files(city, key)
+    facts = raster_facts(files)
+    grid = pb.grid_layers.grid()
+    assert facts is not None and grid is not None
     attribute = pb.feature.list_current_feature_attribute
     rows = attribute(feature_type_slug="grid_cell", attribute_key="row")
     cols = attribute(feature_type_slug="grid_cell", attribute_key="col")
-    with rasterio.open(path) as src:
-        pixels = src.read(band)
-        out = {}
-        for fid, row in rows.items():
-            minx, miny, maxx, maxy = cell_square(lattice, int(row), int(cols[fid]))
-            r, c = src.index((minx + maxx) / 2, (miny + maxy) / 2)
-            out[fid] = float(pixels[r, c])
+    to_mercator = transformer(grid.lattice.crs, "EPSG:3857").transform
+    half, z = 20037508.342789244, facts.exact_zoom
+    res = 2 * half / (256 * 2**z)
+    tiles: dict[tuple[int, int], np.ndarray] = {}
+    out = {}
+    for fid, row in rows.items():
+        minx, miny, maxx, maxy = cell_square(grid.lattice, int(row), int(cols[fid]))
+        mx, my = to_mercator((minx + maxx) / 2, (miny + maxy) / 2)
+        px, py = int((mx + half) // res), int((half - my) // res)
+        tile = (px // 256, py // 256)
+        if tile not in tiles:
+            png = render_tile(files, facts, z, *tile)
+            codes = np.zeros((256, 256), dtype=np.int64)
+            if png is not None:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", NotGeoreferencedWarning)
+                    with MemoryFile(png) as memfile, memfile.open() as src:
+                        r, g, b = src.read().astype(np.int64)
+                codes = r << 16 | g << 8 | b
+            tiles[tile] = np.where(
+                codes == 0, np.nan, facts.vmin + (codes - 1) * facts.step
+            )
+        out[fid] = float(tiles[tile][py % 256, px % 256])
     return out
 
 
-def test_each_grid_result_set_gets_one_geotiff_named_by_its_key(
+def test_each_grid_result_set_gets_one_record_named_by_its_key(
     city: dict[str, Any],
 ) -> None:
-    keys = publish_rasters(city["pb"], city["root"]).keys
+    """And no copy of its values: the record names the stored layers."""
+    pb, sets = city["pb"], city["sets"]
+    keys = publish_rasters(pb, city["root"]).keys
 
-    expected = {
-        raster_key(city["pb"], city["sets"][slug])
-        for slug in ("t_count", "t_weighted", "t_mean")
-    } | {attribute_raster_key(city["pb"], "population_total")}
-    assert keys == expected
-    files = {p.stem for p in rasters_dir(city["root"]).iterdir()}
-    assert files == keys
-    for key in keys:
-        with rasterio.open(_path(city, key)) as src:
-            assert src.dtypes[0] == "float32"
-            assert src.block_shapes[0] == (256, 256)
-            assert src.compression is not None
-            assert src.compression.value == "DEFLATE"
-            assert src.overviews(1) == []
+    assert keys == _grid_keys(city) == _on_disk(city["root"])
+    people = pb.grid_layers.digest("population_total")
+    [mask] = rasters_dir(city["root"]).glob("*.tif")
+    grid = pb.grid_layers.grid()
+    for slug in ("t_count", "t_weighted", "t_mean"):
+        record = json.loads(_path(city, raster_key(pb, sets[slug])).read_text())
+        assert record == {
+            "value": pb.indicator_result.get_result_set(sets[slug]).grid_layer_digest,
+            "rule": _RULES[slug][1],
+            "people": people if slug == "t_weighted" else None,
+            "scope": mask.name.removesuffix(".scope.tif"),
+            "grid": grid.grid_digest,
+        }
+    population = _path(city, attribute_raster_key(pb, "population_total"))
+    record = json.loads(population.read_text())
+    assert (record["value"], record["rule"]) == (people, "peak")
+    with rasterio.open(mask) as src:
+        assert src.dtypes == ("uint8",) and src.block_shapes[0] == (256, 256)
+        assert set(np.unique(src.read(1))) == {0, 1}
 
 
-def test_buffer_ring_cells_are_nan(city: dict[str, Any]) -> None:
+def test_the_map_draws_the_squares_in_scope_that_have_a_value(
+    city: dict[str, Any],
+) -> None:
     publish_rasters(city["pb"], city["root"])
     scope = reporting_scope_feature_ids(city["pb"], "grid_cell")
     assert scope is not None
 
-    for slug in ("t_mean", "t_count"):
-        path = _path(city, raster_key(city["pb"], city["sets"][slug]))
+    for slug in ("t_mean", "t_count", "t_weighted"):
         stored = stored_values(city["pb"], city["sets"][slug])
-        for fid, value in _cell_values(city, path, 1).items():
+        drawn = _drawn(city, raster_key(city["pb"], city["sets"][slug]))
+        assert len(drawn) == len(stored) > len(scope)
+        for fid, value in drawn.items():
             if fid in scope and stored.get(fid) is not None:
-                assert value == pytest.approx(stored[fid])
+                assert value == pytest.approx(stored[fid], abs=1e-3)
             else:
                 assert np.isnan(value), fid
 
 
-def test_weighted_indicator_has_three_bands_with_one_mask(
-    city: dict[str, Any],
-) -> None:
-    publish_rasters(city["pb"], city["root"])
-    path = _path(city, raster_key(city["pb"], city["sets"]["t_weighted"]))
+def test_a_flagged_value_is_drawn(city: dict[str, Any]) -> None:
+    pb = city["pb"]
+    scope = sorted(reporting_scope_feature_ids(pb, "grid_cell") or ())
+    flags = {scope[0]: "suspect", scope[1]: "low_coverage"}
+    rs = _result_set(pb, "grid_area_sqkm", "flagged")
+    complete_on_grid(pb, rs, {fid: float(i) for i, fid in enumerate(scope)}, flags)
+    _publish(pb, [rs])
+    assert set(stored_flags(pb, pb.indicator_result.get_result_set(rs)).values()) == {
+        "ok",
+        "suspect",
+        "low_coverage",
+    }
+    publish_rasters(pb, city["root"])
 
-    with rasterio.open(path) as src:
-        assert src.count == 3
-        vw, w, v = (src.read(i).astype(np.float64) for i in (1, 2, 3))
-    mask = np.isnan(v)
-    assert (np.isnan(w) == mask).all() and (np.isnan(vw) == mask).all()
-    assert np.isfinite(v).any()
-    assert vw[~mask] == pytest.approx((v * w)[~mask], rel=1e-6)
-    population = city["pb"].grid_layers.values("population_total")
-    weights = _cell_values(city, path, 2)
-    for fid, weight in weights.items():
-        if not np.isnan(weight):
-            assert weight == pytest.approx(population.get(fid) or 0.0, rel=1e-6)
+    drawn = _drawn(city, raster_key(pb, rs))
 
-
-def test_rule_tag_follows_block_rule(city: dict[str, Any]) -> None:
-    publish_rasters(city["pb"], city["root"])
-
-    for slug in ("t_count", "t_weighted", "t_mean"):
-        path = _path(city, raster_key(city["pb"], city["sets"][slug]))
-        with rasterio.open(path) as src:
-            assert src.tags()["GHSCI_RULE"] == _RULES[slug][1]
-    population = attribute_raster_key(city["pb"], "population_total")
-    with rasterio.open(_path(city, population)) as src:
-        assert src.tags()["GHSCI_RULE"] == "peak"
-        assert src.count == 1
+    for i, fid in enumerate(scope):
+        assert drawn[fid] == pytest.approx(i, abs=1e-3)
 
 
 def test_an_existing_file_is_not_rewritten(city: dict[str, Any]) -> None:
@@ -352,7 +402,7 @@ def test_a_broken_composite_never_blocks_the_grid(city: dict[str, Any]) -> None:
     keys = publish_rasters(city["pb"], city["root"]).keys
 
     assert keys == _grid_keys(city)
-    assert {p.stem for p in rasters_dir(city["root"]).iterdir()} == keys
+    assert _on_disk(city["root"]) == keys
 
 
 def test_a_failed_link_never_blocks_the_grid(
@@ -368,26 +418,26 @@ def test_a_failed_link_never_blocks_the_grid(
     keys = publish_rasters(city["pb"], city["root"]).keys
 
     assert keys == _grid_keys(city)
-    assert {p.stem for p in rasters_dir(city["root"]).glob("*.tif")} == keys
+    assert _on_disk(city["root"]) == keys
 
 
 def test_a_failed_grid_raster_never_blocks_the_others(
     city: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     broken = raster_key(city["pb"], city["sets"]["t_mean"])
-    write = rasters._write
+    write = rasters._write_record
 
     def failing(path: Path, *args: Any) -> None:
         if path.stem == broken:
             raise OSError("disk full")
         write(path, *args)
 
-    monkeypatch.setattr(rasters, "_write", failing)
+    monkeypatch.setattr(rasters, "_write_record", failing)
 
     keys = publish_rasters(city["pb"], city["root"]).keys
 
     assert keys == _grid_keys(city) - {broken}
-    assert {p.stem for p in rasters_dir(city["root"]).glob("*.tif")} == keys
+    assert _on_disk(city["root"]) == keys
 
 
 def test_key_changes_with_format_version(
@@ -566,8 +616,8 @@ def test_runs_publish_rasters_after_data_preparation_and_indicators(
     snap = plane.project_config.create_snapshot(
         project_id, config, source="api", code_version="test"
     )
-    root = tmp_path / "artifacts"
     with duckdb_backend(tmp_path) as global_backend:
+        root = global_backend.project_lifecycle.artifacts_dir(project_id)
         pb = global_backend.open_project_backend(project_id)
         seeded = seed_real_chain_backend(pb)
         raster = write_population_raster(
@@ -590,10 +640,10 @@ def test_runs_publish_rasters_after_data_preparation_and_indicators(
 
         run(with_indicator=False)
         population = attribute_raster_key(pb, "population_total")
-        assert {p.stem for p in rasters_dir(root).glob("*.tif")} == {population}
+        assert _on_disk(root) == {population}
 
-        stale = rasters_dir(root) / f"{'0' * 64}.tif"
-        stale.write_bytes(b"superseded")
+        stale = rasters_dir(root) / f"{'0' * 64}.json"
+        stale.write_text(_record(value="0" * 64))
         grid_dir = global_backend.project_lifecycle.grid_dir(project_id)
         orphan = grid_dir / f"{'0' * 64}.tif"
         orphan.write_bytes(b"superseded")
@@ -611,18 +661,26 @@ def test_runs_publish_rasters_after_data_preparation_and_indicators(
         for result_set in grid_sets:
             assert _path({"root": root}, raster_key(pb, result_set.id)).exists()
 
-        def unreadable() -> int:
+        def unreadable(*_: Any) -> int:
             raise RuntimeError("no database")
 
         monkeypatch.setattr(pb.grid_layers, "prune", unreadable)
         run(with_indicator=False)  # succeeds
 
 
+def _record(**fields: Any) -> str:
+    record = dict.fromkeys(("value", "scope", "grid"), "3" * 64)
+    return json.dumps(record | {"rule": "mean", "people": None} | fields)
+
+
 def _stray_files(city: dict[str, Any]) -> tuple[Path, Path]:
-    """A superseded raster and the temporary file of a write that died."""
+    """What a superseded raster leaves, 1000 bytes with its mask, and the temporary
+    file of a write that died."""
     directory = rasters_dir(city["root"])
-    stale = directory / f"{'0' * 64}.tif"
-    stale.write_bytes(b"x" * 100)
+    stale = directory / f"{'0' * 64}.json"
+    stale.write_text(_record())
+    mask = directory / f"{'3' * 64}.scope.tif"
+    mask.write_bytes(b"x" * (1000 - stale.stat().st_size))
     leftover = directory / f".{'1' * 32}-{'2' * 64}.tif.tmp"
     leftover.write_bytes(b"y" * 10)
     return stale, leftover
@@ -632,12 +690,13 @@ def test_superseded_raster_is_pruned_after_rerun(city: dict[str, Any]) -> None:
     published = publish_rasters(city["pb"], city["root"])
     stale, leftover = _stray_files(city)
 
-    assert prune_rasters(city["root"], published, dry_run=True) == 110
+    assert prune_rasters(city["root"], published, dry_run=True) == 1010
     assert stale.exists() and leftover.exists()
 
-    assert prune_rasters(city["root"], published) == 110
+    assert prune_rasters(city["root"], published) == 1010
     assert not stale.exists() and not leftover.exists()
-    assert {p.stem for p in rasters_dir(city["root"]).iterdir()} == published.keys
+    assert len(list(rasters_dir(city["root"]).glob("*.scope.tif"))) == 1
+    assert _on_disk(city["root"]) == published.keys
 
 
 def test_current_keys_cover_every_published_file(city: dict[str, Any]) -> None:
@@ -686,7 +745,7 @@ def test_a_failed_key_lookup_prunes_nothing(
 
     assert prune_rasters(city["root"], current_raster_keys(city["pb"])) == 0
     assert prune_rasters(city["root"], publish_rasters(city["pb"], city["root"])) == 0
-    assert published <= {p.stem for p in rasters_dir(city["root"]).glob("*.tif")}
+    assert published <= _on_disk(city["root"])
     assert stale.exists()
 
 
@@ -710,9 +769,37 @@ def test_a_failed_composite_lookup_prunes_nothing(
     assert link.exists()
 
 
+def test_a_file_a_map_record_names_is_not_pruned(
+    city: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No row names the old population any more, and a failed lookup kept the records:
+    the maps drawn from them still need its file."""
+    from ghsci.api.maintenance_service import reclaim_project_space
+    from tests._support.workflow_plane import make_control_plane
+
+    pb, root, plane = city["pb"], city["root"], make_control_plane(tmp_path)
+    publish_rasters(pb, root)
+    key = attribute_raster_key(pb, "population_total")
+    file = _files(city, key).value
+    pb.grid_layers.retire(["population_total"])
+
+    def reclaim() -> None:
+        reclaim_project_space(city["backend"], plane, city["project_id"], dry_run=False)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pb.indicator_catalog, "get", lambda slug: 1 / 0)
+        patch.setattr(city["backend"], "open_project_backend", lambda pid: pb)
+        reclaim()
+    assert _path(city, key).exists() and file.exists()
+
+    reclaim()
+    assert not _path(city, key).exists() and not file.exists()
+
+
 def test_a_file_another_prune_removed_frees_nothing(city: dict[str, Any]) -> None:
     published = publish_rasters(city["pb"], city["root"])
     stale, leftover = _stray_files(city)
+    gone = stale.stat().st_size
     real_glob = Path.glob
 
     def racing(self: Path, pattern: str) -> Any:
@@ -724,7 +811,7 @@ def test_a_file_another_prune_removed_frees_nothing(city: dict[str, Any]) -> Non
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(Path, "glob", racing)
-        assert prune_rasters(city["root"], published) == 10  # the leftover only
+        assert prune_rasters(city["root"], published) == 1010 - gone
     assert not leftover.exists()
 
 
@@ -753,8 +840,8 @@ def test_a_grid_with_no_lattice_prunes_nothing(
     """No lattice means no key can be computed, not that no raster is current."""
     pb, root = city["pb"], city["root"]
     publish_rasters(pb, root)
-    before = set(rasters_dir(root).glob("*.tif"))
-    monkeypatch.setattr(pb.grid_layers, "lattice", lambda: None)
+    before = set(rasters_dir(root).iterdir())
+    monkeypatch.setattr(pb.grid_layers, "grid", lambda: None)
 
     # A read is asked on every page load: it says nothing.
     assert raster_key(pb, city["sets"]["t_mean"]) is None
@@ -766,7 +853,7 @@ def test_a_grid_with_no_lattice_prunes_nothing(
         keep = keys()
         assert caplog.text.count("no grid lattice recorded") == 1
         assert prune_rasters(root, keep) == 0
-    assert set(rasters_dir(root).glob("*.tif")) == before != set()
+    assert set(rasters_dir(root).iterdir()) == before != set()
 
 
 def test_a_scene_found_under_the_same_generation_joins_the_cached_manifest(
@@ -810,16 +897,3 @@ def test_a_scene_found_under_the_same_generation_joins_the_cached_manifest(
     layers()
     layers()
     assert len(builds) == 3
-
-
-def test_a_lattice_with_no_cell_is_an_invariant_error() -> None:
-    from ghsci.orchestration.rasters import _Cells
-    from ghsci.spatial.lattice import Lattice
-    from ghsci.storage.errors import OrchestrationInvariantError
-
-    empty = SimpleNamespace(
-        feature=SimpleNamespace(list_current_feature_attribute=lambda **_: {})
-    )
-
-    with pytest.raises(OrchestrationInvariantError, match="no current cell"):
-        _Cells.read(empty, Lattice("EPSG:32631", (1.0, 0.0, 0.0, 0.0, -1.0, 0.0)))  # type: ignore[arg-type]

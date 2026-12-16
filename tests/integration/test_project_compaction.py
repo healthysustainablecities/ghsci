@@ -245,11 +245,11 @@ def test_reclaim_reports_raster_bytes(backend_kind: str, tmp_path: Path) -> None
         current = publish_rasters(opened.backend, artifacts).keys
         assert current
         directory = artifacts / "rasters"
-        stale = directory / f"{'0' * 64}.tif"
+        stale = directory / f"{'0' * 64}.json"
         stale.write_bytes(b"x" * 100)
 
         def on_disk() -> set[str]:
-            return {path.stem for path in directory.glob("*.tif")}
+            return {path.stem for path in directory.glob("*.json")}
 
         preview = reclaim_project_space(backend, plane, opened.project_id, dry_run=True)
         assert preview.raster_bytes_pruned == 100

@@ -128,7 +128,7 @@ def test_every_grid_strategy_records_a_lattice_matching_its_cells(
         },
     )
 
-    lattice = project_backend.grid_layers.lattice()
+    lattice = project_backend.grid_layers.grid().lattice
     assert lattice is not None
     cells = project_backend.feature.list_current_features(feature_type_slug="grid_cell")
     assert len(cells) > 3

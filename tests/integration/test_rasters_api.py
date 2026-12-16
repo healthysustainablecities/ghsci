@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 import warnings
@@ -27,6 +28,13 @@ from ghsci.api.etag import PRIVATE_IMMUTABLE
 from ghsci.api.routes import rasters as rasters_route
 from ghsci.orchestration.rasters import composite_raster_key
 from ghsci.settings import DeploymentConfig
+from ghsci.spatial.grid_file import (
+    GridWindow,
+    layer_digest,
+    write_grid_file,
+    write_mask_file,
+)
+from ghsci.spatial.lattice import Lattice
 from ghsci.storage.ids import ProjectId
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.workflow_plane import (
@@ -40,7 +48,8 @@ pytestmark = pytest.mark.integration
 MOLLWEIDE = "ESRI:54009"
 HALF = 20037508.342789244
 KEY = "ab" * 32
-VALUES = np.arange(1.0, 21.0, dtype=np.float32).reshape(1, 4, 5)
+GRID, MASK = "9" * 64, "8" * 64
+VALUES = np.arange(1.0, 21.0).reshape(4, 5)
 
 
 def _transform() -> Affine:
@@ -50,26 +59,29 @@ def _transform() -> Affine:
     return Affine(100.0, 0.0, round(x, -2), 0.0, -100.0, round(y, -2))
 
 
-def _write(path: Path) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with rasterio.open(
-        path,
-        "w",
-        driver="GTiff",
-        width=5,
-        height=4,
-        count=1,
-        dtype="float32",
-        crs=MOLLWEIDE,
-        transform=_transform(),
-    ) as dst:
-        dst.write(VALUES)
-        dst.update_tags(GHSCI_RULE="peak")
-    return path
+def _write(root: Path, key: str = KEY) -> Path:
+    """Publish ``VALUES`` as the grid layer ``key`` of the project whose artifacts are
+    under ``root``; the stored file."""
+    x, y = _transform().c, _transform().f
+    window = GridWindow(
+        Lattice(MOLLWEIDE, (100.0, 0.0, x, 0.0, -100.0, y)), 0, 0, (4, 5)
+    )
+    state = np.ones((4, 5), dtype=np.uint8)
+    digest = layer_digest(GRID, VALUES, state)
+    for folder in ("grid", "rasters"):
+        (root / folder).mkdir(parents=True, exist_ok=True)
+    stored = root / "grid" / f"{digest}.tif"
+    write_grid_file(stored, window, VALUES, state)
+    write_mask_file(root / "rasters" / f"{MASK}.scope.tif", window, state)
+    record = {"value": digest, "rule": "peak", "people": None}
+    (root / "rasters" / f"{key}.json").write_text(
+        json.dumps(record | {"scope": MASK, "grid": GRID})
+    )
+    return stored
 
 
-def _raster_path(tmp_path: Path, pid: UUID, key: str = KEY) -> Path:
-    return tmp_path / "artifacts" / str(pid) / "rasters" / f"{key}.tif"
+def _root(tmp_path: Path, pid: UUID) -> Path:
+    return tmp_path / "artifacts" / str(pid)
 
 
 @pytest.fixture
@@ -81,7 +93,7 @@ def served(tmp_path: Path) -> Iterator[dict[str, Any]]:
         app.state.deployment = DeploymentConfig(storage={"data_dir": str(tmp_path)})
         app.state.map_tile_cache = SimpleCache()
         pid = ProjectId(uuid4())
-        _write(_raster_path(tmp_path, pid))
+        _write(_root(tmp_path, pid))
         with TestClient(app) as client:
             yield {"app": app, "client": client, "pid": pid, "tmp": tmp_path}
 
@@ -131,7 +143,7 @@ def test_tile_png_decodes_to_the_cell_values(served: dict[str, Any]) -> None:
                 rgb = src.read().astype(np.int64)
         code = (rgb[0, py, px] << 16) | (rgb[1, py, px] << 8) | rgb[2, py, px]
         value = facts["vmin"] + (code - 1) * facts["step"]
-        assert value == pytest.approx(float(VALUES[0, row, col]), abs=facts["step"])
+        assert value == pytest.approx(float(VALUES[row, col]), abs=facts["step"])
 
 
 def test_empty_tile_is_204_and_cached(served: dict[str, Any]) -> None:
@@ -152,7 +164,8 @@ def test_malformed_key_is_422_or_404_without_touching_disk(
 
     monkeypatch.setattr(rasters_route, "raster_facts", untouchable)
     monkeypatch.setattr(rasters_route, "render_tile", untouchable)
-    monkeypatch.setattr(Path, "exists", untouchable)
+    monkeypatch.setattr(Path, "is_file", untouchable)
+    monkeypatch.setattr(Path, "read_bytes", untouchable)
     for key in [
         "ABC",
         "a" * 63,
@@ -195,7 +208,8 @@ def test_tile_misses_read_the_facts_once(
 
 def test_composite_key_renders_its_band(served: dict[str, Any]) -> None:
     key = composite_raster_key("cd" * 32, 1)
-    _write(_raster_path(served["tmp"], served["pid"], key))
+    root = _root(served["tmp"], served["pid"])
+    _write(root).rename(root / "rasters" / f"{key}.tif")
     assert served["client"].get(f"{_base(served, key)}.json").status_code == 200
 
 
@@ -203,6 +217,52 @@ def test_key_of_another_project_is_404(served: dict[str, Any]) -> None:
     other = f"/api/v1/projects/{uuid4()}/rasters/{KEY}"
     assert served["client"].get(f"{other}.json").status_code == 404
     assert served["client"].get(f"{other}/3/1/1.png").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("damage", "read_before"),
+    [
+        ("garbage", False),
+        ("cut", False),
+        ("other values", False),
+        ("gone", False),
+        # a tile reads a part of the file: only its facts check the whole
+        ("garbage", True),
+        ("gone", True),
+    ],
+)
+def test_a_damaged_file_takes_one_layer_off_the_map(
+    served: dict[str, Any], damage: str, read_before: bool
+) -> None:
+    """Its tiles are 404, not blank and not wrong, and the next layer's draw."""
+    client, pid = served["client"], served["pid"]
+    root = _root(served["tmp"], pid)
+    composite = composite_raster_key("cd" * 32, 1)
+    stored = _write(root)
+    (root / "rasters" / f"{composite}.tif").write_bytes(stored.read_bytes())
+    facts = client.get(f"{_base(served, composite)}.json").json()
+    z = facts["exact_zoom"]
+    x, y, _, _ = _cell_tile(1, 1, z)
+    if read_before:
+        assert client.get(f"{_base(served)}.json").status_code == 200
+    content = stored.read_bytes()
+    if damage == "garbage":
+        stored.write_bytes(b"damaged")
+    elif damage == "cut":
+        stored.write_bytes(content[: len(content) // 2])
+    elif damage == "gone":
+        stored.unlink()
+    else:
+        with rasterio.open(stored, "r+") as dst:
+            dst.write(dst.read(1) + 1, 1)
+
+    tile = client.get(f"{_base(served)}/{z}/{x}/{y}.png")
+    assert tile.status_code == 404
+    assert tile.headers["cache-control"] == "no-store"
+    if not read_before:
+        assert client.get(f"{_base(served)}.json").status_code == 404
+    other = client.get(f"{_base(served, composite)}/{z}/{x}/{y}.png")
+    assert other.status_code == 200
 
 
 def test_tile_served_while_project_db_is_locked(served: dict[str, Any]) -> None:

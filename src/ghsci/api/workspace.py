@@ -300,6 +300,7 @@ def _indicator_descriptor(
 
 def _grid_raster_keys(
     items: list[IndicatorListItem],
+    network_mode: str,
     project_backend_factory: Callable[[], ProjectBackend] | None,
 ) -> dict[UUID, str]:
     """The raster key of each computed ``grid_cell`` result, its block rule read
@@ -311,7 +312,13 @@ def _grid_raster_keys(
     }
     if not rules or project_backend_factory is None:
         return {}
-    return grid_raster_keys(project_backend_factory(), rules)
+    project_backend = project_backend_factory()
+    current = project_backend.indicator_result.current_succeeded_sets_by_slug(
+        network_mode=network_mode, scenario_id=None
+    )
+    return grid_raster_keys(
+        project_backend, [(s, rules[s.id]) for s in current.values() if s.id in rules]
+    )
 
 
 def build_workspace_manifest(
@@ -341,7 +348,9 @@ def build_workspace_manifest(
     # artifact status communicates ``updating``; failure never masquerades as
     # absence and never exposes the private partial build.
     computed = [item for item in indicators.items if item.computed]
-    raster_keys = _grid_raster_keys(computed, project_backend_factory)
+    raster_keys = _grid_raster_keys(
+        computed, indicators.network_mode, project_backend_factory
+    )
     descriptors = [
         _indicator_descriptor(
             item,

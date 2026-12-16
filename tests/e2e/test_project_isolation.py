@@ -347,7 +347,6 @@ def test_a_raster_key_is_resolved_in_the_requested_project_only(
     from types import SimpleNamespace
 
     from ghsci.launch.run_launcher import resolve_paths
-    from ghsci.orchestration.rasters import rasters_dir
     from ghsci.settings import DeploymentConfig
     from tests.integration.test_rasters_api import _write
 
@@ -359,7 +358,7 @@ def test_a_raster_key_is_resolved_in_the_requested_project_only(
 
     def place(pid: str) -> None:
         root = resolve_paths(SimpleNamespace(app=client.app), ProjectId(pid))
-        _write(rasters_dir(root.artifact_root) / f"{key}.tif")
+        _write(root.artifact_root, key)
 
     place(project_b)
     mine = f"/api/v1/projects/{project_a}/rasters/{key}"

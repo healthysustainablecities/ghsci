@@ -948,10 +948,15 @@ class Orchestrator:
             )
 
     def _prune_grid_layers(self) -> None:
-        """Remove the grid files no row names (``GridLayers.prune``). Best-effort.
-        This run is the project's only writer, and its loaders are done."""
+        """Remove the grid files no row and no map record names
+        (``GridLayers.prune``). Best-effort. This run is the project's only writer,
+        and its loaders are done."""
+        if self._artifact_root is None:
+            return
+        from ghsci.orchestration.rasters import recorded_layers
+
         try:
-            self._project.grid_layers.prune()
+            self._project.grid_layers.prune(recorded_layers(self._artifact_root))
         except Exception:  # noqa: BLE001 - retention is fail-open
             _log.exception("superseded grid layers not removed; run unaffected")
 

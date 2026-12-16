@@ -3,10 +3,9 @@
 and how the rest of the API answers meanwhile (ADR 0027, "Load").
 
 Builds a synthetic project in a temp data dir: a 1175 x 1175 grid of 100 m
-Mollweide cells (1.38M, the largest grid production has seen) written as the
-pipeline writes it (float32 COG, 256 px blocks, DEFLATE + PREDICTOR=3), once
-with the ``mean`` rule (one band) and once ``weighted`` (three bands), with a
-round city mask of NaN around it. Then it starts ONE uvicorn process of the
+Mollweide cells (1.38M, the largest grid production has seen), its values and its
+population stored by the pipeline's own writer, once drawn with the ``mean`` rule and
+once ``weighted``, in a round city mask. Then it starts ONE uvicorn process of the
 real app (``create_app_from_deployment``, auth disabled, as the release smoke
 runs it) and, for each N in ``--users``, runs N simulated users for
 ``--seconds``:
@@ -14,9 +13,9 @@ runs it) and, for each N in ``--users``, runs N simulated users for
   view   — one viewport of 1280 x 800 px: its tiles, fetched 6 at a time as a
            browser does over HTTP/1.1. A user opens a fresh layer (its TileJSON),
            then views z10 -> z11 -> z12 -> z13 at a random centre in the city,
-           and repeats with the next layer. Every layer is a new hard link of
-           the mean or weighted file under a new key, so every tile is a cold
-           render (no tile cache hit), the worst case.
+           and repeats with the next layer. Every layer is the mean or weighted
+           record under a new key, so every tile is a cold render (no tile cache
+           hit), the worst case.
   other  — one more client, on its own thread, calls ``GET /api/v1/projects``
            every 100 ms; its latency p50 and max is the "rest of the API stays
            responsive" number.
@@ -49,9 +48,15 @@ from pathlib import Path
 
 import httpx
 import numpy as np
-import rasterio
 from pyproj import Transformer
-from rasterio.transform import Affine
+
+from ghsci.spatial.grid_file import (
+    GridWindow,
+    layer_digest,
+    write_grid_file,
+    write_mask_file,
+)
+from ghsci.spatial.lattice import Lattice
 
 REPO = Path(__file__).resolve().parent.parent
 MOLLWEIDE = "ESRI:54009"
@@ -64,52 +69,41 @@ ZOOMS = (10, 11, 12, 13)
 PER_USER = 6  # a browser's connections per host over HTTP/1.1
 
 
-def _grids(rasters: Path) -> dict[str, Path]:
-    """The mean and weighted COGs, written as ``orchestration/rasters.py`` does."""
+def _layers(root: Path) -> dict[str, str]:
+    """Write one project's files under ``root``; the mean and weighted map records."""
     x, y = Transformer.from_crs("EPSG:4326", MOLLWEIDE, always_xy=True).transform(
         *CENTRE
     )
     west, north = round(x - SIDE * CELL / 2, -2), round(y + SIDE * CELL / 2, -2)
-    transform = Affine(CELL, 0.0, west, 0.0, -CELL, north)
+    lattice = Lattice(MOLLWEIDE, (CELL, 0.0, west, 0.0, -CELL, north))
+    window = GridWindow(lattice, 0, 0, (SIDE, SIDE))
     rng = np.random.default_rng(0)
-    rows, cols = np.mgrid[0:SIDE, 0:SIDE].astype(np.float32)
-    radius = np.hypot(rows - SIDE / 2, cols - SIDE / 2) / (SIDE / 2)
-    value = (np.sin(rows / 40) + np.cos(cols / 55) + rng.random((SIDE, SIDE))) * 100
-    value = np.where(radius <= 1.0, value, np.nan).astype(np.float32)
-    people = np.where(
-        rng.random((SIDE, SIDE)) < 0.3, 0.0, rng.gamma(2, 40, value.shape)
-    )
-    weight = np.where(np.isfinite(value), people, np.nan).astype(np.float32)
-    bands = {
-        "mean": [value],
-        "weighted": [(value * weight).astype(np.float32), weight, value],
+    rows, cols = np.mgrid[0:SIDE, 0:SIDE]
+    inside = np.hypot(rows - SIDE / 2, cols - SIDE / 2) <= SIDE / 2
+    value = (np.sin(rows / 40) + np.cos(cols / 55) + rng.random(rows.shape)) * 100
+    people = np.where(rng.random(rows.shape) < 0.3, 0.0, rng.gamma(2, 40, rows.shape))
+    grid, mask = "0" * 64, "1" * 64
+    (root / "grid").mkdir(parents=True)
+    (root / "rasters").mkdir()
+    digests = []
+    for layer in (value, people):
+        state = np.ones(layer.shape, dtype=np.uint8)
+        digests.append(layer_digest(grid, layer, state))
+        write_grid_file(root / "grid" / f"{digests[-1]}.tif", window, layer, state)
+    mask_path = root / "rasters" / f"{mask}.scope.tif"
+    write_mask_file(mask_path, window, inside.astype(np.uint8))
+    return {
+        rule: json.dumps(
+            {
+                "value": digests[0],
+                "rule": rule,
+                "people": digests[1] if rule == "weighted" else None,
+                "scope": mask,
+                "grid": grid,
+            }
+        )
+        for rule in ("mean", "weighted")
     }
-    rasters.mkdir(parents=True)
-    paths = {}
-    for rule, data in bands.items():
-        path = rasters / f"{rule}.src"
-        with rasterio.open(
-            path,
-            "w",
-            driver="GTiff",
-            width=SIDE,
-            height=SIDE,
-            count=len(data),
-            dtype="float32",
-            crs=MOLLWEIDE,
-            transform=transform,
-            nodata=np.nan,
-            tiled=True,
-            blockxsize=256,
-            blockysize=256,
-            compress="deflate",
-            predictor=3,
-        ) as dst:
-            for i, band in enumerate(data, start=1):
-                dst.write(band, i)
-            dst.update_tags(GHSCI_RULE=rule)
-        paths[rule] = path
-    return paths
 
 
 def _city_box() -> tuple[float, float, float, float]:
@@ -143,7 +137,7 @@ class Stats:
 async def _user(
     client: httpx.AsyncClient,
     project: str,
-    sources: dict[str, Path],
+    records: dict[str, str],
     rasters: Path,
     stop: float,
     stats: Stats,
@@ -163,7 +157,8 @@ async def _user(
 
     while time.monotonic() < stop:
         key = uuid.uuid4().hex * 2  # a fresh 64-hex key: a cold layer
-        os.link(sources[rng.choice(["mean", "weighted"])], rasters / f"{key}.tif")
+        record = records[rng.choice(["mean", "weighted"])]
+        (rasters / f"{key}.json").write_text(record)
         base = f"/api/v1/projects/{project}/rasters/{key}"
         await get(f"{base}.json")
         for z in ZOOMS:
@@ -190,20 +185,20 @@ def _other(url: str, stop: float, stats: Stats) -> None:
 
 
 async def _run(
-    url: str, users: int, seconds: float, sources: dict[str, Path], artifacts: Path
+    url: str, users: int, seconds: float, artifacts: Path
 ) -> dict[str, float | int]:
     project = str(uuid.uuid4())  # disabled auth: no project row is consulted
     stats = Stats()
     limits = httpx.Limits(max_connections=max(users * PER_USER, 1))
     async with httpx.AsyncClient(base_url=url, limits=limits, timeout=120) as client:
+        records = _layers(artifacts / project)
         mine = artifacts / project / "rasters"
-        mine.mkdir(parents=True)
         t0 = time.monotonic()
         stop = t0 + seconds
         await asyncio.gather(
             asyncio.to_thread(_other, url, stop, stats),
             *(
-                _user(client, project, sources, mine, stop, stats, random.Random(i))  # noqa: S311
+                _user(client, project, records, mine, stop, stats, random.Random(i))  # noqa: S311
                 for i in range(users)
             ),
         )
@@ -274,7 +269,6 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="bench-raster-") as scratch:
         root = Path(scratch)
         artifacts = root / "data" / "artifacts"
-        sources = _grids(artifacts / "_sources")
         server = _serve(root, args.port)
         try:
             rows = []
@@ -284,7 +278,6 @@ def main() -> None:
                         f"http://127.0.0.1:{args.port}",
                         users,
                         args.seconds,
-                        sources,
                         artifacts,
                     )
                 )

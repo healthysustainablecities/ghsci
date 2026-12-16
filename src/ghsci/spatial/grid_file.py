@@ -4,7 +4,7 @@ where there is none) and band 2 the state of each square."""
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -71,6 +71,36 @@ def write_grid_file(
     path: Path, window: GridWindow, value: np.ndarray, state: np.ndarray
 ) -> None:
     """Publish the two bands at ``path``, or raise ``OSError`` and leave nothing."""
+    digest = layer_digest("", value, state)
+    _write(
+        path,
+        window,
+        np.stack([value, state.astype("f8")]),
+        predictor=3,
+        check=lambda staged: read_grid_file(staged, "", digest),
+    )
+
+
+def write_mask_file(path: Path, window: GridWindow, inside: np.ndarray) -> None:
+    """Publish one ``uint8`` band at ``path``, as ``write_grid_file`` does."""
+
+    def check(staged: Path) -> None:
+        with rasterio.open(staged) as src:
+            if not np.array_equal(src.read(1), inside):
+                raise OSError(f"{staged} does not hold the mask")
+
+    _write(path, window, inside[None], predictor=1, check=check)
+
+
+def _write(
+    path: Path,
+    window: GridWindow,
+    bands: np.ndarray,
+    *,
+    predictor: int,
+    check: Callable[[Path], object],
+) -> None:
+    """``check`` raises ``OSError`` when the staged file does not hold the bands."""
     a, b, c, d, e, f = window.lattice.transform
     staged = path.with_name(f".{uuid4().hex}-{path.name}.tmp")
     height, width = window.shape
@@ -81,21 +111,22 @@ def write_grid_file(
             driver="GTiff",
             width=width,
             height=height,
-            count=2,
-            dtype="float64",
+            count=len(bands),
+            dtype=bands.dtype,
             crs=window.lattice.crs,
             transform=Affine(a, b, c + window.col0 * a, d, e, f + window.row0 * e),
             tiled=True,
             blockxsize=256,
             blockysize=256,
             compress="deflate",
-            predictor=3,
+            # a reader of the values does not unpack the states
+            interleave="band",
+            predictor=predictor,
         ) as dst:
-            dst.write(value, 1)
-            dst.write(state.astype("f8"), 2)
+            dst.write(bands)
         # GDAL writes when the dataset closes, and a full disk is then not an error.
         try:
-            read_grid_file(staged, "", layer_digest("", value, state))
+            check(staged)
         except OSError as exc:
             raise OSError(f"{path} was not written whole: is the disk full?") from exc
         durable_replace(staged, path)

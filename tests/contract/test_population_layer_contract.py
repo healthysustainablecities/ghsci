@@ -32,7 +32,7 @@ from ghsci.orchestration.rasters import (
     attribute_raster_key,
     current_raster_keys,
     publish_rasters,
-    rasters_dir,
+    raster_files,
 )
 from ghsci.spatial.layer_registry import LAYER_REGISTRY
 from ghsci.spatial.snapshots import materialize_generation_snapshots, snapshots_root
@@ -339,7 +339,7 @@ def test_files_and_maps_show_the_people_or_say_they_are_missing(
     """The population raster, the map's statistics and the snapshot's grid read the
     layer; without it each does without, and none shows it as zero."""
     city.run(_raster(tmp_path / "pop.tif", hole=True), **PIXELS)
-    backend, root = city.backend, tmp_path / "artifacts"
+    backend, root = city.backend, city.backend.grid_layers._directory.parent
     people = city.people()
     some = [v for v in people.values() if v is not None]
     style = LAYER_REGISTRY["grid_cell"]
@@ -359,8 +359,9 @@ def test_files_and_maps_show_the_people_or_say_they_are_missing(
 
     key = attribute_raster_key(backend, PEOPLE)
     assert key in publish_rasters(backend, root).keys
-    with rasterio.open(rasters_dir(root) / f"{key}.tif") as src:
-        assert np.nansum(src.read(1)) == pytest.approx(sum(some))
+    [file] = backend.grid_layers.files()
+    drawn = raster_files(root, key)
+    assert drawn is not None and drawn.value == file
     stats = _choropleth_stats(backend, style)
     assert stats is not None and (stats.min, stats.max) == (min(some), max(some))
     table, entry = snapshot("with")
@@ -371,7 +372,6 @@ def test_files_and_maps_show_the_people_or_say_they_are_missing(
     ) == {str(fid): value for fid, value in people.items()}
     assert "missing_layers" not in entry
 
-    [file] = backend.grid_layers.files()
     content = file.read_bytes()
     file.unlink()
     assert attribute_raster_key(backend, PEOPLE) is None
