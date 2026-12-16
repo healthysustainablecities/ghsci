@@ -137,6 +137,15 @@ follows from them:
   phase was finished, and both launch the next one — which task-level
   compare-and-set cannot prevent, because they are claiming different things.
 
+A phase is out of date when its settings changed, when a phase before it published
+again, or, for data preparation, when a file of its output is gone. The publication
+records the files of the grid layers data preparation left (`phase_outputs.
+artifact_manifest_json`, ADR 0028), and `workflow/freshness.py` checks that each is
+still there. An output with no such record was published before the layers were files,
+so it is out of date too. The state routes and the creation of a run get this one
+answer from the control plane and the project's folder, never from the project's
+database, which a worker may hold.
+
 The client says what it *wants* ("bring this project up to date"), not which
 phases that means. A client that named the sequence would need updating whenever
 the sequence changed, which is the coupling being removed.

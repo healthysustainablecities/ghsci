@@ -47,6 +47,7 @@ from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci.storage.interfaces.workflow import ActiveWorkflowExistsError
+from ghsci.storage.project_lifecycle import ProjectLifecycle
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.workflow.creation import (
     NothingToDoError,
@@ -78,6 +79,7 @@ def create_workflow_run(
     registry: Any,
     engine: Any,
     deployment: Any | None,
+    lifecycle: ProjectLifecycle | None,
 ) -> WorkflowCreated:
     project_id = request.project_id
 
@@ -98,6 +100,7 @@ def create_workflow_run(
         project_id=project_id,
         scenario_key=request.scenario_id or "",
         desired=desired,
+        lifecycle=lifecycle,
     )
     # Stamped onto the phase rows so publication records the fingerprint
     # the phase was planned against — what the next run compares to.

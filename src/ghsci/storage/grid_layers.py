@@ -173,6 +173,13 @@ class GridLayers:
         row = self._layer(key)
         return None if row is None else row.digest
 
+    def files(self) -> list[Path]:
+        """The file of every layer that can be read."""
+        if self._directory is None:
+            return []
+        digests = {self.digest(key) for key in self.keys()} - {None}
+        return [self._directory / f"{digest}.tif" for digest in digests]
+
     def keys(self) -> list[str]:
         """Every key with a row, sorted. One whose layer cannot be read is here too,
         so a reader of them all can name it."""

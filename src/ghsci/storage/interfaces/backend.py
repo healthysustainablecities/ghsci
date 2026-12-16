@@ -72,6 +72,7 @@ from ghsci.storage.interfaces.task import (
 if TYPE_CHECKING:
     # It reads the ports itself, so a runtime import would be a cycle.
     from ghsci.storage.grid_layers import GridLayers
+    from ghsci.storage.project_lifecycle import ProjectLifecycle
 
 
 class ProjectBackend(Protocol):
@@ -214,6 +215,12 @@ class GlobalBackend(Protocol):
 
     project_layers_manifest: ProjectLayersManifestRepository
     project_anchor: ProjectAnchor
+
+    @property
+    def project_lifecycle(self) -> ProjectLifecycle | None:
+        """Where each project's files are; ``None`` for a handle built without a
+        deployment."""
+        ...
 
     def open_project_backend(self, project_id: ProjectId) -> ProjectBackend:
         """Return the per-project handle (cached per project_id)."""

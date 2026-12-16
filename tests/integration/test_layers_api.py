@@ -138,6 +138,7 @@ def _build_generation(
             ),
             phase_run_id=phase.id,
             input_fingerprint=input_fingerprint,
+            artifact_manifest_json={"files": []},
             created_at=now,
         ),
         invalidates=[],

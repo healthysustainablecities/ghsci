@@ -506,6 +506,7 @@ def test_deleting_results_invalidates_the_projection(
                 generation=1,
                 phase_run_id=phase.id,
                 input_fingerprint=fingerprint,
+                artifact_manifest_json={"files": []},
                 created_at=now,
             ),
             invalidates=[],

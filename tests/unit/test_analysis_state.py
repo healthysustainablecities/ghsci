@@ -59,6 +59,8 @@ class _IndicatorResultRepo:
 
 
 class _Backend:
+    project_lifecycle = None
+
     def __init__(
         self,
         *,

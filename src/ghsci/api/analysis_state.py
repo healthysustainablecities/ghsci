@@ -483,6 +483,7 @@ class AnalysisStateService:
             project_id=project_key,
             scenario_key="",
             desired=desired,
+            lifecycle=self._backend.project_lifecycle,
         )
         stored = {
             state.phase_key: state for state in outputs.list_current(project_key, "")
@@ -526,6 +527,9 @@ class AnalysisStateService:
                 reasons = ["previous_run_failed"]
                 if state.input_fingerprint != fingerprint_for(desired, phase_key):
                     reasons.append("settings_changed")
+            elif state.input_fingerprint == fingerprint_for(desired, phase_key):
+                # Built from these very settings: what it wrote is gone.
+                reasons = [missing_reason]
             else:
                 reasons = ["settings_changed"]
                 if not revision_free:

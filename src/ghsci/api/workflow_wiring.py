@@ -32,6 +32,7 @@ from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.incident import IncidentWrite
 from ghsci.storage.manager import StorageManager
+from ghsci.storage.project_lifecycle import ProjectLifecycle
 from ghsci.storage.sqlite.auth_store import AuthStore
 
 # The composition root's logger name, kept from before this module was split
@@ -116,6 +117,7 @@ def install_workflow(
     from ghsci.code_version import code_version
     from ghsci.launch.run_launcher import LaunchContext
     from ghsci.workflow.engine import WorkflowExecutionEngine
+    from ghsci.workflow.freshness import artifact_files
     from ghsci.workflow.launchers import make_launcher
     from ghsci.workflow.phase_thunks import (
         PhaseAlreadyFailedError,
@@ -254,18 +256,31 @@ def install_workflow(
         nothing — a published output with no fingerprint compares unequal to
         every desired one, so the next run recomputes it, which is the safe
         direction to be wrong in.
+
+        Data preparation also records the files of its grid layers, read from the
+        project's database as the marker is written to it: freshness then checks
+        them without that database.
         """
 
         implementation = registry.get(phase.phase_key, version=phase.phase_version)
         assert implementation.output_validator is not None
         validation = implementation.output_validator(workflow=workflow, phase=phase)
         try:
+            manifest = None
+            if phase.phase_key == "data_preparation":
+                manifest = artifact_files(
+                    _project_backend(workflow.project_id).grid_layers.files(),
+                    ProjectLifecycle(deployment).artifacts_dir(
+                        ProjectId(UUID(workflow.project_id))
+                    ),
+                )
             output = publisher.publish(
                 phase,
                 project_id=workflow.project_id,
                 scenario_id=workflow.scenario_id,
                 scenario_key=workflow.scenario_key,
                 input_fingerprint=phase.desired_input_fingerprint or "",
+                artifact_manifest=manifest,
                 validation_result=validation,
                 invalidates=list(
                     registry.pinned_descendants(

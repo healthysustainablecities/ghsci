@@ -1022,6 +1022,7 @@ def test_after_a_stopped_refresh_the_next_default_run_starts_at_data_preparation
             project_id=project,
             scenario_key="",
             desired=AnalysisFingerprints(map_layers="fp-A", indicators="fp-I"),
+            lifecycle=None,
         ),
     )
     plan = select_phases(
