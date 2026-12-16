@@ -1,5 +1,7 @@
 # Loader hardening: implementation and local evidence
 
+> Historical record (2026-10-29). The harness it cites (`tests/perf/prep_replay.py`) now lives in git history only.
+
 PR: [#845](https://github.com/healthysustainablecities/ghsci/pull/845).
 Baseline: `0be98035176c2fe1b6dc2db441f2802c1b7e2deb`.
 Measurement candidate: `9520a698` (before the pinned-clip fallback correction).
