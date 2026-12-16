@@ -22,6 +22,7 @@ import ghsci.loaders.builtins.urban_heat  # noqa: F401 - before the registry is 
 from ghsci.api import create_app_from_deployment
 from ghsci.indicators import IndicatorWorker
 from ghsci.loaders import CuratedWriteBatch, LoaderContext, source_loader
+from ghsci.orchestration import Orchestrator
 from ghsci.orchestration.resolver import ResolvedApplyArgs
 from ghsci.settings import RegionFromBounds
 from ghsci.settings.deployment import DeploymentConfig
@@ -31,6 +32,7 @@ from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.backends import CONTRACT_BACKENDS, POSTGRES_DSN_ENV
 from tests._support.grid import grid_batch, grid_source, layer_write
+from tests._support.progress import plane_progress
 from tests._support.stub_chain import (
     isolate_loaders,
     seed_backend_for_stub_chain,
@@ -328,6 +330,109 @@ def test_a_lost_result_file_is_computed_again(server: Server, chain: Chain) -> N
         assert _ordinary_run(client, pid) == []
 
 
+def _break(patched: pytest.MonkeyPatch, broken: str) -> None:
+    """The indicator ``broken`` fails."""
+    run = IndicatorWorker.run_indicator
+
+    def run_indicator(self: Any, slug: str, **options: Any) -> Any:
+        if slug == broken:
+            raise RuntimeError("a bug")
+        return run(self, slug, **options)
+
+    patched.setattr(IndicatorWorker, "run_indicator", run_indicator)
+
+
+@pytest.mark.parametrize("before", ["no results", "results of another grid"])
+def test_a_failed_indicator_does_not_hide_the_others(
+    server: Server, chain: Chain, monkeypatch: pytest.MonkeyPatch, before: str
+) -> None:
+    """There is nothing of this grid to keep showing, and the phase is done: no later
+    run would bring the others back."""
+    with server.open() as client:
+        pid = _new_project(client, server.home)
+        if before == "results of another grid":
+            _ordinary_run(client, pid)
+            chain.squares = {"a": (0, 0), "b": (1, 1)}
+            _forget_reuse(server, client, pid)
+
+        with monkeypatch.context() as patched:
+            _break(patched, "region_population")
+            again = {**TARGET, "recompute_policy": "always"}
+            assert _ordinary_run(client, pid, **again) == [DATA, INDICATORS]
+
+        assert _listed(client, pid, "grid_population")["computed"]
+        assert "grid_population" in _mapped(client, pid)
+        assert not _listed(client, pid, "region_population")["computed"]
+        assert _freshness(client, pid) == CURRENT
+        assert _ordinary_run(client, pid) == []
+
+
+@pytest.mark.parametrize("scenario", [False, True])
+def test_a_run_that_fails_in_part_keeps_the_results_of_this_grid(
+    server: Server,
+    chain: Chain,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    scenario: bool,
+) -> None:
+    """Also when it was asked for some of the indicators only."""
+    everything = ["grid_population", "grid_area_sqkm", "region_population"]
+    with server.open() as client:
+        pid = _new_project(client, server.home)
+        _data_preparation(client, pid)
+        project_id = ProjectId(UUID(pid))
+        state = client.app.state  # type: ignore[attr-defined]
+        project = state.backend.open_project_backend(project_id)
+        snapshot = state.control_plane.project_config.list_snapshots(project_id)[0].id
+        scenario_id = (
+            project.scenario.create_scenario(
+                project_id=project_id, name="greener", config_snapshot_id=snapshot
+            )
+            if scenario
+            else None
+        )
+
+        def run(slugs: list[str], broken: str | None = None) -> dict[str, Any]:
+            """The run's indicators, then what is served."""
+            with monkeypatch.context() as patched:
+                if broken is not None:
+                    _break(patched, broken)
+                Orchestrator(
+                    global_backend=plane_progress(
+                        state.control_plane, project_id, INDICATORS
+                    ),
+                    project_backend=project,
+                    project_id=project_id,
+                    config_snapshot_id=snapshot,
+                    scratch_dir=tmp_path / "scratch",
+                    code_version=str(uuid4()),
+                    loader_classes=[],
+                    indicator_slugs=slugs,
+                    sources={},
+                    params_by_role={},
+                    scenario_id=scenario_id,
+                ).run()
+            return {
+                slug: found.id
+                for slug, found in (
+                    project.indicator_result.current_succeeded_sets_by_slug(
+                        network_mode=None, scenario_id=scenario_id
+                    ).items()
+                )
+            }
+
+        first = run(everything, broken="region_population")
+        assert first.keys() == {"grid_population", "grid_area_sqkm"}
+        served = run(everything)
+        assert served.keys() == set(everything)
+
+        assert run(everything, broken="region_population") == served
+        assert run(["grid_population", "region_population"], "region_population") == (
+            served
+        )
+        assert run(["region_population"], broken="region_population") == served
+
+
 @pytest.mark.parametrize("failing", ["another indicator", "the layer's write"])
 def test_a_lost_result_comes_back_when_a_run_goes_badly(
     server: Server, chain: Chain, monkeypatch: pytest.MonkeyPatch, failing: str
@@ -347,14 +452,7 @@ def test_a_lost_result_comes_back_when_a_run_goes_badly(
 
         with monkeypatch.context() as patched:
             if failing == "another indicator":
-                run = IndicatorWorker.run_indicator
-
-                def broken(self: Any, slug: str, **options: Any) -> Any:
-                    if slug == "region_population":
-                        raise RuntimeError("a bug")
-                    return run(self, slug, **options)
-
-                patched.setattr(IndicatorWorker, "run_indicator", broken)
+                _break(patched, "region_population")
             else:
 
                 def full(*_: Any) -> None:
