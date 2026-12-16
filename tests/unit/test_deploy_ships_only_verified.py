@@ -132,7 +132,7 @@ def test_tiers_4_and_5_gate_every_push() -> None:
     of the job's own: they create databases and act as the app role, rights the
     CI role must never hold on production's shared cluster."""
     contract = _job("ci.yml", "contract")
-    assert "make test-integration test-e2e" in contract
+    assert "make test-integration-e2e" in contract
     assert '"$bin/initdb"' in contract
     assert "GHSCI_TEST_POSTGRES_DSN: ${{ steps.pg.outputs.dsn }}" in contract
     assert 'pg_ctl" --pgdata "$RUNNER_TEMP/pg" --mode fast stop' in contract
@@ -150,6 +150,7 @@ def test_tiers_4_and_5_gate_every_push() -> None:
         "test-contract",
         "test-integration",
         "test-e2e",
+        "test-integration-e2e",
         "test-reports",
     ],
 )
