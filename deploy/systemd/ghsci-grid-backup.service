@@ -1,7 +1,9 @@
 [Unit]
 # Copies the grid files of every project (data/artifacts/<project>/grid/) to the
 # off-host store, encrypted. They hold the values on the grid, which the database
-# only names, so a restored database is not whole without them.
+# only names, so a restored database is not whole without them. The small records and
+# masks the map draws them by (rasters/) go too: without them a restored map has no
+# grid layer, and no project asks for the run that writes them.
 #
 # A file never changes once written: only new ones are sent, and nothing in the
 # store is replaced or deleted. A file a project dropped is thus still there when
@@ -23,7 +25,7 @@ LoadCredential=ghsci-backup-s3-key:/etc/credstore/ghsci-backup-s3-key
 LoadCredential=ghsci-backup-s3-secret:/etc/credstore/ghsci-backup-s3-secret
 LoadCredential=ghsci-backup-cipher-pass:/etc/credstore/ghsci-backup-cipher-pass
 StateDirectory=ghsci-backup/grid
-ExecStart=/usr/local/lib/ghsci/with-backup-credentials /usr/bin/rclone copy --config=/etc/ghsci-backup/rclone.conf --ignore-existing --include=/*/grid/*.tif data: grid:
+ExecStart=/usr/local/lib/ghsci/with-backup-credentials /usr/bin/rclone copy --config=/etc/ghsci-backup/rclone.conf --ignore-existing --include=/*/grid/*.tif --include=/*/rasters/*.json --include=/*/rasters/*.scope.tif data: grid:
 ExecStartPost=/usr/bin/touch /var/lib/ghsci-backup/grid/copy.ok
 TimeoutStartSec=12h
 Nice=10

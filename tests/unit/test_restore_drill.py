@@ -299,10 +299,12 @@ class FakeRunner(drill.Runner):
         if name.startswith("litestream-") and self.outputs.get(name, (0, ""))[0] == 0:
             _identity_db(Path(argv[argv.index("-o") + 1]), users=3)
         if name == "restore-grid":
-            folder = Path(argv[-1]) / PROJECT / "grid"
-            folder.mkdir(parents=True)
-            for digest in self.grid_files:
-                (folder / f"{digest}.tif").touch()
+            [wanted] = [a for a in argv if a.startswith("--files-from=")]
+            for line in Path(wanted.partition("=")[2]).read_text().splitlines():
+                file = Path(argv[-1]) / line
+                if file.stem in self.grid_files:
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.touch()
         rc, stdout = self.outputs.get(name, (0, ""))
         return drill.Result(rc, stdout, "" if rc == 0 else f"{name} broke", 1.0)
 

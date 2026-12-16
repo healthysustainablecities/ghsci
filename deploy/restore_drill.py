@@ -139,6 +139,11 @@ class DrillConfig:
         return self.api_dir / "data" / "artifacts"
 
     @property
+    def grid_files(self) -> Path:
+        """The list of the files ``restore-grid`` fetches."""
+        return self.scratch / "grid-files"
+
+    @property
     def tablespaces(self) -> Path:
         return self.scratch / "tablespaces"
 
@@ -341,6 +346,7 @@ def commands(cfg: DrillConfig, *, anchor_lsn: str = "0/0") -> dict[str, list[str
             "/usr/bin/rclone",
             f"--config={bc.RCLONE_CONF}",
             "copy",
+            f"--files-from={cfg.grid_files}",
             "grid:",
             str(cfg.artifacts),
         ],
@@ -778,6 +784,10 @@ class Drill:
         named = self._step(
             "grid-digests", cmds["grid-digests"], user=self.cfg.pg_user, timeout=120
         ).stdout.split()
+        # Only these: the store keeps every file ever made. One it lacks is skipped
+        # without an error, and told below.
+        names = [f"{p}/grid/{d}.tif\n" for p, d in (row.split("|") for row in named)]
+        self.cfg.grid_files.write_text("".join(names), encoding="utf-8")
         # As root, who alone can read the credentials here.
         self._step(
             "restore-grid", cmds["restore-grid"], user=None, timeout=self.cfg.rto_s

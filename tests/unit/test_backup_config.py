@@ -149,8 +149,14 @@ def test_the_grid_copy_takes_whole_layers_and_never_replaces_or_deletes() -> Non
     argv = command.group(1).split()
     assert argv[:3] == [str(bc.WRAPPER), "/usr/bin/rclone", "copy"], "never sync"
     assert f"--config={bc.RCLONE_CONF}" in argv and "--ignore-existing" in argv
-    # A layer being written is a hidden `.tmp` file beside the others.
-    assert "--include=/*/grid/*.tif" in argv
+    # A layer being written is a hidden `.tmp` file beside the others. The map's
+    # records and masks go too: without them a restored map has no grid layer, and no
+    # project asks for the run that writes them. Its composites are the loaders'.
+    assert [a for a in argv if a.startswith("--include")] == [
+        "--include=/*/grid/*.tif",
+        "--include=/*/rasters/*.json",
+        "--include=/*/rasters/*.scope.tif",
+    ]
     assert argv[-2:] == ["data:", "grid:"]
     assert "OnCalendar=" in _unit("ghsci-grid-backup.timer")
 
@@ -518,6 +524,8 @@ def test_the_wrapper_gives_rclone_the_passphrase_and_the_store_key(
         "ghsci-backup-s3-secret",
     ]
     # With no passphrase, no password: rclone then refuses the encrypted remote.
+    (tmp_path / "ghsci-backup-cipher-pass").write_text("\n")
+    assert "obscured" not in run()
     (tmp_path / "ghsci-backup-cipher-pass").unlink()
     assert "obscured" not in run()
 
