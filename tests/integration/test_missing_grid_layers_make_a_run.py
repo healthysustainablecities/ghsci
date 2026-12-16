@@ -31,7 +31,7 @@ from ghsci.spatial.snapshots import published_result_sets
 from ghsci.storage import grid_layers
 from ghsci.storage.ids import IndicatorResultGenerationId, ProjectId
 from ghsci.testing import make_population_source, make_project_config
-from tests._support.backends import CONTRACT_BACKENDS, POSTGRES_DSN_ENV
+from tests._support.backends import POSTGRES_DSN_ENV
 from tests._support.grid import grid_batch, grid_source, layer_write
 from tests._support.progress import plane_progress
 from tests._support.stub_chain import (
@@ -52,7 +52,9 @@ LAYER = "lst_c"
 TARGET = {"target_phase": INDICATORS}
 
 
-@pytest.fixture(params=CONTRACT_BACKENDS)
+# Minutes of CI time an edition. They differ only in the repositories, which have
+# contract tests, so a pull request runs the server edition and nightly both.
+@pytest.fixture(params=[pytest.param("duckdb", marks=pytest.mark.slow), "postgres"])
 def kind(request: pytest.FixtureRequest) -> str:
     if request.param == "postgres" and not os.environ.get(POSTGRES_DSN_ENV):
         pytest.skip(f"{POSTGRES_DSN_ENV} is not set")

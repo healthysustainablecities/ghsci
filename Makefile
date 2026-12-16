@@ -150,6 +150,12 @@ test-network:
 test-e2e:
 	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "e2e$(SLOW_FILTER)$(PIPELINE_FILTER)" tests/e2e $(PYTEST_ARGS)
 
+# Tiers 4 and 5 in one session, for CI: one Tier 5 test takes over eight minutes,
+# and in a session of its own the other workers wait for it. Tier 5 first, so that
+# it starts early.
+test-integration-e2e:
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "(e2e or integration) and not network$(SLOW_FILTER)$(PIPELINE_FILTER)" tests/e2e tests/integration $(PYTEST_ARGS)
+
 test-perf:
 	@mkdir -p reports/benchmarks
 	$(PY) -m pytest -q -m performance tests/perf \
