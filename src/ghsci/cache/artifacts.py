@@ -20,6 +20,7 @@ from typing import Any
 from uuid import uuid4
 
 from ghsci._abort import raise_if_aborted
+from ghsci._geotiff import require_whole_geotiff
 from ghsci._hashing import sha256_file
 from ghsci.domain import CacheAccessOutcome
 from ghsci.storage.interfaces.cache_catalog import (
@@ -70,7 +71,7 @@ def _fsync(path: Path) -> None:
 def stage_members(
     staging: Path, members: Sequence[str], build: Callable[[Path], None]
 ) -> None:
-    """Run ``build`` into ``staging`` and verify every declared member landed.
+    """Run ``build`` into ``staging`` and verify every declared member landed whole.
 
     The one shared step of the two promotion dances (the leased catalog's
     generation publish and the unbound filesystem fallback): a build that did
@@ -84,6 +85,9 @@ def stage_members(
         raise FileNotFoundError(
             f"artifact build did not produce expected member(s) {missing} in {staging}"
         )
+    for name in members:
+        if name.endswith(".tif"):
+            require_whole_geotiff(staging / name)
 
 
 def _reap_orphan_staging(parent: Path, *, now: datetime) -> None:

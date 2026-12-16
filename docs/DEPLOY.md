@@ -1979,9 +1979,9 @@ when the server has another data folder. A missing or damaged file stops the mov
 of that project, by name, and nothing of it stays on the server: open the project
 on the desktop, repair it in Settings, Maintenance, run it again, and repeat the
 move. A run makes only the results of its own travel mode again; for a lost result of
-another one, clear the project's results first. The map's records are made on the server at the end. With another data folder,
-copy `global.sqlite`, the uploads and the report files there yourself: nothing else
-is copied.
+another one, clear the project's results first. The map's records are made on the
+server at the end. With another data folder, copy `global.sqlite`, the uploads and
+the report files there yourself: nothing else is copied.
 
 Verification is built in and is not a row count: after the copy, the tool
 computes the repositories' own content digests on BOTH engines — the same
