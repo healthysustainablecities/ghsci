@@ -2345,7 +2345,7 @@
       "applies_to": [],
       "category": "city_profile",
       "computation_kind": "direct",
-      "description": "Modelled population of each grid cell: its ``population_total`` observation (legacy ``pop_est``). The grid-grain twin of ``region_population``; a cell with no population is omitted.",
+      "description": "Modelled population of each grid cell: its ``population_total`` layer (legacy ``pop_est``). The grid-grain twin of ``region_population``; a cell with no population is omitted.",
       "materializations_json": {
         "kinds": []
       },

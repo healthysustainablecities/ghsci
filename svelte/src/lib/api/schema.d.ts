@@ -2267,7 +2267,8 @@ export interface paths {
          *     attribute the map colours it by (population on the grid). The ``/geojson``
          *     feed above is capped for drawing; this is the file a user takes away, so it
          *     carries the data's credits (``catalog.attribution``) in a top-level
-         *     ``attribution`` member.
+         *     ``attribution`` member. A top-level ``missing_layers`` names that attribute when
+         *     the project has no values of it to export.
          *
          *     - 404 ``not_found`` for an unknown layer or project.
          *     - 409 ``pipeline_running`` while a run holds the project DB.

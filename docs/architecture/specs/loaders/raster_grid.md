@@ -117,11 +117,11 @@ The single `derive` step:
 3. Pick the upstream region by a strict `source_record_ref` match and
    decode its EPSG:4326 WKB polygon.
 4. Dispatch on `grid_method`:
-   - `raster_pixels` → `iterate_pixels_vectorized`: reproject the region
+   - `raster_pixels` → `iterate_pixels_vectorized_columnar`: reproject the region
      into the raster's native CRS once and process its bounded window in full-width,
      block-aligned stripes. With `resample_m`, `resampled_source` first resamples the
      raster in memory and the pixels read are the resampled ones.
-   - `metric_regular` → `emit_metric_regular_grid`: snap a
+   - `metric_regular` → `emit_metric_regular_grid_columnar`: snap a
      `grid_size_m` fishnet over the region in `grid_crs` and assign all cells in one
      batched exactextract call through the same fractional allocator used by canonical
      off-frame sources.
