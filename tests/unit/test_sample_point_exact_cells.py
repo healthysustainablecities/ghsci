@@ -63,7 +63,9 @@ def _grid(*, stamp: bool, creep_m: float = -1.5e-3) -> Any:
                 }
             )
         )
-    return upstream.model_copy(update={"applied": {"features": feats}})
+    return upstream.model_copy(
+        update={"applied": {**upstream.applied, "features": feats}}
+    )
 
 
 def _parent_refs(tmp_path: Path, grid: Any) -> set[str]:
@@ -122,7 +124,8 @@ def test_a_box_in_another_crs_or_missing_for_one_cell_is_not_used(
         for f in grid.applied["features"]
     ]
     assert _parent_refs(
-        tmp_path, grid.model_copy(update={"applied": {"features": other}})
+        tmp_path,
+        grid.model_copy(update={"applied": {**grid.applied, "features": other}}),
     ) == {"cell_0_1"}
     partial = list(grid.applied["features"])
     partial[0] = partial[0].model_copy(
@@ -135,7 +138,8 @@ def test_a_box_in_another_crs_or_missing_for_one_cell_is_not_used(
         }
     )
     assert _parent_refs(
-        tmp_path, grid.model_copy(update={"applied": {"features": partial}})
+        tmp_path,
+        grid.model_copy(update={"applied": {**grid.applied, "features": partial}}),
     ) == {"cell_0_1"}
 
 

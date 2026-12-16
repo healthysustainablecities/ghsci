@@ -1,6 +1,6 @@
 # 27. Every raster on the map is served as value tiles by the API
 
-- **Status:** Accepted, built (real-city gate pending), 2026-12-14, revised 2026-12-15. The owner chose this design after the tests below. It is built; the checks on real cities under "Not proven yet" are still open.
+- **Status:** Accepted, built, 2026-12-14, revised 2026-12-15. The owner chose this design after the tests below. The grid's layers were checked on real Rome and Las Palmas on 2026-12-16 ([ADR 0028](0028-grid-values-are-stored-as-raster-files.md), "All slices inside the app"); what is still open is under "Not proven yet".
 - **Deciders:** Rossano (owner)
 - **Supersedes:**
   - [ADR 0015](0015-grid-block-pyramid-and-indicator-tiles.md), except decision 7 (the block rule), which this ADR keeps.
@@ -226,7 +226,7 @@ The map draws neither as a raster today:
 - **Views per second:** the design's ~6 a second is met at 5 and 10 people (5.98, 5.83) and not at 25 (4.97), on synthetic data and this machine only (above).
 - **A real phone and production hardware.**
 - **WebKit and Firefox** on the built path.
-- **The writer and the route inside the pipeline** on real Rome and Las Palmas, on both editions, with real reporting-scope masks and weighted results: classes of every cell centre against `/values`, 200 hovered cells, one weighted indicator.
+- **Hovering on real cities:** the value under the pointer against `/values`.
 - **Composites on real data:** NDVI and LST.
 - **proj4js** on the PROJ strings of every grid CRS. Tested: UTM 28N, Mollweide, EPSG:4326.
 - **Scenarios** (parked) and **`zones`** (not built).

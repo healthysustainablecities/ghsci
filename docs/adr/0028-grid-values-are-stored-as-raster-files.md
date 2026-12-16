@@ -1,6 +1,6 @@
 # 28. Every value on the grid is stored once, as a raster file
 
-- **Status:** Accepted, 2026-12-15. Slice 1 of 5 (urban heat and greenness) is built and passed its gate on real Rome and Las Palmas, 2026-12-16. All five slices are built. The results, the map, the checks, the move and the backup have not passed the gate on real cities yet. The owner chose one raster file per layer after the comparison below.
+- **Status:** Accepted, 2026-12-15. All five slices are built and passed the gate on real Rome and Las Palmas, 2026-12-16, but for the points under "Not proven yet". The owner chose one raster file per layer after the comparison below.
 - **Deciders:** Rossano (owner)
 - **Amends:**
   - [ADR 0027](0027-rasters-are-served-as-value-tiles.md), decisions 2 to 5: the map reads the stored layers, so the map's own copies of the grid values go. The tiles, their encoding, the block rule and the browser side stay.
@@ -163,17 +163,35 @@ Almost every reader wants only "the value of each square". The grid is a regular
 
 - **Time, Rome:** the heat step took 125 s, against 397 s. Writing its 16 layers takes 3 s (limit 10).
 - **Memory, Rome:** data preparation with only the heat step to compute peaks at 1.8 GB (limit 2).
-- **Indicators are not faster yet.** Of 395 s, over 40 % were inserts of result rows. Those on the grid went with slice 3, not timed yet.
 - **Deleted files:** a file removed by hand came back byte for byte after an ordinary run, on Las Palmas in both editions.
 - **The upgrade** took about 1 min 45 s on a 6 GB database, and the server does not answer meanwhile. Every prepared project then asks for one run.
 
+### All slices inside the app
+
+2026-12-16, the same Mac, data preparation and indicators computed again, against the same row-based run.
+
+| | Rome, Postgres | Las Palmas, Postgres | Las Palmas, DuckDB |
+|---|---|---|---|
+| Input layers compared (with population) | 19 | 19 | 19 |
+| Results on the grid compared | 5,651,244 | 543,878 | 543,878 |
+| values that differ, in either | 0 | 0 | 0 |
+| Region and area results compared | 70 | 73 | 73 |
+| largest relative difference | 5.1e-15 | 5.7e-15 | 5.3e-15 |
+| Size of every grid file | 13.7 MB | 2.1 MB | 2.1 MB |
+
+- **The averages that moved** (21 of 70, 33 and 31 of 73) are those weighted by people: they are now summed exactly, in one function for both editions.
+- **Time, Rome:** the indicators take about 120 s, against 395 s. Data preparation takes 200 s.
+- **Map:** 54 layers in Rome and 57 in Las Palmas, 9,924 tiles at zooms 9 to 14. From the zoom where each square has its own pixels, every tile is byte for byte the one of the float32 copies, and each pixel holds its square's stored value to the precision of float32. Below it only weighted layers move, by that precision. No square gained or lost a value.
+- **Tile time, Rome:** on 12 weighted layers, the median render is 8.3 ms over zooms 9 to 14, at most 9.3 ms at any one zoom, and 20.6 ms for the slowest tile.
+- **The move:** Las Palmas went from DuckDB to an empty Postgres with another data folder. Every value and map layer is the same, the project is up to date with no run, and the original file did not change.
+- **A lost or damaged result file:** the app notices both a missing file and, in Maintenance, a damaged one. An ordinary run makes the layer again.
+
 ## Not proven yet
 
-- **The results on a real city**, **the map** on the stored layers, and **the move** into another folder. Tests on small grids cover each.
 - **The backup** against a real store. The copy, the restore and the refusal without a passphrase were tried with rclone on a local folder.
 - **A change of heat method, or of the grid, and back on a real city.** Tests cover the method both ways, and that a changed grid drops its layers; the other method needs other imagery.
 - **Canonical Mollweide grids.** Neither test city has one; rows and columns come from the same code.
-- **Tile time on real layers.** On a synthetic weighted layer of 171,988 random values, a busy Mac and zooms 9 to 14, the median cold tile takes 15 to 18 ms, against 16 to 19 ms for the old files on the same tiles. By zoom, the median is 27 to 28 ms at zooms 8 to 10, and under 15 ms only from zoom 12. Random values do not compress; real ones do, so the files read are smaller.
+- **Tile time on data that does not compress.** On a synthetic weighted layer of 171,988 random values and a busy Mac, the median is 15 to 18 ms over zooms 9 to 14, and 27 to 28 ms at zooms 8 to 10; the old files took 16 to 19 ms.
 - **Zarr's failures** come partly from how the test replaced its folders; a transactional Zarr store was not tested.
 
 ## Gate
@@ -184,7 +202,7 @@ On real Las Palmas (both editions) and real Rome (Postgres), each against a run 
 2. **Region and area results:** equal to a relative 1e-12.
 3. **Map:** every in-scope square reads its stored value within one step, at two zooms; off-scope squares read no data.
 4. **Cost, Rome:** the grid layers of one run take at most 50 MB (about 72 layers), writing the heat layers at most 10 s, and the heat step's peak memory at most 2 GB.
-5. **Tiles:** the median cold render is at most 15 ms. On the synthetic layer this holds only from zoom 12; below it a tile takes longer, as with the old files (see "Not proven yet").
+5. **Tiles:** the median cold render is at most 15 ms. Rome's layers meet it at every zoom; a synthetic layer of random values does only from zoom 12 (see "Not proven yet").
 6. **Failure:** killing the process at each point between file and row leaves a project that opens, shows the previous values and completes when run again. A deleted file is rebuilt by the next run.
 7. **Nothing stale:** change the heat method and change it back; change the grid and change it back. The layers shown are always those of the current settings and grid.
 8. **No row of the grid:** after a run, `observation` and `indicator_result` hold none, and no square's attributes hold its population.
