@@ -67,10 +67,38 @@ def _fsync(path: Path) -> None:
             os.close(descriptor)
 
 
+def _require_whole_geotiff(path: Path) -> None:
+    """Raise unless ``path`` holds the blocks its own index lists.
+
+    GDAL writes a GeoTIFF's last blocks and its index when the file closes, and
+    rasterio drops the error a full disk gives there. The file left behind does not
+    open, ends before one of its blocks, or lists none and reads as an empty raster.
+    Only the index is read, never a pixel. A block missing among others is a sparse
+    file, which a download may be.
+    """
+    import rasterio
+    from rasterio.errors import RasterioIOError
+
+    try:
+        with rasterio.open(path) as src:
+            end = max(
+                int(src.get_tag_item(f"BLOCK_OFFSET_{x}_{y}", "TIFF", bidx=band) or 0)
+                + int(src.get_tag_item(f"BLOCK_SIZE_{x}_{y}", "TIFF", bidx=band) or 0)
+                for band in src.indexes
+                for (y, x), _ in src.block_windows(band)
+            )
+    except RasterioIOError as exc:
+        raise OSError(
+            f"{path.name} does not open as a GeoTIFF (disk full?): {exc}"
+        ) from exc
+    if not 0 < end <= path.stat().st_size:
+        raise OSError(f"{path.name} was cut short while it was written: disk full?")
+
+
 def stage_members(
     staging: Path, members: Sequence[str], build: Callable[[Path], None]
 ) -> None:
-    """Run ``build`` into ``staging`` and verify every declared member landed.
+    """Run ``build`` into ``staging`` and verify every declared member landed whole.
 
     The one shared step of the two promotion dances (the leased catalog's
     generation publish and the unbound filesystem fallback): a build that did
@@ -84,6 +112,9 @@ def stage_members(
         raise FileNotFoundError(
             f"artifact build did not produce expected member(s) {missing} in {staging}"
         )
+    for name in members:
+        if name.endswith(".tif"):
+            _require_whole_geotiff(staging / name)
 
 
 def _reap_orphan_staging(parent: Path, *, now: datetime) -> None:
