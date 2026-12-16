@@ -117,7 +117,9 @@ exact result-set IDs (including valid reused/resumed sets) and calls
 `publish_generation(...)`. That transaction publishes the complete manifest at
 once. Value-carrying tiles and snapshots are built only after this commit. Any
 task failure, cancellation, or publication validation error leaves the previous
-generation serving unchanged.
+generation serving unchanged, with one exception: after a task failure, what
+succeeded is published when no result of the current grid is served (ADR 0028,
+decision 6).
 
 **Crash recovery.** Durable workflow task rows retain their typed output
 references when projected into executor progress and serialized to a replacement

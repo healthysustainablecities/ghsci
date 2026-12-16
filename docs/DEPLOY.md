@@ -1029,11 +1029,12 @@ recovered. What follows closes that against the pilot objectives in
 | Proof that WAL reaches the store | `pgbackrest check` (`ghsci-pg-archive-check.timer`) | every 15 minutes | — |
 | `auth.sqlite` and `global.sqlite` | Litestream v0.3.13 to the same store, age-encrypted (`ghsci-litestream.service`) | continuously, within 10 s | 14 days of snapshots and WAL |
 | The same two, on the box | `ghsci-auth-backup.timer`, unchanged | hourly | 14 generations |
-| The grid files, `artifacts/<project>/grid/` | rclone to the same store, encrypted before they leave the box with the passphrase of the Postgres backups (`ghsci-grid-backup.timer`) | every 30 minutes, new files only | for ever (see below) |
+| The grid files, `artifacts/<project>/grid/`, and the map's records and masks beside them in `rasters/` | rclone to the same store, encrypted before they leave the box with the passphrase of the Postgres backups (`ghsci-grid-backup.timer`) | every 30 minutes, new files only | for ever (see below) |
 | Proof that a backup restores | `deploy/restore_drill.py` (`ghsci-restore-drill.timer`) | monthly, once a first drill has passed by hand | `/var/lib/ghsci-backup/drills/` |
 
 The values on the grid are in those files, and the database only names them, so a
-restored database needs both. A file never changes once written, and the copy
+restored database needs both. The map draws them by its records and masks, which only a
+run writes, so they are copied too. A file never changes once written, and the copy
 replaces and deletes nothing. A file a project dropped is therefore still there when
 the database goes back to a moment of the last 14 days. **Do not give `grid/` a
 lifecycle rule that expires objects by age**: it counts from the day a file was sent, so
@@ -1228,6 +1229,7 @@ sudo /opt/ghsci/deploy/backup-run.sh pgbackrest --delta \
     --type=name --target=ghsci-pre-<release-id> --target-action=promote restore
 sudo systemctl start postgresql@17-main
 sudo -u postgres psql -p 5433 -XAtc 'SELECT pg_is_in_recovery()'   # f once replay is done
+sudo /opt/ghsci/deploy/backup-run.sh rclone copy --ignore-existing grid: data:   # the grid files, below
 sudo /opt/ghsci/deploy/switch.sh --rollback      # the release that wrote that state
 sudo systemctl enable --now ghsci-deploy.timer   # once main no longer carries the bad migration
 ```
@@ -1238,14 +1240,17 @@ volume, a new host): install Postgres 17 + PostGIS, pgBackRest, the credentials
 and `backup.env`, run `install-backups.sh` and then `backup-run.sh pgbackrest
 restore`. After that, follow the bootstrap above.
 
-**The grid files**, after any of these, before the API starts. It brings back what the
-database at that moment names and the disk no longer has:
+**The grid files**, after any of these, before the API starts (`switch.sh --rollback`
+starts it). It brings back every file the disk no longer has, so also what the database
+at that moment names:
 
 ```bash
 sudo /opt/ghsci/deploy/backup-run.sh rclone copy --ignore-existing grid: data:
 ```
 
-The next run of each project removes the files it does not name. A file that is in
+The next run of each project removes the files it does not name. A deleted project has
+no next run: remove its folder in `data/artifacts/` by hand when the database no longer
+lists it. A file that is in
 neither place is made again by running the project.
 
 **The identity databases**, from Litestream. Stop the API and Litestream, restore
@@ -1958,16 +1963,23 @@ It lists projects from the SQLite control plane (`global.sqlite`, the same
 file in both editions, so it travels as is; the first open imports any
 legacy DuckDB projects), writes each project's anchor row on the target, and
 copies every project-scoped table, ids preserved so foreign keys survive, one
-transaction per project. The source is
-opened read-only — the tool cannot damage what it migrates from, and the open
-itself refuses to run while the API still holds the files.
+transaction per project. Run it as the service user
+(`sudo -u ghsci`): it writes `artifacts/` on the server, and the API must be able to
+write there afterwards.
+
+The copy reads the source through a read-only connection, and refuses to run while the
+API still holds the files. **One write may come first:** a project this release has not
+opened yet is upgraded in place, which deletes its grid values and its results. Keep a
+copy of its project file if you may go back to the earlier release. A project the tool
+refuses, because it is already on the server or not in the control plane, is not touched.
 
 The values on the grid are files, `data/artifacts/<project>/grid/`, and they are
 data. The tool checks each one the project uses against its digest, and copies it
 when the server has another data folder. A missing or damaged file stops the move
 of that project, by name, and nothing of it stays on the server: open the project
 on the desktop, repair it in Settings, Maintenance, run it again, and repeat the
-move. The map's records are made on the server at the end. With another data folder,
+move. A run makes only the results of its own travel mode again; for a lost result of
+another one, clear the project's results first. The map's records are made on the server at the end. With another data folder,
 copy `global.sqlite`, the uploads and the report files there yourself: nothing else
 is copied.
 

@@ -648,7 +648,9 @@ same scenario/network-mode scope, and has a unique indicator slug. It then write
 the immutable manifest and replaces the pointer in one transaction. API, tile,
 export, and workspace reads join from this pointer, so they observe either the
 complete previous generation or the complete replacement—never a per-indicator
-mixture. A failed or cancelled replacement leaves the pointer unchanged.
+mixture. A cancelled replacement leaves the pointer unchanged, and so does one in
+which an indicator failed, unless no result of the current grid is served: then what
+succeeded is published (ADR 0028, decision 6).
 
 Cache reuse and in-run dependency resolution bind each upstream input to the
 *build* result set that upstream produced in the same run (computed, reused, or

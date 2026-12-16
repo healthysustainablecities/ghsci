@@ -70,6 +70,8 @@ Almost every reader wants only "the value of each square". The grid is a regular
    - **The grid digest** covers the lattice and every square's feature id, row and column. Loading the same grid again keeps it.
 
 6. **When the grid changes, every layer of the old grid stops being readable.** The input rows go in the grid loader's transaction, and a result set whose `grid_digest` is not the current one has no values. Readers treat it as decision 12 says, and the project shows its indicators as needing a run.
+   - **A run in which an indicator fails** publishes what it computed when no result of the current grid is served: after a first run, or after the grid changed. The failed indicator is "not computed". Publishing nothing would leave the map empty for good, because the phase counts as done.
+   - When results of the current grid are served, such a run publishes nothing and they stay. A complete set is never replaced by a part of it. Grids are compared, not files: a result whose file is missing still counts as served, and decision 12 makes its file again.
 
 7. **A step is up to date only if its layers are.** A loader is skipped when the digests in its manifest match what is stored. For the grid those digests are the layers':
    - the manifest records the digest of every grid key the step wrote, and the absence of every key it retired;
@@ -115,7 +117,7 @@ Almost every reader wants only "the value of each square". The grid is a regular
 
 15. **Access.** Files have no row-level security. Every route that reads one passes `require_project` and looks the digest up in that project's own folder, as tiles do today. A digest is validated and never used as a path.
 
-16. **Backups must include the folder.** The documented server backup covers Postgres and the two SQLite files, not the artifacts. Files never change, so a one-way copy of `grid/` to the same store is enough: `rclone copy` of new files every 30 minutes, encrypted with the passphrase of the Postgres backups. The store keeps removed files for ever, so a database restored to a past moment finds its files. A rule that expires objects by age cannot replace that: it counts from the upload, not from the removal. The restore drill fails when the store lacks a file the restored database names. A restore that lacks one falls under decision 12. Like the rest of that section, it stays off until the owner provisions the store.
+16. **Backups must include the folder.** The documented server backup covers Postgres and the two SQLite files, not the artifacts. Files never change, so a one-way copy to the same store is enough: `rclone copy` of new files every 30 minutes, encrypted with the passphrase of the Postgres backups. It takes `grid/`, and the map's records and scope masks from `rasters/`: without them a restored map has no grid layer, and no project asks for the run that writes them. The composites are not copied; the loaders make them. The copy deletes nothing, so the store keeps for good the files a project dropped, and those of a deleted project: a database restored to a past moment finds its files, and the store only grows. A rule that expires objects by age cannot replace that: it counts from the upload, not from the removal. The restore drill fetches the files the restored database names, and fails when the store lacks one. A restore that lacks one falls under decision 12. Like the rest of that section, it stays off until the owner provisions the store.
 
 17. **Scenarios.** Overrides apply to the values after they are read, with the overlay used now, and a scenario result on the grid is a layer like any other. A square added by a scenario is refused: the API offers no scenarios and no project holds one. The comparison view is computed in Python for the grid.
 
@@ -171,8 +173,7 @@ Almost every reader wants only "the value of each square". The grid is a regular
 - **The backup** against a real store. The copy, the restore and the refusal without a passphrase were tried with rclone on a local folder.
 - **A change of heat method, or of the grid, and back on a real city.** Tests cover the method both ways, and that a changed grid drops its layers; the other method needs other imagery.
 - **Canonical Mollweide grids.** Neither test city has one; rows and columns come from the same code.
-- **Tile time on real layers.** On a synthetic weighted layer of 171,988 random values, a busy Mac and zooms 9 to 14, the median cold tile takes 15 to 18 ms, against 16 to 19 ms for the old files on the same tiles. It is under 15 ms only from zoom 12. Random values do not compress; real ones do, so the files read are smaller.
-- **A changed grid after a run that fails in part.** No new results are then published, and the project reads as up to date with results of the old grid, which no reader shows. Decision 6 says it should ask for a run.
+- **Tile time on real layers.** On a synthetic weighted layer of 171,988 random values, a busy Mac and zooms 9 to 14, the median cold tile takes 15 to 18 ms, against 16 to 19 ms for the old files on the same tiles. By zoom, the median is 27 to 28 ms at zooms 8 to 10, and under 15 ms only from zoom 12. Random values do not compress; real ones do, so the files read are smaller.
 - **Zarr's failures** come partly from how the test replaced its folders; a transactional Zarr store was not tested.
 
 ## Gate
@@ -183,7 +184,7 @@ On real Las Palmas (both editions) and real Rome (Postgres), each against a run 
 2. **Region and area results:** equal to a relative 1e-12.
 3. **Map:** every in-scope square reads its stored value within one step, at two zooms; off-scope squares read no data.
 4. **Cost, Rome:** the grid layers of one run take at most 50 MB (about 72 layers), writing the heat layers at most 10 s, and the heat step's peak memory at most 2 GB.
-5. **Tiles:** the median cold render is at most 15 ms.
+5. **Tiles:** the median cold render is at most 15 ms. On the synthetic layer this holds only from zoom 12; below it a tile takes longer, as with the old files (see "Not proven yet").
 6. **Failure:** killing the process at each point between file and row leaves a project that opens, shows the previous values and completes when run again. A deleted file is rebuilt by the next run.
 7. **Nothing stale:** change the heat method and change it back; change the grid and change it back. The layers shown are always those of the current settings and grid.
 8. **No row of the grid:** after a run, `observation` and `indicator_result` hold none, and no square's attributes hold its population.
