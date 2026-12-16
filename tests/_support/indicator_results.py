@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 
 import numpy as np
 
+from ghsci.spatial.grid_file import STATE_OF
 from ghsci.storage.grid_layers import result_set_values
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -125,3 +126,13 @@ def stored_values(pb: Any, result_set: Any) -> dict[FeatureId, float | None]:
     if isinstance(result_set, UUID):
         result_set = pb.indicator_result.get_result_set(result_set)
     return result_set_values(pb, result_set, include_nulls=True)
+
+
+def stored_flags(pb: Any, result_set: Any) -> dict[FeatureId, str]:
+    """The quality flag of every square a result on the grid has a record for."""
+    flag_of = {state: flag for flag, state in STATE_OF.items()}
+    squares = pb.grid_layers._result_squares(result_set)
+    return {
+        fid: flag_of[state]
+        for fid, state in zip(squares.ids, squares.state.tolist(), strict=True)
+    }

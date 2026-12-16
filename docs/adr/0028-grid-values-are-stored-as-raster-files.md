@@ -45,7 +45,7 @@ Almost every reader wants only "the value of each square". The grid is a regular
    - **Format:** a tiled GeoTIFF in the grid's own CRS: 256 px blocks, DEFLATE, `PREDICTOR=3`, no overviews. It spans every current square of the grid, the buffer ring included. Rows and columns can be negative, so the raster starts at the smallest of each, as the map's files do now.
    - **Two float64 bands:**
      - **value**, exactly as computed, NaN where there is none;
-     - **state**, the `quality_flag`: 0 no record for this square, 1 `ok`, 2 `null`, 3 `low_coverage`, 4 `imputed`, 5 `interpolated`, 6 `suspect`. Today's data holds only `ok` and `null`, and only those two are written: a value an indicator puts outside its declared range, or found only by fallback, is stored as `ok` and the first is logged.
+     - **state**, the `quality_flag`: 0 no record for this square, 1 `ok`, 2 `null`, 3 `low_coverage`, 4 `imputed`, 5 `interpolated`, 6 `suspect`. An input holds only `ok` and `null`. A result keeps the flag its kernel gives, and `suspect` for a value outside the declared range of its indicator.
    - Both bands are float64 because a GeoTIFF has one data type. The sizes measured below include the state band.
    - **Numbers only.** No input or result on the grid holds text or JSON today. Writing one is an error.
 
@@ -64,7 +64,7 @@ Almost every reader wants only "the value of each square". The grid is a regular
    - GDAL raises nothing when the disk fills, so the staged file is read back and compared before the rename. A difference is an error, and nothing is published.
 
 5. **A square is found by its row and column; values travel with feature ids.**
-   - `GridIndex` holds the squares of the current grid: feature ids, rows, columns, the lattice and the raster's extent. Reading it from the grid's features takes 0.2 s for Rome. It is kept per grid digest.
+   - `GridIndex` holds the squares of the current grid: feature ids, rows, columns, the lattice and the raster's extent. Reading it from the grid's features takes 0.2 s for Rome. An open project keeps it while its grid stands: on DuckDB as long as the server runs, on Postgres for one run or one request, so a request that reads a layer pays for it once.
    - Row and column are present on every square and unique in both test cities. `cell_key` cannot serve: Rome's grid has none.
    - **A writer gives ids with its values,** and the store places them. Arrays in "the grid's order" are not accepted: a fresh grid and a reused one list their squares in different orders, so values could land on the wrong squares with no error.
    - **The grid digest** covers the lattice and every square's feature id, row and column. Loading the same grid again keeps it.
@@ -94,7 +94,7 @@ Almost every reader wants only "the value of each square". The grid is a regular
     - **What goes:** the float32 copies and the three-band weighted files.
     - **What replaces them:** publication writes a small immutable record per map layer, `{artifact root}/rasters/{key}.json`: the value layer's digest, the block rule, the population layer's digest for a weighted rule, and the key of the reporting-scope mask. The key is the digest of that record.
     - **The scope mask** is one `uint8` GeoTIFF per grid and scope, in the same folder, 1 inside. It is keyed by `scope_digest`, as now, so building a URL does not read every containment edge.
-    - The tile route reads the record and the files it names, and needs no database, so the map still draws during a run. Off-scope squares and states other than `ok` read as no data, as now.
+    - The tile route reads the record and the files it names, and needs no database, so the map still draws during a run. Off-scope squares and states 0 and 2 read as no data. A value with any other flag is drawn, as now.
     - Composites keep their hard links, and URLs and TileJSON keep their shape.
 
 12. **A missing or outdated layer is "not computed", in every reader.**

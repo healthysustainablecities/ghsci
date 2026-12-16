@@ -81,7 +81,7 @@ def test_batch_path_snaps_and_flags() -> None:
 
 def test_intermediate_values_are_snapped() -> None:
     row = _row(OVER)
-    assert intermediate_values(_spec(), [row])[row.feature_id] == 100.0
+    assert intermediate_values(_spec(), [row]) == ({row.feature_id: 100.0}, {})
 
 
 def test_digest_describes_the_snapped_stored_rows() -> None:

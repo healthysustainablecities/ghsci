@@ -75,6 +75,7 @@ from ghsci.storage.ids import (
     new_row_id,
 )
 from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
+from ghsci.storage.interfaces.observation import QualityFlag
 
 _log = logging.getLogger("ghsci.indicators.worker")
 
@@ -101,9 +102,10 @@ def _values_from_kernel_output(
     spec: IndicatorSpec,
     result_set_id: IndicatorResultSetId,
     kernel_rows: IndicatorResultBatch | list[Any],
-) -> dict[Any, float | None]:
-    """The values of a result that stores no rows: a compute intermediate, or a
-    result on the grid, whose values are a layer.
+) -> tuple[dict[FeatureId, float | None], dict[FeatureId, QualityFlag]]:
+    """The values of a result that stores no rows, and the flag of each that is not
+    ``ok``: a compute intermediate, or a result on the grid, whose values and flags
+    are a layer.
 
     Both branches apply the ``_result_writer`` checks the row path does,
     so the declared-contract checks (numeric shape, finiteness, integrality)
@@ -123,8 +125,14 @@ def _values_from_kernel_output(
                 None if null else value
                 for null, value in zip(kernel_rows.nulls, values, strict=True)
             ]
-        result: dict[Any, float | None] = {}
-        for feature_id, value in zip(persisted.feature_ids, values, strict=True):
+        flag_of = persisted.quality_flags
+        if isinstance(flag_of, str):
+            flag_of = [flag_of] * len(values)
+        result: dict[FeatureId, float | None] = {}
+        flags: dict[FeatureId, QualityFlag] = {}
+        for feature_id, value, flag in zip(
+            persisted.feature_ids, values, flag_of, strict=True
+        ):
             fid = FeatureId(
                 feature_id if isinstance(feature_id, UUID) else UUID(str(feature_id))
             )
@@ -133,7 +141,9 @@ def _values_from_kernel_output(
                     f"indicator {spec.slug!r}: duplicate feature_id={fid}"
                 )
             result[fid] = value
-        return result
+            if value is not None and flag != "ok":
+                flags[fid] = flag
+        return result, flags
     return intermediate_values(spec, kernel_rows)
 
 
@@ -233,7 +243,7 @@ class IndicatorWorker:
         policy = resolve_methodology(methodology)
         self._ephemeral.put_thunk(
             result.id,
-            lambda: self._recompute_values(
+            lambda: self._recompute_values(  # its flags are not kept
                 spec,
                 kernel,
                 params,
@@ -244,7 +254,7 @@ class IndicatorWorker:
                 unavailable_upstreams=unavailable_upstreams,
                 policy=policy,
                 upstream_result_sets=upstream_result_sets,
-            ),
+            )[0],
         )
 
     def run_indicator(
@@ -490,7 +500,7 @@ class IndicatorWorker:
                         scenario_id=scenario_id,
                     )
                 if spec.result_grain == "grid_cell":
-                    values = _values_from_kernel_output(spec, rs.id, kernel_rows)
+                    values, flags = _values_from_kernel_output(spec, rs.id, kernel_rows)
                     return self._backend.indicator_result.complete_result_set(
                         rs.id,
                         status="succeeded",
@@ -498,7 +508,9 @@ class IndicatorWorker:
                         lineage_json=completion_lineage,
                         # A kernel that found nothing has no values to store.
                         grid_layer=self._backend.grid_layers.put_result(
-                            list(values), np.array(list(values.values()), dtype=float)
+                            list(values),
+                            np.array(list(values.values()), dtype=float),
+                            flags,
                         )
                         if values
                         else None,
@@ -618,7 +630,7 @@ class IndicatorWorker:
 
         The set stays published meanwhile: a failure here leaves every reader saying
         that the layer is missing, and the next run tries again."""
-        values = self._recompute_values(
+        values, flags = self._recompute_values(
             spec,
             kernel,
             params,
@@ -628,7 +640,7 @@ class IndicatorWorker:
             **run,
         )
         digest, _ = self._backend.grid_layers.put_result(
-            list(values), np.array(list(values.values()), dtype=float)
+            list(values), np.array(list(values.values()), dtype=float), flags
         )
         return bool(digest == result.grid_layer_digest)
 
@@ -650,7 +662,7 @@ class IndicatorWorker:
         lineage ledger all keep working. Only ``curated.indicator_result``
         stays empty, and the lineage says so.
         """
-        values = _values_from_kernel_output(spec, result_set_id, kernel_rows)
+        values, _ = _values_from_kernel_output(spec, result_set_id, kernel_rows)
         self._validate_intermediate_features(spec, values, scenario_id=scenario_id)
         self._ephemeral.put(result_set_id, values)
         recorder = current_task_performance()
@@ -684,7 +696,7 @@ class IndicatorWorker:
         unavailable_upstreams: set[str] | None,
         policy: MethodologyPolicy,
         upstream_result_sets: Mapping[str, IndicatorResultSetId] | None,
-    ) -> dict[Any, float | None]:
+    ) -> tuple[dict[FeatureId, float | None], dict[FeatureId, QualityFlag]]:
         """Re-run the kernel of a set that stands: a reused intermediate a consumer
         needs, or a grid result whose file is gone.
 
@@ -717,9 +729,9 @@ class IndicatorWorker:
             methodology_policy=policy,
         )
         kernel_rows, _mode = self._run_kernel(spec, kernel, ctx, resolved, params)
-        values = _values_from_kernel_output(spec, result_set_id, kernel_rows)
+        values, flags = _values_from_kernel_output(spec, result_set_id, kernel_rows)
         self._validate_intermediate_features(spec, values, scenario_id=scenario_id)
-        return values
+        return values, flags
 
     def _validate_intermediate_features(
         self,

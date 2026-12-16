@@ -298,11 +298,10 @@ def test_explicit_batch_metadata_and_null_mask_are_validated():
     batch = IndicatorResultBatch(
         feature_ids=[FeatureId(uuid4())], values=[True], nulls=[True]
     )
-    assert list(
-        _values_from_kernel_output(
-            numeric_spec(), IndicatorResultSetId(uuid4()), batch
-        ).values()
-    ) == [None]
+    values, flags = _values_from_kernel_output(
+        numeric_spec(), IndicatorResultSetId(uuid4()), batch
+    )
+    assert (list(values.values()), flags) == ([None], {})
 
 
 def test_missing_scientific_resource_fails_closed():

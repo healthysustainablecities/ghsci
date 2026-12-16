@@ -45,7 +45,7 @@ from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.grid import LATTICE, write_layer
-from tests._support.indicator_results import stored_values
+from tests._support.indicator_results import stored_flags, stored_values
 
 # A simple square polygon (2 m x 2 m) for grid_cell test fixtures.
 _SQUARE_WKB = "010300000001000000050000000000000000000000000000000000000000000000000000000000000000000040000000000000004000000000000000400000000000000040000000000000000000000000000000000000000000000000"
@@ -507,11 +507,11 @@ def test_worker_failure_records_structured_lineage(
     }
 
 
-def test_worker_warns_of_out_of_range_values_instead_of_failing_the_run(
+def test_worker_flags_out_of_range_values_instead_of_failing_the_run(
     project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A value outside the declared range is stored and logged, not raised.
+    """A value outside the declared range is stored as ``suspect``, not raised.
 
     A whole-city run must not die because one cell lands just outside a bound."""
     backend, project_id, snap_id = project_backend
@@ -556,6 +556,7 @@ def test_worker_warns_of_out_of_range_values_instead_of_failing_the_run(
 
     assert rs.status == "succeeded"
     assert stored_values(backend, rs) == {grids[0].id: 2.0}
+    assert stored_flags(backend, rs) == {grids[0].id: "suspect"}
     assert "m10test_invalid_output" in caplog.text
 
 

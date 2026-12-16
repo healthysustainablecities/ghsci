@@ -167,8 +167,8 @@ Where:
 - `IndicatorResultBatch` is the typed dense numeric/integer shape: aligned
   feature-ID and value arrays plus shared quality, confidence, and lineage.
   The worker assigns either shape to the same durable `indicator_result` value
-  columns, or to a grid layer, which keeps the value and whether it is null, and
-  no quality flag, confidence or lineage of its own.
+  columns, or to a grid layer, which keeps the value and its quality flag, and no
+  confidence or lineage of its own.
 
 Kernel rules:
 

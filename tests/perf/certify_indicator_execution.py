@@ -71,7 +71,12 @@ from ghsci.storage.duckdb.migrations import MigrationRunner
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, TaskId
 from tests._support.grid import LATTICE, write_layer
-from tests._support.indicator_results import complete_on_grid, open_set
+from tests._support.indicator_results import (
+    complete_on_grid,
+    open_set,
+    stored_flags,
+    stored_values,
+)
 
 REPORT_SCHEMA_VERSION = 1
 REFERENCE_COMMIT = "e99c30e1eefb9ab7a2fb63bc99f3e44eab033cf5"
@@ -490,10 +495,10 @@ def _seed_postgres_fixture(fixture: Path, *, scale: Scale) -> dict[str, Any]:
 def _layer_rows(pb: Any, result_set: Any) -> list[tuple[Any, ...]]:
     """A result on the grid in the shape of the raw rows below."""
     unit = indicator_registry.get_spec(result_set.indicator_slug).unit
-    values = pb.grid_layers.result_values(result_set, include_nulls=True)
+    flags = stored_flags(pb, result_set)
+    values = stored_values(pb, result_set)
     return [
-        (str(fid), "numeric", value, None, None, unit)
-        + ("null" if value is None else "ok", None, "ok")
+        (str(fid), "numeric", value, None, None, unit, flags[fid], None, "ok")
         for fid, value in sorted(values.items(), key=lambda item: str(item[0]))
     ]
 

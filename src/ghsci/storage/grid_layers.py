@@ -4,7 +4,8 @@ the records (``GridRecords``)."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable, Sequence
+import math
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from operator import attrgetter
 from pathlib import Path
@@ -29,6 +30,7 @@ from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultRepository,
     IndicatorResultSetRow,
 )
+from ghsci.storage.interfaces.observation import QualityFlag
 from ghsci.storage.interfaces.serving import ServingComparisonRow
 
 if TYPE_CHECKING:
@@ -41,8 +43,9 @@ _GRID = "grid_cell"
 
 @dataclass(frozen=True)
 class GridLayerWrite:
-    """One value per square, by feature id, in any order. A NaN is a null; a square
-    not named has no record."""
+    """One value per square, by feature id, in any order. A NaN is a null, and every
+    other value ``ok``: no input has another flag. A square not named has no
+    record."""
 
     attribute_key: str
     unit: str | None
@@ -99,6 +102,22 @@ class _GridIndex:
     window: GridWindow
 
 
+class _Squares(NamedTuple):
+    """The squares a layer has a record for: each one's value, NaN for a null, and
+    its state."""
+
+    ids: list[FeatureId]
+    value: np.ndarray
+    state: np.ndarray
+
+    def values(self, *, include_nulls: bool) -> dict[FeatureId, float | None]:
+        return {
+            fid: None if math.isnan(value) else value
+            for fid, value in zip(self.ids, self.value.tolist(), strict=True)
+            if include_nulls or not math.isnan(value)
+        }
+
+
 class GridLayers:
     """The grid layers of one project. ``directory`` holds the files; ``None`` for a
     handle built without a deployment, which has none."""
@@ -136,7 +155,7 @@ class GridLayers:
     def put(self, write: GridLayerWrite) -> None:
         """Store a layer: the file, then its row. The same content and facts leave
         both as they are."""
-        digest, grid = self._store(write.feature_ids, write.values)
+        digest, grid = self.put_result(write.feature_ids, write.values)
         row = GridInputRow(
             attribute_key=write.attribute_key,
             digest=digest,
@@ -155,18 +174,16 @@ class GridLayers:
         self._records.put_input(row)
 
     def put_result(
-        self, feature_ids: Sequence[FeatureId], values: np.ndarray
+        self,
+        feature_ids: Sequence[FeatureId],
+        values: np.ndarray,
+        flags: Mapping[FeatureId, QualityFlag] | None = None,
     ) -> tuple[str, str]:
-        """Store an indicator's values, given as in ``GridLayerWrite``. Returns the
-        digests of the layer and of its grid, for ``complete_result_set``: until the
-        set names the file, it is one ``prune`` removes."""
-        return self._store(feature_ids, values)
+        """Write the file of an indicator's values, given as in ``GridLayerWrite``,
+        unless it is there. ``flags`` names the squares whose value is not ``ok``.
 
-    def _store(
-        self, feature_ids: Sequence[FeatureId], values: np.ndarray
-    ) -> tuple[str, str]:
-        """Write the file of ``values`` unless it is there; its digest and the
-        grid's."""
+        Returns the digests of the layer and of its grid, for ``complete_result_set``:
+        until the set names the file, it is one ``prune`` removes."""
         if self._directory is None:
             raise RuntimeError("this handle has no artifact folder for grid layers")
         index = self._current_index()
@@ -174,7 +191,7 @@ class GridLayers:
             raise ValueError(
                 "the project has no grid, or its squares changed after it was recorded"
             )
-        value, state = _place(feature_ids, values, index)
+        value, state = _place(feature_ids, values, flags or {}, index)
         digest = layer_digest(index.digest, value, state)
         path = self._directory / f"{digest}.tif"
         if not path.is_file():
@@ -222,7 +239,9 @@ class GridLayers:
         """Each square's value; the squares with a null too, as ``None``, when asked.
         Raises ``GridLayerUnavailable`` when there is no current layer, or its file
         cannot be read."""
+        return self._input_squares(key).values(include_nulls=include_nulls)
 
+    def _input_squares(self, key: str) -> _Squares:
         def layer() -> tuple[str, str] | None:
             row = self._layer(key)
             return None if row is None else (row.digest, row.grid_digest)
@@ -232,7 +251,6 @@ class GridLayers:
             f"the grid layer {key!r}",
             "data preparation",
             {"attribute_key": key},
-            include_nulls=include_nulls,
         )
 
     def readable(
@@ -252,6 +270,9 @@ class GridLayers:
         self, result_set: IndicatorResultSetRow, *, include_nulls: bool = False
     ) -> dict[FeatureId, float | None]:
         """The values of a result on the grid, read as ``values`` reads an input's."""
+        return self._result_squares(result_set).values(include_nulls=include_nulls)
+
+    def _result_squares(self, result_set: IndicatorResultSetRow) -> _Squares:
         digest, grid = result_set.grid_layer_digest, result_set.grid_digest
 
         def layer() -> tuple[str, str] | None:
@@ -264,7 +285,6 @@ class GridLayers:
             f"the result of {result_set.indicator_slug!r} on the grid",
             "the analysis",
             {"indicator_slug": result_set.indicator_slug},
-            include_nulls=include_nulls,
         )
 
     def _read(
@@ -273,10 +293,8 @@ class GridLayers:
         name: str,
         again: str,
         context: dict[str, Any],
-        *,
-        include_nulls: bool,
-    ) -> dict[FeatureId, float | None]:
-        """The values of the layer ``layer`` finds, by its digest and its grid's.
+    ) -> _Squares:
+        """The squares of the layer ``layer`` finds, by its digest and its grid's.
         ``name`` and ``again``, the run that makes it, word the error."""
         unreadable: OSError | None = None
         # Twice: a writer may replace the grid or the layer between the reads.
@@ -293,15 +311,13 @@ class GridLayers:
             except OSError as exc:
                 unreadable = exc if path.is_file() else None
                 continue
-            found = value[index.rows, index.cols]
-            null = np.isnan(found)
-            wanted = state[index.rows, index.cols] != 0
-            if not include_nulls:
-                wanted &= ~null
-            return {
-                index.ids[i]: None if null[i] else float(found[i])
-                for i in np.flatnonzero(wanted)
-            }
+            found = state[index.rows, index.cols]
+            at = np.flatnonzero(found)
+            return _Squares(
+                [index.ids[i] for i in at],
+                value[index.rows[at], index.cols[at]],
+                found[at],
+            )
         if unreadable is None:
             why = f"{name} is not computed for the current grid"
         else:
@@ -317,22 +333,23 @@ class GridLayers:
         ``values`` does."""
         import pyarrow as pa
 
-        values = self.values(key, include_nulls=True)
+        squares = self._input_squares(key)
         row = self.input(key)
-        assert row is not None  # its values were just read
-        n = len(values)
+        assert row is not None  # its squares were just read
+        n = len(squares.ids)
+        flag_of = {state: flag for flag, state in STATE_OF.items()}
         text = pa.string()
         return pa.table(
             {
-                "feature_id": pa.array([str(fid) for fid in values], text),
+                "feature_id": pa.array([str(fid) for fid in squares.ids], text),
                 "attribute_key": pa.array([key] * n, text),
                 "value_type": pa.array(["numeric"] * n, text),
-                "value_numeric": pa.array(values.values(), pa.float64()),
+                "value_numeric": pa.array(squares.value, from_pandas=True),
                 "value_text": pa.nulls(n, text),
                 "value_json": pa.nulls(n, text),
                 "unit": pa.array([row.unit] * n, text),
                 "quality_flag": pa.array(
-                    ["null" if v is None else "ok" for v in values.values()], text
+                    [flag_of[state] for state in squares.state.tolist()], text
                 ),
             }
         )
@@ -475,7 +492,10 @@ def compare_grid_results(
 
 
 def _place(
-    ids: Sequence[FeatureId], values: np.ndarray, index: _GridIndex
+    ids: Sequence[FeatureId],
+    values: np.ndarray,
+    flags: Mapping[FeatureId, QualityFlag],
+    index: _GridIndex,
 ) -> tuple[np.ndarray, np.ndarray]:
     """The value and state rasters, each value on the square of its id."""
     values = np.asarray(values, dtype=np.float64)
@@ -495,4 +515,9 @@ def _place(
     where = index.rows[at], index.cols[at]
     value[where] = values
     state[where] = np.where(np.isnan(values), STATE_OF["null"], STATE_OF["ok"])
+    for fid, flag in flags.items():
+        square = index.rows[position[fid]], index.cols[position[fid]]
+        if math.isnan(value[square]) or flag == "null":
+            raise ValueError(f"{fid} is flagged {flag!r}, which needs a value")
+        state[square] = STATE_OF[flag]
     return value, state
