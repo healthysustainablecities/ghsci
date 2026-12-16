@@ -1378,9 +1378,9 @@ class Orchestrator:
                                 "completed indicator task references an incompatible "
                                 f"result set: {slug} ({resumed.id})"
                             )
-                        # Without its values (a grid layer lost since, and the
-                        # set then retired) the indicator is computed again below;
-                        # its task stays the succeeded one.
+                        # Without its values (its grid layer lost since) the
+                        # indicator is computed again below; its task stays the
+                        # succeeded one.
                         if (
                             resumed.status == "succeeded"
                             and self._project.grid_layers.readable([resumed])

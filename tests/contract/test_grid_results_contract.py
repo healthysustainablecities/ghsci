@@ -257,17 +257,46 @@ def test_a_failed_layer_write_leaves_no_succeeded_result(
     assert backend.grid_layers.result_values(result) == {a: 2.0}
 
 
-def test_a_reused_result_needs_its_file(
+def test_a_lost_file_is_written_again_for_the_same_result(
     backend: Any, directory: Path, run: Any
 ) -> None:
     a, *_ = write_grid(backend, CELLS).values()
     first = run([(a, 2.0)])
     (directory / f"{first.grid_layer_digest}.tif").unlink()
 
-    second = run([(a, 2.0)])
+    assert run([(a, 2.0)]) == first
+    assert backend.grid_layers.result_values(first) == {a: 2.0}
+
+
+def test_a_lost_result_that_comes_out_otherwise_is_replaced(
+    backend: Any, directory: Path, run: Any
+) -> None:
+    a, *_ = write_grid(backend, CELLS).values()
+    first = run([(a, 2.0)])
+    (directory / f"{first.grid_layer_digest}.tif").unlink()
+
+    second = run([(a, 3.0)])
 
     assert second.id != first.id
-    assert backend.grid_layers.result_values(second) == {a: 2.0}
+    assert backend.grid_layers.result_values(second) == {a: 3.0}
     lost = backend.indicator_result.get_result_set(first.id)
     assert lost.status == "failed"
     assert lost.lineage_json["reason"] == "grid_layer_unavailable_recomputed"
+
+
+def test_a_lost_result_stands_until_its_file_is_back(
+    backend: Any, directory: Path, run: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, *_ = write_grid(backend, CELLS).values()
+    first = run([(a, 2.0)])
+    (directory / f"{first.grid_layer_digest}.tif").unlink()
+
+    def full(*_: Any) -> None:
+        raise OSError("is the disk full?")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(grid_layers, "write_grid_file", full)
+        with pytest.raises(OSError, match="disk"):
+            run([(a, 2.0)])
+
+    assert backend.indicator_result.get_result_set(first.id) == first

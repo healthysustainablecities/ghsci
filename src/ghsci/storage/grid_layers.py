@@ -204,10 +204,11 @@ class GridLayers:
         return [self._directory / f"{digest}.tif" for digest in digests]
 
     def result_files(self, result_sets: Iterable[IndicatorResultSetRow]) -> list[Path]:
-        """The file of every one of ``result_sets`` whose layer can be read."""
+        """The file every one of ``result_sets`` names, there or not: one that is gone
+        must leave the phase that records it out of date."""
         if self._directory is None:
             return []
-        digests = {s.grid_layer_digest for s in self.readable(result_sets)}
+        digests = {s.grid_layer_digest for s in result_sets}
         return [self._directory / f"{digest}.tif" for digest in digests - {None}]
 
     def keys(self) -> list[str]:

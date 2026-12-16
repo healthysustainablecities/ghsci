@@ -20,11 +20,13 @@ from fastapi.testclient import TestClient
 
 import ghsci.loaders.builtins.urban_heat  # noqa: F401 - before the registry is set aside
 from ghsci.api import create_app_from_deployment
+from ghsci.indicators import IndicatorWorker
 from ghsci.loaders import CuratedWriteBatch, LoaderContext, source_loader
 from ghsci.orchestration.resolver import ResolvedApplyArgs
 from ghsci.settings import RegionFromBounds
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.spatial.snapshots import published_result_sets
+from ghsci.storage import grid_layers
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_population_source, make_project_config
 from tests._support.backends import CONTRACT_BACKENDS, POSTGRES_DSN_ENV
@@ -306,15 +308,11 @@ def test_a_lost_result_file_is_computed_again(server: Server, chain: Chain) -> N
         backend = client.app.state.backend  # type: ignore[attr-defined]
         project = backend.open_project_backend(ProjectId(UUID(pid)))
 
-        def published() -> Any:
-            [current] = [
-                s
-                for s in published_result_sets(project)
-                if s.indicator_slug == "population_per_sqkm"
-            ]
-            return current
-
-        before = published()
+        [before] = [
+            s
+            for s in published_result_sets(project)
+            if s.indicator_slug == "population_per_sqkm"
+        ]
         values = project.grid_layers.result_values(before)
         assert values
         [file] = [f for f in _files(server, pid) if f.stem == before.grid_layer_digest]
@@ -323,8 +321,54 @@ def test_a_lost_result_file_is_computed_again(server: Server, chain: Chain) -> N
         assert _freshness(client, pid) == {DATA: "current", INDICATORS: "stale"}
         assert _ordinary_run(client, pid) == [INDICATORS]
 
-        assert published().id != before.id
-        assert project.grid_layers.result_values(published()) == values
+        # The same values: nothing was withdrawn to make the file again.
+        assert before in published_result_sets(project)
+        assert project.grid_layers.result_values(before) == values
+        assert _freshness(client, pid) == CURRENT
+        assert _ordinary_run(client, pid) == []
+
+
+@pytest.mark.parametrize("failing", ["another indicator", "the layer's write"])
+def test_a_lost_result_comes_back_when_a_run_goes_badly(
+    server: Server, chain: Chain, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """A failed indicator is a warning, so the phase succeeds and nothing new is
+    published. The lost result must not be withdrawn, nor its absence forgotten."""
+    slug = "population_per_sqkm"
+    with server.open() as client:
+        pid = _new_project(client, server.home)
+        _ordinary_run(client, pid)
+        result = _listed(client, pid, slug)["result_set_id"]
+        backend = client.app.state.backend  # type: ignore[attr-defined]
+        project = backend.open_project_backend(ProjectId(UUID(pid)))
+        lost = project.indicator_result.get_result_set(UUID(result)).grid_layer_digest
+        [file] = [f for f in _files(server, pid) if f.stem == lost]
+        file.unlink()
+
+        with monkeypatch.context() as patched:
+            if failing == "another indicator":
+                run = IndicatorWorker.run_indicator
+
+                def broken(self: Any, slug: str, **options: Any) -> Any:
+                    if slug == "region_population":
+                        raise RuntimeError("a bug")
+                    return run(self, slug, **options)
+
+                patched.setattr(IndicatorWorker, "run_indicator", broken)
+            else:
+
+                def full(*_: Any) -> None:
+                    raise OSError("is the disk full?")
+
+                patched.setattr(grid_layers, "write_grid_file", full)
+            assert _ordinary_run(client, pid) == [INDICATORS]
+
+        if failing == "the layer's write":
+            assert not _listed(client, pid, slug)["computed"]
+            assert _freshness(client, pid) == {DATA: "current", INDICATORS: "stale"}
+            assert _ordinary_run(client, pid) == [INDICATORS]
+        assert file.is_file()
+        assert _listed(client, pid, slug)["result_set_id"] == result
         assert _freshness(client, pid) == CURRENT
         assert _ordinary_run(client, pid) == []
 

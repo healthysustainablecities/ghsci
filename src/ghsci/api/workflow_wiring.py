@@ -26,7 +26,6 @@ from ghsci.launch.run_launcher import should_use_worker
 from ghsci.orchestration.resource_budget import ApplyAdmission
 from ghsci.redaction import Redactor
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.spatial.snapshots import published_result_sets
 from ghsci.storage import project_lease
 from ghsci.storage.duckdb.backend import _resolve_project_path
 from ghsci.storage.ids import ProjectId, ScenarioId
@@ -122,6 +121,7 @@ def install_workflow(
     from ghsci.workflow.launchers import make_launcher
     from ghsci.workflow.phase_thunks import (
         PhaseAlreadyFailedError,
+        _config_for,
         data_preparation_thunks,
         indicator_thunks,
         report_thunks,
@@ -269,22 +269,24 @@ def install_workflow(
         try:
             manifest = None
             if phase.phase_key in WRITES_FILES:
+                project_id = ProjectId(UUID(workflow.project_id))
                 project = _project_backend(workflow.project_id)
-                layers = project.grid_layers
-                manifest = artifact_files(
-                    layers.files()
-                    if phase.phase_key == "data_preparation"
-                    else layers.result_files(
-                        published_result_sets(
-                            project,
-                            ScenarioId(UUID(workflow.scenario_id))
+                if phase.phase_key == "data_preparation":
+                    files = project.grid_layers.files()
+                else:
+                    # Those of the travel mode the run was of: another mode's lost
+                    # file comes back only with a run of that mode.
+                    config = _config_for(control_plane, workflow, project_id)
+                    files = project.grid_layers.result_files(
+                        project.indicator_result.current_succeeded_sets_by_slug(
+                            network_mode=config.street_network.profile,
+                            scenario_id=ScenarioId(UUID(workflow.scenario_id))
                             if workflow.scenario_id
                             else None,
-                        )
-                    ),
-                    ProjectLifecycle(deployment).artifacts_dir(
-                        ProjectId(UUID(workflow.project_id))
-                    ),
+                        ).values()
+                    )
+                manifest = artifact_files(
+                    files, ProjectLifecycle(deployment).artifacts_dir(project_id)
                 )
             output = publisher.publish(
                 phase,
