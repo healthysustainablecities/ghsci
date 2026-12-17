@@ -24,6 +24,7 @@ describe('oauthFailureMessage', () => {
 			'domain_not_allowed',
 			'invite_required',
 			'invite_email_mismatch',
+			'not_approved',
 			'account_disabled'
 		];
 		for (const slug of slugs) {
@@ -53,5 +54,16 @@ describe('oauthFailureMessage', () => {
 		// again" is a wrong explanation when an administrator reissued the
 		// invitation — retrying then fails identically, forever.
 		expect(oauthFailureMessage('invalid_state')).toMatch(/reissued/);
+	});
+
+	test('not_approved names the fix, with a GitHub addendum only for GitHub', () => {
+		const base =
+			"The account you chose isn't approved for this portal. Sign in again and pick the " +
+			'account with the email address your invitation was sent to.';
+		expect(oauthFailureMessage('not_approved')).toBe(base);
+		expect(oauthFailureMessage('not_approved', 'google')).toBe(base);
+		expect(oauthFailureMessage('not_approved', 'github')).toBe(
+			base + ' On GitHub, that address must be your primary verified email.'
+		);
 	});
 });

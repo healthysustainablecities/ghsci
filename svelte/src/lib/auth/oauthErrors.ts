@@ -26,6 +26,9 @@ const MESSAGES: Record<string, string> = {
 	invite_email_mismatch:
 		'That invitation is for a different email address. Sign in with the account ' +
 		'it was sent to, or accept the invitation with a password instead.',
+	not_approved:
+		"The account you chose isn't approved for this portal. Sign in again and pick the " +
+		'account with the email address your invitation was sent to.',
 	domain_not_allowed: 'Accounts on that email domain are not permitted here.',
 	no_verified_email:
 		'Your provider did not share a verified email address. Verify your address ' +
@@ -46,7 +49,13 @@ const MESSAGES: Record<string, string> = {
 	invalid_id_token: 'The sign-in provider returned something this deployment could not verify.'
 };
 
-export function oauthFailureMessage(slug: string | null | undefined): string | null {
+const GITHUB_PRIMARY = ' On GitHub, that address must be your primary verified email.';
+
+export function oauthFailureMessage(
+	slug: string | null | undefined,
+	provider?: string | null
+): string | null {
 	if (!slug) return null;
-	return MESSAGES[slug] ?? 'That sign-in could not be completed. Try again.';
+	const message = MESSAGES[slug] ?? 'That sign-in could not be completed. Try again.';
+	return slug === 'not_approved' && provider === 'github' ? message + GITHUB_PRIMARY : message;
 }

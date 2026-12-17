@@ -47,12 +47,14 @@ def _invite(
     accepted: bool = False,
     revoked: bool = False,
     expired: bool = False,
+    role: str = "member",
+    purpose: str = "invite",
 ) -> AuthInvite:
     return AuthInvite(
         id=AuthInviteId(uuid.uuid4()),
         email_normalized=email,
-        role="member",
-        purpose="invite",
+        role=role,  # type: ignore[arg-type]
+        purpose=purpose,  # type: ignore[arg-type]
         created_at=_NOW - timedelta(days=1),
         expires_at=_NOW - timedelta(hours=1) if expired else _NOW + timedelta(days=6),
         accepted_at=_NOW if accepted else None,
@@ -128,7 +130,73 @@ def test_invite_for_a_different_address_cannot_be_redeemed() -> None:
 def test_no_invite_or_a_dead_one_does_not_create(state: str | None) -> None:
     invite = state and _invite("new@x.it", **{state: True})  # type: ignore[arg-type]
     decision = decide(_identity("new@x.it"), _ctx(invite=invite), now=_NOW)
-    assert isinstance(decision, Refuse) and decision.code == "invite_required"
+    # No link at all is "not approved"; a dead link keeps its own code.
+    expected = "not_approved" if state is None else "invite_required"
+    assert isinstance(decision, Refuse) and decision.code == expected
+
+
+# --- approvals: a live member invitation matched by verified email --
+
+
+def test_approval_creates_member_without_a_link() -> None:
+    approval = _invite("new@x.it")
+    decision = decide(_identity("new@x.it"), _ctx(approval=approval), now=_NOW)
+    assert decision == CreateFromInvite(approval.id, "new@x.it", via_approval=True)
+
+
+def test_stale_link_falls_back_to_approval() -> None:
+    approval = _invite("new@x.it")
+    decision = decide(
+        _identity("new@x.it"),
+        _ctx(invite=_invite("new@x.it", expired=True), approval=approval),
+        now=_NOW,
+    )
+    assert decision == CreateFromInvite(approval.id, "new@x.it", via_approval=True)
+
+
+def test_mismatched_link_falls_back_to_approval() -> None:
+    approval = _invite("new@x.it")
+    decision = decide(
+        _identity("new@x.it"),
+        _ctx(invite=_invite("other@x.it"), approval=approval),
+        now=_NOW,
+    )
+    assert decision == CreateFromInvite(approval.id, "new@x.it", via_approval=True)
+
+
+@pytest.mark.parametrize(
+    "approval",
+    [
+        _invite("new@x.it", expired=True),
+        _invite("new@x.it", revoked=True),
+        _invite("new@x.it", accepted=True),
+        _invite("new@x.it", role="admin"),
+        _invite("new@x.it", purpose="account_recovery"),
+        _invite("other@x.it"),
+    ],
+    ids=["expired", "revoked", "accepted", "admin", "recovery", "other_email"],
+)
+def test_unusable_approval_is_refused(approval: AuthInvite) -> None:
+    decision = decide(_identity("new@x.it"), _ctx(approval=approval), now=_NOW)
+    assert isinstance(decision, Refuse) and decision.code == "not_approved"
+
+
+def test_link_refusal_codes_unchanged_without_approval() -> None:
+    stale = decide(
+        _identity("new@x.it"),
+        _ctx(invite=_invite("new@x.it", expired=True)),
+        now=_NOW,
+    )
+    assert isinstance(stale, Refuse) and stale.code == "invite_required"
+    mismatch = decide(
+        _identity("new@x.it"), _ctx(invite=_invite("other@x.it")), now=_NOW
+    )
+    assert isinstance(mismatch, Refuse) and mismatch.code == "invite_email_mismatch"
+
+
+def test_unverified_email_refused_before_approval() -> None:
+    decision = decide(_identity(None), _ctx(approval=_invite("new@x.it")), now=_NOW)
+    assert isinstance(decision, Refuse) and decision.code == "no_verified_email"
 
 
 # --- rule 6: domain allowlist ----------------------------------------

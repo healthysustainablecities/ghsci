@@ -12,6 +12,7 @@ test rather than stubbed out.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -28,9 +29,10 @@ from pydantic import SecretStr
 
 from ghsci.api.app import create_app
 from ghsci.api.docs_app import documentation_auth_settings
-from ghsci.auth.oauth import OAuthService, ProviderMetadata
+from ghsci.auth.oauth import GOOGLE, OAuthService, ProviderMetadata
 from ghsci.auth.passwords import hash_token
 from ghsci.storage.ids import AuthInviteId
+from ghsci.storage.interfaces.identity import InvitePurpose, UserRole
 from ghsci.storage.sqlite.auth_store import AuthStore
 from ghsci.storage.sqlite.repositories.identity import SqliteIdentityRepository
 from tests._support.duckdb_backend import duckdb_backend
@@ -119,6 +121,7 @@ def harness(tmp_path: Path) -> Iterator[tuple[TestClient, StubState, AuthStore]]
             scopes="openid email profile",
             issuer=_ISSUER,
             jwks_url="http://stub/jwks",
+            extra_authorize_params=GOOGLE.extra_authorize_params,
         ),
         "github": ProviderMetadata(
             name="github",
@@ -189,19 +192,34 @@ def _callback(
     )
 
 
-def _seed_invite(store: AuthStore, email: str, token: str) -> None:
+def _seed_invite(
+    store: AuthStore,
+    email: str,
+    token: str,
+    *,
+    role: UserRole = "member",
+    purpose: InvitePurpose = "invite",
+    expires_in: timedelta = timedelta(days=7),
+) -> AuthInviteId:
     now = datetime.now(UTC)
+    invite_id = AuthInviteId(uuid.uuid4())
     with store.repository() as repo:
         repo.create_invite(
-            invite_id=AuthInviteId(uuid.uuid4()),
+            invite_id=invite_id,
             email_normalized=email,
             token_hash=hash_token(token),
-            role="member",
-            purpose="invite",
+            role=role,
+            purpose=purpose,
             invited_by=None,
             created_at=now,
-            expires_at=now + timedelta(days=7),
+            expires_at=now + expires_in,
         )
+    return invite_id
+
+
+def _users_with_email(store: AuthStore, email: str) -> int:
+    with store.repository() as repo:
+        return sum(1 for u in repo.list_users() if u.email_normalized == email)
 
 
 # --- capability + start ----------------------------------------------
@@ -359,7 +377,7 @@ def test_signup_without_an_invite_is_refused(
     client, state, _ = harness
     state.email = "stranger@x.it"
     refused = _callback(client, _start(client))
-    assert "error=invite_required" in refused.headers["location"]
+    assert "error=not_approved" in refused.headers["location"]
 
 
 def test_failed_invite_redemption_rolls_back_user_link_and_session(
@@ -420,3 +438,120 @@ def test_account_disabled_while_linking_rolls_back_the_provider_link(
         assert repo.get_user(user.id).status == "active"
         assert repo.get_oauth_account("google", state.subject) is None
     assert client.get("/api/v1/auth/me").status_code == 401
+
+
+# --- approved emails (sign in by verified address, no link) ------------
+
+
+def test_google_start_requests_account_selection(
+    harness: tuple[TestClient, StubState, AuthStore],
+) -> None:
+    # A colleague already signed into a personal Gmail must be asked which
+    # account to use, or a wrong silent pick lands on not_approved.
+    assert ("prompt", "select_account") in GOOGLE.extra_authorize_params
+    client, _, _ = harness
+    google = parse_qs(urlparse(_start(client).headers["location"]).query)
+    assert google["prompt"] == ["select_account"]
+    github = parse_qs(urlparse(_start(client, "github").headers["location"]).query)
+    assert "prompt" not in github
+
+
+def test_approved_email_signs_in_without_a_link(
+    harness: tuple[TestClient, StubState, AuthStore],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client, state, store = harness
+    state.email = "new@x.it"
+    invite_id = _seed_invite(store, "new@x.it", "tok")
+
+    with caplog.at_level(logging.INFO, logger="ghsci.auth.audit"):
+        done = _callback(client, _start(client))
+    callbacks = [
+        r.audit  # type: ignore[attr-defined]
+        for r in caplog.records
+        if getattr(r, "audit", {}).get("event") == "auth.oauth.callback"
+    ]
+    assert [c.get("via") for c in callbacks] == ["approved_email"]
+    assert [c.get("target_id") for c in callbacks] == [str(invite_id)]
+    assert done.status_code == 302 and done.headers["location"] == "/"
+    me = client.get("/api/v1/auth/me").json()
+    assert me["email"] == "new@x.it" and me["role"] == "member"
+    with store.repository() as repo:
+        assert repo.get_invite(invite_id).accepted_at is not None
+
+
+def test_stale_link_then_approved_email_signs_in(
+    harness: tuple[TestClient, StubState, AuthStore],
+) -> None:
+    # The flow carries an invitation that was revoked and re-issued before
+    # the callback; the live approval for the same address still applies.
+    client, state, store = harness
+    state.email = "new@x.it"
+    old = _seed_invite(store, "new@x.it", "old-tok")
+    client.post("/api/v1/auth/invites/probe", json={"token": "old-tok"})
+    started = _start(client)
+    with store.repository() as repo:
+        repo.revoke_invite(old, datetime.now(UTC))
+    _seed_invite(store, "new@x.it", "new-tok")
+
+    done = _callback(client, started)
+    assert done.status_code == 302 and done.headers["location"] == "/"
+    assert client.get("/api/v1/auth/me").json()["email"] == "new@x.it"
+
+
+def test_admin_invitation_is_not_redeemed_by_email(
+    harness: tuple[TestClient, StubState, AuthStore],
+) -> None:
+    client, state, store = harness
+    state.email = "boss@x.it"
+    _seed_invite(store, "boss@x.it", "tok", role="admin")
+
+    refused = _callback(client, _start(client))
+    assert "error=not_approved" in refused.headers["location"]
+    assert _users_with_email(store, "boss@x.it") == 0
+
+
+def test_unapproved_email_redirect_names_provider_not_email(
+    harness: tuple[TestClient, StubState, AuthStore],
+) -> None:
+    client, _, _ = harness
+    refused = _callback(client, _start(client, "github"), "github")
+    location = refused.headers["location"]
+    assert location == "/login?error=not_approved&provider=github"
+    assert "@" not in location
+
+
+def test_second_sign_in_does_not_need_the_approval(
+    harness: tuple[TestClient, StubState, AuthStore],
+) -> None:
+    client, state, store = harness
+    state.email = "new@x.it"
+    _seed_invite(store, "new@x.it", "tok")
+    assert _callback(client, _start(client)).headers["location"] == "/"
+    client.post("/api/v1/auth/logout")
+
+    again = _callback(client, _start(client))
+    assert again.status_code == 302 and again.headers["location"] == "/"
+    assert _users_with_email(store, "new@x.it") == 1
+
+
+def test_second_provider_after_approval_links_not_duplicates(
+    harness: tuple[TestClient, StubState, AuthStore],
+) -> None:
+    # The callbacks run sequentially here (the real race is serialised by
+    # BEGIN IMMEDIATE): the second finds the account the first created and
+    # links to it (rule 3): one user.
+    client, state, store = harness
+    other = TestClient(client.app, raise_server_exceptions=False)
+    state.email = "gh@x.it"
+    state.github_emails = [{"email": "gh@x.it", "primary": True, "verified": True}]
+    _seed_invite(store, "gh@x.it", "tok")
+
+    first_start = _start(client)
+    second_start = _start(other, "github")
+    first = _callback(client, first_start)
+    second = _callback(other, second_start, "github")
+
+    assert first.headers["location"] == "/"
+    assert second.headers["location"] == "/"
+    assert _users_with_email(store, "gh@x.it") == 1

@@ -60,6 +60,11 @@ _ALLOWED_FIELDS = frozenset(
         "token_id",
         "scopes",
         "operation",
+        # How an account was created: `approved_email` when an OAuth sign-in
+        # redeemed the invitation held for its verified address, not a link.
+        "via",
+        # A bulk approval's tally: how many addresses got each outcome.
+        "outcomes",
     }
 )
 

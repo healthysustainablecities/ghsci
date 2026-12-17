@@ -2,10 +2,17 @@ import { userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { expect, test, vi } from 'vitest';
 
-const { goto } = vi.hoisted(() => ({ goto: vi.fn() }));
+const { goto, current } = vi.hoisted(() => ({
+	goto: vi.fn(),
+	current: { url: new URL('http://localhost/login?next=/no-such-page') }
+}));
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/state', () => ({
-	page: { url: new URL('http://localhost/login?next=/no-such-page') }
+	page: {
+		get url() {
+			return current.url;
+		}
+	}
 }));
 // SvelteKit's own route table, reduced to the one route this test needs to miss.
 vi.mock('$app/paths', () => ({
@@ -13,7 +20,7 @@ vi.mock('$app/paths', () => ({
 }));
 vi.mock('#lib/api/client.js', () => ({
 	api: {
-		GET: vi.fn().mockResolvedValue({ data: { providers: [] } }),
+		GET: vi.fn().mockResolvedValue({ data: { providers: ['google', 'github'] } }),
 		POST: vi.fn().mockResolvedValue({ data: { email: 'a@b.c', mfa_required: false } })
 	}
 }));
@@ -30,4 +37,36 @@ test('signing in with a `next` that matches no route lands on the projects list'
 	await userEvent.keyboard('{Enter}');
 
 	await expect.poll(() => goto.mock.calls).toEqual([['/']]);
+});
+
+test('the provider buttons come first, with the hint, above the password form', async () => {
+	current.url = new URL('http://localhost/login');
+	const screen = await render(LoginPage);
+
+	const google = screen.getByTestId('oauth-google');
+	await expect.element(google).toBeVisible();
+	await expect
+		.element(screen.getByText('Use the email address your invitation was sent to.'))
+		.toBeVisible();
+	const a = google.element();
+	const b = screen.getByLabelText('Email').element();
+	expect(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test('a not_approved refusal explains itself and offers Try again to the same provider', async () => {
+	current.url = new URL('http://localhost/login?error=not_approved&provider=google');
+	const screen = await render(LoginPage);
+
+	await expect.element(screen.getByText(/isn't approved for this portal/)).toBeVisible();
+	await expect
+		.element(screen.getByRole('link', { name: 'Try again' }))
+		.toHaveAttribute('href', '/api/v1/auth/oauth/google/start?next=%2F');
+});
+
+test('an unrecognised provider gets the message but no Try again link', async () => {
+	current.url = new URL('http://localhost/login?error=not_approved&provider=evil');
+	const screen = await render(LoginPage);
+
+	await expect.element(screen.getByText(/isn't approved for this portal/)).toBeVisible();
+	await expect.element(screen.getByRole('link', { name: 'Try again' })).not.toBeInTheDocument();
 });

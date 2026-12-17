@@ -71,6 +71,7 @@ A token that is unknown, expired or revoked is `invalid_credentials` (401), with
 | <a id="user_not_found"></a>`user_not_found` | 404 | No account has this id. |
 | <a id="invite_pending"></a>`invite_pending` | 409 | A pending invite already exists for this address. Resend that one. |
 | <a id="invite_not_live"></a>`invite_not_live` | 409 | The invite cannot be resent: it was accepted, revoked, resent by someone else a moment ago, or expired too long ago. `context.state` says which. |
+| <a id="approval_lifetime_too_long"></a>`approval_lifetime_too_long` | 400 | The requested `expires_in_days` exceeds the longest invitation lifetime this deployment allows (`auth.invite_max_lifetime_s`). Ask for fewer days. |
 | <a id="domain_not_allowed"></a>`domain_not_allowed` | 400 | The email domain is not one this deployment invites. |
 | <a id="access_request_not_pending"></a>`access_request_not_pending` | 409 | Another administrator already handled this access request. Reload the queue. |
 | <a id="last_active_admin"></a>`last_active_admin` | 409 | The change would leave no active administrator. |

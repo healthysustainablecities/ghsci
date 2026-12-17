@@ -11,7 +11,10 @@
 	import { onMount } from 'svelte';
 	import { api } from '#lib/api/client.js';
 
-	let { next = '/' }: { next?: string } = $props();
+	// `divider` is the "or ..." rule between these buttons and the form beside
+	// them: below when the buttons lead (login), above when they follow (invite).
+	let { next = '/', divider }: { next?: string; divider?: { label: string; above?: boolean } } =
+		$props();
 
 	let providers = $state<string[]>([]);
 
@@ -27,13 +30,17 @@
 	}
 </script>
 
+{#snippet rule(label: string)}
+	<div class="flex items-center gap-3">
+		<span class="bg-border h-px flex-1"></span>
+		<span class="text-muted-foreground text-xs">{label}</span>
+		<span class="bg-border h-px flex-1"></span>
+	</div>
+{/snippet}
+
 {#if providers.length}
 	<div class="space-y-3">
-		<div class="flex items-center gap-3">
-			<span class="bg-border h-px flex-1"></span>
-			<span class="text-muted-foreground text-xs">or continue with</span>
-			<span class="bg-border h-px flex-1"></span>
-		</div>
+		{#if divider?.above}{@render rule(divider.label)}{/if}
 		<div class="grid gap-2">
 			{#each providers as provider (provider)}
 				<!-- A link, never a form: see the note above. -->
@@ -61,5 +68,9 @@
 				</a>
 			{/each}
 		</div>
+		<p class="text-muted-foreground text-center text-xs">
+			Use the email address your invitation was sent to.
+		</p>
+		{#if divider && !divider.above}{@render rule(divider.label)}{/if}
 	</div>
 {/if}
