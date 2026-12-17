@@ -801,6 +801,7 @@ Ingests an OSM PBF (local file or auto-fetched from extract mirror).
 | `osm_extract_source` | `str` | `"any"` | Auto-fetch provider. Field type is plain `str`; QuackOSM accepts `"any"`, `"Geofabrik"`, `"BBBike"`, `"OSMfr"` by convention but no Pydantic `Literal` constraint is applied. `"Geofabrik"` recommended for reproducibility. |
 | `fetch_timeout_seconds` | `float` | `600.0` | HTTP timeout for auto-fetch PBF download. |
 | `sidecar_timeout_seconds` | `float` | `30.0` | HTTP timeout for `.md5` sidecar GET/HEAD. |
+| `reuse_cached_extract_max_age_days` | `float` | `15.0` | Reuse a cached download of the same extract up to this age (days) instead of re-downloading; `0` disables. |
 
 ### 5.5 `GtfsLoaderParams`
 
