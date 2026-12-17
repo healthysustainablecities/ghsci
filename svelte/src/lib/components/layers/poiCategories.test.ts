@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { schemeTableau10 } from 'd3-scale-chromatic';
 import { readFileSync } from 'node:fs';
 import {
 	BUILT_IN_POI_CATEGORIES,
@@ -36,13 +37,25 @@ describe('poiColorExpression', () => {
 });
 
 describe('poiCategoryColor', () => {
-	it('depends on the id alone', () => {
-		expect(poiColorExpression([cats[0]])).toContain(poiCategoryColor('bar'));
-		expect(poiColorExpression(cats)).toContain(poiCategoryColor('bar'));
+	const cat = (id: string) => ({ id, label: id });
+	const builtIns = BUILT_IN_POI_CATEGORIES.map(cat);
+	const custom = ['pharmacy', 'kiosk', 'bakery'].map(cat);
+
+	it('keeps a built-in colour whatever else is present', () => {
+		expect(poiCategoryColor([cat('bar')], 'bar')).toBe(
+			poiCategoryColor([...builtIns, ...custom], 'bar')
+		);
 	});
-	it('gives twelve categories twelve colours', () => {
-		const ids = [...BUILT_IN_POI_CATEGORIES, 'kiosk', 'bakery', 'pharmacy'];
-		expect(new Set(ids.map(poiCategoryColor)).size).toBe(ids.length);
+	it('gives 9 built-ins and 3 operator categories 12 colours, none of the operator ones Tableau10', () => {
+		const all = [...builtIns, ...custom];
+		const colours = all.map((c) => poiCategoryColor(all, c.id));
+		expect(new Set(colours).size).toBe(12);
+		for (const c of custom) expect(schemeTableau10).not.toContain(poiCategoryColor(all, c.id));
+	});
+	it('is stable for the same operator set, in any order', () => {
+		const reversed = [...custom].reverse();
+		for (const c of custom)
+			expect(poiCategoryColor(reversed, c.id)).toBe(poiCategoryColor(custom, c.id));
 	});
 	it('keeps the built-in list in step with who_destinations.yaml', () => {
 		const yaml = readFileSync(

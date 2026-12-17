@@ -163,7 +163,7 @@
 									/>
 									<span
 										class="size-2.5 shrink-0 rounded-full"
-										style:background-color={poiCategoryColor(category.id)}
+										style:background-color={poiCategoryColor(layer.categories, category.id)}
 										aria-hidden="true"
 									></span>
 									<span class="min-w-0 truncate">{category.label}</span>

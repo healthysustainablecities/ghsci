@@ -3,7 +3,7 @@
 // manifest's `categories`), never from a bundled file, because an operator can supply
 // their own category set. Counts are deliberately absent: POIs are a data layer.
 import type { ExpressionSpecification, FilterSpecification } from 'maplibre-gl';
-import { schemeTableau10 } from 'd3-scale-chromatic';
+import { schemeDark2, schemeTableau10 } from 'd3-scale-chromatic';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
 
 export type PoiCategory = NonNullable<LayerManifestEntry['categories']>[number];
@@ -26,19 +26,28 @@ export const BUILT_IN_POI_CATEGORIES = [
 	'bar'
 ] as const;
 
-/** A category's colour, a function of its id alone: a built-in's own Tableau colour,
- *  or, for an operator's own category, a hue taken from a hash of the id. */
-export function poiCategoryColor(id: string): string {
+/** Colours for an operator's own categories: ColorBrewer Dark2, a qualitative scheme
+ *  whose members are none of Tableau10's. */
+const OPERATOR_PALETTE = schemeDark2;
+
+/** A category's colour. A built-in owns a fixed Tableau10 colour, whatever else the
+ *  project has; an operator's own categories, sorted by id, take the Dark2 colours in
+ *  order (so they are stable for the same set). ponytail: past eight operator
+ *  categories the palette cycles; add colours if a project ever has more. */
+export function poiCategoryColor(categories: readonly PoiCategory[], id: string): string {
 	const built = (BUILT_IN_POI_CATEGORIES as readonly string[]).indexOf(id);
 	if (built >= 0) return schemeTableau10[built];
-	let h = 0;
-	for (const ch of id) h = (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0;
-	return `hsl(${h % 360} 65% 45%)`;
+	const own = categories
+		.map((c) => c.id)
+		.filter((x) => !(BUILT_IN_POI_CATEGORIES as readonly string[]).includes(x))
+		.sort();
+	const i = own.indexOf(id);
+	return i < 0 ? POI_FALLBACK_COLOR : OPERATOR_PALETTE[i % OPERATOR_PALETTE.length];
 }
 
 /** `circle-color`: a `match` on the feature's category. */
 export function poiColorExpression(categories: readonly PoiCategory[]): ExpressionSpecification {
-	const cases = categories.flatMap((c) => [c.id, poiCategoryColor(c.id)]);
+	const cases = categories.flatMap((c) => [c.id, poiCategoryColor(categories, c.id)]);
 	return [
 		'match',
 		['get', 'category_id'],
