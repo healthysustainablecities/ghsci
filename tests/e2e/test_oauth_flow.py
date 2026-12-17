@@ -489,6 +489,7 @@ def test_approved_email_signs_in_without_a_link(
         if getattr(r, "audit", {}).get("event") == "auth.oauth.callback"
     ]
     assert [c.get("via") for c in callbacks] == ["approved_email"]
+    assert [c.get("target_id") for c in callbacks] == [str(invite_id)]
     assert done.status_code == 302 and done.headers["location"] == "/"
     me = client.get("/api/v1/auth/me").json()
     assert me["email"] == "new@x.it" and me["role"] == "member"
@@ -551,11 +552,12 @@ def test_second_sign_in_does_not_need_the_approval(
     assert _users_with_email(store, "new@x.it") == 1
 
 
-def test_concurrent_approved_sign_ins_create_one_user(
+def test_second_provider_after_approval_links_not_duplicates(
     harness: tuple[TestClient, StubState, AuthStore],
 ) -> None:
-    # Two browsers start before either finishes. The second callback finds
-    # the account the first created and links to it (rule 3): one user.
+    # The callbacks run sequentially here (the real race is serialised by
+    # BEGIN IMMEDIATE): the second finds the account the first created and
+    # links to it (rule 3): one user.
     client, state, store = harness
     other = TestClient(client.app, raise_server_exceptions=False)
     state.email = "gh@x.it"

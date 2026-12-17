@@ -108,7 +108,7 @@ invitations still require the link and then two-factor enrolment.
 guard as creating an invitation):
 
 ```json
-{ "emails": ["anna@unito.it", "marco@isi.it"], "expires_in_days": 90 }
+{ "emails": ["anna@unito.it", "marco@isi.it"], "expires_in_days": 30 }
 ```
 
 - Normalises and de-duplicates; rejects malformed addresses per-line, not
@@ -151,7 +151,7 @@ Approve emails
 │ anna@unito.it                             │
 │ marco@isi.it, lucia@isi.it                │
 └───────────────────────────────────────────┘
-Valid for [ 90 ] days        [ Approve ]
+Valid for [ 30 ] days        [ Approve ]
 
 ✓ 2 approved · 1 already a member · ✗ 1 invalid: "lucia@isi"
 ```

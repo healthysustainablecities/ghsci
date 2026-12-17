@@ -1043,6 +1043,9 @@ def oauth_callback(
         provider=provider,
         actor_id=str(user.id),
         reason=type(decision).__name__,
+        target_id=(
+            str(decision.invite_id) if isinstance(decision, CreateFromInvite) else None
+        ),
         via=(
             "approved_email"
             if isinstance(decision, CreateFromInvite) and decision.via_approval

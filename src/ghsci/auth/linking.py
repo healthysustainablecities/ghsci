@@ -20,8 +20,9 @@ The rules, in order:
 4. **Signup is invite-only.** No account ⇒ a live invite for the verified
    email is required: either the one the flow carries (a link) or an
    *approval* — a live member ``invite`` the administrator pre-created for
-   that address. No usable invite either way ⇒ refuse. Never auto-create
-   anything else, and never an admin.
+   that address. No usable invite either way ⇒ refuse. An approval (the
+   by-email match) never creates an admin; admin and account-recovery
+   invitations still need their link.
 5. **The account's email is always the invite's email** (§4.6). A provider
    identity whose verified email differs from the invite's cannot redeem it —
    this is what stops "accept someone else's invitation with my own Google
@@ -136,12 +137,11 @@ def _invite_is_live(invite: AuthInvite, now: datetime) -> bool:
     )
 
 
-def _approval_is_usable(approval: AuthInvite | None, email: str, now: datetime) -> bool:
+def _approval_is_usable(approval: AuthInvite, email: str, now: datetime) -> bool:
     # Only ever a plain member invitation: an approval must not mint an admin
     # or redeem an account-recovery invite by address alone.
     return (
-        approval is not None
-        and _invite_is_live(approval, now)
+        _invite_is_live(approval, now)
         and approval.purpose == "invite"
         and approval.role == "member"
         and approval.email_normalized == email

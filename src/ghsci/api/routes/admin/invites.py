@@ -56,10 +56,10 @@ from ghsci.storage.interfaces.identity import (
     AuthInvite,
     DeliveryErrorCode,
     DeliveryState,
+    IdentityRepository,
     InvitePurpose,
     UserRole,
 )
-from ghsci.storage.sqlite.repositories.identity import SqliteIdentityRepository
 
 router = APIRouter()
 
@@ -316,7 +316,7 @@ def approve_invites(
 
 
 def _approve_one(
-    repo: SqliteIdentityRepository,
+    repo: IdentityRepository,
     runtime: AuthRuntime,
     request: Request,
     admin_id: AuthUserId,
