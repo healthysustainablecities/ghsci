@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from ghsci.api import create_app
 from ghsci.api.routes import gtfs as routes
 from ghsci.auth.ratelimit import RequestRateLimiter
-from ghsci.loaders._download import PublicFetchRefused
+from ghsci.loaders._download import PublicFetchRefused, RangesUnsupported
 from ghsci.loaders.builtins import _gtfs_fetch
 from ghsci.loaders.builtins._gtfs_check import QuickCheck
 from ghsci.settings import DeploymentConfig
@@ -127,15 +127,26 @@ def test_an_unknown_feed_is_404(
     assert client.get(url).status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        (PublicFetchRefused("secret reason"), "gtfs_feed_unreadable"),
+        # Once a server error.
+        (UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad"), "gtfs_feed_unreadable"),
+        # The server sends the file whole: it is checked on Add instead.
+        (RangesUnsupported("secret reason"), "gtfs_checked_on_add"),
+    ],
+    ids=["refused", "unparsable", "no ranges"],
+)
 def test_a_feed_that_cannot_be_read_is_a_coded_problem(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, failure: Exception, code: str
 ) -> None:
-    _checking(monkeypatch, PublicFetchRefused("no ranges"))
+    _checking(monkeypatch, failure)
     url = f"/api/v1/projects/{_milan(client)}/gtfs/feeds/mobilitydatabase/mdb-2666"
     resp = client.get(url)
-    assert resp.status_code == 422
-    assert resp.json()["code"] == "gtfs_feed_unreadable"
-    assert "ranges" not in resp.text  # the reason stays in the logs
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["code"] == code
+    assert "secret reason" not in resp.text  # the reason stays in the logs
 
 
 def test_when_every_check_slot_is_taken_the_client_is_asked_to_retry(
@@ -523,23 +534,6 @@ def test_a_link_to_a_private_address_fails_with_its_code(
     assert (done["state"], done["problem"]) == ("failed", "gtfs_link_refused")
 
 
-def test_links_are_rate_limited_per_user(
-    client: TestClient, downloads: list[Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        routes, "_LINKS_PER_OWNER", RequestRateLimiter(max_requests=1, window_s=3600)
-    )
-    pid = _milan(client)
-    url = f"/api/v1/projects/{pid}/gtfs/downloads"
-    for i, expected in ((1, 202), (2, 429)):
-        link = {
-            "provider": "url",
-            "feed_id": f"link-{i}",
-            "url": f"https://f.example/{i}.zip",
-        }
-        assert client.post(url, json=link).status_code == expected
-
-
 # --- Review fixes: each timetable fails on its own; links checked on save --------
 
 
@@ -583,16 +577,6 @@ def test_one_unreadable_timetable_leaves_the_others_days(
     assert resp.json()["pick"]["shared"]["representative_date"] == "20260914"
 
 
-def test_a_check_that_cannot_parse_the_feed_is_unreadable_not_a_server_error(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _checking(monkeypatch, UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad"))
-    url = f"/api/v1/projects/{_milan(client)}/gtfs/feeds/mobilitydatabase/mdb-2666"
-    resp = client.get(url)
-    assert resp.status_code == 422, resp.text
-    assert resp.json()["code"] == "gtfs_feed_unreadable"
-
-
 def test_new_days_check_the_added_file_again_without_counting_a_download(
     client: TestClient, downloads: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -623,19 +607,25 @@ def test_new_days_check_the_added_file_again_without_counting_a_download(
     assert _poll(client, pid, again.json()["id"])["state"] == "ready"
 
 
-def test_a_link_download_has_a_deadline(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, downloads: list[Any]
+@pytest.mark.parametrize(
+    ("feed", "deadline"),
+    [
+        (
+            {"provider": "url", "feed_id": "link-1", "url": "https://f.example/g.zip"},
+            42,
+        ),
+        (
+            {"provider": "mobilitydatabase", "feed_id": "mdb-2666"},
+            routes._CATALOGUE_DEADLINE_S,
+        ),
+    ],
+    ids=["link", "catalogue"],
+)
+def test_a_download_has_a_deadline(
+    client: TestClient, downloads: list[Any], feed: dict[str, str], deadline: float
 ) -> None:
     """The settings page's download of a link stops at the deployment's link
     deadline, the one a run's download of it has too."""
-    seen: list[Any] = []
-    real = _gtfs_fetch.fetch_feed
-
-    def fetch(spec: Any, *args: Any, **kwargs: Any) -> Path:
-        seen.append((spec.timeout_s, kwargs.get("deadline_s")))
-        return real(spec, *args, **kwargs)
-
-    monkeypatch.setattr(_gtfs_fetch, "fetch_feed", fetch)
     deployment = client.app.state.deployment
     client.app.state.deployment = deployment.model_copy(
         update={
@@ -645,23 +635,14 @@ def test_a_link_download_has_a_deadline(
         }
     )
     pid = _milan(client)
-    link = {"provider": "url", "feed_id": "link-1", "url": "https://f.example/g.zip"}
-    download_id = client.post(f"/api/v1/projects/{pid}/gtfs/downloads", json=link)
-    _poll(client, pid, download_id.json()["id"])
-    assert seen == [(routes._READ_TIMEOUT_S, 42.0)]
+    started = client.post(f"/api/v1/projects/{pid}/gtfs/downloads", json=feed)
+    _poll(client, pid, started.json()["id"])
+    assert [s.timeout_s for s in downloads] == [routes._READ_TIMEOUT_S]
+    assert downloads_outcome.kwargs[0]["deadline_s"] == deadline
 
 
-@pytest.mark.parametrize(
-    "url",
-    [
-        "https://user:secret@feeds.example/g.zip",
-        "http://feeds.example/g.zip",
-        "https://feeds.example:8443/g.zip",
-    ],
-)
-def test_a_link_the_fetcher_would_refuse_is_never_saved(
-    client: TestClient, url: str
-) -> None:
+def test_a_link_the_fetcher_would_refuse_is_never_saved(client: TestClient) -> None:
+    url = "https://user:secret@feeds.example/g.zip"
     pid = str(uuid4())
     body = {
         "name": "Milan",
@@ -760,6 +741,9 @@ def test_a_new_link_counts_against_the_limits_every_time_it_is_downloaded(
     )
     url = f"/api/v1/projects/{pid}/gtfs/downloads"
     _poll(client, pid, client.post(url, json=link).json()["id"])
+    # Pinned by no project: downloaded afresh, held to no earlier copy.
+    assert [s.force_refetch for s in downloads] == [True]
+    assert downloads_outcome.kwargs[0].get("expected_sha256") is None
     draft = client.get(f"/api/v1/projects/{pid}/draft").json()
     draft["sources"] = {
         "gtfs": [_entry({"fetch": link, "representative_date": "20230301"})]
@@ -827,18 +811,6 @@ def test_the_token_never_leaves_the_api_process() -> None:
     assert "refresh-secret-7" not in repr(deployment)
 
 
-def test_a_feed_whose_server_sends_it_whole_is_checked_on_add(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from ghsci.loaders._download import RangesUnsupported
-
-    _checking(monkeypatch, RangesUnsupported("no ranges"))
-    url = f"/api/v1/projects/{_milan(client)}/gtfs/feeds/mobilitydatabase/mdb-848"
-    resp = client.get(url)
-    assert resp.status_code == 422
-    assert resp.json()["code"] == "gtfs_checked_on_add"
-
-
 def test_a_cached_check_is_of_the_copy_that_was_asked_for(
     client: TestClient, downloads: list[Any]
 ) -> None:
@@ -890,26 +862,6 @@ def test_every_timetable_of_a_days_request_shares_one_deadline(
     )
     assert client.get(f"/api/v1/projects/{pid}/gtfs/days").status_code == 200
     assert len(deadlines) == 6 and len(set(deadlines)) == 1
-
-
-def test_a_catalogue_download_has_a_deadline_too(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, downloads: list[Any]
-) -> None:
-    seen: list[Any] = []
-    real = _gtfs_fetch.fetch_feed
-
-    def fetch(spec: Any, *args: Any, **kwargs: Any) -> Path:
-        seen.append(kwargs.get("deadline_s"))
-        return real(spec, *args, **kwargs)
-
-    monkeypatch.setattr(_gtfs_fetch, "fetch_feed", fetch)
-    pid = _milan(client)
-    started = client.post(
-        f"/api/v1/projects/{pid}/gtfs/downloads",
-        json={"provider": "mobilitydatabase", "feed_id": "mdb-2666"},
-    )
-    _poll(client, pid, started.json()["id"])
-    assert seen == [routes._CATALOGUE_DEADLINE_S]
 
 
 # --- Hours and days that cannot be used (review of 2026-10-15, item 15) ----------
@@ -1009,6 +961,8 @@ def test_a_link_key_is_saved_apart_and_put_back_by_the_download(
     )
     assert [s.url for s in downloads] == [_KEPT]
     assert downloads_outcome.kwargs[0]["link_query"] == "api_key=s3cr3t&agency=RG"
+    candidates = client.get(f"/api/v1/projects/{pid}/gtfs/candidates")
+    assert candidates.json()["link_keys"] is True
 
 
 def test_a_link_pasted_with_its_key_is_downloaded_with_it(
@@ -1038,13 +992,6 @@ def test_without_a_ring_a_new_link_with_a_key_is_refused_when_saved(
     assert "s3cr3t" not in resp.text
     candidates = client.get(f"/api/v1/projects/{_milan(client)}/gtfs/candidates")
     assert candidates.json()["link_keys"] is False
-
-
-def test_with_a_ring_the_page_is_told_a_link_key_can_be_kept(
-    client: TestClient, link_keys: Any
-) -> None:
-    candidates = client.get(f"/api/v1/projects/{_milan(client)}/gtfs/candidates")
-    assert candidates.json()["link_keys"] is True
 
 
 def _register(plane: Any, pid: str, owner: str | None) -> None:
@@ -1128,22 +1075,6 @@ def test_a_pinned_link_is_checked_from_its_pinned_copy_and_not_counted_again(
         ]
     finally:
         plane.close()
-
-
-def test_a_link_pinned_by_no_project_is_downloaded_afresh(
-    client: TestClient, downloads: list[Any]
-) -> None:
-    link = {"provider": "url", "feed_id": "link-1", "url": "https://f.example/g.zip"}
-    pid = _project(
-        client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
-    )
-    _poll(
-        client,
-        pid,
-        client.post(f"/api/v1/projects/{pid}/gtfs/downloads", json=link).json()["id"],
-    )
-    assert [s.force_refetch for s in downloads] == [True]
-    assert downloads_outcome.kwargs[0].get("expected_sha256") is None
 
 
 def test_a_link_another_project_pins_is_not_downloaded_over_its_copy(

@@ -104,14 +104,15 @@ def test_a_message_carries_the_link_and_nothing_hand_assembled() -> None:
     # Referer header on the way to the invite page.
     assert "#token=" in body
     assert "?token=" not in body
-
-
-def test_starttls_negotiates_with_a_verifying_context() -> None:
-    """`ssl.create_default_context()` checks hostname AND chain. Passing None
-    here would silently accept any certificate."""
-
-    SmtpInvitationDelivery(_SMTP, transport=_FakeSmtp).deliver(_INVITE)
-
+    # `%d %B %Y` renders the month in the SERVER's locale, and `01/02/2027` is
+    # two different days either side of the Atlantic.
+    assert "2027-01-01 09:00 UTC" in body
+    # No HTML: no remote image to leak an open, and nothing for a mail client to
+    # render differently than intended.
+    assert message.get_content_type() == "text/plain"
+    assert not message.is_multipart()
+    # `ssl.create_default_context()` checks hostname AND chain. Passing None
+    # would silently accept any certificate.
     assert _FakeSmtp.started_tls == [True]
 
 
@@ -359,38 +360,6 @@ def test_the_delivery_vocabularies_cannot_drift_apart() -> None:
     assert set(get_args(DeliveryOutcome)) < set(get_args(DeliveryState))
 
 
-def test_the_rendered_message_is_plain_text_only() -> None:
-    """No HTML: no remote image to leak an open, and nothing for a mail client
-    to render differently than intended."""
-
-    SmtpInvitationDelivery(_SMTP, transport=_FakeSmtp).deliver(_INVITE)
-
-    (message,) = _FakeSmtp.sent
-    assert message.get_content_type() == "text/plain"
-    assert not message.is_multipart()
-
-
-def test_recovery_wording_differs_from_an_invitation() -> None:
-    """They ask the recipient to do different things, and one of them is a
-    password reset somebody may not have requested."""
-
-    delivery = SmtpInvitationDelivery(_SMTP, transport=_FakeSmtp)
-    delivery.deliver(_INVITE)
-    delivery.deliver(
-        Invitation(
-            email="ada@example.org",
-            invite_url=_INVITE.invite_url,
-            purpose="account_recovery",
-            expires_at=datetime(2027, 1, 1, 9, 0, tzinfo=UTC),
-        )
-    )
-
-    invite_body, recovery_body = (m.get_content() for m in _FakeSmtp.sent)
-    assert "invited" in invite_body
-    assert "recover" in recovery_body
-    assert "set a new password" in recovery_body
-
-
 def test_a_half_configured_mail_server_fails_startup() -> None:
     """The OAuth-provider convention, for a stronger reason: an absent provider
     simply does not appear, whereas a mail server missing its host fails at the
@@ -502,17 +471,6 @@ def test_the_password_does_not_appear_in_a_repr() -> None:
     assert settings.password.get_secret_value() == "hunter2"
 
 
-def test_the_expiry_date_is_locale_free() -> None:
-    """`%d %B %Y` renders the month in the SERVER's locale, so the same invite
-    read differently depending on where it was sent from — and `01/02/2027` is
-    two different days either side of the Atlantic."""
-
-    SmtpInvitationDelivery(_SMTP, transport=_FakeSmtp).deliver(_INVITE)
-
-    (message,) = _FakeSmtp.sent
-    assert "2027-01-01 09:00 UTC" in message.get_content()
-
-
 def test_the_subject_says_which_kind_of_mail_this_is() -> None:
     """A password reset titled "invitation" reads as spam to somebody who never
     asked to be invited anywhere."""
@@ -531,6 +489,11 @@ def test_the_subject_says_which_kind_of_mail_this_is() -> None:
     invite, recovery = _FakeSmtp.sent
     assert invite["Subject"] == "Your GHSCI invitation"
     assert recovery["Subject"] == "Reset your GHSCI password"
+    # They ask the recipient to do different things, and one of them is a
+    # password reset somebody may not have requested.
+    assert "invited" in invite.get_content()
+    assert "recover" in recovery.get_content()
+    assert "set a new password" in recovery.get_content()
 
 
 def test_a_resend_says_it_supersedes_the_earlier_mail() -> None:

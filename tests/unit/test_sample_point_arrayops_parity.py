@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -68,7 +69,7 @@ def _ctx(params: dict[str, Any], tmp: Path) -> LoaderContext:
     )
 
 
-#: Where the frozen oracle lives. See `_run_against_golden`.
+#: Where the frozen oracle lives. See `_assert_matches_golden`.
 _GOLDEN_DIR = Path(__file__).parent / "fixtures" / "sample_point_parity"
 
 #: Set to regenerate. Only meaningful while an oracle implementation exists to
@@ -124,24 +125,6 @@ def _assert_matches_golden(name: str, batch: Any) -> None:
         assert (have["parent"] is None) == (want["parent"] is None)
 
 
-def _run_against_golden(
-    name: str,
-    graph: Any,
-    params: dict[str, Any],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    extra_upstreams: dict[str, Any] | None = None,
-) -> None:
-    upstreams = {
-        "network": _make_network_upstream(graph, tmp_path),
-        "raster_grid": _make_grid_upstream(),
-        "region": _make_region_upstream(),
-        **(extra_upstreams or {}),
-    }
-    batch = SamplePointLoader().derive(_ctx(params, tmp_path), upstreams)
-    _assert_matches_golden(name, batch)
-
-
 def _point_key(f: Any) -> tuple:
     """Physical identity: undirected edge + direction-normalized along-edge
     endpoint distances (walk-order counters excluded by design)."""
@@ -154,98 +137,9 @@ def _point_key(f: Any) -> tuple:
     return (lo, hi, d1, d2)
 
 
-def _assert_physical_parity(legacy: Any, arrayops: Any) -> None:
-    lf, af = legacy.features, arrayops.features
-    assert len(lf) == len(af) > 0
-    lmap = {_point_key(f): f for f in lf}
-    amap = {_point_key(f): f for f in af}
-    assert len(lmap) == len(lf), "legacy physical keys must be unique"
-    assert set(lmap) == set(amap)
-    l_rel = {
-        str(r.child_feature_id): str(r.parent_feature_id) for r in legacy.relationships
-    }
-    a_rel = {
-        str(r.child_feature_id): str(r.parent_feature_id)
-        for r in arrayops.relationships
-    }
-    assert len(legacy.relationships) == len(arrayops.relationships)
-    for key, f in lmap.items():
-        g = amap[key]
-        p1 = shapely.from_wkb(bytes.fromhex(f.geometry_wkb_hex))
-        p2 = shapely.from_wkb(bytes.fromhex(g.geometry_wkb_hex))
-        assert p1.distance(p2) < 1e-9
-        assert f.attributes_json.get("cell_population") == g.attributes_json.get(
-            "cell_population"
-        )
-        # Containment presence must match; the parent must be the same cell.
-        lp = l_rel.get(str(f.id))
-        ap = a_rel.get(str(g.id))
-        assert (lp is None) == (ap is None)
-        if lp is not None:
-            assert lp == ap
-
-
-def test_parity_square_graph_defaults(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _run_against_golden(
-        "square_graph_defaults",
-        _build_synthetic_graph(),
-        _params(),
-        tmp_path,
-        monkeypatch,
-    )
-
-
-def test_parity_star_graph_with_junction_duplicates(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Junction points are geometrically coincident across edges, so the
-    # physical key (edge-scoped) still distinguishes them.
-    _run_against_golden("star_graph", _star_graph(), _params(), tmp_path, monkeypatch)
-
-
-def test_parity_dedup_coincident(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _run_against_golden(
-        "dedup_coincident",
-        _star_graph(),
-        _params(dedup_coincident=True),
-        tmp_path,
-        monkeypatch,
-    )
-
-
-def test_parity_reciprocal_collapse(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The collapsed pair must keep the SAME direction the oracle chose; the
-    # frozen `edge_u`/`edge_v` in the key carry that, so geometry parity
-    # already implies it.
-    _run_against_golden(
-        "reciprocal_collapse", _reciprocal_graph(), _params(), tmp_path, monkeypatch
-    )
-
-
-def test_parity_clip_to_grid_cells(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _run_against_golden(
-        "clip_to_grid_cells",
-        _build_synthetic_graph(),
-        _params(clip_to_grid_cells=True),
-        tmp_path,
-        monkeypatch,
-    )
-
-
-def test_parity_exclude_open_space(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Open-space polygon in EPSG:4326 covering the metric square's first
-    # corner once reprojected — reuse the existing upstream builder, which
-    # takes 4326 polygons like OpenSpaceLoader emits.
+def _open_space_patch() -> dict[str, Any]:
+    """An open-space polygon in EPSG:4326 (as OpenSpaceLoader emits) covering the
+    metric square's first corner once reprojected."""
     import pyproj
     import shapely.ops as sops
 
@@ -253,26 +147,41 @@ def test_parity_exclude_open_space(
         "EPSG:3857", "EPSG:4326", always_xy=True
     ).transform
     patch_4326 = sops.transform(to_4326, sg.box(-5.0, -5.0, 35.0, 35.0))
-    _run_against_golden(
-        "exclude_open_space",
-        _build_synthetic_graph(),
-        _params(exclude_open_space=True),
-        tmp_path,
-        monkeypatch,
-        extra_upstreams={"open_space": _make_open_space_upstream([patch_4326])},
-    )
+    return {"open_space": _make_open_space_upstream([patch_4326])}
 
 
-def test_parity_analysis_region_clip(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("name", "graph", "params"),
+    [
+        ("square_graph_defaults", _build_synthetic_graph, {}),
+        # Junction points are geometrically coincident across edges, so the
+        # physical key (edge-scoped) still distinguishes them.
+        ("star_graph", _star_graph, {}),
+        ("dedup_coincident", _star_graph, {"dedup_coincident": True}),
+        # The collapsed pair must keep the SAME direction the oracle chose; the
+        # frozen `edge_u`/`edge_v` in the key carry that, so geometry parity
+        # already implies it.
+        ("reciprocal_collapse", _reciprocal_graph, {}),
+        ("clip_to_grid_cells", _build_synthetic_graph, {"clip_to_grid_cells": True}),
+        ("exclude_open_space", _build_synthetic_graph, {"exclude_open_space": True}),
+        (
+            "analysis_region_clip",
+            _build_synthetic_graph,
+            {"analysis_region_record_ref": "project_region"},
+        ),
+    ],
+)
+def test_the_walk_matches_the_frozen_oracle(
+    name: str, graph: Callable[[], Any], params: dict[str, Any], tmp_path: Path
 ) -> None:
-    _run_against_golden(
-        "analysis_region_clip",
-        _build_synthetic_graph(),
-        _params(analysis_region_record_ref="project_region"),
-        tmp_path,
-        monkeypatch,
-    )
+    upstreams = {
+        "network": _make_network_upstream(graph(), tmp_path),
+        "raster_grid": _make_grid_upstream(),
+        "region": _make_region_upstream(),
+        **(_open_space_patch() if name == "exclude_open_space" else {}),
+    }
+    batch = SamplePointLoader().derive(_ctx(_params(**params), tmp_path), upstreams)
+    _assert_matches_golden(name, batch)
 
 
 def test_impl_version_bumped_and_rekeys() -> None:

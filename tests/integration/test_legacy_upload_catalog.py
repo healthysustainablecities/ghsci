@@ -90,97 +90,56 @@ def _map(plane: SqliteControlPlane, project_id: str, owner: str) -> None:
 # --- the rewrite itself ----------------------------------------------
 
 
-def test_an_exact_hit_is_translated() -> None:
-    config = {"region": {"path": LEGACY}}
-
-    assert rewrite_legacy_upload_paths(config, {LEGACY: MIGRATED}) == 1
-    assert config["region"]["path"] == MIGRATED
-
-
-def test_a_path_with_no_entry_is_left_alone() -> None:
-    """Left alone, not rejected here: the sandbox is what refuses it, and it
-    must refuse it for exactly the same reason it refuses any outsider."""
-
-    other = "/data/uploads/someone-elses.gpkg"
-    config = {"region": {"path": other}}
-
-    assert rewrite_legacy_upload_paths(config, {LEGACY: MIGRATED}) == 0
-    assert config["region"]["path"] == other
-
-
-def test_a_prefix_is_not_a_hit() -> None:
+def test_only_an_exact_recorded_path_is_translated_in_every_field() -> None:
     """ "Under the old uploads root" was true of every user's files, so it is
-    not authorization. Only an exact recorded path resolves."""
+    not authorization: only an exact recorded path resolves. Anything else is
+    left alone, not rejected here — the sandbox refuses it, for the same reason
+    it refuses any outsider."""
 
-    config = {"region": {"path": f"{LEGACY}.bak"}}
-
-    assert rewrite_legacy_upload_paths(config, {LEGACY: MIGRATED}) == 0
-
-
-def test_every_path_field_is_covered() -> None:
     config = {
         "region": {"path": LEGACY},
         "sources": [{"params": {"source_path": LEGACY, "gtfs_path": LEGACY}}],
     }
-
     assert rewrite_legacy_upload_paths(config, {LEGACY: MIGRATED}) == 3
+    assert config["region"]["path"] == MIGRATED
 
-
-def test_no_aliases_is_a_no_op() -> None:
-    config = {"region": {"path": LEGACY}}
-
-    assert rewrite_legacy_upload_paths(config, {}) == 0
-    assert config["region"]["path"] == LEGACY
+    for path, aliases in (
+        ("/data/uploads/someone-elses.gpkg", {LEGACY: MIGRATED}),
+        (f"{LEGACY}.bak", {LEGACY: MIGRATED}),
+        (LEGACY, {}),
+    ):
+        config = {"region": {"path": path}}
+        assert rewrite_legacy_upload_paths(config, aliases) == 0
+        assert config["region"]["path"] == path
 
 
 # --- the owner+project scoping ---------------------------------------
 
 
-def test_the_owner_sees_their_own_mapping(plane: SqliteControlPlane) -> None:
-    project_id = _project(plane)
-    _map(plane, project_id, ALICE)
-
-    aliases = _legacy_upload_aliases(plane.isolation, _Workflow(ALICE), project_id)
-
-    assert aliases == {LEGACY: MIGRATED}
-
-
-def test_another_owner_sees_nothing(plane: SqliteControlPlane) -> None:
-    """The headline case: B runs a workflow on a project A's mapping covers.
-
-    Scoped in the QUERY, not filtered afterwards — a mapping is never valid
+def test_a_mapping_resolves_for_its_own_owner_and_project_only(
+    plane: SqliteControlPlane,
+) -> None:
+    """Scoped in the QUERY, not filtered afterwards — a mapping is never valid
     merely because the path sits under the old root.
-    """
 
-    project_id = _project(plane)
-    _map(plane, project_id, ALICE)
-
-    assert _legacy_upload_aliases(plane.isolation, _Workflow(BOB), project_id) == {}
-
-
-def test_another_project_sees_nothing(plane: SqliteControlPlane) -> None:
-    """Same owner, different project. Ownership alone is not the key: the
-    mapping records what THIS project referenced."""
-
-    mapped = _project(plane)
-    other = _project(plane)
-    _map(plane, mapped, ALICE)
-
-    assert _legacy_upload_aliases(plane.isolation, _Workflow(ALICE), other) == {}
-
-
-def test_pre_cutover_attribution_resolves_nothing(plane: SqliteControlPlane) -> None:
-    """``created_by`` carried the literal "workflow"/"api" before §6.2. That is
-    not an owner id, and treating it as one would look up a user that does not
+    Another owner sees nothing. Nor does the same owner's other project: the
+    mapping records what THIS project referenced. Nor does a pre-cutover
+    attribution: ``created_by`` carried the literal "workflow"/"api" before
+    §6.2, and treating that as an owner id would look up a user that does not
     exist rather than failing closed."""
 
     project_id = _project(plane)
+    other = _project(plane)
     _map(plane, project_id, ALICE)
 
-    assert (
-        _legacy_upload_aliases(plane.isolation, _Workflow("workflow"), project_id) == {}
-    )
-    assert _legacy_upload_aliases(plane.isolation, _Workflow(None), project_id) == {}
+    def aliases(created_by: str | None, project: str) -> dict[str, str]:
+        return _legacy_upload_aliases(plane.isolation, _Workflow(created_by), project)
+
+    assert aliases(ALICE, project_id) == {LEGACY: MIGRATED}
+    assert aliases(BOB, project_id) == {}
+    assert aliases(ALICE, other) == {}
+    assert aliases("workflow", project_id) == {}
+    assert aliases(None, project_id) == {}
 
 
 def test_a_broken_catalog_does_not_take_the_workflow_down(
@@ -272,20 +231,6 @@ def test_deleting_a_project_removes_its_isolation_records(
 
     assert removed == 1
     assert plane.isolation.legacy_mappings_for_project(project_id, ALICE) == []
-
-
-def test_a_stale_mapping_cannot_authorize_a_new_project(
-    plane: SqliteControlPlane,
-) -> None:
-    """The reason the cleanup above is not cosmetic."""
-
-    old = _project(plane)
-    _map(plane, old, ALICE)
-    plane.isolation.delete_isolation_records_for_project(old)
-
-    fresh = _project(plane)
-
-    assert _legacy_upload_aliases(plane.isolation, _Workflow(ALICE), fresh) == {}
 
 
 def test_the_factory_reset_purges_every_isolation_record(

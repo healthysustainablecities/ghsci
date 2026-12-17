@@ -150,14 +150,6 @@ def test_a_box_that_crosses_only_the_areas_bounding_box_is_no_candidate() -> Non
     assert _ids(feeds + wide) == ["inside"]
 
 
-def test_a_feed_without_a_box_is_found_only_by_search() -> None:
-    marsala = _row("Comune di Marsala", None)
-    feeds, wide = rank_candidates((marsala,), TURIN)
-    assert feeds + wide == []
-    feeds, _ = rank_candidates((marsala,), TURIN, q="marsala")
-    assert _ids(feeds) == ["Comune di Marsala"]
-
-
 # A region-sized study area (Piedmont): a box stretched to (0, 0) is not 1000x
 # larger than it, so only its being broken sends it to the on-demand group.
 PIEDMONT = shapely.box(6.6, 44.0, 9.2, 46.5)

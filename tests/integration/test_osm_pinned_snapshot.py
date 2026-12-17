@@ -29,7 +29,6 @@ from ghsci.cache.maintenance import (
     enforce_shared_cache_budget,
     prune_stale_project_artifacts,
 )
-from ghsci.cache.sources import source_catalog_for
 from ghsci.domain import SourceUpdateMode
 from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.loaders.builtins import osm as osm_module
@@ -45,7 +44,7 @@ from ghsci.loaders.builtins.osm_assets import (
     PreparedOsmAsset,
 )
 from ghsci.loaders.builtins.region import RegionLoader
-from ghsci.loaders.pins import SourcePinUnavailable, pinned_sources_for
+from ghsci.loaders.pins import SourcePinUnavailable
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from ghsci.storage.sqlite._serde import to_timestamp_text
 from ghsci.storage.sqlite.backend import SqliteControlPlane
@@ -326,30 +325,6 @@ def test_a_pinned_project_reruns_from_its_clip_after_the_extract_is_evicted(
     assert pin is not None and pin.content_sha256 == monday_sha256
 
 
-def test_with_nothing_of_the_pinned_extract_left_the_pin_is_unavailable(
-    pinned_project: dict[str, Any],
-) -> None:
-    project, provider = pinned_project, pinned_project["provider"]
-    project["run"]()
-    _evict_the_extract(project)
-    # Past the project's retention too: its clip and parse are gone as well.
-    prune_stale_project_artifacts(
-        project["artifact_root"],
-        project["plane"].cache_catalog,
-        accessed_before=datetime.now(UTC) + timedelta(hours=1),
-    )
-    provider.publish(b"Tuesday's extract")
-
-    with pytest.raises(SourcePinUnavailable) as caught:
-        project["run"]()
-
-    assert caught.value.error_code == "source_pin_unavailable"
-    assert caught.value.dataset == "OpenStreetMap extract"
-    assert provider.md5 in str(caught.value)
-    # Tuesday's bytes never land under Monday's key.
-    assert list(project["cache_dir"].rglob("*.osm.pbf")) == []
-
-
 def test_a_pin_the_backfill_could_not_fill_reruns_from_its_clip(
     pinned_project: dict[str, Any],
 ) -> None:
@@ -423,55 +398,6 @@ def test_another_projects_update_does_not_move_this_project(
     assert pin is not None and pin.content_sha256 == project["monday_sha256"]
 
 
-def test_prefetch_downloads_the_pinned_extract_not_the_newer_one(
-    pinned_project: dict[str, Any], tmp_path: Path
-) -> None:
-    project, provider = pinned_project, pinned_project["provider"]
-    project["run"]()
-    tuesday = tmp_path / "tuesday" / "monaco-latest.osm.pbf"
-    _write_tuesday(tuesday)
-    provider.publish(tuesday.read_bytes())
-    project["new_project"]("other")["run"]("check_for_updates")
-    downloads = provider.downloads
-    params = {"aoi_bbox": _AOI}
-    catalog = source_catalog_for(str(project["catalog_path"].resolve()))
-
-    pinned = pinned_sources_for(
-        catalog=catalog,
-        project_id=str(project["project_id"]),
-        loader_role="osm",
-        selectors=OsmLoader.source_selector(params),
-        mode="use_available",
-    )
-    landed: list[Any] = []
-    real_land = osm_module._land_osm_extract
-
-    def recording_land(resolved: Any, **kwargs: Any) -> Any:
-        landed.append(resolved)
-        return real_land(resolved, **kwargs)
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(osm_module, "_land_osm_extract", recording_land)
-        OsmLoader.prefetch_source(
-            params,
-            {},
-            cache_dir=project["cache_dir"],
-            cache_catalog_path=project["catalog_path"],
-            cache_enabled=True,
-            pinned=pinned,
-        )
-
-    # Monday's extract, still cached: landed as a hit, nothing downloaded.
-    assert [r.identity_sha256 for r in landed] == [pinned[""].identity_sha256]
-    assert (
-        landed[0].validator_value
-        == hashlib.md5(  # noqa: S324
-            (tmp_path / "monday" / "monaco-latest.osm.pbf").read_bytes()
-        ).hexdigest()
-    )
-    assert provider.downloads == downloads
-
-
 def test_the_orchestrators_download_step_hands_prefetch_the_pin(
     pinned_project: dict[str, Any], tmp_path: Path
 ) -> None:
@@ -535,7 +461,10 @@ def test_the_orchestrators_download_step_hands_prefetch_the_pin(
 
     assert outcome == "succeeded"
     assert pin is not None
+    # Monday's extract, still cached: landed as a hit, nothing downloaded.
     assert [r.identity_sha256 for r in landed] == [pin.identity_sha256]
+    monday = (tmp_path / "monday" / "monaco-latest.osm.pbf").read_bytes()
+    assert landed[0].validator_value == hashlib.md5(monday).hexdigest()  # noqa: S324
     assert provider.downloads == downloads
 
 
@@ -581,6 +510,9 @@ def test_after_clear_downloads_osm_reruns_from_its_clip_or_fails_closed(
     with pytest.raises(SourcePinUnavailable) as caught:
         project["run"]()
     assert caught.value.error_code == "source_pin_unavailable"
+    assert caught.value.dataset == "OpenStreetMap extract"
+    assert provider.md5 in str(caught.value)
+    # Tuesday's bytes never land under Monday's key.
     assert list(project["cache_dir"].rglob("*.osm.pbf")) == []
 
 

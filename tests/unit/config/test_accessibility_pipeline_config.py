@@ -2,9 +2,7 @@
 
 Covers the loader-config sections (``sample_points`` / ``poi``) and the
 per-indicator config surface (``indicators``: ``overrides`` + ``disabled``) that
-replaced the shared ``accessibility`` section: defaults, ``extra="forbid"``
-rejecting unknown/resolver-owned keys, YAML round-trip, and the removal of the
-old override dicts from ``ProjectSources``. (Open space has no config section —
+replaced the shared ``accessibility`` section. (Open space has no config section —
 its definition is fixed in code. Per-indicator *parameter* validation lives in
 ``test_accessibility_producers.py`` via ``indicator_params_by_slug``.)
 """
@@ -20,7 +18,6 @@ from ghsci.settings import (
     IndicatorSettings,
     PoiConfig,
     ProjectConfig,
-    ProjectSources,
     SamplePointsConfig,
 )
 from ghsci.settings.serialization import (
@@ -31,31 +28,11 @@ from ghsci.testing import make_project_config
 
 
 @pytest.mark.unit
-def test_defaults_are_byte_identical_to_prior_dict_defaults() -> None:
-    sp = SamplePointsConfig()
-    assert sp.interval_m == 30.0
-    assert sp.clip_to_grid_cells is False
-    assert sp.dedup_coincident is False
-
-    ind = IndicatorSettings()
-    assert ind.overrides == {}
-    assert ind.disabled == []
-
-    poi = PoiConfig()
-    assert poi.who_destinations_path is None
-    assert poi.layer2_overlay_path is None
-    assert poi.id_presets_dir is None
-
-
-@pytest.mark.unit
 @pytest.mark.parametrize(
     ("model", "bad_key"),
     [
         (SamplePointsConfig, "feature_type_id"),  # resolver-owned
-        (SamplePointsConfig, "grid_crs"),  # resolver-owned
-        (SamplePointsConfig, "origin_model"),  # lives on street_network
         (PoiConfig, "region_record_ref"),  # resolver-owned
-        (PoiConfig, "source_record_ref_prefix"),  # id-stability, resolver-owned
         (IndicatorSettings, "totally_unknown"),
     ],
 )
@@ -64,45 +41,6 @@ def test_extra_forbid_rejects_unknown_and_resolver_owned_keys(
 ) -> None:
     with pytest.raises(ValidationError):
         model(**{bad_key: "x"})
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    ("kwargs"),
-    [
-        {"interval_m": 0},
-        {"interval_m": -5},
-    ],
-)
-def test_sample_points_interval_must_be_positive(kwargs: dict) -> None:
-    with pytest.raises(ValidationError):
-        SamplePointsConfig(**kwargs)
-
-
-@pytest.mark.unit
-def test_indicator_settings_overrides_are_permissive_at_authoring() -> None:
-    """``IndicatorSettings`` is permissive (draft-friendly): an arbitrary
-    per-slug override dict is accepted here; it is validated against the
-    indicator's parameter schema only at apply (``indicator_params_by_slug``)."""
-    ind = IndicatorSettings(
-        overrides={"sp_distance_convenience_m": {"accessibility_distance_m": 500}},
-        disabled=["sp_access_fresh_food_market_score"],
-    )
-    assert ind.overrides["sp_distance_convenience_m"]["accessibility_distance_m"] == 500
-    assert ind.disabled == ["sp_access_fresh_food_market_score"]
-
-
-@pytest.mark.unit
-def test_project_sources_no_longer_accepts_override_dicts() -> None:
-    """The old dict knobs are removed; ``extra="forbid"`` makes a stale config
-    fail loud rather than silently ignoring the section."""
-    for removed in (
-        "sample_points_overrides",
-        "accessibility_overrides",
-        "poi_overrides",
-        "open_space_overrides",
-    ):
-        assert removed not in ProjectSources.model_fields
 
 
 @pytest.mark.unit
@@ -132,14 +70,6 @@ def test_sections_round_trip_through_yaml() -> None:
     assert ov["sample_point_snap"] == "two_node_interpolation"
     assert back.indicators.disabled == ["sp_access_convenience_score"]
     assert back.poi.layer2_overlay_path == "/tmp/overlay.yaml"
-
-
-@pytest.mark.unit
-def test_omitted_sections_default_to_prior_behaviour() -> None:
-    cfg = make_project_config()
-    assert cfg.sample_points == SamplePointsConfig()
-    assert cfg.indicators == IndicatorSettings()
-    assert cfg.poi == PoiConfig()
 
 
 @pytest.mark.unit

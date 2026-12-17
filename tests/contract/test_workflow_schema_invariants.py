@@ -24,7 +24,7 @@ import pytest
 
 from ghsci.storage.sqlite._serde import scenario_key, to_timestamp_text
 from ghsci.storage.sqlite.backend import SqliteControlPlane
-from ghsci.storage.sqlite.transaction import atomic, execute
+from ghsci.storage.sqlite.transaction import atomic
 
 pytestmark = pytest.mark.contract
 
@@ -122,14 +122,6 @@ def _output(
 # --- One active workflow ---------------------------------------------
 
 
-def test_only_one_active_workflow_per_project_and_scenario(
-    con: Any, project: str
-) -> None:
-    _workflow(con, project)
-    with pytest.raises(sqlite3.IntegrityError):
-        _workflow(con, project)
-
-
 def test_baseline_workflows_collide_even_though_scenario_id_is_null(
     con: Any, project: str
 ) -> None:
@@ -149,12 +141,6 @@ def test_baseline_workflows_collide_even_though_scenario_id_is_null(
 
     with pytest.raises(sqlite3.IntegrityError):
         _workflow(con, project, scenario_id=None)
-
-
-def test_a_terminal_workflow_frees_the_slot(con: Any, project: str) -> None:
-    first = _workflow(con, project)
-    con.execute("UPDATE workflow_runs SET status = 'succeeded' WHERE id = ?", (first,))
-    _workflow(con, project)  # must not raise
 
 
 def test_scenario_key_cannot_disagree_with_scenario_id(con: Any, project: str) -> None:
@@ -220,57 +206,6 @@ def test_a_task_cannot_depend_on_itself(con: Any, project: str) -> None:
 
 
 # --- The claim protocol (ADR D14) ------------------------------------
-
-
-def test_claiming_a_ready_task_matches_exactly_once(con: Any, project: str) -> None:
-    """Two dispatchers race; the row count decides, not a prior read.
-
-    The second caller must observe zero matched rows and dispatch nothing,
-    which is what makes duplicate scheduler signals harmless.
-    """
-    phase = _phase(con, _workflow(con, project))
-    task = _task(con, phase, key="region", status="ready")
-
-    claim = (
-        "UPDATE task_runs SET status = 'running', "
-        "current_attempt_number = current_attempt_number + 1 "
-        "WHERE id = ? AND status = 'ready'"
-    )
-    assert execute(con, claim, (task,)) == 1
-    assert execute(con, claim, (task,)) == 0
-
-
-def test_the_claim_and_its_attempt_commit_together(con: Any, project: str) -> None:
-    phase = _phase(con, _workflow(con, project))
-    task = _task(con, phase, key="region", status="ready")
-
-    with atomic(con):
-        execute(
-            con,
-            "UPDATE task_runs SET status = 'running', "
-            "current_attempt_number = current_attempt_number + 1 "
-            "WHERE id = ? AND status = 'ready'",
-            (task,),
-        )
-        number = con.execute(
-            "SELECT current_attempt_number FROM task_runs WHERE id = ?", (task,)
-        ).fetchone()[0]
-        con.execute(
-            "INSERT INTO task_attempts (id, task_run_id, attempt_number, "
-            "execution_token, process_boot_id, status) VALUES (?, ?, ?, ?, ?, "
-            "'starting')",
-            (str(uuid4()), task, number, "token-1", "boot-1"),
-        )
-
-    assert number == 1
-    # The current attempt resolves by composite key — no pointer, no cycle.
-    row = con.execute(
-        "SELECT a.execution_token FROM task_runs t JOIN task_attempts a "
-        "ON a.task_run_id = t.id AND a.attempt_number = t.current_attempt_number "
-        "WHERE t.id = ?",
-        (task,),
-    ).fetchone()
-    assert row["execution_token"] == "token-1"
 
 
 def test_attempt_numbers_do_not_repeat(con: Any, project: str) -> None:

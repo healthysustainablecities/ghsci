@@ -166,34 +166,6 @@ function wrappableCells(tr: Element): Element[] {
 		.filter((cell) => getComputedStyle(cell).display !== 'none');
 }
 
-test('every row is one line tall, and the table fits without scrolling', async () => {
-	await browser.viewport(1440, 900);
-	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
-	await expect.element(screen.getByText('carl@example.org')).toBeInTheDocument();
-
-	const line = lineHeight(screen.container);
-	const rows = [...screen.container.querySelectorAll('tbody tr')];
-	expect(rows).toHaveLength(5);
-
-	for (const tr of rows) {
-		for (const cell of wrappableCells(tr)) {
-			// A badge is taller than bare text (border plus its own padding), so the
-			// bar sits above one line; a WRAPPED cell costs a whole extra line and
-			// lands far outside it.
-			expect(contentHeight(cell), cell.textContent?.trim()).toBeLessThan(allowance(cell, line));
-		}
-	}
-
-	// All seven columns are visible at this width and the wrapper does not scroll:
-	// nothing is pushed out of reach, and nothing had to wrap to fit.
-	const wrapper = screen.container.querySelector('table')!.parentElement!;
-	expect(wrapper.scrollWidth).toBeLessThanOrEqual(wrapper.clientWidth);
-	const visibleHeaders = [...screen.container.querySelectorAll('thead th')].filter(
-		(th) => getComputedStyle(th).display !== 'none'
-	);
-	expect(visibleHeaders).toHaveLength(7);
-});
-
 test('a row carries its controls in one cell at the end, not four in a block', async () => {
 	// The specific regression: every button added back to the row costs every
 	// other column its width, and the numeric columns are the first to wrap. The
@@ -237,6 +209,7 @@ test('the panel drops columns to fit itself, and never scrolls sideways', async 
 	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
 	await expect.element(screen.getByText('carl@example.org')).toBeInTheDocument();
 	const line = lineHeight(screen.container);
+	expect(screen.container.querySelectorAll('tbody tr')).toHaveLength(5);
 
 	// 600 is the floor: below it the four columns that never hide — account, role,
 	// status and actions — cannot shrink further, and the focusable scroll wrapper

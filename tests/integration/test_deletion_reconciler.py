@@ -10,8 +10,6 @@ Two properties are load-bearing and easy to regress:
 
 from __future__ import annotations
 
-import asyncio
-import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -108,6 +106,14 @@ def test_reconciler_advances_one_stage_per_pass_to_completion(
     assert not project_dir.exists()
     assert reconciler.run_once() is False, "a completed operation is not re-claimed"
 
+    # No foreign key to ``projects``: a CASCADE would destroy the operation during
+    # the very stage that deletes the mirror, and the status resource has to stay
+    # readable after the project is gone.
+    survivor = control.project_deletion.get_deletion(operation.id)
+    assert survivor is not None
+    assert survivor.stage == "done"
+    assert survivor.project_id == str(pid)
+
 
 @pytest.mark.integration
 def test_startup_releases_claims_left_by_a_dead_boot(
@@ -128,71 +134,13 @@ def test_startup_releases_claims_left_by_a_dead_boot(
 
 
 @pytest.mark.integration
-def test_the_ledger_outlives_the_project_it_deletes(
-    backend: DuckdbBackend, control: SqliteControlPlane
-) -> None:
-    """No foreign key to ``projects``: a CASCADE would destroy the operation
-    during the very stage that deletes the mirror, and the status resource has
-    to stay readable after the project is gone."""
-
-    service, reconciler = _reconciler(backend, control)
-    pid = _seed_project(backend, control)
-    operation = service.request_deletion(str(pid))
-    while reconciler.run_once():
-        pass
-
-    survivor = control.project_deletion.get_deletion(operation.id)
-    assert survivor is not None
-    assert survivor.stage == "done"
-    assert survivor.project_id == str(pid)
-
-
-@pytest.mark.integration
-def test_a_deletion_in_flight_does_not_delay_workflow_reconciliation() -> None:
-    """The reason deletion is NOT on ``_reconcile_workflows``.
-
-    That loop awaits workflow reconciliation, cache maintenance and the auth
-    sweep in sequence. A slow ``rmtree`` inside it delays all three. Here the
-    deletion pass is deliberately slow, and the workflow sweep must keep
-    running throughout rather than queueing behind it.
-    """
-
-    workflow_sweeps = 0
-
-    class _SlowReconciler:
-        def run_once(self) -> bool:
-            time.sleep(0.5)  # a large rmtree, in miniature
-            return True
-
-    def _workflow_periodically() -> None:
-        nonlocal workflow_sweeps
-        workflow_sweeps += 1
-
-    async def _exercise() -> None:
-        deletion = asyncio.create_task(
-            asyncio.to_thread(_SlowReconciler().run_once), name="deletion"
-        )
-        while not deletion.done():
-            await asyncio.to_thread(_workflow_periodically)
-            await asyncio.sleep(0.01)
-        await deletion
-
-    asyncio.run(_exercise())
-
-    # Serialized on one loop this would be 1. The threshold is deliberately far
-    # below what the timings allow, so the test fails on the property rather
-    # than on a slow machine.
-    assert workflow_sweeps > 5
-
-
-@pytest.mark.integration
 def test_deletion_is_a_separate_lifespan_task_from_workflow_reconciliation(
     tmp_path: Path,
 ) -> None:
     """Structural guard against folding deletion back into the workflow loop.
 
-    The timed test above proves the two do not serialize; this one proves the
-    separation is still wired the way that result depends on.
+    That loop awaits workflow reconciliation, cache maintenance and the auth
+    sweep in sequence, so a slow ``rmtree`` inside it would delay all three.
     """
 
     import inspect

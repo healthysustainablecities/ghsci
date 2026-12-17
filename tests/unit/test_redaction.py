@@ -48,31 +48,32 @@ def test_absolute_paths_below_data_dir_become_relative(tmp_path: Path) -> None:
 
 @pytest.mark.unit
 def test_json_value_is_key_aware(tmp_path: Path) -> None:
-    """THE case a value-only scrubber cannot handle."""
-    out = Redactor(tmp_path).json_value({"api_key": "hunter2", "note": "fine"})
-    assert out["api_key"] == "[redacted]"
-    assert out["note"] == "fine"
-
-
-@pytest.mark.unit
-def test_json_value_handles_mixed_case_keys(tmp_path: Path) -> None:
-    out = Redactor(tmp_path).json_value(
-        {"API_Key": "a", "Authorization": "b", "Set-Cookie": "c"}
-    )
-    assert set(out.values()) == {"[redacted]"}
-
-
-@pytest.mark.unit
-def test_json_value_recurses_nested_dicts_and_lists_of_objects(tmp_path: Path) -> None:
+    """THE case a value-only scrubber cannot handle. The key decides, in any
+    case and at any depth, so a numeric or structured secret goes too."""
     out = Redactor(tmp_path).json_value(
         {
+            "api_key": "hunter2",
+            "API_Key": "a",
+            "Authorization": "b",
+            "Set-Cookie": "c",
+            "token": 12345,
+            "secret": {"nested": "x"},
+            "note": "fine",
             "outer": {"inner": {"password": "p"}},
             "items": [{"token": "t"}, {"safe": "keep"}],
         }
     )
-    assert out["outer"]["inner"]["password"] == "[redacted]"
-    assert out["items"][0]["token"] == "[redacted]"
-    assert out["items"][1]["safe"] == "keep"
+    assert out == {
+        "api_key": "[redacted]",
+        "API_Key": "[redacted]",
+        "Authorization": "[redacted]",
+        "Set-Cookie": "[redacted]",
+        "token": "[redacted]",
+        "secret": "[redacted]",
+        "note": "fine",
+        "outer": {"inner": {"password": "[redacted]"}},
+        "items": [{"token": "[redacted]"}, {"safe": "keep"}],
+    }
 
 
 @pytest.mark.unit
@@ -95,15 +96,6 @@ def test_json_value_preserves_native_types(tmp_path: Path) -> None:
     assert out["database_invalidated"] is True
     assert out["retryable"] is False
     assert out["missing"] is None
-
-
-@pytest.mark.unit
-def test_secret_key_value_is_replaced_whatever_its_type(tmp_path: Path) -> None:
-    """The key decides, not the value — so a numeric or structured secret is
-    redacted too."""
-    out = Redactor(tmp_path).json_value({"token": 12345, "secret": {"nested": "x"}})
-    assert out["token"] == "[redacted]"
-    assert out["secret"] == "[redacted]"
 
 
 @pytest.mark.unit

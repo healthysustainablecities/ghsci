@@ -187,27 +187,6 @@ def test_raster_grid_loader_aborts_when_all_pixels_nodata(
 
 
 @pytest.mark.integration
-def test_grid_loader_aborts_on_empty_tessellation(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    """If the grid produces no cell intersecting the region, the
-    grid-cell expectations floor of 1 cell trips."""
-    backend, project_id = project_backend
-    _seed(backend)
-
-    # RasterGridLoader always emits at least one cell for any region
-    # overlapping a populated pixel; the suite-level abort is exercised
-    # by test_raster_grid_loader_aborts_when_all_pixels_nodata, which
-    # forces RasterGridExpectations.expected_min_observations to
-    # trip via an all-nodata raster.
-    pytest.skip(
-        "RasterGridLoader emits at least one cell for any region over "
-        "a populated pixel; ExpectationSuiteFailed wiring is "
-        "exercised by test_raster_grid_loader_aborts_when_all_pixels_nodata."
-    )
-
-
-@pytest.mark.integration
 def test_ingestion_run_marked_failed_on_expectation_failure(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:

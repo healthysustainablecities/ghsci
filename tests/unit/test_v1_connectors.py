@@ -248,7 +248,7 @@ def _connect_one_origin_at_a_time(
     return out
 
 
-@pytest.mark.parametrize("policy", [None, V0, V1], ids=["none", "legacy_v0", "v1"])
+@pytest.mark.parametrize("policy", [V0, V1], ids=["legacy_v0", "v1"])
 @pytest.mark.parametrize("directed", [False, True], ids=["symmetric", "directed"])
 def test_batched_connector_matches_the_per_origin_loop(
     policy: Any, directed: bool

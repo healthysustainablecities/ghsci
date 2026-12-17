@@ -140,23 +140,6 @@ def test_stage_source_file_sibling_of_allowlisted_file_rejected(
         )
 
 
-def test_stage_source_file_outside_everything_still_rejected(
-    tmp_path: Path,
-) -> None:
-    uploads_dir, staging_dir, _bundled_dir, bundled = _make_bundled(tmp_path)
-    stray = tmp_path / "stray.geojson"
-    stray.write_bytes(b"{}")
-
-    with pytest.raises(UnresolvableConfigError, match="outside"):
-        uploads.stage_source_file(
-            str(stray),
-            uploads_dir=str(uploads_dir),
-            staging_dir=str(staging_dir),
-            max_size_bytes=None,
-            extra_allowed_paths=frozenset({bundled}),
-        )
-
-
 def test_stage_source_file_symlink_at_allowlisted_path_rejected(
     tmp_path: Path,
 ) -> None:

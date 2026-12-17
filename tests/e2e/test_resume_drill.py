@@ -22,18 +22,12 @@ plumbing. Documented in
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
-from ghsci.api import create_app
-from ghsci.settings import RegionFromBounds
-from ghsci.testing import make_population_source, make_project_config
-from tests._support.duckdb_backend import duckdb_backend
-from tests._support.workflow_plane import make_control_plane
 from tests.e2e.conftest import run_workflow, seed_draft, workflow_config
 
 _DATA_PREP = {
@@ -52,35 +46,6 @@ def _ingestion_refs(client: TestClient, state: dict) -> dict[str, str]:
             if task.canonical_output_reference:
                 refs[task.task_key] = task.canonical_output_reference
     return refs
-
-
-def _payload(csv: Path | None = None) -> dict:
-    """Complete, apply-valid config via the shared factory (mandatory
-    Mode-B OSM + metadata included). When ``csv`` is given it becomes
-    the population ``source_path`` (used by the ingestion-run reuse
-    tests that stage a real raster)."""
-    population = (
-        make_population_source(
-            params={"source_path": str(csv), "validate_as_cog": False}
-        )
-        if csv is not None
-        else None
-    )
-    return make_project_config(
-        name="Mini",
-        codename="mini",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
-        target_year=2024,
-        population=population,
-    ).model_dump(mode="json", by_alias=True)
-
-
-@pytest.fixture
-def client(tmp_path: Path) -> Iterator[TestClient]:
-    with duckdb_backend(tmp_path) as backend:
-        yield TestClient(
-            create_app(backend, control_plane=make_control_plane(tmp_path))
-        )
 
 
 @pytest.mark.e2e
@@ -183,6 +148,11 @@ def test_repeated_data_preparation_reuses_the_prior_ingestion_run(
     summary carries execution state, not the cross-database reference, so
     ``canonical_output_reference`` — which is where the progress adapter records
     the ingestion_run id — is only reachable on the row itself.
+
+    ``workflow_client`` binds a real ``uploads_dir``, so each run stages the
+    upload into a fresh temp path: that path must not reach the idempotency key
+    (Codex M6 review #18). And the two runs share one config snapshot: creation
+    is idempotent on the config hash.
     """
     pid = str(uuid4())
     seed_draft(workflow_client, pid, workflow_config(tmp_path))
@@ -200,31 +170,8 @@ def test_repeated_data_preparation_reuses_the_prior_ingestion_run(
         f"loader tasks did not reuse the prior ingestion runs: {refs_a} vs {refs_b}"
     )
 
-
-@pytest.mark.e2e
-def test_staging_an_upload_does_not_break_ingestion_run_reuse(
-    workflow_client: TestClient, tmp_path: Path, stub_apply_chain
-) -> None:
-    """Regression (Codex M6 review #18): under a production ``uploads_dir`` the
-    API stages every uploaded file into a fresh temp path per request. The
-    idempotency key must NOT include that staged path, or two identical runs
-    over unchanged bytes would open distinct ingestion_run rows every time and
-    defeat the reuse contract this subsystem rests on. Logical content identity
-    is carried by ``source_content_sha256``.
-
-    ``workflow_client`` binds a real ``uploads_dir``, so staging genuinely runs
-    here — that is the whole point.
-    """
-    pid = str(uuid4())
-    seed_draft(workflow_client, pid, workflow_config(tmp_path))
-
-    first = run_workflow(workflow_client, pid, **_DATA_PREP)
-    second = run_workflow(workflow_client, pid, **_DATA_PREP)
-
-    assert first["status"] == "succeeded"
-    assert second["status"] == "succeeded"
-    # Not asserted by counting staged files: the orchestrator unlinks them when
-    # a run reaches terminal, so a completed run correctly leaves none behind.
-    assert _ingestion_refs(workflow_client, first) == _ingestion_refs(
-        workflow_client, second
-    ), "a per-request staged path leaked into the idempotency key"
+    snapshots = workflow_client.get(f"/api/v1/projects/{pid}/snapshots").json()
+    assert snapshots["total_estimate"] == 1, snapshots
+    record = snapshots["items"][0]
+    assert record["config_version"] == 1
+    assert len(record["config_hash"]) == 64

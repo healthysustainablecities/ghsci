@@ -49,12 +49,6 @@ def _manifest(run_id: str, **overrides: Any) -> LoaderOutputManifest:
 
 
 @pytest.mark.contract
-def test_absent_manifest_is_none_not_an_error(project_backend: Any) -> None:
-    run_id = ingestion_run(project_backend)
-    assert project_backend.loader_manifest.get_manifest(str(run_id)) is None
-
-
-@pytest.mark.contract
 def test_manifest_round_trips_exactly(project_backend: Any, tmp_path: Path) -> None:
     """The model is frozen pydantic, so one equality covers every field —
     container types included, which is where an engine difference would hide
@@ -104,6 +98,7 @@ def test_recommit_replaces_the_manifest(project_backend: Any) -> None:
     Duplicate rows or a surviving first write would hand the reuse path a
     stale digest that happens to validate."""
     run_id = ingestion_run(project_backend)
+    assert project_backend.loader_manifest.get_manifest(str(run_id)) is None
     project_backend.loader_manifest.commit_manifest(_manifest(str(run_id)))
     second = _manifest(
         str(run_id),

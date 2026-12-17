@@ -35,7 +35,6 @@ import pytest
 import rasterio
 from rasterio.transform import from_origin
 
-from ghsci.indicators import indicator_registry
 from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
@@ -66,7 +65,6 @@ def project_backend(
     snapshot_id = ConfigSnapshotId(uuid4())
     with duckdb_backend(tmp_path) as backend:
         pb = backend.open_project_backend(project_id)
-        pb.indicator_catalog.sync(indicator_registry.to_manifest())
         yield backend, pb, project_id, snapshot_id
 
 
@@ -133,40 +131,29 @@ def _project_config(raster_path: Path) -> ProjectConfig:
 
 
 @pytest.mark.integration
-def test_resolved_chain_is_the_full_mandatory_chain(
+def test_a_default_project_resolves_to_the_full_ingest_chain(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
-    """OSM is mandatory, so a default project resolves to the full ingest chain
-    [Region, RasterGrid, Osm, Network, SamplePoint, Poi, OpenSpace] — the
-    accessibility Dijkstra is an indicator now, not a loader. Also preserves
-    Codex M10.6.4 finding #1: no legacy loaders leak in.
-    """
+    """What resolving a project with a raster path and an OSM extract provisions: the
+    loader chain in order, one source and one params slot per role, the population
+    contract the config left out, and every feature type the chain writes.
+    The accessibility computation is an indicator, so it has no slot."""
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
     _make_synthetic_cog(raster)
-    cfg = _project_config(raster)
+    pbf = tmp_path / "fake.pbf"
+    pbf.write_bytes(b"fake-pbf-bytes")
+    cfg = make_project_config(
+        population=make_population_source(
+            params={"source_path": str(raster), "validate_as_cog": False},
+        ),
+        osm=make_osm_source(params={"source_path": str(pbf)}),
+    )
 
     args = resolve_apply_args(cfg, pb)
 
-    names = [c.__name__ for c in args.loader_classes]
-    assert names == FULL_CHAIN, f"resolver returned {names}; expected {FULL_CHAIN}"
-
-
-@pytest.mark.integration
-def test_resolved_sources_keys_cover_the_full_chain(
-    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
-) -> None:
-    """The ``sources`` mapping uses the new integration_role keys and,
-    with OSM mandatory, covers the full chain. No legacy ``grid_cells``
-    or ``population`` slot."""
-    _backend, pb, _pid, _snap = project_backend
-    raster = tmp_path / "ras.tif"
-    _make_synthetic_cog(raster)
-    cfg = _project_config(raster)
-
-    args = resolve_apply_args(cfg, pb)
-
-    expected = {
+    assert [c.__name__ for c in args.loader_classes] == FULL_CHAIN
+    roles = {
         "region",
         "raster_grid",
         "osm",
@@ -181,32 +168,28 @@ def test_resolved_sources_keys_cover_the_full_chain(
         "s2_hot_season",
         "urban_heat",
     }
-    assert set(args.sources.keys()) == expected, (
-        f"sources keys {set(args.sources.keys())!r} != {expected!r}"
-    )
-    assert "grid_cells" not in args.sources and "population" not in args.sources
-    assert expected <= set(args.params_by_role.keys())
+    assert set(args.sources) == roles
+    assert roles <= set(args.params_by_role)
+    assert "accessibility" not in args.params_by_role
 
+    raster_grid = args.params_by_role["raster_grid"]
+    assert raster_grid["source_path"] == str(raster)
+    assert "feature_type_id" in raster_grid
+    # Left out of the config: RasterGridLoader's own defaults
+    # ('raster_value'/'raster_unit') would break every population indicator.
+    assert raster_grid["attribute_key"] == "population_total"
+    assert raster_grid["unit"] == "people"
+    assert args.params_by_role["osm"]["source_path"] == str(pbf)
+    assert "feature_type_id" in args.params_by_role["network"]
 
-@pytest.mark.integration
-def test_resolved_raster_grid_params_carry_source_path(
-    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
-) -> None:
-    """The raster_grid params must include source_path (from the
-    project config's population source) and feature_type_id (from
-    the registered grid_cell feature type)."""
-    _backend, pb, _pid, _snap = project_backend
-    raster = tmp_path / "ras.tif"
-    _make_synthetic_cog(raster)
-    cfg = _project_config(raster)
-
-    args = resolve_apply_args(cfg, pb)
-    rg_params = args.params_by_role["raster_grid"]
-
-    assert rg_params["source_path"] == str(raster)
-    assert "feature_type_id" in rg_params
-    # Must NOT carry the legacy synthetic-grid ``cell_size_deg`` knob.
-    assert "cell_size_deg" not in rg_params
+    registered = {ft.type_slug for ft in pb.feature_type.list()}
+    assert {
+        "sample_point",
+        "poi",
+        "open_space",
+        "pt_stop",
+        "heat_season",
+    } <= registered
 
 
 @pytest.mark.integration
@@ -421,43 +404,6 @@ def test_indicator_run_schedules_population_per_sqkm_after_ingest(
 
 
 @pytest.mark.integration
-def test_population_defaults_applied_when_user_omits(
-    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
-) -> None:
-    """A config that supplies only source_path under
-    sources.population.params must still get the canonical
-    population observation contract (attribute_key='population_total',
-    unit='people'). Otherwise existing GhsPopLoader-shaped configs
-    silently switch to RasterGridLoader's general defaults
-    ('raster_value'/'raster_unit') and break downstream indicators.
-
-    Codex M10.6.4 round-2 finding #2.
-    """
-    _backend, pb, _pid, _snap = project_backend
-    raster = tmp_path / "ras.tif"
-    _make_synthetic_cog(raster)
-    # Minimal config: source_path only, NO attribute_key/unit.
-    cfg = make_project_config(
-        name="test-pop-defaults",
-        population=make_population_source(
-            params={
-                "source_path": str(raster),
-                "validate_as_cog": False,
-            },
-        ),
-    )
-
-    args = resolve_apply_args(cfg, pb)
-    rg_params = args.params_by_role["raster_grid"]
-
-    assert rg_params["attribute_key"] == "population_total", (
-        f"resolver default for population slot is attribute_key="
-        f"{rg_params.get('attribute_key')!r}, expected 'population_total'"
-    )
-    assert rg_params["unit"] == "people"
-
-
-@pytest.mark.integration
 def test_population_user_override_still_wins(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
@@ -509,7 +455,12 @@ def test_resolver_passes_through_file_based_region(
 
     cfg = make_project_config(
         name="test-region-file",
-        region=RegionFromFile(path=region_path, where='name == "alpha"'),
+        region=RegionFromFile(
+            path=region_path,
+            where='name == "alpha"',
+            original_filename="cork_boundary.gpkg",
+            size_bytes=2_415_919,
+        ),
         population=make_population_source(
             params={
                 "source_path": str(raster),
@@ -523,48 +474,12 @@ def test_resolver_passes_through_file_based_region(
     assert rp["file"]["path"] == str(region_path)
     assert rp["file"]["where"] == 'name == "alpha"'
     assert "bbox" not in rp
+    # Provenance fields are UI/lineage only; FileSpec (extra="forbid") would reject them.
+    assert "original_filename" not in rp["file"]
+    assert "size_bytes" not in rp["file"]
     # No explicit source CRS and no project default: keep the conservative
     # EPSG:4326 fallback. metric_crs is an operation CRS, not a file source CRS.
     assert rp["file"]["source_crs"] == "EPSG:4326"
-    assert rp["file"]["source_crs"] != "EPSG:32633"
-
-
-@pytest.mark.integration
-def test_resolver_region_file_strips_provenance_fields(
-    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
-) -> None:
-    """``RegionFromFile`` provenance fields (``original_filename`` / ``size_bytes``)
-    are UI/lineage only — the resolver must NOT forward them into the RegionLoader
-    file spec, whose ``FileSpec`` is ``extra="forbid"``. Without the exclusion, an
-    uploaded-file region would raise on apply."""
-    import geopandas as gpd
-    from shapely.geometry import box
-
-    from ghsci.settings.region import RegionFromFile
-
-    _backend, pb, _pid, _snap = project_backend
-    raster = tmp_path / "ras.tif"
-    _make_synthetic_cog(raster)
-    region_path = tmp_path / "region.gpkg"
-    gpd.GeoDataFrame(
-        {"name": ["alpha"]}, geometry=[box(0.0, 0.0, 0.5, 0.5)], crs="EPSG:4326"
-    ).to_file(region_path, driver="GPKG")
-
-    cfg = _project_config(raster).model_copy(
-        update={
-            "region": RegionFromFile(
-                path=region_path,
-                original_filename="cork_boundary.gpkg",
-                size_bytes=2_415_919,
-            ),
-        }
-    )
-    # Must not raise (FileSpec would reject the extra keys), and the file spec
-    # carries only the geometry-relevant fields.
-    rp = resolve_apply_args(cfg, pb).params_by_role["region"]
-    assert rp["file"]["path"] == str(region_path)
-    assert "original_filename" not in rp["file"]
-    assert "size_bytes" not in rp["file"]
 
 
 @pytest.mark.integration
@@ -719,68 +634,6 @@ def test_resolver_passes_through_pinned_place_region_source(
 
 
 @pytest.mark.integration
-def test_resolver_extends_chain_when_osm_source_configured(
-    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
-) -> None:
-    """With OSM (mandatory), the resolver appends OsmLoader + NetworkLoader
-    (+ SamplePoint/Poi/OpenSpace) to the chain and registers the matching
-    source rows. The accessibility computation is an indicator now, so it has
-    no loader/source slot."""
-
-    _backend, pb, _pid, _snap = project_backend
-    raster = tmp_path / "ras.tif"
-    _make_synthetic_cog(raster)
-    pbf = tmp_path / "fake.pbf"
-    pbf.write_bytes(b"fake-pbf-bytes")
-
-    cfg = make_project_config(
-        name="osm-extension-test",
-        codename="osm-test",
-        population=make_population_source(
-            params={"source_path": str(raster), "validate_as_cog": False},
-        ),
-        osm=make_osm_source(params={"source_path": str(pbf)}),
-    )
-    args = resolve_apply_args(cfg, pb)
-    chain = [c.__name__ for c in args.loader_classes]
-    # Chain extends with OSM + Network (M10.7.1) AND SamplePoint + POI +
-    # OpenSpace (M10.7.2). The accessibility Dijkstra is an indicator now.
-    assert chain == [
-        "RegionLoader",
-        "RasterGridLoader",
-        "OsmLoader",
-        "NetworkLoader",
-        "SamplePointLoader",
-        "PoiLoader",
-        "OpenSpaceLoader",
-        "NdviYearLoader",
-        "GreennessLoader",
-        "HeatSeasonLoader",
-        "LandsatHotSeasonLoader",
-        "S2HotSeasonLoader",
-        "UrbanHeatLoader",
-    ], f"chain mismatch: {chain}"
-
-    # Sources dict carries every new slot; params_by_role too.
-    for slot in (
-        "osm",
-        "network",
-        "sample_points",
-        "poi",
-        "open_space",
-    ):
-        assert slot in args.sources, f"sources missing {slot!r}"
-        assert slot in args.params_by_role, f"params_by_role missing {slot!r}"
-    assert args.params_by_role["osm"]["source_path"] == str(pbf)
-    assert "feature_type_id" in args.params_by_role["network"]
-    # The accessibility computation is no longer wired into params_by_role —
-    # it reads project_config.indicators.overrides via the indicator-parameter
-    # channel (resolve_indicator_run_args → params_by_slug) in the compute run.
-    assert "accessibility" not in args.params_by_role
-    assert "accessibility" not in args.sources
-
-
-@pytest.mark.integration
 def test_no_gtfs_config_does_not_schedule_gtfs_task_in_dag(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
@@ -887,70 +740,13 @@ def test_resolver_wires_gtfs_when_feed_configured(
     )
     args = resolve_apply_args(cfg, pb)
     chain = [c.__name__ for c in args.loader_classes]
-    assert chain == [
-        "RegionLoader",
-        "RasterGridLoader",
-        "OsmLoader",
-        "NetworkLoader",
-        "SamplePointLoader",
-        "PoiLoader",
-        "OpenSpaceLoader",
-        "NdviYearLoader",
-        "GreennessLoader",
-        "HeatSeasonLoader",
-        "LandsatHotSeasonLoader",
-        "S2HotSeasonLoader",
-        "UrbanHeatLoader",
-        "GtfsLoader",
-    ], f"chain mismatch: {chain}"
+    assert chain == [*FULL_CHAIN, "GtfsLoader"]
     assert "gtfs" in args.sources
     gtfs_params = args.params_by_role["gtfs"]
     assert gtfs_params["feed_paths"] == [str(gtfs_zip)]
     assert gtfs_params["representative_date"] == "20240515"
     assert gtfs_params["legacy_no_direction_split"] is True
     assert "feature_type_id" in gtfs_params
-
-
-@pytest.mark.integration
-def test_resolver_rejects_gtfs_entry_missing_source_path(
-    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
-) -> None:
-    """A GTFS source entry without ``source_path`` in params is a
-    config error — the resolver raises UnresolvableConfigError
-    rather than silently registering a loader with an empty
-    feed_paths list (GtfsLoaderParams would reject that, but the
-    failure mode is clearer if surfaced here)."""
-    from ghsci.orchestration.resolver import UnresolvableConfigError
-
-    _backend, pb, _pid, _snap = project_backend
-    raster = tmp_path / "ras.tif"
-    _make_synthetic_cog(raster)
-    pbf = tmp_path / "fake.pbf"
-    pbf.write_bytes(b"fake")
-
-    cfg = make_project_config(
-        name="gtfs-bad",
-        codename="gtfs-bad",
-        population=make_population_source(
-            params={"source_path": str(raster), "validate_as_cog": False},
-        ),
-        osm=make_osm_source(params={"source_path": str(pbf)}),
-        gtfs=[
-            SourceSelection(
-                loader="gtfs_loader",
-                preset=None,
-                metadata=DatasetMetadata(
-                    title="Bad GTFS",
-                    attribution="x",
-                    license="CC-BY-4.0",
-                    citations=["x"],
-                ),
-                params={"representative_date": "20240515"},  # no source_path
-            ),
-        ],
-    )
-    with pytest.raises(UnresolvableConfigError, match="source_path"):
-        resolve_apply_args(cfg, pb)
 
 
 @pytest.mark.integration
@@ -1004,34 +800,6 @@ def test_family_3_composites_scheduled_when_osm_chain_wired(
     }
     missing = expected_family_3 - scheduled
     assert not missing, f"Family 3 composites missing from planner: {missing}"
-
-
-@pytest.mark.integration
-def test_accessibility_feature_types_registered_when_osm_configured(
-    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
-) -> None:
-    """Companion to the above: when OSM IS configured, every
-    accessibility-chain feature type lands in the catalog. Together
-    they pin the conditional-registration contract."""
-
-    _backend, pb, _pid, _snap = project_backend
-    raster = tmp_path / "ras.tif"
-    _make_synthetic_cog(raster)
-    pbf = tmp_path / "fake.pbf"
-    pbf.write_bytes(b"fake")
-
-    cfg = make_project_config(
-        name="osm-ftype-test",
-        codename="osm-ft",
-        population=make_population_source(
-            params={"source_path": str(raster), "validate_as_cog": False},
-        ),
-        osm=make_osm_source(params={"source_path": str(pbf)}),
-    )
-    resolve_apply_args(cfg, pb)
-    registered = {ft.type_slug for ft in pb.feature_type.list()}
-    for slug in ("sample_point", "poi", "open_space", "pt_stop"):
-        assert slug in registered, f"expected feature_type {slug!r} registered"
 
 
 @pytest.mark.integration
@@ -1521,16 +1289,3 @@ def test_gtfs_window_knobs_that_mean_the_same_thing_do_not_block_apply() -> None
     assert _comparable_knob("date_range", ["20230405", "20230605"]) != _comparable_knob(
         "date_range", ["20230405", "20230606"]
     )
-
-
-@pytest.mark.integration
-def test_heat_season_is_provisioned_and_run(
-    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
-) -> None:
-    """Every project runs heat's season: its feature type and source are provisioned."""
-    _backend, pb, _pid, _snap = project_backend
-    raster = tmp_path / "ras.tif"
-    _make_synthetic_cog(raster)
-    args = resolve_apply_args(_project_config(raster), pb)
-    assert pb.feature_type.get_by_slug("heat_season").type_slug == "heat_season"
-    assert "heat_season" in args.sources

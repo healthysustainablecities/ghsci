@@ -17,8 +17,6 @@ import pytest
 import shapely.geometry
 
 from ghsci.loaders.builtins.osm import (
-    _MAX_EXTRACT_AOI_RATIO,
-    _bbox_area_km2,
     _refuse_extract_that_dwarfs_the_aoi,
 )
 from ghsci.orchestration.worker_runner import _HEARTBEAT_STALE_S, WorkerHandle
@@ -57,12 +55,20 @@ def test_a_continental_extract_for_a_city_is_refused() -> None:
 
 # Scope — that only the SUBSTITUTED extract is size-checked, never a provider
 # pick that already covers — is pinned by
-# ``test_osm_loader.py::test_resolve_auto_extract_trusts_a_pick_that_covers``,
+# ``test_osm_loader.py::test_resolve_auto_extract_sidecar_timeout_falls_back_to_etag``,
 # which drives the real ``_resolve_auto_extract`` with a covering stub.
 
 
-def test_a_regional_extract_is_still_accepted() -> None:
-    """Vaduz resolves to `alps` and takes 332 s. The cap must not touch it."""
+def test_a_regional_extract_is_still_accepted(monkeypatch) -> None:
+    """Vaduz resolves to `alps` and takes 332 s. The cap must not touch it.
+
+    Nor may the guard consult the provider index, which ``_resolve_auto_extract``
+    avoids on purpose: it would cost every project that download."""
+
+    def _boom(source):
+        raise AssertionError("index consulted by the size guard")
+
+    monkeypatch.setattr("osmfinder.finder._get_index_for_sources", _boom)
     _refuse_extract_that_dwarfs_the_aoi(_extract("geofabrik_alps", ALPS), ANDORRA_AOI)
 
 
@@ -71,28 +77,6 @@ def test_a_genuinely_large_aoi_may_have_a_large_extract() -> None:
     resolves — otherwise this guard would break the legitimate case to fix the
     absurd one."""
     _refuse_extract_that_dwarfs_the_aoi(_extract("geofabrik_russia", RUSSIA), RUSSIA)
-
-
-def test_the_ratio_is_what_separates_the_two_cases() -> None:
-    """Guards the constant itself: alps/Vaduz and europe/Andorra must land on
-    opposite sides, or the cap is arbitrary."""
-    aoi = _bbox_area_km2(ANDORRA_AOI)
-
-    assert _bbox_area_km2(ALPS) / aoi < _MAX_EXTRACT_AOI_RATIO
-    assert _MAX_EXTRACT_AOI_RATIO < _bbox_area_km2(EUROPE) / aoi
-
-
-def test_the_guard_never_loads_the_provider_index(monkeypatch) -> None:
-    """``_resolve_auto_extract`` deliberately avoids the index when the
-    provider's own pick already covers the AOI; a guard that consults it would
-    cost every project that download."""
-
-    def _boom(source):
-        raise AssertionError("index consulted by the size guard")
-
-    monkeypatch.setattr("osmfinder.finder._get_index_for_sources", _boom)
-
-    _refuse_extract_that_dwarfs_the_aoi(_extract("geofabrik_alps", ALPS), ANDORRA_AOI)
 
 
 def _handle(**overrides) -> WorkerHandle:

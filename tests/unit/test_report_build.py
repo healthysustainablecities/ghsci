@@ -200,6 +200,9 @@ def test_maps_show_the_scoped_cells_with_values(tmp_path: Path) -> None:
     xmin, ymin, xmax, ymax = density.extent
     assert 1_800_000 < xmin < xmax < 1_830_000 and 970_000 < ymin < ymax < 1_000_000
     assert context.study_region is not None and context.study_region.width_m > 400
+    # no green or heat results: no imagery to cite
+    assert context.citations.imagery == ""
+    assert context.stats.hot_season_start == ""
 
 
 def test_public_transport_falls_back_to_any_stop(tmp_path: Path) -> None:
@@ -279,28 +282,28 @@ def _squares(layer: Any) -> tuple[int, int]:
     return round(x_min / 1113.19), round(x_max / 1113.19) - 1
 
 
-def test_a_boundary_filter_selects_by_the_region_grammar(tmp_path: Path) -> None:
-    layer = to_metric_layer(_boundaries(tmp_path), 'name == "inner"', "EPSG:3857")
-    assert _squares(layer) == (0, 0)
-
-
 @pytest.mark.parametrize(
     ("where", "squares"),
     [
+        ('name == "inner"', (0, 0)),  # the region file's grammar
+        # Legacy's boundary filters went to ``ogr2ogr -where``, and this one went
+        # to GDAL until SEC-3b, so a project may hold one in GDAL's grammar. Its
+        # comparisons translate one to one (SQL's ``''`` included) and still
+        # select the same features, without GDAL seeing them.
         ("name = 'inner'", (0, 0)),
         ("name = 'inner' OR name = 'outer'", (0, 1)),
         ("name <> 'inner' and NOT name = 'it''s'", (1, 1)),
         ("name IN ('outer', 'it''s')", (1, 2)),
         ("name = 'it''s'", (2, 2)),
+        # The third square has no ``pop`` (NaN, as pyogrio reads a gap in a
+        # number column): an ordering comparison neither selects it nor fails.
+        ("pop > 15", (1, 1)),
+        ("pop < 15", (0, 0)),
     ],
 )
-def test_a_filter_in_gdals_comparison_grammar_still_selects(
+def test_a_boundary_filter_selects(
     tmp_path: Path, where: str, squares: tuple[int, int]
 ) -> None:
-    """Legacy's boundary filters went to ``ogr2ogr -where``, and this one went
-    to GDAL until SEC-3b, so a project may hold one in GDAL's grammar. Its
-    comparisons translate one to one (SQL's ``''`` included) and still select
-    the same features, without GDAL seeing them."""
     assert (
         _squares(to_metric_layer(_boundaries(tmp_path), where, "EPSG:3857")) == squares
     )
@@ -397,20 +400,6 @@ def test_a_boundary_filter_is_refused_before_the_file_is_read(tmp_path: Path) ->
     assert refused.value.kind == "syntax"
 
 
-@pytest.mark.parametrize(
-    ("where", "squares"),
-    [("pop > 15", (1, 1)), ("pop < 15", (0, 0))],
-)
-def test_a_missing_value_is_not_a_match(
-    tmp_path: Path, where: str, squares: tuple[int, int]
-) -> None:
-    """The third square has no ``pop`` (NaN, as pyogrio reads a gap in a number
-    column): an ordering comparison does not select it, and does not fail."""
-    assert (
-        _squares(to_metric_layer(_boundaries(tmp_path), where, "EPSG:3857")) == squares
-    )
-
-
 def test_a_boundary_filter_is_not_evaluated_by_pandas(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -492,15 +481,6 @@ def test_the_green_and_heat_pages_are_the_projects_own(tmp_path: Path) -> None:
     # green's scenes come from Earth Engine or Earth Search: the credit fits both
     green, heat = context.citations.imagery.split("; Turner R, Higgs C, Sun C")
     assert green.endswith("contains modified Copernicus Sentinel data")
-
-
-def test_a_project_without_them_cites_no_imagery(tmp_path: Path) -> None:
-    context = build_context(
-        open_generation_snapshot(write_snapshot(tmp_path, REGION_VALUES)),
-        las_palmas_template(),
-    )
-    assert context.citations.imagery == ""
-    assert context.stats.hot_season_start == ""
 
 
 def test_only_large_green_open_spaces_are_drawn() -> None:
@@ -604,10 +584,6 @@ def _by_areas(report_by_areas: bool = True) -> Any:
     return project.model_copy(update={"custom_areas": areas})
 
 
-def test_area_maps_cover_every_map() -> None:
-    assert AREA_MAPS.keys() == MAPS.keys()
-
-
 def test_build_context_draws_areas_when_reporting_by_areas(tmp_path: Path) -> None:
     context = build_context(
         open_generation_snapshot(_with_areas(tmp_path)), _by_areas()
@@ -709,22 +685,19 @@ def test_overlapping_areas_are_drawn_as_outlines(
         assert set(drawn.values()) == {overlaps}
 
 
-def test_the_areas_say_when_they_overlap(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("overlaps", "shortfall"), [(True, "overlap"), (False, "edge_slivers")]
+)
+def test_more_residents_in_the_areas_than_in_the_city(
+    tmp_path: Path, overlaps: bool, shortfall: str
+) -> None:
+    """A file not flagged as overlapping (under the 10 m width rule) has thin
+    slivers along shared edges."""
     snapshot = open_generation_snapshot(
-        _with_areas(tmp_path, overlaps=True, region_population=800.0)
+        _with_areas(tmp_path, overlaps=overlaps, region_population=800.0)
     )
     context = build_context(snapshot, _by_areas())
-    assert context.areas is not None and context.areas.shortfall == "overlap"
-
-
-def test_areas_not_flagged_as_overlapping_blame_edge_slivers(tmp_path: Path) -> None:
-    """More residents in the areas than in the city, yet the file is not flagged as
-    overlapping (under the 10 m width rule): thin slivers along shared edges."""
-    snapshot = open_generation_snapshot(
-        _with_areas(tmp_path, overlaps=False, region_population=800.0)
-    )
-    context = build_context(snapshot, _by_areas())
-    assert context.areas is not None and context.areas.shortfall == "edge_slivers"
+    assert context.areas is not None and context.areas.shortfall == shortfall
 
 
 def test_the_areas_say_why_they_fall_short_of_the_city(tmp_path: Path) -> None:
@@ -790,13 +763,6 @@ def test_grid_report_unchanged(tmp_path: Path) -> None:
     )
 
 
-def test_only_a_project_reporting_by_areas_moves_the_reports_identity() -> None:
-    identity = report_settings_identity(las_palmas_template())
-    assert report_settings_identity(_by_areas()) == identity | {
-        "custom_areas_report": True
-    }
-
-
 def test_one_predicate_decides_a_report_by_areas(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -808,7 +774,9 @@ def test_one_predicate_decides_a_report_by_areas(
     project = _by_areas()
     snapshot = open_generation_snapshot(_with_areas(tmp_path))
     area = indicator_node("area_population")
-    assert report_settings_identity(project).get("custom_areas_report") is True
+    assert report_settings_identity(project) == report_settings_identity(
+        las_palmas_template()
+    ) | {"custom_areas_report": True}
     assert all(
         drawn.by_areas for drawn in build_context(snapshot, project).maps.values()
     )

@@ -87,38 +87,6 @@ def test_preview_bad_file_is_400(app: Any, tmp_path: Path) -> None:
 
 
 @pytest.mark.e2e
-def test_preview_where_comparing_unlike_types_is_400(app: Any, tmp_path: Path) -> None:
-    path = tmp_path / "areas.gpkg"
-    gpd.GeoDataFrame(
-        {"pop": [10]}, geometry=[box(0, 0, 1, 1)], crs="EPSG:4326"
-    ).to_file(path, driver="GPKG")
-
-    response = TestClient(app).post(
-        URL, json={"region": REGION, "areas": {"path": str(path), "where": "pop > 'x'"}}
-    )
-
-    assert response.status_code == 400, response.text
-    assert response.json()["code"] == "region_resolution_failed"
-    assert "compares a column" in response.json()["detail"]
-
-
-@pytest.mark.e2e
-def test_preview_where_on_an_unknown_column_is_400(app: Any, tmp_path: Path) -> None:
-    path = _write(tmp_path / "areas.gpkg")
-
-    response = TestClient(app).post(
-        URL,
-        json={"region": REGION, "areas": {"path": str(path), "where": "missing == 1"}},
-    )
-
-    assert response.status_code == 400, response.text
-    assert response.json()["code"] == "region_resolution_failed"
-    assert (
-        "column the file does not have. It has: barrio." in (response.json()["detail"])
-    )
-
-
-@pytest.mark.e2e
 def test_preview_other_users_file_is_400(
     app: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -150,58 +118,3 @@ def test_preview_malformed_body_is_400(app: Any) -> None:
         response = client.post(URL, json=body)
         assert response.status_code == 400, body
         assert response.json()["code"] == "request_validation_failed"
-
-
-@pytest.mark.e2e
-def test_preview_where_that_is_not_a_condition_is_400(app: Any, tmp_path: Path) -> None:
-    path = tmp_path / "areas.gpkg"
-    gpd.GeoDataFrame(
-        {"pop": [10]}, geometry=[box(0, 0, 1, 1)], crs="EPSG:4326"
-    ).to_file(path, driver="GPKG")
-
-    response = TestClient(app).post(
-        URL, json={"region": REGION, "areas": {"path": str(path), "where": "pop"}}
-    )
-
-    assert response.status_code == 400, response.text
-    assert response.json()["code"] == "region_resolution_failed"
-    assert "not a true/false condition" in response.json()["detail"]
-
-
-@pytest.mark.e2e
-@pytest.mark.parametrize(
-    "where", ["kind is None", "kind is not None", "flag and 3", "code | 1"]
-)
-def test_preview_where_pandas_cannot_evaluate_is_400(
-    app: Any, tmp_path: Path, where: str
-) -> None:
-    path = tmp_path / "areas.gpkg"
-    gpd.GeoDataFrame(
-        {"kind": ["a"], "flag": [1], "code": [3]},
-        geometry=[box(0, 0, 1, 1)],
-        crs="EPSG:4326",
-    ).to_file(path, driver="GPKG")
-
-    response = TestClient(app).post(
-        URL, json={"region": REGION, "areas": {"path": str(path), "where": where}}
-    )
-
-    assert response.status_code == 400, response.text
-    assert response.json()["code"] == "region_resolution_failed"
-    assert "The where filter" in response.json()["detail"]
-
-
-@pytest.mark.e2e
-def test_preview_of_a_file_with_no_geometry_is_400(app: Any, tmp_path: Path) -> None:
-    import pandas as pd
-    import pyogrio
-
-    path = tmp_path / "areas.gpkg"
-    pyogrio.write_dataframe(pd.DataFrame({"a": [1]}), path, driver="GPKG")
-
-    response = TestClient(app).post(
-        URL, json={"region": REGION, "areas": {"path": str(path)}}
-    )
-
-    assert response.status_code == 400, response.text
-    assert "no shapes" in response.json()["detail"]

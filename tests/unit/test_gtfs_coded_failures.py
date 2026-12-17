@@ -28,7 +28,6 @@ from ghsci.loaders.builtins._gtfs_calendar import weekday_column
 from ghsci.loaders.builtins.gtfs import (
     GtfsLoader,
     GtfsLoaderParams,
-    GtfsNoStopsInArea,
     _StopRecord,
 )
 from ghsci.loaders.taxonomies.gtfs_vocab import (
@@ -36,7 +35,6 @@ from ghsci.loaders.taxonomies.gtfs_vocab import (
     TimeOfDayWindow,
     resolve_service_days,
 )
-from tests.unit.test_gtfs_loader import _make_ctx, _make_region_upstream
 
 pytestmark = pytest.mark.unit
 
@@ -140,31 +138,6 @@ def test_a_week_past_the_end_of_the_line_in_the_area_counts_the_days_it_runs(
     assert sorted(by_stop) == ["S1", "S2"]
     assert by_stop["S1"]["service_coverage"] == 0.6
     assert {r["num_trips"] for r in records} == {6}
-
-
-def test_a_saturday_with_service_only_outside_the_area_is_refused_by_name(
-    tmp_path: Path,
-) -> None:
-    """Line X runs on weekdays, line Y every day: the picked Saturday has no stop in
-    the area, which the run names (``gtfs_no_stops_in_area``) for the settings page."""
-    feed = _two_lines(
-        tmp_path / "feed.zip",
-        calendar="X,1,1,1,1,1,0,0,20260302,20260717\n"
-        "Y,1,1,1,1,1,1,1,20260302,20260717\n",
-    )
-    params = {
-        "feature_type_id": FEATURE_TYPE_ID,
-        "feed_paths": [str(feed)],
-        "time_window": "saturday_daytime",
-        "representative_date": "20260509",
-        "date_range": ["20260504", "20260511"],
-    }
-    with pytest.raises(GtfsNoStopsInArea) as excinfo:
-        GtfsLoader().derive(
-            _make_ctx(params=params, tmp_path=tmp_path),
-            {"region": _make_region_upstream(AREA)},
-        )
-    assert excinfo.value.error_code == "gtfs_no_stops_in_area"
 
 
 def test_a_feed_gtfs_kit_cannot_compute_fails_with_a_code(

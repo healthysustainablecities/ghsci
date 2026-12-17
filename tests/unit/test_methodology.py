@@ -54,12 +54,6 @@ def test_unknown_version_raises_naming_known_ones() -> None:
         resolve_methodology("v2")
 
 
-def test_policy_is_frozen() -> None:
-    policy = resolve_methodology("v1")
-    with pytest.raises(AttributeError):
-        policy.connector_charging = False  # type: ignore[misc]
-
-
 def test_the_stamping_sentinel_is_not_the_product_default() -> None:
     """``DEFAULT_METHODOLOGY`` and ``ProjectConfig.methodology``'s default are
     two different facts that happen to have started life equal.

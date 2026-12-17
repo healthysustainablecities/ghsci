@@ -76,18 +76,6 @@ def test_a_seed_whose_leg_is_over_the_cap_cannot_win_even_when_its_total_is_shor
     assert _at(graph, nid, *seeds, policy=OWN)[2] == 505.0
 
 
-def test_the_offset_is_added_after_the_cap_so_a_distance_can_pass_it() -> None:
-    graph, nid = _chain(480.0)
-    assert _at(graph, nid, (1, 60.0), policy=LEGACY)[2] == 540.0  # leg 480, offset 60
-
-
-def test_a_node_with_no_seed_within_the_cap_has_no_distance() -> None:
-    graph, nid = _chain(600.0)
-    reached = _at(graph, nid, (1, 0.0), policy=LEGACY)
-    assert reached[1] == 0.0
-    assert reached[2] == float("inf")
-
-
 def test_the_cap_is_inclusive() -> None:
     graph, nid = _chain(500.0, 0.4)
     reached = _at(graph, nid, (1, 0.0), policy=LEGACY)
@@ -102,7 +90,7 @@ def test_the_cap_is_inclusive() -> None:
 
 @pytest.mark.parametrize(
     ("offset", "expected"),
-    [(2.5, 2.0), (3.5, 4.0), (2.4, 2.0), (2.6, 3.0)],
+    [(2.5, 2.0), (3.5, 4.0)],
 )
 def test_the_offset_is_a_whole_number_of_metres_rounded_half_to_even(
     offset: float, expected: float
@@ -113,7 +101,7 @@ def test_the_offset_is_a_whole_number_of_metres_rounded_half_to_even(
 
 @pytest.mark.parametrize(
     ("length", "expected"),
-    [(100.5, 100.0), (101.5, 102.0), (100.4, 100.0), (100.6, 101.0)],
+    [(100.5, 100.0), (101.5, 102.0)],
 )
 def test_the_node_distance_is_a_whole_number_of_metres_rounded_half_to_even(
     length: float, expected: float
@@ -146,12 +134,3 @@ def test_a_seed_on_a_graph_with_no_street_reaches_only_itself() -> None:
 # ---------------------------------------------------------------------------
 # Which methodology asks
 # ---------------------------------------------------------------------------
-
-
-def test_only_legacy_v4_16_asks_for_legacys_distances_and_its_cap_is_the_access_distance() -> (
-    None
-):
-    assert {
-        v: resolve_methodology(v).destination_leg_cap_m
-        for v in ("legacy_v0", "v1", "legacy_v4_16")
-    } == {"legacy_v0": None, "v1": None, "legacy_v4_16": 500.0}

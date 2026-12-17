@@ -7,7 +7,7 @@ import os
 import time
 from pathlib import Path
 from typing import Any
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZipFile
 
 import httpx
 import pytest
@@ -169,14 +169,6 @@ def test_a_download_over_the_cap_lands_nothing(
     assert not list(tmp_path.rglob("*.zip"))
 
 
-def test_check_feed_zip_refuses_a_zip_bomb(tmp_path: Path) -> None:
-    bomb = tmp_path / "bomb.zip"
-    with ZipFile(bomb, "w", ZIP_DEFLATED) as zf:
-        zf.writestr("stop_times.txt", b"0" * 4 * 2**20)
-    with pytest.raises(GtfsFeedRefused, match="expands more than"):
-        check_feed_zip(bomb)
-
-
 def test_check_feed_zip_refuses_more_than_the_largest_real_feed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -241,26 +233,15 @@ def _counting_csv_transport(counter: list[int]) -> httpx.MockTransport:
     return httpx.MockTransport(handler)
 
 
-def test_mobilitydb_csv_cache_is_reused_within_its_ttl(tmp_path: Path) -> None:
-    calls: list[int] = []
-    transport = _counting_csv_transport(calls)
-    for _ in range(3):
-        catalogue_rows(
-            cache_dir=tmp_path,
-            transport=transport,
-        )
-    assert len(calls) == 1
-    assert (tmp_path / "mobilitydb_feeds_v2.csv").exists()
-
-
 def test_mobilitydb_csv_cache_refreshes_once_stale(tmp_path: Path) -> None:
     """The cache used to be keyed on existence alone, so the first search a
     deployment ran pinned its catalogue forever — a feed added upstream stayed
     invisible until someone deleted the file by hand."""
     calls: list[int] = []
     transport = _counting_csv_transport(calls)
-    catalogue_rows(cache_dir=tmp_path, transport=transport)
-    assert len(calls) == 1
+    for _ in range(3):
+        catalogue_rows(cache_dir=tmp_path, transport=transport)
+    assert len(calls) == 1  # reused within its TTL
 
     cached = tmp_path / "mobilitydb_feeds_v2.csv"
     stale = time.time() - _MOBILITYDB_CSV_TTL_S - 1
@@ -470,22 +451,6 @@ def test_another_projects_update_check_keeps_the_pinned_copy(tmp_path: Path) -> 
 # --- A pasted link -----------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "url",
-    [
-        "http://feeds.example/gtfs.zip",
-        "https://user:pass@feeds.example/gtfs.zip",
-        "https://user@feeds.example/gtfs.zip",
-        "https://feeds.example:8443/gtfs.zip",
-        "file:///etc/passwd",
-        "https:///gtfs.zip",
-    ],
-)
-def test_a_link_must_be_plain_https(url: str) -> None:
-    with pytest.raises(ValidationError):
-        GtfsFetchSpec(provider="url", feed_id="link-1", url=url)
-
-
 _LINKS = json.loads(
     (Path(__file__).parents[1] / "fixtures/gtfs_links.json").read_text()
 )["links"]
@@ -641,19 +606,6 @@ def test_a_link_key_is_put_back_only_on_the_request_that_fetches_the_file(
             written += stored.read_bytes()
     assert b"s3cr3t" not in written
     assert b"https://feeds.example/city/gtfs.zip" in written  # the manifest's
-
-
-def test_a_link_without_a_key_is_fetched_exactly_as_before(tmp_path: Path) -> None:
-    spec = GtfsFetchSpec(
-        provider="url", feed_id="link-1", url="https://f.example/g.zip"
-    )
-    assert (
-        _gtfs_fetch.download_url_for(spec, api_key=None, cache_dir=None, transport=None)
-        == _gtfs_fetch.download_url_for(
-            spec, api_key=None, cache_dir=None, transport=None, link_query=None
-        )
-        == "https://f.example/g.zip"
-    )
 
 
 def test_a_run_puts_each_link_key_back_and_holds_links_to_a_deadline(

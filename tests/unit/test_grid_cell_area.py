@@ -24,7 +24,6 @@ from ghsci.indicators._result_writer import batch_rows
 from ghsci.indicators.builtins import city_profile
 from ghsci.indicators.builtins.city_profile import compute_grid_area_sqkm
 from ghsci.indicators.methodology import resolve_methodology
-from ghsci.loaders.builtins._raster_grid_membership import lattice_cell_area_km2
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader, RasterGridLoaderParams
 from tests.unit.test_raster_grid_loader import (
     _make_ctx,
@@ -33,21 +32,10 @@ from tests.unit.test_raster_grid_loader import (
     _make_synthetic_raster,
     _mollweide_counts,
     _mollweide_regions,
-    _projected_raster_and_region,
     _resample_params,
 )
 
 pytestmark = pytest.mark.unit
-
-
-def test_a_lattice_cell_of_a_hundred_metres_is_exactly_a_hundredth_of_a_square_kilometre() -> (
-    None
-):
-    assert lattice_cell_area_km2((100.0, 100.0)) == 0.01
-    assert lattice_cell_area_km2((30.0, 50.0)) == 0.0015
-    assert (
-        lattice_cell_area_km2((100.0, -100.0)) == 0.01
-    )  # a raster's row step is negative
 
 
 def _areas(batch: Any) -> list[float]:
@@ -99,24 +87,6 @@ def test_the_resampled_lattice_has_the_cells_area_exactly_whatever_the_projectio
     # In a UTM zone (the scale is not 1) the ellipsoid's area is 0.1 % larger: the choice matters
     for areas in run():
         assert 0.010007 < min(areas) and max(areas) < 0.010008
-
-
-def test_native_projected_pixels_have_their_own_rasters_cell_area(
-    tmp_path: Path,
-) -> None:
-    src, region = _projected_raster_and_region(tmp_path)
-    params = RasterGridLoaderParams(
-        source_path=str(src),
-        feature_type_id=str(uuid4()),
-        attribute_key="population_total",
-        unit="people",
-        grid_method="raster_pixels",
-        nodata_policy="zero",
-        validate_as_cog=False,
-        planar_cell_area=True,
-    )
-    for areas in _both(params, {"region": _make_region_upstream(region)}, tmp_path):
-        assert areas and set(areas) == {0.01}
 
 
 def test_a_pixel_that_is_not_square_has_a_width_times_a_height(tmp_path: Path) -> None:

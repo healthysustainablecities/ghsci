@@ -91,13 +91,6 @@ describe('issue paths feed settingsGuideForConfigPath', () => {
 		required: ['region', 'name']
 	};
 
-	it('strips the # from a nested pointer', () => {
-		const r = evaluateYaml('region:\n  kind: 1\n', makeValidator(nested));
-		const paths = r.errors.map((e) => e.path);
-		expect(paths).toContain('/region/kind');
-		expect(paths.every((p) => !p.startsWith('#'))).toBe(true);
-	});
-
 	it('reports a root-level violation as /', () => {
 		const r = evaluateYaml('region:\n  kind: place\n', makeValidator(nested)); // `name` missing
 		expect(r.valid).toBe(false);
@@ -106,6 +99,7 @@ describe('issue paths feed settingsGuideForConfigPath', () => {
 
 	it('resolves to the real settings section, not the fallback', () => {
 		const r = evaluateYaml('region:\n  kind: 1\n', makeValidator(nested));
+		expect(r.errors.every((e) => !e.path.startsWith('#'))).toBe(true);
 		// Error ORDER is not part of the contract (the host groups over all of them),
 		// so select the one under test rather than indexing.
 		const issue = r.errors.find((e) => e.path === '/region/kind');

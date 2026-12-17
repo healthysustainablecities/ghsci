@@ -143,9 +143,20 @@ def test_list_scenarios_filters_by_project(
     p2 = backend.contract_register_project(ProjectId(uuid4()))
     s1 = _create(backend.scenario, project_id=p1, name="p1-a")
     s2 = _create(backend.scenario, project_id=p1, name="p1-b")
-    _create(backend.scenario, project_id=p2, name="p2-a")
+    # The same name in another project is allowed.
+    _create(backend.scenario, project_id=p2, name="p1-a")
     listed = backend.scenario.list_scenarios(p1)
     assert {s.id for s in listed} == {s1, s2}
+
+
+@pytest.mark.contract
+def test_duplicate_name_in_project_raises(project_backend: Any) -> None:
+    """A typed 409, not the raw UNIQUE ``ConstraintException`` (a 500)."""
+    backend = project_backend
+    project_id = backend.contract_project_id
+    _create(backend.scenario, project_id=project_id, name="baseline")
+    with pytest.raises(PreconditionFailedError):
+        _create(backend.scenario, project_id=project_id, name="baseline")
 
 
 # ---- ancestor chain + depth + cycle --------------------------------------

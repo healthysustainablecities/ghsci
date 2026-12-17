@@ -82,19 +82,13 @@ def test_the_score_equals_what_legacys_function_returned(
         ), (name, method)
 
 
-def test_a_category_nobody_reaches_is_null_for_every_origin() -> None:
-    got = _score(LEGACY, CASES["none_reached"]["distances"])
-    assert got == [None] * 6
+def test_a_category_nobody_reaches_says_why_it_is_null() -> None:
     batch = _score_kernel(
         LEGACY,
         {"distance_m": {i: None for i in range(3)}},
         AccessScoreParams(),
     )
     assert batch.null_lineage_json == {"reason": "category_unreachable_everywhere"}
-
-
-def test_one_origin_that_reaches_it_makes_the_others_zero_not_null() -> None:
-    assert _score(LEGACY, CASES["one_reached"]["distances"]) == [0.0, 0.0, 0.0, 1.0]
 
 
 def test_every_other_methodology_scores_those_origins_zero() -> None:

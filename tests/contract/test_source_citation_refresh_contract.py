@@ -48,7 +48,10 @@ def test_a_new_citation_refreshes_the_row_in_place(project_backend: Any) -> None
 def test_heat_credits_follow_the_current_method(
     project_backend: Any, method: str
 ) -> None:
+    """The heat row credits the method's datasets; the hot season's row names MODIS
+    as the shared dataset table does."""
     from ghsci.catalog.attribution import read_credits
+    from ghsci.catalog.imagery_datasets import HEAT_DATASETS, HEAT_METHOD_DATASETS
     from ghsci.orchestration.resolver.apply_provisioning import provision_apply
     from ghsci.settings.urban_heat import UrbanHeatConfig
     from ghsci.testing import make_project_config
@@ -66,23 +69,6 @@ def test_heat_credits_follow_the_current_method(
     ]
     assert "CHELSA" not in heat.attribution and "MOD11A1" in heat.attribution
     assert ("Earth Engine" in heat.attribution) == (method == "legacy_ee")
-
-
-@pytest.mark.parametrize("method", ["legacy_ee", "legacy_open"])
-def test_the_season_row_credits_modis_from_the_dataset_table(
-    project_backend: Any, method: str
-) -> None:
-    """The hot season's row names MODIS as the shared dataset table does, the
-    method's own copy."""
-    from ghsci.catalog.imagery_datasets import HEAT_DATASETS, HEAT_METHOD_DATASETS
-    from ghsci.orchestration.resolver.apply_provisioning import provision_apply
-    from ghsci.settings.urban_heat import UrbanHeatConfig
-    from ghsci.testing import make_project_config
-
-    provision_apply(
-        make_project_config(urban_heat=UrbanHeatConfig(method=method)),
-        project_backend,
-    )
     (row,) = [
         s for s in project_backend.source_catalog.list() if s.slot_name == "heat_season"
     ]

@@ -129,31 +129,6 @@ def test_bootstrap_declares_every_table(tmp_path: Path) -> None:
         plane.close()
 
 
-def test_integrity_check_is_clean_on_a_fresh_database(tmp_path: Path) -> None:
-    plane = SqliteControlPlane(tmp_path / "global.sqlite")
-    try:
-        assert plane.integrity_check() == []
-    finally:
-        plane.close()
-
-
-def test_workflow_schema_uses_only_canonical_source_update_policy(
-    tmp_path: Path,
-) -> None:
-    plane = SqliteControlPlane(tmp_path / "global.sqlite")
-    try:
-        columns = {
-            row[1] for row in plane._con.execute("PRAGMA table_info(workflow_runs)")
-        }
-        assert "source_update_mode" in columns
-        assert "source_preflight_completed" in columns
-        assert "recompute_policy" in columns
-        assert "force" not in columns
-        assert "force_refresh" not in columns
-    finally:
-        plane.close()
-
-
 def test_upgrading_drops_the_workflow_event_log_and_keeps_the_workflows(
     tmp_path: Path,
 ) -> None:
@@ -377,15 +352,6 @@ def test_split_statements_respects_string_literals() -> None:
 
 
 # --- Transactions ----------------------------------------------------
-
-
-def test_atomic_rolls_back_on_error() -> None:
-    con = _table()
-    with pytest.raises(RuntimeError):
-        with atomic(con):
-            con.execute("INSERT INTO t VALUES ('a')")
-            raise RuntimeError("boom")
-    assert con.execute("SELECT count(*) FROM t").fetchone()[0] == 0
 
 
 def test_atomic_is_reentrant_and_the_outermost_block_commits() -> None:

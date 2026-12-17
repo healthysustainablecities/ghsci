@@ -185,20 +185,3 @@ def project_raster(
             params_by_role=args.params_by_role,
         )
         return str(results["raster_grid"].params["source_path"])
-
-
-def grdi_files() -> dict[str, Path]:
-    """The study's copy of the two deprivation components."""
-    folder = root() / "open-inputs" / "grdi"
-    return {
-        "shdi": folder / "povmap-grdi-v1_SHDI.tif",
-        "imr": folder / "povmap-grdi-v1_IMR.tif",
-    }
-
-
-def water_path() -> str:
-    """The study's copy of the water polygons, as GDAL reads it."""
-    return (
-        f"/vsizip/{root()}/open-inputs/osmwater/water-polygons-split-4326.zip/"
-        "water-polygons-split-4326/water_polygons.shp"
-    )

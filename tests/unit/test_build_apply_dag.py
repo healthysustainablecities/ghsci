@@ -48,12 +48,12 @@ def _loader(role: str, upstreams: list[str]) -> type:
 
 
 def test_loaders_are_required_and_indicators_are_not() -> None:
-    region = _loader("region", [])
+    _loader("region", [])
     grid = _loader("grid_cells", ["region"])
 
     plan = build_apply_dag(
         run_id=RunId(uuid4()),
-        loader_classes=[region, grid],
+        loader_classes=[grid],  # the leaf only: the registry supplies ``region``
         indicator_slugs=["population_per_sqkm"],
     )
 
@@ -71,10 +71,16 @@ def test_task_identity_is_deterministic_per_run() -> None:
     region = _loader("region", [])
     run_id = RunId(uuid4())
 
-    first = build_apply_dag(run_id=run_id, loader_classes=[region], indicator_slugs=[])
-    replay = build_apply_dag(run_id=run_id, loader_classes=[region], indicator_slugs=[])
+    first = build_apply_dag(
+        run_id=run_id, loader_classes=[region], indicator_slugs=["population_per_sqkm"]
+    )
+    replay = build_apply_dag(
+        run_id=run_id, loader_classes=[region], indicator_slugs=["population_per_sqkm"]
+    )
     other = build_apply_dag(
-        run_id=RunId(uuid4()), loader_classes=[region], indicator_slugs=[]
+        run_id=RunId(uuid4()),
+        loader_classes=[region],
+        indicator_slugs=["population_per_sqkm"],
     )
 
     assert [t.id for t in first.tasks] == [t.id for t in replay.tasks]

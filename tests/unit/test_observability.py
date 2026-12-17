@@ -45,17 +45,6 @@ def _restore_root_logging() -> Iterator[None]:
             logging.getLogger(name).setLevel(level)
 
 
-def test_correlation_filter_injects_bound_fields() -> None:
-    with log_context(request_id="req", trace_id="tr", run_id="run"):
-        rec = _record()
-        assert CorrelationFilter().filter(rec) is True
-        assert rec.request_id == "req"  # type: ignore[attr-defined]
-        assert rec.trace_id == "tr"  # type: ignore[attr-defined]
-        assert rec.run_id == "run"  # type: ignore[attr-defined]
-        # unbound dimensions present as None (so the formatter can omit them)
-        assert rec.project_id is None  # type: ignore[attr-defined]
-
-
 def test_correlation_filter_leaves_record_supplied_field_untouched() -> None:
     rec = _record()
     rec.request_id = "explicit"  # type: ignore[attr-defined]
@@ -95,13 +84,6 @@ def test_json_formatter_serializes_exception() -> None:
     assert "ValueError: boom" in payload["exc_info"]
 
 
-def test_log_context_resets_on_exit() -> None:
-    assert current_log_context() == {}
-    with log_context(request_id="x"):
-        assert current_log_context()["request_id"] == "x"
-    assert current_log_context() == {}
-
-
 def test_bind_log_context_merges_and_stringifies() -> None:
     t1 = bind_log_context(request_id="a")
     try:
@@ -119,6 +101,7 @@ def test_bind_log_context_merges_and_stringifies() -> None:
 def test_bind_log_context_drops_none_values() -> None:
     with log_context(request_id="a", trace_id=None):
         assert current_log_context() == {"request_id": "a"}
+    assert current_log_context() == {}, "leaving the block resets it"
 
 
 @pytest.mark.parametrize(
@@ -214,6 +197,7 @@ def test_structured_fields_keep_their_native_types() -> None:
     record.__dict__.update(
         {
             "feature_count": 33598,
+            "edge_count": 0,
             "duration_ms": 12.5,
             "database_invalidated": True,
             "retryable": False,
@@ -229,17 +213,7 @@ def test_structured_fields_keep_their_native_types() -> None:
     # Membership test, not truthiness: `False` and `0` are meaningful values
     # here and a falsy-check would silently drop them.
     assert payload["retryable"] is False
-
-
-@pytest.mark.unit
-def test_zero_and_false_structured_values_are_not_dropped() -> None:
-    record = logging.LogRecord("t", logging.INFO, "p", 1, "msg", None, None)
-    record.__dict__.update({"feature_count": 0, "database_invalidated": False})
-
-    payload = json.loads(JsonLogFormatter().format(record))
-
-    assert payload["feature_count"] == 0
-    assert payload["database_invalidated"] is False
+    assert payload["edge_count"] == 0
 
 
 @pytest.mark.unit

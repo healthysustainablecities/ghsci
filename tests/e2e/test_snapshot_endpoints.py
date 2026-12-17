@@ -82,63 +82,28 @@ def test_list_snapshots_newest_first(client: TestClient, backend: Any) -> None:
 
 
 @pytest.mark.e2e
-def test_list_snapshots_paginates(client: TestClient, backend: Any) -> None:
-    pid = str(uuid4())
-    seeded = _seed(
-        client.app.state.control_plane, pid, *range(2018, 2026)
-    )  # 8 snapshots
-    page_a = client.get(f"/api/v1/projects/{pid}/snapshots", params={"limit": 3}).json()
-    assert len(page_a["items"]) == 3
-    assert page_a["next_page_token"] is not None
-
-    page_b = client.get(
-        f"/api/v1/projects/{pid}/snapshots",
-        params={"limit": 3, "page_token": page_a["next_page_token"]},
-    ).json()
-    assert len(page_b["items"]) == 3
-
-    page_c = client.get(
-        f"/api/v1/projects/{pid}/snapshots",
-        params={"limit": 3, "page_token": page_b["next_page_token"]},
-    ).json()
-    assert len(page_c["items"]) == 2
-    assert page_c["next_page_token"] is None
-
-    walked = [
-        item["id"] for item in page_a["items"] + page_b["items"] + page_c["items"]
-    ]
-    assert walked == list(reversed(seeded))
-
-
-@pytest.mark.e2e
-def test_invalid_cursor_returns_problem_json(client: TestClient, backend: Any) -> None:
-    pid = str(uuid4())
-    _seed(client.app.state.control_plane, pid, 2024)
-    response = client.get(
-        f"/api/v1/projects/{pid}/snapshots", params={"page_token": "garbage"}
-    )
-    assert response.status_code == 400
-    assert response.headers["content-type"].startswith("application/problem+json")
-    body = response.json()
-    assert body["code"] == "invalid_cursor"
-    assert body["request_id"]
-    assert body["trace_id"]
-
-
-@pytest.mark.e2e
-def test_unsupported_cursor_version_returns_problem_json(
-    client: TestClient, backend: Any
+@pytest.mark.parametrize(
+    ("token", "code", "context"),
+    [
+        ("garbage", "invalid_cursor", {}),
+        ("v0.eyJ4Ijp9", "cursor_version_unsupported", {"version": "v0"}),
+    ],
+)
+def test_a_cursor_that_cannot_be_read_returns_problem_json(
+    client: TestClient, backend: Any, token: str, code: str, context: dict[str, str]
 ) -> None:
     pid = str(uuid4())
     _seed(client.app.state.control_plane, pid, 2024)
     response = client.get(
-        f"/api/v1/projects/{pid}/snapshots", params={"page_token": "v0.eyJ4Ijp9"}
+        f"/api/v1/projects/{pid}/snapshots", params={"page_token": token}
     )
     assert response.status_code == 400
     assert response.headers["content-type"].startswith("application/problem+json")
     body = response.json()
-    assert body["code"] == "cursor_version_unsupported"
-    assert body["context"]["version"] == "v0"
+    assert body["code"] == code
+    assert body["request_id"]
+    assert body["trace_id"]
+    assert context.items() <= (body.get("context") or {}).items()
 
 
 @pytest.mark.e2e

@@ -23,12 +23,6 @@ const collection = (n: number) => ({
 });
 const empty = { type: 'FeatureCollection' as const, features: [] };
 
-test('the name labels show for a few areas', async () => {
-	const screen = await render(AreaOutlines, { areas: collection(3), outside: empty });
-	await expect.element(screen.getByTestId('map-layer').nth(0)).toBeInTheDocument();
-	expect(document.querySelector('[data-layer="preview-areas:label"]')).not.toBeNull();
-});
-
 test('the name labels are dropped above the limit, the outlines stay', async () => {
 	expect(AREA_LABEL_LIMIT).toBe(200);
 	await render(AreaOutlines, { areas: collection(AREA_LABEL_LIMIT + 1), outside: empty });

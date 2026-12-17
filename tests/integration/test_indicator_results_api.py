@@ -278,6 +278,13 @@ def test_values_returns_numeric_map_and_etag(backend: Any, tmp_path: Path) -> No
     assert body["values"] == {str(fids[0]): 10.0, str(fids[1]): 20.0}
     assert str(fids[2]) not in body["values"]
 
+    with_nulls = client.get(
+        f"/api/v1/projects/{pid}/indicator-results/{rsid}/values",
+        params={"include_nulls": "true"},
+    ).json()
+    assert with_nulls["count"] == 3
+    assert with_nulls["values"][str(fids[2])] is None
+
     etag = resp.headers["etag"]
     cached = client.get(
         f"/api/v1/projects/{pid}/indicator-results/{rsid}/values",
@@ -328,23 +335,6 @@ def test_values_one_page_by_default(backend: Any, tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_values_include_nulls_keeps_null_rows(backend: Any, tmp_path: Path) -> None:
-    app = create_app(backend, control_plane=make_control_plane(tmp_path))
-    pid = ProjectId(uuid4())
-    rsid, fids = _seed_result_set(backend, app.state.control_plane, pid)
-    client = TestClient(app)
-
-    resp = client.get(
-        f"/api/v1/projects/{pid}/indicator-results/{rsid}/values",
-        params={"include_nulls": "true"},
-    )
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["count"] == 3
-    assert body["values"][str(fids[2])] is None
-
-
-@pytest.mark.integration
 def test_values_filter_buffer_only_results_to_analysis_region(
     backend: Any, tmp_path: Path
 ) -> None:
@@ -364,23 +354,18 @@ def test_values_filter_buffer_only_results_to_analysis_region(
 
 
 @pytest.mark.integration
-def test_values_unknown_result_set_404(backend: Any, tmp_path: Path) -> None:
+def test_values_unknown_result_set_or_project_404(backend: Any, tmp_path: Path) -> None:
     app = create_app(backend, control_plane=make_control_plane(tmp_path))
     pid = ProjectId(uuid4())
     _seed_result_set(backend, app.state.control_plane, pid)
     client = TestClient(app)
 
-    resp = client.get(f"/api/v1/projects/{pid}/indicator-results/{uuid4()}/values")
-    assert resp.status_code == 404
-    assert resp.json()["code"] == "not_found"
-
-
-@pytest.mark.integration
-def test_values_unknown_project_404(backend: Any, tmp_path: Path) -> None:
-    client = TestClient(create_app(backend, control_plane=make_control_plane(tmp_path)))
-    resp = client.get(f"/api/v1/projects/{uuid4()}/indicator-results/{uuid4()}/values")
-    assert resp.status_code == 404
-    assert resp.json()["code"] == "not_found"
+    for project in (pid, uuid4()):
+        resp = client.get(
+            f"/api/v1/projects/{project}/indicator-results/{uuid4()}/values"
+        )
+        assert resp.status_code == 404
+        assert resp.json()["code"] == "not_found"
 
 
 @pytest.mark.integration
@@ -534,6 +519,13 @@ def test_export_csv(backend: Any, tmp_path: Path) -> None:
     assert f"{fids[1]},20.0,legacy_v0," in resp.text
     assert f"{fids[2]},,legacy_v0," in resp.text  # NULL → empty value
 
+    # The app maps request-validation failures to a 400 problem, not FastAPI's 422.
+    unsupported = client.get(
+        f"/api/v1/projects/{pid}/indicator-results/{rsid}/export",
+        params={"format": "xml"},
+    )
+    assert unsupported.status_code == 400, unsupported.text
+
 
 @pytest.mark.integration
 def test_export_csv_filters_buffer_only_results(backend: Any, tmp_path: Path) -> None:
@@ -555,21 +547,6 @@ def test_export_csv_filters_buffer_only_results(backend: Any, tmp_path: Path) ->
         f"{sample_ids[0]},1.0,legacy_v0,",
     ]
     assert str(sample_ids[1]) not in resp.text
-
-
-@pytest.mark.integration
-def test_export_bad_format_rejected(backend: Any, tmp_path: Path) -> None:
-    """An unsupported format is a client error (the app maps request-validation
-    failures to a 400 RFC 9457 problem, not FastAPI's default 422)."""
-    app = create_app(backend, control_plane=make_control_plane(tmp_path))
-    pid = ProjectId(uuid4())
-    rsid, _ = _seed_result_set(backend, app.state.control_plane, pid)
-    client = TestClient(app)
-    resp = client.get(
-        f"/api/v1/projects/{pid}/indicator-results/{rsid}/export",
-        params={"format": "xml"},
-    )
-    assert resp.status_code == 400, resp.text
 
 
 @pytest.mark.integration

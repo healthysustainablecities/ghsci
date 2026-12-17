@@ -90,11 +90,6 @@ def test_without_the_grids_counts_the_polygon_count_stands_and_says_so() -> None
         assert row.lineage_json == {"clip": "unbuffered_analysis_region"}
 
 
-def test_an_empty_grid_is_zero_cells_and_not_a_count_of_zero() -> None:
-    """No row of the grid is no cell kept: nothing to sum, so the polygon count."""
-    assert _count("legacy_v4_16", _inputs(grid_count={}))[0].value == 3
-
-
 def test_a_cell_with_no_sample_point_adds_nothing() -> None:
     (row,) = _count("legacy_v4_16", _inputs(grid_count={uuid4(): 0, uuid4(): 0}))
     assert row.value == 0 and row.lineage_json["cells"] == 2
@@ -114,10 +109,3 @@ def test_the_spec_reads_the_grid_count_as_an_optional_value_map() -> None:
     # an upstream read without grouping is not an aggregate edge: the metric family
     # is still the sample-point count shared with the grid's
     assert spec.metric_family == "sample_point_count"
-
-
-def test_only_legacy_v4_16_sums_the_grids_counts() -> None:
-    assert {
-        v: resolve_methodology(v).region_sample_points
-        for v in ("legacy_v0", "v1", "legacy_v4_16")
-    } == {"legacy_v0": "inside", "v1": "inside", "legacy_v4_16": "analysed_cells"}

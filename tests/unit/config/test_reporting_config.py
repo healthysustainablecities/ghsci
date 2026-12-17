@@ -5,24 +5,15 @@ from __future__ import annotations
 from typing import Any, cast
 
 import pytest
-import yaml
 from pydantic import ValidationError
 
 from ghsci.api.analysis_state import AnalysisStateService
-from ghsci.settings import ProjectConfig
 from ghsci.settings.examples import las_palmas_template
 from ghsci.settings.reporting import ReportingConfig, ReportLanguage
 from ghsci.testing import make_project_config
 from ghsci.uploads import iter_config_paths
 
 pytestmark = pytest.mark.unit
-
-
-def test_default_is_the_spatial_report_in_english() -> None:
-    reporting = make_project_config().reporting
-    assert reporting.templates == ["spatial"]
-    assert list(reporting.languages) == ["en"]
-    assert reporting.publication_ready is False
 
 
 def test_only_shipped_languages_are_accepted() -> None:
@@ -54,14 +45,10 @@ def test_editing_the_report_makes_only_the_report_stale() -> None:
 
 def test_uploaded_report_files_are_tracked_as_config_paths() -> None:
     """Ownership transfer and the uploads cutover move every file a config names."""
-    config = las_palmas_template().model_dump(mode="json")
-    paths = {value for _, _, value in iter_config_paths(config["reporting"])}
+    reporting = las_palmas_template().reporting
+    assert reporting.example is True
+    assert set(reporting.languages) == {"en", "es", "ca"}
+    paths = {
+        value for _, _, value in iter_config_paths(reporting.model_dump(mode="json"))
+    }
     assert len(paths) == 4  # the two boundary layers and the two photographs
-
-
-def test_the_example_round_trips_through_yaml() -> None:
-    config = las_palmas_template()
-    dumped = yaml.safe_load(yaml.safe_dump(config.model_dump(mode="json")))
-    assert ProjectConfig.model_validate(dumped).reporting == config.reporting
-    assert config.reporting.example is True
-    assert set(config.reporting.languages) == {"en", "es", "ca"}

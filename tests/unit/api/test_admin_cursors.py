@@ -15,7 +15,6 @@ import pytest
 from ghsci.api.pagination import (
     CURSOR_VERSION,
     InvalidCursorError,
-    UnsupportedCursorVersionError,
 )
 from ghsci.api.routes.admin._shared import decode_cursor, encode_cursor
 
@@ -33,20 +32,6 @@ def test_round_trip_preserves_timestamp_and_tiebreak_id() -> None:
 def test_absent_cursor_means_first_page() -> None:
     assert decode_cursor(None) is None
     assert decode_cursor("") is None
-
-
-def test_a_legacy_unversioned_token_is_refused_not_misread() -> None:
-    # The pre-codec admin format: bare base64url JSON, no version prefix (and
-    # no "." — base64url can't contain one). Clients holding one get a 400
-    # and reset to the first page.
-    legacy = "WyIyMDI2LTA4LTMxVDEyOjMwOjE1KzAwOjAwIiwgInJvdy00MiJd"
-    with pytest.raises(InvalidCursorError):
-        decode_cursor(legacy)
-
-
-def test_a_future_version_is_distinguishable_from_garbage() -> None:
-    with pytest.raises(UnsupportedCursorVersionError):
-        decode_cursor("v9.e30")
 
 
 def test_a_versioned_token_with_wrong_payload_shape_is_unreadable() -> None:

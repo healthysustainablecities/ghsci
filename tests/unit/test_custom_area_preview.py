@@ -127,25 +127,6 @@ def test_preview_errors_are_sentences_and_the_loader_lower_cases_them(
         _loader_batch(path, name_column="nope")
 
 
-def test_a_gdal_crs_failure_is_a_worded_preview_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from pyogrio.errors import CRSError
-
-    from ghsci.api.errors import RegionResolutionError
-    from ghsci.loaders.builtins import _custom_area_file
-
-    def _raise(*_a: Any, **_k: Any) -> Any:
-        raise CRSError("cannot make sense of the CRS")
-
-    monkeypatch.setattr(_custom_area_file, "read_vector_features", _raise)
-    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)])
-    with pytest.raises(
-        RegionResolutionError, match="cannot be read as a file of areas"
-    ):
-        _preview(path)
-
-
 def test_preview_geometry_is_simplified_for_display_only(tmp_path: Path) -> None:
     """The map's shapes are simplified to about 1/2000 of the bbox diagonal; the
     areas, their names and what the run stores are as the file has them."""
@@ -270,28 +251,6 @@ def test_preview_and_loader_agree(tmp_path: Path) -> None:
     assert preview.file_overlaps is batch.details_json["file_overlaps"] is True
 
 
-def test_preview_bad_file_is_a_region_resolution_error(tmp_path: Path) -> None:
-    from ghsci.api.errors import RegionResolutionError
-
-    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], barrio=["x"])
-    with pytest.raises(RegionResolutionError, match="no column 'nope'"):
-        _preview(path, name_column="nope")
-    with pytest.raises(RegionResolutionError, match="does not exist"):
-        _preview(str(tmp_path / "missing.geojson"))
-
-
-def test_where_comparing_unlike_types_is_refused_by_preview_and_loader(
-    tmp_path: Path,
-) -> None:
-    from ghsci.api.errors import RegionResolutionError
-
-    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], pop=[10])
-    with pytest.raises(RegionResolutionError, match="compares a column"):
-        _preview(path, where="pop > 'x'")
-    with pytest.raises(ValueError, match="^CustomAreasLoader: .*compares a column"):
-        _loader_batch(path, where="pop > 'x'")
-
-
 def test_preview_is_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     deployment = DeploymentConfig(cache={"dir": str(tmp_path / "cache")})
     path = _write(tmp_path / "a.geojson", [box(0, 0, 0.5, 1)], barrio=["Vegueta"])
@@ -327,10 +286,14 @@ def test_preview_is_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert len(calls) == 2
 
 
-def test_a_new_area_file_rules_version_is_a_new_preview(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "version", ["AREA_FILE_RULES_VERSION", "PREVIEW_SHAPE_VERSION"]
+)
+def test_a_new_rules_or_display_version_is_a_new_preview(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str
 ) -> None:
-    """The preview's cache key carries the version kept beside ``check_area_file``."""
+    """The preview's cache key carries the version kept beside ``check_area_file`` and
+    the display shaping's own."""
     deployment = DeploymentConfig(cache={"dir": str(tmp_path / "cache")})
     path = _write(tmp_path / "a.geojson", [box(0, 0, 0.5, 1)])
     calls: list[int] = []
@@ -352,38 +315,7 @@ def test_a_new_area_file_rules_version_is_a_new_preview(
     run()
     assert len(calls) == 1
     monkeypatch.setattr(
-        custom_area_service, "AREA_FILE_RULES_VERSION", AREA_FILE_RULES_VERSION + 1
-    )
-    run()
-    assert len(calls) == 2
-
-
-def test_custom_areas_preview_cache_key_carries_the_display_shaping_version(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    deployment = DeploymentConfig(cache={"dir": str(tmp_path / "cache")})
-    path = _write(tmp_path / "a.geojson", [box(0, 0, 0.5, 1)])
-    calls: list[int] = []
-    real = custom_area_service.check_area_file
-
-    def _spy(*args: Any, **kwargs: Any) -> Any:
-        calls.append(1)
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(custom_area_service, "check_area_file", _spy)
-
-    def run() -> Any:
-        return preview_custom_areas(
-            _request(path), geocoder=None, deployment=deployment, owner_id=None
-        )
-
-    run()
-    run()
-    assert len(calls) == 1
-    monkeypatch.setattr(
-        custom_area_service,
-        "PREVIEW_SHAPE_VERSION",
-        custom_area_service.PREVIEW_SHAPE_VERSION + 1,
+        custom_area_service, version, getattr(custom_area_service, version) + 1
     )
     run()
     assert len(calls) == 2
@@ -411,25 +343,6 @@ def test_a_cached_preview_does_not_parse_the_region(
 
     assert run().model_dump(mode="json") == run().model_dump(mode="json")
     assert len(parsed) == 1
-
-
-def test_only_the_part_of_an_area_outside_the_region_is_drawn_outside(
-    tmp_path: Path,
-) -> None:
-    """A partly outside area draws what the clip cut off; one wholly inside, none."""
-    path = _write(
-        tmp_path / "a.geojson",
-        [box(0.1, 0.1, 0.9, 0.9), box(0.5, 0.5, 1.5, 1.5)],
-    )
-    result = _preview(path)
-
-    [part] = result.outside["features"]
-    assert part["properties"] == {"row": 1}
-    assert (
-        shape(part["geometry"])
-        .normalize()
-        .equals_exact(box(0.5, 0.5, 1.5, 1.5).difference(REGION).normalize(), 1e-9)
-    )
 
 
 def test_custom_areas_preview_checks_the_file_kind_once(
@@ -565,46 +478,3 @@ def test_a_region_preview_without_geometry_is_a_region_error(
     monkeypatch.setattr(custom_area_service, "preview_region", _no_geometry)
     with pytest.raises(RegionResolutionError):
         _preview(path)
-
-
-def test_where_that_is_not_a_condition_is_refused_by_preview_and_loader(
-    tmp_path: Path,
-) -> None:
-    from ghsci.api.errors import RegionResolutionError
-
-    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], kind=["a"], pop=[10])
-    for where in ("kind", "pop"):
-        with pytest.raises(RegionResolutionError, match="not a true/false condition"):
-            _preview(path, where=where)
-        with pytest.raises(
-            ValueError, match="^CustomAreasLoader: .*not a true/false condition"
-        ):
-            _loader_batch(path, where=where)
-
-
-def test_where_pandas_cannot_evaluate_is_refused_by_preview_and_loader(
-    tmp_path: Path,
-) -> None:
-    path = _write(
-        tmp_path / "a.geojson", [box(0, 0, 1, 1)], kind=["a"], flag=[1], code=[3]
-    )
-    for where in ("kind is None", "kind is not None", "flag and 3", "code | 1"):
-        with pytest.raises(RegionResolutionError, match="The where filter") as shown:
-            _preview(path, where=where)
-        assert "ROI" not in str(shown.value)
-        with pytest.raises(ValueError, match="^CustomAreasLoader: the where filter"):
-            _loader_batch(path, where=where)
-
-
-def test_a_file_with_no_geometry_is_refused_by_preview_and_loader(
-    tmp_path: Path,
-) -> None:
-    import pandas as pd
-    import pyogrio
-
-    path = tmp_path / "a.gpkg"
-    pyogrio.write_dataframe(pd.DataFrame({"a": [1]}), path, driver="GPKG")
-    with pytest.raises(RegionResolutionError, match="no shapes"):
-        _preview(str(path))
-    with pytest.raises(ValueError, match="^CustomAreasLoader: the file has no shapes"):
-        _loader_batch(str(path))

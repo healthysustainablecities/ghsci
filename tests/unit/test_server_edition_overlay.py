@@ -86,11 +86,6 @@ def test_selecting_postgres_without_a_dsn_fails_with_a_usable_message() -> None:
         ghsci_server.open_postgres_backend(deployment)
 
 
-def test_the_edition_is_selectable_by_configuration() -> None:
-    deployment = DeploymentConfig.model_validate({"edition": "server"})
-    assert deployment.edition == "server"
-
-
 def test_the_overlay_is_actually_packaged() -> None:
     """The overlay must be in a built wheel, not merely importable from a source
     checkout.

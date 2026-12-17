@@ -571,12 +571,6 @@ def test_the_about_page_states_the_imagery_runs_inputs() -> None:
     ]
 
 
-def test_without_imagery_the_about_page_does_not_mention_it() -> None:
-    view = build_view(las_palmas_context(about=las_palmas_about()), "en")
-    labels = [item["label"] for item in view["about"]["items"]]
-    assert "Green space and urban heat inputs" not in labels
-
-
 @pytest.mark.parametrize("path", sorted(MESSAGES.glob("*.json")), ids=lambda p: p.stem)
 def test_every_language_can_fill_the_green_and_heat_phrases(path: Path) -> None:
     """Translated phrases that kept English's placeholders: these went unused until
@@ -595,18 +589,6 @@ def test_every_language_can_fill_the_green_and_heat_phrases(path: Path) -> None:
         assert set(re.findall(r"{(.+?)}", messages[key])) == set(
             re.findall(r"{(.+?)}", english[key])
         ), key
-
-
-def test_the_area_heat_map_reads_in_percent_of_residents() -> None:
-    """By area the heat vulnerability map is a share of residents: its ticks are
-    percentages and its caption says what is shared."""
-    view = _area_view("heat_vulnerability")
-    words = [
-        t["body"]
-        for t in view["figures"]["global_urban_heat_vulnerability_index"]["texts"]
-    ]
-    assert {"0%", "100%", "Residents in the most vulnerable class"} <= set(words)
-    assert not {"Low", "High", "Heat vulnerability"} & set(words)
 
 
 def _area_view(
@@ -665,19 +647,26 @@ def test_the_area_density_maps_are_titled_by_area(
 
 
 @pytest.mark.parametrize(
-    ("name", "element"),
+    ("name", "element", "caption"),
     [
-        ("public_transport", "pct_access_500m_pt.jpg"),
-        ("public_open_space", "pct_access_500m_public_open_space_large_score"),
-        ("green_space_access", "green_space_accessibility"),
+        ("public_transport", "pct_access_500m_pt.jpg", set()),
+        ("public_open_space", "pct_access_500m_public_open_space_large_score", set()),
+        ("green_space_access", "green_space_accessibility", set()),
+        (  # its caption says what is shared
+            "heat_vulnerability",
+            "global_urban_heat_vulnerability_index",
+            {"Residents in the most vulnerable class"},
+        ),
     ],
 )
-def test_the_area_access_maps_read_in_percent_of_residents(
-    name: str, element: str
+def test_the_area_share_maps_read_in_percent_of_residents(
+    name: str, element: str, caption: set[str]
 ) -> None:
-    words = [t["body"] for t in _area_view(name)["figures"][element]["texts"]]
-    assert {"0%", "100%"} <= set(words)
-    assert not {"No", "Yes"} & set(words)
+    """By area these maps are shares of residents: ticks are percentages, not the
+    grid maps' words."""
+    words = {t["body"] for t in _area_view(name)["figures"][element]["texts"]}
+    assert {"0%", "100%"} | caption <= words
+    assert not {"No", "Yes", "Low", "High", "Heat vulnerability"} & words
 
 
 def _areas_note(tag: str, **fields: object) -> str | None:
@@ -705,6 +694,10 @@ _GREY = {
 }
 
 
+def _short(reason: str, population: float) -> dict[str, object]:
+    return {"adds_up": False, "shortfall": reason, "areas_population": population}
+
+
 def _areas_total(tag: str, **fields: object) -> str:
     """The areas note before its closing sentence on the grey areas."""
     note = _areas_note(tag, **fields)
@@ -712,111 +705,92 @@ def _areas_total(tag: str, **fields: object) -> str:
     return note.removesuffix(_GREY[tag])
 
 
-def test_the_about_page_says_the_areas_add_up_to_the_city() -> None:
-    assert _areas_total("en") == (
-        "The figures are reported for 4 areas. Their residents add up to the city's."
-    )
-
-
-def test_the_about_page_gives_only_the_count_while_the_totals_are_unknown() -> None:
-    """Neither adding up nor short: a total not yet computed claims nothing."""
-    note = _areas_total("en", adds_up=False, region_population=None)
-    assert note == "The figures are reported for 4 areas."
-    assert _areas_total("en", adds_up=False, count=1) == (
-        "The figures are reported for 1 area."
-    )
-    assert _areas_total("es", adds_up=False) == "Las cifras se presentan para 4 áreas."
-
-
-def test_the_about_page_says_overlapping_areas_count_people_in_each() -> None:
-    note = _areas_total(
-        "en",
-        adds_up=False,
-        shortfall="overlap",
-        areas_population=1_200_000.0,
-    )
-    assert note == (
-        "The figures are reported for 4 areas. Their residents number 1,200,000, "
-        "the city's 1,000,000: the areas overlap, so people in shared parts count "
-        "in each."
-    )
-
-
-def test_the_about_page_says_edge_slivers_count_people_in_both_areas() -> None:
-    note = _areas_total(
-        "en",
-        adds_up=False,
-        shortfall="edge_slivers",
-        areas_population=1_000_100.0,
-    )
-    assert note == (
-        "The figures are reported for 4 areas. Their residents number 1,000,100, "
-        "the city's 1,000,000: thin slivers along shared edges count their "
-        "residents in both areas."
-    )
-    assert _areas_total("es", adds_up=False, shortfall="edge_slivers").endswith(
-        "las franjas finas a lo largo de los bordes compartidos cuentan a sus "
-        "residentes en ambas áreas."
-    )
-
-
-def test_the_about_page_says_the_areas_leave_part_of_the_city_out() -> None:
-    note = _areas_total(
-        "en", adds_up=False, shortfall="partial", areas_population=800_000.0
-    )
-    assert note == (
-        "The figures are reported for 4 areas. Their residents number 800,000, "
-        "the city's 1,000,000: the areas leave part of the city out."
-    )
-
-
-def test_the_about_page_says_legacy_counts_the_citys_border_cells_whole() -> None:
-    note = _areas_total(
-        "en",
-        adds_up=False,
-        shortfall="border_cells_whole",
-        areas_population=900_000.0,
-    )
-    assert note == (
-        "The figures are reported for 4 areas. Their residents number 900,000, "
-        "the city's 1,000,000: under legacy GHSCI 4.16 the city counts every grid "
-        "cell that touches it whole, so it includes people the areas leave out."
-    )
-    assert _areas_total("es", adds_up=False, shortfall="border_cells_whole").endswith(
-        "así que incluye personas que las áreas dejan fuera."
-    )
-
-
-def test_the_areas_note_says_one_area_not_1_areas() -> None:
-    assert _areas_total("en", count=1) == (
-        "The figures are reported for 1 area. Its residents add up to the city's."
-    )
-    assert _areas_total("es", count=1).startswith(
-        "Las cifras se presentan para 1 área. "
-    )
-    assert _areas_total("en", count=2).startswith(
-        "The figures are reported for 2 areas. "
-    )
-
-
-def test_the_areas_note_is_in_the_reports_language() -> None:
-    assert _areas_total("es").startswith("Las cifras se presentan para 4 áreas.")
-
-
-def test_the_areas_note_explains_the_grey_areas() -> None:
-    """A map by areas fills an area with no value in grey; the note says why."""
-    assert _areas_note("en").endswith(_GREY["en"])  # type: ignore[union-attr]
-    assert _areas_note("en", adds_up=False, region_population=None) == (
-        "The figures are reported for 4 areas. Areas in grey have no value on a "
-        "map, for example because no one lives there."
-    )
-    assert _areas_note("es").endswith(_GREY["es"])  # type: ignore[union-attr]
-
-
-def test_a_report_by_grid_cells_has_no_areas_note() -> None:
-    context = las_palmas_context(about=las_palmas_about())
-    items = build_view(context, "en")["about"]["items"]  # type: ignore[index]
-    assert "Areas" not in {item["label"] for item in items}
+@pytest.mark.parametrize(
+    ("tag", "fields", "start", "end"),
+    [
+        (
+            "en",
+            {},
+            "The figures are reported for 4 areas. ",
+            "Their residents add up to the city's.",
+        ),
+        ("es", {}, "Las cifras se presentan para 4 áreas. ", ""),
+        # one area, not 1 areas
+        (
+            "en",
+            {"count": 1},
+            "The figures are reported for 1 area. ",
+            "Its residents add up to the city's.",
+        ),
+        ("es", {"count": 1}, "Las cifras se presentan para 1 área. ", ""),
+        # a total not yet computed claims nothing: neither adding up nor short
+        (
+            "en",
+            {"adds_up": False, "region_population": None},
+            "The figures are reported for 4 areas.",
+            None,
+        ),
+        (
+            "en",
+            {"adds_up": False, "count": 1},
+            "The figures are reported for 1 area.",
+            None,
+        ),
+        ("es", {"adds_up": False}, "Las cifras se presentan para 4 áreas.", None),
+        (
+            "en",
+            _short("overlap", 1_200_000.0),
+            "The figures are reported for 4 areas. ",
+            "Their residents number 1,200,000, the city's 1,000,000: the areas "
+            "overlap, so people in shared parts count in each.",
+        ),
+        (
+            "en",
+            _short("edge_slivers", 1_000_100.0),
+            "The figures are reported for 4 areas. ",
+            "Their residents number 1,000,100, the city's 1,000,000: thin slivers "
+            "along shared edges count their residents in both areas.",
+        ),
+        (
+            "es",
+            _short("edge_slivers", 1_000_100.0),
+            "",
+            "las franjas finas a lo largo de los bordes compartidos cuentan a sus "
+            "residentes en ambas áreas.",
+        ),
+        (
+            "en",
+            _short("partial", 800_000.0),
+            "The figures are reported for 4 areas. ",
+            "Their residents number 800,000, the city's 1,000,000: the areas leave "
+            "part of the city out.",
+        ),
+        (
+            "en",
+            _short("border_cells_whole", 900_000.0),
+            "The figures are reported for 4 areas. ",
+            "Their residents number 900,000, the city's 1,000,000: under legacy "
+            "GHSCI 4.16 the city counts every grid cell that touches it whole, so it "
+            "includes people the areas leave out.",
+        ),
+        (
+            "es",
+            _short("border_cells_whole", 900_000.0),
+            "",
+            "así que incluye personas que las áreas dejan fuera.",
+        ),
+    ],
+)
+def test_the_areas_note_says_what_their_residents_add_up_to(
+    tag: str, fields: dict[str, object], start: str, end: str | None
+) -> None:
+    """An English note is asserted whole, a Spanish one by its ends; ``end`` None:
+    nothing follows the count."""
+    note = _areas_total(tag, **fields)
+    if tag == "en" or end is None:
+        assert note == start + (end or "")
+    else:
+        assert note.startswith(start) and note.endswith(end)
 
 
 @pytest.mark.parametrize("name", ["walkability", "heat_vulnerability"])

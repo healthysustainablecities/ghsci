@@ -82,18 +82,15 @@ def _start(
 
 
 @pytest.mark.contract
-def test_start_returns_running_row(project_backend: Any) -> None:
-    sid = _seed_source(project_backend)
-    row = _start(project_backend, source_id=sid)
-    assert row.status == "running"
-    assert row.completed_at is None
-
-
-@pytest.mark.contract
 def test_idempotency_key_blocks_second_running(project_backend: Any) -> None:
     """Architectural invariant: at most one running row per idempotency_key."""
     sid = _seed_source(project_backend)
-    _start(project_backend, source_id=sid, idempotency_key="key-A")
+    row = _start(project_backend, source_id=sid, idempotency_key="key-A")
+    assert row.status == "running"
+    assert row.completed_at is None
+    found = project_backend.ingestion_run.find_by_idempotency_key("key-A")
+    assert found is not None
+    assert found.id == row.id
     with pytest.raises(DuplicateIngestionError):
         _start(project_backend, source_id=sid, idempotency_key="key-A")
 
@@ -111,29 +108,20 @@ def test_idempotency_key_blocks_after_succeeded(project_backend: Any) -> None:
 
 
 @pytest.mark.contract
-def test_idempotency_key_allows_retry_after_failed(project_backend: Any) -> None:
-    """Failed and cancelled rows do NOT block — retries are allowed."""
+@pytest.mark.parametrize("status", ["failed", "cancelled"])
+def test_idempotency_key_allows_retry_after_a_terminal_failure(
+    project_backend: Any, status: str
+) -> None:
+    """Failed and cancelled rows neither block a retry nor answer the key lookup."""
     sid = _seed_source(project_backend)
     a = _start(project_backend, source_id=sid, idempotency_key="key-C")
     project_backend.ingestion_run.complete_ingestion_run(
-        a.id, status="failed", completed_at=datetime.now(UTC), error="transient"
+        a.id, status=status, completed_at=datetime.now(UTC), error="transient"
     )
+    assert project_backend.ingestion_run.find_by_idempotency_key("key-C") is None
     b = _start(project_backend, source_id=sid, idempotency_key="key-C")
     assert b.id != a.id
     assert b.status == "running"
-
-
-@pytest.mark.contract
-def test_idempotency_key_allows_retry_after_cancelled(
-    project_backend: Any,
-) -> None:
-    sid = _seed_source(project_backend)
-    a = _start(project_backend, source_id=sid, idempotency_key="key-D")
-    project_backend.ingestion_run.complete_ingestion_run(
-        a.id, status="cancelled", completed_at=datetime.now(UTC)
-    )
-    b = _start(project_backend, source_id=sid, idempotency_key="key-D")
-    assert b.id != a.id
 
 
 @pytest.mark.contract
@@ -153,42 +141,6 @@ def test_get_unknown_id_raises(project_backend: Any) -> None:
 
 
 @pytest.mark.contract
-def test_find_by_idempotency_key_returns_active_row(
-    project_backend: Any,
-) -> None:
-    sid = _seed_source(project_backend)
-    a = _start(project_backend, source_id=sid, idempotency_key="key-E")
-    found = project_backend.ingestion_run.find_by_idempotency_key("key-E")
-    assert found is not None
-    assert found.id == a.id
-
-
-@pytest.mark.contract
-def test_find_by_idempotency_key_skips_terminal_rows(
-    project_backend: Any,
-) -> None:
-    """find_by_idempotency_key returns None when only failed/cancelled exist."""
-    sid = _seed_source(project_backend)
-    a = _start(project_backend, source_id=sid, idempotency_key="key-F")
-    project_backend.ingestion_run.complete_ingestion_run(
-        a.id, status="failed", completed_at=datetime.now(UTC)
-    )
-    found = project_backend.ingestion_run.find_by_idempotency_key("key-F")
-    assert found is None
-
-
-@pytest.mark.contract
-def test_list_by_source_newest_first(project_backend: Any) -> None:
-    sid = _seed_source(project_backend)
-    a = _start(project_backend, source_id=sid, idempotency_key="key-G1")
-    b = _start(project_backend, source_id=sid, idempotency_key="key-G2")
-    rows = project_backend.ingestion_run.list_by_source(sid)
-    ids = [r.id for r in rows]
-    # Both runs returned; newest-first ordering.
-    assert {a.id, b.id} <= set(ids)
-
-
-@pytest.mark.contract
 def test_list_by_source_filter_by_status(project_backend: Any) -> None:
     sid = _seed_source(project_backend)
     a = _start(project_backend, source_id=sid, idempotency_key="key-H1")
@@ -196,6 +148,8 @@ def test_list_by_source_filter_by_status(project_backend: Any) -> None:
     project_backend.ingestion_run.complete_ingestion_run(
         a.id, status="succeeded", completed_at=datetime.now(UTC)
     )
+    everything = project_backend.ingestion_run.list_by_source(sid)
+    assert {r.id for r in everything} == {a.id, b.id}
     succeeded = project_backend.ingestion_run.list_by_source(sid, status="succeeded")
     running = project_backend.ingestion_run.list_by_source(sid, status="running")
     assert {r.id for r in succeeded} == {a.id}

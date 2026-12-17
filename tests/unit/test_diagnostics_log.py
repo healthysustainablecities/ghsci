@@ -26,35 +26,25 @@ def _total_bytes(directory: Path) -> int:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("writes", "size", "max_bytes", "backups"),
+    [(1, 10_000, 1000, 2), (20, 500, 100, 1)],
+)
 def test_single_write_far_larger_than_the_cap_still_respects_it(
-    tmp_path: Path,
+    tmp_path: Path, writes: int, size: int, max_bytes: int, backups: int
 ) -> None:
-    """THE case a stock rotating handler fails.
-
-    Without capacity-based splitting this test passes only by accident — the
-    overshoot is exactly however much the caller happened to pass in one go.
+    """THE case a stock rotating handler fails: it overshoots by however much the
+    caller passed in one go. The worker pump writes fixed 64 KiB chunks, so a
+    ``max_bytes`` tuned below that must hold on every write, not just the first.
     """
-    writer = BoundedRotatingWriter(tmp_path / "worker.log", max_bytes=1000, backups=2)
-    writer.write(b"X" * 10_000)
+    writer = BoundedRotatingWriter(
+        tmp_path / "worker.log", max_bytes=max_bytes, backups=backups
+    )
+    for _ in range(writes):
+        writer.write(b"X" * size)
     writer.close()
 
-    assert _total_bytes(tmp_path) <= 1000 * 3
-
-
-@pytest.mark.unit
-def test_chunk_larger_than_max_bytes_respects_the_cap(tmp_path: Path) -> None:
-    """The writer must not assume the caller's chunk fits in one file.
-
-    The worker pump reads fixed 64 KiB chunks; if ``max_bytes`` were ever tuned
-    below that, an assumption-based implementation would silently overshoot on
-    every single write.
-    """
-    writer = BoundedRotatingWriter(tmp_path / "worker.log", max_bytes=100, backups=1)
-    for _ in range(20):
-        writer.write(b"Y" * 500)
-    writer.close()
-
-    assert _total_bytes(tmp_path) <= 100 * 2
+    assert _total_bytes(tmp_path) <= max_bytes * (backups + 1)
 
 
 @pytest.mark.unit

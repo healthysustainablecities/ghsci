@@ -194,24 +194,6 @@ def test_indicators_compute_against_a_prior_ingest(
     assert "population_per_sqkm" in [t["node_ref"] for t in computed["tasks"]]
 
 
-def test_an_indicator_phase_finishes_with_nobody_watching(
-    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
-) -> None:
-    """Start the compute and then hold nothing — no polling connection, which is
-    what navigating away or closing the tab looks like — and it still reaches a
-    terminal status. The work is durable and decoupled from the request that
-    started it."""
-    pid = str(uuid4())
-    _ingest(workflow_client, pid, tmp_path)
-    seed_population(workflow_client, pid)
-
-    accepted, created = start_workflow(workflow_client, pid, **_INDICATORS)
-    assert accepted == 202, created
-
-    final = wait_for_workflow(workflow_client, created["workflow_run_id"])
-    assert final["status"] == "succeeded", final
-
-
 def test_workflow_state_tracks_the_project_across_phases(
     workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
 ) -> None:

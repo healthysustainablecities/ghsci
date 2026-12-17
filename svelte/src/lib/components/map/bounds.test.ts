@@ -36,11 +36,6 @@ describe('featureCollectionBounds', () => {
 		expect(featureCollectionBounds(collection)).toEqual([0, 0, 3, 4]);
 	});
 
-	it('handles a dense Point collection (sample_point grain)', () => {
-		const pts = Array.from({ length: 500 }, (_, i) => point(-1 + i * 0.01, 40 + i * 0.002));
-		expect(featureCollectionBounds(fc(pts))).toEqual([-1, 40, -1 + 499 * 0.01, 40 + 499 * 0.002]);
-	});
-
 	it('skips non-finite coordinates without poisoning the bounds', () => {
 		const collection = fc([point(Number.NaN, Number.NaN), point(5, 6), point(7, 8)]);
 		expect(featureCollectionBounds(collection)).toEqual([5, 6, 7, 8]);

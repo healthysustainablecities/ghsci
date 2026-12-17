@@ -58,12 +58,8 @@ def _call(cat, selectors, mode="use_available"):
 def test_use_available_returns_matching_pins(catalog):
     _pin(catalog, "a", "ka", _rs("ka"))
     _pin(catalog, "zz", "kz", _rs("kz"))  # not a selector part: ignored
-    assert _call(catalog, {"a": "ka", "b": "kb"}) == {"a": _rs("ka")}
-
-
-def test_changed_selector_drops_the_part(catalog):
-    _pin(catalog, "a", "ka", _rs("ka"))
-    assert _call(catalog, {"a": "other"}) == {}
+    _pin(catalog, "c", "kc", _rs("kc"))  # its selector changed since: dropped
+    assert _call(catalog, {"a": "ka", "b": "kb", "c": "new"}) == {"a": _rs("ka")}
 
 
 def test_check_for_updates_returns_nothing(catalog):

@@ -169,9 +169,10 @@ def test_five_applies_run_three_and_queue_two(
     assert len(queued) == 2
 
 
-def test_a_queued_phase_is_untouched_not_failed(
+def test_a_queued_phase_is_untouched_until_a_slot_frees(
     plane: SqliteControlPlane,
     engine: WorkflowExecutionEngine,
+    launcher: _Launcher,
     capacity: _Capacity,
 ) -> None:
     """The distinction that matters: a declined phase leaves no trace at all.
@@ -192,17 +193,6 @@ def test_a_queued_phase_is_untouched_not_failed(
     workflow = plane.workflow.get_workflow(workflow_id)
     assert workflow is not None
     assert workflow.status == "pending"
-
-
-def test_the_queue_drains_when_a_slot_frees(
-    plane: SqliteControlPlane,
-    engine: WorkflowExecutionEngine,
-    launcher: _Launcher,
-    capacity: _Capacity,
-) -> None:
-    capacity.live = capacity.limit
-    workflow_id, phase_id = _workflow_with_phase(plane)
-    engine.advance(workflow_id)
     assert launcher.started == []
 
     capacity.live = 0  # a worker exited
@@ -210,18 +200,8 @@ def test_the_queue_drains_when_a_slot_frees(
 
     assert launcher.started == [workflow_id]
     assert plane.workflow.get_phase(phase_id).status == "ready"
-
-
-def test_admission_is_asked_about_the_phase_it_would_start(
-    plane: SqliteControlPlane, engine: WorkflowExecutionEngine, capacity: _Capacity
-) -> None:
-    """Per phase, because only some phases spend an apply-worker slot: the
-    deployment's answer for an in-process phase (the report) is always yes."""
-    workflow_id, _ = _workflow_with_phase(plane)
-
-    engine.advance(workflow_id)
-
-    assert capacity.asked == [DATA]
+    # Asked per phase: only some phases spend an apply-worker slot.
+    assert set(capacity.asked) == {DATA}
 
 
 def test_no_cap_configured_admits_everything(plane: SqliteControlPlane) -> None:
@@ -267,60 +247,25 @@ def test_a_queued_phase_says_why_it_is_waiting(
     every promotion for hours, emitting nothing but a debug line — no warning, no
     status change, no error, and a driver polling the run forever.
     """
-    engine = WorkflowExecutionEngine(
-        workflows=plane.workflow,
-        registry=build_default_registry(
-            data_preparation=_impl(), indicator_computation=_impl()
-        ),
-        launch=launcher,
-        boot_id="boot-1",
-        outputs=plane.phase_output,
-        admit=capacity,
-        admit_reason=lambda: "not enough free disk: 39.9 GB free, worker needs 40.0 GB",
-        now=lambda: NOW,
+    engine = _engine_with(
+        plane,
+        capacity,
+        launcher,
+        lambda: "not enough free disk: 39.9 GB free, worker needs 40.0 GB",
     )
     capacity.live = capacity.limit
     workflow_id, phase_id = _workflow_with_phase(plane)
 
     with caplog.at_level(logging.WARNING, logger="ghsci.workflow.engine"):
-        engine.advance(workflow_id)
+        for _ in range(5):  # the sweep retries every couple of seconds
+            engine.advance(workflow_id)
 
-    [deferral] = _deferrals(caplog)
+    [deferral] = _deferrals(caplog)  # announced once, not once per sweep
     assert "39.9 GB free" in deferral
     assert DATA in deferral
     # The message is the ONLY new trace: the phase must still be untouched,
     # or it lands in the "durably ready with no executor" state this avoids.
     assert plane.workflow.get_phase(phase_id).status == "pending"
-
-
-def test_waiting_is_announced_once_not_once_per_sweep(
-    plane: SqliteControlPlane,
-    capacity: _Capacity,
-    launcher: _Launcher,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """The reconciliation sweep retries every couple of seconds. One warning
-    per retry would bury the log the message exists to make legible."""
-    engine = WorkflowExecutionEngine(
-        workflows=plane.workflow,
-        registry=build_default_registry(
-            data_preparation=_impl(), indicator_computation=_impl()
-        ),
-        launch=launcher,
-        boot_id="boot-1",
-        outputs=plane.phase_output,
-        admit=capacity,
-        admit_reason=lambda: "no capacity",
-        now=lambda: NOW,
-    )
-    capacity.live = capacity.limit
-    workflow_id, _ = _workflow_with_phase(plane)
-
-    with caplog.at_level(logging.WARNING, logger="ghsci.workflow.engine"):
-        for _ in range(5):
-            engine.advance(workflow_id)
-
-    assert len(_deferrals(caplog)) == 1
 
 
 def test_a_reason_provider_that_raises_still_leaves_a_message(
@@ -336,18 +281,7 @@ def test_a_reason_provider_that_raises_still_leaves_a_message(
     def boom() -> str:
         raise OSError("cannot stat scratch")
 
-    engine = WorkflowExecutionEngine(
-        workflows=plane.workflow,
-        registry=build_default_registry(
-            data_preparation=_impl(), indicator_computation=_impl()
-        ),
-        launch=launcher,
-        boot_id="boot-1",
-        outputs=plane.phase_output,
-        admit=capacity,
-        admit_reason=boom,
-        now=lambda: NOW,
-    )
+    engine = _engine_with(plane, capacity, launcher, boom)
     capacity.live = capacity.limit
     workflow_id, phase_id = _workflow_with_phase(plane)
 
@@ -357,6 +291,11 @@ def test_a_reason_provider_that_raises_still_leaves_a_message(
     [deferral] = _deferrals(caplog)
     assert "reason unavailable" in deferral
     assert plane.workflow.get_phase(phase_id).status == "pending"
+    # A polling client gets the same answer, not an error.
+    assert (
+        engine.capacity_block_reason([_phase(DATA, "pending", 100)])
+        == "capacity unavailable (reason unavailable)"
+    )
 
 
 def _engine_with(
@@ -482,46 +421,6 @@ def test_a_deploy_draining_holds_every_next_phase_and_says_so(tmp_path: Path) ->
     assert engine.capacity_block_reason([_phase(DATA, "pending", 100)]) == reason
     marker.unlink()
     assert engine.capacity_block_reason(report) is None
-
-
-def test_capacity_block_reason_reports_the_live_condition(
-    plane: SqliteControlPlane, capacity: _Capacity, launcher: _Launcher
-) -> None:
-    """The same sentence the deferral warning in the server log carries.
-
-    Recomputed rather than read back from the last warning: the warning says
-    why a phase was refused when the sweep last ran, and a user looking at a
-    spinner needs to know whether it is still true.
-    """
-    engine = _engine_with(
-        plane,
-        capacity,
-        launcher,
-        lambda: "not enough free disk: 23.1 GB free, worker needs 40.0 GB",
-    )
-    capacity.live = capacity.limit
-
-    assert engine.capacity_block_reason([_phase(DATA, "pending", 100)]) == (
-        "not enough free disk: 23.1 GB free, worker needs 40.0 GB"
-    )
-
-
-def test_capacity_block_reason_survives_a_broken_reason_provider(
-    plane: SqliteControlPlane, capacity: _Capacity, launcher: _Launcher
-) -> None:
-    """Same contract as the deferral log: a diagnostic that raises must not
-    become the failure. The caller still learns that something is blocking."""
-
-    def boom() -> str:
-        raise OSError("cannot stat scratch")
-
-    engine = _engine_with(plane, capacity, launcher, boom)
-    capacity.live = capacity.limit
-
-    assert (
-        engine.capacity_block_reason([_phase(DATA, "pending", 100)])
-        == "capacity unavailable (reason unavailable)"
-    )
 
 
 def test_capacity_block_reason_without_a_provider_still_names_the_ceiling(

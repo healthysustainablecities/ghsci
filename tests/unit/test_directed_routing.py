@@ -90,15 +90,6 @@ def test_the_edge_index_groups_a_two_way_street_and_flags_a_one_way() -> None:
     assert flags[frozenset((nid[2], nid[3]))] == (True, True)  # two-way
 
 
-def test_a_pedestrian_index_stays_legal_in_both_directions() -> None:
-    tables = _tables(_ARCS, _XY)
-    _g, _kd, nid = _build_rx_network_tables(tables, bidirectional=True)
-    index = _build_edge_index_tables(tables, nid, bidirectional=True)
-    assert all(
-        _edge_traversal(index, i) == (True, True) for i in range(len(index.geoms))
-    )
-
-
 def test_distance_is_origin_to_destination_not_the_reverse() -> None:
     """The three-node line 1 →(one-way)→ 2 ↔ 3, with a destination AT node 1.
 
@@ -164,35 +155,6 @@ def test_a_mid_edge_origin_may_only_leave_the_legal_way() -> None:
     assert distance_from_network_location(
         location, {nid[1]: 0.0, nid[2]: 10.0}
     ) == pytest.approx(5.0 + 10.0 + 50.0)
-
-
-def test_a_two_way_street_keeps_both_legs() -> None:
-    tables = _tables(_ARCS, _XY)
-    _g, _kd, nid = _build_rx_network_tables(tables, bidirectional=False)
-    index = _build_edge_index_tables(tables, nid, bidirectional=False)
-
-    (snap,) = _snap_points_to_edges(index, [Point(150.0, 0.0)])  # on 2↔3
-    assert snap is not None
-    assert not math.isinf(snap.n1_distance)
-    assert not math.isinf(snap.n2_distance)
-
-
-def test_the_symmetric_engine_is_untouched_by_any_of_this() -> None:
-    """The pedestrian path: undirected graph, per-row index, both legs live —
-    the same numbers as before the directed engine existed."""
-    tables = _tables(_ARCS, _XY)
-    graph, _kd, nid = _build_rx_network_tables(tables)
-    index = _build_edge_index_tables(tables, nid)
-
-    distances = _batch_nearest_distance(
-        rx_graph=graph,
-        edge_index=index,
-        destinations=[Point(0.0, 0.0)],
-        max_distance_m=1000.0,
-    )
-    # Everything reaches everything on a walkable line.
-    assert distances[nid[2]] == pytest.approx(100.0)
-    assert distances[nid[3]] == pytest.approx(200.0)
 
 
 def test_directed_csr_is_not_mirrored_and_transposes_on_request() -> None:

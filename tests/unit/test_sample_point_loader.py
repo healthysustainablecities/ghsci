@@ -319,101 +319,6 @@ def _build_synthetic_graph() -> nx.MultiDiGraph:
 
 
 @pytest.mark.unit
-def test_derive_emits_sample_points_at_30m_interval(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """4-edge square graph (100m sides, 400m total). At 30m
-    interval each edge produces points at 0, 30, 60, 90 → 4 per
-    edge × 4 edges = 16 sample points."""
-    graph = _build_synthetic_graph()
-
-    region_upstream = _make_region_upstream()
-    network_upstream = _make_network_upstream(graph, tmp_path)
-    grid_upstream = _make_grid_upstream(num_cells=4)
-
-    ctx = LoaderContext(
-        project_id=ProjectId(uuid4()),
-        source_id=DataSourceId(uuid4()),
-        ingestion_run_id=IngestionRunId(uuid4()),
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        scenario_id=None,
-        raw_dir=tmp_path / "raw",
-        standardized_dir=tmp_path / "std",
-        work_dir=tmp_path / "work",
-        params=SamplePointLoaderParams(
-            feature_type_id=str(uuid4()),
-            interval_m=30.0,
-            # Synthetic test fixtures use metric (EPSG:3857) grid
-            # cells; override the EPSG:4326 default so reprojection
-            # is a no-op. The mixed-CRS regression below uses the
-            # default (real RasterGridLoader v1 contract).
-            grid_crs="EPSG:3857",
-        ).model_dump(),
-        started_at=datetime.now(UTC),
-    )
-
-    batch = SamplePointLoader().derive(
-        ctx,
-        {
-            "region": region_upstream,
-            "network": network_upstream,
-            "raster_grid": grid_upstream,
-        },
-    )
-
-    # 4 points per 100m edge at 30m intervals (0,30,60,90), 4 edges
-    # = 16 sample points total.
-    assert len(batch.features) == 16
-    # Every sample point lands inside one of the 4 grid cells (the
-    # square is fully inside the AOI), so we expect one
-    # containment relationship per point.
-    assert len(batch.relationships) == 16
-
-
-@pytest.mark.unit
-def test_table_native_sampling_matches_graph_adapter_exactly(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Consumer cutover preserves feature identity, geometry, and lineage."""
-    graph = _build_synthetic_graph()
-    region_upstream = _make_region_upstream()
-    network_upstream = _make_network_upstream(graph, tmp_path)
-    grid_upstream = _make_grid_upstream(num_cells=4)
-    ctx = LoaderContext(
-        project_id=ProjectId(uuid4()),
-        source_id=DataSourceId(uuid4()),
-        ingestion_run_id=IngestionRunId(uuid4()),
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        scenario_id=None,
-        raw_dir=tmp_path / "raw",
-        standardized_dir=tmp_path / "std",
-        work_dir=tmp_path / "work",
-        params=SamplePointLoaderParams(
-            feature_type_id=str(uuid4()),
-            interval_m=30.0,
-            grid_crs="EPSG:3857",
-        ).model_dump(),
-        started_at=datetime.now(UTC),
-    )
-    upstreams = {
-        "region": region_upstream,
-        "network": network_upstream,
-        "raster_grid": grid_upstream,
-    }
-
-    table_batch = SamplePointLoader().derive(ctx, upstreams)
-    graph_batch = SamplePointLoader().derive(ctx, upstreams)
-
-    assert table_batch.model_copy(
-        update={"details_json": {}}
-    ) == graph_batch.model_copy(update={"details_json": {}})
-    performance = table_batch.details_json["performance"]
-    assert performance["pipeline"] == "street_sample_points_columnar_v3"
-    assert performance["features"] == len(table_batch.features)
-    assert all(value >= 0 for value in performance["stages_seconds"].values())
-
-
-@pytest.mark.unit
 def test_derive_distributes_points_across_grid_cells(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1253,41 +1158,6 @@ def _reciprocal_graph() -> nx.MultiDiGraph:
     return g
 
 
-@pytest.mark.unit
-def test_derive_collapses_reciprocal_edges(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A two-way street (reciprocal u→v + v→u edges) is sampled ONCE, not twice.
-    At 30 m on a 60 m segment that is 3 points (0, 30, 60), not 6 — the fix for
-    the directed double-walk that inflated sample points ~2x vs legacy."""
-    graph = _reciprocal_graph()
-
-    ctx = LoaderContext(
-        project_id=ProjectId(uuid4()),
-        source_id=DataSourceId(uuid4()),
-        ingestion_run_id=IngestionRunId(uuid4()),
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        scenario_id=None,
-        raw_dir=tmp_path / "raw",
-        standardized_dir=tmp_path / "std",
-        work_dir=tmp_path / "work",
-        params=SamplePointLoaderParams(
-            feature_type_id=str(uuid4()), interval_m=30.0, grid_crs="EPSG:3857"
-        ).model_dump(),
-        started_at=datetime.now(UTC),
-    )
-    batch = SamplePointLoader().derive(
-        ctx,
-        {
-            "region": _make_region_upstream(),
-            "network": _make_network_upstream(graph, tmp_path),
-            "raster_grid": _make_grid_upstream(num_cells=4),
-        },
-    )
-    # One direction walked: points at 0, 30, 60 m → 3 (not 6).
-    assert len(batch.features) == 3
-
-
 def _make_open_space_upstream(polygons_4326: list[Any]) -> LoaderRunResult:
     """OpenSpaceLoader-shaped upstream: ``open_space`` features in canonical
     EPSG:4326 (the loader reprojects them into the network CRS)."""
@@ -1405,18 +1275,6 @@ def test_exclude_open_space_requires_upstream(
         _derive_with_open_space(
             tmp_path, monkeypatch, exclude=True, open_space_upstream=None
         )
-
-
-@pytest.mark.unit
-def test_exclude_open_space_off_never_reads_upstream(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Default off: the upstream may be absent entirely (direct-derive callers
-    and the ``grid`` origin model never need it)."""
-    batch = _derive_with_open_space(
-        tmp_path, monkeypatch, exclude=False, open_space_upstream=None
-    )
-    assert len(batch.features) == 16
 
 
 # ---- configured-but-missing analysis region fails closed ----

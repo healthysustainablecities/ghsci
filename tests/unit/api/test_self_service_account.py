@@ -13,7 +13,6 @@ needs the spatial extension, which a unit test must not.
 
 from __future__ import annotations
 
-import json
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -231,7 +230,9 @@ def test_the_export_is_what_the_app_holds_about_the_caller(
 
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "no-store"
-    assert response.headers["content-disposition"].startswith("attachment;")
+    disposition = response.headers["content-disposition"]
+    assert disposition.startswith("attachment;")
+    assert 'filename="ghsci-my-data-' in disposition
     export = response.json()
     assert export["account"]["email"] == "admin@example.org"
     assert export["account"]["sign_in_methods"] == ["password"]
@@ -334,9 +335,15 @@ def test_the_export_lists_access_tokens_by_their_metadata_only(
         assert token.id not in response.text
 
 
-def test_the_export_needs_a_session(tmp_path: Path, store: AuthStore) -> None:
+def test_the_export_and_closing_need_a_session(
+    tmp_path: Path, store: AuthStore
+) -> None:
     client = TestClient(_app(store, _settings(tmp_path)))
     assert client.get("/api/v1/auth/me/export").status_code == 401
+    closing = client.request(
+        "DELETE", "/api/v1/auth/me", json={"confirm_email": "a@example.org"}
+    )
+    assert closing.status_code == 401
 
 
 def test_the_export_is_rate_limited_per_account(
@@ -590,14 +597,6 @@ def test_the_console_closes_an_account_through_the_same_freeze(
         assert repo.get_user(member.id).status == "disabled"
 
 
-def test_closing_needs_a_session(tmp_path: Path, store: AuthStore) -> None:
-    client = TestClient(_app(store, _settings(tmp_path)))
-    response = client.request(
-        "DELETE", "/api/v1/auth/me", json={"confirm_email": "a@example.org"}
-    )
-    assert response.status_code == 401
-
-
 # --- the notice's facts ------------------------------------------------------
 
 
@@ -666,13 +665,3 @@ def test_privacy_settings_come_from_the_environment(
     assert privacy.controller_name == "Example University"
     assert privacy.backup_retention_days == 56
     assert privacy.dpo_contact is None
-
-
-def test_the_export_file_is_named_for_the_day(tmp_path: Path, store: AuthStore) -> None:
-    app = _app(store, _settings(tmp_path))
-    client = TestClient(app)
-    _user(app, "member@example.org")
-    _sign_in(client, "member@example.org")
-    response = client.get("/api/v1/auth/me/export")
-    assert 'filename="ghsci-my-data-' in response.headers["content-disposition"]
-    json.loads(response.text)  # one JSON document

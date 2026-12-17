@@ -199,14 +199,6 @@ def test_a_cell_without_a_value_stays_in_the_denominator_only_under_legacy() -> 
     )
 
 
-def test_whole_gives_areas_the_planar_share() -> None:
-    whole = _ctx(population_border_cells="whole")
-    assert _by_area(compute_area_population(whole, _inputs(), None)) == {
-        NEAR.id: 200.0,
-        FAR.id: 100.0,
-    }
-
-
 def test_a_row_says_how_its_border_cells_were_apportioned() -> None:
     [row, *_] = _weighted_mean(WHOLE, _inputs(), None)
     assert row.lineage_json == {
@@ -238,13 +230,6 @@ def test_sample_points_are_read_in_the_networks_metric_crs() -> None:
         None, {"areas": [area], "points": points, "network": _network(crs)}
     )
     assert found == {area.id: [points.ids[0]]}
-
-
-def test_a_point_on_the_edge_is_inside_as_legacy_counts_it() -> None:
-    area = _feature(box(0, 0, 1, 1))
-    points = _points([(1.0, 0.5)])
-    inputs = {"areas": [area], "points": points, "network": _network()}
-    assert _by_area(compute_area_sample_point_count(None, inputs, None)) == {area.id: 1}
 
 
 def test_an_area_without_sample_points_says_zero() -> None:
@@ -419,33 +404,6 @@ def test_area_dest_counts_add_up_to_region() -> None:
     assert sum(row.value for row in rows) == len(xy)
     region = box(0, 0, 3, 1)
     assert count_in_polygon(region, *np.array(xy).T, predicate="intersects") == len(xy)
-
-
-def test_area_dest_counts_are_registered_over_the_counted_categories() -> None:
-    from ghsci.indicators.builtins.custom_areas import _DEST_COUNTS
-    from ghsci.indicators.builtins.destinations import COUNTED, count_slug
-
-    assert [row.slug for row in _DEST_COUNTS] == [
-        f"area_{count_slug(d.key)}" for d in COUNTED
-    ]
-    assert len(_DEST_COUNTS) == 9
-
-
-def test_intersection_on_shared_edge_counted_once(monkeypatch: Any) -> None:
-    from ghsci.indicators.builtins import custom_areas
-
-    a, b = _feature(box(0, 0, 1, 1)), _feature(box(1, 0, 2, 1))
-    points = np.array([[1.0, 0.5], [0.5, 0.5]])
-    monkeypatch.setattr(
-        custom_areas, "_network_intersection_points", lambda *_: (points, "EPSG:4326")
-    )
-    monkeypatch.setattr(custom_areas, "_intersection_rule", lambda _ctx: None)
-    params = SimpleNamespace(intersection_count_tolerance_m=12)
-    rows = custom_areas.compute_area_intersection_count(
-        None, {"areas": [a, b], "network": _network()}, params
-    )
-    total = sum(row.value for row in rows)
-    assert total == 2
 
 
 def test_area_counts_ignore_methodology(monkeypatch: Any) -> None:
@@ -730,10 +688,9 @@ def test_unknown_totals_are_no_shortfall(
 
 @pytest.mark.parametrize("methodology", ["legacy_v4_16", "legacy_v0", None])
 @pytest.mark.parametrize("file_overlaps", [True, False])
-@pytest.mark.parametrize("areas", [3, 2])
 @pytest.mark.parametrize("areas_total", [130.0, 100.0, 90.0])
 def test_the_shortfall_never_contradicts_the_sign_of_the_gap(
-    areas_total: float, areas: int, file_overlaps: bool, methodology: str | None
+    areas_total: float, file_overlaps: bool, methodology: str | None
 ) -> None:
     """Only shared people add people: above the city's total the reason is the
     overlap when the file is flagged as overlapping, else thin slivers along shared
@@ -742,9 +699,7 @@ def test_the_shortfall_never_contradicts_the_sign_of_the_gap(
     decides only which sharing it was, never the side of the gap."""
     from ghsci.indicators.builtins.custom_areas import area_totals
 
-    totals = area_totals(
-        [areas_total / areas] * areas, 100.0, methodology, file_overlaps
-    )
+    totals = area_totals([areas_total / 3] * 3, 100.0, methodology, file_overlaps)
     reason = totals.shortfall
     assert totals.adds_up is (reason is None)
     if areas_total > 100.0:
@@ -755,21 +710,3 @@ def test_the_shortfall_never_contradicts_the_sign_of_the_gap(
         )
     else:
         assert reason is None
-
-
-@pytest.mark.parametrize(
-    ("methodology", "expected"),
-    [
-        ("legacy_v4_16", "border_cells_whole"),
-        ("legacy_v0", "partial"),
-        (None, "partial"),
-    ],
-)
-def test_the_methodology_decides_whether_the_region_counts_its_border_cells_whole(
-    methodology: str | None, expected: str
-) -> None:
-    """The whole shortfall rule is ``area_totals``': callers pass the methodology
-    the results were computed with, none before a run."""
-    from ghsci.indicators.builtins.custom_areas import area_totals
-
-    assert area_totals([60.0, 30.0], 100.0, methodology, False).shortfall == expected

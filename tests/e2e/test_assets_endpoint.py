@@ -93,6 +93,7 @@ def test_assets_listing_joins_citation_and_filters_by_zone(
 
     raw = client.get(f"/api/v1/projects/{pid}/assets", params={"zone": "raw"})
     assert raw.status_code == 200, raw.text
+    assert raw.headers["cache-control"] == "private, max-age=0, must-revalidate"
     items = raw.json()["items"]
     assert [i["id"] for i in items] == [ids["raw_id"]]
     (item,) = items
@@ -107,6 +108,19 @@ def test_assets_listing_joins_citation_and_filters_by_zone(
     assert item["license"] == "CC-BY-4.0"
     assert item["attribution"] == "WorldPop"
     assert item["source_slot"] == "population"
+    # A block with nothing recorded is absent, not all-null, which would read as
+    # "we looked and there is nothing". The seeded run id has no ingestion_run row.
+    assert item["source"] is not None
+    assert item["spatial"] is None
+    assert item["ingest"] is None
+
+    unchanged = client.get(
+        f"/api/v1/projects/{pid}/assets",
+        params={"zone": "raw"},
+        headers={"If-None-Match": raw.headers["etag"]},
+    )
+    assert unchanged.status_code == 304
+    assert unchanged.content == b""
 
     everything = client.get(f"/api/v1/projects/{pid}/assets").json()["items"]
     assert {i["id"] for i in everything} == {ids["raw_id"], ids["std_id"]}
@@ -245,45 +259,6 @@ def test_assets_listing_exposes_source_spatial_and_ingest_blocks(
     assert ingest["code_version"] == "abc1234/2.0.0"
     assert ingest["source_content_sha256"] == "cd" * 32
     assert ingest["error"] is None
-
-
-@pytest.mark.e2e
-def test_assets_listing_omits_blocks_it_has_no_data_for(client: TestClient) -> None:
-    """An all-null block is worse than an absent one — it reads as "we looked
-    and there is nothing" rather than "nothing was recorded"."""
-    pid = str(uuid4())
-    backend = client.app.state.backend
-    _seed_project(client.app.state.control_plane, pid)
-    _seed_assets(backend, pid)
-
-    (item,) = client.get(
-        f"/api/v1/projects/{pid}/assets", params={"zone": "raw"}
-    ).json()["items"]
-    assert item["spatial"] is None
-    # The seeded run id has no ingestion_run row behind it.
-    assert item["ingest"] is None
-    assert item["source"] is not None
-
-
-@pytest.mark.e2e
-def test_assets_listing_is_etagged_and_304s(client: TestClient) -> None:
-    pid = str(uuid4())
-    backend = client.app.state.backend
-    _seed_project(client.app.state.control_plane, pid)
-    _seed_assets(backend, pid)
-
-    first = client.get(f"/api/v1/projects/{pid}/assets", params={"zone": "raw"})
-    assert first.status_code == 200
-    etag = first.headers["etag"]
-    assert first.headers["cache-control"] == "private, max-age=0, must-revalidate"
-
-    second = client.get(
-        f"/api/v1/projects/{pid}/assets",
-        params={"zone": "raw"},
-        headers={"If-None-Match": etag},
-    )
-    assert second.status_code == 304
-    assert second.content == b""
 
 
 @pytest.mark.e2e

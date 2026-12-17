@@ -76,6 +76,7 @@ def test_disabled_threshold_keeps_everything() -> None:
     batch, _, _ = _batch()
     out = apply_filters(batch, [ThresholdFilter("population_total", Threshold())])
     assert out is batch  # untouched, same object
+    assert apply_filters(batch, []) is batch
 
 
 def test_enabled_threshold_drops_feature_and_cascades() -> None:
@@ -88,19 +89,6 @@ def test_enabled_threshold_drops_feature_and_cascades() -> None:
     assert [o.feature_id for o in out.observations] == [keep]
     # the relationship pointing at the dropped child is gone too
     assert [r.child_feature_id for r in out.relationships] == [keep]
-
-
-def test_round_value_keeps_point_six() -> None:
-    batch, keep, drop = _batch()  # drop has pop 0.4 → round(0.4)=0 < 1 → dropped
-    out = apply_filters(
-        batch,
-        [
-            ThresholdFilter(
-                "population_total", Threshold(enabled=True, value=1.0), round_value=True
-            )
-        ],
-    )
-    assert {f.id for f in out.features} == {keep}
 
 
 def test_missing_attribute_keeps_feature() -> None:
@@ -129,25 +117,3 @@ def test_on_missing_drop_removes_feature_without_attribute() -> None:
     )
     assert out.features == []
     assert out.observations == []  # cascade drops the orphaned observation too
-
-
-def test_all_features_dropped_empties_cascade() -> None:
-    region = FeatureId(uuid4())
-    a, b = FeatureId(uuid4()), FeatureId(uuid4())
-    batch = CuratedWriteBatch(
-        features=[_feature(a, 0.4), _feature(b, 0.0)],
-        observations=[_obs(a, 0.4), _obs(b, 0.0)],
-        relationships=[_rel(region, a), _rel(region, b)],
-    )
-    out = apply_filters(
-        batch,
-        [ThresholdFilter("population_total", Threshold(enabled=True, value=1.0))],
-    )
-    assert out.features == []
-    assert out.observations == []
-    assert out.relationships == []
-
-
-def test_no_filters_is_noop() -> None:
-    batch, _, _ = _batch()
-    assert apply_filters(batch, []) is batch

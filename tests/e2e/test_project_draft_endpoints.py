@@ -55,20 +55,6 @@ def test_put_then_get_draft_round_trips_partial_config(client: TestClient) -> No
 
 
 @pytest.mark.e2e
-def test_partial_draft_is_200_not_422(client: TestClient) -> None:
-    """The core promise: an incomplete config saves cleanly as a draft
-    where apply would reject it."""
-    pid = str(uuid4())
-    incomplete = {"name": "Atlas", "codename": "atlas"}  # no region/sources/crs
-    assert (
-        client.put(
-            f"/api/v1/projects/{pid}/draft?create_if_absent=true", json=incomplete
-        ).status_code
-        == 200
-    )
-
-
-@pytest.mark.e2e
 def test_draft_requires_identity(client: TestClient) -> None:
     pid = str(uuid4())
     # Missing name+codename → 400 (identity is needed for the projects row).
@@ -111,7 +97,8 @@ def test_resave_draft_updates_identity_and_body(client: TestClient) -> None:
         json=_partial("Atlas", "atlas"),
     )
     updated = {"name": "Atlas v2", "codename": "atlas-v2", "target_year": 2030}
-    client.put(f"/api/v1/projects/{pid}/draft?create_if_absent=true", json=updated)
+    # The autosave path: no create intent on an existing project.
+    assert client.put(f"/api/v1/projects/{pid}/draft", json=updated).status_code == 200
 
     assert client.get(f"/api/v1/projects/{pid}/draft").json() == updated
     listed = client.get("/api/v1/projects").json()
@@ -137,24 +124,6 @@ def test_put_draft_refuses_to_create_without_explicit_intent(
     # The refusal left nothing behind.
     assert client.get(f"/api/v1/projects/{pid}/draft").status_code == 404
     assert all(p["project_id"] != pid for p in client.get("/api/v1/projects").json())
-
-
-@pytest.mark.e2e
-def test_put_draft_still_updates_an_existing_project_without_intent(
-    client: TestClient,
-) -> None:
-    """The autosave path keeps working: no create intent, existing project."""
-    pid = str(uuid4())
-    assert (
-        client.put(
-            f"/api/v1/projects/{pid}/draft?create_if_absent=true", json=_partial()
-        ).status_code
-        == 200
-    )
-
-    updated = _partial() | {"target_year": 2031}
-    assert client.put(f"/api/v1/projects/{pid}/draft", json=updated).status_code == 200
-    assert client.get(f"/api/v1/projects/{pid}/draft").json() == updated
 
 
 @pytest.mark.e2e

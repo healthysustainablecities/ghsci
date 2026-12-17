@@ -146,18 +146,6 @@ def test_decoded_fingerprint_normalizes_invalid_sample_payloads() -> None:
     ) == decoded_band_sha256(second, band=1, source_content_sha256="b" * 64)
 
 
-def test_decoded_fingerprint_is_independent_of_storage_tiling() -> None:
-    values = np.array([[1.0, 2.0], [3.0, 4.0]])
-    mask = np.full((2, 2), 255, dtype=np.uint8)
-    striped = _DecodedSource(values, mask)
-    tiled = _DecodedSource(values, mask)
-    striped.block_shapes = ((1, 2),)
-    tiled.block_shapes = ((2, 1),)
-    assert decoded_band_sha256(
-        striped, band=1, source_content_sha256="c" * 64
-    ) == decoded_band_sha256(tiled, band=1, source_content_sha256="d" * 64)
-
-
 def test_decoded_read_applies_mask_scale_offset_and_finite_rules() -> None:
     source = _DecodedSource(
         np.array([[2.0, 4.0], [np.inf, 8.0]]),

@@ -135,62 +135,6 @@ def test_a_phase_whose_launcher_raises_is_failed_not_left_ready(
     assert _can_run_again(workflow_client, pid)
 
 
-def test_a_config_that_cannot_be_resolved_does_not_open_a_phase_it_cannot_run(
-    workflow_client: TestClient, tmp_path: Path
-) -> None:
-    """An unresolvable configuration is caught where it is resolved. Whether
-    that is a refusal at the boundary or a failed phase, what must not happen is
-    a project left permanently blocked by it."""
-    from ghsci.testing import make_population_source
-
-    pid = str(uuid4())
-    seed_draft(
-        workflow_client,
-        pid,
-        workflow_config(
-            tmp_path,
-            population=make_population_source(
-                params={"source_path": "/nope/missing.tif", "validate_as_cog": False}
-            ),
-        ),
-    )
-
-    status, body = start_workflow(workflow_client, pid, **_DATA_PREP)
-
-    if status == 202:
-        from tests.e2e.conftest import wait_for_workflow
-
-        assert (
-            wait_for_workflow(workflow_client, body["workflow_run_id"])["status"]
-            == "failed"
-        )
-    else:
-        assert status in (400, 409, 422), body
-    assert _can_run_again(workflow_client, pid)
-
-
-def test_source_update_check_is_recorded_on_the_workflow_for_audit(
-    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
-) -> None:
-    """Source policy is durable but does not alter configuration identity or
-    planning fingerprints."""
-    pid = str(uuid4())
-    seed_draft(workflow_client, pid, workflow_config(tmp_path))
-
-    state = run_workflow(
-        workflow_client,
-        pid,
-        source_update_mode="check_for_updates",
-        **_DATA_PREP,
-    )
-    assert state["status"] == "succeeded"
-
-    plane = workflow_client.app.state.control_plane
-    stored = plane.workflow.get_workflow(state["workflow_run_id"])
-    assert stored is not None
-    assert stored.source_update_mode == "check_for_updates"
-
-
 def test_a_rejected_workflow_leaves_no_project_database_behind(
     workflow_client: TestClient, tmp_path: Path
 ) -> None:

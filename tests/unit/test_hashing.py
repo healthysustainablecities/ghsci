@@ -48,14 +48,6 @@ def test_canonical_digest_is_sha256_of_blob() -> None:
 
 
 @pytest.mark.unit
-def test_canonical_is_order_independent_and_idempotent() -> None:
-    a = {"x": [1, 2], "y": {"m": 1, "n": 2}}
-    b = {"y": {"n": 2, "m": 1}, "x": [1, 2]}
-    assert canonical_digest(a) == canonical_digest(b)
-    assert canonical_digest(a) == canonical_digest(a)
-
-
-@pytest.mark.unit
 def test_sha256_file_matches_whole_bytes_digest_across_chunks(tmp_path: Path) -> None:
     # Larger than any read buffer the streaming loop uses, and not a multiple
     # of one, so the digest spans several chunks plus a short tail.

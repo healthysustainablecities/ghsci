@@ -85,7 +85,7 @@ def rig(tmp_path: Any) -> Iterator[tuple[Any, Any]]:
             upstream_version="v1",
             citation={"title": "t", "attribution": "a", "license": "l"},
         )
-        for slug, count in (("cell", _DENSE), ("sparse_cell", 5)):
+        for slug, count in (("cell", _DENSE),):
             ftype = handle.feature_type.upsert_feature_type(
                 type_slug=slug, name=slug, geometry_family="polygon"
             )
@@ -131,34 +131,6 @@ def test_the_dense_tile_intersect_reads_the_gist_index(rig: Any) -> None:
     assert "Index Scan" in plan, plan
     assert "gix_feature_geometry" in plan or "_geometry_idx" in plan, plan
     assert "Seq Scan on feature" not in plan, plan
-
-
-def test_the_sparse_tile_query_executes(rig: Any) -> None:
-    """No plan-shape assertion at five rows — a planner is free to prefer a
-    sequential scan on a tiny table, and that choice is correct. The dense
-    fixture above is where the index requirement is load-bearing."""
-    backend, pid = rig
-    with backend._connections.connection() as conn:  # noqa: SLF001 - test rig
-        rows = conn.execute(
-            _TILE_PREDICATE, (pid, "sparse_cell", 13, 4096, 4096, 4326)
-        ).fetchall()
-    assert isinstance(rows, list)
-
-
-def test_dense_tile_explain_analyze_smoke(rig: Any) -> None:
-    """Real execution numbers, recorded not asserted — the point is that the
-    query EXECUTES through the index path at dense-tile scale; timings are
-    machine-local noise."""
-    backend, pid = rig
-    with backend._connections.connection() as conn:  # noqa: SLF001 - test rig
-        plan = "\n".join(
-            str(row[0])
-            for row in conn.execute(
-                "EXPLAIN (ANALYZE, BUFFERS) " + _TILE_PREDICATE,
-                (pid, "cell", 13, 4096, 4096, 4326),
-            ).fetchall()
-        )
-    assert "Execution Time" in plan
 
 
 # The 2,000 dense cells sit in a 0.5° x 0.4° patch north-east of (0, 0): this

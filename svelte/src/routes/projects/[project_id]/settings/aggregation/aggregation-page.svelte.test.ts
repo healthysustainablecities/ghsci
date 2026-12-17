@@ -72,20 +72,13 @@ test('a project without areas shows results by grid and no upload', async () => 
 	expect(document.querySelector('input[type="file"]')).toBeNull();
 });
 
-test('choosing custom areas without a file reveals the upload and stores nothing', async () => {
+test('choosing custom areas reveals the upload and stores nothing; uploading then reports by them', async () => {
 	const screen = await mount();
-
 	await choice(screen, 'Custom areas').click();
 
 	await expect.element(choice(screen, 'Custom areas')).toBeChecked();
 	await expect.poll(() => document.querySelector('input[type="file"]')).not.toBeNull();
 	expect(projectStore.config.custom_areas).toBeUndefined();
-});
-
-test('uploading after choosing custom areas reports by them', async () => {
-	const screen = await mount();
-	await choice(screen, 'Custom areas').click();
-	await expect.poll(() => document.querySelector('input[type="file"]')).not.toBeNull();
 
 	const input = document.querySelector('input[type="file"]') as HTMLInputElement;
 	Object.defineProperty(input, 'files', {

@@ -41,66 +41,61 @@ def project_backend(
         yield open_project(b, project_id).backend, project_id
 
 
-def _build_minimal_gtfs_zip(zip_path: Path) -> None:
-    """Synthesize a minimal valid GTFS feed:
-    - 1 agency, 1 route (route_type=3 = Bus)
-    - 3 stops along a line at lat=45.0
-    - 4 trips at 07:00, 07:15, 07:30, 07:45 (15-min headway in the
-      AM peak window 07:00-10:00)
-    - calendar.txt has one weekday entry covering 2024-01-15..2024-01-21
+_STOPS = {"S1": "45.0000", "S2": "45.0010", "S3": "45.0020"}
+_HEADER = "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
 
-    Mean headway across the 4 stops within the 07:00-10:00 window:
-    each stop has 4 trips, 3 inter-arrival gaps = 15 min each,
-    so mean_headway should be 15.0 min."""
-    files: dict[str, str] = {}
 
-    files["agency.txt"] = (
-        "agency_id,agency_name,agency_url,agency_timezone\n"
-        "agency_1,Test Agency,https://example.com,UTC\n"
-    )
-    files["routes.txt"] = (
-        "route_id,agency_id,route_short_name,route_long_name,route_type\n"
-        "R1,agency_1,1,Test Bus Line 1,3\n"
-    )
-    files["stops.txt"] = (
-        "stop_id,stop_name,stop_lat,stop_lon\n"
-        "S1,First Stop,45.0000,12.5000\n"
-        "S2,Second Stop,45.0010,12.5000\n"
-        "S3,Third Stop,45.0020,12.5000\n"
-    )
-    files["trips.txt"] = (
-        "route_id,service_id,trip_id,direction_id\n"
-        "R1,WKDY,T1,0\n"
-        "R1,WKDY,T2,0\n"
-        "R1,WKDY,T3,0\n"
-        "R1,WKDY,T4,0\n"
-    )
-    # 4 trips, each visiting S1->S2->S3 with 1-min between stops.
-    # Departure times at S1: 07:00, 07:15, 07:30, 07:45.
-    files["stop_times.txt"] = (
-        "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
-        "T1,07:00:00,07:00:00,S1,1\n"
-        "T1,07:01:00,07:01:00,S2,2\n"
-        "T1,07:02:00,07:02:00,S3,3\n"
-        "T2,07:15:00,07:15:00,S1,1\n"
-        "T2,07:16:00,07:16:00,S2,2\n"
-        "T2,07:17:00,07:17:00,S3,3\n"
-        "T3,07:30:00,07:30:00,S1,1\n"
-        "T3,07:31:00,07:31:00,S2,2\n"
-        "T3,07:32:00,07:32:00,S3,3\n"
-        "T4,07:45:00,07:45:00,S1,1\n"
-        "T4,07:46:00,07:46:00,S2,2\n"
-        "T4,07:47:00,07:47:00,S3,3\n"
-    )
-    files["calendar.txt"] = (
-        "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
-        "start_date,end_date\n"
-        "WKDY,1,1,1,1,1,0,0,20240101,20241231\n"
+def _quarter_hourly(
+    hour: int, stop: str, first_trip: int = 1, sequence: int = 1
+) -> str:
+    """Four trips calling at ``stop`` at :00, :15, :30 and :45 of ``hour``."""
+    return "".join(
+        f"T{first_trip + i},{hour:02d}:{15 * i + sequence - 1:02d}:00,"
+        f"{hour:02d}:{15 * i + sequence - 1:02d}:00,{stop},{sequence}\n"
+        for i in range(4)
     )
 
+
+def _write_gtfs_zip(
+    zip_path: Path, *, stop_times: str, stops: tuple[str, ...] = ("S1",)
+) -> Path:
+    """A minimal valid feed: one bus route (route_type=3), trips T1-T8 in one
+    direction, one weekday calendar entry over 2024."""
+    files = {
+        "agency.txt": (
+            "agency_id,agency_name,agency_url,agency_timezone\n"
+            "agency_1,Test Agency,https://example.com,UTC\n"
+        ),
+        "routes.txt": (
+            "route_id,agency_id,route_short_name,route_long_name,route_type\n"
+            "R1,agency_1,1,Test Bus Line 1,3\n"
+        ),
+        "stops.txt": "stop_id,stop_name,stop_lat,stop_lon\n"
+        + "".join(f"{stop},Stop {stop},{_STOPS[stop]},12.5000\n" for stop in stops),
+        "trips.txt": "route_id,service_id,trip_id,direction_id\n"
+        + "".join(f"R1,WKDY,T{i},0\n" for i in range(1, 9)),
+        "stop_times.txt": stop_times,
+        "calendar.txt": (
+            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
+            "start_date,end_date\n"
+            "WKDY,1,1,1,1,1,0,0,20240101,20241231\n"
+        ),
+    }
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for name, content in files.items():
             zf.writestr(name, content)
+    return zip_path
+
+
+def _am_peak_feed(zip_path: Path) -> Path:
+    """4 trips at 07:00, 07:15, 07:30, 07:45, each S1->S2->S3 a minute apart: every
+    stop has 4 trips and a 15-min mean headway in the AM peak (07:00-10:00)."""
+    return _write_gtfs_zip(
+        zip_path,
+        stops=("S1", "S2", "S3"),
+        stop_times=_HEADER
+        + "".join(_quarter_hourly(7, f"S{n}", sequence=n) for n in (1, 2, 3)),
+    )
 
 
 def _seed_pt_stop_feature_type_and_source(backend: Any) -> tuple[Any, Any]:
@@ -209,121 +204,59 @@ def _make_ctx(
     )
 
 
+def _derive(
+    backend: Any,
+    project_id: ProjectId,
+    work_root: Path,
+    feed_path: Path,
+    **overrides: Any,
+) -> CuratedWriteBatch:
+    region_upstream = _make_region_upstream(backend)
+    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
+    ctx = _make_ctx(
+        project_id=project_id,
+        source_id=source.id,
+        work_root=work_root,
+        feed_path=feed_path,
+        feature_type_id=str(ftype.id),
+        **overrides,
+    )
+    return GtfsLoader().derive(ctx, {"region": region_upstream})
+
+
 # ---------------------------------------------------------------------
 # End-to-end through gtfs-kit + project_backend.
 # ---------------------------------------------------------------------
 
 
 @pytest.mark.contract
-def test_gtfs_loader_emits_one_pt_stop_feature_per_gtfs_stop(
+def test_gtfs_loader_measures_every_stop_and_round_trips(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
-    """The synthetic feed has 3 stops; the loader must emit 3
-    pt_stop features (one per GTFS stop)."""
+    """One pt_stop feature per GTFS stop, each with its 4 in-window trips (codex M9
+    review #2: the aggregation used to discard the column and report 0) and its
+    15-min mean headway, stored and read back.
+
+    NO frequency cutoff is recorded alongside the headway: the consumers gate on
+    ``headway_min`` against their own, so the keys are asserted ABSENT."""
     backend, project_id = project_backend
-    feed_path = tmp_path / "test_feed.zip"
-    _build_minimal_gtfs_zip(feed_path)
-
-    region_upstream = _make_region_upstream(backend)
-    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
-    ctx = _make_ctx(
-        project_id=project_id,
-        source_id=source.id,
-        work_root=tmp_path,
-        feed_path=feed_path,
-        feature_type_id=str(ftype.id),
+    batch = _derive(
+        backend, project_id, tmp_path, _am_peak_feed(tmp_path / "test_feed.zip")
     )
-
-    batch = GtfsLoader().derive(ctx, {"region": region_upstream})
-
-    assert len(batch.features) == 3
-    stop_ids = {f.attributes_json["stop_id"] for f in batch.features}
-    assert stop_ids == {"S1", "S2", "S3"}
-
-
-@pytest.mark.contract
-def test_gtfs_loader_computes_15_minute_mean_headway(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    """The synthetic feed has 4 trips at 15-min spacing in the AM
-    peak — so each stop's mean_headway should be 15.0 min."""
-    backend, project_id = project_backend
-    feed_path = tmp_path / "test_feed.zip"
-    _build_minimal_gtfs_zip(feed_path)
-    region_upstream = _make_region_upstream(backend)
-    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
-    ctx = _make_ctx(
-        project_id=project_id,
-        source_id=source.id,
-        work_root=tmp_path,
-        feed_path=feed_path,
-        feature_type_id=str(ftype.id),
-    )
-    batch = GtfsLoader().derive(ctx, {"region": region_upstream})
-
-    for feat in batch.features:
-        hw = feat.attributes_json["headway_min"]
-        assert hw is not None
-        assert 14.0 <= hw <= 16.0, (
-            f"stop {feat.attributes_json['stop_id']} headway {hw} min, expected ~15"
-        )
-
-
-@pytest.mark.contract
-def test_gtfs_loader_records_the_measured_headway_and_no_cutoff(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    """A 15-min mean headway lands in ``headway_min`` as the datum, and NO frequency
-    cutoff is recorded alongside it.
-
-    The loader used to stamp ``passes_threshold`` against a configured ``threshold_class``.
-    That drove no indicator — ``sp_distance_pt_gtfs_freq_{20,30}_m`` gate on
-    ``headway_min`` against their own slug-encoded cutoff — so it was a viz choice frozen
-    into the stored data. The keys are asserted ABSENT so it cannot creep back."""
-    backend, project_id = project_backend
-    feed_path = tmp_path / "test_feed.zip"
-    _build_minimal_gtfs_zip(feed_path)
-    region_upstream = _make_region_upstream(backend)
-    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
-    ctx = _make_ctx(
-        project_id=project_id,
-        source_id=source.id,
-        work_root=tmp_path,
-        feed_path=feed_path,
-        feature_type_id=str(ftype.id),
-    )
-    batch = GtfsLoader().derive(ctx, {"region": region_upstream})
-    assert batch.features
-    for feat in batch.features:
-        assert 14.0 <= feat.attributes_json["headway_min"] <= 16.0
-        for key in ("threshold_class", "threshold_min", "passes_threshold"):
-            assert key not in feat.attributes_json
-
-
-@pytest.mark.contract
-def test_gtfs_loader_round_trips_features_through_backend(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    """End-to-end through bulk_insert_features → list_current_features."""
-    backend, project_id = project_backend
-    feed_path = tmp_path / "test_feed.zip"
-    _build_minimal_gtfs_zip(feed_path)
-    region_upstream = _make_region_upstream(backend)
-    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
-    ctx = _make_ctx(
-        project_id=project_id,
-        source_id=source.id,
-        work_root=tmp_path,
-        feed_path=feed_path,
-        feature_type_id=str(ftype.id),
-    )
-    batch = GtfsLoader().derive(ctx, {"region": region_upstream})
     backend.apply_curated_write_batch(batch)
 
     rows = backend.feature.list_current_features(feature_type_slug="pt_stop")
-    assert len(rows) == 3
-    headways = sorted(r.attributes_json["headway_min"] for r in rows)
-    assert all(14.0 <= h <= 16.0 for h in headways)
+    for features in (batch.features, rows):
+        assert sorted(f.attributes_json["stop_id"] for f in features) == [
+            "S1",
+            "S2",
+            "S3",
+        ]
+        for feat in features:
+            assert 14.0 <= feat.attributes_json["headway_min"] <= 16.0
+            assert feat.attributes_json["num_trips"] == 4
+            for key in ("threshold_class", "threshold_min", "passes_threshold"):
+                assert key not in feat.attributes_json
 
 
 @pytest.mark.contract
@@ -341,20 +274,8 @@ def test_removing_every_feed_retires_the_stops_an_earlier_run_ingested(
     from ghsci.testing import make_project_config
 
     backend, project_id = project_backend
-    feed_path = tmp_path / "test_feed.zip"
-    _build_minimal_gtfs_zip(feed_path)
-    region_upstream = _make_region_upstream(backend)
-    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
-    ctx = _make_ctx(
-        project_id=project_id,
-        source_id=source.id,
-        work_root=tmp_path,
-        feed_path=feed_path,
-        feature_type_id=str(ftype.id),
-    )
-    backend.apply_curated_write_batch(
-        GtfsLoader().derive(ctx, {"region": region_upstream})
-    )
+    feed_path = _am_peak_feed(tmp_path / "test_feed.zip")
+    backend.apply_curated_write_batch(_derive(backend, project_id, tmp_path, feed_path))
     ingested = backend.feature.digest_current_features(feature_type_slug="pt_stop")
 
     feed = SourceSelection(
@@ -386,385 +307,67 @@ def test_removing_every_feed_retires_the_stops_an_earlier_run_ingested(
 
 
 @pytest.mark.contract
-def test_gtfs_loader_legacy_v0_parity_via_one_param_override(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    """Honest legacy-replication contract: GHSCI v0 paper parity is
-    ``legacy_no_direction_split=True``. No YAML overlay file.
-
-    It used to read "two overrides", the other being ``threshold_class=frequent_30``. That
-    one was never load-bearing: v0's 30-minute class IS the
-    ``pct_access_500m_pt_gtfs_freq_30_score`` grid indicator, computed from routing, needing no loader
-    knob to exist."""
-    backend, project_id = project_backend
-    feed_path = tmp_path / "test_feed.zip"
-    _build_minimal_gtfs_zip(feed_path)
-    region_upstream = _make_region_upstream(backend)
-    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
-    ctx = _make_ctx(
-        project_id=project_id,
-        source_id=source.id,
-        work_root=tmp_path,
-        feed_path=feed_path,
-        feature_type_id=str(ftype.id),
-        legacy_no_direction_split=True,
-    )
-    batch = GtfsLoader().derive(ctx, {"region": region_upstream})
-    assert batch.features
-    for feat in batch.features:
-        assert feat.attributes_json["split_directions"] is False
-
-
-@pytest.mark.contract
 def test_gtfs_loader_route_types_filter_that_keeps_no_service_is_refused(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
     """Codex M9 review #1 (HIGH): the synthetic feed has only
     route_type=3 (Bus). Restricting to route_types=[1] (Subway
-    only) leaves no service for any stop; the loader MUST NOT write a
-    pt_stop layer rather than emitting every stop with
-    headway_min=None — otherwise consumers that treat
-    feature_type='pt_stop' as the inventory of public-transport
-    stops will count stops the operator explicitly excluded."""
+    only) leaves no service for any stop: refused by name rather than
+    written as an empty pt_stop layer every transit indicator reads as 0 %,
+    or as stops the operator explicitly excluded."""
     backend, project_id = project_backend
-    feed_path = tmp_path / "test_feed.zip"
-    _build_minimal_gtfs_zip(feed_path)
-    region_upstream = _make_region_upstream(backend)
-    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
-    ctx = _make_ctx(
-        project_id=project_id,
-        source_id=source.id,
-        work_root=tmp_path,
-        feed_path=feed_path,
-        feature_type_id=str(ftype.id),
-        route_types=[1],  # Subway only — feed has Bus only.
-    )
-    # No stop keeps service, so the layer would be empty: refused by name rather
-    # than written as an empty pt_stop layer every transit indicator reads as 0 %.
+    feed_path = _am_peak_feed(tmp_path / "test_feed.zip")
     with pytest.raises(GtfsNoStopsInArea) as excinfo:
-        GtfsLoader().derive(ctx, {"region": region_upstream})
+        _derive(backend, project_id, tmp_path, feed_path, route_types=[1])
     assert excinfo.value.error_code == "gtfs_no_stops_in_area"
     # The message names the filter, not only the days and hours (review e).
     assert "the modes it keeps (route_types)" in str(excinfo.value)
 
 
 @pytest.mark.contract
-def test_gtfs_loader_emits_num_trips_greater_than_zero_for_real_service(
+def test_gtfs_loader_counts_only_in_window_service(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
-    """Codex M9 review #2 (MEDIUM): the synthetic feed has 4 trips
-    visiting each stop in the AM peak window, so num_trips MUST
-    appear as 4 in attributes_json (or 8 with split_directions on a
-    bidirectional feed; this fixture is single-direction so it's 4).
-    Prior version always reported 0 because the stats aggregation
-    discarded the column."""
+    """Codex M9 round-2 #1 (MEDIUM): the served-stop gate and ``num_trips`` use the
+    in-window count (07:00-10:00), not gtfs-kit's all-day one. S1 has 4 trips in the
+    window and 4 at midday: 4. S2 is served at midday only: not emitted."""
     backend, project_id = project_backend
-    feed_path = tmp_path / "test_feed.zip"
-    _build_minimal_gtfs_zip(feed_path)
-    region_upstream = _make_region_upstream(backend)
-    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
-    ctx = _make_ctx(
-        project_id=project_id,
-        source_id=source.id,
-        work_root=tmp_path,
-        feed_path=feed_path,
-        feature_type_id=str(ftype.id),
+    feed_path = _write_gtfs_zip(
+        tmp_path / "mixed_window.zip",
+        stops=("S1", "S2"),
+        stop_times=_HEADER
+        + _quarter_hourly(7, "S1")
+        + _quarter_hourly(12, "S1", first_trip=5)
+        + _quarter_hourly(12, "S2", first_trip=5, sequence=2),
     )
-    batch = GtfsLoader().derive(ctx, {"region": region_upstream})
-    assert len(batch.features) == 3
-    for feat in batch.features:
-        nt = feat.attributes_json["num_trips"]
-        assert nt > 0, (
-            f"stop {feat.attributes_json['stop_id']} reports "
-            f"num_trips={nt}; gtfs-kit's stats showed real trips so "
-            "the aggregation must preserve the column."
-        )
-        # The fixture has exactly 4 trips per stop in-window
-        # (single direction → split-directions sum is just 4).
-        assert nt == 4
-
-
-def _build_midday_only_gtfs_zip(zip_path: Path) -> None:
-    """Variant of the synthetic feed where ALL trips run at midday
-    (12:00, 12:15, 12:30, 12:45) — entirely OUTSIDE the AM peak
-    window 07:00–10:00. Used to verify the served_stops gate uses
-    the IN-WINDOW count, not gtfs-kit's all-day num_trips."""
-    files: dict[str, str] = {}
-    files["agency.txt"] = (
-        "agency_id,agency_name,agency_url,agency_timezone\n"
-        "agency_1,Test Agency,https://example.com,UTC\n"
-    )
-    files["routes.txt"] = (
-        "route_id,agency_id,route_short_name,route_long_name,route_type\n"
-        "R1,agency_1,1,Test Bus Line 1,3\n"
-    )
-    files["stops.txt"] = (
-        "stop_id,stop_name,stop_lat,stop_lon\nS1,First Stop,45.0000,12.5000\n"
-    )
-    files["trips.txt"] = (
-        "route_id,service_id,trip_id,direction_id\n"
-        "R1,WKDY,T1,0\n"
-        "R1,WKDY,T2,0\n"
-        "R1,WKDY,T3,0\n"
-        "R1,WKDY,T4,0\n"
-    )
-    # All trips at midday, OUTSIDE the AM-peak window.
-    files["stop_times.txt"] = (
-        "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
-        "T1,12:00:00,12:00:00,S1,1\n"
-        "T2,12:15:00,12:15:00,S1,1\n"
-        "T3,12:30:00,12:30:00,S1,1\n"
-        "T4,12:45:00,12:45:00,S1,1\n"
-    )
-    files["calendar.txt"] = (
-        "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
-        "start_date,end_date\n"
-        "WKDY,1,1,1,1,1,0,0,20240101,20241231\n"
-    )
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name, content in files.items():
-            zf.writestr(name, content)
-
-
-@pytest.mark.contract
-def test_gtfs_loader_excludes_stops_with_only_out_of_window_service(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    """Codex M9 round-2 #1 (MEDIUM): a stop served ONLY at midday
-    (12:00–12:45) must NOT pass the served_stops gate when the
-    operator's window is weekday_am_peak (07:00–10:00). gtfs-kit's
-    all-day num_trips would say 4 here; the in-window count is 0,
-    so no stop is emitted and the empty layer is refused."""
-    backend, project_id = project_backend
-    feed_path = tmp_path / "midday_only.zip"
-    _build_midday_only_gtfs_zip(feed_path)
-    region_upstream = _make_region_upstream(backend)
-    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
-    ctx = _make_ctx(
-        project_id=project_id,
-        source_id=source.id,
-        work_root=tmp_path,
-        feed_path=feed_path,
-        feature_type_id=str(ftype.id),
-    )
-    # The gate keeps no stop, so the layer is refused rather than written empty.
-    with pytest.raises(GtfsNoStopsInArea):
-        GtfsLoader().derive(ctx, {"region": region_upstream})
-
-
-@pytest.mark.contract
-def test_gtfs_loader_num_trips_reflects_in_window_count_only(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    """The synthetic 4-in-window feed reports num_trips=4. If we
-    extend it with out-of-window trips, num_trips should STILL be
-    4 — the emitted attribute is the in-window count, not all-day."""
-    backend, project_id = project_backend
-    feed_path = tmp_path / "mixed_window.zip"
-    # 4 trips in-window (07:00..07:45) + 4 trips out-of-window
-    # (12:00..12:45). All-day num_trips would be 8; in-window is 4.
-    files = {
-        "agency.txt": (
-            "agency_id,agency_name,agency_url,agency_timezone\n"
-            "agency_1,Test Agency,https://example.com,UTC\n"
-        ),
-        "routes.txt": (
-            "route_id,agency_id,route_short_name,route_long_name,route_type\n"
-            "R1,agency_1,1,Test Bus,3\n"
-        ),
-        "stops.txt": (
-            "stop_id,stop_name,stop_lat,stop_lon\nS1,First Stop,45.0000,12.5000\n"
-        ),
-        "trips.txt": (
-            "route_id,service_id,trip_id,direction_id\n"
-            "R1,WKDY,T1,0\nR1,WKDY,T2,0\nR1,WKDY,T3,0\nR1,WKDY,T4,0\n"
-            "R1,WKDY,T5,0\nR1,WKDY,T6,0\nR1,WKDY,T7,0\nR1,WKDY,T8,0\n"
-        ),
-        "stop_times.txt": (
-            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
-            # In-window:
-            "T1,07:00:00,07:00:00,S1,1\n"
-            "T2,07:15:00,07:15:00,S1,1\n"
-            "T3,07:30:00,07:30:00,S1,1\n"
-            "T4,07:45:00,07:45:00,S1,1\n"
-            # Out-of-window:
-            "T5,12:00:00,12:00:00,S1,1\n"
-            "T6,12:15:00,12:15:00,S1,1\n"
-            "T7,12:30:00,12:30:00,S1,1\n"
-            "T8,12:45:00,12:45:00,S1,1\n"
-        ),
-        "calendar.txt": (
-            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
-            "start_date,end_date\n"
-            "WKDY,1,1,1,1,1,0,0,20240101,20241231\n"
-        ),
-    }
-    with zipfile.ZipFile(feed_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name, content in files.items():
-            zf.writestr(name, content)
-
-    region_upstream = _make_region_upstream(backend)
-    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
-    ctx = _make_ctx(
-        project_id=project_id,
-        source_id=source.id,
-        work_root=tmp_path,
-        feed_path=feed_path,
-        feature_type_id=str(ftype.id),
-    )
-    [feat] = GtfsLoader().derive(ctx, {"region": region_upstream}).features
-    # 4 in-window trips, NOT 8 all-day.
-    assert feat.attributes_json["num_trips"] == 4, (
-        f"num_trips={feat.attributes_json['num_trips']} on a 4-in-window "
-        f"+ 4-out-of-window fixture; must be the in-window count, not "
-        "all-day."
-    )
-
-
-@pytest.mark.contract
-def test_gtfs_loader_uses_arrival_time_fallback_when_departure_blank(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    """Codex M9 round-3 #1 (MEDIUM): GTFS spec defines arrival_time
-    and departure_time as equivalent fallbacks for each other when
-    one is missing. The in-window gate must respect that — a feed
-    that populates arrival_time but leaves departure_time blank
-    must NOT be silently excluded from the served_stops set.
-
-    Synthetic fixture: 4 trips with arrival_time in 07:00-07:45
-    range but DEPARTURE_TIME blank (allowed per spec; rare but
-    real)."""
-    backend, project_id = project_backend
-    feed_path = tmp_path / "arrival_only.zip"
-    files = {
-        "agency.txt": (
-            "agency_id,agency_name,agency_url,agency_timezone\n"
-            "agency_1,Test Agency,https://example.com,UTC\n"
-        ),
-        "routes.txt": (
-            "route_id,agency_id,route_short_name,route_long_name,route_type\n"
-            "R1,agency_1,1,Test Bus,3\n"
-        ),
-        "stops.txt": (
-            "stop_id,stop_name,stop_lat,stop_lon\nS1,First Stop,45.0000,12.5000\n"
-        ),
-        "trips.txt": (
-            "route_id,service_id,trip_id,direction_id\n"
-            "R1,WKDY,T1,0\nR1,WKDY,T2,0\nR1,WKDY,T3,0\nR1,WKDY,T4,0\n"
-        ),
-        # arrival_time populated, departure_time blank — legal GTFS.
-        "stop_times.txt": (
-            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
-            "T1,07:00:00,,S1,1\n"
-            "T2,07:15:00,,S1,1\n"
-            "T3,07:30:00,,S1,1\n"
-            "T4,07:45:00,,S1,1\n"
-        ),
-        "calendar.txt": (
-            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
-            "start_date,end_date\n"
-            "WKDY,1,1,1,1,1,0,0,20240101,20241231\n"
-        ),
-    }
-    with zipfile.ZipFile(feed_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name, content in files.items():
-            zf.writestr(name, content)
-
-    region_upstream = _make_region_upstream(backend)
-    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
-    ctx = _make_ctx(
-        project_id=project_id,
-        source_id=source.id,
-        work_root=tmp_path,
-        feed_path=feed_path,
-        feature_type_id=str(ftype.id),
-    )
-    batch = GtfsLoader().derive(ctx, {"region": region_upstream})
-
-    # MUST emit one feature for S1 — the arrival_time fallback
-    # makes those 4 trips count as in-window.
-    assert len(batch.features) == 1, (
-        f"feed with arrival_time-only stop_times produced "
-        f"{len(batch.features)} features; expected 1 (the spec-"
-        "mandated arrival↔departure fallback was ignored)"
-    )
-    [feat] = batch.features
+    [feat] = _derive(backend, project_id, tmp_path, feed_path).features
     assert feat.attributes_json["stop_id"] == "S1"
     assert feat.attributes_json["num_trips"] == 4
-    # Codex M9 round-4 #1: the fallback must also populate
-    # headway_min (gtfs-kit's compute_stop_stats only looks at
-    # departure_time, so without normalization the stop would
-    # appear as num_trips=4 / headway_min=None — frequent service
-    # silently recorded as having no measurable headway, which the
-    # headway_le indicator gates then read as "not frequent").
-    assert feat.attributes_json["headway_min"] is not None, (
-        "arrival-only fixture produced num_trips=4 but "
-        "headway_min=None; the spec fallback must be applied to "
-        "feed.stop_times BEFORE compute_stop_stats so gtfs-kit "
-        "sees the in-window service."
-    )
-    # 4 trips at 15-min spacing → ~15 min mean headway.
-    assert 14.0 <= feat.attributes_json["headway_min"] <= 16.0
 
 
 @pytest.mark.contract
-def test_gtfs_loader_handles_missing_departure_time_column(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
+@pytest.mark.parametrize("departure", ["blank", "no column"])
+def test_gtfs_loader_reads_arrival_time_when_departure_is_missing(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path, departure: str
 ) -> None:
-    """Codex M9 round-5 #1 (MEDIUM): real-world feeds sometimes
-    omit one of the optional time columns entirely (schema drift
-    on older / hand-curated feeds). The loader must NOT crash
-    with KeyError — degrade gracefully by mirroring the present
-    column into the missing one."""
+    """GTFS defines arrival_time and departure_time as fallbacks for each other. A
+    feed with departure_time blank (codex M9 round-3 #1), or without the column
+    (round-5 #1, a KeyError), keeps its stops, their trips AND their headway
+    (round-4 #1): gtfs-kit's compute_stop_stats reads departure_time only, so the
+    fallback must be applied before it."""
     backend, project_id = project_backend
-    feed_path = tmp_path / "no_departure_col.zip"
-    files = {
-        "agency.txt": (
-            "agency_id,agency_name,agency_url,agency_timezone\n"
-            "agency_1,Test Agency,https://example.com,UTC\n"
-        ),
-        "routes.txt": (
-            "route_id,agency_id,route_short_name,route_long_name,route_type\n"
-            "R1,agency_1,1,Test Bus,3\n"
-        ),
-        "stops.txt": (
-            "stop_id,stop_name,stop_lat,stop_lon\nS1,First Stop,45.0000,12.5000\n"
-        ),
-        "trips.txt": (
-            "route_id,service_id,trip_id,direction_id\n"
-            "R1,WKDY,T1,0\nR1,WKDY,T2,0\nR1,WKDY,T3,0\nR1,WKDY,T4,0\n"
-        ),
-        # NO departure_time column at all — only arrival_time.
-        "stop_times.txt": (
-            "trip_id,arrival_time,stop_id,stop_sequence\n"
-            "T1,07:00:00,S1,1\n"
-            "T2,07:15:00,S1,1\n"
-            "T3,07:30:00,S1,1\n"
-            "T4,07:45:00,S1,1\n"
-        ),
-        "calendar.txt": (
-            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
-            "start_date,end_date\n"
-            "WKDY,1,1,1,1,1,0,0,20240101,20241231\n"
-        ),
-    }
-    with zipfile.ZipFile(feed_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name, content in files.items():
-            zf.writestr(name, content)
+    times = ["07:00:00", "07:15:00", "07:30:00", "07:45:00"]
+    if departure == "blank":
+        stop_times = _HEADER + "".join(
+            f"T{i},{time},,S1,1\n" for i, time in enumerate(times, 1)
+        )
+    else:
+        stop_times = "trip_id,arrival_time,stop_id,stop_sequence\n" + "".join(
+            f"T{i},{time},S1,1\n" for i, time in enumerate(times, 1)
+        )
+    feed_path = _write_gtfs_zip(tmp_path / "arrival_only.zip", stop_times=stop_times)
 
-    region_upstream = _make_region_upstream(backend)
-    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
-    ctx = _make_ctx(
-        project_id=project_id,
-        source_id=source.id,
-        work_root=tmp_path,
-        feed_path=feed_path,
-        feature_type_id=str(ftype.id),
-    )
-    # Must not raise KeyError. The loader mirrors arrival_time
-    # into a synthesized departure_time column and proceeds.
-    batch = GtfsLoader().derive(ctx, {"region": region_upstream})
-    assert len(batch.features) == 1
-    [feat] = batch.features
-    assert feat.attributes_json["headway_min"] is not None
+    [feat] = _derive(backend, project_id, tmp_path, feed_path).features
+    assert feat.attributes_json["stop_id"] == "S1"
     assert feat.attributes_json["num_trips"] == 4
+    assert 14.0 <= feat.attributes_json["headway_min"] <= 16.0

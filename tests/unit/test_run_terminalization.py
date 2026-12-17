@@ -76,10 +76,14 @@ def _run_complete(*, failure: FailureEnvelope | None = None) -> RunComplete:
     )
 
 
-def test_normal_subprocess_completion_goes_through_the_finalizer(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("failure", [None, _envelope()], ids=["succeeded", "failed"])
+def test_subprocess_completion_goes_through_the_finalizer(
+    monkeypatch: pytest.MonkeyPatch, failure: FailureEnvelope | None
 ) -> None:
-    """The case that was bypassing it, and the reason these tests exist."""
+    """A successful run was bypassing it, and is the reason these tests exist.
+
+    It carries the worker's timestamp: the parent's clock would date every
+    terminal state to the moment the reader thread got round to the pipe."""
     seen: list[dict[str, Any]] = []
     monkeypatch.setattr(
         worker_runner,
@@ -87,56 +91,13 @@ def test_normal_subprocess_completion_goes_through_the_finalizer(
         lambda **kwargs: seen.append(kwargs) or kwargs["status"],
     )
 
-    event = _run_complete()
+    event = _run_complete(failure=failure)
     worker_runner.apply_event(event, backend=_Backend(), bus=None)  # type: ignore[arg-type]
 
-    assert len(seen) == 1, "a successful run must not bypass the finalizer"
+    assert len(seen) == 1, "a run must not bypass the finalizer"
     assert seen[0]["run_id"] == event.run_id
-    assert seen[0]["status"] == "succeeded"
-
-
-def test_a_failing_subprocess_completion_also_goes_through_it(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    seen: list[dict[str, Any]] = []
-    monkeypatch.setattr(
-        worker_runner,
-        "finalize_run",
-        lambda **kwargs: seen.append(kwargs) or kwargs["status"],
-    )
-
-    failure = _envelope()
-    worker_runner.apply_event(
-        _run_complete(failure=failure),
-        backend=_Backend(),  # type: ignore[arg-type]
-        bus=None,
-    )
-
-    assert len(seen) == 1
+    assert seen[0]["status"] == event.status
     assert seen[0]["failure"] is failure
-
-
-def test_the_worker_timestamp_is_preserved_not_replaced(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A subprocess failure happened when the worker saw it.
-
-    Stamping it with the parent's clock would date every terminal state to the
-    moment the reader thread got round to the pipe, which on a busy process is
-    not when the work finished.
-    """
-    seen: list[dict[str, Any]] = []
-    monkeypatch.setattr(
-        worker_runner,
-        "finalize_run",
-        lambda **kwargs: seen.append(kwargs) or kwargs["status"],
-    )
-
-    worker_runner.apply_event(
-        _run_complete(),
-        backend=_Backend(),  # type: ignore[arg-type]
-        bus=None,
-    )
     assert seen[0]["completed_at"] == NOW
 
 

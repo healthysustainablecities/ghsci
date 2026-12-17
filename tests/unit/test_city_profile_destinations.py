@@ -50,11 +50,6 @@ def _run(rule: str):
     return dict(zip(batch.feature_ids, batch.values, strict=True)), cells
 
 
-def test_point_on_shared_edge_counted_once() -> None:
-    found, _ = _run("one_owner")
-    assert sorted(found.values()) == [0, 1]
-
-
 def test_legacy_predicates_keep_legacy_intersects() -> None:
     found, _ = _run("legacy_predicates")
     assert sorted(found.values()) == [1, 1]

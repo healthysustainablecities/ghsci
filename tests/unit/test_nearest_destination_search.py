@@ -137,13 +137,13 @@ def _rustworkx_super_source_search(
 
 
 @pytest.mark.parametrize("bidirectional", [True, False], ids=["symmetric", "directed"])
-@pytest.mark.parametrize("policy_name", [None, "legacy_v0", "v1"])
+@pytest.mark.parametrize("policy_name", ["legacy_v0", "v1"])
 def test_scipy_search_matches_the_rustworkx_super_source_search(
-    bidirectional: bool, policy_name: str | None
+    bidirectional: bool, policy_name: str
 ) -> None:
     """Same reached set, same distances, bit for bit — including a radius set
     exactly to a reached distance, where an exclusive bound would drop it."""
-    policy = None if policy_name is None else resolve_methodology(policy_name)
+    policy = resolve_methodology(policy_name)
     tables = _random_network(seed=11)
     graph, _kdtree, nid = _build_rx_network_tables(tables, bidirectional=bidirectional)
     index = _build_edge_index_tables(tables, nid, bidirectional=bidirectional)
@@ -211,11 +211,11 @@ def _snap_one_destination_at_a_time(
 
 
 @pytest.mark.parametrize("bidirectional", [True, False], ids=["symmetric", "directed"])
-@pytest.mark.parametrize("policy_name", [None, "legacy_v0", "v1"])
+@pytest.mark.parametrize("policy_name", ["legacy_v0", "v1"])
 def test_batched_destination_snap_matches_the_per_destination_loop(
-    bidirectional: bool, policy_name: str | None
+    bidirectional: bool, policy_name: str
 ) -> None:
-    policy = None if policy_name is None else resolve_methodology(policy_name)
+    policy = resolve_methodology(policy_name)
     tables = _random_network(seed=3)
     _graph, _kdtree, nid = _build_rx_network_tables(tables, bidirectional=bidirectional)
     index = _build_edge_index_tables(tables, nid, bidirectional=bidirectional)

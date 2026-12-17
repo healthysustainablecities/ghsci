@@ -19,11 +19,9 @@ import pytest
 
 from ghsci.indicators.builtins._kernels import aggregated_mean_passthrough
 from ghsci.indicators.builtins._params import (
-    AccessScoreParams,
     DailyLivingParams,
     WalkabilityParams,
 )
-from ghsci.indicators.builtins.access_scores import _score_kernel
 from ghsci.indicators.builtins.composites import (
     sp_daily_living_score,
     sp_walkability_index,
@@ -43,24 +41,6 @@ def _values(out: Any) -> dict[Any, float]:
 
 
 @pytest.mark.unit
-def test_access_score_dispatches_binary_vs_soft() -> None:
-    distances = {A: 100.0, B: 600.0, C: None}
-    inputs = {"distance_m": distances}
-
-    binary = _values(_score_kernel(CTX, inputs, AccessScoreParams(scoring="binary")))
-    # Binary: 1 within 500 m, 0 beyond / unreachable.
-    assert binary == {A: 1.0, B: 0.0, C: 0.0}
-
-    soft = _values(
-        _score_kernel(CTX, inputs, AccessScoreParams(scoring="soft_threshold"))
-    )
-    # Soft default (current): continuous; A above 0.5, B near 0.
-    assert soft[A] > 0.5
-    assert 0.0 <= soft[B] < 0.5
-    assert soft != binary  # the dispatch actually changed the method
-
-
-@pytest.mark.unit
 def test_daily_living_dispatches_sum_vs_weighted_mean() -> None:
     inputs = {
         "fresh_food_market": {A: 1.0},
@@ -77,19 +57,6 @@ def test_daily_living_dispatches_sum_vs_weighted_mean() -> None:
         sp_daily_living_score(CTX, inputs, DailyLivingParams(formula="weighted_mean"))
     )
     assert wm == {A: 1.0}
-
-
-@pytest.mark.unit
-def test_daily_living_sum_ignores_open_space_input() -> None:
-    # The sum branch must not read public_open_space_any (legacy = 3 components).
-    inputs = {
-        "fresh_food_market": {A: 1.0},
-        "convenience": {A: 0.0},
-        "pt_any": {A: 1.0},
-        # public_open_space_any deliberately ABSENT — sum must still work.
-    }
-    s = _values(sp_daily_living_score(CTX, inputs, DailyLivingParams(formula="sum")))
-    assert s == {A: 2.0}
 
 
 @pytest.mark.unit

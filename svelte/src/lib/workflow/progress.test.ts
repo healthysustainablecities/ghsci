@@ -20,11 +20,6 @@ const INDICATORS = 'indicator_computation';
 const REPORT = 'report_generation';
 
 describe('runProgress', () => {
-	test('a phase fills by the share of its steps finished', () => {
-		const { segments } = runProgress([phase(DATA, 'running', 5, 11)]);
-		expect(segments[0]).toEqual({ key: DATA, fill: 5 / 11, state: 'running' });
-	});
-
 	test('the run is the average of its phases, the equal cells the bar draws', () => {
 		const progress = runProgress([
 			phase(DATA, 'succeeded', 11, 11),

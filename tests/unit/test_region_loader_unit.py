@@ -79,12 +79,14 @@ def _derive(p: RegionLoaderParams, tmp_path: Path) -> Any:
 
 
 @pytest.mark.unit
-def test_kind_requires_matching_field() -> None:
+def test_kind_must_be_known_and_requires_its_field() -> None:
     for kind in ("file", "place", "wkt", "geojson"):
         with pytest.raises(ValidationError, match=f"requires the {kind!r} field"):
             RegionLoaderParams(kind=kind, feature_type_id=str(uuid4()))
     with pytest.raises(ValidationError, match="requires the 'bounds' field"):
         RegionLoaderParams(kind="bounds", feature_type_id=str(uuid4()))
+    with pytest.raises(ValidationError, match="kind must be one of"):
+        RegionLoaderParams(kind="hexgrid", feature_type_id=str(uuid4()))
 
 
 @pytest.mark.unit
@@ -113,31 +115,11 @@ def test_kind_rejects_other_source_fields() -> None:
 
 
 @pytest.mark.unit
-def test_kind_unknown_rejected() -> None:
-    with pytest.raises(ValidationError, match="bounds.*file.*place.*wkt.*geojson"):
-        RegionLoaderParams(kind="hexgrid", feature_type_id=str(uuid4()))
-
-
-@pytest.mark.unit
 def test_bounds_rejects_non_4326_crs() -> None:
     with pytest.raises(ValidationError, match="EPSG:4326"):
         RegionLoaderParams(
             kind="bounds",
             bounds=BoundsSpec(bbox=(0.0, 0.0, 1.0, 1.0), crs="EPSG:3857"),
-            feature_type_id=str(uuid4()),
-        )
-
-
-@pytest.mark.unit
-def test_bounds_rejects_out_of_range_bbox() -> None:
-    with pytest.raises(ValidationError, match="longitudes must be within"):
-        RegionLoaderParams(
-            bounds=BoundsSpec(bbox=(-181.0, 0.0, 1.0, 1.0)),
-            feature_type_id=str(uuid4()),
-        )
-    with pytest.raises(ValidationError, match="latitudes must be within"):
-        RegionLoaderParams(
-            bounds=BoundsSpec(bbox=(0.0, -1.0, 1.0, 91.0)),
             feature_type_id=str(uuid4()),
         )
 
@@ -160,21 +142,6 @@ def test_derive_bounds_emits_4326_wkb_with_fixed_record_ref(tmp_path: Path) -> N
     }
     geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
     assert geom.equals(box(*bbox))
-
-
-@pytest.mark.unit
-def test_derive_without_buffer_emits_single_feature(tmp_path: Path) -> None:
-    p = RegionLoaderParams(
-        bounds=BoundsSpec(bbox=(-15.5, 28.0, -15.3, 28.2)),
-        feature_type_id=str(uuid4()),
-        buffer_m=0.0,  # default is 1600; disable to assert the single-feature case
-    )
-    features = (
-        RegionLoader()
-        .derive(_make_ctx(p.model_dump(), tmp_path), upstreams={})
-        .features
-    )
-    assert len(features) == 1
 
 
 @pytest.mark.unit
@@ -250,20 +217,6 @@ def test_fingerprint_shifts_when_buffer_changes() -> None:
     buffered = {**base, "buffer_m": 1600.0}
     assert fp(base) != fp(buffered)
     assert fp(buffered) == fp(buffered)
-
-
-@pytest.mark.unit
-def test_derive_rejects_bad_feature_type_id(tmp_path: Path) -> None:
-    ctx = _make_ctx(
-        RegionLoaderParams(
-            bounds=BoundsSpec(bbox=(0.0, 0.0, 1.0, 1.0)),
-            feature_type_id=str(uuid4()),
-        ).model_dump(),
-        tmp_path,
-    )
-    ctx.params["feature_type_id"] = "not-a-uuid"
-    with pytest.raises(ValueError, match="badly formed hexadecimal UUID|string"):
-        RegionLoader().derive(ctx, upstreams={})
 
 
 @pytest.mark.unit
@@ -398,22 +351,6 @@ def test_derive_geojson_emits_region(tmp_path: Path) -> None:
         "crs": "EPSG:4326",
         "geojson_type": "Polygon",
     }
-
-
-@pytest.mark.unit
-def test_derive_wkt_rejects_invalid_lonlat(tmp_path: Path) -> None:
-    p = RegionLoaderParams(
-        kind="wkt",
-        wkt=WKTSpec(
-            wkt=(
-                "POLYGON((400000 5000000,401000 5000000,401000 5001000,"
-                "400000 5001000,400000 5000000))"
-            )
-        ),
-        feature_type_id=str(uuid4()),
-    )
-    with pytest.raises(ValueError, match="outside valid lon/lat ranges"):
-        RegionLoader().derive(_make_ctx(p.model_dump(), tmp_path), upstreams={})
 
 
 @pytest.mark.unit

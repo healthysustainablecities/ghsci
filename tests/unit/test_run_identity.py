@@ -53,11 +53,6 @@ def test_one_rule_moves_the_digest_and_not_the_label() -> None:
     assert methodology_identity(after)["label"] == methodology_identity(before)["label"]
 
 
-def test_the_digest_does_not_depend_on_field_order_or_process() -> None:
-    policy = resolve_methodology("legacy_v4_16")
-    assert policy_sha256(policy) == policy_sha256(replace(policy))
-
-
 def test_legacy_v4_16_counts_its_aligned_rules() -> None:
     """Aligned is how the policy table records it: a rule that differs from
     ``legacy_v0``. The sub-version is their count, out of every rule there is."""

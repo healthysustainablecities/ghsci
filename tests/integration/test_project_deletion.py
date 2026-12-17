@@ -65,27 +65,6 @@ def _delete(backend: DuckdbBackend, pid: ProjectId) -> None:
 
 
 @pytest.mark.integration
-def test_the_deletion_primitives_remove_all_tiers_and_filesystem(
-    backend: DuckdbBackend, tmp_path: Path
-) -> None:
-    pid = _seed_applied_project(backend)
-    project_dir = tmp_path / "projects" / str(pid)
-    assert project_dir.exists()
-    assert pid in backend._project_backends  # noqa: SLF001 — cache assertion
-
-    _delete(backend, pid)
-
-    # The global tier's row gone.
-    assert backend.project_layers_manifest.get(pid) is None
-    # Cached connection evicted + on-disk dir removed — including the two flock
-    # sidecars, which the wipe deliberately leaves behind (unlinking a file we
-    # are holding an flock on leaves it locking an unnamed inode) and the caller
-    # removes once it has released them.
-    assert pid not in backend._project_backends  # noqa: SLF001
-    assert not project_dir.exists()
-
-
-@pytest.mark.integration
 def test_delete_refused_while_another_process_owns_the_project_db(
     backend: DuckdbBackend, deployment: DeploymentConfig
 ) -> None:
@@ -129,10 +108,12 @@ def test_primitives_resume_after_the_global_row_is_gone(
     pid = _seed_applied_project(backend)
     project_dir = tmp_path / "projects" / str(pid)
     assert project_dir.exists()
+    assert pid in backend._project_backends  # noqa: SLF001 — cache assertion
 
     # Stage 1 only, then "crash".
     with backend.exclusive_project_files(pid):
         assert backend.delete_project_records_if_present(pid) is True
+    assert backend.project_layers_manifest.get(pid) is None
 
     assert project_dir.exists(), "the files a resume must still remove"
     assert backend.verify_project_absent(pid) == ["project directory"]
@@ -144,20 +125,12 @@ def test_primitives_resume_after_the_global_row_is_gone(
     backend.remove_project_directory_if_present(pid)
 
     assert backend.verify_project_absent(pid) == []
+    # Cached connection evicted + on-disk dir removed — including the two flock
+    # sidecars, which the wipe deliberately leaves behind (unlinking a file we
+    # are holding an flock on leaves it locking an unnamed inode) and the caller
+    # removes once it has released them.
+    assert pid not in backend._project_backends  # noqa: SLF001
     assert not project_dir.exists()
-
-
-@pytest.mark.integration
-def test_primitives_are_no_ops_on_a_project_that_never_existed(
-    backend: DuckdbBackend,
-) -> None:
-    unknown = ProjectId(uuid4())
-
-    assert backend.delete_project_records_if_present(unknown) is False
-    backend.remove_project_storage_if_present(unknown)
-    backend.remove_project_directory_if_present(unknown)
-
-    assert backend.verify_project_absent(unknown) == []
 
 
 def test_delete_refuses_the_seeded_example_but_not_a_users_copy(

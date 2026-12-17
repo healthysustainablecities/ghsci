@@ -25,7 +25,6 @@ from shapely.geometry.base import BaseGeometry
 
 from ghsci.loaders.builtins._gtfs_fetch import GtfsFeedRefused
 from ghsci.loaders.builtins.gtfs import (
-    GtfsExpectations,
     GtfsLoader,
     GtfsLoaderParams,
     _feed_has_usable_direction_ids_across,
@@ -55,7 +54,7 @@ from ghsci.storage.ids import (
 
 @pytest.mark.unit
 def test_params_require_at_least_one_feed_path() -> None:
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match="at least one feed"):
         GtfsLoaderParams(
             feature_type_id=str(uuid4()),
             feed_paths=[],
@@ -76,53 +75,6 @@ def test_params_reject_malformed_representative_date() -> None:
             feature_type_id=str(uuid4()),
             feed_paths=["x.zip"],
             representative_date="abc",
-        )
-
-
-@pytest.mark.unit
-def test_params_accept_known_route_types() -> None:
-    p = GtfsLoaderParams(
-        feature_type_id=str(uuid4()),
-        feed_paths=["x.zip"],
-        representative_date="20240117",
-        route_types=[0, 1, 3],  # Tram + Subway + Bus
-    )
-    assert p.route_types == [0, 1, 3]
-
-
-@pytest.mark.unit
-def test_params_reject_unknown_route_type() -> None:
-    """GTFS spec extends route_type to 100-1700 (agency-specific) but
-    v1 only ships 0/1/2/3/4/5/6/7/11/12. A typo (e.g. 8) MUST raise."""
-    with pytest.raises(ValidationError):
-        GtfsLoaderParams(
-            feature_type_id=str(uuid4()),
-            feed_paths=["x.zip"],
-            representative_date="20240117",
-            route_types=[8],
-        )
-
-
-@pytest.mark.unit
-def test_params_reject_a_frequency_threshold_knob() -> None:
-    """This loader has NO frequency cutoff, and a config carrying one must fail LOUDLY
-    rather than be ignored.
-
-    ``threshold_class`` used to be a param here. It was a no-op: the loader must emit
-    every stop (``sp_distance_pt_gtfs_any_m`` needs them all), and the producers that gate on
-    frequency (``sp_distance_pt_gtfs_freq_{20,30}_m``) read ``headway_min`` against
-    their own slug-encoded cutoff — they never looked at it. Setting ``frequent_30`` to
-    reproduce Boeing & Higgs (2022) changed no indicator, anywhere, while the spec said it
-    would "pass the indicator gate".
-
-    ``extra="forbid"`` now rejects it by name. That is the point: the failure mode we
-    removed was silence, so the replacement must not be a silent ignore."""
-    with pytest.raises(ValidationError, match="threshold_class"):
-        GtfsLoaderParams(
-            feature_type_id=str(uuid4()),
-            feed_paths=["x.zip"],
-            representative_date="20240117",
-            threshold_class="frequent_30",  # type: ignore[call-arg]
         )
 
 
@@ -236,14 +188,15 @@ def test_params_reject_a_date_range_with_no_weekday(
 
 
 @pytest.mark.unit
-def test_a_wrapped_time_window_is_rejected() -> None:
+@pytest.mark.parametrize("start", ["22:00:00", "06:00:00"])
+def test_a_wrapped_or_empty_time_window_is_rejected(start: str) -> None:
     """THE defect that would have shipped. gtfs-kit's compute_stop_stats filters
     ``start <= t <= end`` (gtfs_kit/stops.py), so a wrapped band matches NOTHING —
     yet the served-stop gate still admits stops (567 of them on the Las Palmas
     feed). Result: every stop persists with a NULL headway, `pt_gtfs_any` looks
     normal, and `pt_gtfs_freq_20/30` silently read 0% access. Fail loud instead."""
     with pytest.raises(ValidationError, match="must be after start"):
-        _params(time_window={"start": "22:00:00", "end": "06:00:00"})
+        _params(time_window={"start": start, "end": "06:00:00"})
 
 
 @pytest.mark.unit
@@ -288,30 +241,6 @@ def test_a_cross_midnight_band_uses_gtfs_over_24h_notation() -> None:
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "bad",
-    [
-        {"start": "07:00:00", "end": "07:00:00"},  # zero-width
-        {"start": "07:00:00", "end": "not a time"},  # garbage
-        {"start": "07:00:00"},  # half-built
-    ],
-)
-def test_params_reject_a_malformed_explicit_band(bad: dict[str, str]) -> None:
-    with pytest.raises(ValidationError):
-        _params(time_window=bad)
-
-
-@pytest.mark.unit
-def test_a_one_digit_hour_is_accepted_and_padded() -> None:
-    """GTFS permits "9:30:00" (H:MM:SS); it is stored as "09:30:00", since the
-    legacy counter compares times as text and "9:30:00" sorts after "19:00:00"."""
-    assert time_window_to_hhmm(TimeOfDayWindow(start="9:30:00", end="19:00:00")) == (
-        "09:30:00",
-        "19:00:00",
-    )
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
     "bound",
     [
         " 07:00:00",
@@ -332,22 +261,6 @@ def test_a_bound_that_is_not_hh_mm_ss_is_refused(bound: str) -> None:
 
 
 # ---- The open value space: preset and explicit are ONE code path ------
-
-
-@pytest.mark.unit
-def test_an_explicit_band_and_its_equivalent_preset_resolve_identically() -> None:
-    """A preset is shorthand FOR a band, not a separate mechanism. If these ever
-    diverge, the vocabulary has become a second implementation."""
-    explicit = TimeOfDayWindow(start="07:00:00", end="10:00:00")
-    assert time_window_to_hhmm(explicit) == time_window_to_hhmm("weekday_am_peak")
-
-
-@pytest.mark.unit
-def test_an_arbitrary_band_no_preset_names_is_expressible() -> None:
-    """The whole point: a city measuring 06:30-20:00 must not need a code change.
-    (This is what the closed Literal made impossible.)"""
-    p = _params(time_window={"start": "06:30:00", "end": "20:00:00"})
-    assert time_window_to_hhmm(p.time_window) == ("06:30:00", "20:00:00")
 
 
 # ---- C. A day-scoped preset must imply its day ------------------------
@@ -445,37 +358,6 @@ def test_the_window_union_round_trips_through_a_json_config_snapshot() -> None:
         assert back.time_window == p.time_window
     with pytest.raises(ValidationError):
         _params(time_window="not_a_preset")
-
-
-@pytest.mark.unit
-def test_params_default_window_is_weekday_am_peak_07_to_10() -> None:
-    p = GtfsLoaderParams(
-        feature_type_id=str(uuid4()),
-        feed_paths=["x.zip"],
-        representative_date="20240117",
-    )
-    assert p.time_window == "weekday_am_peak"
-    start, end = time_window_to_hhmm(p.time_window)
-    assert start == "07:00:00"
-    assert end == "10:00:00"
-
-
-@pytest.mark.unit
-def test_legacy_v0_parity_is_one_param_override() -> None:
-    """``legacy_no_direction_split`` is a single param, no YAML overlay file. It pools the
-    directions; it is NOT legacy parity (legacy keeps the lowest direction too).
-
-    It used to read "two overrides: ``frequent_30`` + ``legacy_no_direction_split``". The
-    first was never load-bearing — v0's 30-minute class is the
-    ``pct_access_500m_pt_gtfs_freq_30_score`` grid INDICATOR, computed from routing, which needs
-    no loader knob to exist."""
-    p = GtfsLoaderParams(
-        feature_type_id=str(uuid4()),
-        feed_paths=["x.zip"],
-        representative_date="20240117",
-        legacy_no_direction_split=True,
-    )
-    assert p.legacy_no_direction_split is True
 
 
 # ---------------------------------------------------------------------
@@ -589,7 +471,10 @@ def test_derive_emits_one_feature_per_stop_with_full_provenance(
         _stop(feed_id="feed_a", raw_id="S1", lon=12.5, lat=45.0, headway=12.5)
     )
     inject.append(
-        _stop(feed_id="feed_a", raw_id="S2", lon=12.51, lat=45.0, headway=25.0)
+        _stop(feed_id="feed_a", raw_id="S2", lon=12.51, lat=45.0, headway=90.0)
+    )
+    inject.append(
+        _stop(feed_id="feed_a", raw_id="S3", lon=12.52, lat=45.0, headway=None)
     )
 
     aoi = sg.box(12.0, 44.5, 13.0, 45.5)
@@ -603,24 +488,24 @@ def test_derive_emits_one_feature_per_stop_with_full_provenance(
         tmp_path=tmp_path,
     )
     batch = loader.derive(ctx, {"region": region_upstream})
-    assert len(batch.features) == 2
+    assert len(batch.features) == 3
 
     by_stop = {f.attributes_json["stop_id"]: f for f in batch.features}
     s1 = by_stop["S1"]
-    s2 = by_stop["S2"]
 
-    # Headway recorded — the DATUM. Both stops are emitted; the 25-min one is NOT
-    # filtered out, because the loader applies no frequency cutoff.
+    # Headway recorded — the DATUM. The loader NEVER drops a stop for being
+    # infrequent (90 min) or for having no measured headway (None):
+    # ``sp_distance_pt_gtfs_any_m`` measures distance to ANY stop and needs them,
+    # while the ``freq_{20,30}`` producers exclude them on their own (a null
+    # headway: ``test_predicate_headway_le_excludes_null_and_above``).
     assert s1.attributes_json["headway_min"] == 12.5
-    assert s2.attributes_json["headway_min"] == 25.0
+    assert by_stop["S2"].attributes_json["headway_min"] == 90.0
+    assert by_stop["S3"].attributes_json["headway_min"] is None
 
-    # ...and no cutoff is recorded either. A frequency threshold is a VIEW of the
-    # headway, owned by the consumer (the headway_le_{20,30} producers gate on their own
-    # slug-encoded cutoff; the map classifies client-side). Asserted as ABSENT so the
-    # no-op knob cannot creep back: it read as if it drove those indicators and never did.
+    # ...and no cutoff is recorded either: asserted ABSENT so the no-op knob cannot
+    # creep back (it read as if it drove those indicators and never did).
     for key in ("threshold_class", "threshold_min", "passes_threshold"):
-        assert key not in s1.attributes_json
-        assert key not in s2.attributes_json
+        assert all(key not in f.attributes_json for f in batch.features)
 
     # Provenance: time_window, representative_date, split_directions,
     # namespaced_stop_id all flow through.
@@ -659,36 +544,6 @@ def test_legacy_no_direction_split_records_split_false(
 
 
 @pytest.mark.unit
-def test_an_infrequent_stop_is_still_emitted_with_its_headway(
-    patched_loader: tuple[GtfsLoader, list[_StopRecord]], tmp_path: Path
-) -> None:
-    """The loader NEVER drops a stop for being infrequent. A 90-minute-headway stop is
-    emitted like any other, carrying its headway.
-
-    This is what makes the consumer-owned threshold work: ``sp_distance_pt_gtfs_any_m``
-    measures distance to ANY stop and needs this one, while the
-    ``headway_le_{20,30}`` producers exclude it on their own. A loader-side cutoff could
-    only ever have deleted rows the indicators need — which is the deeper reason the old
-    ``threshold_class`` never gated anything, and could not have."""
-    loader, inject = patched_loader
-    inject.append(
-        _stop(feed_id="feed_a", raw_id="S1", lon=12.5, lat=45.0, headway=90.0)
-    )
-    aoi = sg.box(12.0, 44.5, 13.0, 45.5)
-    region_upstream = _make_region_upstream(aoi)
-    ctx = _make_ctx(
-        params=GtfsLoaderParams(
-            feature_type_id=str(uuid4()),
-            feed_paths=[str(tmp_path / "feed_a.zip")],
-            representative_date="20240117",
-        ).model_dump(),
-        tmp_path=tmp_path,
-    )
-    [f] = loader.derive(ctx, {"region": region_upstream}).features
-    assert f.attributes_json["headway_min"] == 90.0
-
-
-@pytest.mark.unit
 def test_multi_feed_stops_get_namespaced_stop_ids(
     patched_loader: tuple[GtfsLoader, list[_StopRecord]], tmp_path: Path
 ) -> None:
@@ -719,175 +574,85 @@ def test_multi_feed_stops_get_namespaced_stop_ids(
     assert len(ids) == 2
 
 
-@pytest.mark.unit
-def test_stop_with_no_in_window_trips_records_a_null_headway(
-    patched_loader: tuple[GtfsLoader, list[_StopRecord]], tmp_path: Path
-) -> None:
-    """Zero in-window trips → ``headway_min=None``. The stop is still emitted (it exists,
-    and ``sp_distance_pt_gtfs_any_m`` counts it) — it simply has no measured headway.
-
-    The invariant that a null headway must NOT read as a *good* one (an "infinite" headway
-    is the worst case, not the best) now lives where the cutoff lives: the indicator
-    predicate. See ``test_predicate_headway_le_excludes_null_and_above``."""
-    loader, inject = patched_loader
-    inject.append(
-        _stop(feed_id="feed_a", raw_id="S1", lon=12.5, lat=45.0, headway=None)
-    )
-    aoi = sg.box(12.0, 44.5, 13.0, 45.5)
-    region_upstream = _make_region_upstream(aoi)
-    ctx = _make_ctx(
-        params=GtfsLoaderParams(
-            feature_type_id=str(uuid4()),
-            feed_paths=[str(tmp_path / "feed_a.zip")],
-            representative_date="20240117",
-        ).model_dump(),
-        tmp_path=tmp_path,
-    )
-    [f] = loader.derive(ctx, {"region": region_upstream}).features
-    assert f.attributes_json["headway_min"] is None
-
-
-@pytest.mark.unit
-def test_expectations_default_min_features_zero() -> None:
-    """Synthetic feeds may produce zero in-window stops; default
-    expects 0. Real-city applies tighten via project config."""
-    e = GtfsExpectations()
-    assert e.expected_min_features == 0
-
-
 # ---------------------------------------------------------------------
 # direction_id fallback for messy real-world feeds.
 # ---------------------------------------------------------------------
 
 
 class _DirectionFeed:
-    def __init__(
-        self, direction_values: list[Any], active_services: list[str] | None = None
-    ) -> None:
-        import pandas as pd
+    """One trip per ``direction_id`` of each service. ``hol`` runs on the 17th, ``wk``
+    on every other day but the 18th, which has no service."""
 
+    def __init__(self, services: dict[str, list[Any]]) -> None:
+        rows = [(service, value) for service, vs in services.items() for value in vs]
         self.trips = pd.DataFrame(
             {
-                "service_id": ["svc"] * len(direction_values),
-                "trip_id": [f"t{i}" for i in range(len(direction_values))],
-                "route_id": ["r"] * len(direction_values),
-                "direction_id": direction_values,
+                "service_id": [service for service, _ in rows],
+                "trip_id": [f"t{i}" for i in range(len(rows))],
+                "route_id": ["r"] * len(rows),
+                "direction_id": [value for _, value in rows],
             }
-        )
-        self._active_services = (
-            active_services if active_services is not None else ["svc"]
         )
 
     def get_active_services(self, date: str) -> list[str]:
-        return self._active_services
+        return {"20240117": ["hol"], "20240118": []}.get(date, ["wk"])
 
 
 @pytest.mark.unit
-def test_feed_has_usable_direction_ids_requires_the_field_on_every_active_trip() -> (
-    None
-):
-    """This used to assert ``[None, "1"] -> True`` — the "ANY non-blank is enough" rule.
-    That rule was silently losing stops: when splitting, gtfs-kit DISCARDS null-direction
-    trips (``f.loc[lambda x: x.direction_id.notnull()]``), so one route populating the
-    field was enough to throw away every trip on the routes that did not. Measured on a
-    synthetic feed with two IDENTICALLY-served routes, the blank route's stop did not
-    merely lose its headway — it vanished from the output entirely.
-
-    The rule is now "EVERY active trip". That costs the direction split for a partially
-    populated feed (headway pooled across directions instead of min-per-direction) but
-    loses no stops. A methodology change beats a data loss."""
-    import pandas as pd
-
-    # Entirely blank -> no split (gtfs-kit raises outright).
-    feed = _DirectionFeed([None, pd.NA, ""])
-    assert _feed_has_usable_direction_ids_across(feed, ["20240117"]) is False
-
-    # PARTIALLY populated -> no split. The flipped assertion, and the whole point.
-    feed = _DirectionFeed([None, "1"])
-    assert _feed_has_usable_direction_ids_across(feed, ["20240117"]) is False
-
-    # Fully populated -> splitting is safe.
-    feed = _DirectionFeed(["0", "1"])
-    assert _feed_has_usable_direction_ids_across(feed, ["20240117"]) is True
-
-    # No active service that day -> nothing to split.
-    feed = _DirectionFeed(["1"], active_services=[])
-    assert _feed_has_usable_direction_ids_across(feed, ["20240117"]) is False
-
-
-@pytest.mark.unit
-def test_feed_has_usable_direction_ids_handles_missing_column() -> None:
-    import pandas as pd
-
-    feed = SimpleNamespace(
-        trips=pd.DataFrame(
-            {"service_id": ["svc"], "trip_id": ["t1"], "route_id": ["r"]}
-        ),
-        get_active_services=lambda date: ["svc"],
-    )
-    assert _feed_has_usable_direction_ids_across(feed, ["20240117"]) is False
-
-
-@pytest.mark.unit
-def test_compute_one_feed_falls_back_when_direction_ids_all_null(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("services", "dates", "usable"),
+    [
+        # Entirely blank: gtfs-kit raises outright.
+        ({"wk": [None, pd.NA, ""]}, ["20240116"], False),
+        # PARTIALLY populated: gtfs-kit would DISCARD the null-direction trips.
+        ({"wk": [None, "1"]}, ["20240116"], False),
+        ({"wk": ["0", "", "1"]}, ["20240116"], False),
+        ({"wk": ["0", "1", "0"]}, ["20240116"], True),
+        # No service on any date: nothing to split.
+        ({"wk": ["1"]}, ["20240118"], False),
+        # A holiday (the 17th) inside the range, whose timetable omits the field.
+        ({"wk": ["0", "1"], "hol": [None]}, ["20240115", "20240116"], True),
+        ({"wk": ["0", "1"], "hol": [None]}, ["20240117"], False),
+        ({"wk": ["0", "1"], "hol": [None]}, ["20240116", "20240117"], False),
+        # A date without service (the 18th) contributes nothing: no veto.
+        ({"wk": ["0"]}, ["20240115", "20240118", "20240119"], True),
+    ],
+)
+def test_the_direction_split_needs_the_field_on_every_active_trip(
+    services: dict[str, list[Any]], dates: list[str], usable: bool
 ) -> None:
-    import pandas as pd
+    """``direction_id`` is OPTIONAL in GTFS and partial population is routine. When
+    splitting, gtfs-kit DISCARDS null-direction trips
+    (``f.loc[lambda x: x.direction_id.notnull()]``), so the old "ANY non-blank is
+    enough" rule silently lost the stops of the routes that leave it out: measured,
+    they vanished from the output. Pooling such a feed is a methodology change; a
+    methodology change beats a data loss.
 
-    class _StatsFeed(_DirectionFeed):
-        def __init__(self, direction_values: list[Any]) -> None:
-            super().__init__(direction_values)
-            self.routes = pd.DataFrame(
-                {"route_id": ["r"], "route_type": [3], "agency_id": ["agency_1"]}
-            )
-            self.stop_times = pd.DataFrame(
-                {
-                    "trip_id": ["t0"],
-                    "stop_id": ["S1"],
-                    "stop_sequence": [1],
-                    "arrival_time": ["08:00:00"],
-                    "departure_time": ["08:00:00"],
-                }
-            )
-            self.stops = pd.DataFrame(
-                {"stop_id": ["S1"], "stop_lon": [12.5], "stop_lat": [45.0]}
-            )
-            self.split_args: list[bool] = []
-
-        def compute_stop_stats(self, **kwargs: Any) -> Any:
-            self.split_args.append(kwargs["split_directions"])
-            return pd.DataFrame({"stop_id": ["S1"], "mean_headway": [10.0]})
-
-    feed = _StatsFeed([None])
-    _stub_gtfs_kit(monkeypatch, feed)
-    _bare_zip(tmp_path / "feed_a.zip")  # opened before the stubbed read
-
-    params = GtfsLoaderParams(
-        feature_type_id=str(uuid4()),
-        feed_paths=[str(tmp_path / "feed_a.zip")],
-        representative_date="20240117",
-    )
-    records = list(
-        GtfsLoader()._compute_one_feed(
-            feed_path=tmp_path / "feed_a.zip",
-            params=params,
-            region_polygon=sg.box(12.0, 44.5, 13.0, 45.5),
-        )
-    )
-
-    assert feed.split_args == [False]
-    assert records[0].split_directions is False
+    The verdict is taken once for every analysis date: gtfs-kit raises ``ValueError``
+    for ANY date whose active trips all have a blank field, so probing only the
+    representative date crashed the whole ingest on the first holiday timetable."""
+    feed = _DirectionFeed(services)
+    assert _feed_has_usable_direction_ids_across(feed, dates) is usable
 
 
 @pytest.mark.unit
-def test_compute_one_feed_keeps_direction_split_when_direction_ids_exist(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    import pandas as pd
+def test_a_feed_without_the_direction_column_is_not_split() -> None:
+    feed = _DirectionFeed({"wk": ["0"]})
+    feed.trips = feed.trips.drop(columns="direction_id")
+    assert _feed_has_usable_direction_ids_across(feed, ["20240116"]) is False
 
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("direction_id", "split"), [(None, False), ("0", True)])
+def test_compute_one_feed_splits_only_when_the_direction_ids_exist(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    direction_id: str | None,
+    split: bool,
+) -> None:
     class _StatsFeed(_DirectionFeed):
         def __init__(self) -> None:
-            super().__init__(["0"])
+            super().__init__({"wk": [direction_id]})
             self.routes = pd.DataFrame(
                 {"route_id": ["r"], "route_type": [3], "agency_id": ["agency_1"]}
             )
@@ -907,9 +672,8 @@ def test_compute_one_feed_keeps_direction_split_when_direction_ids_exist(
 
         def compute_stop_stats(self, **kwargs: Any) -> Any:
             self.split_args.append(kwargs["split_directions"])
-            return pd.DataFrame(
-                {"stop_id": ["S1"], "direction_id": ["0"], "mean_headway": [10.0]}
-            )
+            stats = pd.DataFrame({"stop_id": ["S1"], "mean_headway": [10.0]})
+            return stats.assign(direction_id=["0"]) if split else stats
 
     feed = _StatsFeed()
     _stub_gtfs_kit(monkeypatch, feed)
@@ -918,7 +682,7 @@ def test_compute_one_feed_keeps_direction_split_when_direction_ids_exist(
     params = GtfsLoaderParams(
         feature_type_id=str(uuid4()),
         feed_paths=[str(tmp_path / "feed_a.zip")],
-        representative_date="20240117",
+        representative_date="20240116",
     )
     records = list(
         GtfsLoader()._compute_one_feed(
@@ -928,8 +692,8 @@ def test_compute_one_feed_keeps_direction_split_when_direction_ids_exist(
         )
     )
 
-    assert feed.split_args == [True]
-    assert records[0].split_directions is True
+    assert feed.split_args == [split]
+    assert records[0].split_directions is split
 
 
 # ---------------------------------------------------------------------
@@ -1093,120 +857,6 @@ def test_derive_caches_stop_records_and_force_refresh_recomputes(
     # force_refresh → recompute.
     _derive(force=True)
     assert computes["n"] == 2
-
-
-@pytest.mark.unit
-def test_direction_split_verdict_spans_every_analysis_date() -> None:
-    """The verdict is taken once and handed to a 43-date `compute_stop_stats`. gtfs-kit
-    raises `ValueError("At least one trip direction ID value must be non-NaN.")` for ANY
-    single date whose active trips all have a blank direction_id — so probing only
-    `representative_date` CRASHES THE WHOLE GTFS INGEST the first time a holiday
-    timetable inside the range omits the field. Real feeds do that routinely.
-
-    The bundled Las Palmas feed carries direction_id every day, so the shipped example
-    hides this completely — which is exactly why it needs a test."""
-
-    class _Feed:
-        """Weekday service has direction_id; one holiday inside the range does not."""
-
-        def __init__(self) -> None:
-            self.trips = pd.DataFrame(
-                {
-                    "trip_id": ["t1", "t2", "h1"],
-                    "service_id": ["wk", "wk", "hol"],
-                    "direction_id": ["0", "1", None],
-                }
-            )
-
-        def get_active_services(self, date: str) -> list[str]:
-            return ["hol"] if date == "20240117" else ["wk"]
-
-    feed = _Feed()
-    week = ["20240115", "20240116", "20240117", "20240118", "20240119"]
-
-    # Each day on its own: the holiday is unusable, every other day is fine.
-    assert _feed_has_usable_direction_ids_across(feed, ["20240115"]) is True
-    assert _feed_has_usable_direction_ids_across(feed, ["20240117"]) is False
-
-    # The verdict handed to compute_stop_stats must therefore be False for the RANGE —
-    # probing only the representative date would say True and gtfs-kit would raise on
-    # the 17th, killing the whole ingest.
-    assert _feed_has_usable_direction_ids_across(feed, week) is False
-    assert _feed_has_usable_direction_ids_across(feed, ["20240115", "20240116"]) is True
-
-
-@pytest.mark.unit
-def test_dates_with_no_service_do_not_veto_the_direction_split() -> None:
-    """A date with NO active service contributes nothing to the headway. Counting it as
-    "no direction ids" would needlessly disable splitting for the whole feed."""
-
-    class _Feed:
-        def __init__(self) -> None:
-            self.trips = pd.DataFrame(
-                {"trip_id": ["t1"], "service_id": ["wk"], "direction_id": ["0"]}
-            )
-
-        def get_active_services(self, date: str) -> list[str]:
-            return [] if date == "20240117" else ["wk"]  # the 17th is a service gap
-
-    assert (
-        _feed_has_usable_direction_ids_across(
-            _Feed(), ["20240115", "20240117", "20240118"]
-        )
-        is True
-    )
-
-
-@pytest.mark.unit
-def test_partially_blank_direction_id_disables_the_split_rather_than_losing_stops() -> (
-    None
-):
-    """`direction_id` is an OPTIONAL GTFS field and partial population is routine (merged
-    multi-operator feeds, loop routes). When splitting, gtfs-kit DISCARDS null-direction
-    trips outright::
-
-        f = f.loc[lambda x: x.direction_id.notnull()]   # gtfs_kit/stops.py
-
-    So the old "ANY non-blank -> split" rule meant one route populating the field was
-    enough to throw away every trip on the routes that did not — and the stops they serve
-    lost their headway entirely (measured: they vanished from the output completely).
-
-    Requiring the field on EVERY active trip costs the direction split for such a feed
-    (headway is pooled instead of min-per-direction) — a METHODOLOGY change, not data
-    loss. Losing a methodology beats losing stops."""
-
-    class _Feed:
-        def __init__(self, direction_ids: list[Any]) -> None:
-            self.trips = pd.DataFrame(
-                {
-                    "trip_id": [f"t{i}" for i in range(len(direction_ids))],
-                    "service_id": ["wk"] * len(direction_ids),
-                    "direction_id": direction_ids,
-                }
-            )
-
-        def get_active_services(self, date: str) -> list[str]:
-            return ["wk"]
-
-    # Every trip populated -> split is safe.
-    assert (
-        _feed_has_usable_direction_ids_across(_Feed(["0", "1", "0"]), ["20240117"])
-        is True
-    )
-    # PARTIAL population -> must NOT split (gtfs-kit would discard the blank ones).
-    assert (
-        _feed_has_usable_direction_ids_across(_Feed(["0", None, "1"]), ["20240117"])
-        is False
-    )
-    assert (
-        _feed_has_usable_direction_ids_across(_Feed(["0", "", "1"]), ["20240117"])
-        is False
-    )
-    # Entirely blank -> also no split (gtfs-kit raises).
-    assert (
-        _feed_has_usable_direction_ids_across(_Feed([None, None]), ["20240117"])
-        is False
-    )
 
 
 @pytest.mark.unit

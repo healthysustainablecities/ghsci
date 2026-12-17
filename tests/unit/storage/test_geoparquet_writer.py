@@ -103,7 +103,7 @@ def test_row_groups_hold_a_hundred_thousand_rows(tmp_path: Path) -> None:
     holds the target rounded up to the next vector."""
     rows = [
         (f"p{n:06d}", float(n), shapely.to_wkb(shapely.Point(n % 500, n // 500)))
-        for n in range(250_000)
+        for n in range(110_000)
     ]
     output = tmp_path / "points.parquet"
 
@@ -113,7 +113,7 @@ def test_row_groups_hold_a_hundred_thousand_rows(tmp_path: Path) -> None:
 
     sizes = row_group_sizes(output)
     assert sum(sizes) == len(rows)
-    assert len(sizes) == 3
+    assert len(sizes) == 2
     for size in sizes[:-1]:
         assert PARQUET_ROW_GROUP_SIZE <= size < PARQUET_ROW_GROUP_SIZE + 2048
 

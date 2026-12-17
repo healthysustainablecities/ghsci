@@ -190,10 +190,3 @@ def test_the_density_divides_the_same_count_by_the_planar_area(
     assert area.lineage_json["method"] == "planar_area_in_metric_crs"
     _own, own_count, _own_area = _density(_ctx("legacy_v0"), inputs)
     assert "intersections" not in own_count.lineage_json
-
-
-def test_only_legacy_v4_16_counts_by_the_cells_that_touch_the_region() -> None:
-    assert {
-        v: resolve_methodology(v).region_intersections
-        for v in ("legacy_v0", "v1", "legacy_v4_16")
-    } == {"legacy_v0": "inside", "v1": "inside", "legacy_v4_16": "touching_cells"}

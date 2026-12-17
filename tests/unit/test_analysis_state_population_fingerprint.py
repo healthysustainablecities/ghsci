@@ -265,14 +265,6 @@ def test_an_upload_beside_a_fetch_preset_is_not_versioned_with_the_fetch(
 
 
 @pytest.mark.unit
-def test_identical_aggregation_config_is_stable() -> None:
-    """The digest is a change detector, not a nonce — equal configs, equal hash."""
-    assert _digests(
-        aggregation=CanonicalGridAggregation(method="canonical")
-    ) == _digests(aggregation=CanonicalGridAggregation(method="canonical"))
-
-
-@pytest.mark.unit
 def test_canonical_lattice_name_is_hashed() -> None:
     """Two canonical configs on different lattices must not share a digest."""
     g1 = _digests(aggregation=CanonicalGridAggregation(method="canonical"))
@@ -285,32 +277,25 @@ def test_canonical_lattice_name_is_hashed() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    "dataset_id,crs",
-    [
-        ("ghsl_ghs_pop_r2023a", "ESRI:54009"),
-        ("worldpop_r2025a", "EPSG:4326"),
-        ("worldpop_unadj_2000_2020", "EPSG:4326"),
-    ],
-)
-def test_fetched_presets_pin_the_crs_the_fetcher_guarantees(
-    dataset_id: str, crs: str
-) -> None:
-    """Each fetch-backed preset must pin the CRS its fetch returns.
-
-    ``_population_fetch`` clips each product in its own CRS and never warps it —
-    GHSL's ``_54009_100`` tiles are mosaicked, WorldPop's 4326 country file is
-    window-clipped. So the CRS holds by contract, and pinning it costs nothing
-    while rejecting a raster smuggled in under one of these ids in some other
-    projection.
-    """
+def test_every_builtin_pins_the_crs_and_grain_its_citation_rests_on() -> None:
+    """``_population_fetch`` clips each product in its own CRS and never warps it, so
+    the CRS holds by contract, and pinning it rejects a raster smuggled in under one of
+    these ids in some other projection. CRS *and* grain pinned: the citation is bound."""
     import pyproj
 
-    certification = get_population_dataset(dataset_id)
-    assert certification.expected_crs is not None
-    assert pyproj.CRS.from_user_input(certification.expected_crs).equals(
-        pyproj.CRS.from_user_input(crs)
-    )
+    for dataset_id, crs in {
+        "ghs_pop_2023a": "ESRI:54009",
+        "ghsl_ghs_pop_r2023a": "ESRI:54009",
+        "worldpop_r2025a": "EPSG:4326",
+        "worldpop_unadj_2000_2020": "EPSG:4326",
+    }.items():
+        certification = get_population_dataset(dataset_id)
+        assert certification.expected_crs is not None, dataset_id
+        assert pyproj.CRS.from_user_input(certification.expected_crs).equals(
+            pyproj.CRS.from_user_input(crs)
+        ), dataset_id
+        assert certification.expected_resolution is not None, dataset_id
+        assert _unverified_citation_warnings(certification) == [], dataset_id
 
 
 @pytest.mark.unit
@@ -332,24 +317,6 @@ def test_crs_only_binding_still_flags_the_citation() -> None:
     assert len(warnings) == 1
     assert "worldpop_r2025a" in warnings[0]
     assert "CRS alone" in warnings[0]
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    "dataset_id",
-    [
-        "ghs_pop_2023a",
-        "ghsl_ghs_pop_r2023a",
-        "worldpop_r2025a",
-        "worldpop_unadj_2000_2020",
-    ],
-)
-def test_resolution_bound_builtin_citation_is_not_flagged(dataset_id: str) -> None:
-    """Every built-in pins CRS *and* grain, so its citation is bound."""
-    certification = get_population_dataset(dataset_id)
-    assert certification.expected_crs is not None
-    assert certification.expected_resolution is not None
-    assert _unverified_citation_warnings(certification) == []
 
 
 @pytest.mark.unit

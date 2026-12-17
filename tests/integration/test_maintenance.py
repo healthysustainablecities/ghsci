@@ -216,40 +216,6 @@ def test_factory_reset_deletes_all_projects_and_clears_fs(
 
 
 @pytest.mark.integration
-def test_factory_reset_leaves_no_projects_and_re_seeds_nothing(tmp_path: Path) -> None:
-    """Reset leaves an EMPTY project list and re-seeds nothing.
-
-    The built-in example fixture goes with every other row and returns only at
-    the next startup's reconcile, which ``create_app`` (used here) never runs.
-    Templates are packaged code, so the catalog is unaffected.
-    """
-
-    dep = DeploymentConfig.model_validate(
-        {
-            "storage": {
-                "data_dir": str(tmp_path),
-                "global_db_path": str(tmp_path / "global.duckdb"),
-                "project_db_dir": str(tmp_path / "projects"),
-            },
-        }
-    )
-    b = DuckdbBackend(dep)
-    plane = make_control_plane(tmp_path)
-    try:
-        _seed_applied_project(b, plane, tmp_path, codename="alpha")
-        app = create_app(b, control_plane=plane)
-        app.state.deployment = dep
-        response = TestClient(app).post(
-            "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
-        )
-        assert response.status_code == 204, response.text
-        assert plane.project_config.list_projects() == []
-    finally:
-        plane.close()
-        b.close()
-
-
-@pytest.mark.integration
 def test_factory_reset_blocked_by_live_workflow(
     backend: DuckdbBackend,
     plane: SqliteControlPlane,

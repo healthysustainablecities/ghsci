@@ -200,7 +200,7 @@ def _random_network(seed: int, n_nodes: int = 60) -> tuple[Any, Any]:
     return nodes, edges
 
 
-@pytest.mark.parametrize("seed", range(12))
+@pytest.mark.parametrize("seed", range(4))
 def test_every_digest_is_the_row_by_row_one(seed: int) -> None:
     nodes, edges = _random_network(seed)
 

@@ -147,17 +147,12 @@ def test_seeded_project_then_create_snapshot(repo: Any) -> None:
     assert snapshot.config_version == 1
     assert snapshot.config_hash
     assert snapshot.source == "api"
+    # ``test_row_ids.py`` proves ``new_row_id`` mints UUIDv7; this, that the
+    # repository uses it.
+    assert snapshot.id.version == 7
 
-
-@pytest.mark.contract
-def test_snapshot_idempotent_on_identical_config(repo: Any) -> None:
-    pid = uuid4()
-    seed_project(repo, pid, _config())
-    cfg = _config()
-    a = repo.create_snapshot(pid, cfg, source="api", code_version="abc/0.1.0")
-    b = repo.create_snapshot(pid, cfg, source="api", code_version="abc/0.1.0")
-    assert a.id == b.id
-    assert a.config_version == b.config_version
+    again = repo.create_snapshot(pid, _config(), source="api", code_version="abc/0.1.0")
+    assert (again.id, again.config_version) == (snapshot.id, 1)
 
 
 @pytest.mark.contract
@@ -171,12 +166,7 @@ def test_distinct_configs_produce_distinct_snapshots(repo: Any) -> None:
     assert a.id != b.id
     assert a.config_hash != b.config_hash
     assert b.config_version == a.config_version + 1
-
-
-@pytest.mark.contract
-def test_get_snapshot_unknown_raises(repo: Any) -> None:
-    with pytest.raises(UnknownSnapshotError):
-        repo.get_snapshot(uuid4())
+    assert [s.id for s in repo.list_snapshots(pid)] == [b.id, a.id]  # newest first
 
 
 @pytest.mark.contract
@@ -218,17 +208,6 @@ def test_snapshot_freezes_resolved_sources_against_catalog_mutation(
         preset_registry._entries["ghs_pop_2023a"] = bundled  # noqa: SLF001
 
 
-@pytest.mark.contract
-def test_list_snapshots_newest_first(repo: Any) -> None:
-    pid = uuid4()
-    seed_project(repo, pid, _config())
-    a = repo.create_snapshot(pid, _config(), source="api", code_version="abc/0.1.0")
-    cfg2 = _config().model_copy(update={"target_year": 2025})
-    b = repo.create_snapshot(pid, cfg2, source="api", code_version="abc/0.1.0")
-    snapshots = repo.list_snapshots(pid)
-    assert [s.id for s in snapshots] == [b.id, a.id]
-
-
 # ---- Draft (work-in-progress) config -------------------------------
 
 
@@ -243,37 +222,33 @@ def _partial_draft(codename: str = "atlas") -> dict[str, Any]:
 
 
 @pytest.mark.contract
-def test_save_draft_round_trips_partial_config(repo: Any) -> None:
+@pytest.mark.parametrize("create_if_absent", [True, False])
+def test_save_draft_overwrites_and_syncs_identity(
+    repo: Any, create_if_absent: bool
+) -> None:
+    """``False`` is the autosave path: refusing unknown ids must not start
+    refusing ordinary edits."""
     pid = uuid4()
     draft = _partial_draft()
     record = repo.save_draft(
         pid, name="Atlas", codename="atlas", config=draft, create_if_absent=True
     )
-    assert record.id == pid
-    assert record.codename == "atlas"
-    # A partial config (no metric_crs / sources) persists verbatim — the
-    # whole point of the permissive draft path.
+    assert (record.id, record.codename) == (pid, "atlas")
+    # A partial config persists verbatim, its uncontested codename included.
     assert repo.get_draft(pid) == draft
 
-
-@pytest.mark.contract
-def test_save_draft_overwrites_and_syncs_identity(repo: Any) -> None:
-    pid = uuid4()
-    repo.save_draft(
-        pid,
-        name="Atlas",
-        codename="atlas",
-        config=_partial_draft(),
-        create_if_absent=True,
-    )
     updated = {"name": "Atlas 2", "codename": "atlas2", "target_year": 2030}
-    repo.save_draft(
-        pid, name="Atlas 2", codename="atlas2", config=updated, create_if_absent=True
+    record = repo.save_draft(
+        pid,
+        name="Atlas 2",
+        codename="atlas2",
+        config=updated,
+        create_if_absent=create_if_absent,
     )
+    assert record.id == pid
     assert repo.get_draft(pid) == updated
     record = repo.get_project(pid)
-    assert record.name == "Atlas 2"
-    assert record.codename == "atlas2"
+    assert (record.name, record.codename) == ("Atlas 2", "atlas2")
 
 
 @pytest.mark.contract
@@ -320,35 +295,29 @@ def test_save_draft_keeps_codename_on_clash_and_rewrites_the_draft(
 
 @pytest.mark.contract
 def test_save_draft_uniquifies_default_codename_on_insert(repo: Any) -> None:
-    """Several BRAND-NEW projects sharing a default codename
-    (``untitled-project``) must all save — the UNIQUE codename column would
-    otherwise 500 the second one's first autosave, so the project row is never
-    created and it reverts to defaults on reload. The insert uniquifies."""
-    p1, p2, p3 = uuid4(), uuid4(), uuid4()
-    r1 = repo.save_draft(
-        p1, name="A", codename="untitled-project", config={}, create_if_absent=True
-    )
-    r2 = repo.save_draft(
-        p2, name="B", codename="untitled-project", config={}, create_if_absent=True
-    )
-    r3 = repo.save_draft(
-        p3, name="C", codename="untitled-project", config={}, create_if_absent=True
-    )
+    """Several BRAND-NEW projects sharing a default codename must all save: the
+    UNIQUE column would otherwise 500 the second one's first autosave.
 
-    assert r1.codename == "untitled-project"
-    assert r2.codename == "untitled-project_2"
-    assert r3.codename == "untitled-project_3"
-    # All three rows exist and persisted (no silent drop).
-    assert {repo.get_project(p).codename for p in (p1, p2, p3)} == {
-        "untitled-project",
-        "untitled-project_2",
-        "untitled-project_3",
-    }
+    The draft must carry the suffixed codename too. Apply refuses a config whose
+    codename is not the stored row's, so a draft left saying ``untitled-project``
+    failed on EVERY run, naming a codename the user never chose.
+    """
+    wanted = ["untitled-project", "untitled-project_2", "untitled-project_3"]
+    pids = [uuid4() for _ in wanted]
+    records = [
+        repo.save_draft(
+            pid,
+            name="A",
+            codename="untitled-project",
+            config={"codename": "untitled-project"},
+            create_if_absent=True,
+        )
+        for pid in pids
+    ]
 
-
-@pytest.mark.contract
-def test_get_draft_unknown_returns_none(repo: Any) -> None:
-    assert repo.get_draft(uuid4()) is None
+    assert [r.codename for r in records] == wanted
+    assert [repo.get_project(p).codename for p in pids] == wanted
+    assert [repo.get_draft(p)["codename"] for p in pids] == wanted
 
 
 @pytest.mark.contract
@@ -365,15 +334,12 @@ def test_list_projects_includes_drafted_projects(repo: Any) -> None:
 
 
 @pytest.mark.contract
-def test_delete_project_unknown_is_false(repo: Any) -> None:
-    assert repo.delete_project_if_present(uuid4()) is False
-
-
-@pytest.mark.contract
 def test_delete_project_removes_project_and_snapshots(repo: Any) -> None:
     pid = uuid4()
-    seed_project(repo, pid, _config())
-    snap = repo.create_snapshot(pid, _config(), source="api", code_version="v1")
+    seed_project(repo, pid, _config("reuse-me"))
+    snap = repo.create_snapshot(
+        pid, _config("reuse-me"), source="api", code_version="v1"
+    )
 
     assert repo.delete_project_if_present(pid) is True
 
@@ -382,33 +348,19 @@ def test_delete_project_removes_project_and_snapshots(repo: Any) -> None:
     with pytest.raises(UnknownSnapshotError):
         repo.get_snapshot(snap.id)
     assert repo.list_snapshots(pid) == []
-    assert pid not in {r.id for r in repo.list_projects()}
     assert repo.delete_project_if_present(pid) is False
-
-
-@pytest.mark.contract
-def test_delete_project_frees_codename_for_reuse(repo: Any) -> None:
-    """A deleted project's codename is no longer taken — a new project can
-    claim it (the UNIQUE constraint / uniquifier sees it as free)."""
-    p1 = uuid4()
-    repo.save_draft(
-        p1,
-        name="A",
-        codename="reuse-me",
-        config=_partial_draft("reuse-me"),
-        create_if_absent=True,
+    # The delete-then-autosave race: a save without create intent must not
+    # resurrect the row.
+    with pytest.raises(NotFoundError):
+        repo.save_draft(
+            pid, name="Atlas", codename="reuse-me", config={"target_year": 2032}
+        )
+    assert pid not in {r.id for r in repo.list_projects()}
+    # The codename is free again.
+    reused = repo.save_draft(
+        uuid4(), name="A2", codename="reuse-me", config={}, create_if_absent=True
     )
-    repo.delete_project_if_present(p1)
-
-    p2 = uuid4()
-    rec = repo.save_draft(
-        p2,
-        name="A2",
-        codename="reuse-me",
-        config=_partial_draft("reuse-me"),
-        create_if_absent=True,
-    )
-    assert rec.codename == "reuse-me"
+    assert reused.codename == "reuse-me"
 
 
 @pytest.mark.contract
@@ -427,123 +379,3 @@ def test_save_draft_refuses_to_create_without_explicit_intent(repo: Any) -> None
     # And nothing was left behind by the refusal.
     assert repo.get_draft(pid) is None
     assert all(p.id != pid for p in repo.list_projects())
-
-
-@pytest.mark.contract
-def test_save_draft_updates_an_existing_project_without_create_intent(
-    repo: Any,
-) -> None:
-    """The autosave path: no create intent, and it must keep working. Refusing
-    unknown ids must not start refusing ordinary edits."""
-    pid = uuid4()
-    repo.save_draft(
-        pid,
-        name="Atlas",
-        codename="atlas",
-        config=_partial_draft(),
-        create_if_absent=True,
-    )
-    updated = {"name": "Atlas", "codename": "atlas", "target_year": 2031}
-    record = repo.save_draft(pid, name="Atlas", codename="atlas", config=updated)
-    assert record.id == pid
-    assert repo.get_draft(pid) == updated
-
-
-@pytest.mark.contract
-def test_save_draft_refuses_again_after_the_project_is_deleted(repo: Any) -> None:
-    """The delete-then-autosave race, end to end: once deleted, a save that does
-    not carry create intent must not resurrect the row."""
-    pid = uuid4()
-    repo.save_draft(
-        pid,
-        name="Atlas",
-        codename="atlas",
-        config=_partial_draft(),
-        create_if_absent=True,
-    )
-    repo.delete_project_if_present(pid)
-
-    with pytest.raises(NotFoundError):
-        repo.save_draft(
-            pid, name="Atlas", codename="atlas", config={"target_year": 2032}
-        )
-    assert all(p.id != pid for p in repo.list_projects())
-
-
-@pytest.mark.contract
-def test_a_uniquified_codename_is_written_into_the_draft_too(repo: Any) -> None:
-    """The column and the draft must agree, or the project can never be applied.
-
-    ``free_codename`` uniquifies the UNIQUE column when a codename is taken —
-    ``turin`` becomes ``turin_2``. It used to leave the caller's draft saying
-    ``turin`` while the row said ``turin_2``, and the apply path treats
-    codename/name as immutable post-creation: it compares the stored row
-    against the config being applied and refuses. So the project failed on
-    EVERY run, permanently, with an "already exists" error naming a codename
-    the user never chose and could not find.
-
-    Latent while collisions were rare. Owner scoping made it routine — the
-    project you collide with now belongs to someone else and is invisible to
-    you, so there is nothing on screen to explain the suffix.
-    """
-
-    first, second = uuid4(), uuid4()
-    repo.save_draft(
-        first,
-        name="Turin",
-        codename="turin",
-        config={"codename": "turin"},
-        create_if_absent=True,
-    )
-
-    record = repo.save_draft(
-        second,
-        name="Turin",
-        codename="turin",
-        config={"codename": "turin"},
-        create_if_absent=True,
-    )
-
-    assert record.codename == "turin_2"
-    assert repo.get_draft(second)["codename"] == "turin_2"
-
-
-@pytest.mark.contract
-def test_an_uncontested_codename_leaves_the_draft_untouched(repo: Any) -> None:
-    """No collision, no rewrite — the draft is the user's document."""
-
-    pid = uuid4()
-    repo.save_draft(
-        pid,
-        name="Turin",
-        codename="turin",
-        config={"codename": "turin", "description": "mine"},
-        create_if_absent=True,
-    )
-
-    draft = repo.get_draft(pid)
-    assert draft["codename"] == "turin"
-    assert draft["description"] == "mine"
-
-
-@pytest.mark.contract
-def test_a_repository_mints_uuidv7_ids(repo: Any) -> None:
-    """Ids the repository generates itself are UUIDv7 — asserted through a real
-    backend rather than by reading the source.
-
-    `tests/unit/test_row_ids.py` proves `new_row_id` returns v7 and that no
-    repository calls `uuid4` any more. Neither shows that the two are connected:
-    a repository could take the id from its caller, or from a helper the sweep
-    missed. This closes that gap.
-
-    `pid` stays `uuid4()`: it is supplied by the caller here, so it says nothing
-    about what the repository mints.
-    """
-    pid = uuid4()
-    seed_project(repo, pid, _config())
-
-    snapshot = repo.create_snapshot(
-        pid, _config(), source="api", code_version="abc/0.1.0"
-    )
-
-    assert snapshot.id.version == 7, f"snapshot id is v{snapshot.id.version}"

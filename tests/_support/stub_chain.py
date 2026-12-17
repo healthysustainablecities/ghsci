@@ -39,11 +39,6 @@ _POLY_WKB_HEX = (
     "0000000000000000000000000000F03F00000000000000000000000000000000"
 )
 
-# Stub chain length with no indicators scheduled → total tasks == this. Tests
-# assert against this constant instead of a hardcoded number, so a growing real
-# chain never churns them.
-STUB_LOADER_COUNT = 2
-
 
 @contextmanager
 def isolate_loaders() -> Iterator[None]:
