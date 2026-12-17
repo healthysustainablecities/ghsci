@@ -74,8 +74,7 @@ export function cityFacts(
 }
 
 /** The result boxes, in catalog order with public transport after access.
- *  Left out: City profile (the card states it), the card's facts, and the
- *  figures of the Destinations topic, if any are published. */
+ *  Left out: City profile (the card states it) and the card's facts. */
 export function citySections(
 	metrics: readonly PublishedMetric[],
 	figures: readonly CityFigure[]
