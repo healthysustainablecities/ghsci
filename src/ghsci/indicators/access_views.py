@@ -292,8 +292,13 @@ def _current(
 def _published(
     sets: Mapping[str, IndicatorResultSetRow], slug: str
 ) -> IndicatorResultSetRow:
+    """``slug``'s published set; its absence is a precondition (the analysis has not
+    computed it), never an unknown resource: callers validate the key first."""
     if slug not in sets:
-        raise NotFoundError(f"no published result for {slug!r}")
+        raise PreconditionFailedError(
+            f"no published {slug!r}: run the analysis",
+            context={"indicator_slug": slug},
+        )
     return sets[slug]
 
 

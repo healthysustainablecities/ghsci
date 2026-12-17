@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -35,7 +36,11 @@ from ghsci.indicators.builtins.destinations import (
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.settings.deployment import DeploymentConfig, I18nSettings
 from ghsci.storage.sqlite.backend import SqliteControlPlane
+from tests._support.access_view_city import KEY as SEEDED_KEY
+from tests._support.access_view_city import MODE as SEEDED_MODE
+from tests._support.access_view_city import AccessCity, access_city
 from tests._support.backends import open_backend
+from tests._support.grid import write_layer
 from tests._support.stub_chain import isolate_loaders
 from tests._support.workflow_plane import publish_data_preparation
 from tests.integration.test_access_view_exactness import (
@@ -258,3 +263,60 @@ def test_the_city_summary_says_when_the_supports_differ(city: City) -> None:
     notes = {f["slug"]: f["basis_note"] for f in response.json()["figures"]}
     expected = "mixed_support" if city.methodology == "legacy_v4_16" else "per_person"
     assert notes[access_share_slug(SHORT)] == BASIS_NOTES[expected]
+
+
+# --- A small city seeded at the repositories: states a run does not reach. ---
+
+
+def _region_figure(city: AccessCity) -> float:
+    response = city.client.get(
+        f"/api/v1/projects/{city.project_id}/access/{SEEDED_KEY}/view",
+        params={"threshold_m": 800},
+    )
+    assert response.status_code == 200, response.text
+    [group] = response.json()["groups"]
+    value: float = group["value"]
+    return value
+
+
+def test_a_missing_measurement_is_409_naming_it(tmp_path: Path) -> None:
+    """A project computed before the walking distance existed has its city share but
+    no ``grid_distance_<key>_m``: not an unknown destination, an analysis to run."""
+    with access_city(
+        tmp_path, squares=200, columns=20, areas=2, distance=False
+    ) as city:
+        response = city.client.get(
+            f"/api/v1/projects/{city.project_id}/access/{SEEDED_KEY}/view"
+        )
+    assert response.status_code == 409, response.text
+    assert response.headers["content-type"].startswith("application/problem+json")
+    body = response.json()
+    assert body["code"] == "precondition_failed"
+    assert grid_distance_slug(SEEDED_KEY) in body["detail"]
+
+
+def test_a_new_data_preparation_is_read_afresh(tmp_path: Path) -> None:
+    """The view keeps its canonical reads while the data preparation stays the
+    published one, and reads the people again once a new one is published."""
+    with access_city(tmp_path, squares=200, columns=20, areas=2) as city:
+        before = _region_figure(city)
+        distances = city.project.grid_layers.result_values(
+            city.project.indicator_result.current_succeeded_sets_by_slug(
+                network_mode=SEEDED_MODE
+            )[grid_distance_slug(SEEDED_KEY)],
+            include_nulls=True,
+        )
+        # Everyone moves to the squares within 800 m: the share becomes 100.
+        write_layer(
+            city.project,
+            "population_total",
+            {
+                fid: 10.0 if d is not None and d <= 800 else 0.0
+                for fid, d in distances.items()
+            },
+        )
+        assert _region_figure(city) == before  # same data preparation, kept reads
+        city.publish_data_preparation(generation=2)
+        after = _region_figure(city)
+    assert before < 99
+    assert after == pytest.approx(100.0)
