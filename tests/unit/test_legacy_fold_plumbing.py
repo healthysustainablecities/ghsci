@@ -29,7 +29,6 @@ from ghsci.indicators import methodology
 from ghsci.loaders.builtins.network import (
     LEGACY_FOLD_BACKEND,
     NETWORK_BUILDER_VERSION,
-    LegacyFoldSpec,
     NetworkLoaderParams,
     _network_artifact_key,
 )
@@ -50,11 +49,6 @@ FEATURE_TYPE_ID = "00000000-0000-0000-0000-0000000000a1"
 TARGET_CRS = "EPSG:32633"
 _FOLD = {"dangle_prune_m": 15.0, "version": "legacy-fold-v1"}
 _RESOLVER_LOGGER = "ghsci.orchestration.resolver.apply_resolution"
-_PARAM_FOR = {
-    "profile": "profile",
-    "simplify": "apply_osmnx_simplify",
-    "threshold": "connection_threshold",
-}
 
 
 def _params(**overrides: Any) -> NetworkLoaderParams:
@@ -88,23 +82,6 @@ def test_the_fold_is_dumped_only_when_it_is_asked_for() -> None:
 
 
 @pytest.mark.unit
-def test_the_spec_names_a_version_and_a_prune_length_or_none() -> None:
-    assert LegacyFoldSpec().dangle_prune_m is None
-    assert LegacyFoldSpec().version == "legacy-fold-v1"
-    with pytest.raises(ValidationError):
-        LegacyFoldSpec(dangle_prune_m=0)
-    with pytest.raises(ValidationError):
-        LegacyFoldSpec(version="legacy-fold-v2")  # type: ignore[arg-type]
-    with pytest.raises(ValidationError):
-        LegacyFoldSpec(unknown=1)  # type: ignore[call-arg]
-
-
-@pytest.mark.unit
-def test_the_fold_with_nothing_else_set_is_valid() -> None:
-    assert _params(legacy_fold={}).legacy_fold == LegacyFoldSpec()
-
-
-@pytest.mark.unit
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
@@ -115,11 +92,6 @@ def test_the_fold_with_nothing_else_set_is_valid() -> None:
             {"edge_intersection_truncation": True},
             "legacy network shape",
             id="v1-truncation",
-        ),
-        pytest.param(
-            {"builder_backend": "columnar_v1", "component_min_nodes": 20},
-            "legacy network shape",
-            id="columnar-v1-components",
         ),
         # Refused by a validator older than the fold; it pins how the fold combines
         # with it, not the fold's own validator.
@@ -135,37 +107,6 @@ def test_the_fold_refuses_what_cannot_fold(
 ) -> None:
     with pytest.raises(ValidationError, match=message):
         _params(**overrides)
-
-
-@pytest.mark.unit
-def test_the_fold_is_built_by_either_builder_and_falls_back_only_from_columnar() -> (
-    None
-):
-    columnar = _params(
-        builder_backend="columnar_v1", fallback_to_legacy_on_compatibility_error=True
-    )
-    assert columnar.builder_backend == "columnar_v1"
-    assert columnar.legacy_fold == LegacyFoldSpec(dangle_prune_m=15.0)
-    assert _params().builder_backend == LEGACY_FOLD_BACKEND
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        pytest.param({"profile": "walking"}, id="walking"),
-        pytest.param({"profile": "cycling"}, id="cycling"),
-        pytest.param({"profile": "driving"}, id="driving"),
-        pytest.param({"apply_osmnx_simplify": False}, id="no-simplify"),
-        pytest.param({"connection_threshold": 5}, id="threshold"),
-    ],
-)
-def test_the_fold_takes_any_street_network_setting(overrides: dict[str, Any]) -> None:
-    # Legacy's network is the fold with the defaults; other settings build another
-    # network because the project asked for one.
-    params = _params(**overrides)
-    assert params.legacy_fold == LegacyFoldSpec(dangle_prune_m=15.0)
-    assert params.model_dump(include=set(overrides)) == overrides
 
 
 # ---------------------------------------------------------------------------
@@ -274,19 +215,6 @@ def _network_params(
 
 
 @pytest.mark.unit
-def test_a_folding_methodology_asks_for_the_fold_and_the_osmnx_builder(
-    project_backend: Any,
-) -> None:
-    network = _network_params(project_backend)
-    assert network["legacy_fold"] == _FOLD
-    assert network["builder_backend"] == LEGACY_FOLD_BACKEND
-    assert network["fallback_to_legacy_on_compatibility_error"] is False
-    # The validated parameters accept what the resolver hands over.
-    folded = NetworkLoaderParams.model_validate(network).legacy_fold
-    assert folded == LegacyFoldSpec(dangle_prune_m=15.0)
-
-
-@pytest.mark.unit
 def test_the_prune_length_is_the_policy_fraction_of_the_sample_interval(
     project_backend: Any,
 ) -> None:
@@ -338,22 +266,8 @@ def test_the_array_engine_builds_the_fold_and_hands_osmnx_what_it_cannot_promise
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    ("forced", "street_network"),
-    [
-        pytest.param("legacy_osmnx_xml", None, id="box-wide-force"),
-        pytest.param(
-            None,
-            StreetNetworkConfig(builder_backend="legacy_osmnx_xml"),
-            id="the-project-asks",
-        ),
-    ],
-)
 def test_osmnx_is_kept_where_the_deployment_or_the_project_names_it(
-    project_backend: Any,
-    caplog: pytest.LogCaptureFixture,
-    forced: str | None,
-    street_network: StreetNetworkConfig | None,
+    project_backend: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The engine setting turns the arrays on; a builder named by the box or the
     project turns them off again, with nothing to warn about."""
@@ -361,8 +275,7 @@ def test_osmnx_is_kept_where_the_deployment_or_the_project_names_it(
         network = _network_params(
             project_backend,
             legacy_fold_engine="auto",
-            network_builder_backend=forced or "legacy_osmnx_xml",
-            street_network=street_network,
+            network_builder_backend="legacy_osmnx_xml",
         )
     assert network["builder_backend"] == LEGACY_FOLD_BACKEND
     assert network["fallback_to_legacy_on_compatibility_error"] is False
@@ -397,15 +310,13 @@ def test_the_default_engine_is_the_oracle(project_backend: Any) -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("forced", [None, "columnar_v1", "legacy_osmnx_xml"])
+@pytest.mark.parametrize("forced", [None, "columnar_v1"])
 def test_the_default_builder_and_a_matching_force_say_nothing(
     project_backend: Any, caplog: pytest.LogCaptureFixture, forced: str | None
 ) -> None:
     """The workflow passes the configured builder through even when nothing forces
     it, so the default columnar value is not a deployment decision to warn about."""
-    configured = StreetNetworkConfig(
-        builder_backend=forced if forced is not None else "columnar_v1"
-    )
+    configured = StreetNetworkConfig(builder_backend="columnar_v1")
     with caplog.at_level(logging.WARNING, logger="ghsci.orchestration.resolver"):
         network = _network_params(
             project_backend, network_builder_backend=forced, street_network=configured
@@ -415,27 +326,19 @@ def test_the_default_builder_and_a_matching_force_say_nothing(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    ("street_network", "named"),
-    [
-        pytest.param(StreetNetworkConfig(profile="walking"), "profile", id="profile"),
-        pytest.param(StreetNetworkConfig(simplify=False), "simplify", id="simplify"),
-        pytest.param(
-            StreetNetworkConfig(connection_threshold=5), "threshold", id="threshold"
-        ),
-    ],
-)
 def test_the_projects_street_network_settings_reach_the_fold(
-    project_backend: Any, street_network: StreetNetworkConfig, named: str
+    project_backend: Any,
 ) -> None:
-    network = _network_params(project_backend, street_network=street_network)
+    network = _network_params(
+        project_backend,
+        street_network=StreetNetworkConfig(
+            profile="walking", simplify=False, connection_threshold=5
+        ),
+    )
     assert network["legacy_fold"] == _FOLD
     assert network["builder_backend"] == LEGACY_FOLD_BACKEND
-    expected = {
-        "profile": street_network.profile,
-        "simplify": street_network.simplify,
-        "threshold": street_network.connection_threshold,
-    }[named]
-    assert network[_PARAM_FOR[named]] == expected
+    assert network["profile"] == "walking"
+    assert network["apply_osmnx_simplify"] is False
+    assert network["connection_threshold"] == 5
     # The loader takes what the resolver hands over.
     NetworkLoaderParams.model_validate(network)

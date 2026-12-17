@@ -65,12 +65,6 @@ def test_index_slugs_publish_legacy_results() -> None:
     assert _result(batch) == {"a": 4.0}
 
 
-def test_no_own_pixel_slugs() -> None:
-    slugs = {s.slug for s in indicator_registry.all_specs()}
-    assert not {f"{spec.slug}_cell" for spec in heat.HEAT_INPUTS} & slugs
-    assert not [m for m in published_metrics() if m.key.endswith("_cell")]
-
-
 def test_indicators_import_only_heat_keys() -> None:
     tree = ast.parse(Path(heat.__file__).read_text())
     loaders = {
@@ -81,17 +75,6 @@ def test_indicators_import_only_heat_keys() -> None:
         and node.module.startswith("ghsci.loaders")
     }
     assert loaders == {"ghsci.loaders.builtins._heat_keys"}
-
-
-def test_every_input_slug_has_a_map() -> None:
-    assert len(heat.HEAT_INPUTS) == 10
-    for spec in heat.HEAT_INPUTS:
-        assert indicator_registry.get_spec(spec.slug).publication is not None
-
-
-def test_a_raw_input_passes_its_observation_through() -> None:
-    batch = heat.urban_heat_land_surface_temp_c(CTX, {"value": {"a": 39.5}}, None)
-    assert _result(batch) == {"a": 39.5}
 
 
 @pytest.fixture

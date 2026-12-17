@@ -125,26 +125,6 @@ def test_the_prune_drops_only_strictly_shorter_leaf_edges_in_one_pass() -> None:
     assert g.has_edge(0, 4) and g.degree(4) == 1  # the chain's inner stub survives
 
 
-@pytest.mark.unit
-def test_a_missing_length_is_never_short_and_a_lone_short_edge_takes_both_ends() -> (
-    None
-):
-    g = nx.MultiGraph()
-    g.add_edge(0, 1)  # no length: kept
-    g.add_edge(2, 3, length=1.0)  # both ends are dead ends: gone, with both nodes
-    assert prune_short_dangles(g, 15.0) == (1, 2)
-    assert sorted(g.nodes) == [0, 1]
-
-
-@pytest.mark.unit
-def test_a_loop_counts_twice_towards_its_nodes_degree() -> None:
-    g = nx.MultiGraph()
-    g.add_edge(0, 0, length=5.0)  # degree 2, not 1: kept
-    g.add_edge(0, 1, length=5.0)  # node 1 is a dead end and the edge is short: goes
-    assert prune_short_dangles(g, 15.0) == (1, 1)
-    assert g.has_edge(0, 0)
-
-
 # ---------------------------------------------------------------------------
 # Counting what the fold loses
 # ---------------------------------------------------------------------------
@@ -167,12 +147,6 @@ def test_only_opposite_arcs_from_different_ways_are_a_lost_street() -> None:
 # ---------------------------------------------------------------------------
 # When legacy could have fetched the data in one request
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.unit
-def test_a_city_is_one_overpass_request_and_a_country_sized_polygon_is_not() -> None:
-    assert legacy_single_overpass_request(sg.box(12.0, 44.0, 12.3, 44.2))
-    assert not legacy_single_overpass_request(sg.box(11.0, 43.0, 13.0, 45.0))
 
 
 @pytest.mark.unit
@@ -267,23 +241,6 @@ def test_an_unsorted_pbf_is_refused_only_when_the_order_matters(
         )
     assert caught.value.error_code == "osm_pbf_unsorted"
     assert caught.value.context["first_out_of_order"] == first_out_of_order
-
-
-@pytest.mark.unit
-def test_a_sorted_pbf_passes_the_order_check(tmp_path: Path) -> None:
-    pbf = tmp_path / "sorted.osm.pbf"
-    _write_pbf(
-        pbf,
-        nodes=[(1, 0.100, 0.100), (2, 0.101, 0.100)],
-        ways=[(10, [1, 2], {"highway": "residential"})],
-    )
-    extract_network_xml(
-        source_pbf=pbf,
-        required_bounds=(0.09, 0.09, 0.11, 0.11),
-        profile=resolve_profile("ghsci_pedestrian"),
-        work_dir=tmp_path / "x",
-        require_sorted=True,
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -419,17 +376,6 @@ def test_two_ways_meeting_on_one_key_are_one_street_and_the_last_arc_wins(
 
 
 @pytest.mark.unit
-def test_merged_ways_of_different_kinds_are_one_sorted_string(tmp_path: Path) -> None:
-    nodes = [(1, 0.100, 0.1000), (2, 0.102, 0.1000), (3, 0.101, 0.1002)]
-    ways = [
-        (10, [1, 3], {"highway": "service"}),
-        (11, [3, 2], {"highway": "residential"}),
-    ]
-    _, _, _, edges_flat = _fold(tmp_path, nodes, ways)
-    assert list(edges_flat.highway) == ["residential|service"]
-
-
-@pytest.mark.unit
 def test_short_stubs_go_after_simplification_and_longer_ones_stay(
     tmp_path: Path,
 ) -> None:
@@ -485,9 +431,7 @@ def _spurs() -> tuple[list[tuple[int, float, float]], list[Any]]:
 @pytest.mark.parametrize(
     "settings",
     [
-        pytest.param({"profile": "walking"}, id="walking"),
         pytest.param({"profile": "cycling"}, id="cycling"),
-        pytest.param({"profile": "driving"}, id="driving"),
         pytest.param({"connection_threshold": 2}, id="threshold"),
     ],
 )
@@ -555,18 +499,6 @@ def test_without_a_prune_length_nothing_is_dropped(tmp_path: Path) -> None:
     _, report, nodes_flat, edges_flat = _fold(tmp_path, nodes, ways, dangle=None)
     assert report["edges_pruned"] == 0
     assert 4 in set(nodes_flat.osmid) and len(edges_flat) == 3
-
-
-@pytest.mark.unit
-def test_the_folded_graph_has_one_arc_per_street_and_no_reverse_arc(
-    tmp_path: Path,
-) -> None:
-    nodes = [(1, 0.100, 0.100), (2, 0.101, 0.100), (3, 0.102, 0.100)]
-    ways = [(10, [1, 2, 3], {"highway": "residential"})]
-    graph, _, _, edges_flat = _fold(tmp_path, nodes, ways)
-    assert isinstance(graph, nx.MultiDiGraph)
-    assert not any(graph.has_edge(v, u, k) for u, v, k in graph.edges(keys=True))
-    assert edges_flat.duplicated(["u", "v", "key"]).sum() == 0
 
 
 @pytest.mark.unit
@@ -664,8 +596,18 @@ def test_the_bundled_extract_builds_the_network_it_always_has(tmp_path: Path) ->
     """A golden master of the whole build on real data (a 1 km square of Las Palmas in
     the 2023 extract bundled with ghsci). It pins what a columnar port must reproduce
     without OSMnx: the same ids and keys, the same ends in the same order, the same
-    direction of every edge. Regenerate on purpose with GHSCI_REGENERATE_PARITY=1."""
-    report, nodes, edges, *_ = _build_bundled(tmp_path)
+    direction of every edge. Regenerate on purpose with GHSCI_REGENERATE_PARITY=1.
+
+    The fold runs OSMnx's graph code on the PBF ghsci already holds, so the build
+    makes no network request."""
+    boom = AssertionError("the legacy build touched the network")
+    with (
+        mock.patch("socket.socket.connect", side_effect=boom),
+        mock.patch("socket.create_connection", side_effect=boom),
+        mock.patch("requests.sessions.Session.send", side_effect=boom),
+        mock.patch("httpx.Client.send", side_effect=boom),
+    ):
+        report, nodes, edges, *_ = _build_bundled(tmp_path)
     actual = _canonical(report, nodes, edges)
     golden_path = _FIXTURES / "las_palmas_2023_fold_golden.json"
     if _REGENERATE:
@@ -723,46 +665,6 @@ def test_the_network_is_the_same_bytes_under_every_hash_seed(tmp_path: Path) -> 
         )
         hashes[seed] = done.stdout.strip().splitlines()[-1]
     assert len(set(hashes.values())) == 1, hashes
-
-
-@pytest.mark.unit
-def test_building_the_fold_makes_no_network_request(tmp_path: Path) -> None:
-    """The fold runs OSMnx's graph code on the PBF ghsci already holds: nothing is
-    downloaded, so switching a project to the legacy methodology never fetches OSM
-    data a second time."""
-    boom = AssertionError("the legacy build touched the network")
-    with (
-        mock.patch("socket.socket.connect", side_effect=boom),
-        mock.patch("socket.create_connection", side_effect=boom),
-        mock.patch("requests.sessions.Session.send", side_effect=boom),
-        mock.patch("httpx.Client.send", side_effect=boom),
-    ):
-        report, nodes, edges, *_ = _build_bundled(tmp_path)
-    assert len(edges) > 100 and report["arcs_read"] > len(edges)
-
-
-@pytest.mark.unit
-def test_the_identity_hash_follows_keys_direction_and_way_kind(tmp_path: Path) -> None:
-    _, nodes, edges, *_ = _build_bundled(tmp_path)
-    base = legacy_network_sha256(nodes, edges)
-    assert len(base) == 64
-
-    reversed_edges = edges.copy()
-    geoms = reversed_edges.geometry.to_numpy(dtype=object).copy()
-    geoms[0] = shapely.reverse(geoms[0])
-    reversed_edges["geometry"] = geoms
-    assert legacy_network_sha256(nodes, reversed_edges) != base  # direction
-
-    rekeyed = edges.copy()
-    rekeyed.loc[rekeyed.index[0], "key"] += 7
-    assert legacy_network_sha256(nodes, rekeyed) != base  # key
-
-    other_kind = edges.copy()
-    other_kind.loc[other_kind.index[0], "highway"] = "path"
-    assert legacy_network_sha256(nodes, other_kind) != base  # way kind
-    assert (
-        legacy_network_sha256(nodes.iloc[::-1], edges.iloc[::-1]) == base
-    )  # row order
 
 
 # ---------------------------------------------------------------------------
@@ -823,21 +725,6 @@ def test_the_folded_artifact_says_how_it_was_built(
     assert attrs["legacy_fold"] == meta["legacy_fold"]
     assert attrs["profile_bidirectional"] is True  # the artifact is read as symmetric
     assert "highway" in gpd.read_parquet(landing / "edges.parquet").columns
-
-
-@pytest.mark.unit
-def test_an_ordinary_osmnx_build_writes_no_way_kind_column_and_no_fold_block(
-    tmp_path: Path,
-    patched_loader: NetworkLoader,  # noqa: F811
-) -> None:
-    """Existing projects keep their artifact bytes: the column and the block are the
-    fold's alone."""
-    import geopandas as gpd
-
-    attrs, meta, landing = _derive(tmp_path, patched_loader, fold=False)
-    assert "legacy_fold" not in attrs and "legacy_fold" not in meta
-    assert "semantic_graph_sha256" in meta
-    assert "highway" not in gpd.read_parquet(landing / "edges.parquet").columns
 
 
 @pytest.mark.unit

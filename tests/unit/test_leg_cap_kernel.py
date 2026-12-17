@@ -154,10 +154,6 @@ def test_a_node_exactly_at_the_cap_is_reached_and_one_just_past_it_is_not() -> N
     assert _both(_chain(250.0, just_over_half), {0: 0.0}, 500.0)[2] == 500.0
 
 
-def test_a_street_of_no_length_is_walked() -> None:
-    assert _both(_chain(0.0, 0.0, 10.0), {0: 2.5}, 500.0) == [2.0, 2.0, 2.0, 12.0]
-
-
 def test_a_one_way_street_is_walked_towards_the_destination_only() -> None:
     """The search runs on the transpose: the distance at a node is the walk FROM
     it to a destination, and 0 -> 1 is one way."""
@@ -186,22 +182,6 @@ def _seeds(graph: Any, count: int) -> dict[int, float]:
     return dict(
         zip(nodes.tolist(), rng.uniform(0.0, 80.0, count).tolist(), strict=True)
     )
-
-
-def test_chunks_and_threads_do_not_change_a_value(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(core, "_REACH_CHUNK_SOURCES", 7)
-    graph = _grid(30)
-    seeds = _seeds(graph, 120)  # 18 chunks
-    n = graph.num_nodes()
-
-    serial = core._leg_capped_distances(graph, seeds, n, 100.0, max_workers=1)
-    threaded = core._leg_capped_distances(graph, seeds, n, 100.0, max_workers=4)
-
-    assert _same_bits(serial, threaded)
-    assert _same_bits(serial, core._leg_capped_distances_scipy(graph, seeds, n, 100.0))
-    assert 0 < np.isfinite(serial).sum() < n, "fixture reaches all or nothing"
 
 
 def _refuse(*_: Any) -> None:

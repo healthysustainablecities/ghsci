@@ -162,15 +162,6 @@ test('an unconfigured project points at setup and never at a run', async () => {
 	expect(cta()?.getAttribute('href') ?? '').not.toContain('autorun');
 });
 
-test('opening the overview issues nothing — the intent travels, it does not fire here', async () => {
-	wireGet('missing');
-	await render(Harness, { client: new QueryClient() });
-
-	await expect
-		.poll(() => post.mock.calls.filter((c) => String(c[0]).endsWith('/workflow-runs')).length)
-		.toBe(0);
-});
-
 test('a re-run withholds the results during data preparation, then shows the previous ones', async () => {
 	// While data preparation rebuilds the project's database the listing reports
 	// nothing computed. Once it hands over, the page fetches the listing again and

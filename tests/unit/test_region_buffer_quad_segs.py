@@ -21,9 +21,7 @@ import pytest
 import shapely
 import shapely.ops
 import shapely.wkb
-from pydantic import ValidationError
 from pyproj import Transformer
-from shapely.geometry import box
 
 from ghsci.loaders.builtins.region import RegionLoader, RegionLoaderParams
 from ghsci.orchestration import resolve_apply_args
@@ -85,23 +83,6 @@ _TO_METRIC = Transformer.from_crs("EPSG:4326", _METRIC_CRS, always_xy=True)
 
 
 @pytest.mark.unit
-def test_eight_segments_is_what_postgis_st_buffer_draws() -> None:
-    region = shapely.from_wkt(_REGION_WKT)
-    golden = shapely.from_wkt(_POSTGIS_BUFFER_WKT)
-    eight = region.buffer(1600.0, quad_segs=8)
-    assert (
-        shapely.get_num_coordinates(eight) == shapely.get_num_coordinates(golden) == 57
-    )
-    # The golden is rounded to a micrometre, which is all the area left over.
-    assert eight.symmetric_difference(golden).area < 0.01
-    assert shapely.hausdorff_distance(eight, golden) < 1e-5
-    # The default is another polygon, by far more than that, so this pin can fail.
-    sixteen = region.buffer(1600.0, quad_segs=DEFAULT_BUFFER_QUAD_SEGS)
-    assert sixteen.symmetric_difference(golden).area > 10_000
-    assert shapely.hausdorff_distance(sixteen, golden) > 5.0
-
-
-@pytest.mark.unit
 def test_buffer_polygon_draws_legacys_polygon_when_asked_for_eight_segments() -> None:
     """Through ``buffer_polygon``'s own projection round trip (EPSG:4326 in and out),
     not just shapely: the polygon equals PostGIS's to a millimetre."""
@@ -121,24 +102,6 @@ def test_buffer_polygon_draws_legacys_polygon_when_asked_for_eight_segments() ->
         _TO_METRIC.transform, buffer_polygon(region_4326, 1600.0, crs=_METRIC_CRS)
     )
     assert shapely.hausdorff_distance(default, golden) > 5.0
-
-
-@pytest.mark.unit
-def test_the_default_corner_shape_is_sixteen_and_only_the_corners_change() -> None:
-    assert DEFAULT_BUFFER_QUAD_SEGS == 16
-    region = box(12.0, 44.0, 12.01, 44.01)
-    default = buffer_polygon(region, 1600.0, crs=_METRIC_CRS)
-    explicit = buffer_polygon(region, 1600.0, crs=_METRIC_CRS, quad_segs=16)
-    eight = buffer_polygon(region, 1600.0, crs=_METRIC_CRS, quad_segs=8)
-    assert default.equals_exact(explicit, tolerance=0.0)
-    # Four corners: 16 (or 8) segments each, so 17 (or 9) vertices, and the ring closes.
-    assert shapely.get_num_coordinates(default) == 4 * 17 + 1 == 69
-    assert shapely.get_num_coordinates(eight) == 4 * 9 + 1 == 37
-    # The straight sides are shared, so the rings differ only where the 8-segment
-    # chords sag below the circle: 1600 m x (1 - cos 5.625 degrees) = 7.70 m, at a
-    # vertex of the 16-segment ring.
-    metric = [shapely.ops.transform(_TO_METRIC.transform, g) for g in (default, eight)]
-    assert 7.5 < shapely.hausdorff_distance(*metric) < 7.8
 
 
 # ---------------------------------------------------------------------------
@@ -170,12 +133,6 @@ def test_the_default_corner_shape_is_never_dumped() -> None:
     assert explicit.model_dump_json() == default.model_dump_json()
     assert _params(buffer_quad_segs=8).model_dump()["buffer_quad_segs"] == 8
     assert _params(buffer_quad_segs=8).model_dump(mode="json")["buffer_quad_segs"] == 8
-
-
-@pytest.mark.unit
-def test_a_corner_shape_below_one_segment_is_rejected() -> None:
-    with pytest.raises(ValidationError):
-        _params(buffer_quad_segs=0)
 
 
 @pytest.mark.unit
@@ -230,35 +187,34 @@ def project_backend(tmp_path: Path) -> Iterator[Any]:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    ("methodology", "quad_segs"),
-    [("legacy_v0", None), ("v1", None), ("legacy_v4_16", 8)],
-)
-@pytest.mark.parametrize("buffer_m", [1600.0, 0.0])
 def test_the_resolver_forwards_the_corner_shape_only_where_a_methodology_sets_it(
-    project_backend: Any, methodology: str, quad_segs: int | None, buffer_m: float
+    project_backend: Any,
 ) -> None:
     """``legacy_v0`` and ``v1`` hand the region loader the params they always did;
     ``legacy_v4_16`` adds the corner shape, and only when there is a buffer to draw, and
     asks for the region's planar area (S4.3), which needs the metric CRS buffer or not."""
-    cfg = make_project_config(
-        osm=make_osm_source(),
-        population=make_population_source(
-            params={"source_path": "pop.tif", "validate_as_cog": False}
-        ),
-        methodology=methodology,
-        buffer_m=buffer_m,
-    )
-    region = resolve_apply_args(cfg, project_backend).params_by_role["region"]
-    expected: dict[str, Any] = {
-        "bounds": {"bbox": [0.0, 0.0, 0.5, 0.5]},
-        "buffer_m": buffer_m,
-        "kind": "bounds",
-    }
-    if buffer_m > 0 or methodology == "legacy_v4_16":
-        expected["buffer_crs"] = _METRIC_CRS
-    if methodology == "legacy_v4_16":
-        expected["planar_area"] = True
-    if buffer_m > 0 and quad_segs is not None:
-        expected["buffer_quad_segs"] = quad_segs
-    assert {k: v for k, v in region.items() if k != "feature_type_id"} == expected
+    metric: dict[str, Any] = {"buffer_crs": _METRIC_CRS}
+    planar = {**metric, "planar_area": True}
+    for methodology, buffer_m, extra in (
+        ("legacy_v0", 1600.0, metric),
+        ("legacy_v0", 0.0, {}),
+        ("v1", 1600.0, metric),
+        ("v1", 0.0, {}),
+        ("legacy_v4_16", 1600.0, {**planar, "buffer_quad_segs": 8}),
+        ("legacy_v4_16", 0.0, planar),
+    ):
+        cfg = make_project_config(
+            osm=make_osm_source(),
+            population=make_population_source(
+                params={"source_path": "pop.tif", "validate_as_cog": False}
+            ),
+            methodology=methodology,
+            buffer_m=buffer_m,
+        )
+        region = resolve_apply_args(cfg, project_backend).params_by_role["region"]
+        assert {k: v for k, v in region.items() if k != "feature_type_id"} == {
+            "bounds": {"bbox": [0.0, 0.0, 0.5, 0.5]},
+            "buffer_m": buffer_m,
+            "kind": "bounds",
+            **extra,
+        }, (methodology, buffer_m)

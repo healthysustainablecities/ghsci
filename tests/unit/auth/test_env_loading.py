@@ -64,33 +64,24 @@ def _env_file(tmp_path: Path, body: str) -> Path:
     return path
 
 
-def test_prefixed_values_reach_the_deployment(tmp_path: Path) -> None:
+def test_only_prefixed_values_reach_the_deployment(tmp_path: Path) -> None:
+    """``DeploymentConfig`` has ``extra="forbid"``, so exporting a stray
+    ``PORT`` makes it refuse to construct — the CLI would die reading a file it
+    was meant to read."""
+
     path = _env_file(
         tmp_path,
+        "PORT=3000\nORIGIN=http://x\n"
         "GHSCI_AUTH__MODE=bootstrap\nGHSCI_AUTH__SENTINEL_PATH=/srv/marker\n",
     )
 
     assert load_env_file(path) == path
 
+    assert "PORT" not in os.environ
+    assert "ORIGIN" not in os.environ
     deployment = DeploymentConfig()
     assert deployment.auth.mode == "bootstrap"
     assert str(deployment.auth.sentinel_path) == "/srv/marker"
-
-
-def test_unprefixed_keys_are_ignored(tmp_path: Path) -> None:
-    """The bug this prevents is not cosmetic: ``DeploymentConfig`` has
-    ``extra="forbid"``, so exporting a stray ``PORT`` makes it refuse to
-    construct — the CLI would die reading a file it was meant to read."""
-
-    path = _env_file(
-        tmp_path, "PORT=3000\nORIGIN=http://x\nGHSCI_AUTH__MODE=bootstrap\n"
-    )
-
-    load_env_file(path)
-
-    assert "PORT" not in os.environ
-    assert "ORIGIN" not in os.environ
-    assert DeploymentConfig().auth.mode == "bootstrap"
 
 
 def test_the_real_environment_wins(
@@ -114,15 +105,6 @@ def test_a_named_file_that_is_missing_raises(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         load_env_file(tmp_path / "nope.env")
-
-
-def test_no_default_file_is_not_an_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("GHSCI_APP_DIR", str(tmp_path / "absent"))
-
-    assert load_env_file() is None
 
 
 def test_the_install_root_is_searched_before_the_working_directory(

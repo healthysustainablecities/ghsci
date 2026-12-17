@@ -31,28 +31,27 @@ describe('PreferencesStore', () => {
 		expect(stored().layers.region).toEqual({ size: 4, color: '#abcdef' });
 	});
 
-	it('setZoomScaling toggles and persists', () => {
+	it('setZoomScaling and setPalette persist', () => {
 		store = new PreferencesStore();
 		store.setZoomScaling(false);
 		expect(store.prefs.zoomScaling).toBe(false);
 		expect(stored().zoomScaling).toBe(false);
 		store.setZoomScaling(true);
 		expect(stored().zoomScaling).toBe(true);
-	});
-
-	it('setPalette persists the choropleth palette id', () => {
-		store = new PreferencesStore();
 		store.setPalette('magma');
 		expect(store.prefs.palette).toBe('magma');
 		expect(stored().palette).toBe('magma');
 	});
 
-	it('defaults palette to viridis for a stored blob without one, and carries an explicit one', () => {
+	it('loads a current-shape blob, and defaults palette to viridis without one', () => {
 		localStorage.setItem(KEY, JSON.stringify({ zoomScaling: true, layers: {} }));
 		expect(new PreferencesStore().prefs.palette).toBe('viridis');
 
-		localStorage.setItem(KEY, JSON.stringify({ zoomScaling: true, palette: 'magma', layers: {} }));
-		expect(new PreferencesStore().prefs.palette).toBe('magma');
+		const layers = { region: { size: 4, color: '#abcdef' } };
+		localStorage.setItem(KEY, JSON.stringify({ zoomScaling: true, palette: 'magma', layers }));
+		const { prefs } = new PreferencesStore();
+		expect(prefs.palette).toBe('magma');
+		expect(plain(prefs.layers)).toEqual(layers);
 	});
 
 	it('resetLayer reverts one layer, reset() reverts everything', () => {
@@ -88,14 +87,5 @@ describe('PreferencesStore', () => {
 		});
 		// no legacy global keys leak into the model
 		expect('lineWidth' in store.prefs).toBe(false);
-	});
-
-	it('loads a current-shape blob unchanged', () => {
-		localStorage.setItem(
-			KEY,
-			JSON.stringify({ zoomScaling: true, layers: { region: { size: 4, color: '#abcdef' } } })
-		);
-		store = new PreferencesStore();
-		expect(plain(store.prefs.layers.region)).toEqual({ size: 4, color: '#abcdef' });
 	});
 });

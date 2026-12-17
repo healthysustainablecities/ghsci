@@ -84,7 +84,7 @@ def _invite_member(admin: TestClient, member: TestClient) -> str:
     return str(accepted["id"])
 
 
-def test_disabling_a_user_401s_their_next_request(
+def test_disabling_a_user_ends_their_session_and_their_sign_in_only(
     admin: TestClient,
     member: TestClient,
     app_root: Path,
@@ -107,40 +107,15 @@ def test_disabling_a_user_401s_their_next_request(
     assert member.get("/api/v1/projects").status_code == 401
     assert member.get("/api/v1/auth/me").status_code == 401
 
-
-def test_a_disabled_user_cannot_sign_back_in(
-    admin: TestClient,
-    member: TestClient,
-    app_root: Path,
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """They still know the password; that must stop being enough."""
-
-    _sign_in_admin(admin, app_root, capsys, monkeypatch)
-    member_id = _invite_member(admin, member)
-    admin.patch(f"/api/v1/admin/users/{member_id}", json={"status": "disabled"})
+    # They still know the password; that must stop being enough.
     member.cookies.clear()
-
     attempt = member.post(
         "/api/v1/auth/login",
         json={"email": "mem@x.it", "password": DEFAULT_PASSWORD},
     )
-
     assert attempt.status_code == 401
 
-
-def test_disabling_one_user_leaves_the_others_alone(
-    admin: TestClient,
-    member: TestClient,
-    app_root: Path,
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _sign_in_admin(admin, app_root, capsys, monkeypatch)
-    member_id = _invite_member(admin, member)
-    admin.patch(f"/api/v1/admin/users/{member_id}", json={"status": "disabled"})
-
+    # And nobody else is touched.
     assert admin.get("/api/v1/auth/me").status_code == 200
 
 

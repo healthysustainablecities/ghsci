@@ -45,9 +45,8 @@ def test_preflight_rejects_owner_and_accepts_restricted_catalog_access(
             assert not failures(report, restricted=True, postgres_major=None)
 
 
-@pytest.mark.parametrize("table", PARTITIONED_TABLES)
 def test_migration_closes_existing_and_default_partition_grants(
-    tmp_path: Path, table: str
+    tmp_path: Path,
 ) -> None:
     with open_backend("postgres", tmp_path) as backend:
         project = open_project(backend)
@@ -60,10 +59,14 @@ def test_migration_closes_existing_and_default_partition_grants(
         with connections.connection() as conn:
             # Simulate the historical default grants, without changing any
             # applied migration or ledger entry.
-            names = (
-                partition_name(table, project.project_id),
-                f"{table}_unassigned",
-            )
+            names = [
+                name
+                for table in PARTITIONED_TABLES
+                for name in (
+                    partition_name(table, project.project_id),
+                    f"{table}_unassigned",
+                )
+            ]
             for name in names:
                 relation = sql.Identifier(connections.names["curated"], name)
                 conn.execute(sql.SQL("GRANT ALL ON {} TO ghsci_app").format(relation))
@@ -74,7 +77,7 @@ def test_migration_closes_existing_and_default_partition_grants(
                 assert not conn.execute(
                     "SELECT has_table_privilege('ghsci_app', %s, 'SELECT,INSERT,UPDATE,DELETE')",
                     (relation,),
-                ).fetchone()[0]
+                ).fetchone()[0], name
 
 
 @pytest.mark.parametrize("principal", [None, "not-the-owner"])

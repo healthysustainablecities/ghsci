@@ -117,35 +117,13 @@ def _population(project_backend: Any) -> dict[str, float | None]:
 def test_returning_to_an_earlier_source_restores_its_population(
     backends: tuple[Any, Any, ProjectId, SqliteControlPlane], tmp_path: Path
 ) -> None:
-    _, project_backend, _, _ = backends
-    source_a = write_population_raster(tmp_path / "a.tif", base=1.0, **_RASTER)
-    source_b = write_population_raster(tmp_path / "b.tif", base=5000.0, **_RASTER)
+    """The store holds A's population again, and the Data page names A's file.
 
-    _apply(backends, source_a, tmp_path / "scratch-1")
-    first = _population(project_backend)
-    assert first and all(v is not None for v in first.values())
-
-    _apply(backends, source_b, tmp_path / "scratch-2")
-    second = _population(project_backend)
-    assert set(second) == set(first), "same lattice whatever the source"
-    assert second != first, "fixture must give the two sources different values"
-
-    _apply(backends, source_a, tmp_path / "scratch-3")
-    third = _population(project_backend)
-
-    # THE gate: back on source A, the grid holds A's population again — not B's.
-    assert third == first
-
-
-@pytest.mark.integration
-def test_the_data_page_describes_the_source_the_store_holds_after_a_return_trip(
-    backends: tuple[Any, Any, ProjectId, SqliteControlPlane], tmp_path: Path
-) -> None:
-    """The Data page lists the assets of the run that most recently settled for each
-    source. A reused run is never re-completed by a no-op reuse, so after A -> B -> A
-    the newest settled run was B's: the page kept naming B's file, sha256, citation and
-    vintage for A's data. The runner now re-completes a reused run whenever it writes
-    the store from it again (here, because B had overwritten it)."""
+    The page lists the assets of the run that most recently settled for each
+    source. A reused run is never re-completed by a no-op reuse, so after
+    A -> B -> A the newest settled run was B's: the page kept naming B's file,
+    sha256, citation and vintage for A's data. The runner now re-completes a
+    reused run whenever it writes the store from it again."""
     from ghsci.api.routes.assets import _current_rows
 
     _, project_backend, _, _ = backends
@@ -163,12 +141,21 @@ def test_the_data_page_describes_the_source_the_store_holds_after_a_return_trip(
         return {Path(row.storage_uri).name for row in _current_rows(listed, runs)}
 
     _apply(backends, source_a, tmp_path / "scratch-1")
+    first = _population(project_backend)
+    assert first and all(v is not None for v in first.values())
     assert "a.tif" in current_files()
+
     _apply(backends, source_b, tmp_path / "scratch-2")
+    second = _population(project_backend)
+    assert set(second) == set(first), "same lattice whatever the source"
+    assert second != first, "fixture must give the two sources different values"
     assert "b.tif" in current_files() and "a.tif" not in current_files()
 
     _apply(backends, source_a, tmp_path / "scratch-3")
+    third = _population(project_backend)
 
+    # THE gate: back on source A, the grid holds A's population again — not B's.
+    assert third == first
     assert "a.tif" in current_files() and "b.tif" not in current_files()
 
 

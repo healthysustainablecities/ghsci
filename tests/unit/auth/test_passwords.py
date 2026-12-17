@@ -50,13 +50,8 @@ def test_nfc_runs_before_the_bounds() -> None:
     assert validate_new_password(decomposed) == validate_new_password(composed)
 
 
-def test_blocklisted_password_rejected() -> None:
-    # In the vendored xato-net top-100k and ≥15 chars.
-    with pytest.raises(PasswordPolicyError, match="commonly used"):
-        validate_new_password("123456789987654321")
-
-
 def test_blocklist_check_casefolds() -> None:
+    # In the vendored xato-net top-100k and ≥15 chars, in lower case.
     with pytest.raises(PasswordPolicyError, match="commonly used"):
         validate_new_password("Mailcreated5240".upper())
 

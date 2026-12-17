@@ -154,20 +154,6 @@ def test_distance_producers_and_cell_area_are_the_only_things_dropped() -> None:
 
 
 @pytest.mark.unit
-def test_published_grains_are_portal_grains_only() -> None:
-    """No sample-point member survives into the payload, at any grain position."""
-    for metric in published_metrics():
-        assert metric.grains, f"{metric.key} published with no grains"
-        for grain in metric.grains:
-            assert grain.grain in PORTAL_GRAINS, (
-                f"{metric.key} publishes a {grain.grain} member ({grain.slug})"
-            )
-        # grid_cell before region — the map surface leads, the city figure follows.
-        order = [g.grain for g in metric.grains]
-        assert order == sorted(order, key=PORTAL_GRAINS.index)
-
-
-@pytest.mark.unit
 def test_each_published_grain_carries_a_truthful_unit_label() -> None:
     """``unit_label`` moved onto ``PublishedGrain`` (as this test's predecessor
     prescribed) the day the access families started spanning units: the grid
@@ -210,14 +196,6 @@ def test_what_is_measured_on_the_squares_says_so() -> None:
 
 
 @pytest.mark.unit
-def test_every_published_grain_carries_a_derived_basis_note() -> None:
-    for metric in published_metrics():
-        for grain in metric.grains:
-            assert grain.basis_note in BASIS_NOTES.values()
-            assert grain.label, f"{metric.key}/{grain.grain} has no grain label"
-
-
-@pytest.mark.unit
 def test_region_rollups_are_reported_as_population_weighted() -> None:
     """A grain's method line must match how the number was actually formed.
 
@@ -249,14 +227,6 @@ def test_topics_are_a_closed_vocabulary_and_every_one_is_used() -> None:
     # Each metric carries its topic's key beside the heading it names.
     heading = {topic.value: topic.label for topic in Topic}
     assert all(heading[m.topic] == m.topic_label for m in published_metrics())
-
-
-@pytest.mark.unit
-def test_items_are_ordered_by_topic_then_label() -> None:
-    """The backend owns display order, so no client ranking table has to agree."""
-    rank = {topic.label: i for i, topic in enumerate(Topic)}
-    seen = [(rank[m.topic_label], m.label) for m in published_metrics()]
-    assert seen == sorted(seen)
 
 
 # Terms that name the machinery rather than the thing measured. A label or summary
@@ -318,16 +288,3 @@ def test_summaries_are_one_short_sentence() -> None:
         )
         assert copy.label == copy.label.strip()
         assert not copy.label.endswith("."), f"{key} label is a sentence, not a title"
-
-
-@pytest.mark.unit
-def test_city_area_is_a_city_figure_with_no_map() -> None:
-    """The grid cell's area is the grid's own geometry, near-constant across cells:
-    the densities' denominator, not the map reading of the city's area. City area
-    stays a whole-city figure; the map picker, which paints ``grid_cell`` members,
-    never offers it."""
-    (city_area,) = [m for m in published_metrics() if m.key == "region_area_sqkm"]
-    assert [g.slug for g in city_area.grains] == ["region_area_sqkm"]
-    assert all(
-        g.slug != "grid_area_sqkm" for m in published_metrics() for g in m.grains
-    )

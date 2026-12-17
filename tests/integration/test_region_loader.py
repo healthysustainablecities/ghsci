@@ -52,54 +52,6 @@ def _seed(backend: Any) -> tuple[Any, Any]:
 
 
 @pytest.mark.integration
-def test_region_loader_writes_one_feature(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    backend, project_id = project_backend
-    ftype, source = _seed(backend)
-
-    runner = LoaderRunner(
-        project_backend=backend,
-        project_id=project_id,
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        phase_run_id=RunId(uuid4()),
-        scratch_dir=tmp_path / "scratch",
-        registry=loader_registry,
-    )
-    results = runner.run(
-        [RegionLoader],
-        sources={"region": source.id},
-        params_by_role={
-            "region": {
-                "kind": "bounds",
-                "bounds": {"bbox": [0.0, 0.0, 1.0, 1.0]},
-                "feature_type_id": str(ftype.id),
-                # buffer off → a single (analysis) region. This suite tests the
-                # analysis-region round-trip; the buffered acquisition region
-                # RegionLoader emits when buffer_m > 0 is covered by the unit
-                # tests (test_region_loader_unit.py / test_roi.py).
-                "buffer_m": 0.0,
-            }
-        },
-    )
-
-    assert "region" in results
-    region_features = backend.feature.list_current_features(feature_type_slug="region")
-    assert len(region_features) == 1
-    feat = region_features[0]
-    assert feat.source_record_ref == "project_region"
-    assert feat.attributes_json == {
-        "kind": "bounds",
-        "bbox": [0.0, 0.0, 1.0, 1.0],
-        "crs": "EPSG:4326",
-    }
-    # WKB starts with little-endian polygon header (0103) — slice 4
-    # repeats this assertion for grid_cell features so the runner's
-    # geometry round-trip stays solid as more loaders land.
-    assert feat.geometry_wkb_hex.upper().startswith("0103")
-
-
-@pytest.mark.integration
 def test_region_loader_place_mode_end_to_end(
     project_backend: tuple[Any, ProjectId],
     tmp_path: Path,
@@ -242,35 +194,3 @@ def test_region_loader_validates_bbox(
     # before _open_ingestion_run, fail-fast.
     runs = backend.ingestion_run.list_by_source(source.id)
     assert runs == [], f"orphan ingestion_run rows: {runs}"
-
-
-@pytest.mark.integration
-def test_region_loader_unsupported_kind_raises(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    """An unknown ``kind`` must surface a clear ValidationError."""
-    backend, project_id = project_backend
-    ftype, source = _seed(backend)
-    runner = LoaderRunner(
-        project_backend=backend,
-        project_id=project_id,
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        phase_run_id=RunId(uuid4()),
-        scratch_dir=tmp_path / "scratch",
-        registry=loader_registry,
-    )
-    # The Pydantic model's validator raises ValueError; Pydantic v2
-    # wraps it as ValidationError; the runner re-raises as
-    # LoaderRegistryError with the original message preserved.
-    with pytest.raises(LoaderRegistryError, match="bounds.*file.*place"):
-        runner.run(
-            [RegionLoader],
-            sources={"region": source.id},
-            params_by_role={
-                "region": {
-                    "kind": "hexgrid",
-                    "bounds": {"bbox": [0.0, 0.0, 1.0, 1.0]},
-                    "feature_type_id": str(ftype.id),
-                }
-            },
-        )

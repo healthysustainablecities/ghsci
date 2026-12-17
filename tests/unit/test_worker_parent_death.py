@@ -26,27 +26,14 @@ def _raising_exit(captured: dict[str, int]):
 
 
 @pytest.mark.unit
-def test_watchdog_exits_on_eof(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Closing the write end ⇒ the read end sees EOF ⇒ os._exit(_EXIT_ORPHANED).
-    read_fd, write_fd = os.pipe()
-    captured: dict[str, int] = {}
-    monkeypatch.setattr(worker.os, "_exit", _raising_exit(captured))
-    os.close(write_fd)  # parent "dies" → EOF on read_fd
-    try:
-        with pytest.raises(SystemExit):
-            worker._watch_liveness_and_exit(read_fd)
-    finally:
-        os.close(read_fd)
-    assert captured["code"] == worker._EXIT_ORPHANED
-
-
-@pytest.mark.unit
 def test_watchdog_ignores_a_written_byte_then_exits_on_eof(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A byte on the pipe is a no-op (the loop continues); EOF after it still exits.
+    # A byte on the pipe is a no-op (the loop continues). Closing the write end
+    # (the parent "dies") is EOF on the read end => os._exit(_EXIT_ORPHANED).
     read_fd, write_fd = os.pipe()
-    monkeypatch.setattr(worker.os, "_exit", _raising_exit({}))
+    captured: dict[str, int] = {}
+    monkeypatch.setattr(worker.os, "_exit", _raising_exit(captured))
     os.write(write_fd, b"x")
     os.close(write_fd)
     try:
@@ -54,6 +41,7 @@ def test_watchdog_ignores_a_written_byte_then_exits_on_eof(
             worker._watch_liveness_and_exit(read_fd)
     finally:
         os.close(read_fd)
+    assert captured["code"] == worker._EXIT_ORPHANED
 
 
 @pytest.mark.unit

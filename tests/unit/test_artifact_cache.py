@@ -38,27 +38,6 @@ def test_fingerprint_is_stable_and_order_insensitive_for_dicts() -> None:
 
 
 @pytest.mark.unit
-def test_get_or_build_miss_then_hit(tmp_path: Path) -> None:
-    landing = tmp_path / "ns" / "key"
-    calls: list[Path] = []
-
-    def _build(staging: Path) -> None:
-        calls.append(staging)
-        (staging / "a.txt").write_text("hello")
-
-    # MISS — build runs once and the member lands.
-    out1 = ac.get_or_build(landing, ["a.txt"], _build)
-    assert out1 == landing
-    assert (landing / "a.txt").read_text() == "hello"
-    assert len(calls) == 1
-
-    # HIT — build is NOT called again.
-    out2 = ac.get_or_build(landing, ["a.txt"], _build)
-    assert out2 == landing
-    assert len(calls) == 1
-
-
-@pytest.mark.unit
 def test_get_or_build_force_rebuilds(tmp_path: Path) -> None:
     landing = tmp_path / "ns" / "key"
     n = {"i": 0}

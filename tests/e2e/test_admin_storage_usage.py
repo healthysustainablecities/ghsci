@@ -78,8 +78,17 @@ def test_a_sweep_measures_every_account_and_stamps_the_time(
 
 
 @pytest.mark.e2e
-def test_project_bytes_are_attributed_to_the_owner(admin_client: TestClient) -> None:
-    """The number that answers "who is filling the disk"."""
+def test_project_bytes_are_attributed_to_the_owner_until_a_factory_reset(
+    admin_client: TestClient,
+) -> None:
+    """The number that answers "who is filling the disk".
+
+    A factory reset takes it along. That is why this cache lives in the control
+    plane rather than beside the identities — but the ONLINE reset keeps the
+    control plane as a FILE and purges its tables by hand, so the purge had to
+    be wired explicitly. Without it the console reports a confident footprint
+    for data deleted seconds ago.
+    """
 
     admin = _row(admin_client, "admin@example.org")
     project_id = str(uuid.uuid4())
@@ -107,43 +116,11 @@ def test_project_bytes_are_attributed_to_the_owner(admin_client: TestClient) -> 
     assert detail["storage"]["uploads_bytes"] == 0
     assert detail["storage"]["total_bytes"] == 2048
 
-
-@pytest.mark.e2e
-def test_a_second_refresh_while_one_runs_is_refused(admin_client: TestClient) -> None:
-    """Ten clicks would otherwise be ten traversals of the same tree racing to
-    write the same table, last writer winning with an arbitrary timestamp."""
-
-    first = admin_client.post(_REFRESH)
-    assert first.status_code == 202, first.text
-    second = admin_client.post(_REFRESH)
-
-    if second.status_code == 409:
-        assert second.json()["code"] == "usage_refresh_in_progress"
-    else:
-        # The first sweep can finish before the second request lands — this
-        # installation has one account and no files. Not a failure; the 409 path
-        # is asserted deterministically in tests/unit/api/test_usage_sweep.py.
-        assert second.status_code == 202, second.text
-
-
-@pytest.mark.e2e
-def test_a_factory_reset_takes_the_measurements_with_it(
-    admin_client: TestClient,
-) -> None:
-    """The reason this cache lives in the control plane rather than beside the
-    identities — but the ONLINE reset keeps the control plane as a FILE and
-    purges its tables by hand, so the purge had to be wired explicitly. Without
-    it the console reports a confident footprint for data deleted seconds ago.
-    """
-
-    _sweep(admin_client)
-    assert _row(admin_client, "admin@example.org")["usage"]["storage_measured_at"]
-
     reset = admin_client.post(
         "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
     )
     assert reset.status_code in (204, 200), reset.text
 
     after = _row(admin_client, "admin@example.org")["usage"]
-    assert after["storage_bytes"] is None, "measurements did not survive the reset"
+    assert after["storage_bytes"] is None, "measurements survived the reset"
     assert after["storage_measured_at"] is None

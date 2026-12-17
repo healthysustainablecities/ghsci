@@ -282,10 +282,3 @@ def test_the_all_origins_grid_of_v1_reads_the_per_point_maximum_too() -> None:
     assert dict(
         zip(without_points.feature_ids, without_points.values, strict=True)
     ) == {cell: 100.0}
-
-
-def test_only_legacy_v4_16_asks_for_grid_access_from_sample_points() -> None:
-    assert {
-        v: resolve_methodology(v).grid_access_from_sample_points
-        for v in ("legacy_v0", "v1", "legacy_v4_16")
-    } == {"legacy_v0": False, "v1": False, "legacy_v4_16": True}

@@ -12,7 +12,7 @@ produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: OsmLoaderParams
 parameters_fields:
-  [aoi_bbox, fetch_timeout_seconds, keep_all_tags, osm_extract_source, sidecar_timeout_seconds, source_path, tags_filter]
+  [aoi_bbox, fetch_timeout_seconds, keep_all_tags, osm_extract_source, reuse_cached_extract_max_age_days, sidecar_timeout_seconds, source_path, tags_filter]
 expectation_set: OsmExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_records, expected_min_relationships, expected_source_crs]
@@ -55,6 +55,7 @@ Standardized parquet *is* its deliverable.
 | `osm_extract_source` | `str` | `Geofabrik` | — | Mode B extract provider — `"Geofabrik"`, `"BBBike"`, `"OSMfr"`, or `"any"` (smallest covering extract across all providers). Default `"Geofabrik"` for reproducibility (daily snapshots with MD5 sidecars); `"OSMfr"` often downloads less in Europe (finer granularity) but has no MD5 sidecar; `"any"` is byte-optimal but provider-nondeterministic. |
 | `fetch_timeout_seconds` | `float` | `600.0` | — | HTTP timeout for the auto-fetch PBF download (10 minutes). |
 | `sidecar_timeout_seconds` | `float` | `30.0` | — | HTTP timeout for the lightweight `.md5` sidecar GET + HEAD fallback used by auto-fetch fingerprinting. |
+| `reuse_cached_extract_max_age_days` | `float` | `15.0` | `>= 0` | Auto-fetch: when a new AOI resolves to an extract already in the cache (downloaded for another project), reuse that snapshot if it was downloaded at most this many days ago instead of downloading the provider's current one. `0` disables. Ignored by "check for updates" and "Refresh sources". |
 
 The loader has two fetch modes. **Mode A** (operator-supplied): set
 `source_path` to a local PBF (e.g. an uploaded extract). **Mode B** (AOI

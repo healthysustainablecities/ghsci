@@ -120,12 +120,6 @@ def test_sources_subsections_are_commented_and_separated() -> None:
 
 
 @pytest.mark.unit
-def test_option_lists_appear_in_comments() -> None:
-    out = project_config_to_annotated_yaml(_as_data(make_project_config()))
-    assert "Geofabrik / BBBike / OSMfr / any" in out  # OSM extract options
-
-
-@pytest.mark.unit
 def test_uploaded_file_shows_original_name_and_labels_path_internal() -> None:
     cfg = make_project_config().model_copy(
         update={

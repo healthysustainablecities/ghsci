@@ -55,72 +55,46 @@ def _stage(
 
 
 def test_owner_can_stage_their_own_upload(uploads: Path, tmp_path: Path) -> None:
+    """Also under an odd spelling: refusing a legitimate but non-normalised
+    path would push users toward disabling the sandbox."""
+
     mine = _file(uploads / "u" / _OWNER_A, "mine.gpkg")
-    staged, digest = _stage(str(mine), uploads, _OWNER_A, tmp_path / "staging")
-    assert Path(staged).exists() and digest
+    for spelling in (str(mine), f"{uploads}/u/{_OWNER_A}/./{mine.name}"):
+        staged, digest = _stage(spelling, uploads, _OWNER_A, tmp_path / "staging")
+        assert Path(staged).exists() and digest
 
 
-def test_another_users_path_is_refused(uploads: Path, tmp_path: Path) -> None:
-    """The headline case: A uploads a boundary, B pastes the returned path."""
+@pytest.mark.parametrize(
+    "case",
+    ["another_user", "legacy_flat", "traversal", "symlink", "symlinked_directory"],
+)
+def test_a_path_outside_the_owner_root_is_refused(
+    case: str, uploads: Path, tmp_path: Path
+) -> None:
+    """The headline case: A uploads a boundary, B pastes the returned path.
+
+    Pre-cutover files sit in the flat root: under a per-user root they resolve
+    only through the owner+project catalog (§6.1a), never merely because they
+    are 'under uploads'. The validator walks component by component with
+    O_NOFOLLOW, so a link planted inside A's own root cannot redirect the read
+    into B's."""
 
     theirs = _file(uploads / "u" / _OWNER_B, "theirs.gpkg")
-    with pytest.raises(UnresolvableConfigError):
-        _stage(str(theirs), uploads, _OWNER_A, tmp_path / "staging")
-
-
-def test_a_legacy_flat_path_is_refused(uploads: Path, tmp_path: Path) -> None:
-    """Pre-cutover files sit in the flat root. Under a per-user root they are
-    outside the sandbox, so they resolve only through the owner+project
-    catalog (§6.1a) — never merely because they are 'under uploads'."""
-
     legacy = _file(uploads, "legacy.gpkg")
-    with pytest.raises(UnresolvableConfigError):
-        _stage(str(legacy), uploads, _OWNER_A, tmp_path / "staging")
-
-
-def test_traversal_out_of_the_owner_root_is_refused(
-    uploads: Path, tmp_path: Path
-) -> None:
-    theirs = _file(uploads / "u" / _OWNER_B, "theirs.gpkg")
-    traversal = f"{uploads}/u/{_OWNER_A}/../{_OWNER_B}/{theirs.name}"
-    with pytest.raises(UnresolvableConfigError):
-        _stage(traversal, uploads, _OWNER_A, tmp_path / "staging")
-
-
-def test_symlink_pointing_out_of_the_owner_root_is_refused(
-    uploads: Path, tmp_path: Path
-) -> None:
-    """The validator walks component-by-component with O_NOFOLLOW, so a
-    symlink planted inside A's own root cannot redirect the read into B's."""
-
-    theirs = _file(uploads / "u" / _OWNER_B, "theirs.gpkg")
     link = uploads / "u" / _OWNER_A / "shortcut.gpkg"
     os.symlink(theirs, link)
-    with pytest.raises(UnresolvableConfigError):
-        _stage(str(link), uploads, _OWNER_A, tmp_path / "staging")
-
-
-def test_symlinked_directory_component_is_refused(
-    uploads: Path, tmp_path: Path
-) -> None:
-    _file(uploads / "u" / _OWNER_B, "theirs.gpkg")
     link_dir = uploads / "u" / _OWNER_A / "peek"
-    os.symlink(uploads / "u" / _OWNER_B, link_dir)
+    os.symlink(theirs.parent, link_dir)
+    path = {
+        "another_user": str(theirs),
+        "legacy_flat": str(legacy),
+        "traversal": f"{uploads}/u/{_OWNER_A}/../{_OWNER_B}/{theirs.name}",
+        "symlink": str(link),
+        "symlinked_directory": str(link_dir / theirs.name),
+    }[case]
+
     with pytest.raises(UnresolvableConfigError):
-        _stage(str(link_dir / "theirs.gpkg"), uploads, _OWNER_A, tmp_path / "staging")
-
-
-def test_non_normalized_spelling_of_ones_own_path_still_works(
-    uploads: Path, tmp_path: Path
-) -> None:
-    """Canonicalization must not be so strict that a legitimate but oddly
-    spelled path is refused — that would push users toward disabling the
-    sandbox."""
-
-    mine = _file(uploads / "u" / _OWNER_A, "mine.gpkg")
-    odd = f"{uploads}/u/{_OWNER_A}/./{mine.name}"
-    staged, _ = _stage(odd, uploads, _OWNER_A, tmp_path / "staging")
-    assert Path(staged).exists()
+        _stage(path, uploads, _OWNER_A, tmp_path / "staging")
 
 
 def test_disabled_mode_keeps_the_legacy_flat_root(

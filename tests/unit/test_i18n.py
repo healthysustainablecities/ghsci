@@ -16,9 +16,6 @@ from ghsci.i18n import SHIPPED, Catalogue, fallback_chain
 pytestmark = pytest.mark.unit
 
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
-# Legacy defects in phrases only the Earth Engine templates print: the
-# translation drops or renames the placeholder. Kept verbatim from legacy.
-_LEGACY_PLACEHOLDER_DEFECTS = {"land_surface_temperature"}
 
 
 @pytest.mark.parametrize(
@@ -99,7 +96,7 @@ def test_shipped_languages_have_every_key_and_placeholder(tag: str) -> None:
         if set(_PLACEHOLDER.findall(json.dumps(text)))
         != set(_PLACEHOLDER.findall(json.dumps(other[key])))
     }
-    assert differ <= _LEGACY_PLACEHOLDER_DEFECTS, sorted(differ)
+    assert not differ, sorted(differ)
 
 
 def test_csv_round_trip_is_byte_identical(

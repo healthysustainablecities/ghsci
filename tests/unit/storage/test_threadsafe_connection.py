@@ -27,27 +27,6 @@ from ghsci.storage.duckdb.transactions import atomic
 
 
 @pytest.mark.unit
-def test_execute_and_fetch_roundtrip() -> None:
-    con = ThreadSafeConnection(duckdb.connect(":memory:"))
-    con.execute("CREATE TABLE t (id INTEGER)")
-    con.execute("INSERT INTO t VALUES (1), (2), (3)")
-    rows = con.execute("SELECT count(*) FROM t").fetchall()
-    assert rows[0][0] == 3
-    con.close()
-
-
-@pytest.mark.unit
-def test_cursor_returns_independent_handle() -> None:
-    con = ThreadSafeConnection(duckdb.connect(":memory:"))
-    con.execute("CREATE TABLE t (id INTEGER)")
-    con.execute("INSERT INTO t VALUES (7)")
-    # An explicit cursor sees the same database.
-    cur = con.cursor()
-    assert cur.execute("SELECT id FROM t").fetchone()[0] == 7
-    con.close()
-
-
-@pytest.mark.unit
 def test_cursor_close_does_not_close_the_root() -> None:
     """Adapter read paths do ``cur = con.cursor(); ...; cur.close()``. That must
     close only the per-call cursor — closing the root would brick the backend

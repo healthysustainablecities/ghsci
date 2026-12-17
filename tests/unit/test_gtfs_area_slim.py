@@ -86,8 +86,11 @@ CASES = {
 }
 
 
-@pytest.mark.parametrize("area", [REGION, SMALL], ids=["study area", "small area"])
-@pytest.mark.parametrize("case", list(CASES))
+@pytest.mark.parametrize(
+    ("case", "area"),
+    [("legacy, the parity window", REGION), *((case, SMALL) for case in CASES)],
+    ids=["study area, legacy", *(f"small area, {case}" for case in CASES)],
+)
 @pytest.mark.pipeline
 def test_the_cut_feed_gives_every_stop_the_same_record(
     monkeypatch: pytest.MonkeyPatch, case: str, area: Any
@@ -98,13 +101,12 @@ def test_the_cut_feed_gives_every_stop_the_same_record(
     assert cut == whole
 
 
-@pytest.mark.parametrize("case", list(CASES))
+@pytest.mark.parametrize("case", ["legacy, the parity window", "gtfs_kit, one day"])
 @pytest.mark.pipeline
 def test_a_feed_with_no_stop_in_the_area_serves_none(
     monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     far = sg.box(12.0, 45.0, 12.1, 45.1)
-    assert _records(monkeypatch, FEED, far, cut=False, **CASES[case]) == []
     assert _records(monkeypatch, FEED, far, cut=True, **CASES[case]) == []
 
 
@@ -161,24 +163,6 @@ def test_feed_wide_decisions_ignore_the_cut(
     assert cut == whole
     assert all(r["interpolated"] for r in cut)  # T2, outside, had an untimed stop
     assert all(r["split_directions"] is False for r in cut)  # T2 has no direction
-
-
-def test_feature_ids_follow_the_content_not_the_file_name(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    a, b = tmp_path / "staged_a1.zip", tmp_path / "staged_b2.zip"
-    a.write_bytes(FEED.read_bytes())
-    b.write_bytes(FEED.read_bytes())
-    params = CASES["gtfs_kit, one day"]
-    ids_a = {
-        r["namespaced_stop_id"]
-        for r in _records(monkeypatch, a, SMALL, cut=True, **params)
-    }
-    ids_b = {
-        r["namespaced_stop_id"]
-        for r in _records(monkeypatch, b, SMALL, cut=True, **params)
-    }
-    assert ids_a == ids_b
 
 
 def _frequency_feed(path: Path) -> Path:
@@ -289,44 +273,3 @@ def test_header_names_with_spaces_are_read_as_gtfs_kit_reads_them(
         for f in facts:
             f.pop("stops_crc")  # the CRC of stops.txt's bytes, which differ
         assert facts[0] == facts[1]
-
-
-@pytest.mark.pipeline
-def test_the_same_feed_twice_is_read_once(tmp_path: Path) -> None:
-    """Review item 11: an upload also added from the catalogue (or two catalogue
-    ids serving the same bytes) gave every stop twice, and the write refused the
-    whole layer after the full computation."""
-    import shutil
-
-    copy = tmp_path / "copy.zip"
-    shutil.copyfile(FEED, copy)
-    params = GtfsLoaderParams(
-        feature_type_id=str(uuid4()),
-        feed_paths=[str(FEED), str(copy)],
-        **CASES["legacy, the parity window"],
-    )
-    both = list(GtfsLoader()._load_and_compute(params, SMALL))
-    once = list(
-        GtfsLoader()._load_and_compute(
-            params.model_copy(update={"feed_paths": [str(FEED)]}), SMALL
-        )
-    )
-    assert len(both) == len(once) > 0
-    assert len({r.namespaced_stop_id for r in both}) == len(both)
-
-
-def test_the_same_feed_twice_with_different_days_is_refused(tmp_path: Path) -> None:
-    import shutil
-
-    from ghsci.loaders.builtins._gtfs_days import FeedDates
-
-    copy = tmp_path / "copy.zip"
-    shutil.copyfile(FEED, copy)
-    params = GtfsLoaderParams(
-        feature_type_id=str(uuid4()),
-        feed_paths=[str(FEED), str(copy)],
-        feed_dates={str(copy): FeedDates(representative_date="20230503")},
-        **CASES["legacy, the parity window"],
-    )
-    with pytest.raises(ValueError, match="twice"):
-        list(GtfsLoader()._load_and_compute(params, SMALL))

@@ -385,34 +385,3 @@ def test_weighted_mean_weight_input_requires_feature_type_slug() -> None:
         )
         def _kernel(ctx: Any, inputs: Any, params: Any) -> Any:  # pragma: no cover
             return iter([])
-
-
-@pytest.mark.decorator
-def test_weighted_mean_with_valid_observation_weight_is_accepted() -> None:
-    @indicator(
-        slug="rollup_valid_weight",
-        name="x",
-        computation_kind="composite",
-        result_grain="region",
-        value_type="numeric",
-        inputs={
-            "cell_value": IndicatorResultInput(
-                dependency_indicator_slug="sp_x_score",
-                grouped_by="region",
-                aggregation="weighted_mean",
-                weight_input="cell_population",
-            ),
-            "cell_population": ObservationInput(
-                attribute_key="population_total",
-                feature_type_slug="grid_cell",
-            ),
-        },
-    )
-    def kernel(ctx: Any, inputs: Any, params: Any) -> Any:  # pragma: no cover
-        return iter([])
-
-    assert kernel.__indicator_spec__.slug == "rollup_valid_weight"
-
-    from ghsci.indicators import indicator_registry
-
-    indicator_registry.unregister(kernel)

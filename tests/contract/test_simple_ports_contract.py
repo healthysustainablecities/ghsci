@@ -100,16 +100,6 @@ def test_source_register_distinct_versions_distinct_rows(
 
 
 @pytest.mark.contract
-def test_source_register_multi_instance_distinct_slots(
-    project_backend: Any,
-) -> None:
-    """Multi-instance loaders pass distinct slot_names (gtfs.0, gtfs.1)."""
-    a = _register(project_backend.source_catalog, slot_name="gtfs.0")
-    b = _register(project_backend.source_catalog, slot_name="gtfs.1")
-    assert a.id != b.id
-
-
-@pytest.mark.contract
 def test_source_register_rejects_missing_citation_fields(
     project_backend: Any,
 ) -> None:

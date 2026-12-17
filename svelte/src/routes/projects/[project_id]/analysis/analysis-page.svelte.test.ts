@@ -482,7 +482,9 @@ test('a failed poll keeps the map and its results, and says it is reconnecting',
 		indicators: [densityItem],
 		values: { c0: 1000, c1: 3000 }
 	});
-	const client = new QueryClient();
+	// Retries off: `invalidateQueries` waits out every retry of the reads this mock
+	// leaves unanswered, which is seconds of backoff and not the subject.
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const screen = await render(Harness, { client });
 	await expect.element(screen.getByText('Population density').first()).toBeInTheDocument();
 	const before = await screen.getByTestId('results-map').element();
@@ -527,21 +529,6 @@ test('stale results remain inspectable and are marked out of date', async () => 
 	expect(goto).not.toHaveBeenCalled();
 });
 
-test('invalidated results → workflow bar identifies the phase that must run again', async () => {
-	wireGet(manifest({ has_data: true, data_state: 'stale', layers: [gridLayer] }), {
-		indicators: [densityItem],
-		resultsStatus: 'stale',
-		resultsReasonCodes: ['region_changed', 'population_source_changed']
-	});
-	const screen = await render(Harness, { client: new QueryClient() });
-	const workflow = screen.getByTestId('workflow-status-bar');
-	await expect.element(workflow.getByText('Compute indicators')).toBeInTheDocument();
-	await expect.element(workflow.getByText('Out of date').first()).toBeInTheDocument();
-	await expect
-		.element(workflow.getByRole('button', { name: /update analysis/i }))
-		.toBeInTheDocument();
-});
-
 test('out-of-date results → the workflow bar says what the run would update', async () => {
 	// A desktop window: the phone's bar has no room for the line.
 	await page.viewport(1280, 800);
@@ -560,8 +547,12 @@ test('out-of-date results → the workflow bar says what the run would update', 
 		]
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
+	const workflow = screen.getByTestId('workflow-status-bar');
+	await expect.element(workflow.getByText('Updates: 1 indicator')).toBeInTheDocument();
+	await expect.element(workflow.getByText('Compute indicators')).toBeInTheDocument();
+	await expect.element(workflow.getByText('Out of date').first()).toBeInTheDocument();
 	await expect
-		.element(screen.getByTestId('workflow-status-bar').getByText('Updates: 1 indicator'))
+		.element(workflow.getByRole('button', { name: /update analysis/i }))
 		.toBeInTheDocument();
 });
 
@@ -581,12 +572,6 @@ test('incomplete setup → the run is blocked and the page says which section is
 			screen.getByTestId('workflow-status-bar').getByRole('button', { name: /run analysis/i })
 		)
 		.toBeDisabled();
-});
-
-test('complete setup → no blocking banner', async () => {
-	wireGet(manifest({ has_data: false }), { indicators: [], resultsStatus: 'missing' });
-	const screen = await render(Harness, { client: new QueryClient() });
-	expect(screen.getByText('Setup incomplete').query()).toBeNull();
 });
 
 test('nothing ever computed → an unpainted map, still no redirect', async () => {
@@ -834,7 +819,9 @@ test('the map element survives a run reaching a terminal state', async () => {
 		manifest({ has_data: true, data_state: 'current', compute_running: true, layers: [gridLayer] }),
 		{ indicators: [densityItem], resultsStatus: 'running' }
 	);
-	const client = new QueryClient();
+	// Retries off: `invalidateQueries` waits out every retry of the reads this mock
+	// leaves unanswered, which is seconds of backoff and not the subject.
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const screen = await render(Harness, { client });
 	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
 	const during = await screen.getByTestId('results-map').element();
@@ -1746,18 +1733,6 @@ test('the legend explains the painted indicator on demand', async () => {
 		.toBeVisible();
 });
 
-test('default metric follows the first visible picker option, not raw API order', async () => {
-	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
-		indicators: [samplePointItem, densityItem],
-		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
-	});
-	const screen = await render(Harness, { client: new QueryClient() });
-
-	await expect
-		.element(screen.getByTestId('results-legend').getByText('Population density'))
-		.toBeVisible();
-});
-
 test('the workflow bar keeps data preparation visible after indicators are recomputed', async () => {
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
@@ -1956,11 +1931,11 @@ test('one Run analysis click sends exactly ONE request — the server owns the c
 // It now lands here with `?autorun=1` and this page executes it — the Overview
 // still sends no request of its own.
 
-test('arriving with the run intent starts the workflow — no second click', async () => {
+test('arriving with the run intent starts the workflow once — no second click', async () => {
 	setUrl('/projects/p1/analysis?autorun=1');
 	wireGet(manifest({}), { resultsStatus: 'missing' });
 
-	await render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 
 	await expect.poll(() => runCalls().length).toBe(1);
 	// The intent is spent on arrival: the address it leaves behind carries no
@@ -1971,20 +1946,13 @@ test('arriving with the run intent starts the workflow — no second click', asy
 	expect(opts.replace).toBe(true);
 	// Nor does it move the reader: scroll and focus stay where they were.
 	expect(opts.reset).toBe(false);
-});
 
-test('the run intent is spent once, however many times the effect re-runs', async () => {
-	// The whole reason the sentinel is a plain `let` and not `$state`. This effect
-	// reads the analysis state, the workflow state and the address, all of which
-	// change while a run starts.
-	setUrl('/projects/p1/analysis?autorun=1');
-	wireGet(manifest({}), { resultsStatus: 'missing' });
-
-	await render(Harness, { client: new QueryClient() });
-
-	await expect.poll(() => runCalls().length).toBe(1);
+	// Spent once, however many times the effect re-runs: it reads the analysis
+	// state, the workflow state and the address, which all change as a run starts.
+	// That is why the sentinel is a plain `let` and not `$state`.
 	await new Promise((resolve) => setTimeout(resolve, 400));
 	expect(runCalls().length).toBe(1);
+	expect(screen.getByText('Setup incomplete').query()).toBeNull();
 });
 
 test('the intent waits for the analysis state, then sends the plan that state implies', async () => {

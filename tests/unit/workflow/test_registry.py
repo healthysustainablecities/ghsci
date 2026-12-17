@@ -74,7 +74,8 @@ def test_wiring_an_implementation_makes_a_phase_available() -> None:
 
 
 def test_descendants_are_the_invalidation_closure() -> None:
-    """Publishing a phase marks exactly these stale (ADR §22)."""
+    """Publishing a phase marks exactly these stale (ADR §22): transitive, as
+    reports depend on indicators and not on data preparation."""
     registry = build_default_registry()
     assert registry.descendants("data_preparation") == (
         "indicator_computation",
@@ -99,16 +100,6 @@ def test_live_and_pinned_descendants_agree() -> None:
         )
 
 
-def test_descendants_are_transitive_not_just_direct() -> None:
-    """report_generation depends on indicators, not on data preparation.
-
-    A direct-dependants implementation would return only indicators for data
-    preparation and silently leave a stale report looking current.
-    """
-    registry = build_default_registry()
-    assert "report_generation" in registry.descendants("data_preparation")
-
-
 def test_prerequisites_are_transitive_and_ordered() -> None:
     registry = build_default_registry()
     assert registry.prerequisites("report_generation") == (
@@ -126,59 +117,47 @@ def test_unknown_phase_raises() -> None:
 # --- Validation ------------------------------------------------------
 
 
-def test_duplicate_keys_are_rejected() -> None:
-    with pytest.raises(RegistryError, match="duplicate"):
-        PhaseRegistry.build([_phase("a", 100), _phase("a", 200)])
+def _bare(**fields: Any) -> PhaseDefinition:
+    return PhaseDefinition(
+        key="a", version=1, display_name="A", display_order=100, **fields
+    )
 
 
-def test_unknown_dependency_is_rejected() -> None:
-    with pytest.raises(RegistryError, match="unknown phase"):
-        PhaseRegistry.build([_phase("a", 100, depends_on=("ghost",))])
-
-
-def test_a_phase_ordered_before_its_dependency_is_rejected() -> None:
-    with pytest.raises(RegistryError, match="not a DAG"):
-        PhaseRegistry.build([_phase("a", 300), _phase("b", 100, depends_on=("a",))])
-
-
-def test_a_cycle_is_rejected() -> None:
-    """Caught by the ordering rule, which is why there is no separate check:
-    a cycle would need display_order to increase all the way back to itself."""
-    with pytest.raises(RegistryError, match="not a DAG"):
-        PhaseRegistry.build(
+@pytest.mark.parametrize(
+    ("phases", "match"),
+    [
+        ([_phase("a", 100), _phase("a", 200)], "duplicate"),
+        ([_phase("a", 100, depends_on=("ghost",))], "unknown phase"),
+        ([_phase("a", 300), _phase("b", 100, depends_on=("a",))], "not a DAG"),
+        # A cycle needs display_order to rise all the way back to itself, so
+        # the ordering rule catches it and there is no separate check.
+        (
             [
                 _phase("a", 100, depends_on=("b",)),
                 _phase("b", 200, depends_on=("a",)),
-            ]
-        )
-
-
-def test_equal_display_orders_between_dependent_phases_are_rejected() -> None:
-    with pytest.raises(RegistryError, match="not a DAG"):
-        PhaseRegistry.build([_phase("a", 100), _phase("b", 100, depends_on=("a",))])
-
-
-def test_an_available_phase_must_have_every_callable() -> None:
-    with pytest.raises(RegistryError, match="missing"):
-        PhaseRegistry.build(
-            [PhaseDefinition(key="a", version=1, display_name="A", display_order=100)]
-        )
-
-
-def test_an_unavailable_phase_must_explain_itself() -> None:
-    """The reason is user-facing; an empty one shows a blank row."""
-    with pytest.raises(RegistryError, match="must state a reason"):
-        PhaseRegistry.build(
-            [
-                PhaseDefinition(
-                    key="a",
-                    version=1,
-                    display_name="A",
-                    display_order=100,
-                    available=False,
-                )
-            ]
-        )
+            ],
+            "not a DAG",
+        ),
+        ([_phase("a", 100), _phase("b", 100, depends_on=("a",))], "not a DAG"),
+        ([_bare()], "missing"),
+        # The reason is user-facing; an empty one shows a blank row.
+        ([_bare(available=False)], "must state a reason"),
+    ],
+    ids=[
+        "duplicate_key",
+        "unknown_dependency",
+        "before_its_dependency",
+        "cycle",
+        "equal_order",
+        "available_without_callables",
+        "unavailable_without_reason",
+    ],
+)
+def test_a_malformed_registry_is_rejected(
+    phases: list[PhaseDefinition], match: str
+) -> None:
+    with pytest.raises(RegistryError, match=match):
+        PhaseRegistry.build(phases)
 
 
 def test_phases_are_ordered_by_display_order_not_input_order() -> None:

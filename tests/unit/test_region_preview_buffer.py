@@ -45,16 +45,11 @@ def test_preview_returns_real_boundary_and_buffer_when_buffered() -> None:
 
 
 @pytest.mark.unit
-def test_preview_has_no_buffer_when_buffer_zero() -> None:
-    summary = preview_region(_request(0.0), geocoder=None, deployment=None)
-    assert summary.geometry_geojson is not None
-    assert summary.buffer_geojson is None
-
-
-@pytest.mark.unit
 def test_preview_estimates_grid_cells_and_stays_quiet_under_the_ceiling() -> None:
     # ~14×13 km at the default 100 m grain: ~20k cells, well under 250k.
     summary = preview_region(_request(0.0), geocoder=None, deployment=None)
+    assert summary.geometry_geojson is not None
+    assert summary.buffer_geojson is None  # nothing to buffer
     assert summary.estimated_grid_cells is not None
     assert 10_000 < summary.estimated_grid_cells < 40_000
     assert summary.grid_cell_warning is None

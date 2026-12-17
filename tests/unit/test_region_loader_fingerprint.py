@@ -100,57 +100,36 @@ def test_missing_region_file_raises(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_bounds_fingerprint_is_stable_and_bbox_sensitive() -> None:
-    base = {
-        "kind": "bounds",
-        "bounds": {"bbox": [-15.5, 28.0, -15.3, 28.2], "crs": "EPSG:4326"},
-        "feature_type_id": "00000000-0000-0000-0000-000000000001",
-    }
-    fp1 = RegionLoader.source_fingerprint(base)
-    # Stable across calls (no file read, never raises).
-    assert fp1 == RegionLoader.source_fingerprint(base)
-    # A different bbox yields a different fingerprint.
-    shifted = {
-        **base,
-        "bounds": {"bbox": [-15.6, 28.0, -15.3, 28.2], "crs": "EPSG:4326"},
-    }
-    assert RegionLoader.source_fingerprint(shifted) != fp1
-
-
-@pytest.mark.unit
-def test_wkt_and_geojson_fingerprints_are_geometry_sensitive() -> None:
-    wkt = {
-        "kind": "wkt",
-        "wkt": {
-            "wkt": "POLYGON((0 0,1 0,1 1,0 1,0 0))",
-            "crs": "EPSG:4326",
-        },
-        "feature_type_id": "00000000-0000-0000-0000-000000000001",
-    }
-    geojson = {
-        "kind": "geojson",
-        "geojson": {
-            "geojson": {
-                "type": "Polygon",
-                "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
+@pytest.mark.parametrize(
+    ("kind", "spec", "moved"),
+    [
+        ("bounds", {"bbox": [0, 0, 1, 1]}, {"bbox": [0, 0, 2, 1]}),
+        (
+            "wkt",
+            {"wkt": "POLYGON((0 0,1 0,1 1,0 1,0 0))"},
+            {"wkt": "POLYGON((0 0,2 0,2 2,0 2,0 0))"},
+        ),
+        (
+            "geojson",
+            {"geojson": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1]]]}},
+            {"geojson": {"type": "Polygon", "coordinates": [[[0, 0], [2, 0], [2, 2]]]}},
+        ),
+    ],
+)
+def test_an_inline_region_fingerprint_is_stable_and_geometry_sensitive(
+    kind: str, spec: dict, moved: dict
+) -> None:
+    def fingerprint(value: dict) -> str | None:
+        return RegionLoader.source_fingerprint(
+            {
+                "kind": kind,
+                kind: value,
+                "feature_type_id": "00000000-0000-0000-0000-000000000001",
             }
-        },
-        "feature_type_id": "00000000-0000-0000-0000-000000000001",
-    }
-    shifted_wkt = {
-        **wkt,
-        "wkt": {
-            "wkt": "POLYGON((0 0,2 0,2 2,0 2,0 0))",
-            "crs": "EPSG:4326",
-        },
-    }
-    assert RegionLoader.source_fingerprint(wkt) == RegionLoader.source_fingerprint(wkt)
-    assert RegionLoader.source_fingerprint(geojson) == RegionLoader.source_fingerprint(
-        geojson
-    )
-    assert RegionLoader.source_fingerprint(
-        shifted_wkt
-    ) != RegionLoader.source_fingerprint(wkt)
+        )
+
+    assert fingerprint(spec) is not None
+    assert fingerprint(spec) == fingerprint(spec) != fingerprint(moved)
 
 
 @pytest.mark.unit

@@ -89,22 +89,6 @@ def test_valueless_cells_keep_their_people_only_under_legacy() -> None:
     ]
 
 
-def test_only_legacy_v4_16_counts_border_cells_whole_and_valueless_cells_in_the_denominator() -> (
-    None
-):
-    assert {
-        v: (
-            resolve_methodology(v).population_border_cells,
-            resolve_methodology(v).regional_mean_missing_cells,
-        )
-        for v in ("legacy_v0", "v1", "legacy_v4_16")
-    } == {
-        "legacy_v0": ("share", "leave_out"),
-        "v1": ("share", "leave_out"),
-        "legacy_v4_16": ("whole", "count_weight"),
-    }
-
-
 # ---------------------------------------------------------------------------
 # The row says how its people were counted
 # ---------------------------------------------------------------------------

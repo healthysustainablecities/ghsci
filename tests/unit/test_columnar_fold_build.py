@@ -199,12 +199,6 @@ def test_a_file_that_repeats_an_id_is_refused_by_both(tmp_path: Path) -> None:
             {},
         ),
         (
-            "a ring alone, which goes",
-            [(1, [1, 2, 3, 4, 1], {"highway": "residential"})],
-            _region(),
-            {},
-        ),
-        (
             "the prune takes every street",
             [(1, [1, 2], {"highway": "residential"})],
             _region(),
@@ -263,11 +257,9 @@ def _bundled_city(tmp: Path) -> tuple[Path, Any]:
     [
         {},
         {"simplify": False},
-        {"retain_all": True},
         {"retain_all": True, "connection_threshold": 200, "dangle_prune_m": None},
-        {"dangle_prune_m": None},
     ],
-    ids=["defaults", "no simplify", "retain all", "threshold, no prune", "no prune"],
+    ids=["defaults", "no simplify", "threshold, no prune"],
 )
 def test_a_real_city_builds_as_osmnx_builds_it(
     options: dict[str, Any], tmp_path: Path

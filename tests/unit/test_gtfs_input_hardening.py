@@ -43,7 +43,6 @@ from pydantic import ValidationError
 
 from ghsci.loaders import _download
 from ghsci.loaders.builtins._gtfs_days import (
-    RouteFilter,
     anchor,
     days_of_entries,
     feed_profile,
@@ -62,7 +61,6 @@ from ghsci.loaders.taxonomies.gtfs_vocab import (
     DAYS_OF_WEEK,
     WEEKDAYS,
     TimeOfDayWindow,
-    base_route_type,
 )
 from ghsci.storage.errors import UnresolvableConfigError
 from tests.unit.test_gtfs_loader import _make_ctx, _make_region_upstream
@@ -280,17 +278,6 @@ OUT_OF_RANGE = {
         calendar=[], calendar_dates=[["W", "99991231", "1"]]
     ),
 }
-
-
-@pytest.mark.parametrize("calendars", OUT_OF_RANGE.values(), ids=OUT_OF_RANGE.keys())
-def test_a_calendar_outside_1900_2199_has_no_day_to_pick(
-    tmp_path: Path, calendars: dict[str, Any]
-) -> None:
-    feed = _zip(tmp_path / "f.zip", _files(EVERY_10, **calendars))
-    around = anchor(2026, 45.0)
-    profile = feed_profile(feed, around)
-    assert profile == {}
-    assert pick_days([profile], WEEKDAYS, around).per_feed == [None]
 
 
 def test_a_calendar_row_from_year_1_runs_on_the_days_read(tmp_path: Path) -> None:
@@ -559,7 +546,10 @@ def test_stop_times_written_with_three_digit_hours_are_read_as_their_hours(
     and counted none of them."""
     times = [_clock(7 * 60 + 10 * i) for i in range(12)]
     plain = _zip(tmp_path / "plain.zip", _files(times))
-    zeroed = _zip(tmp_path / "zeroed.zip", _files(["0" + t for t in times]))
+    zeroed = _zip(
+        tmp_path / "zeroed.zip",
+        _files(["0" * (1 + i % 2) + t for i, t in enumerate(times)]),
+    )
     window = {"time_window": {"start": "07:00:00", "end": "19:00:00"}}
     records = _records(zeroed, **window, **model)
     assert records == _records(plain, **window, **model)
@@ -671,33 +661,6 @@ def test_random_time_strings_are_measured_or_refused_with_a_code(
     event("stops" if records else "no stop")
 
 
-@given(
-    minutes=st.lists(st.integers(0, 30 * 60), min_size=2, max_size=8),
-    zeros=st.lists(st.integers(0, 2), min_size=10, max_size=10),
-    model=st.sampled_from(MODELS),
-)
-@pytest.mark.pipeline
-def test_leading_zeros_beyond_two_digits_change_no_measurement(
-    minutes: list[int], zeros: list[int], model: dict[str, Any]
-) -> None:
-    """The same feed and window, with zeros written before some of their hours."""
-    times = [_clock(m) for m in minutes]
-    window = ("07:00:00", "19:00:00")
-    with tempfile.TemporaryDirectory() as tmp:
-        plain = _zip(Path(tmp) / "plain.zip", _files(times))
-        zeroed = _zip(
-            Path(tmp) / "zeroed.zip",
-            _files(["0" * z + t for z, t in zip(zeros, times, strict=False)]),
-        )
-        bounds = [
-            {"start": window[0], "end": window[1]},
-            {"start": "0" * zeros[-2] + window[0], "end": "0" * zeros[-1] + window[1]},
-        ]
-        assert _records(zeroed, time_window=bounds[1], **model) == _records(
-            plain, time_window=bounds[0], **model
-        )
-
-
 # ---------------------------------------------------------------------
 # A feed listed twice.
 # ---------------------------------------------------------------------
@@ -742,6 +705,18 @@ def test_a_zip_of_feeds_beside_one_of_its_feeds_measures_that_feed_once(
     assert sorted(ids) == sorted(_ids([nested]))
 
 
+def test_one_feed_under_two_file_names_is_measured_once(tmp_path: Path) -> None:
+    """Review item 11: an upload also added from the catalogue gave every stop twice,
+    and the write refused the whole layer after the full computation. A stop's id
+    follows the feed's content, not the name it was staged under."""
+    _, inner = _zip_of_feeds(tmp_path)
+    copy = tmp_path / "copy.zip"
+    copy.write_bytes(inner.read_bytes())
+    ids = _ids([inner, copy])
+    assert len(ids) == len(set(ids)) == 2
+    assert ids == _ids([inner]) == _ids([copy])
+
+
 def test_a_zip_of_feeds_holding_one_feed_twice_measures_it_once(
     tmp_path: Path,
 ) -> None:
@@ -753,15 +728,19 @@ def test_a_zip_of_feeds_holding_one_feed_twice_measures_it_once(
     assert sorted(_ids([twice])) == sorted(_ids([inner]))
 
 
-def test_a_zip_of_feeds_beside_one_of_its_feeds_on_other_days_is_refused(
-    tmp_path: Path,
+@pytest.mark.parametrize("beside", ["a zip holding it", "a copy of it"])
+def test_one_feed_listed_twice_on_other_days_is_refused(
+    tmp_path: Path, beside: str
 ) -> None:
     from ghsci.loaders.builtins._gtfs_days import FeedDates
 
-    nested, inner = _zip_of_feeds(tmp_path)
+    other, inner = _zip_of_feeds(tmp_path)
+    if beside == "a copy of it":
+        other = tmp_path / "copy.zip"
+        other.write_bytes(inner.read_bytes())
     with pytest.raises(GtfsSameFeedTwice) as raised:
         _ids(
-            [nested, inner],
+            [other, inner],
             feed_dates={str(inner): FeedDates(representative_date="20260505")},
         )
     assert raised.value.error_code == "gtfs_service_day_invalid"
@@ -810,37 +789,6 @@ def test_one_feed_added_twice_on_the_same_days_is_measured_on_them() -> None:
 # ---------------------------------------------------------------------
 # Extended route types.
 # ---------------------------------------------------------------------
-
-
-def test_the_extended_table_has_suburban_rail_metro_underground_and_monorail() -> None:
-    """Google's extended route types: 300 suburban railway, 400-404 urban railway
-    (metro, underground), 405 monorail, 500 metro, 600 underground."""
-    assert [base_route_type(t) for t in (300, 400, 401, 402, 403, 404)] == [
-        2,
-        1,
-        1,
-        1,
-        1,
-        1,
-    ]
-    assert [base_route_type(t) for t in (405, 500, 600)] == [12, 1, 1]
-
-
-def test_a_v1_filter_reads_the_completed_table() -> None:
-    routes = [
-        ("sub", 300, None),
-        ("mono", 405, None),
-        ("m", 500, None),
-        ("u", 600, None),
-    ]
-
-    def kept(*types: int) -> set[str]:
-        return RouteFilter(frozenset(types), base_mode=True).route_ids(routes, [])
-
-    assert kept(1) == {"m", "u"}
-    assert kept(2) == {"sub"}
-    assert kept(12) == {"mono"}
-    assert RouteFilter(frozenset({1, 2, 12})).route_ids(routes, []) == set()
 
 
 def test_a_calendar_too_long_is_still_refused_by_name(tmp_path: Path) -> None:

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { adminHref, adminSections, isAdminSectionActive } from './sections';
+import { adminSections, isAdminSectionActive } from './sections';
 
 const [users, invitations, accessRequests, system] = adminSections;
 
@@ -26,11 +26,5 @@ describe('which sidebar entry is current', () => {
 		expect(isAdminSectionActive(users, '/admin/access-requests')).toBe(false);
 		expect(isAdminSectionActive(users, '/admin/system')).toBe(false);
 		expect(isAdminSectionActive(invitations, '/admin')).toBe(false);
-	});
-
-	test('hrefs are unchanged', () => {
-		expect(adminHref('')).toBe('/admin');
-		expect(adminHref('invitations')).toBe('/admin/invitations');
-		expect(adminHref('system')).toBe('/admin/system');
 	});
 });

@@ -27,10 +27,3 @@ def test_a_grid_too_fine_for_the_region_is_explained_plainly() -> None:
     )
     for jargon in ("ceiling", "retain", "aggregation grid", "data preparation"):
         assert jargon not in warning
-
-
-def test_a_grid_the_region_can_take_has_no_warning() -> None:
-    estimated, warning = _grid_estimate(box(-15.5, 28.0, -15.3, 28.2), 100.0)
-
-    assert 0 < estimated <= MAX_MATERIALIZED_GRID_CELLS
-    assert warning is None

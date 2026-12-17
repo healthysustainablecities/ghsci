@@ -54,18 +54,7 @@ test('a complete setup offers the analysis, and does not command a run', async (
 	// "Go to Analysis", not "Run analysis": this link opens a page, it does not
 	// start a job, and a label that reads like a command must start one.
 	expect(document.body.textContent).not.toMatch(/run analysis/i);
-});
-
-test('the bar carries the forward direction only — back belongs to the breadcrumb', async () => {
-	// The whole point of the split. A back link re-added here would put both
-	// directions in one strip at the bottom again, which is where the only exit
-	// from settings used to be buried under a page of form.
-	const screen = await render(SettingsNextStep, {
-		projectId: 'p1',
-		readiness: readiness({ complete: true, completedRequiredCount: 4 })
-	});
-
-	await expect.element(screen.getByTestId('settings-next-step')).toBeInTheDocument();
+	// Forward only: back belongs to the breadcrumb.
 	expect(document.body.textContent).not.toMatch(/project overview/i);
 });
 

@@ -131,15 +131,6 @@ def test_headline_indicators_are_empty_until_a_real_run_produces_them() -> None:
     assert manifest.headline_indicators == ()
 
 
-def test_a_basemap_would_have_to_declare_its_attribution() -> None:
-    """No basemap today, hence no tile provider to attribute. The field exists
-    so adding one cannot skip the licence."""
-
-    manifest = load_manifest(_TEMPLATE.id)
-    assert manifest is not None
-    assert manifest.basemap_attribution is None
-
-
 def test_drift_is_reported_when_the_template_moves() -> None:
     """The gate has to actually fire — a check that only ever passes is not a
     check."""

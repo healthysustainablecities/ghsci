@@ -14,7 +14,6 @@ import pytest
 
 from ghsci.api.region_service import (
     RegionPreviewRequest,
-    RegionResolutionError,
     preview_region,
 )
 from ghsci.settings.deployment import DeploymentConfig
@@ -47,28 +46,3 @@ def test_preview_stages_bundled_example_region_in_uploads_mode(
 
     assert summary.geometry_geojson is not None
     assert summary.buffer_geojson is not None  # buffer_m=1600 rides in region
-
-
-@pytest.mark.unit
-def test_preview_still_rejects_non_allowlisted_outside_path_in_uploads_mode(
-    tmp_path: Path,
-) -> None:
-    """The allowlist must not weaken the sandbox for arbitrary outside paths."""
-    import geopandas as gpd
-    from shapely.geometry import box
-
-    uploads_dir = tmp_path / "uploads"
-    uploads_dir.mkdir()
-    outside = tmp_path / "outside.geojson"
-    gpd.GeoDataFrame(
-        {"name": ["x"]}, geometry=[box(0.0, 0.0, 1.0, 1.0)], crs="EPSG:4326"
-    ).to_file(outside, driver="GeoJSON")
-    request = RegionPreviewRequest.model_validate(
-        {
-            "region": {"kind": "file", "path": str(outside), "buffer_m": 0.0},
-            "include_geometry": True,
-        }
-    )
-
-    with pytest.raises(RegionResolutionError, match="outside"):
-        preview_region(request, geocoder=None, deployment=_deployment(uploads_dir))

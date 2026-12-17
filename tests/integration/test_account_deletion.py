@@ -210,13 +210,15 @@ def test_the_freeze_disables_and_revokes_before_anything_is_destroyed(
     auth: AuthStore,
 ) -> None:
     """`frozen` is already destructive — that is why it is the first recorded
-    state rather than `pending`."""
+    state rather than `pending`. A second delete names the same operation."""
 
     ada = _user(auth, "ada@example.org")
     _user(auth, "admin@example.org", role="admin")
     project_id = _project(backend, control, str(ada))
 
-    service.freeze(ada, email_hint="ada@example.org", actor_id=None)
+    first = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
+    second = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
+    assert first.id == second.id
 
     with auth.repository() as repo:
         assert repo.get_user(ada).status == "disabled"
@@ -225,22 +227,10 @@ def test_the_freeze_disables_and_revokes_before_anything_is_destroyed(
     # destroy.
     assert [str(p.id) for p in control.project_config.list_projects()] == [project_id]
 
-
-@pytest.mark.integration
-def test_a_login_racing_the_freeze_cannot_issue_a_session(
-    service: AccountDeletionService, auth: AuthStore
-) -> None:
-    """The auth.sqlite race the maintenance lease does not cover.
-
-    The lease drains admitted PROJECT mutations; a login already in flight is
-    an auth.sqlite operation. The check lives inside the issuing transaction,
-    so whichever side wins SQLite's write serialization wins.
-    """
-
-    ada = _user(auth, "ada@example.org")
-    _user(auth, "admin@example.org", role="admin")
-    service.freeze(ada, email_hint="ada@example.org", actor_id=None)
-
+    # The auth.sqlite race the maintenance lease does not cover. The lease
+    # drains admitted PROJECT mutations; a login already in flight is an
+    # auth.sqlite operation. The check lives inside the issuing transaction, so
+    # whichever side wins SQLite's write serialization wins.
     with auth.repository() as repo, pytest.raises(UserDeletingError):
         repo.issue_session(
             AuthSession(
@@ -279,39 +269,6 @@ def test_the_last_active_administrator_is_refused_with_nothing_destroyed(
 
 
 @pytest.mark.integration
-def test_the_captured_set_survives_a_crash_past_the_project_rows(
-    service: AccountDeletionService,
-    backend: DuckdbBackend,
-    control: SqliteControlPlane,
-    auth: AuthStore,
-) -> None:
-    """Why the set is written down at freeze time.
-
-    The identity row is what an enumeration would key off, and the projects are
-    destroyed before it. After a crash, only the captured set still knows what
-    the operation was working on.
-    """
-
-    ada = _user(auth, "ada@example.org")
-    _user(auth, "admin@example.org", role="admin")
-    project_id = _project(backend, control, str(ada))
-
-    operation = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
-    token = _claim(auth, operation.id)
-    service.advance_once(_reload(auth, operation.id), token=token)
-    with auth.repository() as repo:
-        repo.release_user_deletion(operation.id, token=token)
-
-    # The project is gone; re-enumerating would now find nothing.
-    assert service.owned_project_ids(str(ada)) == []
-    with auth.repository() as repo:
-        captured = repo.captured_projects(operation.id)
-    assert [entry.project_id for entry in captured] == [project_id]
-    assert captured[0].state == "deleted"
-    assert captured[0].project_deletion_operation_id is not None
-
-
-@pytest.mark.integration
 def test_finalization_refuses_while_a_captured_project_is_unaccounted_for(
     service: AccountDeletionService,
     backend: DuckdbBackend,
@@ -331,19 +288,6 @@ def test_finalization_refuses_while_a_captured_project_is_unaccounted_for(
     with auth.repository() as repo:
         assert repo.finalize_user_deletion(operation.id, token=token, at=_NOW) is False
         assert repo.get_user(ada).status == "disabled", "still there"
-
-
-@pytest.mark.integration
-def test_a_second_delete_returns_the_same_operation(
-    service: AccountDeletionService, auth: AuthStore
-) -> None:
-    ada = _user(auth, "ada@example.org")
-    _user(auth, "admin@example.org", role="admin")
-
-    first = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
-    second = service.freeze(ada, email_hint="ada@example.org", actor_id=None)
-
-    assert first.id == second.id
 
 
 @pytest.mark.integration
@@ -432,6 +376,10 @@ def test_a_pass_deletes_exactly_one_project(
     must not hold the only runner through three full deletions. Each is its own
     pass, recorded on its captured row, and the stage does not move until the
     set drains — which is also what lets every other queued deletion interleave.
+
+    The set is written down at freeze time because the projects are destroyed
+    before the identity row an enumeration would key off: after a crash, only
+    the captured set still knows what the operation was working on.
     """
 
     ada = _user(auth, "ada@example.org")
@@ -457,12 +405,14 @@ def test_a_pass_deletes_exactly_one_project(
         assert _reload(auth, operation.id).stage == "frozen"
 
     assert deleted_after_each_pass == [1, 2, 3]
-    assert sorted(service.owned_project_ids(str(ada))) == []
+    # Re-enumerating now finds nothing; the captured set still names all three.
+    assert service.owned_project_ids(str(ada)) == []
+    assert sorted(entry.project_id for entry in captured) == owned
+    assert all(entry.project_deletion_operation_id is not None for entry in captured)
     assert (
         sorted(str(record.id) for record in control.project_config.list_projects())
         == []
     )
-    assert owned  # the fixture really did create three
 
     # And the pass after the last one is what moves the stage on.
     _drive(service, auth, operation.id)

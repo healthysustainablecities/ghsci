@@ -40,8 +40,7 @@ function projectListSignal(callerSignal?: AbortSignal): AbortSignal {
 	return callerSignal ? AbortSignal.any([callerSignal, deadline]) : deadline;
 }
 
-/** The actual region-preview fetch. Extracted so it can be unit-tested for
- *  dedup independently of component rendering. */
+/** The actual region-preview fetch. */
 export async function fetchRegionPreview(
 	region: RegionInput,
 	options: { deriveCountryCode?: boolean } = {}

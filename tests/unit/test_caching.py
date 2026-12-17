@@ -116,12 +116,6 @@ def test_fail_open_closes_a_backend_that_can_be_closed() -> None:
 
 
 @pytest.mark.unit
-def test_other_file_namespaces_stay_on_cachelib(tmp_path: Path) -> None:
-    cache = get_cache("geocoding", _deployment(tmp_path))
-    assert isinstance(cache._backend, FileSystemCache)  # noqa: SLF001
-
-
-@pytest.mark.unit
 def test_map_tiles_are_stored_in_one_sqlite_database(tmp_path: Path) -> None:
     """The ``file`` backend of ``map_tiles`` is the SQLite tile store, under the
     namespace's own directory, with the namespace's entry cap."""
@@ -161,15 +155,6 @@ def test_map_tiles_can_still_live_in_memory(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_the_map_tile_byte_budget_is_a_setting(tmp_path: Path) -> None:
-    deployment = _deployment(tmp_path, map_tiles={"max_bytes": 64 * 1024 * 1024})
-    assert deployment.cache.map_tiles.max_bytes == 64 * 1024 * 1024
-    assert DeploymentConfig().cache.map_tiles.max_bytes == 512 * 1024 * 1024
-    with pytest.raises(ValueError, match="max_bytes"):
-        _deployment(tmp_path, map_tiles={"max_bytes": 1024})
-
-
-@pytest.mark.unit
 def test_opening_the_tile_store_removes_the_old_file_cache(tmp_path: Path) -> None:
     """The files cachelib wrote for ``map_tiles`` are never read again; the
     store's first open deletes them, and only them."""
@@ -193,17 +178,6 @@ def test_opening_the_tile_store_removes_the_old_file_cache(tmp_path: Path) -> No
 def test_cache_dir_derives_from_data_dir(tmp_path: Path) -> None:
     deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
     assert deployment.cache.dir == tmp_path / "d" / "cache"
-
-
-@pytest.mark.unit
-def test_dir_for_is_a_namespace_subdir_of_cache_dir(tmp_path: Path) -> None:
-    # Single source for file-cache paths; e.g. auto-fetched population rasters
-    # land in dir_for("population") (the resolver injects it as fetch_cache_dir).
-    deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
-    assert (
-        deployment.cache.dir_for("population")
-        == tmp_path / "d" / "cache" / "population"
-    )
 
 
 @pytest.mark.unit

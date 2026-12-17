@@ -50,16 +50,6 @@ def test_executemany_statements_are_recorded(backend: Any) -> None:
     assert metrics.db_execute_seconds > 0
 
 
-def test_pool_checkout_wait_is_attributed(backend: Any) -> None:
-    recorder = TaskPerformanceRecorder()
-    with bind_task_performance(recorder):
-        with backend._connections.connection() as conn:  # noqa: SLF001
-            conn.execute("SELECT 1")
-    metrics = recorder.snapshot()
-    # A free pool waits microseconds, not zero-by-construction.
-    assert metrics.db_wait_seconds > 0
-
-
 def test_the_health_probe_is_not_a_statement(backend: Any) -> None:
     """check=check_connection probes with execute('') at checkout; the
     recorder must not count it."""
@@ -69,3 +59,5 @@ def test_the_health_probe_is_not_a_statement(backend: Any) -> None:
             conn.execute("SELECT %s::text", (str(uuid4()),))
     metrics = recorder.snapshot()
     assert metrics.db_statement_count == 1
+    # A free pool waits microseconds, not zero-by-construction.
+    assert metrics.db_wait_seconds > 0

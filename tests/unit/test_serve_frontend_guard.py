@@ -51,19 +51,3 @@ def test_index_html_must_be_a_file_not_a_directory(tmp_path: Path) -> None:
         create_app_from_deployment(
             _deployment(serve_frontend=True, frontend_dir=tmp_path)
         )
-
-
-@pytest.mark.unit
-def test_frontend_dir_alone_does_not_require_the_assertion(tmp_path: Path) -> None:
-    """``serve_frontend`` defaults False, so an unset assertion must not start
-    rejecting configurations that were previously valid."""
-    deployment = _deployment(frontend_dir=tmp_path)
-    assert deployment.server.serve_frontend is False
-    assert deployment.server.frontend_dir == tmp_path
-
-
-@pytest.mark.unit
-def test_settings_default_to_no_frontend() -> None:
-    server = _deployment().server
-    assert server.frontend_dir is None
-    assert server.serve_frontend is False

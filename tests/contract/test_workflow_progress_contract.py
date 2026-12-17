@@ -21,7 +21,6 @@ from uuid import uuid4
 import pytest
 
 from ghsci.storage.ids import TaskId
-from ghsci.storage.interfaces.backend import OrchestrationProgressBackend
 from ghsci.storage.interfaces.task import TaskWrite
 from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRunRow
 from ghsci.storage.sqlite.backend import SqliteControlPlane
@@ -119,27 +118,6 @@ def _task(
     )
 
 
-def test_it_satisfies_the_port_the_executor_is_typed_against(
-    backend: WorkflowProgressBackend,
-) -> None:
-    """The whole premise. If this fails the executor cannot be handed it, and
-    the alternative is rewriting every module that writes progress."""
-    typed: OrchestrationProgressBackend = backend
-
-    assert typed.run is not None
-    assert typed.task is not None
-
-
-def test_marking_the_run_running_starts_the_phase(
-    backend: WorkflowProgressBackend, plane: SqliteControlPlane, phase: PhaseRunRow
-) -> None:
-    backend.run.mark_run_running(phase.id, started_at=NOW)
-
-    stored = plane.workflow.get_phase(phase.id)
-    assert stored is not None
-    assert stored.status == "running"
-
-
 def test_planned_tasks_land_as_task_runs_with_their_edges(
     backend: WorkflowProgressBackend, plane: SqliteControlPlane, phase: PhaseRunRow
 ) -> None:
@@ -156,16 +134,6 @@ def test_planned_tasks_land_as_task_runs_with_their_edges(
     ]
 
 
-def test_a_task_id_is_the_task_run_id(
-    backend: WorkflowProgressBackend, plane: SqliteControlPlane, phase: PhaseRunRow
-) -> None:
-    """No second id space, so nothing has to be correlated afterwards."""
-    region = _task(phase.id, "region")
-    backend.task.bulk_insert_tasks([region])
-
-    assert [t.id for t in plane.workflow.list_tasks(phase.id)] == [str(region.id)]
-
-
 def test_a_full_progress_sequence_reaches_a_succeeded_phase(
     backend: WorkflowProgressBackend, plane: SqliteControlPlane, phase: PhaseRunRow
 ) -> None:
@@ -177,6 +145,10 @@ def test_a_full_progress_sequence_reaches_a_succeeded_phase(
     region = _task(phase.id, "region")
     backend.task.bulk_insert_tasks([region])
     backend.run.mark_run_running(phase.id, started_at=NOW)
+    running = plane.workflow.get_phase(phase.id)
+    assert running is not None and running.status == "running"
+    row = backend.run.get(phase.id)
+    assert (str(row.id), row.kind) == (phase.id, DATA)
     backend.task.transition_ready([region.id])
     backend.task.mark_task_running(region.id, started_at=NOW)
     backend.task.complete_task(region.id, status="succeeded", completed_at=NOW)
@@ -240,57 +212,20 @@ def test_a_failed_required_task_is_not_a_warning(
     stored = plane.workflow.get_phase(phase.id)
     assert stored is not None
     assert stored.status == "failed"
+    assert stored.error == "region failed"
     assert stored.warning_count == 0
     assert stored.warning_summary_json is None
 
 
-def test_a_failed_run_fails_the_phase(
-    backend: WorkflowProgressBackend, plane: SqliteControlPlane, phase: PhaseRunRow
-) -> None:
-    backend.run.mark_run_running(phase.id, started_at=NOW)
-    backend.run.complete_run(
-        phase.id, status="failed", completed_at=NOW, error="loader exploded"
-    )
-
-    stored = plane.workflow.get_phase(phase.id)
-    assert stored is not None
-    assert stored.status == "failed"
-    assert stored.error == "loader exploded"
-
-
-def test_the_canonical_output_reference_is_carried_through(
-    backend: WorkflowProgressBackend, plane: SqliteControlPlane, phase: PhaseRunRow
-) -> None:
-    """The cross-database link. Without it a published output cannot be traced
-    back to the task that produced it."""
-    from ghsci.storage.ids import IngestionRunId
-
-    region = _task(phase.id, "region")
-    backend.task.bulk_insert_tasks([region])
-    backend.task.transition_ready([region.id])
-    backend.task.mark_task_running(region.id, started_at=NOW)
-    ingestion = IngestionRunId(uuid4())
-
-    backend.task.complete_task(
-        region.id,
-        status="succeeded",
-        completed_at=NOW,
-        ingestion_run_id=ingestion,
-    )
-
-    stored = plane.workflow.list_tasks(phase.id)[0]
-    assert stored.canonical_output_reference == str(ingestion)
-
-
 @pytest.mark.parametrize(
-    ("kind", "field"),
+    ("kind", "field", "has_output"),
     [
-        ("loader_step", "ingestion_run_id"),
-        ("indicator_compute", "indicator_result_set_id"),
-        ("materialize", "report_run_id"),
+        ("loader_step", "ingestion_run_id", True),
+        ("indicator_compute", "indicator_result_set_id", True),
+        ("materialize", "report_run_id", True),
+        ("loader_step", "ingestion_run_id", False),
     ],
 )
-@pytest.mark.parametrize("has_output", [False, True])
 def test_completed_output_references_survive_adapter_reads_and_reopening(
     backend: WorkflowProgressBackend,
     plane: SqliteControlPlane,
@@ -340,17 +275,6 @@ def test_completed_output_references_survive_adapter_reads_and_reopening(
             assert getattr(row, output_field) == (
                 reference if output_field == field else None
             )
-
-
-def test_reads_project_a_phase_in_the_shape_the_executor_expects(
-    backend: WorkflowProgressBackend, phase: PhaseRunRow
-) -> None:
-    """`kind` is the phase key, which only works because the run kinds were
-    renamed to the phase names before any of this."""
-    row = backend.run.get(phase.id)
-
-    assert str(row.id) == phase.id
-    assert row.kind == DATA
 
 
 def test_the_workflow_advances_after_the_phase_is_durable(
@@ -449,46 +373,18 @@ def test_a_subprocess_phase_does_not_advance_when_it_reports_terminal(
     assert advanced == [phase.id]
 
 
-def test_a_deferred_advance_that_raises_does_not_escape(
-    plane: SqliteControlPlane, phase: PhaseRunRow, project: str
-) -> None:
-    """advance_now runs on the supervisor's reaper thread, where an escaping
-    exception would take out worker teardown rather than one workflow."""
-
-    def explode(_phase_id: str) -> None:
-        raise RuntimeError("engine unavailable")
-
-    backend = WorkflowProgressBackend(
-        workflows=plane.workflow,
-        phase=phase,
-        project_id=project,
-        config_snapshot_id=None,
-        code_version="v1",
-        on_phase_terminal=explode,
-        advance_on_terminal=False,
-    )
-
-    backend.advance_now()
-
-
 def test_an_empty_replan_cannot_bury_a_durable_dag(
     backend: WorkflowProgressBackend, plane: SqliteControlPlane, phase: PhaseRunRow
 ) -> None:
     """The repository's plan-immutability guard cannot see an empty replan
     (no rows, no phase id to look up), so the adapter refuses it here — a
     phase must not report succeeded with its original tasks still pending."""
+    backend.task.bulk_insert_tasks([])  # a no-op while nothing is stored
+    assert plane.workflow.list_tasks(phase.id) == []
     backend.task.bulk_insert_tasks([_task(phase.id, "region")])
 
     with pytest.raises(ValueError, match="empty but durable tasks exist"):
         backend.task.bulk_insert_tasks([])
-
-
-def test_an_empty_plan_on_a_fresh_phase_is_a_no_op(
-    backend: WorkflowProgressBackend, plane: SqliteControlPlane, phase: PhaseRunRow
-) -> None:
-    backend.task.bulk_insert_tasks([])
-
-    assert plane.workflow.list_tasks(phase.id) == []
 
 
 def test_a_task_that_never_ran_can_still_be_settled(

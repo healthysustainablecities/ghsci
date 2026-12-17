@@ -229,7 +229,7 @@ def _derive(backend: Any, project_id: ProjectId, tmp_path: Path) -> CuratedWrite
 
 
 @pytest.mark.contract
-def test_emits_only_public_parks_as_aos(
+def test_only_public_parks_become_aos_and_round_trip_through_backend(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
     backend, project_id = project_backend
@@ -249,30 +249,10 @@ def test_emits_only_public_parks_as_aos(
         minx, miny, maxx, maxy = geom.bounds
         assert -180 <= minx <= 180 and -90 <= miny <= 90
 
-
-@pytest.mark.contract
-def test_public_aos_round_trip_through_backend(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    backend, project_id = project_backend
-    batch = _derive(backend, project_id, tmp_path)
     backend.apply_curated_write_batch(batch)
-
     rows = backend.feature.list_current_features(feature_type_slug="open_space")
     assert len(rows) == 2
-    for row in rows:
-        assert "area_ha" in row.attributes_json
-        assert row.attributes_json["area_ha"] > 0
-
-
-@pytest.mark.contract
-def test_deterministic_feature_ids_across_reapply(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    backend, project_id = project_backend
-    first = _derive(backend, project_id, tmp_path)
-    second = _derive(backend, project_id, tmp_path / "again")
-    assert {f.id for f in first.features} == {f.id for f in second.features}
+    assert all(row.attributes_json["area_ha"] > 0 for row in rows)
 
 
 @pytest.mark.contract
@@ -281,7 +261,8 @@ def test_bounded_reprojection_batches_preserve_open_space_output(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Crossing multiple geometry batches must not change scientific output."""
+    """Crossing multiple geometry batches must not change scientific output, and a
+    second derive of the same source gives the same feature ids."""
     import ghsci.loaders.builtins.open_space as open_space_module
 
     backend, project_id = project_backend
@@ -301,4 +282,5 @@ def test_bounded_reprojection_batches_preserve_open_space_output(
         }
 
     assert canonical(streamed) == canonical(baseline)
+    assert {f.id for f in streamed.features} == {f.id for f in baseline.features}
     assert streamed.details_json["performance"]["counts"]["source_polygons"] > 2

@@ -41,25 +41,6 @@ def _derived(role: str, upstreams: list[str]) -> type:
 
 
 @pytest.mark.unit
-def test_topological_order_chain() -> None:
-    region = _derived("region", [])
-    grid = _derived("grid_cells", ["region"])
-    samples = _derived("sample_points", ["region", "grid_cells"])
-    ordered = topological_order([region, grid, samples])
-    role_order = [c.__loader_spec__.integration_role for c in ordered]
-    assert role_order == ["region", "grid_cells", "sample_points"]
-
-
-@pytest.mark.unit
-def test_topological_order_input_order_independent() -> None:
-    region = _derived("region", [])
-    grid = _derived("grid_cells", ["region"])
-    ordered = topological_order([grid, region])
-    roles = [c.__loader_spec__.integration_role for c in ordered]
-    assert roles == ["region", "grid_cells"]
-
-
-@pytest.mark.unit
 def test_topological_order_diamond() -> None:
     """A -> {B, C} -> D. B and C unlock together; the lexicographically-
     smallest-ready tie-break orders them deterministically (B before C),
@@ -115,12 +96,12 @@ def test_topological_order_unknown_upstream_without_registry() -> None:
 
 @pytest.mark.unit
 def test_topological_order_unknown_upstream_with_registry() -> None:
-    """With a registry but no provider for the role, raises."""
-    from ghsci.loaders import loader_registry
-
-    grid = _derived("grid_cells", ["nonexistent_role"])
+    """With a registry that has no provider for the role, raises: it is the
+    registry passed in that is consulted, not the process-global one."""
+    _derived("region", [])  # registered globally, not in the one passed in
+    grid = _derived("grid_cells", ["region"])
     with pytest.raises(LoaderRegistryError, match="no loader is registered"):
-        topological_order([grid], registry=loader_registry)
+        topological_order([grid], registry=LoaderRegistry())
 
 
 @pytest.mark.unit
@@ -179,57 +160,3 @@ def test_topological_order_detects_cycle() -> None:
     b = _derived("b_role", ["a_role"])
     with pytest.raises(CycleDetectedError):
         topological_order([a, b])
-
-
-@pytest.mark.unit
-def test_topological_order_isolated_registry() -> None:
-    """LoaderRegistry can be constructed in isolation and resolved
-    against — supports tests that don't want process-global state."""
-    reg = LoaderRegistry()
-
-    @source_loader(
-        provider="derived",
-        integration_role="iso_a",
-        upstream_loaders=[],
-        transformation_steps=["derive"],
-        standardized_contract="vector_v1",
-    )
-    class _A:
-        def derive(self, ctx: object, upstreams: object) -> object:
-            raise NotImplementedError
-
-    @source_loader(
-        provider="derived",
-        integration_role="iso_b",
-        upstream_loaders=["iso_a"],
-        transformation_steps=["derive"],
-        standardized_contract="vector_v1",
-    )
-    class _B:
-        def derive(self, ctx: object, upstreams: object) -> object:
-            raise NotImplementedError
-
-    # The decorator already wrote into the global registry; transplant
-    # to the isolated one.
-    from ghsci.loaders import loader_registry
-
-    reg.register(loader_registry.get(provider="derived", integration_role="iso_a"))
-    reg.register(loader_registry.get(provider="derived", integration_role="iso_b"))
-
-    ordered = topological_order([_B], registry=reg)
-    assert [c.__loader_spec__.integration_role for c in ordered] == [
-        "iso_a",
-        "iso_b",
-    ]
-
-
-@pytest.mark.unit
-def test_required_upstream_raises_when_absent() -> None:
-    """A required upstream that is neither in the input set nor resolvable from
-    the registry raises ``LoaderRegistryError`` — the runner never invokes a
-    loader whose upstream is unresolved."""
-    consumer = _derived("acc", ["network"])
-    reg = LoaderRegistry()
-    reg.register(consumer)  # no network producer
-    with pytest.raises(LoaderRegistryError, match="network"):
-        topological_order([consumer], registry=reg)

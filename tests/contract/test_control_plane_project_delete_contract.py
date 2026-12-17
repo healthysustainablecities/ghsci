@@ -75,23 +75,12 @@ def _remaining(plane: SqliteControlPlane, project_id: str) -> dict[str, int]:
     return counts
 
 
-def test_deleting_a_project_empties_the_control_plane(
-    plane: SqliteControlPlane,
-) -> None:
-    project_id = _project(plane)
-    seed_completed_workflow(plane, project_id)
-
-    plane.project_config.delete_project_if_present(project_id)
-
-    assert _remaining(plane, project_id) == dict.fromkeys(
-        [*_CHILD_TABLES, "projects", "phase_runs", "task_runs"], 0
-    )
-
-
 def test_a_reused_output_does_not_block_deletion(plane: SqliteControlPlane) -> None:
     """The cycle. Without breaking the reuse pointer first this raises
     `FOREIGN KEY constraint failed`, and it is the ordinary shape for any
-    project whose data-preparation phase was skipped as already-current."""
+    project whose data-preparation phase was skipped as already-current.
+    A crash between tiers leaves the mirror row already gone, so the retried
+    deletion must not raise."""
 
     project_id = _project(plane)
     ids = seed_completed_workflow(plane, project_id, reuse=True)
@@ -104,11 +93,12 @@ def test_a_reused_output_does_not_block_deletion(plane: SqliteControlPlane) -> N
         == ids["output"]
     ), "fixture must actually exercise the cycle"
 
-    plane.project_config.delete_project_if_present(project_id)
+    assert plane.project_config.delete_project_if_present(project_id) is True
 
     assert _remaining(plane, project_id) == dict.fromkeys(
         [*_CHILD_TABLES, "projects", "phase_runs", "task_runs"], 0
     )
+    assert plane.project_config.delete_project_if_present(project_id) is False
 
 
 def test_another_projects_rows_survive(plane: SqliteControlPlane) -> None:
@@ -126,17 +116,6 @@ def test_another_projects_rows_survive(plane: SqliteControlPlane) -> None:
     assert survivors["projects"] == 1
     assert survivors["workflow_runs"] == 1
     assert survivors["phase_runs"] == 2
-
-
-def test_delete_if_present_is_idempotent(plane: SqliteControlPlane) -> None:
-    """Every stage of a resumable deletion re-runs cleanly. A crash between
-    tiers leaves the mirror row already gone, and the retry must not raise."""
-
-    project_id = _project(plane)
-    seed_completed_workflow(plane, project_id, reuse=True)
-
-    assert plane.project_config.delete_project_if_present(project_id) is True
-    assert plane.project_config.delete_project_if_present(project_id) is False
 
 
 def test_an_output_reused_across_projects_refuses_deletion(

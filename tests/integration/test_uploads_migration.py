@@ -105,7 +105,7 @@ def _mappings(manager: StorageManager, project_id: uuid.UUID, owner: str = ALICE
 # --- the happy path --------------------------------------------------
 
 
-def test_a_referenced_upload_is_copied_and_the_draft_rewritten(
+def test_a_referenced_upload_is_copied_and_the_draft_rewritten_once(
     deployment: DeploymentConfig, manager: StorageManager
 ) -> None:
     boundary = _flat(deployment, "boundary.gpkg")
@@ -126,6 +126,14 @@ def test_a_referenced_upload_is_copied_and_the_draft_rewritten(
     assert draft is not None
     assert str(_owner_root(deployment)) in draft["region"]["path"]
 
+    # A real cutover runs this more than once — dry-run, real, and again after
+    # fixing whatever the first pass could not attribute.
+    second = migrate(deployment)
+    assert second.ok
+    assert second.copied == []
+    # Upserted by (project, canonical path), not duplicated.
+    assert len(_mappings(manager, project_id)) == 1
+
 
 def test_a_dry_run_changes_nothing(
     deployment: DeploymentConfig, manager: StorageManager
@@ -134,30 +142,16 @@ def test_a_dry_run_changes_nothing(
 
     boundary = _flat(deployment, "boundary.gpkg")
     project_id = _project(manager, boundary)
+    _flat(deployment, "orphan.geojson")
 
     report = migrate(deployment, dry_run=True)
 
     assert report.copied and report.ok
+    assert report.superseded == [str(boundary)]
+    assert _flat_files(deployment) == ["boundary.gpkg", "orphan.geojson"]
+    assert not (Path(deployment.storage.data_dir) / QUARANTINE_DIRNAME).exists()
     assert not (_owner_root(deployment) / "boundary.gpkg").exists()
     assert _mappings(manager, project_id) == []
-
-
-def test_re_running_is_idempotent(
-    deployment: DeploymentConfig, manager: StorageManager
-) -> None:
-    """A real cutover runs this more than once — dry-run, real, and again after
-    fixing whatever the first pass could not attribute."""
-
-    boundary = _flat(deployment, "boundary.gpkg")
-    project_id = _project(manager, boundary)
-    migrate(deployment)
-
-    second = migrate(deployment)
-
-    assert second.ok
-    assert second.copied == []
-    # Upserted by (project, canonical path), not duplicated.
-    assert len(_mappings(manager, project_id)) == 1
 
 
 # --- the case a draft-only inventory loses ---------------------------
@@ -199,19 +193,21 @@ def test_a_file_referenced_only_by_a_snapshot_survives(
     assert str(old.resolve()) in catalogued
 
 
-def test_an_unreferenced_file_is_quarantined(
+def test_an_unreferenced_file_is_quarantined_and_the_flat_root_is_empty(
     deployment: DeploymentConfig, manager: StorageManager
 ) -> None:
     """Outside every worker allowlist, rather than left where a resolver might
-    one day be talked into reading it."""
+    one day be talked into reading it. `activate` refuses while any regular file
+    remains at the top level."""
 
     _project(manager, _flat(deployment, "boundary.gpkg"))
     orphan = _flat(deployment, "nobody-references-this.gpkg")
 
     report = migrate(deployment)
 
+    assert report.ok, report.render()
     assert str(orphan) in report.quarantined
-    assert not orphan.exists()
+    assert _flat_files(deployment) == []
     quarantine = Path(deployment.storage.uploads_dir).parent / QUARANTINE_DIRNAME
     assert (quarantine / orphan.name).exists()
 
@@ -256,20 +252,6 @@ def _flat_files(deployment: DeploymentConfig) -> list[str]:
     return sorted(e.name for e in root.iterdir() if e.is_file())
 
 
-def test_the_flat_root_is_empty_afterwards(
-    deployment: DeploymentConfig, manager: StorageManager
-) -> None:
-    """`activate` refuses while any regular file remains at the top level."""
-
-    _project(manager, _flat(deployment, "boundary.gpkg"))
-    _flat(deployment, "orphan.geojson")
-
-    report = migrate(deployment)
-
-    assert report.ok, report.render()
-    assert _flat_files(deployment) == []
-
-
 def test_an_original_left_by_an_earlier_run_is_retired_not_skipped_forever(
     deployment: DeploymentConfig, manager: StorageManager
 ) -> None:
@@ -297,20 +279,6 @@ def test_an_original_left_by_an_earlier_run_is_retired_not_skipped_forever(
     assert report.skipped_existing  # recognised as already migrated...
     assert _flat_files(deployment) == []  # ...and the original still retired
     assert (owner_root / "boundary.gpkg").exists()
-
-
-def test_a_dry_run_retires_nothing(
-    deployment: DeploymentConfig, manager: StorageManager
-) -> None:
-    boundary = _flat(deployment, "boundary.gpkg")
-    _project(manager, boundary)
-    _flat(deployment, "orphan.geojson")
-
-    report = migrate(deployment, dry_run=True)
-
-    assert report.superseded == [str(boundary)]
-    assert _flat_files(deployment) == ["boundary.gpkg", "orphan.geojson"]
-    assert not (Path(deployment.storage.data_dir) / QUARANTINE_DIRNAME).exists()
 
 
 def test_retiring_never_overwrites_an_existing_quarantined_file(

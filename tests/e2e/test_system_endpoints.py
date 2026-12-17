@@ -141,13 +141,14 @@ def test_capacity_is_db_independent_without_deployment(tmp_path: Path) -> None:
 
 
 @pytest.mark.e2e
-def test_clear_cache_and_scratch_return_204(tmp_path: Path) -> None:
+def test_clear_cache_scratch_and_indicator_results_return_204(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         client = TestClient(
             create_app(backend, control_plane=make_control_plane(tmp_path))
         )
         assert client.delete("/api/v1/system/cache").status_code == 204
         assert client.delete("/api/v1/system/scratch").status_code == 204
+        assert client.delete("/api/v1/system/indicator-results").status_code == 204
 
 
 @pytest.mark.e2e
@@ -176,18 +177,6 @@ def test_reset_unknown_project_returns_404(tmp_path: Path) -> None:
         resp = client.post(f"/api/v1/projects/{uuid4()}/reset")
         assert resp.status_code == 404
         assert resp.json()["code"] == "not_found"
-
-
-@pytest.mark.e2e
-def test_reset_in_flight_project_returns_409(tmp_path: Path) -> None:
-    with duckdb_backend(tmp_path) as backend:
-        pid = ProjectId(uuid4())
-        client = TestClient(_busy_app(backend, pid, tmp_path))
-        resp = client.post(f"/api/v1/projects/{pid}/reset")
-        assert resp.status_code == 409
-        assert resp.json()["code"] == "conflict"
-        # The detail names the workflow, not a generic "a run is in progress".
-        assert "workflow" in resp.json()["detail"]
 
 
 @pytest.mark.e2e
@@ -233,18 +222,11 @@ def test_curated_integrity_repair_unknown_project_returns_404(tmp_path: Path) ->
 
 
 @pytest.mark.e2e
-def test_curated_integrity_repair_in_flight_project_returns_409(
-    tmp_path: Path,
-) -> None:
-    with duckdb_backend(tmp_path) as backend:
-        pid = ProjectId(uuid4())
-        client = TestClient(_busy_app(backend, pid, tmp_path))
-        resp = client.post(f"/api/v1/projects/{pid}/curated-integrity/repair")
-        assert resp.status_code == 409
-
-
-@pytest.mark.e2e
-def test_factory_reset_without_reseed_removes_all_projects(tmp_path: Path) -> None:
+def test_factory_reset_leaves_an_empty_project_list(tmp_path: Path) -> None:
+    """Reset re-seeds nothing: the list stays empty until the next startup's
+    reconcile puts the built-in example fixture back (``create_app``, used here,
+    never runs it). The catalog is packaged code, so it survives the reset.
+    """
     with duckdb_backend(tmp_path) as backend:
         client = TestClient(
             create_app(backend, control_plane=make_control_plane(tmp_path))
@@ -256,27 +238,6 @@ def test_factory_reset_without_reseed_removes_all_projects(tmp_path: Path) -> No
             )
         assert len(client.get("/api/v1/projects").json()) == 2
 
-        resp = client.post(
-            "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
-        )
-        assert resp.status_code == 204, resp.text
-        assert client.get("/api/v1/projects").json() == []
-
-
-@pytest.mark.e2e
-def test_factory_reset_leaves_an_empty_project_list(tmp_path: Path) -> None:
-    """Reset re-seeds nothing: the list stays empty until the next startup's
-    reconcile puts the built-in example fixture back (``create_app``, used here,
-    never runs it). The catalog is packaged code, so it survives the reset.
-    """
-    with duckdb_backend(tmp_path) as backend:
-        client = TestClient(
-            create_app(backend, control_plane=make_control_plane(tmp_path))
-        )
-        client.put(
-            f"/api/v1/projects/{uuid4()}/draft?create_if_absent=true",
-            json={"name": "Turin", "codename": "turin"},
-        )
         resp = client.post(
             "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
         )
@@ -307,9 +268,20 @@ def test_factory_reset_requires_the_exact_confirmation_phrase(tmp_path: Path) ->
 
 
 @pytest.mark.e2e
-def test_system_mutations_blocked_by_in_flight_run(tmp_path: Path) -> None:
+def test_every_mutation_is_blocked_by_an_in_flight_run(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
-        client = TestClient(_busy_app(backend, ProjectId(uuid4()), tmp_path))
+        pid = ProjectId(uuid4())
+        client = TestClient(_busy_app(backend, pid, tmp_path))
+        project = f"/api/v1/projects/{pid}"
+
+        reset = client.post(f"{project}/reset")
+        assert reset.status_code == 409
+        assert reset.json()["code"] == "conflict"
+        # The detail names the workflow, not a generic "a run is in progress".
+        assert "workflow" in reset.json()["detail"]
+        assert client.post(f"{project}/curated-integrity/repair").status_code == 409
+        assert client.delete(f"{project}/indicator-results").status_code == 409
+
         # Every system-wide mutation must refuse while a workflow is live.
         assert client.delete("/api/v1/system/cache").status_code == 409
         assert client.delete("/api/v1/system/scratch").status_code == 409
@@ -380,23 +352,3 @@ def test_delete_project_indicator_results_status_codes(tmp_path: Path) -> None:
             client.delete(f"/api/v1/projects/{uuid4()}/indicator-results").status_code
             == 404
         )
-
-
-@pytest.mark.e2e
-def test_delete_project_indicator_results_in_flight_409(tmp_path: Path) -> None:
-    with duckdb_backend(tmp_path) as backend:
-        pid = ProjectId(uuid4())
-        client = TestClient(_busy_app(backend, pid, tmp_path))
-        assert (
-            client.delete(f"/api/v1/projects/{pid}/indicator-results").status_code
-            == 409
-        )
-
-
-@pytest.mark.e2e
-def test_delete_all_indicator_results_returns_204(tmp_path: Path) -> None:
-    with duckdb_backend(tmp_path) as backend:
-        client = TestClient(
-            create_app(backend, control_plane=make_control_plane(tmp_path))
-        )
-        assert client.delete("/api/v1/system/indicator-results").status_code == 204

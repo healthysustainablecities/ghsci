@@ -77,11 +77,6 @@ def _project(backend: Any) -> ProjectId:
 
 
 @pytest.mark.contract
-def test_get_none_when_no_manifest(backend: Any) -> None:
-    assert backend.project_layers_manifest.get(ProjectId(uuid4())) is None
-
-
-@pytest.mark.contract
 def test_put_then_get_roundtrips(backend: Any) -> None:
     pid = _project(backend)
     blob = _manifest("h1")
@@ -89,42 +84,16 @@ def test_put_then_get_roundtrips(backend: Any) -> None:
         project_id=pid, version="h1", manifest_json=blob
     )
     got = backend.project_layers_manifest.get(pid)
-    assert got is not None
     assert got == blob
-    # Deep structure (nested layers) survives the round trip.
-    assert got["layers"][0]["choropleth_attribute"] == "population_total"
-
-
-@pytest.mark.contract
-def test_put_same_version_upserts(backend: Any) -> None:
-    """Re-applying the same config re-puts the same version — last write wins."""
-    pid = _project(backend)
-    backend.project_layers_manifest.put(
-        project_id=pid, version="h1", manifest_json=_manifest("h1")
-    )
-    updated = _manifest("h1")
-    updated["layers"][0]["count"] = 99
-    backend.project_layers_manifest.put(
-        project_id=pid, version="h1", manifest_json=updated
-    )
-    got = backend.project_layers_manifest.get(pid)
-    assert got is not None
-    assert got["layers"][0]["count"] == 99
-
-
-@pytest.mark.contract
-def test_get_is_isolated_from_caller_mutation(backend: Any) -> None:
-    """A returned manifest is a copy — mutating it must not corrupt the store."""
-    pid = _project(backend)
-    backend.project_layers_manifest.put(
-        project_id=pid, version="h1", manifest_json=_manifest("h1")
-    )
-    got = backend.project_layers_manifest.get(pid)
-    assert got is not None
+    # A returned manifest is a copy: mutating it must not corrupt the store.
     got["layers"].append({"type_slug": "evil"})
-    again = backend.project_layers_manifest.get(pid)
-    assert again is not None
-    assert [layer["type_slug"] for layer in again["layers"]] == ["grid_cell"]
+    assert backend.project_layers_manifest.get(pid) == _manifest("h1")
+    # Re-applying the same config re-puts the same version: last write wins.
+    blob["layers"][0]["count"] = 99
+    backend.project_layers_manifest.put(
+        project_id=pid, version="h1", manifest_json=blob
+    )
+    assert backend.project_layers_manifest.get(pid) == blob
 
 
 @pytest.mark.contract

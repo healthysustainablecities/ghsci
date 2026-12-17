@@ -12,7 +12,6 @@ from ghsci.spatial.columnar_network import (
     ColumnarNetworkBuildError,
     ColumnarNetworkOptions,
     build_columnar_network,
-    semantic_network_tables_sha256,
 )
 from ghsci.storage.interfaces.osm_network import (
     OsmNetworkReadSpec,
@@ -145,19 +144,3 @@ def test_core_rejects_edge_with_missing_endpoint() -> None:
             options=ColumnarNetworkOptions(simplify=False, retain_all=True),
         )
     assert exc.value.error_code == "osm_incomplete_way_references"
-
-
-@pytest.mark.unit
-def test_semantic_hash_ignores_parallel_edge_key_labels() -> None:
-    nodes, edges = _tables()
-    result = _build(
-        nodes, edges, options=ColumnarNetworkOptions(simplify=False, retain_all=False)
-    )
-    parallel = result.edges.iloc[[0, 0]].copy().reset_index(drop=True)
-    parallel.loc[1, "length"] += 0.25
-    parallel["key"] = [0, 1]
-    relabeled = parallel.copy()
-    relabeled["key"] = [1, 0]
-    assert semantic_network_tables_sha256(
-        result.nodes, parallel
-    ) == semantic_network_tables_sha256(result.nodes, relabeled)

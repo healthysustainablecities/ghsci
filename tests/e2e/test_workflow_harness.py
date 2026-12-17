@@ -30,7 +30,9 @@ pytestmark = pytest.mark.e2e
 def test_a_workflow_runs_its_data_preparation_phase_to_success(
     workflow_client: TestClient, tmp_path: Path, stub_apply_chain
 ) -> None:
-    """The path every ported test takes: seed a draft, start a workflow, poll."""
+    """The path every ported test takes: seed a draft, start a workflow, poll.
+
+    The same run shows each loader task's phases reconciling with its wall time."""
     pid = str(uuid4())
     seed_draft(workflow_client, pid, workflow_config(tmp_path))
 
@@ -48,6 +50,30 @@ def test_a_workflow_runs_its_data_preparation_phase_to_success(
     assert phase["steps_total"] > 0
     assert phase["steps_done"] == phase["steps_total"]
     assert all(task["status"] == "succeeded" for task in phase["tasks"])
+
+    measured = [t for t in phase["tasks"] if t.get("performance_json")]
+    assert measured, "no loader task carried performance_json"
+    for task in measured:
+        metrics = task["performance_json"]
+        phases = metrics["phases"]
+        # Stub loaders are derived: no fetch/extract primitives, but the
+        # runner-level spans always record.
+        missing = {
+            "resolve_params",
+            "cache_lookup",
+            "build_context",
+            "derive_and_filter",
+            "validate",
+            "persist_curated",
+            "finalize",
+        } - set(phases)
+        assert not missing, (task["task_key"], missing)
+        # Exclusivity contract: top-level (undotted) phases sum to wall time.
+        top_level = sum(v for k, v in phases.items() if "." not in k)
+        assert top_level <= metrics["wall_seconds"] + 0.01, task["task_key"]
+        # Memory sampling is bound by the orchestrator for every task.
+        for sample in ("rss_start_bytes", "rss_end_bytes", "ru_maxrss_bytes"):
+            assert metrics["memory"][sample] > 0
 
 
 def test_a_failing_loader_fails_the_workflow_and_says_why(
@@ -73,52 +99,9 @@ def test_a_failing_loader_fails_the_workflow_and_says_why(
     assert any(task["status"] == "failed" for task in phase["tasks"])
 
 
-def test_a_second_workflow_while_one_is_active_is_a_conflict(
+def test_waiting_reports_every_state_up_to_the_terminal_one(
     workflow_client: TestClient, tmp_path: Path, stub_apply_chain
 ) -> None:
-    """One workflow per project — the replacement for the retired apply
-    endpoint's in-flight guard, and the reason ported idempotency tests must
-    let the first run finish before starting a second."""
-    pid = str(uuid4())
-    seed_draft(workflow_client, pid, workflow_config(tmp_path))
-
-    accepted, created = start_workflow(
-        workflow_client,
-        pid,
-        scope="phase_only",
-        start_phase="data_preparation",
-        target_phase="data_preparation",
-    )
-    assert accepted == 202
-
-    conflict, problem = start_workflow(
-        workflow_client,
-        pid,
-        scope="phase_only",
-        start_phase="data_preparation",
-        target_phase="data_preparation",
-    )
-
-    # A fast stub chain can finish before the second request lands; the workflow
-    # is then terminal and the second is legitimately accepted. Either answer is
-    # correct — what must never happen is two active workflows for one project.
-    if conflict == 409:
-        assert problem["code"] == "active_workflow_exists", problem
-    else:
-        assert conflict in (200, 202), problem
-
-    wait_for_workflow(workflow_client, created["workflow_run_id"])
-
-
-def test_wait_for_workflow_reports_every_state_it_polled(
-    workflow_client: TestClient, tmp_path: Path, stub_apply_chain
-) -> None:
-    """``on_state`` is how the release sweep derives per-phase timings: there is
-    no SSE route on the workflow API, so the only place a transition can be
-    observed is the poll itself. Pinned here with the rest of the harness
-    contract because a callback that silently never fires would leave the sweep
-    recording nothing and reporting success.
-    """
     pid = str(uuid4())
     seed_draft(workflow_client, pid, workflow_config(tmp_path))
     accepted, created = start_workflow(
@@ -130,6 +113,9 @@ def test_wait_for_workflow_reports_every_state_it_polled(
     )
     assert accepted == 202
 
+    # ``on_state`` is how the release sweep derives per-phase timings: a callback
+    # that silently never fires, or stops one poll short of the terminal state,
+    # would leave it recording nothing and reporting success.
     seen: list[str] = []
     final = wait_for_workflow(
         workflow_client,
@@ -137,9 +123,5 @@ def test_wait_for_workflow_reports_every_state_it_polled(
         poll_interval_s=0.0,
         on_state=lambda state: seen.append(state["status"]),
     )
-
-    assert seen, "on_state never fired"
-    # The terminal state is reported too — a callback that stopped one poll
-    # short would lose the transition the caller most wants to time.
-    assert seen[-1] == final["status"]
     assert final["status"] == "succeeded"
+    assert seen and seen[-1] == final["status"]

@@ -86,19 +86,6 @@ def test_unreadable_source_yields_no_keys_and_does_not_raise(tmp_path: Path) -> 
     assert _raster_spatial_metadata(str(tmp_path / "missing.tif")) == {}
 
 
-def test_external_file_reports_carries_the_footprint(tmp_path: Path) -> None:
-    """The report's metadata_json is spread verbatim into the file_asset row, so
-    recording here is a data change rather than a schema change."""
-    path = tmp_path / "wgs84.tif"
-    _write_raster(path, origin=(10.0, 45.0), pixel_size=0.001, crs="EPSG:4326")
-
-    (report,) = RasterGridLoader.external_file_reports({"source_path": str(path)})
-
-    assert report.format == "geotiff"
-    assert report.metadata_json["crs"] == "EPSG:4326"
-    assert len(report.metadata_json["bbox"]) == 4
-
-
 def test_external_file_reports_keeps_the_fetch_intent(tmp_path: Path) -> None:
     """Footprint keys must not displace the auto-fetch provenance already recorded."""
     path = tmp_path / "wgs84.tif"
@@ -115,8 +102,6 @@ def test_external_file_reports_keeps_the_fetch_intent(tmp_path: Path) -> None:
 
     # The product the file IS, not the year a project happened to ask for.
     assert report.metadata_json["fetch"] == resolved
+    assert report.format == "geotiff"
     assert report.metadata_json["crs"] == "EPSG:4326"
-
-
-def test_external_file_reports_without_a_source_path_reports_nothing() -> None:
-    assert RasterGridLoader.external_file_reports({}) == []
+    assert len(report.metadata_json["bbox"]) == 4

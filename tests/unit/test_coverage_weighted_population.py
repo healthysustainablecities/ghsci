@@ -23,7 +23,6 @@ from shapely.geometry import MultiPolygon, box
 from ghsci.indicators._input_fingerprint import compute_input_fingerprint
 from ghsci.indicators._input_resolver import _ResolvedInput
 from ghsci.indicators._weights import (
-    ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
     effective_population_weight,
 )
 from ghsci.indicators.registry import indicator_registry
@@ -91,6 +90,7 @@ def test_overlap_is_continuous_as_the_boundary_sweeps_across_a_cell() -> None:
     # And the whole sweep is monotone with small, even steps.
     xs = [1.0 + i / 20 for i in range(21)]
     values = [allocated(x) for x in xs]
+    assert values[0] == 0.0  # sharing only a boundary line is no overlap
     assert values == sorted(values)
     steps = [b - a for a, b in zip(values[:-1], values[1:], strict=True)]
     assert max(steps) - min(steps) < 1.0  # even, i.e. linear in the boundary
@@ -103,13 +103,6 @@ def test_multipolygon_region_overlap() -> None:
     assert region.fraction(box(0.2, 0.2, 0.4, 0.4)) == pytest.approx(1.0)
     assert region.fraction(box(2.95, 0.2, 3.05, 0.3)) == pytest.approx(0.5, rel=1e-3)
     assert region.fraction(box(1.5, 0.2, 1.6, 0.3)) == 0.0  # in the gap
-
-
-def test_cell_touching_the_boundary_edge_on_has_no_overlap() -> None:
-    """A cell that shares only a boundary *line* with the region overlaps it in zero
-    area — a line is not a sliver of a cell, and must not become one."""
-    region = AnalysisRegionOverlap(box(0.0, 0.0, 1.0, 1.0))
-    assert region.fraction(box(1.0, 0.2, 1.1, 0.3)) == 0.0
 
 
 # ---- fingerprint: changing only the fraction must invalidate ----------
@@ -152,49 +145,15 @@ def test_changing_only_the_overlap_fraction_invalidates_the_result() -> None:
     so it never reaches ``resolved_inputs`` on its own and contributes nothing to the
     fingerprint by default. Without the sidecar, re-deriving the overlap fractions — a
     boundary correction, or a fix to the fraction itself — would leave every
-    population-weighted regional result frozen at its old value."""
+    population-weighted regional result frozen at its old value. A missing attribute
+    (``None``) must serialize, and differently from a genuine ``0.0``."""
     cell = uuid4()
-    before = _fingerprint({cell: 1.0})
-    after = _fingerprint({cell: 0.5})
-    assert before != after
-
-
-def test_fingerprint_is_stable_when_nothing_changed() -> None:
-    cell = uuid4()
-    assert _fingerprint({cell: 0.42}) == _fingerprint({cell: 0.42})
-
-
-def test_fingerprint_survives_a_missing_multiplier() -> None:
-    """A missing attribute resolves to None (deliberately kept distinct from 0.0), so
-    the fingerprint must serialize None rather than crash trying to float() it. The
-    aggregation is what rejects the missing value — the fingerprint's job is only to
-    notice it changed."""
-    cell = uuid4()
-    missing = _fingerprint({cell: None})
-    present = _fingerprint({cell: 1.0})
-    assert missing != present
+    digests = [_fingerprint({cell: f}) for f in (1.0, 0.5, 0.0, None)]
+    assert len(set(digests)) == 4
+    assert digests == [_fingerprint({cell: f}) for f in (1.0, 0.5, 0.0, None)]
 
 
 # ---- the loader's fraction feeds the weight, end to end ---------------
-
-
-def test_effective_weight_is_the_product_of_the_two_stored_facts() -> None:
-    """``population_total`` and ``analysis_region_overlap_fraction`` are stored
-    separately, on purpose, and multiplied at compute time.
-
-    Materialising the product at ingest would go stale the instant a scenario overrode
-    the population or swapped the cell, and would quietly oblige scenario authors to
-    maintain a second derived observation by hand."""
-    assert ANALYSIS_REGION_OVERLAP_ATTRIBUTE == "analysis_region_overlap_fraction"
-    assert effective_population_weight(
-        400.0, 0.25, feature_id="c", context="t"
-    ) == pytest.approx(100.0)
-    assert effective_population_weight(
-        400.0, 1.0, feature_id="c", context="t"
-    ) == pytest.approx(400.0)
-    assert effective_population_weight(
-        400.0, 0.0, feature_id="c", context="t"
-    ) == pytest.approx(0.0)
 
 
 # ---- pop_per_sqkm's own fingerprint (the grouped-attribute path) -------
@@ -226,23 +185,13 @@ def test_pop_per_sqkm_fingerprint_moves_when_only_a_fraction_changes() -> None:
     yields nothing for a dict-of-dicts. The coverage fractions would have contributed
     **silently nothing**, and re-deriving them — a boundary correction, a fix to the
     fraction itself — would have left pop_per_sqkm frozen at its old value. Dispatching
-    on the declared input type is what closes it."""
+    on the declared input type is what closes it. ``None`` (no fraction recorded) and
+    ``0.0`` (a cell genuinely outside) mean opposite things and stay apart."""
     region, cell = _REGION_ID, uuid4()
-    before = _pop_per_sqkm_fingerprint({region: {cell: 1.0}})
-    after = _pop_per_sqkm_fingerprint({region: {cell: 0.5}})
-    assert before != after
 
+    def digest(fraction: float | None) -> str:
+        return _pop_per_sqkm_fingerprint({region: {cell: fraction}})
 
-def test_pop_per_sqkm_fingerprint_distinguishes_missing_from_zero() -> None:
-    """``None`` (no fraction recorded) and ``0.0`` (a cell genuinely outside) mean
-    opposite things, and the fingerprint must not collapse them."""
-    region, cell = _REGION_ID, uuid4()
-    missing = _pop_per_sqkm_fingerprint({region: {cell: None}})
-    zero = _pop_per_sqkm_fingerprint({region: {cell: 0.0}})
-    assert missing != zero
-
-
-def test_pop_per_sqkm_fingerprint_is_stable_when_nothing_changed() -> None:
-    region, cell = _REGION_ID, uuid4()
-    grouped: dict[Any, dict[Any, float | None]] = {region: {cell: 0.42}}
-    assert _pop_per_sqkm_fingerprint(grouped) == _pop_per_sqkm_fingerprint(grouped)
+    digests = [digest(f) for f in (1.0, 0.5, 0.0, None)]
+    assert len(set(digests)) == 4
+    assert digests == [digest(f) for f in (1.0, 0.5, 0.0, None)]

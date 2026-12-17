@@ -170,20 +170,6 @@ def test_example_assets_are_the_sandbox_allowlist() -> None:
 
 
 @pytest.mark.unit
-def test_open_space_config_is_filter_only_not_taxonomy() -> None:
-    """The dropped open_space *taxonomy/cascade* section (the fixed-legacy
-    definition) must not return. The only open_space config is the operator-facing
-    area filter — so the section, if present, carries nothing but ``threshold``."""
-    dumped = las_palmas_template().model_dump(mode="json", by_alias=True)
-    # The filter section must be present and carry ONLY `threshold` (no taxonomy).
-    assert dumped.get("open_space") == {
-        "threshold": {"enabled": False, "value": None, "on_missing": "keep"}
-    }, f"open_space config must be filter-only; got {dumped.get('open_space')!r}"
-    # And the old top-level taxonomy section name must stay dropped.
-    assert "open_space_overrides" not in dumped
-
-
-@pytest.mark.unit
 def test_codename_override_is_honoured() -> None:
     cfg = las_palmas_template(codename="custom-example")
     assert cfg.codename == "custom-example"

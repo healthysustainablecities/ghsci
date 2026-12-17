@@ -324,7 +324,10 @@ def _derive_rows(
 def _derive_features(
     tmp_path: Path, rows: list[tuple[str, dict[str, str], Any]], **params: Any
 ) -> list[Any]:
-    parquet = _upstreams(tmp_path, rows)
+    return _derive_parquet(tmp_path, _upstreams(tmp_path, rows), **params)
+
+
+def _derive_parquet(tmp_path: Path, parquet: Path, **params: Any) -> list[Any]:
     ctx = LoaderContext(
         project_id=ProjectId(uuid4()),
         source_id=DataSourceId(uuid4()),
@@ -350,42 +353,22 @@ def _derive_features(
 
 
 def _derive(tmp_path: Path, **params: Any) -> list[str]:
+    """The references of the areas of a relation with two outer rings."""
     parquet = tmp_path / "osm.parquet"
-    two_rings = sg.MultiPolygon([sg.box(0, 0, 100, 100), sg.box(500, 0, 600, 100)])
-    from shapely.geometry import MultiPolygon
-
+    rings = [_lonlat_box(0, 0, 100, 100), _lonlat_box(500, 0, 600, 100)]
     _write_osm(
         parquet,
         [
             (
                 "relation/9",
                 {"leisure": "park", "type": "multipolygon"},
-                MultiPolygon([_lonlat_box(*r.bounds) for r in two_rings.geoms]),
+                sg.MultiPolygon(rings),
             )
         ],
     )
-    ctx = LoaderContext(
-        project_id=ProjectId(uuid4()),
-        source_id=DataSourceId(uuid4()),
-        ingestion_run_id=IngestionRunId(uuid4()),
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        scenario_id=None,
-        raw_dir=tmp_path / "raw",
-        standardized_dir=tmp_path / "std",
-        work_dir=tmp_path / "work",
-        params=om.OpenSpaceLoaderParams(
-            feature_type_id=str(uuid4()), metric_crs="EPSG:3857", **params
-        ).model_dump(),
-        started_at=datetime.now(UTC),
+    return sorted(
+        f.source_record_ref for f in _derive_parquet(tmp_path, parquet, **params)
     )
-    batch = om.OpenSpaceLoader().derive(
-        ctx,
-        {
-            "region": _make_region_upstream_box(sg.box(-0.01, -0.01, 0.01, 0.01)),
-            "osm": _osm_upstream(parquet),
-        },
-    )
-    return sorted(f.source_record_ref for f in batch.features)
 
 
 def test_the_legacy_model_names_each_ring_s_area_apart(tmp_path: Path) -> None:

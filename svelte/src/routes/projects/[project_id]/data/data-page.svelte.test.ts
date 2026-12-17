@@ -98,7 +98,7 @@ beforeEach(() => {
 	projectStore.config = { ...projectStore.config, name: 'Test City' };
 });
 
-test('groups the inventory by source and shows provenance', async () => {
+test('groups the inventory by source and shows provenance and freshness', async () => {
 	get.mockResolvedValue({ data: { items: [sampleItem, osmItem] }, error: undefined });
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText('WorldPop 100m')).toBeInTheDocument();
@@ -106,14 +106,9 @@ test('groups the inventory by source and shows provenance', async () => {
 		.element(screen.getByText('OpenStreetMap planet extract (Geofabrik)'))
 		.toBeInTheDocument();
 	await expect.element(screen.getByText('2 of 2 sources')).toBeInTheDocument();
-	expect(get.mock.calls[0][0]).toBe('/api/v1/projects/{project_id}/assets');
-});
-
-test('renders a freshness verdict per source', async () => {
-	get.mockResolvedValue({ data: { items: [sampleItem, osmItem] }, error: undefined });
-	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText('Update due')).toBeInTheDocument();
 	await expect.element(screen.getByText('No cadence declared')).toBeInTheDocument();
+	expect(get.mock.calls[0][0]).toBe('/api/v1/projects/{project_id}/assets');
 });
 
 test('search filters the sources and updates the count', async () => {
@@ -136,6 +131,8 @@ test('expanding a source reveals CRS, extent, citation — and exactly one map',
 	await expect
 		.element(screen.getByText(/Global High Resolution Population Denominators/))
 		.toBeInTheDocument();
+	// An uploaded raster has no vintage.
+	expect(screen.getByText('Vintage used').query()).toBeNull();
 	// One map at a time, since each holds a WebGL context: the accordion is what
 	// keeps it to one.
 	await expect.element(screen.getByTestId('map-stub')).toBeInTheDocument();
@@ -169,13 +166,6 @@ test('shows the vintage that was fetched, and the project target year when it di
 	// A project whose target year IS the vintage used has nothing to explain.
 	projectStore.config.target_year = 2025;
 	await expect.element(screen.getByText('2025 (projection)', { exact: true })).toBeInTheDocument();
-});
-
-test('an uploaded raster has no vintage cell', async () => {
-	get.mockResolvedValue({ data: { items: [sampleItem] }, error: undefined });
-	const screen = await render(Harness, { client: new QueryClient() });
-	await screen.getByRole('button', { name: /WorldPop 100m population/ }).click();
-	expect(screen.getByText('Vintage used').query()).toBeNull();
 });
 
 test('empty inventory points to the Analysis workflow and offers no search', async () => {

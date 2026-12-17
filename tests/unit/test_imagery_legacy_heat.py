@@ -752,15 +752,6 @@ def test_grids_round_trip(tmp_path: Path) -> None:
             np.testing.assert_array_equal(back[key][name][1], mask)
 
 
-def test_band_names_pair_each_key_with_its_mask() -> None:
-    assert legacy_grid.band_names(["lst", "albedo"]) == [
-        "lst",
-        "lst_mask",
-        "albedo",
-        "albedo_mask",
-    ]
-
-
 def test_a_grid_file_with_other_bands_is_refused(tmp_path: Path) -> None:
     region = box(500_200.0, 5_000_300.0, 502_700.0, 5_001_900.0)
     grids = legacy_grid.grids(region, region.buffer(1600.0), s2.CRS)

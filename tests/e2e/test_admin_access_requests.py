@@ -112,17 +112,8 @@ def test_converting_a_request_creates_an_invite_and_closes_it(
     assert row["invite_id"] == body["invite_id"]
     assert row["handled_at"] is not None
 
-
-@pytest.mark.e2e
-def test_a_second_administrator_loses_rather_than_double_inviting(
-    admin_client: TestClient,
-) -> None:
-    admin_client.post(_PUBLIC, json={"email": "ada@example.org"})
-    request_id = admin_client.get(_QUEUE).json()["items"][0]["id"]
-
-    assert admin_client.post(f"{_QUEUE}/{request_id}/invite").status_code == 201
+    # A second administrator loses rather than double-inviting.
     second = admin_client.post(f"{_QUEUE}/{request_id}/invite")
-
     assert second.status_code == 409
     assert second.json()["code"] == "access_request_not_pending"
 

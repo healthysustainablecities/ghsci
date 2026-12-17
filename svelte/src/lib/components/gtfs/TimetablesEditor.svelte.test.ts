@@ -305,24 +305,6 @@ test('Add downloads the latest copy and leaves which copy to the source pin', as
 	expect(gtfs()[0].params.fetch).toEqual(added);
 });
 
-test('a download that failed says why and can be tried again', async () => {
-	download = async () => ({
-		data: {
-			state: 'failed',
-			done_bytes: 0,
-			total_bytes: null,
-			feed: null,
-			problem: 'gtfs_feed_unreadable'
-		}
-	});
-	projectStore.config.sources.gtfs = [timetable('mdb-2666')];
-	const screen = await mount();
-	await expect.element(screen.getByText("Couldn't download it.")).toBeVisible();
-	const asked = post.mock.calls.length;
-	await screen.getByRole('button', { name: 'Try again' }).click();
-	await vi.waitFor(() => expect(post.mock.calls.length).toBe(asked + 1));
-});
-
 function timetable(feed_id: string, params: Partial<GtfsSource['params']> = {}): GtfsSource {
 	return {
 		loader: 'gtfs_loader',

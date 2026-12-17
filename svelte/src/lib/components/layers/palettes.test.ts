@@ -36,10 +36,6 @@ describe('choropleth palettes', () => {
 	it('class count drives the ramp length (5 vs 7) for schemes and interpolators', () => {
 		expect(paletteRamp('blues', 5)).toHaveLength(5);
 		expect(paletteRamp('viridis', 5)).toHaveLength(5);
-		expect(paletteRamp('viridis', 7)).toHaveLength(7);
-	});
-
-	it('a perceptual palette resolves to sampled colour strings', () => {
 		const viridis = paletteRamp('viridis', 7);
 		expect(viridis).toHaveLength(7);
 		expect(viridis).not.toEqual(CHOROPLETH_RAMP);

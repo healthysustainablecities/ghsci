@@ -21,12 +21,11 @@ adapter.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
 
+from ghsci.storage.duckdb.backend import DuckdbProjectBackend
 from ghsci.storage.interfaces import (
     FeatureRelationshipRepository,
     FeatureRepository,
@@ -73,60 +72,29 @@ def _protocol_methods(protocol_cls: type) -> list[str]:
     )
 
 
-def _per_method_params(
-    port_table: dict[str, type],
-) -> list[tuple[str, str]]:
-    """Cartesian product of (port_name, method_name) for parametrize."""
-    return [
-        (port_name, method_name)
-        for port_name, protocol in port_table.items()
-        for method_name in _protocol_methods(protocol)
-    ]
-
-
-@pytest.fixture
-def global_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
-    with open_backend(backend_kind, tmp_path) as b:
-        yield b
-
-
-@pytest.fixture
-def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
-    with open_backend(backend_kind, tmp_path) as b:
-        yield open_project(b).backend
-
-
-# --- Surface checks (one assertion per Protocol method) -------------
-
-
 @pytest.mark.contract
-@pytest.mark.parametrize(
-    "port_name,method_name", _per_method_params(GLOBAL_PORT_PROTOCOLS)
-)
-def test_global_port_method_is_exposed(
-    global_backend: Any, port_name: str, method_name: str
+def test_every_port_is_a_real_adapter_exposing_its_protocol(
+    backend_kind: str, tmp_path: Path
 ) -> None:
-    repo = getattr(global_backend, port_name)
-    attr = getattr(repo, method_name)
-    assert callable(attr)
-
-
-@pytest.mark.contract
-@pytest.mark.parametrize(
-    "port_name,method_name", _per_method_params(PROJECT_PORT_PROTOCOLS)
-)
-def test_project_port_method_is_exposed(
-    project_backend: Any, port_name: str, method_name: str
-) -> None:
-    """Each Protocol method appears as a callable on the project handle."""
-    repo = getattr(project_backend, port_name)
-    attr = getattr(repo, method_name)
-    assert callable(attr)
-
-
-@pytest.mark.contract
-def test_repo_rejects_undeclared_method_names(project_backend: Any) -> None:
-    """A name not on the Protocol must raise ``AttributeError``."""
-    repo = project_backend.feature
-    with pytest.raises(AttributeError):
-        repo.completely_made_up_method_xyz  # noqa: B018 — explicit attribute access
+    """Every Protocol method is a callable on a real adapter of both handles, and
+    the project handle has no port this table forgets."""
+    with open_backend(backend_kind, tmp_path) as backend:
+        project = open_project(backend).backend
+        missing = [
+            f"{port_name}.{method_name}"
+            for handle, ports in (
+                (backend, GLOBAL_PORT_PROTOCOLS),
+                (project, PROJECT_PORT_PROTOCOLS),
+            )
+            for port_name, protocol in ports.items()
+            for method_name in _protocol_methods(protocol)
+            if not callable(getattr(getattr(handle, port_name), method_name, None))
+        ]
+        adapters = {
+            name: type(getattr(project, name)).__name__
+            for name in DuckdbProjectBackend.port_names()
+        }
+        assert missing == []
+        assert all(n.startswith(("Duckdb", "Postgres")) for n in adapters.values()), (
+            adapters
+        )

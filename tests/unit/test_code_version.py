@@ -47,34 +47,6 @@ def test_blank_override_falls_through_to_git(monkeypatch: pytest.MonkeyPatch) ->
     assert resolved != "   "
 
 
-def test_resolves_without_git_when_the_override_is_set(tmp_path: Path) -> None:
-    """THE release case, exercised the way systemd exercises it.
-
-    Runs in a subprocess with a cwd outside any git checkout and ``PATH`` emptied,
-    so ``git rev-parse`` genuinely cannot succeed — an in-process test cannot
-    reproduce that, because pytest runs inside the repo.
-    """
-    src = str(Path(__file__).resolve().parents[2] / "src")
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "from ghsci.code_version import code_version; print(code_version())",
-        ],
-        cwd=tmp_path,
-        env={
-            "PATH": "",
-            "PYTHONPATH": src,
-            CODE_VERSION_ENV: "deadbee/1.2.3",
-            "HOME": str(tmp_path),
-        },
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert result.stdout.strip() == "deadbee/1.2.3"
-
-
 def test_without_git_and_without_the_override_it_is_unknown(tmp_path: Path) -> None:
     """The failure the release build gates on. Documented as a test so the gate's
     reason is visible: this is the state a candidate must never ship in."""

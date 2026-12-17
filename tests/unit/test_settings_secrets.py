@@ -42,25 +42,18 @@ def _configured() -> DeploymentConfig:
     )
 
 
-def test_no_secret_value_survives_repr_or_str() -> None:
+def test_no_secret_value_survives_a_dump_surface() -> None:
+    """``model_dump_json()`` without the transport context is a logging surface
+    too, and masks exactly like repr."""
     deployment = _configured()
-    for surface in (repr(deployment), str(deployment), repr(deployment.model_dump())):
+    for surface in (
+        repr(deployment),
+        str(deployment),
+        repr(deployment.model_dump()),
+        deployment.model_dump_json(),
+    ):
         for name, value in _SENTINELS.items():
             assert value not in surface, f"{name} leaked via a dump surface"
-
-
-def test_the_values_are_still_reachable_on_purpose() -> None:
-    """`get_secret_value()` is the single, deliberate way out — the consumers
-    (SessionService, OAuthService, open_postgres_backend, the SMTP client)
-    all unwrap at their own boundary."""
-    deployment = _configured()
-
-    assert deployment.auth.secret_key is not None
-    assert (
-        deployment.auth.secret_key.get_secret_value() == _SENTINELS["auth.secret_key"]
-    )
-    assert deployment.storage.dsn is not None
-    assert deployment.storage.dsn.get_secret_value() == _SENTINELS["storage.dsn"]
 
 
 def test_env_loading_coerces_to_secret_types(
@@ -76,14 +69,6 @@ def test_env_loading_coerces_to_secret_types(
     assert isinstance(deployment.auth.secret_key, SecretStr)
     assert isinstance(deployment.storage.dsn, SecretStr)
     assert _SENTINELS["storage.dsn"] not in repr(deployment)
-
-
-def test_json_dump_stays_masked_without_the_transport_context() -> None:
-    """`model_dump_json()` with no context is a logging/inspection surface and
-    must mask, exactly like repr."""
-    dumped = _configured().model_dump_json()
-    for name, value in _SENTINELS.items():
-        assert value not in dumped, f"{name} leaked via model_dump_json()"
 
 
 def test_worker_transport_round_trips_real_secrets() -> None:

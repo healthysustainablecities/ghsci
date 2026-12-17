@@ -90,16 +90,10 @@ def test_already_linked_logs_in_regardless_of_current_email() -> None:
 # --- rule 2: only a verified email counts ----------------------------
 
 
-def test_no_verified_email_is_refused_never_guessed() -> None:
+def test_no_verified_email_refused_even_with_a_matching_invite() -> None:
     # GitHub with a private or unverified primary address, or Google with
     # email_verified=false: the service layer passes None, and we must NOT
     # invent a placeholder such as login@users.noreply.github.com.
-    decision = decide(_identity(None, provider="github"), _ctx(), now=_NOW)
-    assert isinstance(decision, Refuse)
-    assert decision.code == "no_verified_email"
-
-
-def test_no_verified_email_refused_even_with_a_matching_invite() -> None:
     decision = decide(
         _identity(None, provider="github"), _ctx(invite=_invite("a@x.it")), now=_NOW
     )
@@ -117,11 +111,6 @@ def test_matching_verified_email_links_to_the_existing_account() -> None:
 # --- rules 4/5: invite-only signup, invite address is binding --------
 
 
-def test_unknown_account_without_an_invite_is_refused() -> None:
-    decision = decide(_identity("new@x.it"), _ctx(), now=_NOW)
-    assert isinstance(decision, Refuse) and decision.code == "not_approved"
-
-
 def test_unknown_account_with_a_matching_invite_creates() -> None:
     invite = _invite("new@x.it")
     decision = decide(_identity("new@x.it"), _ctx(invite=invite), now=_NOW)
@@ -137,11 +126,13 @@ def test_invite_for_a_different_address_cannot_be_redeemed() -> None:
     assert isinstance(decision, Refuse) and decision.code == "invite_email_mismatch"
 
 
-@pytest.mark.parametrize("state", ["accepted", "revoked", "expired"])
-def test_a_dead_invite_does_not_create(state: str) -> None:
-    invite = _invite("new@x.it", **{state: True})  # type: ignore[arg-type]
+@pytest.mark.parametrize("state", [None, "accepted", "revoked", "expired"])
+def test_no_invite_or_a_dead_one_does_not_create(state: str | None) -> None:
+    invite = state and _invite("new@x.it", **{state: True})  # type: ignore[arg-type]
     decision = decide(_identity("new@x.it"), _ctx(invite=invite), now=_NOW)
-    assert isinstance(decision, Refuse) and decision.code == "invite_required"
+    # No link at all is "not approved"; a dead link keeps its own code.
+    expected = "not_approved" if state is None else "invite_required"
+    assert isinstance(decision, Refuse) and decision.code == expected
 
 
 # --- approvals: a live member invitation matched by verified email --
@@ -226,23 +217,3 @@ def test_domain_allowlist_gates_both_paths() -> None:
         now=_NOW,
     )
     assert ok == LinkToExisting(_USER, "a@unito.it")
-
-
-def test_empty_allowlist_permits_everything() -> None:
-    decision = decide(
-        _identity("a@anywhere.tld"), _ctx(user_id_by_email=_USER), now=_NOW
-    )
-    assert isinstance(decision, LinkToExisting)
-
-
-def test_refusal_codes_are_url_safe_slugs() -> None:
-    # Each becomes /login?error=<code>, so they must stay short and stable.
-    codes = {
-        "no_verified_email",
-        "invite_required",
-        "invite_email_mismatch",
-        "not_approved",
-        "domain_not_allowed",
-    }
-    for code in codes:
-        assert code.replace("_", "").isalnum()

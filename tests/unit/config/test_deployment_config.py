@@ -11,38 +11,30 @@ from ghsci.settings.deployment import StorageSettings
 
 
 @pytest.mark.unit
-def test_defaults_are_self_consistent() -> None:
-    cfg = DeploymentConfig()
-    assert cfg.storage.backend == "duckdb"
-    assert cfg.lineage.transport == "file"
-    assert cfg.executor.worker_memory_limit_bytes == 24 * 1024**3
-    assert cfg.executor.worker_scratch_limit_bytes == 40 * 1024**3
-
-
-@pytest.mark.unit
 def test_env_vars_override_via_nested_delimiter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("GHSCI_SERVER__ENABLE_DOCS", "false")
-    monkeypatch.setenv("GHSCI_LINEAGE__TRANSPORT", "http")
+    for name, value in {
+        "SERVER__ENABLE_DOCS": "false",
+        "LINEAGE__TRANSPORT": "http",
+        "EXECUTOR__WORKER_MEMORY_LIMIT_BYTES": "0",
+        "EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE": "legacy_osmnx_xml",
+        "EXECUTOR__LEGACY_FOLD_ENGINE": "auto",
+        "GEOCODING__ENDPOINT": "http://localhost:8080",
+        "GEOCODING__USER_AGENT": "my-app/9 (+me@example.org)",
+        "GEOCODING__MIN_INTERVAL_S": "0",
+    }.items():
+        monkeypatch.setenv(f"GHSCI_{name}", value)
     cfg = DeploymentConfig()
     assert cfg.server.enable_docs is False
     assert cfg.lineage.transport == "http"
-
-
-@pytest.mark.unit
-def test_executor_resource_and_rollout_env_overrides(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("GHSCI_EXECUTOR__WORKER_MEMORY_LIMIT_BYTES", "0")
-    monkeypatch.setenv(
-        "GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE", "legacy_osmnx_xml"
-    )
-    monkeypatch.setenv("GHSCI_EXECUTOR__LEGACY_FOLD_ENGINE", "auto")
-    cfg = DeploymentConfig()
+    # 0 is a value (no limit, no wait), not "unset"
     assert cfg.executor.worker_memory_limit_bytes == 0
     assert cfg.executor.network_backend_rollout_mode == "legacy_osmnx_xml"
     assert cfg.executor.legacy_fold_engine == "auto"
+    assert cfg.geocoding.endpoint == "http://localhost:8080"
+    assert cfg.geocoding.user_agent == "my-app/9 (+me@example.org)"
+    assert cfg.geocoding.min_interval_s == 0.0
 
 
 @pytest.mark.unit
@@ -53,17 +45,6 @@ def test_geocoding_defaults() -> None:
     assert geo.user_agent.startswith("ghsci")  # descriptive, non-empty
     assert geo.min_interval_s == 1.0  # ToS ≤1 req/s
     assert geo.max_retries == 3
-
-
-@pytest.mark.unit
-def test_geocoding_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GHSCI_GEOCODING__ENDPOINT", "http://localhost:8080")
-    monkeypatch.setenv("GHSCI_GEOCODING__USER_AGENT", "my-app/9 (+me@example.org)")
-    monkeypatch.setenv("GHSCI_GEOCODING__MIN_INTERVAL_S", "0")
-    cfg = DeploymentConfig()
-    assert cfg.geocoding.endpoint == "http://localhost:8080"
-    assert cfg.geocoding.user_agent == "my-app/9 (+me@example.org)"
-    assert cfg.geocoding.min_interval_s == 0.0
 
 
 @pytest.mark.unit

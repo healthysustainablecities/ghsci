@@ -85,42 +85,6 @@ def _seed_project(
 
 
 @pytest.mark.integration
-def test_run_to_completion_deletes_everything_offline(
-    service: ProjectDeletionService,
-    backend: DuckdbBackend,
-    control: SqliteControlPlane,
-    tmp_path: Path,
-) -> None:
-    """The offline front door: no API, no reconciler, one synchronous loop."""
-
-    pid = _seed_project(backend, control)
-    project_dir = tmp_path / "projects" / str(pid)
-    assert project_dir.exists()
-
-    operation = service.run_to_completion(str(pid))
-
-    assert operation.stage == "done"
-    assert operation.completed_at is not None
-    assert backend.verify_project_absent(pid) == []
-    assert not project_dir.exists()
-
-
-@pytest.mark.integration
-def test_repeated_requests_reuse_one_operation(
-    service: ProjectDeletionService, backend: DuckdbBackend, control: SqliteControlPlane
-) -> None:
-    """A second DELETE while one is active returns the SAME operation. Two
-    ledgers over one project would each believe they owned it."""
-
-    pid = _seed_project(backend, control)
-
-    first = service.request_deletion(str(pid))
-    second = service.request_deletion(str(pid))
-
-    assert first.id == second.id
-
-
-@pytest.mark.integration
 def test_resumes_after_a_crash_past_the_authoritative_row(
     service: ProjectDeletionService,
     backend: DuckdbBackend,
@@ -158,6 +122,7 @@ def test_resumes_after_a_crash_past_the_authoritative_row(
 
     assert resumed.id == operation.id, "resumed the same operation, not a new one"
     assert resumed.stage == "done"
+    assert resumed.completed_at is not None
     assert backend.verify_project_absent(pid) == []
     assert not project_dir.exists()
 

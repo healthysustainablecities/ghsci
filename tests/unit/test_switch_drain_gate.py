@@ -54,11 +54,15 @@ def _drain_harness(
     refused_status: str | None = None,
     worker_pids: str = "",
     worker_ppid: str = "4242",
+    timeout_s: int = 20,
 ) -> str:
     """Run just the drain loop, with curl and pgrep replaced by stubs.
 
     `admission_response` of None means "API unreachable" — the stub exits
     non-zero exactly as curl does when the connection is refused.
+
+    `timeout_s` is short where the timeout itself is the subject, yet longer
+    than the two quiet polls (3 s apart) that would wrongly drain.
 
     `refused_status` means the API ANSWERED and said no: `curl -f` exits 22
     the way it does on an HTTP error, while the status probe (no `-f`)
@@ -111,7 +115,7 @@ say() {{ echo "==> $*"; }}
 die() {{ echo "FAIL: $*" >&2; exit 1; }}
 API="http://127.0.0.1:8000"
 MARKER="{tmp_path}/marker"
-DRAIN_TIMEOUT_S=20
+DRAIN_TIMEOUT_S={timeout_s}
 SERVICE_USER=ghsci
 {drain}
 """
@@ -150,6 +154,13 @@ def test_a_reachable_api_blind_to_the_marker_still_aborts(tmp_path: Path) -> Non
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
 def test_a_healthy_api_with_no_leases_drains_normally(tmp_path: Path) -> None:
+    """The response has no `executing` field: the switch runs the NEW release's
+    script against the OLD, still-serving API, which must drain, not hang.
+
+    Only the service user's workers count: CI runs on the production host and
+    its tests spawn the same worker module, which once held a deploy until it
+    timed out."""
+
     out = _drain_harness(
         tmp_path, admission_response='{"blocked":true,"shared_lease_count":0}'
     )
@@ -157,6 +168,9 @@ def test_a_healthy_api_with_no_leases_drains_normally(tmp_path: Path) -> None:
     assert "rc=0" in out, out
     assert "not answering" not in out
     assert "drained" in out
+    calls = (tmp_path / "pgrep.args").read_text().splitlines()
+    assert calls, "the drain never consulted the process table"
+    assert all(call.startswith("-u ghsci -f ") for call in calls), calls
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
@@ -164,7 +178,9 @@ def test_in_flight_leases_hold_the_gate_until_the_timeout(tmp_path: Path) -> Non
     """Draining must not be skipped just because the count never reaches zero."""
 
     out = _drain_harness(
-        tmp_path, admission_response='{"blocked":true,"shared_lease_count":2}'
+        tmp_path,
+        admission_response='{"blocked":true,"shared_lease_count":2}',
+        timeout_s=6,
     )
 
     assert "rc=1" in out, out
@@ -181,24 +197,12 @@ def test_a_phase_running_inside_the_api_holds_the_gate(tmp_path: Path) -> None:
     out = _drain_harness(
         tmp_path,
         admission_response='{"blocked":true,"shared_lease_count":0,"executing":1}',
+        timeout_s=6,
     )
 
     assert "rc=1" in out, out
     assert "drain timed out" in out
     assert "executing=1" in out
-
-
-@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
-def test_an_api_older_than_the_executing_field_still_drains(tmp_path: Path) -> None:
-    """The switch runs the NEW release's script against the OLD, still-serving
-    API. Without the field it must drain as it did before, not hang."""
-
-    out = _drain_harness(
-        tmp_path, admission_response='{"blocked":true,"shared_lease_count":0}'
-    )
-
-    assert "rc=0" in out, out
-    assert "drained" in out
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
@@ -296,6 +300,7 @@ def test_a_worker_holding_the_drain_is_named_not_just_counted(tmp_path: Path) ->
         tmp_path,
         admission_response='{"blocked":true,"shared_lease_count":0}',
         worker_pids="9001",
+        timeout_s=6,
         worker_ppid="4242",
     )
 
@@ -318,27 +323,13 @@ def test_a_reparented_worker_is_called_out_as_an_orphan(tmp_path: Path) -> None:
         tmp_path,
         admission_response='{"blocked":true,"shared_lease_count":0}',
         worker_pids="9001",
+        timeout_s=6,
         worker_ppid="1",
     )
 
     assert "rc=1" in out, out
     assert "pid=9001 ppid=1" in out, out
     assert "ORPHAN" in out
-
-
-@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
-def test_the_drain_counts_only_the_service_users_workers(tmp_path: Path) -> None:
-    """CI runs on the production host, and its tests spawn the same worker
-    module. Counted, those processes held a production deploy until it timed
-    out. Only the API's own user's workers are in-flight production work."""
-
-    _drain_harness(
-        tmp_path, admission_response='{"blocked":true,"shared_lease_count":0}'
-    )
-
-    calls = (tmp_path / "pgrep.args").read_text().splitlines()
-    assert calls, "the drain never consulted the process table"
-    assert all(call.startswith("-u ghsci -f ") for call in calls), calls
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")

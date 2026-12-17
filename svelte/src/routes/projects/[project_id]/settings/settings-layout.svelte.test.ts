@@ -70,6 +70,13 @@ test('settings layout marks missing sections in nav and shows guidance above act
 	await expect
 		.element(screen.getByText('Define the study area before building the map.'))
 		.toBeInTheDocument();
+
+	// A word, not `*`, which means "required field" in every form convention. Read
+	// from the DOM: the badge is aria-hidden on purpose (the link's name already
+	// carries the status), so a locator cannot see it.
+	const rail = document.querySelector('nav[aria-label="Settings sections"]') as HTMLElement;
+	expect(rail.textContent).toContain('Required');
+	expect(rail.textContent).not.toContain('*');
 });
 
 test('an unset optional section says so, instead of looking finished', async () => {
@@ -84,21 +91,6 @@ test('an unset optional section says so, instead of looking finished', async () 
 		.toBeInTheDocument();
 	// And a section that IS complete stays silent.
 	await expect.element(screen.getByRole('link', { name: /^population$/i })).toBeInTheDocument();
-});
-
-test('a required gap reads as a word, not a punctuation mark', async () => {
-	// `*` means "required field" in every form convention, which is the opposite
-	// of "you have not filled this in" — and it was drawn aria-hidden in a colour
-	// that all but vanished against the rail.
-	await render(SettingsLayoutHarness);
-
-	// Queried from the DOM, not through a locator: the badge is aria-hidden on
-	// purpose (the link's accessible name already carries the status), so the
-	// accessibility-tree locators cannot see it — which is exactly right, and
-	// exactly why the VISIBLE text needs its own assertion.
-	const rail = document.querySelector('nav[aria-label="Settings sections"]') as HTMLElement;
-	expect(rail.textContent).toContain('Required');
-	expect(rail.textContent).not.toContain('*');
 });
 
 test('settings layout hides markers and guidance when required setup is complete', async () => {
@@ -119,6 +111,11 @@ test('settings layout hides markers and guidance when required setup is complete
 	await expect
 		.element(screen.getByRole('link', { name: /region, required/i }))
 		.not.toBeInTheDocument();
+	// "Go to Analysis", not "Run analysis": this link only opens the page, and a
+	// link that reads like a command must start the job.
+	await expect
+		.element(screen.getByRole('link', { name: /go to analysis/i }))
+		.toHaveAttribute('href', '/projects/p1/analysis');
 });
 
 // The footer is the shell's way OUT. Settings used to have none: ten sections, an
@@ -146,25 +143,6 @@ test('when the only gap IS this page, the footer says so instead of linking to i
 		.element(screen.getByText('Finish this section to complete setup.'))
 		.toBeInTheDocument();
 	expect(screen.getByTestId('settings-next-action').query()).toBeNull();
-});
-
-test('setup complete → the footer opens the way to Analysis', async () => {
-	projectStore.config.region = {
-		kind: 'place',
-		query: 'Turin, Italy',
-		country_code: 'IT',
-		osm_type: 'relation',
-		osm_id: 44880
-	};
-	const screen = await render(SettingsLayoutHarness);
-	await expect.element(screen.getByText('Setup complete')).toBeInTheDocument();
-	// "Go to Analysis", not "Run analysis". A link that reads like a command must
-	// START the job — the Overview's run CTA does, via `?autorun=1` — and this one
-	// only opens the page, where the command is labelled from
-	// `analysis.overall_status` and planned from state this link never reads.
-	await expect
-		.element(screen.getByRole('link', { name: /go to analysis/i }))
-		.toHaveAttribute('href', '/projects/p1/analysis');
 });
 
 test('no project open → no footer', async () => {

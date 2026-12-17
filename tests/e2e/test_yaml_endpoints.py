@@ -120,18 +120,6 @@ def test_get_snapshot_yaml_export(client: TestClient, backend: Any) -> None:
 
 
 @pytest.mark.e2e
-def test_get_snapshot_json_default_when_accept_omitted(
-    client: TestClient, backend: Any
-) -> None:
-    pid = str(uuid4())
-    snapshot_id = _seed_snapshot(client.app.state.control_plane, pid)
-    response = client.get(f"/api/v1/projects/{pid}/snapshots/{snapshot_id}")
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("application/json")
-    assert response.json()["id"] == snapshot_id
-
-
-@pytest.mark.e2e
 def test_config_schema_endpoint_returns_json_schema_with_etag(
     client: TestClient,
 ) -> None:

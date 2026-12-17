@@ -61,58 +61,30 @@ def _contents(
     return nodes, ways, relations
 
 
-def test_no_way_in_the_clip_has_a_dangling_node_ref(tmp_path: Path) -> None:
-    """THE invariant. A way missing one node is deleted wholesale downstream."""
-    src, dest = tmp_path / "src.osm.pbf", tmp_path / "clip.osm.pbf"
-    write_relation_hazard_pbf(src)
-    assert clip_pbf_to_bbox(src, HAZARD_BBOX, dest)
+def test_the_clip_keeps_every_reference_of_what_it_keeps(tmp_path: Path) -> None:
+    """THE invariant: a way missing one node, or a relation missing a member way, is
+    deleted wholesale downstream. A complete-ways extract gets the second half wrong:
+    it completes ways, not relation members.
 
-    nodes, ways, _ = _contents(dest)
-    dangling = {wid: [r for r in refs if r not in nodes] for wid, refs in ways.items()}
-    assert not any(dangling.values()), f"ways with unresolvable node refs: {dangling}"
-
-
-def test_no_relation_in_the_clip_has_a_dangling_member_way(tmp_path: Path) -> None:
-    """The half a complete-ways extract gets wrong: it completes ways, not
-    relation members, so a multipolygon keeps a ref to a ring segment that was
-    dropped."""
-    src, dest = tmp_path / "src.osm.pbf", tmp_path / "clip.osm.pbf"
-    write_relation_hazard_pbf(src)
-    assert clip_pbf_to_bbox(src, HAZARD_BBOX, dest)
-
-    _, ways, relations = _contents(dest)
-    dangling = {
-        rid: [m for m in members if m not in ways] for rid, members in relations.items()
-    }
-    assert not any(dangling.values()), f"relations with missing member ways: {dangling}"
-
-
-def test_a_multipolygon_reaching_outside_the_bbox_survives_whole(
-    tmp_path: Path,
-) -> None:
-    """Only one of the park's three ring ways touches the bbox. All three, and
-    every node they reference, must come through — the area gate downstream is
-    computed on the whole polygon, so a partial ring is worse than none."""
+    Only one of the park's three ring ways touches the bbox: all three, and every node
+    they reference, must come through, since the area gate downstream is computed on
+    the whole polygon. Way 501 straddles the boundary (node 402 is outside): neither
+    dropped nor truncated."""
     src, dest = tmp_path / "src.osm.pbf", tmp_path / "clip.osm.pbf"
     write_relation_hazard_pbf(src)
     assert clip_pbf_to_bbox(src, HAZARD_BBOX, dest)
 
     nodes, ways, relations = _contents(dest)
+    dangling = {wid: [r for r in refs if r not in nodes] for wid, refs in ways.items()}
+    assert not any(dangling.values()), f"ways with unresolvable node refs: {dangling}"
+    missing = {
+        rid: [m for m in members if m not in ways] for rid, members in relations.items()
+    }
+    assert not any(missing.values()), f"relations with missing member ways: {missing}"
+
     assert 301 in relations
     assert {201, 202, 203} <= set(ways)
     assert {101, 102, 103, 104} <= nodes
-
-
-def test_a_way_straddling_the_boundary_keeps_its_outside_node(
-    tmp_path: Path,
-) -> None:
-    """Node 402 is outside the bbox. Dropping it would delete way 501 entirely;
-    truncating the geometry would shorten it. Neither is acceptable."""
-    src, dest = tmp_path / "src.osm.pbf", tmp_path / "clip.osm.pbf"
-    write_relation_hazard_pbf(src)
-    assert clip_pbf_to_bbox(src, HAZARD_BBOX, dest)
-
-    nodes, ways, _ = _contents(dest)
     assert ways.get(501) == [401, 402]
     assert {401, 402} <= nodes
 

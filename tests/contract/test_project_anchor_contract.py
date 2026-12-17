@@ -29,19 +29,23 @@ def _record(pid: ProjectId, owner: str | None = None) -> ProjectRecord:
 def test_ensure_is_idempotent_and_follows_the_owner(
     backend_kind: str, tmp_path: Path
 ) -> None:
+    """A codename another project holds never blocks an anchor either."""
     with open_backend(backend_kind, tmp_path) as b:
-        pid = ProjectId(uuid4())
+        pid, namesake = ProjectId(uuid4()), ProjectId(uuid4())
         owner_a, owner_b = str(uuid4()), str(uuid4())
         b.project_anchor.ensure(_record(pid, owner_a))
         b.project_anchor.ensure(_record(pid, owner_a))
+        # `_record` gives every project the same codename.
+        b.project_anchor.ensure(_record(namesake, owner_a))
         b.project_anchor.ensure(_record(pid, owner_b))
         if backend_kind != "postgres":
             return
         with b._connections.connection() as conn:  # noqa: SLF001 - contract probe
             rows = conn.execute(
-                "SELECT owner_id FROM projects WHERE id = %s", (pid,)
+                "SELECT id, owner_id FROM projects WHERE id = ANY(%s)",
+                ([pid, namesake],),
             ).fetchall()
-        assert rows == [(owner_b,)]
+        assert sorted(rows) == sorted([(pid, owner_b), (namesake, owner_a)])
 
 
 def test_an_ensured_project_takes_data_rows(backend_kind: str, tmp_path: Path) -> None:
@@ -73,23 +77,3 @@ def test_the_anchor_holds_only_identity_and_owner(
                 "WHERE table_schema = current_schema() AND table_name = 'projects'"
             ).fetchall()
     assert {r[0] for r in rows} == {"id", "owner_id", "created_at"}
-
-
-def test_a_reused_codename_never_blocks_an_anchor(
-    backend_kind: str, tmp_path: Path
-) -> None:
-    if backend_kind != "postgres":
-        pytest.skip("the anchor is a Postgres-edition table")
-    with open_backend(backend_kind, tmp_path) as b:
-        owner, new_owner = str(uuid4()), str(uuid4())
-        first, second = ProjectId(uuid4()), ProjectId(uuid4())
-        # `_record` gives every project the same codename.
-        for pid in (first, second):
-            b.project_anchor.ensure(_record(pid, owner))
-        b.project_anchor.ensure(_record(first, new_owner))
-        with b._connections.connection() as conn:  # noqa: SLF001 - contract probe
-            rows = conn.execute(
-                "SELECT id, owner_id FROM projects WHERE id = ANY(%s) ORDER BY id",
-                ([first, second],),
-            ).fetchall()
-    assert sorted(rows) == sorted([(first, new_owner), (second, owner)])

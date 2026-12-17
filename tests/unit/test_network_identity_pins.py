@@ -341,6 +341,8 @@ def test_sentinel_and_meta_key_sets_are_pinned(
     assert sorted(attrs) == sorted([*_SENTINEL_KEYS_COMMON, identity_hash])
     assert sorted(meta) == sorted([*_META_KEYS_COMMON, identity_hash])
     assert attrs["profile_bidirectional"] is True
+    # The way-kind column belongs to the legacy fold alone.
+    assert "highway" not in pd.read_parquet(attrs["edges_path"]).columns
 
 
 # ---------------------------------------------------------------------------
@@ -457,8 +459,9 @@ def test_resolver_loader_params_are_pinned(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("methodology", ["legacy_v0", "v1", "legacy_v4_16"])
-@pytest.mark.parametrize("setting", [True, False])
+@pytest.mark.parametrize(
+    ("methodology", "setting"), [("legacy_v0", True), ("legacy_v4_16", False)]
+)
 def test_the_project_dedup_setting_is_not_read(
     project_backend: Any, methodology: str, setting: bool
 ) -> None:
@@ -601,23 +604,6 @@ def _tables(street_count: list[int]) -> Any:
         }
     )
     return SimpleNamespace(nodes=nodes, target_crs="EPSG:3857", artifact_sha256="abc")
-
-
-@pytest.mark.unit
-def test_intersection_points_memo_key_is_pinned() -> None:
-    """The key is ``(artifact identity, tolerance)``; a candidate rule joins it only
-    when it is not the default. Nodes 1 and 2 are 10 m apart, so their 12 m
-    buffers merge: two clusters from three nodes."""
-    cache = _Recorder(compute=True)
-    points = _intersection_points(
-        rx_graph=None,
-        kdtree=None,
-        intersection_count_tolerance_m=12.0,
-        graph=_tables([3, 3, 3]),
-        shared_artifacts=cache,  # type: ignore[arg-type]
-    )
-    assert cache.calls == [("intersection_points", ("abc", 12.0))]
-    assert points.shape == (2, 2)
 
 
 @pytest.mark.unit

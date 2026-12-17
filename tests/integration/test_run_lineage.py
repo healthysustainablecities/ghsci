@@ -92,29 +92,22 @@ def _ingestion_runs(
 
 
 @pytest.mark.integration
-def test_a_reused_ingestion_run_names_the_phase_that_reused_it(
+def test_a_run_names_its_datasets_and_a_reused_ingestion_run_its_phase(
     backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
-    _, project_backend, _ = backends
-    first = _apply(backends, plane, tmp_path, "scratch-1", InMemoryLineageEmitter())
-    second = _apply(backends, plane, tmp_path, "scratch-2", InMemoryLineageEmitter())
-    assert first.status == second.status == "succeeded"
-
-    first_runs = _ingestion_runs(plane, project_backend, first)
-    reused = _ingestion_runs(plane, project_backend, second)
-    assert {r.id for r in reused} == {r.id for r in first_runs}, "every loader reused"
-    assert {r.phase_run_id for r in reused} == {second.id}
-
-
-@pytest.mark.integration
-def test_a_run_names_its_input_and_output_datasets(
-    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
-) -> None:
+    _, project_backend, project_id = backends
     emitter = InMemoryLineageEmitter()
     run = _apply(backends, plane, tmp_path, "scratch-1", emitter)
     assert run.status == "succeeded"
 
-    complete = next(e for e in emitter.events if e.eventType.name == "COMPLETE")
+    start, complete = emitter.events
+    assert [e.eventType.name for e in emitter.events] == ["START", "COMPLETE"]
+    assert start.run.runId == complete.run.runId == str(run.id)
+    assert start.run.facets["ghsci_apply"]["project_id"] == str(project_id)
+    assert (start.job.namespace, start.job.name) == (
+        "ghsci",
+        f"data_preparation.{project_id}",
+    )
     raster = str(tmp_path / "pop.tif")
     inputs = {d.name: d for d in complete.inputs}
     assert raster in inputs, sorted(inputs)
@@ -140,3 +133,10 @@ def test_a_run_names_its_input_and_output_datasets(
         resolve_methodology("legacy_v0")
     )
     assert complete.run.facets["ghsci_software"]["versions"]["numpy"]
+
+    second = _apply(backends, plane, tmp_path, "scratch-2", InMemoryLineageEmitter())
+    assert second.status == "succeeded"
+    first_runs = _ingestion_runs(plane, project_backend, run)
+    reused = _ingestion_runs(plane, project_backend, second)
+    assert {r.id for r in reused} == {r.id for r in first_runs}, "every loader reused"
+    assert {r.phase_run_id for r in reused} == {second.id}

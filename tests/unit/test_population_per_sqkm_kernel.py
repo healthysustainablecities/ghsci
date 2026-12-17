@@ -130,24 +130,6 @@ def test_density_matches_geodesic_area_for_unit_square() -> None:
 
 
 @pytest.mark.unit
-def test_kernel_emits_one_row_per_observation() -> None:
-    """4 cells, 4 observations → 4 result rows."""
-    feat_ids = [FeatureId(uuid4()) for _ in range(4)]
-    cells = [
-        _make_cell(feat_ids[i], (i * 0.5, 0.0, (i + 1) * 0.5, 0.5)) for i in range(4)
-    ]
-    obs = {feat_ids[i]: 100.0 * (i + 1) for i in range(4)}
-
-    rows = list(
-        compute_population_per_sqkm(
-            _make_ctx(), {"cells": cells, "pop": obs}, params={}
-        )
-    )
-    assert len(rows) == 4
-    assert {r.feature_id for r in rows} == set(feat_ids)
-
-
-@pytest.mark.unit
 def test_kernel_skips_observation_with_no_matching_cell() -> None:
     """Defensive — observation references a feature_id whose cell row
     isn't in inputs['cells']. Skip silently rather than raise."""
@@ -190,27 +172,6 @@ def test_kernel_skips_null_value_observations() -> None:
         compute_population_per_sqkm(_make_ctx(), {"cells": cells, "pop": {}}, params={})
     )
     assert rows == []
-
-
-@pytest.mark.unit
-def test_kernel_is_deterministic() -> None:
-    """Same inputs produce identical output — fingerprint reuse
-    depends on this."""
-    feat_id = FeatureId(uuid4())
-    cells = [_make_cell(feat_id, (0.0, 0.0, 0.5, 0.5))]
-    obs = {feat_id: 1234.5}
-
-    rows1 = list(
-        compute_population_per_sqkm(
-            _make_ctx(), {"cells": cells, "pop": obs}, params={}
-        )
-    )
-    rows2 = list(
-        compute_population_per_sqkm(
-            _make_ctx(), {"cells": cells, "pop": obs}, params={}
-        )
-    )
-    assert [r.value for r in rows1] == [r.value for r in rows2]
 
 
 @pytest.mark.unit

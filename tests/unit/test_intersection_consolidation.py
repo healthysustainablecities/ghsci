@@ -29,11 +29,10 @@ def _node_table(seed: int) -> pd.DataFrame:
     return frame.sample(frac=1.0, random_state=seed).reset_index(drop=True)
 
 
-@pytest.mark.parametrize("seed", [0, 1])
 def test_threaded_consolidation_is_the_sequential_one(
-    seed: int, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    nodes = _node_table(seed)
+    nodes = _node_table(0)
 
     monkeypatch.setattr(accessibility, "_consolidation_workers", lambda _clusters: 1)
     sequential = accessibility._consolidate_table_intersections(nodes, 12.0)

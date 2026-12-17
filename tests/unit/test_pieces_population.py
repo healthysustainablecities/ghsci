@@ -65,11 +65,6 @@ def _people(path: Path, pieces) -> list[float]:
         )
 
 
-def test_halves_add_up_to_the_whole(tmp_path: Path) -> None:
-    whole, left, right = _people(_raster(tmp_path, 20.0), [_WHOLE, _LEFT, _RIGHT])
-    assert abs(left + right - whole) <= 1e-12 * whole
-
-
 def test_pieces_follow_the_pixels(tmp_path: Path) -> None:
     """All of the people live in the left half."""
     whole, left, right = _people(_raster(tmp_path, 20.0), [_WHOLE, _LEFT, _RIGHT])

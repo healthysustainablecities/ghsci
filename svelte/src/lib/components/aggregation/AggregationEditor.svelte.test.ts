@@ -83,13 +83,15 @@ test('a new project is offered two choices, whatever its method', async () => {
 	expect(names).toEqual(['Standard', 'Custom Default']);
 });
 
-test('a draft pinned to the earlier custom grid keeps it', async () => {
+test('a draft pinned to the earlier custom grid keeps it, with its free cell size', async () => {
 	// What storage migration global/0002 writes into drafts that never chose a
 	// grid: the page must show that choice, not the new default.
 	projectStore.config.aggregation = { method: 'metric_regular' };
 	const screen = await mount();
 	await expect.element(screen.getByRole('radio', { exact: true, name: FISHNET })).toBeChecked();
 	await vi.waitFor(() => expect(projectStore.config.aggregation?.grid_size_m).toBe(100));
+	await expect.element(screen.getByLabelText('Cell size (metres)')).toHaveValue(100);
+	expect(screen.getByLabelText('Cell size', { exact: true }).query()).toBeNull();
 });
 
 test('an older choice stays on offer after clicking away from it', async () => {
@@ -244,13 +246,6 @@ test('only the selected grid shows its own settings', async () => {
 	await expect
 		.element(screen.getByRole('link', { name: 'Region' }))
 		.toHaveAttribute('href', '/projects/p-test/settings/region');
-	expect(screen.getByLabelText('Cell size', { exact: true }).query()).toBeNull();
-});
-
-test('the earlier custom grid keeps its free cell size', async () => {
-	projectStore.config.aggregation = { method: 'metric_regular' };
-	const screen = await mount();
-	await expect.element(screen.getByLabelText('Cell size (metres)')).toHaveValue(100);
 	expect(screen.getByLabelText('Cell size', { exact: true }).query()).toBeNull();
 });
 

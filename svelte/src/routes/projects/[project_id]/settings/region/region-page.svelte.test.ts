@@ -242,20 +242,6 @@ test('a fresh project offers nothing to restore, even after its first apply', as
 	await expect.element(screen.getByRole('button', { name: /restore/i })).not.toBeInTheDocument();
 });
 
-test('Re-check does not offer to restore the region it just re-checked', async () => {
-	// Re-check re-applies what is already current. Arming Restore there produces a
-	// banner that undoes nothing and re-arms itself on every click.
-	routePost();
-	projectStore.config.region = { kind: 'file', path: '/uploads/boundary.gpkg' };
-	const screen = await mount();
-
-	await expect.poll(() => callsTo('/api/v1/regions/preview')).toBeGreaterThan(0);
-	await screen.getByRole('button', { name: /re-check/i }).click();
-	await expect.poll(() => callsTo('/api/v1/regions/preview')).toBeGreaterThan(1);
-
-	await expect.element(screen.getByRole('button', { name: /restore/i })).not.toBeInTheDocument();
-});
-
 test('a failed Restore keeps the offer, so the way back is not lost', async () => {
 	// Clearing the offer up front made one transient geocoder failure the thing
 	// that destroyed the only route back to the previous study area.
@@ -407,6 +393,8 @@ test('Re-check re-validates the saved region', async () => {
 	// A file's bytes can change at the same path, so the check must reach the
 	// backend rather than answer from the query cache.
 	await expect.poll(() => callsTo('/api/v1/regions/preview')).toBeGreaterThan(before);
+	// It re-applies what is already current, so there is nothing to restore.
+	await expect.element(screen.getByRole('button', { name: /restore/i })).not.toBeInTheDocument();
 });
 
 test('the grid ceiling is checked at the project grain, not the API default', async () => {

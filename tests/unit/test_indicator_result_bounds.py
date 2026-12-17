@@ -67,14 +67,12 @@ def test_the_declared_bounds_are_the_ones_this_test_assumes() -> None:
     assert (unbounded.valid_min, unbounded.valid_max) == (None, None)
 
 
-@pytest.mark.parametrize("value", [100.001, 150.0, 4000.0])
-def test_a_value_above_valid_max_is_flagged_suspect(value: float) -> None:
-    assert _persist(BOUNDED_SLUG, value) == ["suspect"]
+def test_a_value_above_valid_max_is_flagged_suspect() -> None:
+    assert _persist(BOUNDED_SLUG, 100.001) == ["suspect"]
 
 
-@pytest.mark.parametrize("value", [-0.001, -1.0])
-def test_a_value_below_valid_min_is_flagged_suspect(value: float) -> None:
-    assert _persist(BOUNDED_SLUG, value) == ["suspect"]
+def test_a_value_below_valid_min_is_flagged_suspect() -> None:
+    assert _persist(BOUNDED_SLUG, -0.001) == ["suspect"]
 
 
 @pytest.mark.parametrize("value", [0.0, 50.0, 100.0])

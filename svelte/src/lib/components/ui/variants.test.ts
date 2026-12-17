@@ -3,7 +3,6 @@
 // through `cn`, the app's one tailwind-merge: the full build carries a merge of its
 // own, a second copy of tailwind-merge on every page.
 import { tv as fullTv } from 'tailwind-variants';
-import { tv as liteTv } from 'tailwind-variants/lite';
 import { describe, expect, test } from 'vitest';
 import { badgeVariants } from './badge/badge.svelte';
 import { buttonVariants } from './button/button.svelte';
@@ -65,13 +64,6 @@ describe.each(Object.entries(COMPONENTS))('%s', (_, component) => {
 			);
 		}
 	});
-});
-
-test('without the merge, the lite build alone would render other classes', () => {
-	const lite = liteTv(configOf(buttonVariants) as never) as unknown as Render;
-	const full = fullTv(configOf(buttonVariants) as never) as unknown as Render;
-	const props = { size: 'sm', class: 'h-12' };
-	expect(classesOf(lite, props)).not.toEqual(classesOf(full, props));
 });
 
 test('every component built with tv is checked here', () => {

@@ -59,6 +59,7 @@ def test_a_run_is_written_then_settled_with_its_file(
     project_backend: Any, tmp_path: Path
 ) -> None:
     store = project_backend.report_run
+    store.ensure_definition("spatial", "Spatial indicators", ["en"])
     store.ensure_definition("spatial", "Spatial indicators", ["en", "es"])
     running = _run()
     store.record_run(running)
@@ -88,10 +89,3 @@ def test_runs_are_listed_newest_first_and_by_status(project_backend: Any) -> Non
     assert [r.id for r in store.list_runs()] == [failed.id, newer.id, older.id]
     assert [r.id for r in store.list_runs(status="succeeded")] == [older.id]
     assert store.get_run(failed.id) == failed  # the error and the Persian text survive
-
-
-def test_a_definition_is_registered_once(project_backend: Any) -> None:
-    store = project_backend.report_run
-    store.ensure_definition("spatial", "Spatial indicators", ["en"])
-    store.ensure_definition("spatial", "Spatial indicators", ["en", "es"])
-    store.record_run(_run())  # the run's slug names a definition

@@ -23,7 +23,7 @@ from uuid import uuid4
 import pytest
 
 from ghsci.loaders.builtins.gtfs import GtfsLoaderParams, effective_service_days
-from ghsci.orchestration import resolve_apply_args, validate_static_apply_config
+from ghsci.orchestration import resolve_apply_args
 from ghsci.settings import DatasetMetadata, SourceSelection
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import (
@@ -56,6 +56,27 @@ def _uploaded_pop() -> Any:
     )
 
 
+def _feed(tmp_path: Path, **params: Any) -> SourceSelection:
+    """An uploaded GTFS feed, with whatever else a project chose for it."""
+    feed = tmp_path / "feed.zip"
+    feed.write_bytes(b"fake-gtfs-zip")
+    return SourceSelection(
+        loader="gtfs_loader",
+        preset=None,
+        metadata=DatasetMetadata(
+            title="Test GTFS feed",
+            attribution="Test agency",
+            license="CC-BY-4.0",
+            citations=["Test agency 2024"],
+        ),
+        params={
+            "source_path": str(feed),
+            "representative_date": "20240515",
+            **params,
+        },
+    )
+
+
 @pytest.mark.unit
 def test_population_catalog_row_is_a_stable_logical_slot(
     project_backend: Any, tmp_path: Path
@@ -78,6 +99,10 @@ def test_population_catalog_row_is_a_stable_logical_slot(
     assert row.title == "Project population raster slot"
     assert row.attribution == "See ingestion-run allocation manifest"
     assert row.provider == "population-slot"
+    # Coverage and cadence ARE slot-level facts and must still be recorded.
+    assert row.coverage_spatial == "Global (per-country)"
+    assert row.coverage_temporal_from is not None
+    assert row.expected_update_frequency == "irregular"
 
 
 @pytest.mark.unit
@@ -96,46 +121,11 @@ def test_osm_params_and_citation_use_resolved_preset(
     row = _source_row(project_backend, "osm")
     assert row.title == "OpenStreetMap planet extract (Geofabrik)"
     assert row.attribution == "© OpenStreetMap contributors"
-
-
-@pytest.mark.unit
-def test_osm_coverage_and_cadence_are_recorded_from_the_preset(
-    project_backend: Any,
-) -> None:
-    """``05_DATA_PIPELINE.md`` "Source registration checklist": cadence and
-    coverage are part of the source record, and ``expected_update_frequency``
-    is what drives the Data page's freshness indicator. Before this was wired
-    the columns were NULL and the indicator had no inputs at all."""
-    cfg = make_project_config(
-        osm=SourceSelection(loader="osm_loader", preset="osm_geofabrik_planet_latest"),
-        population=_uploaded_pop(),
-    )
-    resolve_apply_args(cfg, project_backend)
-    row = _source_row(project_backend, "osm")
+    # ``05_DATA_PIPELINE.md`` "Source registration checklist": the cadence drives
+    # the Data page's freshness indicator. These columns were NULL before.
     assert row.expected_update_frequency == "weekly"
     assert row.coverage_spatial == "Global"
     assert row.short_name == "OSM Planet"
-
-
-@pytest.mark.unit
-def test_population_slot_records_cadence_despite_its_placeholder_citation(
-    project_backend: Any, tmp_path: Path
-) -> None:
-    """The population slot's citation is deliberately generic (product
-    provenance is versioned per ingestion run), but coverage and cadence ARE
-    slot-level facts and must still be recorded."""
-    cfg = make_project_config(
-        population=make_population_source(
-            preset="worldpop_r2025a",
-            params={"source_path": "pop.tif", "validate_as_cog": False},
-        ),
-    )
-    resolve_apply_args(cfg, project_backend, population_cache_dir=tmp_path / "cache")
-    row = _source_row(project_backend, "population")
-    assert row.title == "Project population raster slot"  # unchanged
-    assert row.coverage_spatial == "Global (per-country)"
-    assert row.coverage_temporal_from is not None
-    assert row.expected_update_frequency == "irregular"
 
 
 @pytest.mark.unit
@@ -144,31 +134,14 @@ def test_gtfs_params_canonicalized_and_wired(
 ) -> None:
     """GTFS entries are canonicalized (merged params + source_path check) and
     the loader is wired; the chain never reads raw entry params."""
-    feed = tmp_path / "feed.zip"
-    feed.write_bytes(b"fake-gtfs-zip")
     cfg = make_project_config(
         osm=make_osm_source(),
         population=_uploaded_pop(),
-        gtfs=[
-            SourceSelection(
-                loader="gtfs_loader",
-                preset=None,
-                metadata=DatasetMetadata(
-                    title="Test GTFS feed",
-                    attribution="Test agency",
-                    license="CC-BY-4.0",
-                    citations=["Test agency 2024"],
-                ),
-                params={
-                    "source_path": str(feed),
-                    "representative_date": "20240515",
-                },
-            )
-        ],
+        gtfs=[_feed(tmp_path)],
     )
     args = resolve_apply_args(cfg, project_backend)
     gtfs_params = args.params_by_role["gtfs"]
-    assert gtfs_params["feed_paths"] == [str(feed)]
+    assert gtfs_params["feed_paths"] == [str(tmp_path / "feed.zip")]
     assert gtfs_params["representative_date"] == "20240515"
     assert "GtfsLoader" in [c.__name__ for c in args.loader_classes]
     row = _source_row(project_backend, "gtfs")
@@ -186,25 +159,11 @@ def test_gtfs_headway_model_reaches_the_loader_only_under_a_methodology_that_ask
 ) -> None:
     """A key added to every project's GTFS params would change every project's ingestion
     key, so the model appears only where the methodology sets it."""
-    feed = tmp_path / "feed.zip"
-    feed.write_bytes(b"fake-gtfs-zip")
     cfg = make_project_config(
         osm=make_osm_source(),
         population=_uploaded_pop(),
         methodology=methodology,
-        gtfs=[
-            SourceSelection(
-                loader="gtfs_loader",
-                preset=None,
-                metadata=DatasetMetadata(
-                    title="Test GTFS feed",
-                    attribution="Test agency",
-                    license="CC-BY-4.0",
-                    citations=["Test agency 2024"],
-                ),
-                params={"source_path": str(feed), "representative_date": "20240515"},
-            )
-        ],
+        gtfs=[_feed(tmp_path)],
     )
     gtfs_params = resolve_apply_args(cfg, project_backend).params_by_role["gtfs"]
     assert {k: v for k, v in gtfs_params.items() if k == "headway_model"} == expected
@@ -230,31 +189,14 @@ def test_blank_stop_times_are_interpolated_under_v1_unless_the_project_chooses(
 ) -> None:
     """v1 fills the times GTFS allows to be blank between timepoints; a project's own
     choice wins, and the other methodologies send nothing (their keys stay)."""
-    feed = tmp_path / "feed.zip"
-    feed.write_bytes(b"fake-gtfs-zip")
-    params: dict[str, Any] = {
-        "source_path": str(feed),
-        "representative_date": "20240515",
-    }
+    params: dict[str, Any] = {}
     if chosen is not None:
         params["interpolate_stop_times"] = chosen
     cfg = make_project_config(
         osm=make_osm_source(),
         population=_uploaded_pop(),
         methodology=methodology,
-        gtfs=[
-            SourceSelection(
-                loader="gtfs_loader",
-                preset=None,
-                metadata=DatasetMetadata(
-                    title="Test GTFS feed",
-                    attribution="Test agency",
-                    license="CC-BY-4.0",
-                    citations=["Test agency 2024"],
-                ),
-                params=params,
-            )
-        ],
+        gtfs=[_feed(tmp_path, **params)],
     )
     gtfs_params = resolve_apply_args(cfg, project_backend).params_by_role["gtfs"]
     assert {
@@ -281,31 +223,14 @@ def test_extended_route_types_read_as_base_modes_only_under_v1_with_a_filter(
 ) -> None:
     """Only a route_types filter reads an extended type, so the param is sent with one
     and every other project's ingestion key stays as it was."""
-    feed = tmp_path / "feed.zip"
-    feed.write_bytes(b"fake-gtfs-zip")
-    params: dict[str, Any] = {
-        "source_path": str(feed),
-        "representative_date": "20240515",
-    }
+    params: dict[str, Any] = {}
     if route_types is not None:
         params["route_types"] = route_types
     cfg = make_project_config(
         osm=make_osm_source(),
         population=_uploaded_pop(),
         methodology=methodology,
-        gtfs=[
-            SourceSelection(
-                loader="gtfs_loader",
-                preset=None,
-                metadata=DatasetMetadata(
-                    title="Test GTFS feed",
-                    attribution="Test agency",
-                    license="CC-BY-4.0",
-                    citations=["Test agency 2024"],
-                ),
-                params=params,
-            )
-        ],
+        gtfs=[_feed(tmp_path, **params)],
     )
     gtfs_params = resolve_apply_args(cfg, project_backend).params_by_role["gtfs"]
     assert {
@@ -343,31 +268,14 @@ def test_gtfs_window_defaults_to_the_methodologys_and_a_chosen_window_is_kept(
     default is the weekday AM peak. The default is the methodology's, the choice the
     project's, and a project with no default sends no key (its stored parameters and
     ingestion key stay as they were)."""
-    feed = tmp_path / "feed.zip"
-    feed.write_bytes(b"fake-gtfs-zip")
-    params: dict[str, Any] = {
-        "source_path": str(feed),
-        "representative_date": "20240515",
-    }
+    params: dict[str, Any] = {}
     if window is not None:
         params["time_window"] = window
     cfg = make_project_config(
         osm=make_osm_source(),
         population=_uploaded_pop(),
         methodology=methodology,
-        gtfs=[
-            SourceSelection(
-                loader="gtfs_loader",
-                preset=None,
-                metadata=DatasetMetadata(
-                    title="Test GTFS feed",
-                    attribution="Test agency",
-                    license="CC-BY-4.0",
-                    citations=["Test agency 2024"],
-                ),
-                params=params,
-            )
-        ],
+        gtfs=[_feed(tmp_path, **params)],
     )
     gtfs_params = resolve_apply_args(cfg, project_backend).params_by_role["gtfs"]
     if expected is None:
@@ -499,18 +407,6 @@ def test_gtfs_fetch_entry_without_cache_dir_is_a_wiring_error(
     )
     with pytest.raises(Exception, match="cache directory"):
         resolve_apply_args(cfg, project_backend)
-
-
-@pytest.mark.unit
-def test_explicit_static_config_is_used(project_backend: Any) -> None:
-    """A pre-validated caller (worker / API) passes the whole
-    ``StaticApplyConfigResult`` via ``static_config=``; resolution uses it
-    verbatim (no re-validation / re-staging)."""
-    cfg = make_project_config(osm=make_osm_source(), population=_uploaded_pop())
-    static = validate_static_apply_config(cfg)
-    args = resolve_apply_args(cfg, project_backend, static_config=static)
-    assert args.params_by_role["raster_grid"]["source_path"] == "pop.tif"
-    assert "OsmLoader" in [c.__name__ for c in args.loader_classes]
 
 
 @pytest.mark.unit

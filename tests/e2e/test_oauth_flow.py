@@ -262,31 +262,20 @@ def test_cross_site_start_is_refused(
 # --- the happy paths --------------------------------------------------
 
 
-def test_invite_bound_signup_creates_and_links(
+def test_an_invited_sign_up_links_the_account_and_signs_in_by_subject_id(
     harness: tuple[TestClient, StubState, AuthStore],
 ) -> None:
     client, state, store = harness
     state.email = "new@x.it"
     _seed_invite(store, "new@x.it", "tok")
-    assert (
-        client.post("/api/v1/auth/invites/probe", json={"token": "tok"}).status_code
-        == 200
-    )
+    probed = client.post("/api/v1/auth/invites/probe", json={"token": "tok"})
+    assert probed.status_code == 200
 
     done = _callback(client, _start(client))
     assert done.status_code == 302, done.text
     assert done.headers["location"] == "/"
     me = client.get("/api/v1/auth/me")
     assert me.status_code == 200 and me.json()["email"] == "new@x.it"
-
-
-def test_second_sign_in_logs_in_by_subject_id(
-    harness: tuple[TestClient, StubState, AuthStore],
-) -> None:
-    client, state, store = harness
-    _seed_invite(store, "new@x.it", "tok")
-    client.post("/api/v1/auth/invites/probe", json={"token": "tok"})
-    _callback(client, _start(client))
     client.post("/api/v1/auth/logout")
 
     # Same subject id, DIFFERENT email: rule 1 logs the linked account in.
@@ -317,10 +306,13 @@ def test_github_requires_a_verified_primary_email(
 # --- the attacks ------------------------------------------------------
 
 
-def test_a_consumed_transaction_cannot_be_replayed(
+def test_an_unknown_or_consumed_state_is_refused(
     harness: tuple[TestClient, StubState, AuthStore],
 ) -> None:
     client, state, store = harness
+    forged = _callback(client, _start(client), state="a-state-we-never-issued")
+    assert "error=invalid_state" in forged.headers["location"]
+
     _seed_invite(store, "new@x.it", "tok")
     client.post("/api/v1/auth/invites/probe", json={"token": "tok"})
     started = _start(client)
@@ -377,15 +369,6 @@ def test_wrong_nonce_is_refused(
     state.nonce_override = "not-the-nonce"
     refused = _callback(client, _start(client))
     assert "error=invalid_id_token" in refused.headers["location"]
-
-
-def test_unknown_state_is_refused(
-    harness: tuple[TestClient, StubState, AuthStore],
-) -> None:
-    client, _, _ = harness
-    started = _start(client)
-    forged = _callback(client, started, state="a-state-we-never-issued")
-    assert "error=invalid_state" in forged.headers["location"]
 
 
 def test_signup_without_an_invite_is_refused(

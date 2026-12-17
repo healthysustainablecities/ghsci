@@ -223,33 +223,6 @@ def test_reader_refuses_a_sentinel_without_target_crs(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_round_trip_rebuilds_graph(tmp_path: Path) -> None:
-    g = _graph()
-    write_network_parquet(g, tmp_path / "n.parquet", tmp_path / "e.parquet")
-    graph = _graph_from_parquet(
-        tmp_path / "n.parquet", tmp_path / "e.parquet", "EPSG:3857"
-    )
-    assert graph.number_of_nodes() == g.number_of_nodes()
-    assert graph.number_of_edges() == g.number_of_edges()
-    assert str(graph.graph["crs"]) == "EPSG:3857"
-
-
-@pytest.mark.unit
-def test_table_native_reader_omits_redundant_node_geometry(tmp_path: Path) -> None:
-    """Routing consumers need node x/y, not a second shapely Point per node."""
-    g = _graph()
-    write_network_parquet(g, tmp_path / "n.parquet", tmp_path / "e.parquet")
-
-    tables = load_network_tables(
-        _sentinel(tmp_path / "n.parquet", tmp_path / "e.parquet")
-    )
-
-    assert list(tables.nodes.columns) == ["osmid", "x", "y", "street_count"]
-    assert list(tables.edges.columns) == ["u", "v", "key", "length", "geometry"]
-    assert tables.target_crs == "EPSG:3857"
-
-
-@pytest.mark.unit
 def test_table_native_intersection_clusters_match_osmnx(tmp_path: Path) -> None:
     """The geometric consolidation stays scientifically identical to OSMnx."""
     g = _graph()

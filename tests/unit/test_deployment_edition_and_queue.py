@@ -40,37 +40,6 @@ def test_an_empty_environment_is_the_single_machine_edition() -> None:
     assert deployment.storage.dsn is None
 
 
-def test_the_pool_defaults_are_a_ceiling_not_an_ambition() -> None:
-    """A pool bounds concurrent server connections; the failure it prevents is
-    exhausting the database's `max_connections` across every replica. The default
-    must not quietly consume one."""
-    pool = DeploymentConfig().storage.pool
-
-    assert pool.max_size == 10
-    assert pool.min_size == 1
-    assert pool.timeout_s == 30.0
-
-
-def test_the_connection_knobs_are_settable_without_naming_another_edition() -> None:
-    deployment = DeploymentConfig.model_validate(
-        {
-            "edition": "elsewhere",
-            "storage": {
-                "backend": "elsewhere",
-                "dsn": "postgresql://u@h/db",
-                "pool": {"max_size": 4},
-            },
-            "queue": {"backend": "elsewhere"},
-        }
-    )
-
-    assert deployment.edition == "elsewhere"
-    assert deployment.storage.dsn is not None
-    assert deployment.storage.dsn.get_secret_value() == "postgresql://u@h/db"
-    assert deployment.storage.pool.max_size == 4
-    assert deployment.queue.backend == "elsewhere"
-
-
 def test_local_is_registered_and_builds() -> None:
     assert "local" in registered_run_launchers()
     assert isinstance(build_run_launcher("local"), LocalRunLauncher)

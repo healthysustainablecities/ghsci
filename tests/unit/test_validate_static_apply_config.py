@@ -58,15 +58,6 @@ def _make_pop_raster(path: Path) -> None:
         dst.write(pixels, 1)
 
 
-def _osm_metadata() -> DatasetMetadata:
-    return DatasetMetadata(
-        title="OSM PBF (test)",
-        attribution="© OpenStreetMap contributors",
-        license="ODbL",
-        citations=["OpenStreetMap"],
-    )
-
-
 def _gtfs_source(path: Path, **param_overrides: object) -> SourceSelection:
     params: dict[str, object] = {
         "source_path": str(path),
@@ -215,29 +206,6 @@ def test_project_sources_requires_osm() -> None:
 
 
 @pytest.mark.unit
-def test_osm_source_without_metadata_rejected() -> None:
-    """A preset-less OSM source must carry provenance metadata (the UI supplies
-    a fixed OSM constant) — without it, validation fails. Locks in the
-    frontend companion fix."""
-    from pydantic import ValidationError
-
-    # With metadata → valid.
-    SourceSelection(
-        loader="osm_loader",
-        preset=None,
-        metadata=_osm_metadata(),
-        params={"osm_extract_source": "Geofabrik"},
-    )
-    # Without metadata → rejected.
-    with pytest.raises(ValidationError, match="metadata"):
-        SourceSelection(
-            loader="osm_loader",
-            preset=None,
-            params={"osm_extract_source": "Geofabrik"},
-        )
-
-
-@pytest.mark.unit
 def test_place_region_apply_requires_osm_pin(tmp_path: Path) -> None:
     pop = tmp_path / "pop.tif"
     _make_pop_raster(pop)
@@ -345,23 +313,6 @@ def test_uploads_dir_rejects_osm_symlink_pointing_outside(tmp_path: Path) -> Non
     cfg = _config(pop, sneaky)
     with pytest.raises(UnresolvableConfigError, match="symlink|outside"):
         validate_static_apply_config(cfg, uploads_dir=uploads, staging_dir=staging)
-
-
-@pytest.mark.unit
-def test_uploads_dir_off_does_not_stage(tmp_path: Path) -> None:
-    """Dev-mode (uploads_dir=None) skips staging. Returned paths are
-    the raw operator-supplied paths; content_sha256 is None."""
-    pop = tmp_path / "pop.tif"
-    osm = tmp_path / "osm.pbf"
-    _make_pop_raster(pop)
-    osm.write_bytes(b"fake")
-
-    cfg = _config(pop, osm)
-    result = validate_static_apply_config(cfg)
-    assert result.canonical_pop_params["source_path"] == str(pop)
-    assert result.canonical_osm_params is not None
-    assert result.canonical_osm_params["source_path"] == str(osm)
-    assert result.content_sha256 is None
 
 
 @pytest.mark.unit

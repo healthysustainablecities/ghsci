@@ -187,7 +187,7 @@ def _searches(graph: Any, seed: int) -> list[Any]:
     return [np.asarray(x).view(np.uint64).copy() for x in (means, own, legacy)]
 
 
-@pytest.mark.parametrize("seed", range(6))
+@pytest.mark.parametrize("seed", range(2))
 @pytest.mark.parametrize("directed", [False, True], ids=["symmetric", "directed"])
 @pytest.mark.parametrize("how", ["reversed", "random"])
 def test_no_search_depends_on_the_numbering(

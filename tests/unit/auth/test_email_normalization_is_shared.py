@@ -17,8 +17,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-
 _ROOT = Path(__file__).resolve().parents[3] / "src" / "ghsci"
 
 #: Modules that decide who an address belongs to. Elsewhere `.strip().lower()`
@@ -40,10 +38,12 @@ def _identity_sources() -> list[Path]:
     )
 
 
-@pytest.mark.parametrize("path", _identity_sources(), ids=lambda p: p.name)
-def test_addresses_are_normalized_through_the_one_helper(path: Path) -> None:
+def test_addresses_are_normalized_through_the_one_helper() -> None:
+    sources = _identity_sources()
+    assert sources
     offenders = [
         f"{path.relative_to(_ROOT)}:{number}"
+        for path in sources
         for number, line in enumerate(path.read_text().splitlines(), start=1)
         if _HAND_ROLLED.search(line)
     ]

@@ -167,20 +167,8 @@ def test_ee_inputs_take_ranges_from_earth_engine(
         "grdi": True,
         "land_share": "guhvi_coastlines",
     }
-
-
-def test_ee_inputs_weigh_by_earth_engines_region_mask(
-    earth_engine: dict[str, Any], tmp_path: Path
-) -> None:
-    found = _ee_inputs(earth_engine, tmp_path)
     assert set(found.region_shares) == {"cells", "lattice"}
     assert np.all(found.region_shares["cells"] == 0.25)
-
-
-def test_ee_land_share_uses_the_coastlines(
-    earth_engine: dict[str, Any], tmp_path: Path
-) -> None:
-    found = _ee_inputs(earth_engine, tmp_path)
     assert found.land[earth_engine["cell"]] == pytest.approx(50.0, abs=1e-6)
 
 

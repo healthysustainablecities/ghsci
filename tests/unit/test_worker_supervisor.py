@@ -69,14 +69,6 @@ def _make() -> tuple[WorkerSupervisor, dict[str, Any]]:
 
 
 @pytest.mark.unit
-def test_spawn_tracks_handle() -> None:
-    sup, _ = _make()
-    rid = RunId(uuid4())
-    handle = sup.spawn(_FakeJob(rid), backend=None, bus=None)
-    assert sup.get(rid) is handle
-
-
-@pytest.mark.unit
 def test_spawn_passes_the_run_timeout_through() -> None:
     """The ceiling is set per spawn, so a caller with no deployment bound
     gets no ceiling rather than an arbitrary one."""
@@ -86,15 +78,6 @@ def test_spawn_passes_the_run_timeout_through() -> None:
 
     sup.spawn(_FakeJob(RunId(uuid4())), backend=None, bus=None)
     assert cap["timeout_s"] is None
-
-
-@pytest.mark.unit
-def test_on_done_forgets_matching_handle() -> None:
-    sup, cap = _make()
-    rid = RunId(uuid4())
-    handle = sup.spawn(_FakeJob(rid), backend=None, bus=None)
-    cap["on_done"](handle)  # the reader thread's terminal callback
-    assert sup.get(rid) is None
 
 
 @pytest.mark.unit

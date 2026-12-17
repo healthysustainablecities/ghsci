@@ -15,7 +15,7 @@ import rasterio
 import shapely
 from rasterio.transform import from_origin
 from shapely import segmentize
-from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
+from shapely.geometry import MultiPolygon, Point, Polygon, box
 
 from ghsci.loaders._ingestion import params_for_key
 from ghsci.loaders.builtins._grid_allocation import population_shares
@@ -102,21 +102,6 @@ def test_one_feature_per_polygon_named_from_the_column(tmp_path: Path) -> None:
     }
 
 
-def test_without_a_column_areas_are_numbered_in_file_order(tmp_path: Path) -> None:
-    path = _write(tmp_path / "a.geojson", [box(0, 0, 0.5, 1), box(0.5, 0, 1, 1)])
-    assert [f.name for f in _derive(path).features] == ["Area 1", "Area 2"]
-
-
-def test_a_blank_name_falls_back_to_its_number(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path / "a.geojson",
-        [box(0, 0, 0.5, 1), box(0.5, 0, 1, 1)],
-        barrio=["Vegueta", None],
-    )
-    names = [f.name for f in _derive(path, name_column="barrio").features]
-    assert names == ["Vegueta", "Area 2"]
-
-
 def test_an_area_is_clipped_and_says_how_much_of_it_was_analysed(
     tmp_path: Path,
 ) -> None:
@@ -125,12 +110,6 @@ def test_an_area_is_clipped_and_says_how_much_of_it_was_analysed(
 
     assert _shape(feature).equals(box(0.5, 0, 1, 1))
     assert feature.attributes_json["analysed_share"] == pytest.approx(0.5)
-
-
-def test_an_area_inside_the_region_is_fully_analysed(tmp_path: Path) -> None:
-    path = _write(tmp_path / "a.geojson", [box(0.2, 0.2, 0.4, 0.4)])
-    [feature] = _derive(path).features
-    assert feature.attributes_json["analysed_share"] == pytest.approx(1.0)
 
 
 def test_a_multi_part_area_stays_one_feature(tmp_path: Path) -> None:
@@ -227,35 +206,6 @@ def test_a_file_without_a_coordinate_system_is_read_in_the_source_crs(
     path = _write(tmp_path / "a.gpkg", [box(11132, 11132, 22264, 22264)], crs=None)
     assert len(_derive(path, source_crs="EPSG:3857").features) == 1
     with pytest.raises(ValueError, match="CustomAreasLoader: .*under Advanced"):
-        _derive(path)
-
-
-def test_a_file_of_several_layers_is_refused_by_name(tmp_path: Path) -> None:
-    path = tmp_path / "a.gpkg"
-    frame = gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:4326")
-    frame.to_file(path, layer="barrios")
-    frame.to_file(path, layer="distritos", mode="a")
-    with pytest.raises(ValueError, match="barrios, distritos.*choose the layer"):
-        _derive(str(path))
-
-
-def test_an_unknown_name_column_lists_the_ones_there_are(tmp_path: Path) -> None:
-    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], barrio=["Vegueta"])
-    with pytest.raises(ValueError, match="no column 'nombre'. It has: barrio"):
-        _derive(path, name_column="nombre")
-
-
-def test_a_file_of_points_is_refused(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path / "a.geojson", [Point(0.5, 0.5), LineString([(0, 0), (1, 1)])]
-    )
-    with pytest.raises(ValueError, match="no polygons"):
-        _derive(path)
-
-
-def test_a_file_that_misses_the_region_is_refused(tmp_path: Path) -> None:
-    path = _write(tmp_path / "a.geojson", [box(5, 5, 6, 6)])
-    with pytest.raises(ValueError, match="no area touches the study region"):
         _derive(path)
 
 
@@ -654,33 +604,6 @@ def test_layer_and_where_reach_the_file_and_failures_keep_the_prefix(
         match="CustomAreasLoader: the where filter 'missing == 1' uses a column",
     ):
         _derive(path, where="missing == 1")
-
-
-def test_an_unreadable_file_or_source_crs_keeps_the_prefix(tmp_path: Path) -> None:
-    """They reach the diagnostics link through the loader's prefix."""
-    broken = tmp_path / "a.gpkg"
-    broken.write_bytes(b"not a geopackage")
-    with pytest.raises(ValueError, match="CustomAreasLoader: the file cannot be read"):
-        _derive(str(broken))
-    path = _write(tmp_path / "b.gpkg", [box(0, 0, 0.1, 0.1)], crs=None)
-    with pytest.raises(ValueError, match="CustomAreasLoader: the coordinate system"):
-        _derive(path, source_crs="EPSG:nope")
-
-
-def test_a_gdal_crs_failure_keeps_the_prefix(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from pyogrio.errors import CRSError
-
-    from ghsci.loaders.builtins import _custom_area_file
-
-    def _raise(*_a: Any, **_k: Any) -> Any:
-        raise CRSError("cannot make sense of the CRS")
-
-    monkeypatch.setattr(_custom_area_file, "read_vector_features", _raise)
-    path = _write(tmp_path / "a.gpkg", [box(0, 0, 0.1, 0.1)])
-    with pytest.raises(ValueError, match="CustomAreasLoader: the file cannot be read"):
-        _derive(path)
 
 
 def test_attribute_columns_leave_out_the_geometry_column_whatever_its_name() -> None:

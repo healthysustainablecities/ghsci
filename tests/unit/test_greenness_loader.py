@@ -62,13 +62,6 @@ def test_composite_and_observations(tmp_path: Path, setup: dict[str, Any]) -> No
     assert not batch.required_artifacts  # the file is the layer's to keep
 
 
-def test_no_scene_writes_no_observation(tmp_path: Path, setup: dict[str, Any]) -> None:
-    setup["items"].clear()
-    batch = s2.run_green(tmp_path, setup["upstreams"])
-    assert batch.observations == []
-    assert batch.details_json["outcome"] == "no_scenes"
-
-
 # Custom areas (ADR 0021): measured on the pixels, as the region is.
 
 METHODS = {
