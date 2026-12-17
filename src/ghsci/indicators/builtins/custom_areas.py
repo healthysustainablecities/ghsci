@@ -78,11 +78,6 @@ from ghsci.indicators.builtins.city_profile import (
     _network_intersection_points,
 )
 from ghsci.indicators.builtins.composites import _Z_COMPONENTS, _ZComponent
-from ghsci.indicators.builtins.destinations import (
-    ROUTED,
-    grid_access_slug,
-    score_slug,
-)
 from ghsci.indicators.builtins.green_space import _percent
 from ghsci.indicators.custom_area_terms import AreasShortfall
 from ghsci.indicators.decorator import indicator
@@ -599,25 +594,7 @@ def _build_point_mean(row: _PointMean) -> tuple[dict[str, Any], KernelBody]:
     ), _point_mean_kernel(row.scale)
 
 
-_ACCESS_PHRASES = [
-    *((dest.key, dest.access.phrase) for dest in ROUTED),
-    ("pt_any", "public transport (any source)"),
-]
-
 _POINT_MEANS: tuple[_PointMean, ...] = (
-    *(
-        _PointMean(
-            base_slug=score_slug(key),
-            slug=area_slug(grid_access_slug(key)),
-            name=f"Sample points with access to {phrase}, per custom area",
-            category=Topic.ACCESS,
-            unit="percent_0_100",
-            valid_min=0.0,
-            valid_max=100.0,
-            scale=100.0,
-        )
-        for key, phrase in _ACCESS_PHRASES
-    ),
     *(
         _PointMean(
             base_slug=rollup.base_slug,

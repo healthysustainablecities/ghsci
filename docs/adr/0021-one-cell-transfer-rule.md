@@ -98,7 +98,7 @@ population-weighted centroid (ONS best-fit, LODES).
    reason for the width: two neighbours digitised a few metres apart along a
    shared edge leave a strip that thin however long the edge, so they still tile; a
    nested area is as wide as itself, whatever its size beside the file, so it overlaps.
-   Sample-point averages (`area_pct_access_500m_*`, `area_local_*`) are the exception: a
+   Sample-point averages (`area_local_*`) are the exception: a
    mean is not a count, so `_points_in_areas` keeps a sample point on a shared edge in
    every area that `covers` it, in any file, and `area_sample_point_count` is that same
    set.

@@ -253,10 +253,14 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # ``area_pop_all_cities_walkability``.
         # +3 (urban heat): the areas, cells and sentinel of the area twin of the share
         # of people with an index.
-        "feature_spatial_pushdown": 249,
+        # -32 (district access share): the areas and sentinel of the 16 unweighted
+        # ``area_pct_access_500m_*`` means (the 15 routed destinations and
+        # public transport of any source).
+        "feature_spatial_pushdown": 217,
         # +2 (LPUGS): the sample points of the green space distance and grid producers.
         # +15 (custom areas): the sample points of the 14 means and the point count.
-        "feature_points_pushdown": 54,
+        # -16 (district access share): the points of the 16 ``area_pct_access_500m_*``.
+        "feature_points_pushdown": 38,
         # +2 (S3.6): the network sentinel the two ``grid_intersection_*`` indicators
         # read, flat like the regional intersection indicators'.
         # -4 (ratios): the region row of ``pop_per_sqkm``, the network sentinel of
@@ -283,7 +287,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +2 (urban heat): the with-an-index flag reads the index, its area twin the flag.
         # -4 (heat on legacy's method): the index no longer reads the three sub-indices
         # nor the class the index; both read the loader's observations.
-        "result_values_pushdown": 115,
+        # -16 (district access share): each ``area_pct_access_500m_*`` read its score.
+        "result_values_pushdown": 99,
         # +2 (S4.4): the same indicators' containment set (the cells touching the region).
         # -2 (ratios): ``pop_per_sqkm`` and ``intersections_per_sqkm`` read the stored
         # population and count instead; ``region_population`` and

@@ -32,7 +32,7 @@ idea. They cannot carry this:
 3. **The weight rules hold through one path.** `area_pop_*` calls
    `grouped_population_weighted_mean` once per area with the shares as multiplier.
 4. **Each formula has its own slug:** population-weighted from the grid (`area_pop_*`),
-   the mean of sample points inside (`area_pct_access_500m_*`, `area_local_*`), and the
+   the mean of sample points inside (`area_local_*`), and the
    basics.
 5. **A map colours only per-person and per-km² figures** (`AREA_TWINS`), with a colour
    meaning the same thing for any number of areas: percentages on the city map's 0-100
