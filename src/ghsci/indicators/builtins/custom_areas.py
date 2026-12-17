@@ -72,19 +72,14 @@ from ghsci.indicators.builtins._spatial_ops import (
 )
 from ghsci.indicators.builtins.accessibility import _intersection_rule
 from ghsci.indicators.builtins.city_profile import (
-    _DESTINATION_POINTS,
     IntersectionCountParams,
     Ratio,
     _build_ratio,
-    _destination_points,
     _network_intersection_points,
 )
 from ghsci.indicators.builtins.composites import _Z_COMPONENTS, _ZComponent
 from ghsci.indicators.builtins.destinations import (
-    COUNTED,
     ROUTED,
-    Access,
-    count_slug,
     grid_access_slug,
     score_slug,
 )
@@ -605,7 +600,7 @@ def _build_point_mean(row: _PointMean) -> tuple[dict[str, Any], KernelBody]:
 
 
 _ACCESS_PHRASES = [
-    *((dest.key, cast(Access, dest.access).phrase) for dest in ROUTED),
+    *((dest.key, dest.access.phrase) for dest in ROUTED),
     ("pt_any", "public transport (any source)"),
 ]
 
@@ -638,68 +633,6 @@ _POINT_MEANS: tuple[_PointMean, ...] = (
         if rollup.to_grain == "grid_cell"
     ),
 )
-
-
-class _DestCount(NamedTuple):
-    slug: str
-    name: str
-    region_slug: str
-    criterion: str
-
-
-_DEST_COUNTS: tuple[_DestCount, ...] = tuple(
-    _DestCount(
-        slug=area_slug(count_slug(dest.key)),
-        name=f"Destination count per custom area: {str(dest.count_noun).lower()}",
-        region_slug=count_slug(dest.key),
-        criterion=dest.criterion,
-    )
-    for dest in COUNTED
-)
-"""One row per counted destination, over the list the grid and region counts use."""
-
-
-def _dest_count_kernel(criterion: str) -> KernelBody:
-    def kernel(
-        ctx: IndicatorContext, inputs: dict[str, Any], params: Any
-    ) -> Iterable[IndicatorResultRow]:
-        crs = network_crs(inputs)
-        areas = inputs["areas"]
-        if crs is None or not areas:
-            return
-        points = _destination_points(inputs["destinations"], criterion, crs)
-        counts = _area_point_counts(inputs, points, crs)
-        for area, count in zip(areas, counts.tolist(), strict=True):
-            yield IndicatorResultRow(feature_id=area.id, value=count)
-
-    return kernel
-
-
-def _build_dest_count(row: _DestCount) -> tuple[dict[str, Any], KernelBody]:
-    return dict(
-        slug=row.slug,
-        name=row.name,
-        description=(
-            f"Number of {row.criterion!r} destinations in each custom area: each "
-            "point once; a point on an edge two areas share in one of them, by a "
-            "seeded draw — in a file whose areas overlap, in every area that touches "
-            "it."
-        ),
-        category=Topic.DESTINATIONS,
-        output_of=row.region_slug,
-        version="1",
-        computation_kind="direct",
-        result_grain="custom_area",
-        value_type="numeric",
-        unit="count",
-        valid_min=0.0,
-        aggregation_method="sum",
-        inputs={
-            "areas": _AREAS,
-            "network": _NETWORK,
-            "destinations": _DESTINATION_POINTS,
-        },
-    ), _dest_count_kernel(row.criterion)
 
 
 _AREA_RATIOS: tuple[Ratio, ...] = (
@@ -971,7 +904,6 @@ _REGISTERED = (
     *register_from_table(_Z_COMPONENTS, _build_z_weighted, module=__name__),
     *register_from_table(_POINT_MEANS, _build_point_mean, module=__name__),
     *register_from_table(_AREA_RATIOS, _build_ratio, module=__name__),
-    *register_from_table(_DEST_COUNTS, _build_dest_count, module=__name__),
 )
 
 

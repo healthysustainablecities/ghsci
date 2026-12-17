@@ -219,6 +219,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
     # Every ``sample_points`` alias (16: eight grid families, the distance and
     # density producers, the urban count) is a ``projection="points"``
     # PUSHDOWN — columns, not rows — so it left the spatial count for its own.
+    # Retiring the 45 destination count indicators and routing the six food & drink
+    # categories net-moves the counts below; the counts' own inputs are gone.
     assert counts == {
         # +2: the regional walking-threshold shares (S5.3); +1: the regional
         # above-the-25-city-median share (S5.2).
@@ -232,11 +234,10 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # -4 (ADR 0028): the regional means of grid results, which are no rows either.
         "rollup_pushdown": 5,
         "rollup_values": 4,
-        "rollup_weighted": 34,
+        "rollup_weighted": 40,
         # +3 (S3.6): the cells ``grid_area_sqkm`` and the two ``grid_intersection_*``
         # indicators read for their area, bounds and footprint.
         # +2 (S4.4): the cells the two regional intersection indicators count in.
-        # +9 (G2): the cells each category's ``grid_dest_count_*`` counts in.
         # -3 (ratios): ``population_per_sqkm``, ``grid_intersections_per_sqkm`` and
         # ``intersections_per_sqkm`` became ratios of stored results
         # (``city_profile.RATIOS``) and no longer read the cells.
@@ -245,7 +246,6 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +93 (custom areas): every area figure reads the areas, the 20 grid ones the
         # cells, and all but ``area_sqkm`` the network sentinel, for its metric CRS.
         # +45 (urban heat): the areas, the cells and the sentinel of its 15 area twins.
-        # +18 (ADR 0021): the areas and the sentinel of the nine area_dest_count_*.
         # +1 (ADR 0021): the areas of ``area_green_cover_pct``.
         # +9 (ADR 0021): the areas, cells and sentinel of each of the three
         # ``area_pop_z_*`` walkability z-scores.
@@ -253,21 +253,16 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # ``area_pop_all_cities_walkability``.
         # +3 (urban heat): the areas, cells and sentinel of the area twin of the share
         # of people with an index.
-        "feature_spatial_pushdown": 222,
-        # +18 (G2): the destination points each category's grid and regional count
-        # read (coordinates + ``category_id``).
+        "feature_spatial_pushdown": 249,
         # +2 (LPUGS): the sample points of the green space distance and grid producers.
         # +15 (custom areas): the sample points of the 14 means and the point count.
-        # +9 (ADR 0021): the destinations of the nine area_dest_count_* twins.
-        "feature_points_pushdown": 63,
+        "feature_points_pushdown": 54,
         # +2 (S3.6): the network sentinel the two ``grid_intersection_*`` indicators
         # read, flat like the regional intersection indicators'.
-        # +27 (G2): the network sentinel (18) and the region rows (9) the destination
-        # counts read for the metric CRS and the analysis region — singleton rows.
         # -4 (ratios): the region row of ``pop_per_sqkm``, the network sentinel of
         # ``grid_intersections_per_sqkm`` and both of ``intersections_per_sqkm``.
         # +2 (LPUGS): the network sentinel of the green space distance and grid producers.
-        "feature_rows_flat": 54,
+        "feature_rows_flat": 39,
         # +3: ``all_cities_walkability`` reads its three grid components as
         # pushed-down value maps; +2: the two walking-threshold flags read theirs;
         # +1: the above-median flag reads ``all_cities_walkability``.
@@ -288,7 +283,7 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +2 (urban heat): the with-an-index flag reads the index, its area twin the flag.
         # -4 (heat on legacy's method): the index no longer reads the three sub-indices
         # nor the class the index; both read the loader's observations.
-        "result_values_pushdown": 133,
+        "result_values_pushdown": 115,
         # +2 (S4.4): the same indicators' containment set (the cells touching the region).
         # -2 (ratios): ``pop_per_sqkm`` and ``intersections_per_sqkm`` read the stored
         # population and count instead; ``region_population`` and
@@ -323,7 +318,7 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # -11 (heat on legacy's method): the four own-pixel maps go and the sub-indices
         # read one legacy result each (3) instead of their scored inputs (12); the
         # index and the class read one each (+2).
-        "observation_values_pushdown": 65,
+        "observation_values_pushdown": 71,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
     }, (

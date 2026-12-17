@@ -27,7 +27,7 @@ export type CitySection = { topic: string; label: string; tiles: CityTile[] };
 const CARD_FACTS = ['region_population', 'region_area_sqkm', 'pop_per_sqkm', 'intersection_count'];
 
 /** Topics with no box of their own on the Overview. */
-const OVERVIEW_SKIPS = ['city_profile', 'destinations'];
+const OVERVIEW_SKIPS = ['city_profile'];
 
 /** Public transport leaves `access` for a box of its own. Its mapped-stops share
  *  stays in Analysis: "any public transport" already counts mapped stops, and

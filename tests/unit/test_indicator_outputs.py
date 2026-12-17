@@ -60,12 +60,10 @@ def test_an_indicator_holds_every_way_of_reading_it() -> None:
         "area_pop_walkability",  # custom area, per person
         "area_local_walkability",  # custom area, plain mean of the points
     }
-    assert set(indicators["dest_count_bar"]) == {
-        "grid_dest_count_bar",
-        "dest_count_bar",
-        "area_dest_count_bar",  # custom area, count of the points
-        "dest_per_sqkm_bar",
-        "dest_per_sqkm_per_10kpop_bar",
+    assert set(indicators["intersection_count"]) == {
+        "grid_intersection_count",
+        "intersection_count",
+        "area_intersection_count",  # custom area, count of the points
     }
 
 
@@ -79,9 +77,9 @@ def test_an_indicator_is_done_when_every_scheduled_output_is() -> None:
     assert indicator_progress(
         {
             "sp_distance_convenience_m": "succeeded",  # a working step: not counted
-            "grid_dest_count_bar": "succeeded",
-            "dest_count_bar": "succeeded",
-            "dest_per_sqkm_bar": "running",
+            "grid_intersection_count": "succeeded",
+            "intersection_count": "succeeded",
+            "area_intersection_count": "running",
             "sp_walkability_index": "succeeded",
             "local_walkability": "succeeded",
         }
@@ -106,9 +104,9 @@ def test_the_preview_names_an_indicator_once_and_no_working_step() -> None:
     nodes = _affected_nodes(
         [
             node("sp_distance_convenience_m", "will_update", "settings_changed"),
-            node("grid_dest_count_bar", "will_check", "upstream_output_changed"),
-            node("dest_count_bar", "will_update", "settings_changed"),
-            node("dest_per_sqkm_bar", "will_check", "upstream_output_changed"),
+            node("grid_intersection_count", "will_check", "upstream_output_changed"),
+            node("intersection_count", "will_update", "settings_changed"),
+            node("area_intersection_count", "will_check", "upstream_output_changed"),
             node("local_walkability", "will_check", "upstream_output_changed"),
             report,
         ]
@@ -116,7 +114,7 @@ def test_the_preview_names_an_indicator_once_and_no_working_step() -> None:
     assert [(n.node, n.status, n.reason_codes) for n in nodes] == [
         ("report", "will_check", ["upstream_output_changed"]),
         (
-            indicator_node("dest_count_bar"),
+            indicator_node("intersection_count"),
             "will_update",
             ["upstream_output_changed", "settings_changed"],
         ),

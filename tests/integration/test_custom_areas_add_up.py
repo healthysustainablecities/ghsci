@@ -153,8 +153,6 @@ ACCESS = "pop_pct_access_500m_convenience_score"
 SLUGS = (
     "region_population",
     "area_population",
-    f"dest_count_{CATEGORY}",
-    f"area_dest_count_{CATEGORY}",
     "intersection_count",
     "area_intersection_count",
     ACCESS,
@@ -171,8 +169,6 @@ class City:
     area_population: dict[Any, float]
     region_access: float
     area_access: dict[Any, float]
-    region_dest_count: float
-    area_dest_count: dict[Any, float]
     whole_cell_population: float
     """Σ people over every grid cell that touches the region, from the geometry."""
     share_bases: set[str | None]
@@ -500,8 +496,6 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
         area_population=values("area_population"),
         region_access=one(ACCESS),
         area_access=values(f"area_{ACCESS}"),
-        region_dest_count=one(f"dest_count_{CATEGORY}"),
-        area_dest_count=values(f"area_dest_count_{CATEGORY}"),
         whole_cell_population=math.fsum(
             people[cell.id] for cell, hit in zip(cells, touching, strict=True) if hit
         ),
@@ -609,16 +603,6 @@ def test_the_regions_access_is_the_areas_people_weighted_mean(
         people.values()
     )
     assert _relative_gap(mean, figures.region_access) <= REL_TOL
-
-
-def test_the_areas_destinations_add_up_to_the_regions_exactly(
-    city: tuple[str, City],
-) -> None:
-    """Under every methodology: a destination on an edge shared by areas counts in
-    one of them (ADR 0021)."""
-    _, figures = city
-    assert figures.region_dest_count > len(SHARED_POINTS)
-    assert sum(figures.area_dest_count.values()) == figures.region_dest_count
 
 
 def test_the_areas_intersections_add_up_to_the_regions_exactly(

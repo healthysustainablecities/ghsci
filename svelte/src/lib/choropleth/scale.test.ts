@@ -141,7 +141,7 @@ describe('isCount', () => {
 
 describe('emptyBelowFor', () => {
 	it('hides the cells of a count that hold nothing, and of the density map', () => {
-		expect(emptyBelowFor({ slug: 'grid_dest_count_bar', unit: 'count' })).toBe(1);
+		expect(emptyBelowFor({ slug: 'grid_intersection_count', unit: 'count' })).toBe(1);
 		expect(emptyBelowFor({ slug: 'population_per_sqkm', unit: 'people_per_km2' })).toBe(1);
 	});
 

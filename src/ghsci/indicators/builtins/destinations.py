@@ -4,14 +4,12 @@ A destination is a key and a feature filter (as in cityseer's ``accessibility_ke
 or an OSMnx tag predicate), plus the words a reader sees for it and which measures
 apply. Every family reads this table:
 
-- ``access`` (routed over the pedestrian network): ``sp_distance_<key>_m``
-  (``accessibility``), ``sp_access_<key>_score`` (``access_scores``),
-  ``pct_access_500m_<key>_score`` (``grid_accessibility``) and the regional share
-  ``pop_pct_access_500m_<key>_score`` (``_rollups``);
-- ``count_noun`` (counted in areas): ``grid_dest_count_<key>``, ``dest_count_<key>``,
-  ``dest_per_sqkm_<key>`` and ``dest_per_sqkm_per_10kpop_<key>`` (``city_profile``).
+- ``access`` (every destination is routed over the pedestrian network):
+  ``sp_distance_<key>_m`` (``accessibility``), ``sp_access_<key>_score``
+  (``access_scores``), ``pct_access_500m_<key>_score`` (``grid_accessibility``) and
+  the regional share ``pop_pct_access_500m_<key>_score`` (``_rollups``).
 
-So "access to pharmacy" or "count of restaurants" is one row here (and, for a new POI
+So "access to pharmacy" is one row here (and, for a new POI
 category, its OSM rule in ``loaders/data/who_destinations.yaml``).
 
 A ``Destination`` is also the routing key itself: frozen and hashed by value, it keys
@@ -28,9 +26,9 @@ extensibility is worth it).
 
 from __future__ import annotations
 
-from typing import Literal, Self
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict
 
 
 class Access(BaseModel):
@@ -75,24 +73,8 @@ class Destination(BaseModel):
     """Set: only the features whose observation of this key is 1 are destinations
     (``ndvi_green``, which ``GreennessLoader`` writes on open spaces). The producers
     then read it, so they are scheduled only in a project that produces it."""
-    access: Access | None = None
-    """Set: the destination is routed (distance, scores, grid and regional shares)."""
-    count_noun: str | None = None
-    """Set: the destination is counted (grid and regional counts and densities); the
-    plural, capitalised noun the count's copy is written with."""
-
-    @model_validator(mode="after")
-    def _measured(self) -> Self:
-        if not (self.access or self.count_noun):
-            raise ValueError(f"{self.key}: a destination produces no indicator")
-        # The counts read POI points with their ``category_id``; anything else would
-        # count 0 everywhere.
-        if self.count_noun and (self.type_slug, self.predicate_kind) != (
-            "poi",
-            "category",
-        ):
-            raise ValueError(f"{self.key}: only POI categories are counted")
-        return self
+    access: Access
+    """The destination's access family (distance, scores, grid and regional shares)."""
 
 
 # The slug of each family member, one pattern each. ``key`` is a destination's key, or
@@ -115,44 +97,19 @@ def access_share_slug(key: str) -> str:
     return f"pop_pct_access_500m_{key}_score"
 
 
-def grid_count_slug(key: str) -> str:
-    return f"grid_dest_count_{key}"
-
-
-def count_slug(key: str) -> str:
-    return f"dest_count_{key}"
-
-
-def per_sqkm_slug(key: str) -> str:
-    return f"dest_per_sqkm_{key}"
-
-
-def per_sqkm_per_10kpop_slug(key: str) -> str:
-    return f"dest_per_sqkm_per_10kpop_{key}"
-
-
-def _poi(
-    key: str, noun: str, criterion: str | None = None, **access: str
-) -> Destination:
-    return Destination(
-        key=key,
-        criterion=criterion or key,
-        access=Access(**access) if access else None,
-        count_noun=noun,
-    )
+def _poi(key: str, criterion: str | None = None, **access: str) -> Destination:
+    return Destination(key=key, criterion=criterion or key, access=Access(**access))
 
 
 DESTINATIONS: tuple[Destination, ...] = (
     _poi(
         "fresh_food_market",
-        "Fresh food shops and markets",
         phrase="fresh food market",
         label="Access to a fresh food market",
         summary="A fresh food market or supermarket within a 500 m walk.",
     ),
     _poi(
         "convenience",
-        "Convenience stores",
         phrase="convenience store",
         label="Access to a convenience store",
         summary="A convenience store within a 500 m walk.",
@@ -162,7 +119,6 @@ DESTINATIONS: tuple[Destination, ...] = (
     # destination is keyed ``pt_osm_any``.
     _poi(
         "pt_osm_any",
-        "Public transport stops",
         criterion="pt_any",
         phrase="public transport (OSM)",
         label="Access to public transport (mapped stops)",
@@ -235,31 +191,54 @@ DESTINATIONS: tuple[Destination, ...] = (
             summary="A stop with service every 20 minutes or better, within a 500 m walk.",
         ),
     ),
-    _poi("restaurant", "Restaurants"),
-    _poi("cafe", "Cafes"),
-    _poi("food_court", "Food courts"),
-    _poi("fast_food", "Fast food outlets"),
-    _poi("pub", "Pubs"),
-    _poi("bar", "Bars"),
+    _poi(
+        "restaurant",
+        phrase="restaurant",
+        label="Walking distance to a restaurant",
+        summary="Whether a restaurant is within a short walk.",
+    ),
+    _poi(
+        "cafe",
+        phrase="cafe",
+        label="Walking distance to a cafe",
+        summary="Whether a cafe is within a short walk.",
+    ),
+    _poi(
+        "food_court",
+        phrase="food court",
+        label="Walking distance to a food court",
+        summary="Whether a food court is within a short walk.",
+    ),
+    _poi(
+        "fast_food",
+        phrase="fast food outlet",
+        label="Walking distance to a fast food outlet",
+        summary="Whether a fast food outlet is within a short walk.",
+    ),
+    _poi(
+        "pub",
+        phrase="pub",
+        label="Walking distance to a pub",
+        summary="Whether a pub is within a short walk.",
+    ),
+    _poi(
+        "bar",
+        phrase="bar",
+        label="Walking distance to a bar",
+        summary="Whether a bar is within a short walk.",
+    ),
 )
 
 #: The routed destinations, in registry order.
-ROUTED: tuple[Destination, ...] = tuple(d for d in DESTINATIONS if d.access)
-#: The counted destinations, in registry order.
-COUNTED: tuple[Destination, ...] = tuple(d for d in DESTINATIONS if d.count_noun)
+ROUTED: tuple[Destination, ...] = DESTINATIONS
 
 __all__ = [
-    "COUNTED",
     "DESTINATIONS",
     "ROUTED",
     "Access",
     "Destination",
     "access_share_slug",
-    "count_slug",
     "distance_slug",
     "grid_access_slug",
-    "grid_count_slug",
-    "per_sqkm_per_10kpop_slug",
-    "per_sqkm_slug",
     "score_slug",
 ]

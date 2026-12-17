@@ -398,39 +398,6 @@ def test_point_inside_two_overlapping_areas_counts_in_both() -> None:
     }
 
 
-def _destinations(xy: list[tuple[float, float]]) -> PointFeatures:
-    return PointFeatures(
-        ids=[uuid4() for _ in xy],
-        ingestion_run_ids=[uuid4() for _ in xy],
-        x=np.array([x for x, _ in xy]),
-        y=np.array([y for _, y in xy]),
-        attributes={"category_id": ["park"] * len(xy)},
-    )
-
-
-def test_area_dest_counts_add_up_to_region() -> None:
-    from ghsci.indicators.builtins._spatial_ops import count_in_polygon
-    from ghsci.indicators.builtins.custom_areas import _dest_count_kernel
-
-    areas = [_feature(box(i, 0, i + 1, 1)) for i in range(3)]
-    xy = [(1.0, 0.5), (2.0, 0.5), (0.5, 0.5), (2.5, 0.2), (0.0, 0.0), (3.0, 1.0)]
-    inputs = {"areas": areas, "network": _network(), "destinations": _destinations(xy)}
-    rows = list(_dest_count_kernel("park")(None, inputs, None))
-    assert sum(row.value for row in rows) == len(xy)
-    region = box(0, 0, 3, 1)
-    assert count_in_polygon(region, *np.array(xy).T, predicate="intersects") == len(xy)
-
-
-def test_area_dest_counts_are_registered_over_the_counted_categories() -> None:
-    from ghsci.indicators.builtins.custom_areas import _DEST_COUNTS
-    from ghsci.indicators.builtins.destinations import COUNTED, count_slug
-
-    assert [row.slug for row in _DEST_COUNTS] == [
-        f"area_{count_slug(d.key)}" for d in COUNTED
-    ]
-    assert len(_DEST_COUNTS) == 9
-
-
 def test_intersection_on_shared_edge_counted_once(monkeypatch: Any) -> None:
     from ghsci.indicators.builtins import custom_areas
 
@@ -449,10 +416,9 @@ def test_intersection_on_shared_edge_counted_once(monkeypatch: Any) -> None:
 
 
 def test_area_counts_ignore_methodology(monkeypatch: Any) -> None:
-    """An intersection or a destination on the edge two areas share counts once,
-    under the GHSCI method and under legacy GHSCI 4.16 alike."""
+    """An intersection on the edge two areas share counts once, under the GHSCI
+    method and under legacy GHSCI 4.16 alike."""
     from ghsci.indicators.builtins import custom_areas
-    from ghsci.indicators.builtins.custom_areas import _dest_count_kernel
 
     a, b = _feature(box(0, 0, 1, 1)), _feature(box(1, 0, 2, 1))
     edge = np.array([[1.0, 0.5]])
@@ -460,11 +426,7 @@ def test_area_counts_ignore_methodology(monkeypatch: Any) -> None:
         custom_areas, "_network_intersection_points", lambda *_: (edge, "EPSG:4326")
     )
     params = SimpleNamespace(intersection_count_tolerance_m=12)
-    inputs = {
-        "areas": [a, b],
-        "network": _network(),
-        "destinations": _destinations([(1.0, 0.5)]),
-    }
+    inputs = {"areas": [a, b], "network": _network()}
     for version in ("legacy_v0", "legacy_v4_16"):
         ctx = SimpleNamespace(
             methodology=resolve_methodology(version),
@@ -475,15 +437,11 @@ def test_area_counts_ignore_methodology(monkeypatch: Any) -> None:
             ctx, inputs, params
         )
         assert sum(row.value for row in intersections) == 1, version
-        destinations = _dest_count_kernel("park")(ctx, inputs, None)
-        assert sum(row.value for row in destinations) == 1, version
 
 
 def _area_counts(monkeypatch: Any, areas: list[Any], xy: list[Any]) -> list[Any]:
-    """``(destination counts, intersection counts)`` per area, in area order, for
-    points ``xy`` as both destinations and intersections."""
+    """The intersection counts per area, in area order, for points ``xy``."""
     from ghsci.indicators.builtins import custom_areas
-    from ghsci.indicators.builtins.custom_areas import _dest_count_kernel
 
     monkeypatch.setattr(
         custom_areas,
@@ -491,16 +449,12 @@ def _area_counts(monkeypatch: Any, areas: list[Any], xy: list[Any]) -> list[Any]
         lambda *_: (np.array(xy, dtype=float), "EPSG:4326"),
     )
     monkeypatch.setattr(custom_areas, "_intersection_rule", lambda _ctx: None)
-    inputs = {"areas": areas, "network": _network(), "destinations": _destinations(xy)}
+    inputs = {"areas": areas, "network": _network()}
     params = SimpleNamespace(intersection_count_tolerance_m=12)
-    destinations = _by_area(_dest_count_kernel("park")(None, inputs, None))
     intersections = _by_area(
         custom_areas.compute_area_intersection_count(None, inputs, params)
     )
-    return [
-        [destinations[a.id] for a in areas],
-        [intersections[a.id] for a in areas],
-    ]
+    return [intersections[a.id] for a in areas]
 
 
 def test_nested_file_counts_edges_in_every_area(monkeypatch: Any) -> None:
@@ -512,7 +466,7 @@ def test_nested_file_counts_edges_in_every_area(monkeypatch: Any) -> None:
         _feature(box(1, 0, 2, 1), file_overlaps=True),
     ]
     xy = [(1.0, 0.5), (0.0, 0.5), (0.5, 0.5)]
-    assert _area_counts(monkeypatch, areas, xy) == [[3, 3, 1], [3, 3, 1]]
+    assert _area_counts(monkeypatch, areas, xy) == [3, 3, 1]
 
 
 def test_tiling_file_counts_each_point_once(monkeypatch: Any) -> None:
@@ -520,9 +474,7 @@ def test_tiling_file_counts_each_point_once(monkeypatch: Any) -> None:
         _feature(box(0, 0, 1, 1), file_overlaps=False),
         _feature(box(1, 0, 2, 1), file_overlaps=False),
     ]
-    destinations, intersections = _area_counts(monkeypatch, areas, [(1.0, 0.5)])
-    assert sum(destinations) == 1
-    assert sum(intersections) == 1
+    assert sum(_area_counts(monkeypatch, areas, [(1.0, 0.5)])) == 1
 
 
 def test_area_green_cover_reads_the_area_observation() -> None:

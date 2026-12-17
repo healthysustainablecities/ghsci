@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any, Self, cast
+from typing import Any, Self
 
 import shapely
 from pydantic import PositiveFloat, model_validator
@@ -55,7 +55,6 @@ from ghsci.indicators.builtins.accessibility import (
 )
 from ghsci.indicators.builtins.destinations import (
     ROUTED,
-    Access,
     Destination,
     grid_access_slug,
     score_slug,
@@ -683,7 +682,7 @@ def _build_accessibility(
     return (
         dict(
             slug=grid_access_slug(dest.key),
-            name=f"Grid-cell access to {cast(Access, dest.access).phrase}",
+            name=f"Grid-cell access to {dest.access.phrase}",
             description=(
                 "Per-cell access score at one representative street-access "
                 "point (point_on_surface of cell ∩ analysis region), routed "

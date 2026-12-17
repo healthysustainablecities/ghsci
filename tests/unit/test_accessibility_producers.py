@@ -109,7 +109,7 @@ def test_density_params_defaults() -> None:
 @pytest.mark.unit
 def test_destination_categories_cover_all_routing_destinations() -> None:
     """The full table serves the fused grid slugs and the sample-point distance
-    producers alike: all 9 destinations."""
+    producers alike: all 15 destinations."""
     expected = {
         "sp_distance_fresh_food_market_m",
         "sp_distance_convenience_m",
@@ -120,6 +120,10 @@ def test_destination_categories_cover_all_routing_destinations() -> None:
         "sp_distance_pt_gtfs_freq_30_m",
         "sp_distance_pt_gtfs_freq_20_m",
         "sp_distance_large_public_green_space_m",
+        *(
+            f"sp_distance_{k}_m"
+            for k in ("restaurant", "cafe", "food_court", "fast_food", "pub", "bar")
+        ),
     }
     assert {distance_slug(d.key) for d in ROUTED} == expected
 
@@ -175,6 +179,10 @@ def test_each_score_reads_its_own_distance_and_each_distance_its_own_destination
             "area_ha_at_least",
             "1.0",
         ),
+        **{
+            f"sp_distance_{k}_m": ("poi", "category", k)
+            for k in ("restaurant", "cafe", "food_court", "fast_food", "pub", "bar")
+        },
     }
     assert {
         score_slug(d.key): indicator_registry.get_spec(score_slug(d.key))
@@ -193,6 +201,10 @@ def test_each_score_reads_its_own_distance_and_each_distance_its_own_destination
         "sp_access_large_public_green_space_score": (
             "sp_distance_large_public_green_space_m"
         ),
+        **{
+            f"sp_access_{k}_score": f"sp_distance_{k}_m"
+            for k in ("restaurant", "cafe", "food_court", "fast_food", "pub", "bar")
+        },
     }
 
 

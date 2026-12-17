@@ -243,9 +243,9 @@ def test_the_preview_counts_the_indicators_a_run_schedules(
     ("config", "indicators"),
     [
         # mapped indicators; every project measures urban heat, its 17 are in each
-        pytest.param(_project(), 52, id="no-gtfs"),
-        pytest.param(_project(gtfs=True), 55, id="gtfs"),
-        pytest.param(_project(gtfs=True, areas=True), 55, id="areas"),
+        pytest.param(_project(), 49, id="no-gtfs"),
+        pytest.param(_project(gtfs=True), 52, id="gtfs"),
+        pytest.param(_project(gtfs=True, areas=True), 52, id="areas"),
     ],
 )
 def test_a_run_counts_every_indicator_it_shows_somewhere(

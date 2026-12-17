@@ -95,7 +95,6 @@ from ghsci.indicators.builtins._spatial_ops import (
 )
 from ghsci.indicators.builtins.destinations import (
     ROUTED,
-    Access,
     Destination,
     distance_slug,
 )
@@ -996,7 +995,7 @@ def _build_distance(dest: Destination) -> tuple[dict[str, Any], KernelBody]:
 
     kwargs = dict(
         slug=distance_slug(dest.key),
-        name=f"Distance to nearest {cast(Access, dest.access).phrase}",
+        name=f"Distance to nearest {dest.access.phrase}",
         description=(
             f"Per-sample-point network distance (m) to the nearest "
             f"{dest.criterion or dest.type_slug!r} destination, via bounded "

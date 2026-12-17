@@ -31,7 +31,6 @@ from ghsci.indicators.builtins._spatial_ops import (
     points_per_polygon,
 )
 from ghsci.indicators.builtins.destinations import (
-    COUNTED,
     DESTINATIONS,
     ROUTED,
     Access,
@@ -59,37 +58,25 @@ def test_routed_destinations_route_to_the_features_they_always_did() -> None:
         "pt_gtfs_freq_30": ("pt_stop", "headway_le", "30"),
         "pt_gtfs_freq_20": ("pt_stop", "headway_le", "20"),
         "large_public_green_space": ("open_space", "area_ha_at_least", "1.0"),
+        "restaurant": ("poi", "category", "restaurant"),
+        "cafe": ("poi", "category", "cafe"),
+        "food_court": ("poi", "category", "food_court"),
+        "fast_food": ("poi", "category", "fast_food"),
+        "pub": ("poi", "category", "pub"),
+        "bar": ("poi", "category", "bar"),
     }
     # ``ROUTED[0]`` is the fresh food market: legacy's first category, and the one
     # tests pick as "a destination".
     assert ROUTED[0].key == "fresh_food_market"
 
 
-def test_counted_destinations_are_poi_categories() -> None:
-    assert [(d.key, d.criterion) for d in COUNTED] == [
-        ("fresh_food_market", "fresh_food_market"),
-        ("convenience", "convenience"),
-        ("pt_osm_any", "pt_any"),
-        ("restaurant", "restaurant"),
-        ("cafe", "cafe"),
-        ("food_court", "food_court"),
-        ("fast_food", "fast_food"),
-        ("pub", "pub"),
-        ("bar", "bar"),
-    ]
+def test_destination_keys_are_unique() -> None:
     assert len({d.key for d in DESTINATIONS}) == len(DESTINATIONS)
 
 
-def test_a_count_is_only_of_poi_categories() -> None:
-    with pytest.raises(ValidationError, match="only POI categories are counted"):
-        Destination(
-            key="park", type_slug="open_space", predicate_kind="all", count_noun="Parks"
-        )
-
-
-def test_a_destination_must_produce_an_indicator() -> None:
-    with pytest.raises(ValidationError, match="produces no indicator"):
-        Destination(key="pharmacy")
+def test_a_destination_must_say_how_it_is_routed() -> None:
+    with pytest.raises(ValidationError, match="access"):
+        Destination(key="pharmacy")  # type: ignore[call-arg]
 
 
 def test_a_destination_is_a_hashable_routing_key() -> None:
@@ -110,7 +97,6 @@ def test_one_row_generates_every_member_of_its_families() -> None:
             label="Access to a pharmacy",
             summary="A pharmacy within a 500 m walk.",
         ),
-        count_noun="Pharmacies",
     )
     distance, _ = accessibility._build_distance(pharmacy)
     score, _ = access_scores._build(pharmacy)
@@ -122,22 +108,6 @@ def test_one_row_generates_every_member_of_its_families() -> None:
     )
     assert distance["name"] == "Distance to nearest pharmacy"
     assert score["inputs"]["distance_m"].dependency_indicator_slug == distance["slug"]
-
-    count = city_profile._destination_count(pharmacy)
-    assert (count.grid_slug, count.region_slug) == (
-        "grid_dest_count_pharmacy",
-        "dest_count_pharmacy",
-    )
-    per_sqkm, per_10k = city_profile._destination_ratios(pharmacy)
-    assert (per_sqkm.slug, per_sqkm.numerator) == (
-        "dest_per_sqkm_pharmacy",
-        ("count", "dest_count_pharmacy"),
-    )
-    assert (per_10k.slug, per_10k.numerator, per_10k.scale) == (
-        "dest_per_sqkm_per_10kpop_pharmacy",
-        ("per_sqkm", "dest_per_sqkm_pharmacy"),
-        10_000.0,
-    )
 
 
 # ---- one topic per metric ---------------------------------------------------
@@ -188,18 +158,16 @@ def _ratio(slug: str, numerator: dict, denominator: dict, ctx: object = None) ->
     return {row.feature_id: (row.value, row.lineage_json) for row in rows}
 
 
-def test_a_ratio_is_the_numerator_over_the_scaled_denominator_bit_for_bit() -> None:
+def test_a_ratio_is_the_numerator_over_the_denominator_where_it_is_positive() -> None:
     a, b, c, d, e = (uuid4() for _ in range(5))
     got = _ratio(
-        "dest_per_sqkm_per_10kpop_restaurant",
+        "pop_per_sqkm",
         {a: 3.7, b: 0.0, c: 1.0, d: 2.0},
         {a: 379_235.0, b: 12.5, c: 0.0, d: -1.0, e: 5.0},
     )
     # No row where the denominator is missing (``e`` has no numerator, ``d``/``c``
-    # a denominator that is not positive). The value is computed as legacy's
-    # ``count / area / (pop / 10000.0)``: ``x * 1e4 / pop`` differs in the last bit.
-    assert got == {a: (3.7 / (379_235.0 / 10_000.0), {}), b: (0.0, {})}
-    assert got[a][0] != 3.7 * 10_000.0 / 379_235.0
+    # a denominator that is not positive).
+    assert got == {a: (3.7 / 379_235.0, {}), b: (0.0, {})}
 
 
 def test_a_ratio_rounds_only_where_its_methodology_asks() -> None:

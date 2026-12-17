@@ -6,14 +6,12 @@ Every grid/region pair lives here, built from three kinds of declaration:
   (legacy ``area_sqkm`` / ``pop_est`` of the grid, ``Area (sqkm)`` / ``Population
   estimate`` of the city), each with its methodology rules.
 - **Point counts** (:data:`POINT_COUNTS`, one :class:`PointCount` factory): how many
-  points of a kind an area holds — street intersections, sample points, and the
-  destinations of every counted registry row (``destinations.COUNTED``). The factory
+  points of a kind an area holds — street intersections and sample points. The factory
   supplies what the counts share (unit, range, aggregation, family, copy, owner);
   each row supplies its two count functions, because the legacy tool counted each
   kind its own way and the rows keep that (see each row).
 - **Ratios** (:data:`RATIOS`, one :class:`Ratio` factory): one quantity per another
-  at the same grain — people and intersections per km², destinations per km² and per
-  km² per 10,000 residents. A ratio reads its numerator's and denominator's stored
+  at the same grain — people and intersections per km². A ratio reads its numerator's and denominator's stored
   results, so the area and border-cell rules are written once, on the area and
   population indicators, and every density follows them.
 
@@ -41,7 +39,6 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any, Literal, NamedTuple
 
-import numpy as np
 from pydantic import BaseModel, ConfigDict, PositiveFloat
 
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
@@ -68,7 +65,6 @@ from ghsci.indicators.builtins._spatial_ops import (
     network_crs,
     network_sentinel,
     owned_counts,
-    points_per_polygon,
     region_area_km2,
     region_in,
     region_polygon,
@@ -77,14 +73,6 @@ from ghsci.indicators.builtins.accessibility import (
     _intersection_points,
     _intersection_rule,
     _routing_structures,
-)
-from ghsci.indicators.builtins.destinations import (
-    COUNTED,
-    Destination,
-    count_slug,
-    grid_count_slug,
-    per_sqkm_per_10kpop_slug,
-    per_sqkm_slug,
 )
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
@@ -97,9 +85,7 @@ from ghsci.indicators.idl import (
     ObservationInput,
 )
 from ghsci.loaders.builtins.region import analysis_region
-from ghsci.spatial.geo import reproject_coordinates
 from ghsci.spatial.network_io import load_network_tables_from_feature
-from ghsci.storage.interfaces.feature import PointFeatures
 
 # ---- area -----------------------------------------------------------------
 
@@ -578,127 +564,9 @@ def _region_sample_points(
     )
 
 
-def _destination_points(pois: PointFeatures, category_id: str, crs: str) -> Any:
-    """The ``(n, 2)`` coordinates of one POI category's destinations, in ``crs``."""
-    mask = np.asarray(pois.attributes["category_id"], dtype=object) == category_id
-    x, y = reproject_coordinates(
-        np.asarray(pois.x)[mask],
-        np.asarray(pois.y)[mask],
-        src_crs=_CURATED_CRS,
-        dst_crs=crs,
-    )
-    return np.column_stack([x, y])
-
-
-def _grid_destinations(category_id: str) -> KernelBody:
-    def count(
-        ctx: IndicatorContext, inputs: dict[str, Any], _params: Any
-    ) -> IndicatorResultBatch:
-        """Destinations in each grid cell, a point on a cell's edge counted in one
-        cell that covers it, drawn by a fixed-seed hash of its coordinates
-        (:func:`one_owner`, ADR 0021); under ``legacy_predicates`` in every cell it touches
-        (legacy ``ST_Intersects``). Cells with none emit 0."""
-        cells = list(inputs["grid_cells"])
-        crs = network_crs(inputs)
-        if crs is None or not cells:
-            return IndicatorResultBatch(feature_ids=[], values=[])
-        polygons = cell_polygons(
-            cells,
-            grid_cells_crs=_CURATED_CRS,
-            network_crs=crs,
-            exact_bounds=lattice_cell_bounds(ctx),
-        )
-        points = _destination_points(inputs["destinations"], category_id, crs)
-        if legacy_point_predicates(ctx):
-            counts = points_per_polygon(points, polygons, predicate="intersects")
-        else:
-            counts = owned_counts(points, polygons)
-        return IndicatorResultBatch(
-            feature_ids=[cell.id for cell in cells], values=counts.tolist()
-        )
-
-    return count
-
-
-def _region_destinations(category_id: str) -> KernelBody:
-    def count(
-        _ctx: IndicatorContext, inputs: dict[str, Any], _params: Any
-    ) -> Iterable[IndicatorResultRow]:
-        """Destinations inside the unbuffered analysis region, its boundary included
-        (legacy ``ST_Intersects``); a category with none is a count of 0."""
-        region_feat = analysis_region(inputs["region"])
-        crs = network_crs(inputs)
-        if region_feat is None or crs is None:
-            return
-        points = _destination_points(inputs["destinations"], category_id, crs)
-        count = count_in_polygon(
-            region_in(region_feat, crs),
-            points[:, 0],
-            points[:, 1],
-            predicate="intersects",
-        )
-        yield IndicatorResultRow(
-            feature_id=region_feat.id,
-            value=count,
-            quality_flag="ok",
-            lineage_json={"clip": "unbuffered_analysis_region"},
-        )
-
-    return count
-
-
 _GRID_CELLS = FeatureInput(feature_type_slug="grid_cell", projection="spatial")
 _NETWORK = FeatureInput(feature_type_slug="network")
 _REGION = FeatureInput(feature_type_slug="region")
-_DESTINATION_POINTS = FeatureInput(
-    feature_type_slug="poi", projection="points", attribute_keys=("category_id",)
-)
-
-
-def _destination_count(dest: Destination) -> PointCount:
-    noun = str(dest.count_noun)
-    things = noun.lower()
-    region = count_slug(dest.key)
-    return PointCount(
-        family=region,
-        category=Topic.DESTINATIONS,
-        publication=MetricLabel(
-            label=noun,
-            summary=f"{noun} in the study area.",
-            unit_label=things,
-        ),
-        owner="region",
-        grid_slug=grid_count_slug(dest.key),
-        grid_name=f"Destination count per grid cell: {things}",
-        grid_description=(
-            f"Number of {dest.criterion!r} destinations in each grid cell "
-            "(legacy ``population_dest_summary``), a point on a cell's edge "
-            "counted in one cell (every cell it touches under legacy_v4_16); "
-            f"the grid-grain twin of {region!r}. "
-            "Cells with none emit 0."
-        ),
-        grid_inputs={
-            "grid_cells": _GRID_CELLS,
-            "network": _NETWORK,
-            "destinations": _DESTINATION_POINTS,
-        },
-        grid_count=_grid_destinations(dest.criterion),
-        region_slug=region,
-        region_name=f"Regional destination count: {things}",
-        region_description=(
-            f"Number of {dest.criterion!r} destinations inside the unbuffered "
-            "analysis region, its boundary included (legacy "
-            "``urban_dest_summary.count``)."
-        ),
-        region_inputs={
-            "region": _REGION,
-            "network": _NETWORK,
-            "destinations": _DESTINATION_POINTS,
-        },
-        region_count=_region_destinations(dest.criterion),
-    )
-
-
 _REGION_CELL_OVERLAP = FeatureAttributeInput(
     feature_type_slug="grid_cell",
     attribute_key=ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
@@ -798,7 +666,6 @@ POINT_COUNTS: tuple[PointCount, ...] = (
         region_count=_region_sample_points,
         region_kind="composite",
     ),
-    *(_destination_count(dest) for dest in COUNTED),
 )
 
 
@@ -833,7 +700,7 @@ def _build_count(
 
 class Ratio(NamedTuple):
     """One quantity per another at the same grain, read from their stored results:
-    ``numerator / (denominator / scale)``, no row where the denominator is missing or
+    ``numerator / denominator``, no row where the denominator is missing or
     not positive (and where the numerator is missing)."""
 
     slug: str
@@ -846,7 +713,6 @@ class Ratio(NamedTuple):
     denominator: tuple[str, str]
     category: Topic
     aggregation_method: Literal["mean", "weighted_mean"]
-    scale: float = 1.0
     whole_number_rule: str | None = None
     """A methodology field that, when true, rounds the value to a whole number (half
     to even, as PostgreSQL's integer cast and Python's ``round``)."""
@@ -871,7 +737,7 @@ def _ratio_kernel(ratio: Ratio) -> KernelBody:
             base = bases.get(feature_id)
             if base is None or base <= 0:
                 continue
-            result = value / (base / ratio.scale)
+            result = value / base
             feature_ids.append(feature_id)
             values.append(float(round(result)) if whole else result)
         return IndicatorResultBatch(
@@ -906,56 +772,6 @@ def _build_ratio(ratio: Ratio) -> tuple[dict[str, Any], KernelBody]:
             for alias, slug in (ratio.numerator, ratio.denominator)
         },
     ), _ratio_kernel(ratio)
-
-
-def _destination_ratios(dest: Destination) -> tuple[Ratio, Ratio]:
-    noun = str(dest.count_noun)
-    things = noun.lower()
-    count, per_sqkm = count_slug(dest.key), per_sqkm_slug(dest.key)
-    return (
-        Ratio(
-            slug=per_sqkm,
-            name=f"Regional destination density: {things}",
-            description=(
-                f"{count!r} over 'region_area_sqkm': destinations per km² of the "
-                "analysis region (legacy ``urban_dest_summary.dest_per_sqkm``)."
-            ),
-            grain="region",
-            unit="destinations_per_km2",
-            numerator=("count", count),
-            denominator=("area", "region_area_sqkm"),
-            category=Topic.DESTINATIONS,
-            aggregation_method="weighted_mean",
-            output_of=count,
-            publication=MetricLabel(
-                label=f"{noun} per km²",
-                summary=f"{noun} per km² of the study area.",
-                unit_label=f"{things} per km²",
-            ),
-        ),
-        Ratio(
-            slug=per_sqkm_per_10kpop_slug(dest.key),
-            name=f"Regional destination density per 10,000 residents: {things}",
-            description=(
-                f"{per_sqkm!r} over 'region_population' / 10,000: destinations per km² "
-                "per 10,000 residents (legacy "
-                "``urban_dest_summary.dest_per_sqkm_per_10kpop``)."
-            ),
-            grain="region",
-            unit="destinations_per_km2_per_10k_people",
-            numerator=("per_sqkm", per_sqkm),
-            denominator=("population", "region_population"),
-            scale=10_000.0,
-            category=Topic.DESTINATIONS,
-            aggregation_method="weighted_mean",
-            output_of=count,
-            publication=MetricLabel(
-                label=f"{noun} per km² per 10,000 residents",
-                summary=f"{noun} per km² for every 10,000 people living in the study area.",
-                unit_label=f"{things} per km² per 10,000 people",
-            ),
-        ),
-    )
 
 
 RATIOS: tuple[Ratio, ...] = (
@@ -1040,7 +856,6 @@ RATIOS: tuple[Ratio, ...] = (
             unit_label="intersections per km²",
         ),
     ),
-    *(ratio for dest in COUNTED for ratio in _destination_ratios(dest)),
 )
 
 

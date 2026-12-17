@@ -20,7 +20,7 @@ one, and so a metric family of its own).
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -34,7 +34,6 @@ from ghsci.indicators.builtins._kernels import aggregated_mean_passthrough
 from ghsci.indicators.builtins.composites import REFERENCE_FLAGS
 from ghsci.indicators.builtins.destinations import (
     ROUTED,
-    Access,
     access_share_slug,
     grid_access_slug,
 )
@@ -216,7 +215,7 @@ def _access_rollups() -> list[Rollup]:
     complete grid result is authored by ``grid_accessibility``; only the
     scientifically separate population-weighted regional view is a rollup.
     """
-    phrases = [(d.key, cast(Access, d.access).phrase) for d in ROUTED]
+    phrases = [(d.key, d.access.phrase) for d in ROUTED]
     return [
         Rollup(
             base_slug=grid_access_slug(key),

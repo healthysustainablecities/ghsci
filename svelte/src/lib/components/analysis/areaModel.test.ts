@@ -44,8 +44,8 @@ const summary = (features: ReturnType<typeof feature>[]): AreaSummary => ({
 			region_slug: 'pop_walkability'
 		},
 		{
-			slug: 'area_dest_count_cafe',
-			name: 'Destination count per custom area: cafes',
+			slug: 'area_intersection_count',
+			name: 'Intersection count per custom area',
 			unit: 'count',
 			copy_slug: null,
 			region_slug: null
@@ -195,7 +195,7 @@ describe('areaCsv', () => {
 		);
 
 		expect(csv).toBe(
-			`name,analysed_share,area_population,${SHARE},${INDEX},area_dest_count_cafe,${WALKABILITY}\n` +
+			`name,analysed_share,area_population,${SHARE},${INDEX},area_intersection_count,${WALKABILITY}\n` +
 				'"North, west",1,5,10,,,\n' +
 				'East,1,6,,,,\n'
 		);

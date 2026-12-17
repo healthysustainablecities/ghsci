@@ -21,7 +21,7 @@ by several rules today, chosen measure by measure:
 | `region_population`, regional `pop_*` under `legacy_v4_16` (the default) | every cell that touches the region, with all its people |
 | the same under `legacy_v0` / `v1` | the share of the cell's people inside the region, measured on the source pixels (`population_shares`) |
 | `area_population`, `area_pop_*` | the planar share of the cell's *area* inside the area, network CRS |
-| `grid_dest_count_*` | `intersects` per cell: a point on a shared edge counts in both cells |
+| `grid_dest_count_*` (retired 2026-12) | `intersects` per cell: a point on a shared edge counts in both cells |
 | `intersection_count` under legacy | sum of whole touching cells' counts |
 | heat population density | the cell's centroid picks the 1 km square |
 
