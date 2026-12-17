@@ -78,11 +78,11 @@ def test_metrics_endpoint_publishes_portal_grains_with_copy(
     items = response.json()["items"]
     metrics = {item["key"]: item for item in items}
 
-    # An access metric publishes its map surface and its city figure — never the
-    # sample-point producer they are both derived from.
+    # An access metric publishes its map surface (the walking distance) and its city
+    # figure (the share) — never the sample-point producer they are both derived from.
     access = metrics["sp_access_fresh_food_market_score"]
     assert [(g["grain"], g["slug"]) for g in access["grains"]] == [
-        ("grid_cell", "pct_access_500m_fresh_food_market_score"),
+        ("grid_cell", "grid_distance_fresh_food_market_m"),
         ("region", "pop_pct_access_500m_fresh_food_market_score"),
     ]
     # Copy a reader can act on: the concept, the 500 m threshold, the unit in words.
@@ -92,6 +92,8 @@ def test_metrics_endpoint_publishes_portal_grains_with_copy(
     assert access["topic_label"] == "Access to destinations"
     # The city figure states how it was formed — the panel renders this instead of a
     # row count, so it has to travel with the grain.
+    grid = next(g for g in access["grains"] if g["grain"] == "grid_cell")
+    assert grid["unit_label"] == "metres to the nearest"
     region = next(g for g in access["grains"] if g["grain"] == "region")
     assert region["label"] == "Whole city"
     assert "weighted by where people live" in region["basis_note"]
