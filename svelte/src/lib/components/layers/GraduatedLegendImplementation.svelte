@@ -112,6 +112,9 @@
 	{/if}
 	{#if scale.reversed}
 		<div class="text-muted-foreground text-2xs">{m.legend_reversed()}</div>
+		<div class="text-muted-foreground text-2xs">
+			{m.legend_unreached({ distance: formatNumber(scale.max) })}
+		</div>
 	{/if}
 	<table
 		class={[

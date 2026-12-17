@@ -622,6 +622,7 @@
 	"legend_high": "Alto",
 	"legend_low": "Bajo",
 	"legend_range": "{low} a {high}",
+	"legend_unreached": "Celdas vacías: ninguno a menos de {distance} m",
 	"legend_reversed": "Las distancias más cortas toman el color más intenso",
 	"legend_share_over": ">{share}",
 	"legend_share_under": "<{share}",
