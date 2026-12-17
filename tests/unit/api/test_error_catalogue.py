@@ -90,25 +90,18 @@ def _catalogue() -> dict[str, set[int]]:
     return rows
 
 
-def test_every_code_the_api_answers_has_a_row() -> None:
-    listed = _catalogue()
-    missing = sorted(set(_codes()) - set(listed))
+def test_the_catalogue_lists_exactly_the_codes_the_api_answers() -> None:
+    answered, listed = _codes(), _catalogue()
+    missing = sorted(set(answered) - set(listed))
     assert not missing, f"codes with no row in docs/errors.md: {missing}"
-
-
-def test_every_row_gives_the_status_the_code_arrives_with() -> None:
-    listed = _catalogue()
+    stale = sorted(set(listed) - set(answered))
+    assert not stale, f"rows for codes the API no longer answers: {stale}"
     wrong = {
         code: (sorted(statuses), sorted(listed[code]))
-        for code, statuses in _codes().items()
-        if code in listed and statuses != listed[code]
+        for code, statuses in answered.items()
+        if statuses != listed[code]
     }
     assert not wrong, f"code: (answered with, catalogue says): {wrong}"
-
-
-def test_no_row_documents_a_code_nothing_answers() -> None:
-    stale = sorted(set(_catalogue()) - set(_codes()))
-    assert not stale, f"rows for codes the API no longer answers: {stale}"
 
 
 def test_problem_types_name_the_catalogue() -> None:

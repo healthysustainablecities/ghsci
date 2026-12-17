@@ -7,8 +7,8 @@ the heavyweight session-scoped fixtures the legacy conftest had
 M0 ships an empty conftest. Each milestone adds fixtures it needs
 inside the relevant tier directory's ``conftest.py``:
 
-- ``tests/contract/conftest.py`` — backend parameterization (M0; lives in
-  ``tests/contract/test_canary.py`` for now).
+- ``tests/_support/backends.py`` — backend parameterization for the contract
+  tier.
 - ``tests/integration/conftest.py`` — fixture-asset paths (M5+).
 - ``tests/e2e/conftest.py`` — temporary project DB + FastAPI client (M5+).
 

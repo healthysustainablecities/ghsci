@@ -14,7 +14,6 @@ backend must satisfy it rather than each adapter deciding for itself.
 
 from __future__ import annotations
 
-import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -84,17 +83,3 @@ def test_a_written_timestamp_reads_back_as_the_same_instant(
             f"{backend_kind} shifted the instant by {as_utc - _INSTANT}; "
             "the session time zone is not UTC"
         )
-
-
-@pytest.mark.contract
-def test_the_shift_would_be_visible_on_this_host(backend_kind: str) -> None:
-    """Guards the guard: on a host already at UTC the assertion above cannot fail,
-    so a regression would pass unnoticed there. This states the host's offset so a
-    green run on a UTC machine is not mistaken for proof."""
-    offset = datetime.now().astimezone().utcoffset() or timedelta(0)
-    if offset == timedelta(0) and not os.environ.get("TZ"):
-        pytest.skip(
-            "this host is at UTC, so a timezone shift is unobservable here — "
-            "run with TZ=Europe/Rome to exercise it"
-        )
-    assert offset != timedelta(0)

@@ -20,7 +20,7 @@ import pytest
 from ghsci.launch.run_launcher import LaunchContext
 from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRunRow
 from ghsci.workflow.engine import LaunchRequest
-from ghsci.workflow.launchers import PhaseLaunchError, make_launcher
+from ghsci.workflow.launchers import make_launcher
 
 pytestmark = pytest.mark.contract
 
@@ -112,26 +112,12 @@ def _launcher(orch: _Orchestrator, supervisor: _Supervisor) -> Any:
     )
 
 
-def test_an_in_process_phase_is_actually_dispatched() -> None:
-    """The bug this file exists for.
-
-    ``launch_run`` only *prepares* the in-process orchestrator: it builds the
-    DAG, persists the tasks and marks the phase running, then returns. The
-    routes used to await ``dispatch()`` separately (that path is gone), and the
-    launcher did not — so a real indicator phase sat at 55 task rows, status
-    running, zero attempts, indefinitely. Nothing failed, because nothing ran.
-    """
-    orch = _Orchestrator()
-
-    _launcher(orch, _Supervisor())(_request(INDICATORS))
-
-    assert orch.dispatched.wait(timeout=5), "prepared but never run"
-
-
 def test_dispatch_does_not_block_the_caller() -> None:
-    """``advance`` runs on a request thread, a worker's reaper thread and the
-    startup path. A phase that computed for minutes inside the launcher would
-    hold whichever one started it."""
+    """Two bugs in one sequence. ``launch_run`` only *prepares* the in-process
+    orchestrator, so a launcher that never dispatches leaves a phase running
+    with zero attempts, indefinitely. And ``advance`` runs on a request thread,
+    a reaper thread and the startup path, so computing inside the launcher
+    would hold whichever one started it."""
     orch = _Orchestrator()
     release = threading.Event()
     original = orch.dispatch
@@ -146,7 +132,7 @@ def test_dispatch_does_not_block_the_caller() -> None:
 
     assert not orch.dispatched.is_set(), "the launcher waited for the work"
     release.set()
-    assert orch.dispatched.wait(timeout=5)
+    assert orch.dispatched.wait(timeout=5), "prepared but never run"
 
 
 def test_a_dispatch_that_raises_does_not_kill_the_thread_silently() -> None:
@@ -156,16 +142,3 @@ def test_a_dispatch_that_raises_does_not_kill_the_thread_silently() -> None:
     orch.explode = True
 
     _launcher(orch, _Supervisor())(_request(INDICATORS))
-
-
-def test_an_unregistered_phase_refuses_to_launch() -> None:
-    """A launcher that quietly declines is a workflow that hangs."""
-    launcher = make_launcher(
-        progress_for=lambda *_: None,
-        context=LaunchContext(worker_supervisor=_Supervisor(), deployment=None),
-        backend=_Backend(),
-        thunks_for={},
-    )
-
-    with pytest.raises(PhaseLaunchError):
-        launcher(_request(INDICATORS))

@@ -293,9 +293,9 @@ test('a task row says its status and its duration, and nothing else', async () =
 	expect(details.getByText(/Optional|stop the run/).query()).toBeNull();
 });
 
-// Same total the inspector shows, on the bar itself — so "how long did indicators
-// take last time" does not cost a panel open.
-test('a settled phase trails its total run time in the bar', async () => {
+// The phase's own total. Its task rows carried durations, but adding eight of
+// them up is not a total — the gaps between tasks belong to the phase too.
+test('a settled phase reports how long it took, on the bar and in the details', async () => {
 	const screen = await render(WorkflowStatusTestHarness, {
 		phases: [
 			{
@@ -308,21 +308,6 @@ test('a settled phase trails its total run time in the bar', async () => {
 
 	const bar = screen.getByTestId('workflow-status-bar');
 	await expect.element(bar.getByText('4m 32s')).toBeInTheDocument();
-});
-
-// The phase's own total. Its task rows carried durations, but adding eight of
-// them up is not a total — the gaps between tasks belong to the phase too.
-test('a settled phase reports how long it took', async () => {
-	const screen = await render(WorkflowStatusTestHarness, {
-		phases: [
-			{
-				...phases[0],
-				startedAt: '2026-08-04T10:00:00+00:00',
-				completedAt: '2026-08-04T10:04:32+00:00'
-			}
-		]
-	});
-
 	await screen.getByRole('button', { name: 'Details' }).click();
 	const details = screen.getByTestId('workflow-inspector');
 	await expect.element(details.getByText('4 of 4 done · 4m 32s')).toBeInTheDocument();

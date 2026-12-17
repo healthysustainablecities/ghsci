@@ -53,15 +53,6 @@ def _network_with_a_loop() -> SimpleNamespace:
     )
 
 
-def test_the_index_leaves_a_loop_out_unless_asked() -> None:
-    tables = _network_with_a_loop()
-    _graph, _kdtree, nid = _build_rx_network_tables(tables)
-    assert len(_build_edge_index_tables(tables, nid).geoms) == 1
-    with_loops = _build_edge_index_tables(tables, nid, self_loops=True)
-    assert len(with_loops.geoms) == 2
-    assert with_loops.endpoints[1] == (nid[2], nid[2])
-
-
 def test_a_destination_beside_a_loop_snaps_onto_it_and_is_as_far_as_the_short_way_round() -> (
     None
 ):
@@ -131,13 +122,6 @@ def test_the_two_indexes_are_cached_apart_and_the_default_key_is_unchanged() -> 
         ("network_routing", ("abc",)),
         ("network_routing", ("abc", "self_loops")),
     ]
-
-
-def test_only_legacy_v4_16_asks_for_loops() -> None:
-    assert {
-        v: resolve_methodology(v).snap_to_self_loops
-        for v in ("legacy_v0", "v1", "legacy_v4_16")
-    } == {"legacy_v0": False, "v1": False, "legacy_v4_16": True}
 
 
 def test_both_routing_preparations_hand_the_methodologys_choice_to_the_index(

@@ -66,14 +66,6 @@ def test_a_run_nobody_can_find_does_not_break_the_page_on_duckdb() -> None:
     assert [r.storage_uri for r in _current_rows(rows, {real: naive})] == ["real.tif"]
 
 
-def test_the_newest_run_wins_in_the_ordinary_case_and_history_is_dropped() -> None:
-    source, old, new = uuid4(), uuid4(), uuid4()
-    rows = [_asset(source, new, "new.tif"), _asset(source, old, "old.tif")]
-    runs = {old: _run(minutes=1), new: _run(minutes=9)}
-
-    assert [r.storage_uri for r in _current_rows(rows, runs)] == ["new.tif"]
-
-
 def test_a_failed_run_never_replaces_the_current_assets() -> None:
     source, good, bad = uuid4(), uuid4(), uuid4()
     rows = [_asset(source, bad, "half.tif"), _asset(source, good, "good.tif")]

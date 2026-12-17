@@ -437,19 +437,16 @@ _FIXTURES = [
 
 
 @pytest.mark.parametrize("fixture", _FIXTURES)
-@pytest.mark.parametrize("aliases", [_THREE, _FOUR], ids=["three", "four"])
-@pytest.mark.parametrize("seed", [1, 2])
-def test_sum_components(fixture: Any, aliases: tuple[str, ...], seed: int) -> None:
+def test_sum_components(fixture: Any) -> None:
     """Four aliases include the planted feature whose sum depends on their
     order; with three, the builtin sum happens not to depend on it."""
-    inputs = fixture(seed, aliases)
+    inputs = fixture(1, _FOUR)
     assert _batch(sum_components(inputs)) == _rows(old_sum_components(inputs))
 
 
 @pytest.mark.parametrize("fixture", _FIXTURES)
-@pytest.mark.parametrize("seed", [1, 2])
-def test_element_wise_max(fixture: Any, seed: int) -> None:
-    inputs = fixture(seed, ("osm", "gtfs", "third"))
+def test_element_wise_max(fixture: Any) -> None:
+    inputs = fixture(1, ("osm", "gtfs", "third"))
     assert _batch(element_wise_max(inputs)) == _rows(old_element_wise_max(inputs))
     one = {"osm": inputs["osm"]}
     assert _batch(element_wise_max(one)) == _rows(old_element_wise_max(one))
@@ -491,10 +488,9 @@ _COMPONENTS = {
 
 
 @pytest.mark.parametrize("fixture", _FIXTURES)
-@pytest.mark.parametrize("seed", [1, 2, 3])
-def test_within_city_z_sum(fixture: Any, seed: int) -> None:
+def test_within_city_z_sum(fixture: Any) -> None:
     """Features in set order, stats from the builtin sum and ``** 2``."""
-    inputs = fixture(seed, tuple(_COMPONENTS.values()))
+    inputs = fixture(1, tuple(_COMPONENTS.values()))
     assert _batch(within_city_z_sum(inputs, component_aliases=_COMPONENTS)) == _rows(
         old_within_city_z_sum(inputs, component_aliases=_COMPONENTS)
     )

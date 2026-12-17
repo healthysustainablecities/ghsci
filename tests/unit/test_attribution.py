@@ -217,43 +217,23 @@ def test_the_generations_population_run_is_read() -> None:
     assert other[1].doi == _GHS_POP_DOI
 
 
-def test_the_imagery_of_green_space_and_urban_heat_is_credited() -> None:
-    row = _row(
-        "custom",
-        title="Sentinel-2 L2A annual NDVI",
-        attribution="Contains modified Copernicus Sentinel data",
-    ).model_copy(update={"slot_name": "greenness"})
-    [credit] = project_credits([row])
+def test_imagery_is_credited_once_by_the_index_that_reads_it() -> None:
+    """The layer loaders' rows name the same datasets and are not credited again."""
+
+    def imagery(slot: str) -> DataSourceRow:
+        return _row(
+            "custom",
+            title="Sentinel-2 L2A annual NDVI",
+            attribution="Contains modified Copernicus Sentinel data",
+        ).model_copy(update={"slot_name": slot})
+
+    layers = [
+        imagery(slot) for slot in ("ndvi_year", "landsat_hot_season", "s2_hot_season")
+    ]
+    assert project_credits(layers) == []
+    [credit] = project_credits([imagery("greenness"), *layers])
     assert credit.role == "imagery"
     assert credit.attribution == "Contains modified Copernicus Sentinel data"
-
-
-def test_a_layers_own_source_row_adds_no_credit() -> None:
-    """The imagery is credited once, on the index that reads it: the layer loader's
-    row names the same dataset and is not credited again."""
-    green = _row(
-        "custom",
-        title="Sentinel-2 L2A annual NDVI",
-        attribution="Contains modified Copernicus Sentinel data",
-    ).model_copy(update={"slot_name": "greenness"})
-    layer = _row(
-        "custom",
-        title="Sentinel-2 L2A",
-        attribution="Contains modified Copernicus Sentinel data",
-    ).model_copy(update={"slot_name": "ndvi_year"})
-    assert project_credits([layer]) == []
-    assert project_credits([green, layer]) == project_credits([green])
-
-
-@pytest.mark.parametrize("slot", ["landsat_hot_season", "s2_hot_season"])
-def test_a_hot_season_layers_source_row_adds_no_credit(slot: str) -> None:
-    """Heat's row credits its imagery; the layers' own rows are not credited."""
-    layer = _row(
-        "custom",
-        title="Landsat Collection 2 Level-2",
-        attribution="Landsat 8-9 courtesy of the U.S. Geological Survey",
-    ).model_copy(update={"slot_name": slot})
-    assert project_credits([layer]) == []
 
 
 def test_urban_heat_is_credited_by_the_method_its_run_used() -> None:

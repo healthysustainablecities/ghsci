@@ -113,13 +113,7 @@ def test_spa_documents_carry_only_frame_ancestors(
         assert directive not in csp
     # Clickjacking protection survives via the legacy header.
     assert response.headers["x-frame-options"] == "DENY"
-
-
-@pytest.mark.e2e
-@pytest.mark.parametrize("path", ["/", "/settings/population"])
-def test_spa_documents_must_revalidate(spa_client: TestClient, path: str) -> None:
-    """A cached shell names hashed chunks that a later build no longer has."""
-    response = spa_client.get(path, headers=NAVIGATION_HEADERS)
+    # A cached shell names hashed chunks that a later build no longer has.
     assert response.headers["cache-control"] == "no-cache"
 
 

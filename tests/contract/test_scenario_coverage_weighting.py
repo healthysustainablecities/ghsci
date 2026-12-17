@@ -203,18 +203,20 @@ def test_feature_remove_takes_the_cell_and_its_coverage_away(
 
 
 @pytest.mark.contract
-def test_added_grid_cell_gets_its_overlap_derived_from_geometry(
+def test_added_grid_cell_gets_its_overlap_and_its_containment_edge(
     project_backend: Any,
 ) -> None:
-    """A scenario-added cell that omits its coverage fraction still gets a correct one.
+    """A scenario-added cell that omits its coverage fraction still gets a correct one,
+    and its containment edge with it.
 
     Left to itself, ``feature_add`` carries whatever ``attributes_json`` the caller put
     in it — and a cell with no fraction would make every regional aggregate raise. The
-    grid-cell service derives it from the geometry instead."""
+    grid-cell service derives it from the geometry instead. A cell with no edge is
+    invisible to every regional aggregate, so the pair is written together."""
     pb = project_backend
     s = _seed(pb)
     service = GridCellScenarioService(pb)
-    # A cell 40 % inside the region's eastern edge.
+    # A cell half inside the region's eastern edge.
     added_id = service.add_grid_cell(
         scenario_id=s["scenario_id"],
         payload={
@@ -229,37 +231,13 @@ def test_added_grid_cell_gets_its_overlap_derived_from_geometry(
     overlaps = _overlaps(pb, s["scenario_id"])
     assert added_id in overlaps
     assert overlaps[added_id] == pytest.approx(0.5, rel=1e-3)
-
-
-@pytest.mark.contract
-def test_added_grid_cell_gets_its_containment_edge_atomically(
-    project_backend: Any,
-) -> None:
-    """The cell and its edge go in together. A cell with no edge is invisible to every
-    regional aggregate, so a half-written pair is not a smaller version of this change
-    — it is a different, wrong one."""
-    pb = project_backend
-    s = _seed(pb)
-    added_id = GridCellScenarioService(pb).add_grid_cell(
-        scenario_id=s["scenario_id"],
-        payload={
-            "feature_type_id": str(s["cell_ft"].id),
-            "type_slug": "grid_cell",
-            "source_id": str(s["src"].id),
-            "ingestion_run_id": str(s["run"].id),
-            "geometry_wkb_hex": _hex(box(0.5, 0.5, 0.6, 0.6)),
-            "source_record_ref": "scenario_cell_2",
-        },
-    )
     edges = pb.feature_relationship.list_relationships_by_kind(
         relationship_kind="spatial_containment",
         child_type_slug="grid_cell",
         scenario_id=s["scenario_id"],
     )
-    children = {e.child_feature_id for e in edges}
-    assert added_id in children
-    parents = {e.parent_feature_id for e in edges if e.child_feature_id == added_id}
-    assert parents == {s["region"].id}
+    parents = [e.parent_feature_id for e in edges if e.child_feature_id == added_id]
+    assert parents == [s["region"].id]
 
 
 @pytest.mark.contract
@@ -398,39 +376,3 @@ def test_add_deltas_rolls_back_a_committed_first_insert(project_backend: Any) ->
         f"found {len(after) - before} surviving delta(s)"
     )
     assert not [d for d in after if d.id == duplicate_id]
-
-
-@pytest.mark.contract
-def test_add_deltas_is_all_or_nothing_on_the_happy_path(project_backend: Any) -> None:
-    """Both deltas land together."""
-    pb = project_backend
-    s = _seed(pb)
-    before = len(pb.scenario.list_deltas(s["scenario_id"]))
-    pb.scenario.add_deltas(
-        s["scenario_id"],
-        [
-            ScenarioDelta(
-                id=ScenarioDeltaId(uuid4()),
-                scenario_id=s["scenario_id"],
-                delta_kind="feature_remove",
-                target_feature_type_slug="grid_cell",
-                target_feature_id=s["cell"].id,
-                payload_json={},
-                created_at=_NOW,
-            ),
-            ScenarioDelta(
-                id=ScenarioDeltaId(uuid4()),
-                scenario_id=s["scenario_id"],
-                delta_kind="relationship_remove",
-                target_feature_type_slug="grid_cell",
-                target_feature_id=s["cell"].id,
-                payload_json={
-                    "parent_feature_id": str(s["region"].id),
-                    "child_feature_id": str(s["cell"].id),
-                    "relationship_kind": "spatial_containment",
-                },
-                created_at=_NOW,
-            ),
-        ],
-    )
-    assert len(pb.scenario.list_deltas(s["scenario_id"])) == before + 2

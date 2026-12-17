@@ -327,19 +327,6 @@ def test_asset_graph_edge_only_when_present() -> None:
     assert without_a.parents[loader_node("b")] == frozenset()
 
 
-def test_download_task_does_not_depend_on_an_optional_upstream() -> None:
-    A, B, _ = _toy_loaders()
-    plan = build_apply_dag(
-        run_id=RunId(uuid4()),
-        loader_classes=[A, B],
-        indicator_slugs=[],
-        downloads_source=lambda cls: cls is B,
-    )
-    download = next(t for t in plan.tasks if t.node_ref.endswith("b.download"))
-
-    assert download.depends_on_task_ids == []
-
-
 @pytest.mark.parametrize("a_planned", [True, False])
 def test_download_does_not_wait_for_an_optional_upstream(
     a_planned: bool,

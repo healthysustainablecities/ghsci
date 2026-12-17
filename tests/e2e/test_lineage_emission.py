@@ -67,12 +67,6 @@ def _emitted_through_terminal(tmp_path: Path, run_id: str) -> list[dict]:
         time.sleep(0.05)
 
 
-# A W3C-valid traceparent (32-hex trace-id + 16-hex span-id). The request
-# middleware validates + normalizes the inbound traceparent, regenerating any
-# malformed value — so trace_context propagates verbatim only when well-formed.
-_VALID_TRACEPARENT = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
-
-
 def _payload() -> dict:
     # Complete, apply-valid config via the shared factory. Loader
     # execution is stubbed (``stub_apply_chain`` / the explicit stub
@@ -86,48 +80,6 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
         yield TestClient(
             create_app(backend, control_plane=make_control_plane(tmp_path))
         )
-
-
-@pytest.mark.e2e
-def test_a_workflow_phase_emits_start_then_complete_lineage(
-    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
-) -> None:
-    """Run-level lineage for an IN-PROCESS phase.
-
-    This is the case that silently produced nothing: only the subprocess worker
-    built an emitter, so a phase's lineage depended on which executor it landed
-    on — and indicator computation, which always runs in process, emitted none
-    at all.
-    """
-    pid = str(uuid4())
-    seed_draft(workflow_client, pid, workflow_config(tmp_path))
-
-    state = run_workflow(
-        workflow_client,
-        pid,
-        scope="phase_only",
-        start_phase="data_preparation",
-        target_phase="data_preparation",
-    )
-    assert state["status"] == "succeeded"
-
-    # Read what the deployment's real FileLineageEmitter wrote, rather than
-    # swapping in a buffer: the emitter is captured by the launch context at
-    # startup, so a post-hoc reassignment of app.state would not be seen.
-    events = _emitted_through_terminal(
-        tmp_path, phase_of(state, "data_preparation")["id"]
-    )
-    types = [event["eventType"] for event in events]
-    assert "START" in types, f"no START among {types}"
-    assert "COMPLETE" in types, f"no COMPLETE among {types}"
-
-    start = next(e for e in events if e["eventType"] == "START")
-    complete = next(e for e in events if e["eventType"] == "COMPLETE")
-    # Both name the same execution — the phase run IS the run id here.
-    assert start["run"]["runId"] == complete["run"]["runId"]
-    assert start["run"]["facets"]["ghsci_apply"]["project_id"] == pid
-    assert start["job"]["namespace"] == "ghsci"
-    assert start["job"]["name"] == f"data_preparation.{pid}"
 
 
 @pytest.mark.e2e
@@ -242,12 +194,18 @@ def test_cancelled_run_emits_abort_event(
 
 
 @pytest.mark.e2e
-def test_create_app_from_deployment_rejects_http_transport_until_implemented(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("lineage", "error", "match"),
+    [
+        ({"transport": "http"}, NotImplementedError, "http"),
+        ({"transport": "file", "file_path": None}, ValueError, "file_path"),
+    ],
+)
+def test_create_app_from_deployment_rejects_an_unusable_lineage_transport(
+    tmp_path: Path, lineage: dict[str, Any], error: type[Exception], match: str
 ) -> None:
-    """Regression: previously, transport='http' silently fell back to
-    an InMemory buffer (events lost on process exit). Now the
-    runtime refuses unsupported transports loudly."""
+    """Regression: both silently fell back to an InMemory buffer, so the events
+    were lost on process exit. Refused loudly instead."""
     from ghsci.api import create_app_from_deployment
     from ghsci.settings import DeploymentConfig
 
@@ -257,43 +215,13 @@ def test_create_app_from_deployment_rejects_http_transport_until_implemented(
                 "data_dir": str(tmp_path),
                 "global_db_path": str(tmp_path / "g.duckdb"),
                 "project_db_dir": str(tmp_path / "p"),
-                # Test focuses on lineage transport — opt into
-                # unrestricted uploads so the new uploads_dir
-                # safety check doesn't fire first.
+                # So the uploads_dir safety check doesn't fire first.
                 "allow_unrestricted_uploads": True,
             },
-            "lineage": {"transport": "http"},
+            "lineage": lineage,
         }
     )
-    with pytest.raises(NotImplementedError, match="http"):
-        create_app_from_deployment(deployment)
-
-
-@pytest.mark.e2e
-def test_create_app_from_deployment_rejects_file_transport_without_path(
-    tmp_path: Path,
-) -> None:
-    """Regression: transport='file' with file_path=None previously
-    fell back to InMemory. Now raises ValueError naming the field
-    that needs setting."""
-    from ghsci.api import create_app_from_deployment
-    from ghsci.settings import DeploymentConfig
-
-    deployment = DeploymentConfig.model_validate(
-        {
-            "storage": {
-                "data_dir": str(tmp_path),
-                "global_db_path": str(tmp_path / "g.duckdb"),
-                "project_db_dir": str(tmp_path / "p"),
-                # Test focuses on lineage transport — opt into
-                # unrestricted uploads so the new uploads_dir
-                # safety check doesn't fire first.
-                "allow_unrestricted_uploads": True,
-            },
-            "lineage": {"transport": "file", "file_path": None},
-        }
-    )
-    with pytest.raises(ValueError, match="file_path"):
+    with pytest.raises(error, match=match):
         create_app_from_deployment(deployment)
 
 

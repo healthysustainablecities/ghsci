@@ -190,6 +190,32 @@ def _adds_up(area_people: list[float | None], region_population: float | None) -
     return summary.adds_up_to_region
 
 
+@pytest.mark.parametrize(
+    ("area_people", "region_population", "expected"),
+    [
+        ([60.0, 40.0], 100.0, True),
+        ([60.0, 40.0], 100.0 * (1 + 1e-7), True),
+        # Short of the region.
+        ([60.0, 40.0], 100.0 / 0.999, False),
+        ([60.0, 39.9], 100.0, False),
+        # Overlapping areas sum above it.
+        ([70.0, 60.0], 100.0, False),
+        # Without a region population nothing is claimed.
+        ([60.0, 40.0], None, False),
+        ([60.0, 40.0], 0.0, False),
+        ([60.0, 40.0], math.nan, False),
+        ([], 100.0, False),
+        # An area without people.
+        ([60.0, None], 60.0, False),
+        ([60.0, math.nan], 60.0, False),
+    ],
+)
+def test_adds_up_to_region(
+    area_people: list[float | None], region_population: float | None, expected: bool
+) -> None:
+    assert _adds_up(area_people, region_population) is expected
+
+
 def test_the_summary_returns_both_populations() -> None:
     rows = [_row("A"), _row("B")]
     people = uuid4()
@@ -213,35 +239,6 @@ def test_the_summary_returns_both_populations() -> None:
     )
     assert summary.areas_population is None
     assert summary.region_population is None
-
-
-def test_areas_whose_people_sum_to_the_regions_add_up() -> None:
-    assert _adds_up([60.0, 40.0], 100.0) is True
-    assert _adds_up([60.0, 40.0], 100.0 * (1 + 1e-7)) is True
-
-
-def test_areas_short_of_the_region_do_not_add_up() -> None:
-    assert _adds_up([60.0, 40.0], 100.0 / 0.999) is False
-    assert _adds_up([60.0, 39.9], 100.0) is False
-
-
-def test_overlapping_areas_summing_above_the_region_do_not_add_up() -> None:
-    assert _adds_up([70.0, 60.0], 100.0) is False
-
-
-def test_without_a_region_population_nothing_is_claimed() -> None:
-    assert _adds_up([60.0, 40.0], None) is False
-    assert _adds_up([60.0, 40.0], 0.0) is False
-    assert _adds_up([60.0, 40.0], math.nan) is False
-
-
-def test_no_areas_do_not_add_up() -> None:
-    assert _adds_up([], 100.0) is False
-
-
-def test_an_area_without_people_does_not_add_up() -> None:
-    assert _adds_up([60.0, None], 60.0) is False
-    assert _adds_up([60.0, math.nan], 60.0) is False
 
 
 def test_the_stored_cell_shares_stay_out_of_the_features() -> None:
@@ -287,11 +284,6 @@ def test_the_shortfall_names_why_the_areas_do_not_add_up() -> None:
     assert _shortfall([60.0, 30.0], "legacy_v4_16") == "border_cells_whole"
     assert _shortfall([60.0, 30.0], "legacy_v0") == "partial"
     assert _shortfall([60.0, 30.0], None) == "partial"
-
-
-def test_the_methodology_is_required() -> None:
-    with pytest.raises(TypeError, match="methodology"):
-        area_summary([], dict, [], region_population=None)  # type: ignore[call-arg]
 
 
 def test_no_shortfall_before_the_populations_are_known() -> None:

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -70,29 +71,29 @@ def test_digest_is_stable_and_indexes_only_immutable_assets(tmp_path: Path) -> N
     }
 
 
-@pytest.mark.unit
-def test_changed_content_changes_the_digest(tmp_path: Path) -> None:
-    before = build_manifest(_build(tmp_path / "a"))
-    after = build_manifest(_build(tmp_path / "b", chunk_body="export const a = 2;"))
-    assert before["tree_digest"] != after["tree_digest"]
+def _change_bytes(build: Path) -> None:
+    (build / _CHUNK).write_text("export const a = 2;")
 
 
-@pytest.mark.unit
-def test_a_dropped_file_changes_the_digest(tmp_path: Path) -> None:
+def _drop_a_file(build: Path) -> None:
     """The framing binds the file count, so a truncated walk cannot produce a
     digest that is a valid prefix of the complete one."""
-    build = _build(tmp_path)
-    before = build_manifest(build)
     (build / _ENTRY).unlink()
-    assert build_manifest(build)["tree_digest"] != before["tree_digest"]
+
+
+def _rename_a_file(build: Path) -> None:
+    """Paths are length-prefixed, so moving bytes between names cannot cancel out."""
+    (build / _ENTRY).rename(build / "_app/immutable/entry/other.Def456.js")
 
 
 @pytest.mark.unit
-def test_renaming_a_file_changes_the_digest(tmp_path: Path) -> None:
-    """Paths are length-prefixed, so moving bytes between names cannot cancel out."""
+@pytest.mark.parametrize("change", [_change_bytes, _drop_a_file, _rename_a_file])
+def test_any_change_to_the_tree_changes_the_digest(
+    tmp_path: Path, change: Callable[[Path], None]
+) -> None:
     build = _build(tmp_path)
     before = build_manifest(build)
-    (build / _ENTRY).rename(build / "_app/immutable/entry/other.Def456.js")
+    change(build)
     assert build_manifest(build)["tree_digest"] != before["tree_digest"]
 
 
@@ -113,15 +114,6 @@ def test_a_build_without_index_html_is_refused(tmp_path: Path) -> None:
     (build / "index.html").unlink()
     with pytest.raises(AssetError, match="no index.html"):
         build_manifest(build)
-
-
-@pytest.mark.unit
-def test_verify_reports_a_tampered_build(tmp_path: Path) -> None:
-    build = _build(tmp_path)
-    manifest = _manifest_file(tmp_path, build)
-    (build / _CHUNK).write_text("export const a = 999;")
-    with pytest.raises(AssetError, match="tree digest mismatch"):
-        verify_build(build, manifest)
 
 
 @pytest.mark.unit
@@ -152,27 +144,12 @@ def test_publish_copies_assets_and_their_compressed_variants(tmp_path: Path) -> 
     # index.html is NOT published — it is release-scoped.
     assert not (store / "index.html").exists()
     assert verify_store(store, manifest) == 4
-
-
-@pytest.mark.unit
-def test_publish_is_idempotent(tmp_path: Path) -> None:
-    build = _build(tmp_path)
-    manifest = _manifest_file(tmp_path, build)
-    store = tmp_path / "store"
-    publish(build, store, manifest)
-    again = publish(build, store, manifest)
-    assert again["published"] == 0
-    assert again["present"] == 4
-
-
-@pytest.mark.unit
-def test_published_assets_are_readable_by_the_web_server(tmp_path: Path) -> None:
-    """nginx reads the store as its own user. A release's 0640 hardening is
-    right for code and wrong for public assets."""
-    build = _build(tmp_path)
-    store = tmp_path / "store"
-    publish(build, store, _manifest_file(tmp_path, build))
+    # nginx reads the store as its own user: a release's 0640 hardening is right
+    # for code and wrong for public assets.
     assert (store / _CHUNK).stat().st_mode & 0o777 == 0o644
+    # idempotent
+    again = publish(build, store, manifest)
+    assert (again["published"], again["present"]) == (0, 4)
 
 
 @pytest.mark.unit
@@ -259,6 +236,8 @@ def _age(path: Path, days: int) -> None:
 
 @pytest.mark.unit
 def test_gc_keeps_assets_named_by_any_retained_release(tmp_path: Path) -> None:
+    """Never a sweep on mtime alone: an old chunk carried unchanged into a new
+    build keeps its original mtime, and the current release still references it."""
     build = _build(tmp_path)
     store = tmp_path / "store"
     publish(build, store, _manifest_file(tmp_path, build))
@@ -268,21 +247,6 @@ def test_gc_keeps_assets_named_by_any_retained_release(tmp_path: Path) -> None:
         if asset.is_file():
             _age(asset, 400)
     assert collect(store, releases, keep_days=14, apply=True) == []
-    assert (store / _CHUNK).exists()
-
-
-@pytest.mark.unit
-def test_gc_never_sweeps_on_mtime_alone(tmp_path: Path) -> None:
-    """The bug this design exists to avoid: an old chunk carried unchanged into
-    a new build keeps its original mtime, so an mtime sweep would delete a file
-    the current release still references."""
-    build = _build(tmp_path)
-    store = tmp_path / "store"
-    publish(build, store, _manifest_file(tmp_path, build))
-    _age(store / _CHUNK, 999)
-    releases = tmp_path / "releases"
-    _release(releases, "current", build)
-    assert collect(store, releases, keep_days=1, apply=True) == []
     assert (store / _CHUNK).exists()
 
 

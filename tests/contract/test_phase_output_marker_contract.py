@@ -52,6 +52,8 @@ def _marker(
 
 
 def test_commit_round_trips_every_field(repo: Any) -> None:
+    # No marker reads as "publication never started": resume the frontier.
+    assert repo.get_marker(str(uuid4())) is None
     written = repo.commit_marker(_marker())
     got = repo.get_marker(written.phase_run_id)
 
@@ -80,8 +82,3 @@ def test_committing_twice_keeps_the_first_marker(repo: Any) -> None:
     assert second.phase_output_id == first.phase_output_id
     stored = repo.get_marker(phase_run_id)
     assert stored is not None and stored.phase_output_id == first.phase_output_id
-
-
-def test_no_marker_means_publication_never_started(repo: Any) -> None:
-    """The reconciler's other branch: nothing to finish, resume the frontier."""
-    assert repo.get_marker(str(uuid4())) is None

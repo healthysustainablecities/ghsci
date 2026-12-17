@@ -124,31 +124,6 @@ def _count_applies(project_backend: Any, monkeypatch: pytest.MonkeyPatch) -> lis
 
 
 @pytest.mark.integration
-def test_identical_reapply_is_a_true_noop(
-    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    global_backend, project_backend, _, _ = backends
-    applies = _count_applies(project_backend, monkeypatch)
-
-    first = _orchestrator(backends, tmp_path, "scratch-1").run()
-    assert first.status == "succeeded"
-    before = _canonical_ids(project_backend)
-    assert before["observations"], "fixture must produce observations"
-    assert before["relationships"], "fixture must produce relationships"
-
-    second = _orchestrator(backends, tmp_path, "scratch-2").run()
-    assert second.status == "succeeded"
-    after = _canonical_ids(project_backend)
-
-    # THE gate: identical re-apply leaves every canonical id untouched.
-    # And no write after the first run's two: both loaders took the no-op path.
-    assert after == before
-    assert len(applies) == 2
-
-
-@pytest.mark.integration
 def test_reapply_after_a_deploy_that_left_prep_code_alone_is_a_noop(
     backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
@@ -156,39 +131,28 @@ def test_reapply_after_a_deploy_that_left_prep_code_alone_is_a_noop(
 ) -> None:
     """A deploy changes the commit every run records. When it touched no prep
     code and no geometry library, the loaders' outputs cannot have changed, so
-    the re-apply must still be a true no-op rather than a full rewrite."""
+    the re-apply must still be a true no-op rather than a full rewrite: every
+    canonical id untouched, and no write after the first run's two. Once the
+    loaders' code identity moves, the re-apply takes the full path again."""
+    from ghsci.loaders import _ingestion
+
     _, project_backend, _, _ = backends
     applies = _count_applies(project_backend, monkeypatch)
 
     first = _orchestrator(backends, tmp_path, "scratch-1", "aaaaaaa/0.1.0").run()
     assert first.status == "succeeded"
     before = _canonical_ids(project_backend)
+    assert before["observations"], "fixture must produce observations"
+    assert before["relationships"], "fixture must produce relationships"
 
     second = _orchestrator(backends, tmp_path, "scratch-2", "bbbbbbb/0.1.0").run()
     assert second.status == "succeeded"
     assert _canonical_ids(project_backend) == before
     assert len(applies) == 2
 
-
-@pytest.mark.integration
-def test_prep_code_change_recomputes(
-    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The other half: once the loaders' code identity moves, the re-apply
-    must take the full path, writing again."""
-    from ghsci.loaders import _ingestion
-
-    _, project_backend, _, _ = backends
-    applies = _count_applies(project_backend, monkeypatch)
-    first = _orchestrator(backends, tmp_path, "scratch-1").run()
-    assert first.status == "succeeded"
-    assert len(applies) == 2
-
     monkeypatch.setattr(_ingestion, "loader_code_version", lambda cls: "edited")
-    second = _orchestrator(backends, tmp_path, "scratch-2").run()
-    assert second.status == "succeeded"
+    third = _orchestrator(backends, tmp_path, "scratch-3", "bbbbbbb/0.1.0").run()
+    assert third.status == "succeeded"
     assert len(applies) == 4
 
 

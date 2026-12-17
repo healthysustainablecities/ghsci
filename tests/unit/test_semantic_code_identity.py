@@ -225,9 +225,18 @@ def test_a_docstring_only_edit_keeps_every_code_identity(
 ) -> None:
     """The done-when claim on the real closures: the loaders' identity and every
     registered indicator's are the same after rewording every docstring of a
-    storage module, the indicator worker and a family module."""
+    storage module, the indicator worker and a family module.
+
+    Nor does an edit to ``methodology.py``, the table of every version's rules,
+    move one: its rules reach an indicator's key as the SHA-256 of the policy it
+    runs under (``methodology_policy``), as data."""
     before = _identities()
     _serve_edited(monkeypatch, _reword_docstrings, _EDITED)
+    _serve_edited(
+        monkeypatch,
+        lambda data: data + b"\n_PROBE = 1\n",
+        ("ghsci/indicators/methodology.py",),
+    )
     assert _identities() == before
 
 
@@ -249,20 +258,3 @@ def test_a_code_edit_moves_the_identities_that_hash_it(
     moved = {slug for slug in before if after[slug] != before[slug]}
     assert moved and not moved & loaders
     assert moved < set(before)
-
-
-@pytest.mark.usefixtures("clear_identity_caches")
-def test_the_rules_table_is_keyed_as_data_not_as_code(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``methodology.py`` is the table of every version's rules. Its rules reach
-    an indicator's key as the SHA-256 of the policy it runs under
-    (``methodology_policy``), so an edit to the table, another version's rules
-    among them, moves no code identity."""
-    before = _identities()
-    _serve_edited(
-        monkeypatch,
-        lambda data: data + b"\n_PROBE = 1\n",
-        ("ghsci/indicators/methodology.py",),
-    )
-    assert _identities() == before

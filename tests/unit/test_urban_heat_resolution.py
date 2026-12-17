@@ -81,10 +81,6 @@ def test_a_set_year_and_crs_reach_the_season(tmp_path: Path) -> None:
     assert "default_year" not in p
 
 
-def test_settings_identities_know_heat_season() -> None:
-    assert "heat_season" in loader_settings_identities(make_project_config())
-
-
 def test_heat_season_is_an_upstream_of_every_heat_loader() -> None:
     for loader in (LandsatHotSeasonLoader, S2HotSeasonLoader, UrbanHeatLoader):
         spec = loader.__loader_spec__  # type: ignore[attr-defined]

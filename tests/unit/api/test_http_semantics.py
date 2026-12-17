@@ -126,15 +126,14 @@ def test_a_405_without_get_lists_no_head(client: TestClient) -> None:
         ("abc", False),  # not an entity tag
         ('"abc', False),  # unterminated
         ("", False),
+        (None, False),  # absent
     ],
 )
-def test_if_none_match_is_a_list_compared_weakly(field: str, matches: bool) -> None:
+def test_if_none_match_is_a_list_compared_weakly(
+    field: str | None, matches: bool
+) -> None:
     assert etag_matches(field, '"abc"') is matches
     assert etag_matches(field, 'W/"abc"') is matches
-
-
-def test_an_absent_field_matches_nothing() -> None:
-    assert etag_matches(None, '"abc"') is False
 
 
 def _request(if_none_match: str | None) -> Request:

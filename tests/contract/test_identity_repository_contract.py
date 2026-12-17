@@ -21,7 +21,7 @@ from pathlib import Path
 from threading import Barrier
 
 import pytest
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from ghsci.storage.ids import AuthInviteId, AuthUserId
 from ghsci.storage.interfaces import identity
@@ -523,7 +523,7 @@ def test_concurrent_access_requests_have_one_capacity_winner(tmp_path: Path) -> 
 
 def test_finalized_deletion_cascades_credentials(repo: IdentityRepository) -> None:
     """Finalizing an account deletion deletes the identity row; its sessions,
-    TOTP and recovery codes go with it (``ON DELETE CASCADE``)."""
+    TOTP, recovery codes and access tokens go with it (``ON DELETE CASCADE``)."""
     admin = _user(repo, "root@x.it", role="admin")
     member = _user(repo, "m@x.it")
     assert admin  # keeps the guard satisfied while deleting the member
@@ -543,6 +543,7 @@ def test_finalized_deletion_cascades_credentials(repo: IdentityRepository) -> No
         user_id=member, secret_ciphertext=b"ct", key_version="v1", created_at=_T0
     )
     repo.replace_recovery_codes(member, [("r1", "ch1")], created_at=_T0)
+    repo.create_access_token(_access_token(member), secret_hmac="m", max_live=50)
     operation = repo.freeze_user_for_deletion(
         UserDeletionOperation(
             id=str(uuid.uuid4()),
@@ -558,6 +559,7 @@ def test_finalized_deletion_cascades_credentials(repo: IdentityRepository) -> No
     assert repo.finalize_user_deletion(operation.id, token="t", at=_T0) is True
     assert repo.resolve_session("H" * 64) is None
     assert repo.get_totp_credential(member) is None
+    assert repo.resolve_access_token("pub000000001") is None
     with pytest.raises(UnknownUserError):
         repo.get_user(member)
 
@@ -567,12 +569,6 @@ def test_generation_is_monotonic(repo: IdentityRepository) -> None:
     assert repo.bump_generation(at=_T0) == 2
     assert repo.bump_generation(at=_T0) == 3
     assert repo.current_generation() == 3
-
-
-def test_frozen_dto_rejects_mutation(repo: IdentityRepository) -> None:
-    user = repo.get_user(_user(repo, "f@x.it"))
-    with pytest.raises(ValidationError):
-        user.role = "admin"  # type: ignore[misc]
 
 
 # --- console aggregates -----------------------------------------------
@@ -819,26 +815,6 @@ def test_disabling_and_freezing_end_every_access_token(
         repo.create_access_token(
             _access_token(frozen, "pub000000004"), secret_hmac="4", max_live=50
         )
-
-
-def test_finalized_deletion_cascades_access_tokens(repo: IdentityRepository) -> None:
-    _user(repo, "root@x.it", role="admin")
-    member = _user(repo, "gone@x.it")
-    repo.create_access_token(_access_token(member), secret_hmac="m", max_live=50)
-    operation = repo.freeze_user_for_deletion(
-        UserDeletionOperation(
-            id=str(uuid.uuid4()),
-            target_user_id=member,
-            target_email_hint="gone@x.it",
-            created_at=_T0,
-            updated_at=_T0,
-        ),
-        [],
-        at=_T0,
-    )
-    assert repo.claim_user_deletion(token="t", boot_id="b", now=_T0) is not None
-    assert repo.finalize_user_deletion(operation.id, token="t", at=_T0) is True
-    assert repo.resolve_access_token("pub000000001") is None
 
 
 def test_the_sweep_drops_long_ended_access_tokens_only(

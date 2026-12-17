@@ -196,7 +196,9 @@ def test_runner_passes_valid_runtime_params_to_derive(
 
 
 def test_runner_persists_batch_details_on_success(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
+    project_backend: tuple[Any, ProjectId],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     backend, project_id = project_backend
     ftype, src = _seed_feature_type_and_source(
@@ -230,8 +232,14 @@ def test_runner_persists_batch_details_on_success(
                 details_json={"allocation_manifest": {"audit": {"passed": True}}},
             )
 
-    results = _make_runner(backend, project_id, tmp_path).run(
-        [_Loader], sources={"run_details": src.id}
+    with caplog.at_level(logging.WARNING, logger="ghsci.loaders.runner"):
+        results = _make_runner(backend, project_id, tmp_path).run(
+            [_Loader], sources={"run_details": src.id}
+        )
+
+    # A loader that produced rows gets no empty-batch warning.
+    assert not any(
+        getattr(r, "event", None) == "loader_empty_batch" for r in caplog.records
     )
 
     row = backend.ingestion_run.get(results["run_details"].ingestion_run_id)
@@ -708,51 +716,3 @@ def test_runner_warns_when_a_loader_produces_an_empty_batch(
     assert empties[0].levelno == logging.WARNING
     assert empties[0].loader_role == "empty_batch"
     assert empties[0].feature_count == 0
-
-
-def test_runner_does_not_warn_when_a_loader_produces_rows(
-    project_backend: tuple[Any, ProjectId],
-    tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """The negative half. Without it the warning could fire unconditionally and
-    the test above would still pass."""
-    backend, project_id = project_backend
-    ftype, src = _seed_feature_type_and_source(
-        backend, type_slug="thing", slot_name="non_empty_batch"
-    )
-
-    @source_loader(
-        provider="derived",
-        integration_role="non_empty_batch",
-        upstream_loaders=[],
-        transformation_steps=["derive"],
-        standardized_contract="vector_v1",
-        produces_feature_types=["thing"],
-    )
-    class _Loader:
-        def derive(
-            self, ctx: LoaderContext, upstreams: dict[str, Any]
-        ) -> CuratedWriteBatch:
-            return CuratedWriteBatch(
-                features=[
-                    FeatureWrite(
-                        feature_type_id=ftype.id,
-                        type_slug="thing",
-                        source_id=src.id,
-                        ingestion_run_id=ctx.ingestion_run_id,
-                        geometry_wkb_hex=_POLY_WKB_HEX,
-                        source_record_ref="t0",
-                        valid_from=datetime.now(UTC),
-                    )
-                ]
-            )
-
-    with caplog.at_level(logging.WARNING, logger="ghsci.loaders.runner"):
-        _make_runner(backend, project_id, tmp_path).run(
-            [_Loader], sources={"non_empty_batch": src.id}
-        )
-
-    assert [
-        r for r in caplog.records if getattr(r, "event", None) == "loader_empty_batch"
-    ] == []

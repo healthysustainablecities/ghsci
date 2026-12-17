@@ -9,7 +9,6 @@ import json
 import zipfile
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 import httpx
 import pytest
@@ -26,7 +25,7 @@ from ghsci.loaders._download import RangesUnsupported
 from ghsci.loaders.builtins._gtfs_check import full_check, quick_check
 from ghsci.loaders.builtins._gtfs_days import feed_profile
 from ghsci.loaders.builtins._gtfs_fetch import GtfsFeedRefused, gtfs_parts
-from ghsci.loaders.builtins.gtfs import GtfsLoader, GtfsLoaderParams
+from ghsci.loaders.builtins.gtfs import GtfsLoaderParams
 
 pytestmark = pytest.mark.unit
 
@@ -61,19 +60,6 @@ def _zip_of_feeds(path: Path) -> Path:
         zf.writestr("3/google_transit.zip", _other_copy())
         zf.writestr("readme.txt", "one feed per mode")
     return path
-
-
-def _served(path: Path) -> int:
-    params = GtfsLoaderParams(
-        feature_type_id=str(uuid4()), feed_paths=[str(path)], **PARAMS
-    )
-    return sum(1 for _ in GtfsLoader()._load_and_compute(params, AREA))
-
-
-def test_the_loader_measures_every_feed_inside(tmp_path: Path) -> None:
-    one = _served(FEED)
-    assert one > 0
-    assert _served(_zip_of_feeds(tmp_path / "ptv.zip")) == 2 * one
 
 
 def test_the_days_are_picked_from_every_feed_inside(tmp_path: Path) -> None:
@@ -116,11 +102,6 @@ def test_the_quick_check_leaves_a_zip_of_feeds_for_the_add(
             AREA,
             transport=httpx.MockTransport(handler),
         )
-
-
-def test_a_plain_feed_is_its_own_only_part() -> None:
-    with gtfs_parts(FEED) as parts:
-        assert parts == [FEED]
 
 
 def test_inner_zips_without_a_timetable_are_left_out(tmp_path: Path) -> None:

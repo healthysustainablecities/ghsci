@@ -56,13 +56,3 @@ def test_region_blocked_only_while_subprocess_holds_db(tmp_path: Path) -> None:
         resp = client.get(f"/api/v1/projects/{pid}/region")
         assert resp.status_code == 409, resp.text
         assert resp.json()["code"] == "pipeline_running"
-
-
-@pytest.mark.e2e
-def test_region_opens_normally_when_no_apply_in_flight(tmp_path: Path) -> None:
-    # No in-flight run ⇒ the guard passes and the endpoint opens the project DB;
-    # with no region feature it's a normal 404 (proves the guard didn't change the
-    # happy path).
-    with _seeded(tmp_path) as (client, _backend, pid):
-        resp = client.get(f"/api/v1/projects/{pid}/region")
-        assert resp.status_code == 404

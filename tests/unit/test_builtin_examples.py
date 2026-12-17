@@ -27,7 +27,6 @@ from ghsci.api.builtin_examples import (
 from ghsci.catalog.resolution import hash_project_config
 from ghsci.settings import examples
 from ghsci.settings.examples import (
-    BUILTIN_EXAMPLE_CODENAMES,
     LAS_PALMAS_2025_CODENAME,
     LAS_PALMAS_CODENAME,
     las_palmas_template,
@@ -238,33 +237,6 @@ def test_reconcile_leaves_current_example_untouched(tmp_path: Path) -> None:
         assert len(plane.project_config.list_projects()) == 1
 
 
-def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
-    # A "previous version" of the example: same codename, different hash.
-    # Provenance comes from the workflow publication chain, so the drift is a
-    # published data-preparation output whose workflow pins the OLD snapshot.
-    # The built artifact is the wipe tripwire — ``reset_project`` removes it,
-    # so ``_has_build`` observes it.
-    old = las_palmas_template().model_copy(update={"target_year": 2020})
-    assert hash_project_config(old)[1] != _example_hash()
-
-    with (
-        duckdb_backend(tmp_path) as backend,
-        closing(make_control_plane(tmp_path)) as plane,
-    ):
-        pid = _seed_applied_project(plane, backend, old)
-        assert _has_build(backend, pid)
-        _publish_build(plane, pid, old)
-        reconcile_builtin_examples(backend, plane, backend.project_anchor)
-
-        # Stale data (built from the old snapshot) is wiped.
-        assert not _has_build(backend, pid)
-        # And the draft is healed to the current frozen config.
-        draft = plane.project_config.get_draft(pid)
-        assert draft is not None
-        assert ProjectConfig.model_validate(draft) == las_palmas_template()
-        assert len(plane.project_config.list_projects()) == 1
-
-
 @pytest.mark.parametrize("section", ["green_space", "urban_heat"])
 def test_reconcile_keeps_a_build_whose_snapshot_holds_a_removed_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, section: str
@@ -387,12 +359,14 @@ def test_drift_reset_stops_serving_the_build_and_is_not_repeated(
     # reads the wiped phases as current, and the drift check keeps reading the
     # old publication's hash — wiping the fixture again on every boot.
     old = las_palmas_template().model_copy(update={"target_year": 2020})
+    assert hash_project_config(old)[1] != _example_hash()
 
     with (
         duckdb_backend(tmp_path) as backend,
         closing(make_control_plane(tmp_path)) as plane,
     ):
         pid = _seed_applied_project(plane, backend, old)
+        assert _has_build(backend, pid)
         resets: list[ProjectId] = []
         wipe = backend.reset_project
 
@@ -405,6 +379,12 @@ def test_drift_reset_stops_serving_the_build_and_is_not_repeated(
 
         reconcile_builtin_examples(backend, plane, backend.project_anchor)
         assert resets == [pid]
+        # The stale data is gone and the draft is the frozen config again.
+        assert not _has_build(backend, pid)
+        draft = plane.project_config.get_draft(pid)
+        assert draft is not None
+        assert ProjectConfig.model_validate(draft) == las_palmas_template()
+        assert len(plane.project_config.list_projects()) == 1
         state = plane.phase_output.get_current(str(pid), "", "data_preparation")
         assert state is None or state.stale_since is not None
 
@@ -412,11 +392,6 @@ def test_drift_reset_stops_serving_the_build_and_is_not_repeated(
             backend, plane, backend.project_anchor
         )  # the next boot
         assert resets == [pid]
-
-
-def test_example_codename_is_delete_protected() -> None:
-    assert LAS_PALMAS_CODENAME in BUILTIN_EXAMPLE_CODENAMES
-    assert LAS_PALMAS_2025_CODENAME in BUILTIN_EXAMPLE_CODENAMES
 
 
 def test_every_builtin_example_is_seeded_and_cloned(

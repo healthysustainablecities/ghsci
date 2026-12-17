@@ -112,6 +112,9 @@ def test_a_card_carries_country_year_and_status_from_the_draft(
     assert card["target_year"] == 2026
     assert card["status"] == "missing"
     assert card["last_run_at"] is None
+    # no study area before its data is prepared
+    assert card["area_km2"] is None
+    assert card["outline_path"] is None
 
 
 def test_a_draft_that_is_not_yet_a_project_is_incomplete(client: TestClient) -> None:
@@ -159,14 +162,3 @@ def test_a_card_shows_the_study_area_its_prepared_data_covers(
 
     assert card["area_km2"] == 260.8
     assert card["outline_path"] == "M0 0L9 9Z"
-
-
-def test_a_card_has_no_study_area_before_its_data_is_prepared(
-    client: TestClient,
-) -> None:
-    _create(client, _complete("Turin"))
-
-    (card,) = _cards(client)
-
-    assert card["area_km2"] is None
-    assert card["outline_path"] is None

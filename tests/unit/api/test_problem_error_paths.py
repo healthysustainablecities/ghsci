@@ -18,7 +18,6 @@ to the real documentation app, so the handlers under test are the ones
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any, NoReturn
 
 import pytest
@@ -34,9 +33,9 @@ pytestmark = pytest.mark.unit
 _TYPE_BASE = "https://docs.ghsci.org/errors/"
 
 
-@pytest.fixture
-def client(tmp_path: Path) -> TestClient:
-    app = build_documentation_app(tmp_path)
+@pytest.fixture(scope="module")
+def client(tmp_path_factory: pytest.TempPathFactory) -> TestClient:
+    app = build_documentation_app(tmp_path_factory.mktemp("problems"))
 
     @app.get("/probe/db-gate", response_model=None)
     def _full_gate() -> NoReturn:

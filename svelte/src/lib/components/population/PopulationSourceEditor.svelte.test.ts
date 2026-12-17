@@ -37,12 +37,6 @@ async function mount() {
 	return await render(Harness, { editor: PopulationSourceEditor, client: new QueryClient() });
 }
 
-test('defaults to GHSL download mode', async () => {
-	const screen = await mount();
-	await expect.element(screen.getByLabelText('Source')).toHaveValue('ghsl');
-	await expect.element(screen.getByText(/Worldwide coverage/)).toBeInTheDocument();
-});
-
 test('a configured uploaded raster re-shows its filename after reload', async () => {
 	// Mirrors a reload: only the draft survives — source_path plus the UI-only
 	// provenance (original_filename/size_bytes) in params. The upload field must
@@ -111,15 +105,6 @@ test('the fishnet keeps the Advanced disclosure with the display threshold', asy
 	await expect.element(screen.getByText('Hide sparsely-populated cells')).toBeInTheDocument();
 });
 
-test('an unset lattice is the default canonical grid: no advanced settings', async () => {
-	// A draft that never chose a grid runs on the backend default, the canonical
-	// grid (ADR 0021), which takes neither rounding nor the map display filter.
-	const screen = await mount();
-	await expect.element(screen.getByLabelText('Source')).toHaveValue('ghsl');
-	await expect.element(screen.getByText('Advanced settings')).not.toBeInTheDocument();
-	expect(screen.getByText('Round to whole people').query()).toBeNull();
-});
-
 test("legacy GHSCI's grid has the map filter, and no rounding switch", async () => {
 	// It always stores whole people: there is no rounding to choose, but the map
 	// display filter applies as on any raster-pixel grid.
@@ -130,18 +115,17 @@ test("legacy GHSCI's grid has the map filter, and no rounding switch", async () 
 	expect(screen.getByText('Round to whole people').query()).toBeNull();
 });
 
-test('the canonical lattice has no advanced settings, so no disclosure', async () => {
-	// The AggregationEditor forces the threshold off (and rounding off outside
-	// raster_pixels) under canonical — an "Advanced settings" disclosure would
-	// open onto nothing, so it must not render at all.
-	projectStore.config.aggregation = {
-		method: 'canonical',
-		active_grid_name: 'g1_mollweide_100m'
-	};
+test.each([
+	// A draft that never chose a grid runs on the backend default, the canonical
+	// grid (ADR 0021), which takes neither rounding nor the map display filter.
+	['an unset lattice', undefined],
+	['the canonical lattice', { method: 'canonical', active_grid_name: 'g1_mollweide_100m' }]
+] as const)('no advanced settings under %s', async (_, aggregation) => {
+	projectStore.config.aggregation = aggregation as typeof projectStore.config.aggregation;
 	const screen = await mount();
-	// The editor did mount (so the absence checks cannot pass vacuously)…
+	// The editor did mount, so the absence checks cannot pass vacuously.
 	await expect.element(screen.getByLabelText('Source')).toHaveValue('ghsl');
-	// …and nothing advanced is offered.
+	await expect.element(screen.getByText(/Worldwide coverage/)).toBeInTheDocument();
 	await expect.element(screen.getByText('Advanced settings')).not.toBeInTheDocument();
 	await expect.element(screen.getByText('Round to whole people')).not.toBeInTheDocument();
 });

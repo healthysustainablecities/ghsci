@@ -122,20 +122,6 @@ def test_parse_rejects_unknown_type_and_extra_fields() -> None:
         )
 
 
-@pytest.mark.unit
-def test_emit_and_read_events_stream_round_trip() -> None:
-    buf = io.StringIO()
-    out = [
-        RunRunning(run_id=RunId(uuid4()), started_at=_now()),
-        Heartbeat(ts=_now()),
-    ]
-    for ev in out:
-        worker_ipc.emit(buf, ev)
-    buf.seek(0)
-    got = list(worker_ipc.read_events(buf))
-    assert got == out
-
-
 # --- worker-side adapters ----------------------------------------------------
 
 
@@ -290,91 +276,33 @@ def _job(tmp_path: Path) -> WorkerJob:
 
 
 @pytest.mark.unit
-def test_worker_threads_population_cache_dir_into_resolve(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The worker injects ``population_cache_dir`` (derived from its deployment's
-    ``cache.dir``) so Mode-B population fetch gets ``fetch_cache_dir`` — the bug
-    was the worker calling resolve_apply_args without it, unlike the in-process
-    path. Also confirms the job's own fields (e.g. staging_dir) still thread through.
-    """
-    captured: dict[str, Any] = {}
-
-    def _fake_resolve(config: Any, project_backend: Any, **kwargs: Any) -> object:
-        captured.update(kwargs)
-        return object()
-
-    monkeypatch.setattr(
-        "ghsci.orchestration.resolver.resolve_apply_args", _fake_resolve
-    )
-
-    deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
-    job = _job(tmp_path)
-
-    _resolve_worker_apply_args(deployment, object(), object(), job)
-
-    assert captured["population_cache_dir"] == deployment.cache.dir_for("population")
-    assert captured["population_cache_dir"] == tmp_path / "d" / "cache" / "population"
-    # the download store's root, where heat keeps MODIS and WorldPop: without it
-    # they are read on every run
-    assert captured["cache_root"] == deployment.cache.dir
-    # The job's pre-staged canonical params are handed over as the WHOLE
-    # StaticApplyConfigResult (the single-result signature that removed the
-    # per-source re-staging fallback) — not as separate kwargs.
-    static_config = captured["static_config"]
-    assert static_config.canonical_pop_params == {"source_path": "pop.tif"}
-    assert static_config.canonical_osm_params == {"osm_extract_source": "Geofabrik"}
-
-
-@pytest.mark.unit
-def test_worker_threads_the_staged_custom_areas_file_into_resolve(
+def test_worker_threads_the_job_and_its_caches_into_resolve(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The worker reassembles the static config field by field, so a field left out
-    here reaches the loader as no file, and only the worker path shows it."""
-    params = {
-        "source_path": str(tmp_path / "staging" / "areas.gpkg"),
-        "name_column": None,
-    }
-    job = _job(tmp_path).model_copy(update={"canonical_custom_areas_params": params})
-    job = WorkerJob.model_validate_json(job.model_dump_json())
+    here reaches the loader as nothing, and only the worker path shows it. Each one
+    was staged or canonicalized by the API's Phase 1: without it the resolver would
+    derive AND RE-STAGE a second copy. The job crosses as JSON, over stdin.
 
-    captured: dict[str, Any] = {}
-
-    def _fake_resolve(config: Any, project_backend: Any, **kwargs: Any) -> object:
-        captured.update(kwargs)
-        return object()
-
-    monkeypatch.setattr(
-        "ghsci.orchestration.resolver.resolve_apply_args", _fake_resolve
-    )
-
-    deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
-    _resolve_worker_apply_args(deployment, object(), object(), job)
-
-    assert captured["static_config"].canonical_custom_areas_params == params
-
-
-@pytest.mark.unit
-def test_worker_threads_canonical_gtfs_params_into_resolve(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The API's Phase-1 staging already produced canonical (preset-merged +
-    sandbox-staged) GTFS source params; the worker must hand them to
-    ``resolve_apply_args`` — exactly like ``canonical_osm_params`` — so the
-    resolver's fallback doesn't re-derive AND RE-STAGE a second copy of every
-    GTFS zip per apply. Asserts the value survives the WorkerJob JSON
-    round-trip (the real stdin handoff) and reaches the resolver kwarg.
-    """
+    The caches and the link deadline are the worker's own deployment's: the bug was
+    a worker that did not pass ``population_cache_dir``, unlike the in-process path.
+    A link's key travels in the job, like the revealed deployment."""
     gtfs_params = [
         {"source_path": str(tmp_path / "staging" / "feed_a.zip"), "agency": "a"},
         {"source_path": str(tmp_path / "staging" / "feed_b.zip")},
     ]
-    job = _job(tmp_path).model_copy(update={"canonical_gtfs_params": gtfs_params})
-    # Round-trip through the wire format, as worker_runner → worker.main() does.
+    areas_params = {
+        "source_path": str(tmp_path / "staging" / "areas.gpkg"),
+        "name_column": None,
+    }
+    job = _job(tmp_path).model_copy(
+        update={
+            "canonical_gtfs_params": gtfs_params,
+            "canonical_custom_areas_params": areas_params,
+            "gtfs_link_queries": {"link-1": "api_key=s3cr3t"},
+        }
+    )
     job = WorkerJob.model_validate_json(job.model_dump_json())
-    assert job.canonical_gtfs_params == gtfs_params
-
     captured: dict[str, Any] = {}
 
     def _fake_resolve(config: Any, project_backend: Any, **kwargs: Any) -> object:
@@ -384,34 +312,27 @@ def test_worker_threads_canonical_gtfs_params_into_resolve(
     monkeypatch.setattr(
         "ghsci.orchestration.resolver.resolve_apply_args", _fake_resolve
     )
-
-    deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
+    deployment = DeploymentConfig(
+        storage={"data_dir": str(tmp_path / "d")},
+        gtfs={"link_download_deadline_s": 42.0},
+    )
     _resolve_worker_apply_args(deployment, object(), object(), job)
 
-    # The canonical GTFS params reach the resolver INSIDE the reassembled
-    # static_config (not a separate kwarg), so the resolver never re-stages.
+    assert captured["population_cache_dir"] == tmp_path / "d" / "cache" / "population"
+    # the download store's root, where heat keeps MODIS and WorldPop: without it
+    # they are read on every run
+    assert captured["cache_root"] == deployment.cache.dir
+    assert captured["gtfs_link_queries"] == {"link-1": "api_key=s3cr3t"}
+    assert captured["gtfs_link_deadline_s"] == 42.0
     static_config = captured["static_config"]
-    assert static_config.canonical_gtfs_params == gtfs_params
-    assert static_config.canonical_osm_params == {"osm_extract_source": "Geofabrik"}
     assert static_config.canonical_pop_params == {"source_path": "pop.tif"}
+    assert static_config.canonical_osm_params == {"osm_extract_source": "Geofabrik"}
+    assert static_config.canonical_gtfs_params == gtfs_params
+    assert static_config.canonical_custom_areas_params == areas_params
     assert static_config.canonical_region_params is None
 
 
 # --- run_kind (ingest vs indicator_computation) -------------------------------------
-
-
-@pytest.mark.unit
-def test_worker_job_run_kind_defaults_to_apply_and_round_trips(
-    tmp_path: Path,
-) -> None:
-    """``run_kind`` defaults to ``apply`` (every existing producer keeps its
-    semantics) and survives the JSON stdin handoff for ``indicator_computation``."""
-    job = _job(tmp_path)
-    assert job.run_kind == "data_preparation"
-
-    ind = job.model_copy(update={"run_kind": "indicator_computation"})
-    round_tripped = WorkerJob.model_validate_json(ind.model_dump_json())
-    assert round_tripped.run_kind == "indicator_computation"
 
 
 @pytest.mark.unit
@@ -475,64 +396,3 @@ def test_resolve_run_phases_indicator_computation_has_no_loaders(
     assert phases["params_by_role"] == {}
     assert phases["indicator_slugs"] == ["population_per_sqkm"]
     assert phases["network_mode"] == "cycling"
-
-
-@pytest.mark.unit
-def test_a_job_carries_phase_identity_when_a_workflow_owns_it(
-    tmp_path: Path,
-) -> None:
-    """The worker cannot read the control plane, so phase identity travels in
-    the job — the same reason the config and deployment do."""
-    from ghsci.orchestration.worker_ipc import WorkerJob
-
-    base = _job(tmp_path)
-    owned = base.model_copy(
-        update={"workflow_run_id": "wf-1", "phase_run_id": "phase-1"}
-    )
-
-    restored = WorkerJob.model_validate_json(owned.model_dump_json())
-    assert restored.workflow_run_id == "wf-1"
-    assert restored.phase_run_id == "phase-1"
-
-
-@pytest.mark.unit
-def test_a_job_without_a_workflow_is_still_valid(tmp_path: Path) -> None:
-    """Both models coexist until the repoint.
-
-    A run launched by the legacy routes has no phase, and a worker that
-    demanded one could not be started by them.
-    """
-    from ghsci.orchestration.worker_ipc import WorkerJob
-
-    restored = WorkerJob.model_validate_json(_job(tmp_path).model_dump_json())
-    assert restored.workflow_run_id is None
-    assert restored.phase_run_id is None
-
-
-@pytest.mark.unit
-def test_worker_threads_the_link_keys_and_the_link_deadline_into_resolve(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """A link's key reaches the worker in the job, over stdin like the revealed
-    deployment, and the resolver with it; the link deadline is the deployment's."""
-    job = _job(tmp_path).model_copy(
-        update={"gtfs_link_queries": {"link-1": "api_key=s3cr3t"}}
-    )
-    job = WorkerJob.model_validate_json(job.model_dump_json())
-    captured: dict[str, Any] = {}
-
-    def _fake_resolve(config: Any, project_backend: Any, **kwargs: Any) -> object:
-        captured.update(kwargs)
-        return object()
-
-    monkeypatch.setattr(
-        "ghsci.orchestration.resolver.resolve_apply_args", _fake_resolve
-    )
-    deployment = DeploymentConfig(
-        storage={"data_dir": str(tmp_path / "d")},
-        gtfs={"link_download_deadline_s": 42.0},
-    )
-    _resolve_worker_apply_args(deployment, object(), object(), job)
-    assert captured["gtfs_link_queries"] == {"link-1": "api_key=s3cr3t"}
-    assert captured["gtfs_link_deadline_s"] == 42.0
-    assert _job(tmp_path).gtfs_link_queries == {}

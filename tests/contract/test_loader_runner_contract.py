@@ -1,13 +1,9 @@
 """Tier 3 — LoaderRunner end-to-end against project_backend.
 
 Runs a small derived-loader chain (a synthetic ``RegionLoader``-like
-+ ``RasterGridLoader``-like) through the runner against both the in-memory
-and DuckDB backends. Verifies:
++ ``RasterGridLoader``-like) through the runner against every backend. Verifies:
 
 - topo ordering invokes loaders in dependency order
-- ``apply_curated_write_batch`` writes features + observations +
-  relationships in one transactional step (atomic on DuckDB; sequential
-  on memory)
 - ``ingestion_run`` rows transition running → succeeded
 - a failure in a downstream loader doesn't corrupt prior loaders'
   writes (atomicity per loader; cross-loader rollback is out of
@@ -37,7 +33,6 @@ from ghsci.storage.ids import (
     RunId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
-from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from tests._support.backends import open_backend, open_project
 
 _POLY_WKB_HEX = "0103000000010000000500000000000000000000000000000000000000000000000000F03F0000000000000000000000000000F03F000000000000F03F0000000000000000000000000000F03F00000000000000000000000000000000"
@@ -175,7 +170,7 @@ def _make_runner(backend: Any, project_id: ProjectId, tmp_path: Path) -> LoaderR
 
 
 @pytest.mark.contract
-@pytest.mark.parametrize("fingerprint", [None, "", "  "])
+@pytest.mark.parametrize("fingerprint", [None, "  "])
 def test_invalid_fingerprint_fails_before_ingestion(
     project_backend: tuple[Any, ProjectId],
     tmp_path: Path,
@@ -310,98 +305,14 @@ def test_runner_writes_features_in_topo_order(
 
     # region runs before grid_cells
     assert list(results.keys()) == ["region", "grid_cells"]
+    for result in results.values():
+        run_row = backend.ingestion_run.get(result.ingestion_run_id)
+        assert run_row.status == "succeeded"
 
     region_features = backend.feature.list_current_features(feature_type_slug="region")
     grid_features = backend.feature.list_current_features(feature_type_slug="grid_cell")
     assert len(region_features) == 1
     assert len(grid_features) == 4
-
-
-@pytest.mark.contract
-def test_runner_records_ingestion_runs(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    backend, project_id = project_backend
-    region_ft, region_src = _seed_feature_type_and_source(
-        backend, type_slug="region", slot_name="region", integration_role="region"
-    )
-    region_loader = _make_region_loader(region_ft.id, region_src.id)
-
-    runner = _make_runner(backend, project_id, tmp_path)
-    results = runner.run([region_loader], sources={"region": region_src.id})
-
-    role_name, run_result = results.popitem()
-    assert role_name == "region"
-
-    # ingestion_run_id round-trips and is in 'succeeded' state.
-    run_row = backend.ingestion_run.get(run_result.ingestion_run_id)
-    assert run_row.status == "succeeded"
-
-
-@pytest.mark.contract
-def test_runner_writes_relationships_atomically(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    """Verifies the slice-2 architectural commitment that
-    CuratedWriteBatch with relationships is applied atomically."""
-    backend, project_id = project_backend
-    region_ft, region_src = _seed_feature_type_and_source(
-        backend, type_slug="region", slot_name="region", integration_role="region"
-    )
-    grid_ft, grid_src = _seed_feature_type_and_source(
-        backend,
-        type_slug="grid_cell",
-        slot_name="grid_cells",
-        integration_role="custom",
-    )
-
-    region_loader = _make_region_loader(region_ft.id, region_src.id)
-
-    @source_loader(
-        provider="derived",
-        integration_role="grid_with_containment",
-        upstream_loaders=["region"],
-        transformation_steps=["derive"],
-        standardized_contract="vector_v1",
-        produces_feature_types=["grid_cell"],
-        produces_relationship_kinds=["spatial_containment"],
-    )
-    class _GridLoader:
-        def derive(
-            self, ctx: LoaderContext, upstreams: dict[str, Any]
-        ) -> CuratedWriteBatch:
-            [region_feat] = upstreams["region"].applied["features"]
-            cells = [
-                FeatureWrite(
-                    feature_type_id=grid_ft.id,
-                    type_slug="grid_cell",
-                    source_id=grid_src.id,
-                    ingestion_run_id=ctx.ingestion_run_id,
-                    geometry_wkb_hex=_POLY_WKB_HEX,
-                    source_record_ref=f"cell_{i}",
-                    valid_from=datetime.now(UTC),
-                )
-                for i in range(2)
-            ]
-            # Containment edges land in the same batch as the cell
-            # features. The runner applies all three lists in one
-            # atomic block on DuckDB.
-            relationships: list[RelationshipWrite] = []
-            return CuratedWriteBatch(features=cells, relationships=relationships)
-
-    runner = _make_runner(backend, project_id, tmp_path)
-    runner.run(
-        [_GridLoader, region_loader],
-        sources={
-            "region": region_src.id,
-            "grid_with_containment": grid_src.id,
-        },
-    )
-    # Both features land.
-    assert len(backend.feature.list_current_features(feature_type_slug="region")) == 1
-    assert (
-        len(backend.feature.list_current_features(feature_type_slug="grid_cell")) == 2
-    )
 
 
 @pytest.mark.contract

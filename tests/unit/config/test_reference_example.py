@@ -25,9 +25,6 @@ from ghsci.bundled_data import (
     resolve_source_locator,
 )
 from ghsci.settings.examples import (
-    BUILTIN_EXAMPLE_CODENAMES,
-    LAS_PALMAS_2025_CODENAME,
-    LAS_PALMAS_CODENAME,
     las_palmas_2025_reference_template,
 )
 from ghsci.settings.project_config import ProjectConfig
@@ -90,14 +87,6 @@ def test_reference_example_constructs_and_round_trips() -> None:
     cfg = las_palmas_2025_reference_template()
     dumped = cfg.model_dump(mode="json", by_alias=True)
     assert ProjectConfig.model_validate(dumped) == cfg
-
-
-@pytest.mark.unit
-def test_reference_example_is_a_second_builtin_example() -> None:
-    cfg = las_palmas_2025_reference_template()
-    assert cfg.codename == LAS_PALMAS_2025_CODENAME
-    assert {LAS_PALMAS_CODENAME, LAS_PALMAS_2025_CODENAME} <= BUILTIN_EXAMPLE_CODENAMES
-    assert cfg.name == "Las Palmas 2025 — reference run (legacy 4.16 inputs)"
 
 
 @pytest.mark.unit

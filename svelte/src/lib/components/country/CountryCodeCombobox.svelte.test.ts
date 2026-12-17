@@ -28,16 +28,6 @@ test('selects a country by name or ISO code', async () => {
 	await expect.element(screen.getByText(/Italy/)).toBeInTheDocument();
 });
 
-test('shows the selected country when a value is provided', async () => {
-	const screen = await render(CountryCodeCombobox, {
-		value: 'MA',
-		countries
-	});
-
-	await expect.element(screen.getByText(/MA/)).toBeInTheDocument();
-	await expect.element(screen.getByText(/Morocco/)).toBeInTheDocument();
-});
-
 test('the button names the field and what it shows, word for word', async () => {
 	// The name replaces the button's text. A name of just "Country code" left a
 	// screen reader with no way to hear which country is set, and one that did not

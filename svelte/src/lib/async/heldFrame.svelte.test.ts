@@ -4,17 +4,12 @@ import { HeldFrame } from './heldFrame.svelte';
 // Synchronous, like mapCamera.svelte.test.ts: the controller is imperative (sync()),
 // so no $effect/flushSync is needed — drive it directly and assert the held frame.
 describe('HeldFrame', () => {
-	it('commits the first ready frame', () => {
+	it('holds the previous frame until the next is ready, then swaps atomically', () => {
 		const hf = new HeldFrame<string>();
 		hf.sync('a', true, () => 'A');
 		expect(hf.current).toBe('A');
 		expect(hf.isLoading).toBe(false);
 		expect(hf.isStale).toBe(false);
-	});
-
-	it('holds the previous frame until the next is ready, then swaps atomically', () => {
-		const hf = new HeldFrame<string>();
-		hf.sync('a', true, () => 'A');
 
 		// switch to 'b' before it's ready → keep showing A, but flag loading + stale
 		hf.sync('b', false, () => 'B');

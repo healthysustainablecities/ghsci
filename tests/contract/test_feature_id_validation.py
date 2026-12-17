@@ -12,7 +12,7 @@ tests, largest batch 400), so without this module the anti-join branch ships
 untested and a divergence between the two shows up as a write that silently
 accepts a dangling feature_id.
 
-Each test drives BOTH branches over the same rows by moving the threshold, and
+The test drives BOTH branches over the same rows by moving the threshold, and
 asserts they agree.
 """
 
@@ -105,51 +105,6 @@ def seeded_features(
         yield pb, [str(r.id) for r in rows]
 
 
-@pytest.fixture
-def force_branch(request: pytest.FixtureRequest) -> Iterator[str]:
-    """Pin ``validate_feature_ids_exist`` to one branch for the test.
-
-    The threshold is module state, so it is restored afterwards — otherwise a
-    leaked value would silently re-route every later test in the session.
-    """
-    branch: str = request.param
-    original = _shared._ANTIJOIN_MIN_IDS
-    # 0 forces every batch down the anti-join; an unreachable ceiling forces the
-    # parameterized IN(...). The ceiling must clear the LARGEST batch any test
-    # builds — `_N_FEATURES + 1` looked right but exactly equals the size of the
-    # all-features-plus-one-bogus set, which sent that case down the anti-join
-    # while claiming to cover IN(...).
-    _shared._ANTIJOIN_MIN_IDS = 0 if branch == "antijoin" else 10**9
-    try:
-        yield branch
-    finally:
-        _shared._ANTIJOIN_MIN_IDS = original
-
-
-@pytest.mark.contract
-@pytest.mark.parametrize("force_branch", ["antijoin", "in_clause"], indirect=True)
-def test_all_ids_present_does_not_raise(
-    seeded_features: tuple[Any, list[str]], force_branch: str
-) -> None:
-    pb, ids = seeded_features
-    _shared.validate_feature_ids_exist(pb.feature._con, set(ids), entity="t")
-
-
-@pytest.mark.contract
-@pytest.mark.parametrize("force_branch", ["antijoin", "in_clause"], indirect=True)
-def test_unknown_id_raises_and_names_it(
-    seeded_features: tuple[Any, list[str]], force_branch: str
-) -> None:
-    pb, ids = seeded_features
-    bogus = str(uuid4())
-    with pytest.raises(NotFoundError) as excinfo:
-        _shared.validate_feature_ids_exist(
-            pb.feature._con, set(ids) | {bogus}, entity="indicator_result"
-        )
-    # The operator needs the offending id, not just a count.
-    assert bogus in str(excinfo.value)
-
-
 @pytest.mark.contract
 def test_both_branches_agree_on_the_same_rows(
     seeded_features: tuple[Any, list[str]],
@@ -165,10 +120,13 @@ def test_both_branches_agree_on_the_same_rows(
     pb, ids = seeded_features
     con = pb.feature._con
     missing = {str(uuid4()) for _ in range(3)}
+    # An empty set is a no-op on either branch.
+    _shared.validate_feature_ids_exist(con, set(), entity="t")
     original = _shared._ANTIJOIN_MIN_IDS
 
     def outcome(id_set: set[str], branch: str) -> tuple[int, bool] | None:
         """``(reported_count, names_a_real_offender)``, or None if accepted."""
+        # An unreachable ceiling forces the IN(...): it must clear the largest set.
         _shared._ANTIJOIN_MIN_IDS = 0 if branch == "antijoin" else 10**9
         try:
             _shared.validate_feature_ids_exist(con, id_set, entity="t")
@@ -198,9 +156,3 @@ def test_both_branches_agree_on_the_same_rows(
                 _shared.validate_feature_ids_exist(con, with_missing, entity="t")
     finally:
         _shared._ANTIJOIN_MIN_IDS = original
-
-
-@pytest.mark.contract
-def test_empty_id_set_is_a_noop(seeded_features: tuple[Any, list[str]]) -> None:
-    pb, _ids = seeded_features
-    _shared.validate_feature_ids_exist(pb.feature._con, set(), entity="t")

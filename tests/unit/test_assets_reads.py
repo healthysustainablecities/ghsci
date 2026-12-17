@@ -27,12 +27,10 @@ NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
 class _Backend:
     """The repositories the reads are built from."""
 
-    def __init__(self, layers: dict[str, dict[str, Any] | None]) -> None:
+    def __init__(self, layers: dict[str, dict[str, Any]]) -> None:
         self._features: dict[str, list[Any]] = {}
         runs = []
         for slug, attributes in layers.items():
-            if attributes is None:
-                continue
             run = SimpleNamespace(
                 id=uuid4(),
                 status="succeeded",
@@ -109,12 +107,6 @@ def test_each_layer_with_a_feature_is_one_read_of_its_dataset() -> None:
     assert landsat.scenes_found == 54
 
 
-def test_a_layer_never_built_is_no_read() -> None:
-    reads = asset_reads(_Backend({"ndvi_year": YEAR, "s2_hot_season": None}))
-    assert [read.layer for read in reads] == ["ndvi_year"]
-    assert asset_reads(_Backend({})) == []
-
-
 def test_a_layer_that_found_no_scene_is_a_read_of_nothing() -> None:
     """It says why the index has no value."""
     nothing = {
@@ -148,9 +140,7 @@ def test_every_layer_role_names_its_dataset() -> None:
 class _HeatBackend(_Backend):
     """With the urban heat source and the runs it has had."""
 
-    def __init__(
-        self, layers: dict[str, dict[str, Any] | None], heat_runs: list[Any]
-    ) -> None:
+    def __init__(self, layers: dict[str, dict[str, Any]], heat_runs: list[Any]) -> None:
         super().__init__(layers)
         heat = SimpleNamespace(id=uuid4(), slot_name="urban_heat")
         self.source_catalog = SimpleNamespace(list=lambda: [heat])

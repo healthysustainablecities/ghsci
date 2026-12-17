@@ -192,7 +192,11 @@ def test_a_workflow_runs_data_preparation_then_indicators(
 
     engine.advance(workflow.id)
     assert launcher.started == [DATA]
-    assert _status(plane, workflow.id) == "running"
+    started = plane.workflow.get_workflow(workflow.id)
+    assert started is not None
+    assert (started.status, started.started_at) == ("running", NOW)
+    ready = plane.workflow.get_phase(phases[0].id)
+    assert ready is not None and ready.status == "ready"
 
     plane.workflow.claim_phase_start(phases[0].id, now=NOW, fingerprint="fp")
     plane.workflow.complete_phase(phases[0].id, status="succeeded", now=NOW)
@@ -207,32 +211,19 @@ def test_a_workflow_runs_data_preparation_then_indicators(
     assert launcher.started == [DATA, INDICATORS], "no phase started twice"
 
 
-def test_advance_is_idempotent(
-    plane: SqliteControlPlane,
-    engine: WorkflowExecutionEngine,
-    launcher: _Launcher,
-    project: str,
-) -> None:
-    """Duplicate signals are the normal case, not an error case."""
-    workflow = _workflow(plane, project)
-    _plan(plane, workflow.id, (DATA, INDICATORS))
-
-    engine.advance(workflow.id)
-    engine.advance(workflow.id)
-    engine.advance(workflow.id)
-
-    assert launcher.started == [DATA]
-
-
 def test_advance_does_nothing_while_a_phase_is_running(
     plane: SqliteControlPlane,
     engine: WorkflowExecutionEngine,
     launcher: _Launcher,
     project: str,
 ) -> None:
+    """Duplicate signals are the normal case, whether the phase is still
+    ``ready`` or already ``running``."""
     workflow = _workflow(plane, project)
     phases = _plan(plane, workflow.id, (DATA, INDICATORS))
     engine.advance(workflow.id)
+    engine.advance(workflow.id)
+    assert launcher.started == [DATA], "a ready phase is launched once"
     plane.workflow.claim_phase_start(phases[0].id, now=NOW, fingerprint="fp")
 
     engine.advance(workflow.id)
@@ -340,21 +331,6 @@ def test_a_launcher_that_raises_fails_the_phase_rather_than_hanging(
 # --- Claims and resume ------------------------------------------------
 
 
-def test_the_claim_is_released_after_a_successful_advance(
-    plane: SqliteControlPlane,
-    engine: WorkflowExecutionEngine,
-    project: str,
-) -> None:
-    workflow = _workflow(plane, project)
-    _plan(plane, workflow.id, (DATA,))
-    engine.advance(workflow.id)
-
-    # Freely claimable again, so the next completion signal can advance.
-    assert plane.workflow.claim_advance(
-        workflow.id, token="next", boot_id="boot-1", now=NOW
-    )
-
-
 def test_the_claim_is_released_even_when_advancing_raises(
     plane: SqliteControlPlane, project: str
 ) -> None:
@@ -453,26 +429,6 @@ def test_cancelling_becomes_cancelled_once_nothing_is_running(
 
 
 # --- Durable state ----------------------------------------------------
-
-
-def test_advancing_records_the_start_on_the_rows(
-    plane: SqliteControlPlane,
-    engine: WorkflowExecutionEngine,
-    project: str,
-) -> None:
-    """A polling client reads these rows, so starting must land on them."""
-    workflow = _workflow(plane, project)
-    [phase] = _plan(plane, workflow.id, (DATA,))
-
-    engine.advance(workflow.id)
-
-    started = plane.workflow.get_workflow(workflow.id)
-    assert started is not None
-    assert started.status == "running"
-    assert started.started_at == NOW
-    ready = plane.workflow.get_phase(phase.id)
-    assert ready is not None
-    assert ready.status == "ready"
 
 
 class _Publisher:
@@ -616,6 +572,7 @@ def test_a_failed_publication_fails_the_workflow_but_keeps_the_phase(
     assert stored is not None
     assert stored.status == "succeeded", "its tasks really did succeed"
     assert stored.publication_status == "failed"
+    assert publisher.attempts == 1, "only a busy project database is retried"
 
 
 def test_a_marker_committed_failure_defers_to_the_reconciler(
@@ -792,27 +749,6 @@ def test_a_lock_that_never_clears_still_fails(
 
     assert publisher.published == []
     assert publisher.attempts == PUBLISH_LOCK_POLICY.max_attempts
-    assert plane.workflow.get_workflow(workflow.id).status == "failed"
-
-
-def test_a_non_lock_publication_failure_is_not_retried(
-    plane: SqliteControlPlane,
-    publishing_engine: WorkflowExecutionEngine,
-    publisher: _Publisher,
-    project: str,
-) -> None:
-    """The narrowness is the point. Every other exception keeps the original
-    fail-fast behaviour, because for those the caller's deterministic-failure
-    assumption still holds."""
-    workflow = _workflow(plane, project)
-    phases = _plan(plane, workflow.id, (DATA,))
-    publisher.explode = True
-
-    publishing_engine.advance(workflow.id)
-    plane.workflow.complete_phase(phases[0].id, status="succeeded", now=NOW)
-    publishing_engine.advance(workflow.id)
-
-    assert publisher.attempts == 1
     assert plane.workflow.get_workflow(workflow.id).status == "failed"
 
 
@@ -1084,14 +1020,6 @@ def test_after_a_stopped_refresh_the_next_default_run_starts_at_data_preparation
         registry, scope="required", target_phase=INDICATORS, freshness=freshness
     )
     assert plan[:1] == (DATA,)
-
-
-def test_a_failed_first_run_has_nothing_to_invalidate(
-    plane: SqliteControlPlane, engine: WorkflowExecutionEngine, project: str
-) -> None:
-    _data_prep_run(plane, engine, project, desired="fp-B", outcome="failed")
-
-    assert plane.phase_output.get_current(project, "", DATA) is None
 
 
 def test_a_failed_indicator_run_leaves_data_preparation_current(

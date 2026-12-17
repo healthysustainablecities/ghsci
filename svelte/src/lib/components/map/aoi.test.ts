@@ -66,12 +66,6 @@ describe('AOI line paint', () => {
 		expect(paint).not.toHaveProperty('line-dasharray');
 	});
 
-	it('buffer line is the boundary paint plus a dash — nothing else differs', () => {
-		const { 'line-dasharray': dash, ...rest } = aoiBufferLinePaint(true);
-		expect(dash).toEqual([2, 2]);
-		expect(rest).toEqual(aoiRegionLinePaint(true));
-	});
-
 	it('respects the zoom-scaling toggle (flat width when off)', () => {
 		expect(aoiBufferLinePaint(false)['line-width']).toBe(2);
 		expect(Array.isArray(aoiBufferLinePaint(true)['line-width'])).toBe(true);

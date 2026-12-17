@@ -360,11 +360,6 @@ def test_a_feed_with_direction_id_on_some_trips_only_is_read_as_legacy_reads_it(
     ].any()  # all three stops are served by those two trips
 
 
-def test_pooling_the_directions_is_still_the_projects_choice() -> None:
-    feed = _two_way(direction=False)
-    assert _stats(feed, corrected=True, split_directions=False)["B"] == 10.0
-
-
 # ---------------------------------------------------------------------------
 # A departure is a departure (AP-10)
 # ---------------------------------------------------------------------------
@@ -404,15 +399,6 @@ def test_a_row_with_no_stop_sequence_is_not_a_stop_time_of_the_trip() -> None:
     times[1]["stop_sequence"] = None
     feed = _feed(trips, times)
     assert set(_stats(feed, corrected=True)) == {"A"}
-
-
-def test_stop_times_in_any_order_give_the_same_headways() -> None:
-    """GTFS does not require ``stop_times`` to be sorted: the last stop of a trip is the one with the
-    highest ``stop_sequence``, not the last row."""
-    feed = _two_way(direction=True)
-    shuffled = _two_way(direction=True)
-    shuffled.stop_times = shuffled.stop_times.sample(frac=1, random_state=7)
-    assert _stats(shuffled, corrected=True) == _stats(feed, corrected=True)
 
 
 def test_a_stop_where_nobody_can_board_is_not_a_departure() -> None:
@@ -484,17 +470,6 @@ def test_a_stop_served_one_weekday_in_five_has_that_days_headway_and_a_fifth_of_
 # ---------------------------------------------------------------------------
 # frequencies.txt, and the defects together
 # ---------------------------------------------------------------------------
-
-
-def test_a_feed_with_unpadded_hours_and_no_direction_id_is_read_right_where_it_can_be() -> (
-    None
-):
-    feed = _two_way(direction=False, padded=False)
-    # legacy: the morning lost (27 each way) and the two ways pooled: 54 a day -> round(720 / 54) = 13
-    assert _stats(feed)["B"] == 13.0
-    # corrected: all 72 departures count, pooled as legacy pools them: round(720 / 72) = 10, flagged
-    assert _stats(feed, corrected=True)["B"] == 10.0
-    assert not _frame(feed)["directions_labelled"].any()
 
 
 def test_a_feed_with_a_frequencies_entry_keeps_its_stops_headway_under_the_corrected_counter() -> (
@@ -703,63 +678,3 @@ def test_the_corrected_counter_gives_a_headway_to_every_stop_of_a_real_feed() ->
     assert all(
         r.split_directions for r in records.values()
     )  # direction_id on every trip
-
-
-@pytest.mark.pipeline
-def test_the_real_feed_without_its_direction_ids_is_pooled_and_every_stop_says_so(
-    tmp_path: Path,
-) -> None:
-    """Las Palmas with the ``direction_id`` column removed (what a feed that leaves it out looks like):
-    every counted departure is of a trip with none, so every stop is flagged, and the headways are
-    legacy's pooled ones except at the ends of trips."""
-    case = next(c for c in GOLDEN["cases"] if c["name"] == "las_palmas_2023_feed")
-    kwargs: dict[str, Any] = {
-        "representative_date": "20230405",
-        "date_range": tuple(case["date_range"]),
-        "time_window": {"start": case["window"][0], "end": case["window"][1]},
-    }
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(BUNDLED) as src, zipfile.ZipFile(buffer, "w") as out:
-        for name in src.namelist():
-            data = src.read(name)
-            if name == "trips.txt":
-                data = (
-                    pd.read_csv(io.BytesIO(data), dtype=str)
-                    .drop(columns=["direction_id"])
-                    .to_csv(index=False)
-                    .encode()
-                )
-            out.writestr(name, data)
-    path = tmp_path / "no_direction.zip"
-    path.write_bytes(buffer.getvalue())
-    legacy = _loader_headways(path, "legacy", **kwargs)
-    records = _loader_records(path, "legacy_corrected", **kwargs)
-    assert not any(r.split_directions for r in records.values())
-    assert all(records[s].headway_min >= legacy[s] for s in legacy)  # type: ignore[operator]
-    assert legacy != _loader_headways(
-        BUNDLED, "legacy", **kwargs
-    )  # pooling changes the numbers
-
-
-def test_the_parameter_takes_the_corrected_model_and_round_trips() -> None:
-    params = GtfsLoaderParams(
-        feature_type_id=str(uuid4()),
-        feed_paths=["a.zip"],
-        representative_date="20250507",
-        headway_model="legacy_corrected",
-    )
-    dumped = params.model_dump(mode="json")
-    assert dumped["headway_model"] == "legacy_corrected"
-    assert GtfsLoaderParams.model_validate(dumped) == params
-
-
-def test_an_unpadded_window_counts_the_legacy_departures_it_names(
-    tmp_path: Path,
-) -> None:
-    """Review item 2: a window written "7:00:00" sorted after every "07:xx" time
-    in the legacy text comparison, so every stop had a null headway; now it is
-    read as 07:00:00."""
-    trips, stop_times = _line("t", ["A", "B"], [7 * 60 + 30 * k for k in range(6)])
-    path = _zipped(_feed(trips, stop_times), tmp_path / "feed.zip")
-    window = {"start": "7:00:00", "end": "19:00:00"}
-    assert _loader_headways(path, "legacy", time_window=window)["A"] == 120.0

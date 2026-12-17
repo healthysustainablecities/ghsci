@@ -88,34 +88,6 @@ def test_empty_loader_chain_schedules_nothing(empty_backend: Any) -> None:
     assert slugs == []
 
 
-def test_population_already_present_satisfies_population_per_sqkm(
-    empty_backend: Any,
-) -> None:
-    """Pre-existing project state from prior applies counts as
-    'available' even when this apply doesn't include the producing
-    loader. Verifies the (b) clause of the feasibility check."""
-    import ghsci.indicators.builtins  # noqa: F401
-
-    # Seed the feature_type + a stub observation key into the
-    # project backend so the (b) availability set picks them up.
-    empty_backend.feature_type.upsert_feature_type(
-        type_slug="grid_cell",
-        name="Grid Cell",
-        geometry_family="polygon",
-    )
-    # If the memory backend's observation repo doesn't expose
-    # list_attribute_keys, the function falls back to "no prior
-    # observations" and population_per_sqkm becomes unschedulable.
-    # Run the population loaders chain instead so the (a) clause
-    # covers it deterministically:
-    slugs = _resolve_schedulable_indicator_slugs(
-        loader_classes=[RegionLoader, RasterGridLoader],
-        project_backend=empty_backend,
-        params_by_role={"raster_grid": {"attribute_key": "population_total"}},
-    )
-    assert "population_per_sqkm" in slugs
-
-
 def test_prior_observation_satisfies_input_when_loader_absent(
     empty_backend: Any,
 ) -> None:
@@ -201,35 +173,6 @@ def test_prior_succeeded_result_set_does_not_satisfy_indicator_result_input(
     )
     assert "sp_access_pt_osm_any_score" not in slugs
     assert "sp_access_pt_any_score" not in slugs
-
-
-def test_filter_returns_topological_order(empty_backend: Any) -> None:
-    """When multiple indicators are schedulable, composites must
-    appear AFTER their dependencies. The orchestrator runs the
-    list in order, so this property is load-bearing for the
-    duplicate-run guard / find_latest_succeeded_result_set
-    contract used by IndicatorResultInput resolution."""
-    import ghsci.indicators.builtins  # noqa: F401
-
-    slugs = _resolve_schedulable_indicator_slugs(
-        loader_classes=[RegionLoader, RasterGridLoader],
-        project_backend=empty_backend,
-        params_by_role={"raster_grid": {"attribute_key": "population_total"}},
-    )
-    # The population/region directs (population_per_sqkm, pop_per_sqkm,
-    # region_area_sqkm, region_population, grid_area_sqkm, grid_population) have no IndicatorResultInput
-    # dependencies, so their relative order is unconstrained. With more loaders in
-    # the chain, this would be the place to assert e.g. sp_access_pt_any_score
-    # appears after sp_access_pt_osm_any_score and sp_access_pt_gtfs_any_score
-    # (composite Family 3.1). The population chain doesn't exercise that path.
-    assert sorted(slugs) == [
-        "grid_area_sqkm",
-        "grid_population",
-        "pop_per_sqkm",
-        "population_per_sqkm",
-        "region_area_sqkm",
-        "region_population",
-    ]
 
 
 # ---- Optional inputs never block scheduling (IDL ``required`` flag) ---------

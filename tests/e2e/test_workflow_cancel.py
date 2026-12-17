@@ -50,12 +50,16 @@ def test_cancelling_an_unknown_workflow_is_404(workflow_client: TestClient) -> N
 def test_a_cancelled_workflow_reaches_a_terminal_state(
     workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
 ) -> None:
-    """Cancellation must always settle the workflow.
+    """Cancellation must always settle the workflow, and only once.
 
     The stub chain can finish before the request lands, so the outcome is
     `cancelled` or `succeeded` depending on timing — what must never happen is
     a workflow left running with nobody executing it, which is the failure the
-    cancel path exists to prevent.
+    cancel path exists to prevent. The engine advances on cancel, so one that
+    lands before the first phase got an executor settles too.
+
+    A second cancel reports `already_terminal` and moves nothing: it used to leak
+    a `threading.Event` per stale cancel, with no consumer left to clear it.
     """
     pid = str(uuid4())
     seed_draft(workflow_client, pid, workflow_config(tmp_path))
@@ -73,50 +77,13 @@ def test_a_cancelled_workflow_reaches_a_terminal_state(
         "succeeded",
         "failed",
     )
+    project = workflow_client.get(f"/api/v1/projects/{pid}/workflow-state").json()
+    assert project["status"] == state["status"]
 
-
-def test_cancelling_a_terminal_workflow_is_an_idempotent_no_op(
-    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
-) -> None:
-    """It reports `already_terminal` rather than moving a settled workflow.
-
-    The old regression this guards was a leaked `threading.Event` per stale
-    cancel — a flag set with no consumer left to clear it. Short-circuiting on
-    the stored status is what stops that.
-    """
-    pid = str(uuid4())
-    seed_draft(workflow_client, pid, workflow_config(tmp_path))
-    accepted, created = start_workflow(workflow_client, pid, **_DATA_PREP)
-    assert accepted == 202, created
-    settled = wait_for_workflow(workflow_client, created["workflow_run_id"])
-    assert settled["status"] == "succeeded"
-
-    response = _cancel(workflow_client, created["workflow_run_id"])
-
-    assert response.status_code == 202, response.text
-    assert response.json()["status"] == "already_terminal"
+    again = _cancel(workflow_client, created["workflow_run_id"])
+    assert again.status_code == 202, again.text
+    assert again.json()["status"] == "already_terminal"
     after = workflow_client.get(
         f"/api/v1/workflow-runs/{created['workflow_run_id']}"
     ).json()
-    assert after["status"] == "succeeded", "a settled workflow was moved by a cancel"
-
-
-def test_cancelling_before_any_phase_launched_still_settles(
-    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
-) -> None:
-    """The engine advances on cancel, so a workflow cancelled before its first
-    phase got an executor does not sit `cancelling` forever waiting for a
-    completion callback that will never come."""
-    pid = str(uuid4())
-    seed_draft(workflow_client, pid, workflow_config(tmp_path))
-    accepted, created = start_workflow(workflow_client, pid, **_DATA_PREP)
-    assert accepted == 202, created
-
-    _cancel(workflow_client, created["workflow_run_id"])
-    state = wait_for_workflow(workflow_client, created["workflow_run_id"])
-
-    assert state["status"] in ("cancelled", "succeeded")
-    assert (
-        workflow_client.get(f"/api/v1/projects/{pid}/workflow-state").json()["status"]
-        == state["status"]
-    )
+    assert after["status"] == state["status"], "a settled workflow was moved"

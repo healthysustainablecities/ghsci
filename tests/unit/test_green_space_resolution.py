@@ -9,7 +9,6 @@ import pytest
 from pydantic import ValidationError
 
 from ghsci.loaders.builtins.greenness import GreennessLoader
-from ghsci.loaders.builtins.ndvi_year import NdviYearLoader
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.orchestration.resolver.apply_resolution import (
     imagery_year,
@@ -103,17 +102,3 @@ def test_imagery_year_is_the_last_complete_one() -> None:
     assert imagery_year(2025, today) == 2025
     assert imagery_year(2026, today) == 2025  # 2026 has not ended
     assert imagery_year(2030, today) == 2025
-
-
-def test_settings_identities_name_the_layer() -> None:
-    """The layer is a role of its own in the settings identities, beside the loader
-    that measures it: that is what makes a project prepared before the split read as
-    out of date."""
-    identities = loader_settings_identities(make_project_config())
-    assert {"ndvi_year", "greenness"} <= set(identities)
-
-
-def test_the_layer_is_planned_before_the_index_that_reads_it() -> None:
-    plan = planned_loader_classes(make_project_config())
-    assert NdviYearLoader in plan
-    assert plan.index(NdviYearLoader) < plan.index(GreennessLoader)

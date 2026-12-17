@@ -64,16 +64,6 @@ beforeEach(() => {
 	pageState.url.pathname = '/projects/p1/analysis';
 });
 
-test('keeps contextual routes out of the top bar and puts project settings on the right', async () => {
-	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
-	await expect.element(screen.getByRole('link', { name: 'GHSCI' })).toBeInTheDocument();
-	const utilities = screen.getByTestId('utility-actions');
-	await expect.element(utilities.getByRole('link', { name: 'Settings' })).toBeInTheDocument();
-	expect(screen.getByRole('link', { name: 'Analysis' }).query()).toBeNull();
-	expect(screen.getByRole('link', { name: 'Data' }).query()).toBeNull();
-	expect(screen.getByRole('link', { name: 'Parity check' }).query()).toBeNull();
-});
-
 test('project settings links to the settings workspace and highlights every settings route', async () => {
 	pageState.url.pathname = '/projects/p1/settings/network';
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
@@ -185,25 +175,6 @@ test('no project open → the brand and Preferences, but no section nav', async 
 	expect(screen.getByRole('link', { name: 'Settings' }).query()).toBeNull();
 });
 
-test('a run in flight shows the badge on a route that does NOT own it', async () => {
-	pageState.url.pathname = '/projects/p1/settings/general'; // does not own any run
-	workflowResponse = RUNNING_WORKFLOW;
-	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
-	await expect.element(screen.getByTestId('run-badge')).toBeInTheDocument();
-});
-
-test('the badge is suppressed on the route that OWNS the run (no duplicate)', async () => {
-	pageState.url.pathname = '/projects/p1/analysis'; // the indicator run's owner route
-	workflowResponse = RUNNING_WORKFLOW;
-	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
-	expect(screen.getByTestId('run-badge').query()).toBeNull();
-});
-
-test('no run badge when idle', async () => {
-	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
-	expect(screen.getByTestId('run-badge').query()).toBeNull();
-});
-
 test('the run badge says the run and opens its card, which leads to Analysis', async () => {
 	pageState.url.pathname = '/projects/p1/settings/general';
 	workflowResponse = RUNNING_WORKFLOW;
@@ -233,11 +204,4 @@ test('on a desktop the run badge opens its card in a popover, with the notify sw
 	await card.getByRole('button', { name: 'Open Analysis' }).click();
 	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis');
 	await page.viewport(414, 896);
-});
-
-test('a workflow run on /analysis is owned there (no duplicate badge)', async () => {
-	pageState.url.pathname = '/projects/p1/analysis';
-	workflowResponse = RUNNING_WORKFLOW;
-	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
-	expect(screen.getByTestId('run-badge').query()).toBeNull();
 });

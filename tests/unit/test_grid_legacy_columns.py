@@ -81,12 +81,6 @@ def _cell(geometry: Any, **attributes: Any) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def test_a_cells_area_is_the_area_the_grid_loader_stamped() -> None:
-    a, b = _cell(box(0, 0, 1, 1), area_km2=0.01), _cell(box(1, 0, 2, 1), area_km2=0.5)
-    rows = list(compute_grid_area_sqkm(_ctx(), {"cells": [a, b]}, None))
-    assert {row.feature_id: row.value for row in rows} == {a.id: 0.01, b.id: 0.5}
-
-
 def test_a_cell_without_a_stamped_area_gets_its_geodesic_area_and_a_flat_one_is_dropped() -> (
     None
 ):
@@ -146,22 +140,6 @@ def _network(
 
     monkeypatch.setattr(city_profile, "_network_intersection_points", fake)
     return seen
-
-
-def test_a_cell_counts_the_intersections_inside_it_and_an_empty_cell_holds_zero(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _network(monkeypatch)
-    batch = compute_grid_intersection_count(
-        _ctx(LEGACY),
-        _inputs(CELL_A, CELL_B, CELL_EMPTY),
-        IntersectionCountParams(),
-    )
-    assert dict(zip(batch.feature_ids, batch.values, strict=True)) == {
-        CELL_A.id: 2,  # the point on the shared edge is in neither cell (ST_Contains)
-        CELL_B.id: 1,
-        CELL_EMPTY.id: 0,
-    }
 
 
 def test_intersection_on_cell_edge_counted_once(

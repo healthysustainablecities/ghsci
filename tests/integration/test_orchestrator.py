@@ -146,56 +146,6 @@ def test_orchestrator_runs_apply_end_to_end(
 
 
 @pytest.mark.integration
-def test_orchestrator_loader_failure_marks_run_failed_and_skips_descendants(
-    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
-) -> None:
-    """If a loader raises, the run aggregates to ``failed`` and all
-    downstream tasks transition to ``skipped`` with an ``error``
-    referencing the failing task."""
-    global_backend, project_backend, project_id = backends
-
-    seed_project(plane.project_config, project_id, _project_config())
-    snap = plane.project_config.create_snapshot(
-        project_id, _project_config(), source="api", code_version="test"
-    )
-    seeded = seed_real_chain_backend(project_backend)
-
-    # Raster source path doesn't exist → RasterGridLoader fails.
-    bogus_raster = tmp_path / "missing.tif"
-
-    orch = build_real_orchestrator(
-        global_backend=plane_progress(plane, project_id),
-        project_backend=project_backend,
-        project_id=project_id,
-        config_snapshot_id=snap.id,
-        seeded=seeded,
-        raster_path=bogus_raster,
-        scratch_dir=tmp_path / "scratch",
-        bbox=_BBOX,
-    )
-
-    final = orch.run()
-
-    assert final.status == "failed"
-    tasks = phase_tasks(plane, final.id)
-    by_role = {
-        t.node_ref.split(".")[1] if "." in t.node_ref else t.node_ref: t for t in tasks
-    }
-    assert by_role["region"].status == "succeeded"
-    assert by_role["raster_grid"].status == "failed"
-    assert by_role["population_per_sqkm"].status == "skipped"
-    assert "upstream task" in (by_role["population_per_sqkm"].error or "")
-
-    # The run explains itself: ``run.error`` summarizes the task that actually
-    # failed (its node_ref) — not NULL and not the cascade "skipped" reason — so
-    # the Explore "Build failed" screen shows WHY. (Regression: previously the
-    # terminal completion passed no error, leaving run.error NULL.)
-    assert final.error, "failed run should carry a failure summary"
-    assert by_role["raster_grid"].node_ref in final.error
-    assert "upstream task" not in final.error
-
-
-@pytest.mark.integration
 @pytest.mark.parametrize(
     "dispatch_crashes", [False, True], ids=["succeeded", "dispatch_crashed"]
 )
@@ -266,16 +216,14 @@ def test_staged_copies_are_gone_before_the_run_turns_terminal(
 def test_orchestrator_independent_loader_failure_does_not_skip_ready_sibling(
     backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
-    """Fix (b): a failed loader only skips its transitive dependents —
-    an INDEPENDENT ready loader still runs and produces its features,
-    instead of being skipped by an unrelated failure.
+    """A failed loader only skips its transitive dependents: an INDEPENDENT
+    ready loader still runs and produces its features.
 
-    This models the GTFS-less symptom in miniature: a sibling loader
-    that depends only on ``region`` (as a GTFS feed would) fails, but
-    ``RasterGridLoader`` — also depending only on ``region`` — must
-    still run and produce ``grid_cell`` features. Before the fix, ANY
-    loader failure fail-fast-skipped every remaining task regardless of
-    dependency, so RasterGrid was skipped and only ``region`` landed."""
+    The GTFS symptom in miniature: a sibling that depends only on ``region``
+    fails, and ``RasterGridLoader``, also depending only on ``region``, must
+    still produce ``grid_cell`` features. The failing sibling also records the
+    ``artifact_dir`` it was handed: a link of the chain that drops it makes
+    loaders with durable side-artifacts fail at apply time only."""
     global_backend, project_backend, project_id = backends
 
     from ghsci.loaders import loader_registry, source_loader
@@ -295,6 +243,8 @@ def test_orchestrator_independent_loader_failure_does_not_skip_ready_sibling(
     # afterward anyway (it doesn't depend on the failing role).
     saved_loaders = dict(loader_registry._loaders)  # noqa: SLF001
     role_name = "failing_independent"
+    artifact_root = tmp_path / "durable-artifacts"
+    artifact_dirs: list[Path | None] = []
 
     @source_loader(
         provider="derived",
@@ -307,6 +257,7 @@ def test_orchestrator_independent_loader_failure_does_not_skip_ready_sibling(
         def derive(
             self, ctx: LoaderContext, upstreams: dict[str, Any]
         ) -> CuratedWriteBatch:
+            artifact_dirs.append(ctx.artifact_dir)
             raise RuntimeError("simulated independent-loader failure")
 
     try:
@@ -331,6 +282,7 @@ def test_orchestrator_independent_loader_failure_does_not_skip_ready_sibling(
             project_id=project_id,
             config_snapshot_id=snap.id,
             scratch_dir=tmp_path / "scratch",
+            artifact_dir=artifact_root,
             code_version="test",
             loader_classes=[RegionLoader, _FailingSibling, RasterGridLoader],
             indicator_slugs=["population_per_sqkm"],
@@ -375,164 +327,15 @@ def test_orchestrator_independent_loader_failure_does_not_skip_ready_sibling(
     # The indicator still skips (every indicator depends on the full
     # loader chain — the conservative v1 task edge) and the run is failed.
     assert by_role["population_per_sqkm"].status == "skipped"
+    assert "upstream task" in (by_role["population_per_sqkm"].error or "")
     assert final.status == "failed"
-
-
-@pytest.mark.integration
-def test_dag_builder_resolves_upstream_loaders_via_registry(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
-) -> None:
-    """Regression: build_apply_dag must pass the loader registry to
-    topological_order, so callers can name only the leaf loader and
-    have its upstream chain expanded."""
-    from ghsci.orchestration import build_apply_dag
-    from ghsci.storage.ids import RunId
-
-    plan = build_apply_dag(
-        run_id=RunId(uuid4()),
-        loader_classes=[RasterGridLoader],  # leaf only
-        indicator_slugs=["population_per_sqkm"],
-    )
-    role_order = [cls.__loader_spec__.integration_role for cls in plan.loader_classes]
-    assert role_order == ["region", "raster_grid"]
-
-
-@pytest.mark.integration
-def test_dag_task_identity_is_stable_for_restart_replanning(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
-) -> None:
-    """The same phase adopts its durable tasks after a process restart."""
-    from ghsci.orchestration import build_apply_dag
-    from ghsci.storage.ids import RunId
-
-    run_id = RunId(uuid4())
-    first = build_apply_dag(
-        run_id=run_id,
-        loader_classes=[RasterGridLoader],
-        indicator_slugs=["population_per_sqkm"],
-    )
-    replay = build_apply_dag(
-        run_id=run_id,
-        loader_classes=[RasterGridLoader],
-        indicator_slugs=["population_per_sqkm"],
-    )
-    another_run = build_apply_dag(
-        run_id=RunId(uuid4()),
-        loader_classes=[RasterGridLoader],
-        indicator_slugs=["population_per_sqkm"],
-    )
-
-    assert [task.id for task in replay.tasks] == [task.id for task in first.tasks]
-    assert [task.id for task in another_run.tasks] != [task.id for task in first.tasks]
-
-
-@pytest.mark.integration
-def test_orchestrator_plumbs_artifact_dir_to_loader_runner(
-    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
-) -> None:
-    """Codex slice-4 review round 3 #1 (HIGH): the durable artifact_dir
-    must reach LoaderContext via the production path
-    (API -> Orchestrator -> LoaderRunner -> _build_context). A loader
-    that emits durable side-artifacts (NetworkLoader; future analogues)
-    will silently fail at apply time if any link in this chain drops
-    the field.
-
-    This test wires a fixture loader that asserts ``ctx.artifact_dir
-    is not None`` from inside ``derive()``. If the orchestrator,
-    runner, or context-builder ever drops the field, the loader's
-    apply will raise and the run will end ``failed`` — surfaced
-    here as the run status assertion."""
-    global_backend, project_backend, project_id = backends
-
-    from ghsci.loaders import loader_registry, source_loader
-    from ghsci.loaders.builtins.region import RegionLoader
-    from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
-
-    captured_artifact_dir: list[Path | None] = []
-
-    # Snapshot the registry so the fixture loader's registration
-    # under a unique role doesn't pollute later tests.
-    saved_loaders = dict(loader_registry._loaders)  # noqa: SLF001
-    role_name = f"artifact_sentinel_test_{uuid4().hex[:8]}"
-
-    @source_loader(
-        provider="derived",
-        integration_role=role_name,
-        upstream_loaders=["region"],
-        transformation_steps=["derive"],
-        standardized_contract="vector_v1",
-    )
-    class _ArtifactSentinelLoader:
-        def derive(
-            self, ctx: LoaderContext, upstreams: dict[str, Any]
-        ) -> CuratedWriteBatch:
-            captured_artifact_dir.append(ctx.artifact_dir)
-            assert ctx.artifact_dir is not None, (
-                "Orchestrator must thread artifact_dir into LoaderContext."
-            )
-            return CuratedWriteBatch()
-
-    try:
-        seeded = seed_real_chain_backend(project_backend)
-        seed_project(plane.project_config, project_id, _project_config())
-        snap = plane.project_config.create_snapshot(
-            project_id, _project_config(), source="api", code_version="test"
-        )
-
-        custom_src = project_backend.source_catalog.register_or_get_source(
-            slot_name=role_name,
-            provider="custom",
-            storage_type="vector",
-            integration_role="custom",
-            loader="custom",
-            upstream_version="v1",
-            preset_id=None,
-            citation={
-                "title": "x",
-                "attribution": "x",
-                "license": "CC0-1.0",
-                "citations": ["x"],
-            },
-        )
-
-        artifact_root = tmp_path / "durable-artifacts" / str(project_id)
-        orch = Orchestrator(
-            global_backend=plane_progress(plane, project_id),
-            project_backend=project_backend,
-            project_id=project_id,
-            config_snapshot_id=snap.id,
-            scratch_dir=tmp_path / "scratch",
-            artifact_dir=artifact_root,
-            code_version="test",
-            loader_classes=[RegionLoader, _ArtifactSentinelLoader],
-            indicator_slugs=[],
-            sources={"region": seeded["region_src"], role_name: custom_src.id},
-            params_by_role={
-                "region": {
-                    "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
-                    "feature_type_id": str(seeded["region_ftype"]),
-                },
-            },
-        )
-
-        final = orch.run()
-        assert final.status == "succeeded", (
-            f"orchestrated apply with artifact_dir failed: {final.status_reason!r}"
-        )
-    finally:
-        loader_registry._loaders.clear()  # noqa: SLF001
-        loader_registry._loaders.update(saved_loaders)  # noqa: SLF001
-    # The fixture loader saw artifact_dir threaded all the way through.
-    assert len(captured_artifact_dir) == 1
-    captured = captured_artifact_dir[0]
-    assert captured is not None
-    # And the captured path is under the durable root we passed —
-    # it's `artifact_root / <integration_role>` because the runner
-    # splits per-role to mirror the scratch-dir layout.
-    assert captured.is_relative_to(artifact_root), (
-        f"captured artifact_dir {captured!s} is not under durable root "
-        f"{artifact_root!s} — orchestrator dropped or rewrote the path."
-    )
+    # ``run.error`` names the task that actually failed, not NULL and not the
+    # cascade's "skipped" reason, so the "Build failed" screen shows WHY.
+    assert final.error, "failed run should carry a failure summary"
+    assert by_role[role_name].node_ref in final.error
+    assert "upstream task" not in final.error
+    # The runner splits the durable root per role, like the scratch dir.
+    assert artifact_dirs == [artifact_root / role_name]
 
 
 # ---- indicator_computation runs (the ingest/indicator pipeline split) -----------
@@ -1061,19 +864,20 @@ def test_parallel_dispatch_runs_independent_producers_concurrently_then_composit
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("workers", [1, 4])
+@pytest.mark.parametrize(("workers", "required"), [(1, False), (4, True)])
 def test_failed_producer_skips_dependent_composite(
     backends: tuple[Any, Any, ProjectId],
     plane: SqliteControlPlane,
     tmp_path: Path,
     workers: int,
+    required: bool,
 ) -> None:
-    """A composite whose required ``IndicatorResultInput`` producer failed in
-    THIS run is skipped — it must not fall back to the producer's result_set
-    from a PREVIOUS run and land a "succeeded" composite mixing data epochs.
-    Also verifies the producer→composite task edge is persisted on the DAG.
-    Parametrized over sequential and parallel dispatch (the cascade must hold
-    under the thread-pool scheduler too)."""
+    """A composite whose ``IndicatorResultInput`` producer failed in THIS run is
+    skipped — it must not fall back to the producer's result_set from a PREVIOUS
+    run and land a "succeeded" composite mixing data epochs. An OPTIONAL producer
+    (the ``sp_access_pt_any_score.gtfs`` shape) cascades too: the absent-fallback
+    applies only when it isn't scheduled. One scheduler serves both worker
+    counts, and the cascade reads the same planned edges for both input kinds."""
     from collections.abc import Iterator as _Iterator
     from datetime import UTC, datetime
     from uuid import uuid4 as _uuid4
@@ -1128,7 +932,9 @@ def test_failed_producer_skips_dependent_composite(
         valid_max=1.0,
         aggregation_method="mean",
         inputs={
-            "up": IndicatorResultInput(dependency_indicator_slug="orchtest_producer")
+            "up": IndicatorResultInput(
+                dependency_indicator_slug="orchtest_producer", required=required
+            )
         },
     )
     def _dependent(
@@ -1207,128 +1013,6 @@ def test_failed_producer_skips_dependent_composite(
         )
         is None
     )
-
-
-@pytest.mark.integration
-def test_failed_optional_producer_skips_dependent_consumer(
-    backends: tuple[Any, Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
-) -> None:
-    """The skip cascade covers OPTIONAL ``IndicatorResultInput`` deps too: a
-    scheduled-and-failed optional producer (the ``sp_access_pt_any_score.gtfs``
-    shape) skips its consumer instead of letting it consume the producer's
-    PREVIOUS-run result_set — the optional-path epoch-mixing residual. The
-    absent-fallback still applies only when the producer isn't scheduled."""
-    from collections.abc import Iterator as _Iterator
-    from datetime import UTC, datetime
-    from uuid import uuid4 as _uuid4
-
-    from ghsci.indicators import indicator_registry
-    from ghsci.indicators.decorator import indicator
-    from ghsci.indicators.idl import (
-        FeatureInput,
-        IndicatorContext,
-        IndicatorResultInput,
-        IndicatorResultRow,
-    )
-    from ghsci.storage.ids import TaskId
-
-    global_backend, project_backend, project_id = backends
-
-    seed_project(plane.project_config, project_id, _project_config())
-    snap = plane.project_config.create_snapshot(
-        project_id, _project_config(), source="api", code_version="test"
-    )
-    project_backend.feature_type.upsert_feature_type(
-        type_slug="region", name="Region", geometry_family="polygon"
-    )
-
-    consumer_ran = False
-
-    @indicator(
-        slug="orchtest_opt_producer",
-        name="optional producer that raises",
-        computation_kind="direct",
-        result_grain="region",
-        value_type="numeric",
-        unit="x",
-        valid_min=0.0,
-        valid_max=1.0,
-        aggregation_method="mean",
-        inputs={"region": FeatureInput(feature_type_slug="region")},
-    )
-    def _opt_producer(
-        ctx: IndicatorContext, inputs: dict, params: Any
-    ) -> _Iterator[IndicatorResultRow]:
-        raise RuntimeError("forced optional-producer failure")
-
-    @indicator(
-        slug="orchtest_opt_consumer",
-        name="consumer with an optional input on the failing producer",
-        computation_kind="composite",
-        result_grain="region",
-        value_type="numeric",
-        unit="x",
-        valid_min=0.0,
-        valid_max=1.0,
-        aggregation_method="mean",
-        inputs={
-            "up": IndicatorResultInput(
-                dependency_indicator_slug="orchtest_opt_producer",
-                required=False,
-            )
-        },
-    )
-    def _opt_consumer(
-        ctx: IndicatorContext, inputs: dict, params: Any
-    ) -> _Iterator[IndicatorResultRow]:
-        nonlocal consumer_ran
-        consumer_ran = True
-        return iter(())
-
-    try:
-        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-        # Mixed-epoch bait: without the optional-dep cascade the consumer would
-        # resolve this prior result_set and "succeed" against the stale epoch.
-        prior = project_backend.indicator_result.open_result_set(
-            indicator_slug="orchtest_opt_producer",
-            task_run_id=TaskId(_uuid4()),
-            scenario_id=None,
-            config_snapshot_id=snap.id,
-            parameters_hash="prior",
-            parameters_json={},
-            input_fingerprint="prior",
-            code_version="test",
-        )
-        project_backend.indicator_result.complete_result_set(
-            prior.id, status="succeeded", completed_at=datetime.now(UTC)
-        )
-
-        orch = Orchestrator(
-            global_backend=plane_progress(plane, project_id),
-            project_backend=project_backend,
-            project_id=project_id,
-            config_snapshot_id=snap.id,
-            scratch_dir=tmp_path / "scratch",
-            code_version="test",
-            loader_classes=[],
-            indicator_slugs=["orchtest_opt_producer", "orchtest_opt_consumer"],
-            sources={},
-            params_by_role={},
-        )
-        final = orch.run()
-    finally:
-        indicator_registry.unregister("orchtest_opt_producer")
-        indicator_registry.unregister("orchtest_opt_consumer")
-
-    assert final.status == "failed"
-    tasks = {t.node_ref: t for t in phase_tasks(plane, final.id)}
-    assert tasks["orchtest_opt_producer"].status == "failed"
-    consumer = tasks["orchtest_opt_consumer"]
-    assert consumer.status == "skipped"
-    assert "upstream indicator failed" in (consumer.error or "")
-    # The optional edge is persisted on the task DAG too.
-    assert tasks["orchtest_opt_producer"].id in consumer.depends_on_task_ids
-    assert not consumer_ran
 
 
 @pytest.mark.integration

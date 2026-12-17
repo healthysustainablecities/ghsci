@@ -34,70 +34,56 @@ def _config() -> ProjectConfig:
 
 
 @pytest.mark.unit
-def test_yaml_round_trip_preserves_config() -> None:
-    text = project_config_to_yaml(_config())
-    rebuilt = project_config_from_yaml(text)
-    assert rebuilt == _config()
-
-
-@pytest.mark.unit
 @pytest.mark.parametrize(
-    "region, expected",
+    ("update", "fragments"),
     [
-        (
-            RegionFromWKT(wkt="POLYGON((0 0,1 0,1 1,0 1,0 0))"),
-            "\n  kind: wkt",
-        ),
-        (
-            RegionFromGeoJSON(
-                geojson={
-                    "type": "Polygon",
-                    "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
-                }
+        # Block style: nested mappings are indented keys, never inline braces.
+        pytest.param(
+            {},
+            (
+                "name: Sydney\ncodename: sydney",
+                "region:\n  buffer_m:",
+                "\n  kind: place",
             ),
-            "\n  kind: geojson",
+            id="place",
+        ),
+        pytest.param(
+            {"region": RegionFromWKT(wkt="POLYGON((0 0,1 0,1 1,0 1,0 0))")},
+            ("\n  kind: wkt",),
+            id="wkt",
+        ),
+        pytest.param(
+            {
+                "region": RegionFromGeoJSON(
+                    geojson={
+                        "type": "Polygon",
+                        "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
+                    }
+                )
+            },
+            ("\n  kind: geojson",),
+            id="geojson",
+        ),
+        pytest.param(
+            {
+                "region": RegionFromFile(
+                    path="/data/region.gpkg", source_crs="EPSG:3857"
+                ),
+                "default_source_crs": CRSReference(id="EPSG:25830"),
+            },
+            ("source_crs: EPSG:3857", "default_source_crs:"),
+            id="file_with_source_crs",
         ),
     ],
 )
-def test_wkt_and_geojson_regions_round_trip_via_yaml(
-    region: object, expected: str
+def test_yaml_round_trip_preserves_config(
+    update: dict[str, object], fragments: tuple[str, ...]
 ) -> None:
-    cfg = _config().model_copy(update={"region": region})
+    cfg = _config().model_copy(update=update)
     text = project_config_to_yaml(cfg)
-    rebuilt = project_config_from_yaml(text)
-    assert expected in text
-    assert rebuilt == cfg
-
-
-@pytest.mark.unit
-def test_file_region_source_crs_and_project_default_source_crs_round_trip_via_yaml() -> (
-    None
-):
-    cfg = _config().model_copy(
-        update={
-            "region": RegionFromFile(path="/data/region.gpkg", source_crs="EPSG:3857"),
-            "default_source_crs": CRSReference(id="EPSG:25830"),
-        }
-    )
-    text = project_config_to_yaml(cfg)
-    rebuilt = project_config_from_yaml(text)
-    assert "source_crs: EPSG:3857" in text
-    assert "default_source_crs:" in text
-    assert rebuilt == cfg
-
-
-@pytest.mark.unit
-def test_yaml_export_uses_block_style() -> None:
-    text = project_config_to_yaml(_config())
-    # Block style: nested mappings use indented keys, not inline JSON-like
-    # braces. Empty mappings/sequences are still allowed to use compact
-    # ``{}`` / ``[]`` (PyYAML always emits those compactly).
-    assert "name: Sydney" in text
-    # Region renders as a block mapping (indented keys), not inline JSON braces.
-    assert "region:\n  buffer_m:" in text
-    assert "\n  kind: place" in text
-    # Top-level keys land on their own line, never inlined.
-    assert "name: Sydney\ncodename: sydney" in text
+    for fragment in fragments:
+        assert fragment in text
+    assert project_config_from_yaml(text) == cfg
 
 
 @pytest.mark.unit

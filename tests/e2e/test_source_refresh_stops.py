@@ -102,16 +102,11 @@ def test_after_a_failed_refresh_checking_again_does_not_trust_the_advanced_pin(
     wait_for_workflow(workflow_client, body["workflow_run_id"])
 
 
-@pytest.mark.parametrize(
-    ("roles", "plans_a_run"), [(["osm"], False), (["osm", "urban_heat"], True)]
-)
 def test_an_update_check_runs_when_a_pinned_source_cannot_answer(
     workflow_client: TestClient,
     tmp_path: Path,
     stub_apply_chain: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
-    roles: list[str],
-    plans_a_run: bool,
 ) -> None:
     """OSM unchanged is "nothing to do" only when every pinned source said so: a
     source with no cheap check (urban heat's GRDI, a timetable, WorldPop) is
@@ -125,6 +120,8 @@ def test_an_update_check_runs_when_a_pinned_source_cannot_answer(
     pid = str(uuid4())
     seed_draft(workflow_client, pid, workflow_config(tmp_path))
     assert run_workflow(workflow_client, pid, **_DATA_PREP)["status"] == "succeeded"
+
+    roles = ["osm"]
 
     def pins(self: Any, project_id: str, role: str) -> list[ProjectSourcePin]:
         if project_id != pid or role not in roles:
@@ -143,14 +140,12 @@ def test_an_update_check_runs_when_a_pinned_source_cannot_answer(
     monkeypatch.setattr(SqliteCacheCatalogRepository, "list_project_sources", pins)
     monkeypatch.setattr(OsmLoader, "source_changed", lambda pin, **_: False)
 
-    status, body = start_workflow(
-        workflow_client,
-        pid,
-        **{**_REFRESH, "source_update_mode": "check_for_updates"},
-    )
+    check = {**_REFRESH, "source_update_mode": "check_for_updates"}
 
-    if plans_a_run:
-        assert status == 202, body
-        wait_for_workflow(workflow_client, body["workflow_run_id"])
-    else:
-        assert (status, body["status"]) == (200, "nothing_to_do"), body
+    status, body = start_workflow(workflow_client, pid, **check)
+    assert (status, body["status"]) == (200, "nothing_to_do"), body
+
+    roles.append("urban_heat")
+    status, body = start_workflow(workflow_client, pid, **check)
+    assert status == 202, body
+    wait_for_workflow(workflow_client, body["workflow_run_id"])

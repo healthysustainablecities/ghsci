@@ -227,6 +227,8 @@ test('the summary counts the areas, says which rows were skipped and why, and th
 		.element(screen.getByText('Skipped, outside the study region: rows 4, 6'))
 		.toBeVisible();
 	await expect.element(screen.getByText('Some areas overlap', { exact: false })).toBeVisible();
+	// A short list mentions no limit on the map.
+	await expect.element(screen.getByText(/The map shows the first/)).not.toBeInTheDocument();
 });
 
 test('a long list of skipped rows counts them all and names the rows listed', async () => {
@@ -261,14 +263,6 @@ test('rows wholly outside the city beyond the listed ones say the map shows the 
 	const screen = await mount();
 
 	await expect.element(screen.getByText(/The map shows the first 20\./)).toBeVisible();
-});
-
-test('a short list of rows outside the city does not mention a limit on the map', async () => {
-	saveFile();
-	const screen = await mount();
-
-	await expect.element(screen.getByText(/Skipped, outside the study region/)).toBeVisible();
-	await expect.element(screen.getByText(/The map shows the first/)).not.toBeInTheDocument();
 });
 
 test('a file without overlaps or skipped rows says only how many areas it holds', async () => {

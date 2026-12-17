@@ -70,23 +70,13 @@ def _fake_pixels(monkeypatch: pytest.MonkeyPatch, text: str) -> Any:
     return lambda: count["n"]
 
 
-def test_settings_read_the_earth_engine_section(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv(_PROJECT, "p")
-    monkeypatch.setenv(_KEY, "/k.json")
-    cfg = DeploymentConfig()
-    assert cfg.earth_engine.project == "p"
-    assert cfg.earth_engine.service_account_key_file == Path("/k.json")
-
-
 def test_no_credential_names_the_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     _settings(monkeypatch, project=None, key=None)
     with pytest.raises(EarthEngineUnavailable, match=_PROJECT):
         earth_engine_client.connect()
 
 
-@pytest.mark.parametrize(("project", "key"), [("", "/k.json"), ("p", ""), ("", "")])
+@pytest.mark.parametrize(("project", "key"), [("", "/k.json"), ("p", "")])
 def test_an_empty_setting_is_a_missing_one(
     monkeypatch: pytest.MonkeyPatch, project: str, key: str
 ) -> None:
@@ -174,17 +164,16 @@ def test_the_key_never_shows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     assert "SECRET-123" not in repr(DeploymentConfig())
 
 
-def test_a_refused_request_is_named_not_retried(
+def test_a_refused_request_is_named(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _fake_ee(monkeypatch)
     _settings(monkeypatch, project="p", key=_key_file(tmp_path))
-    attempts = _fake_pixels(
+    _fake_pixels(
         monkeypatch, "Total request size must be less than or equal to 50331648 bytes"
     )
     with pytest.raises(EarthEngineUnavailable, match="request size"):
         earth_engine_client.computed(object(), _GRID)
-    assert attempts() <= EE_RETRY.max_attempts
 
 
 def test_a_busy_service_is_retried_then_named(

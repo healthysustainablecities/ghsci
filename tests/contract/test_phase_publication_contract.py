@@ -123,64 +123,42 @@ def _phase(
 # --- The happy path ---------------------------------------------------
 
 
-def test_publishing_writes_both_sides_with_the_same_id(
+def test_publishing_writes_both_sides_and_is_idempotent(
     plane: SqliteControlPlane, publisher: PhasePublisher, markers: Any, project: str
 ) -> None:
-    """One id, generated before either write.
-
-    Matching them by anything else would need a second lookup, and there is a
-    window in which only one side exists.
-    """
+    """One id, generated before either write: matching the two sides by anything
+    else would need a second lookup, and there is a window in which only one
+    exists. The retry path deduplicates on the phase run."""
     phase = _phase(plane, _workflow(plane, project).id, DATA)
+    assert publisher.reconcile() == 0, "an unpublished phase is not swept"
 
-    output = publisher.publish(
-        phase,
-        project_id=project,
-        scenario_id=None,
-        scenario_key="",
-        input_fingerprint="fp-1",
-    )
+    def publish() -> Any:
+        return publisher.publish(
+            phase,
+            project_id=project,
+            scenario_id=None,
+            scenario_key="",
+            input_fingerprint="fp-1",
+        )
+
+    output = publish()
 
     marker = markers(project).get_marker(phase.id)
     assert marker is not None
     assert marker.phase_output_id == output.id
     assert plane.phase_output.get_output(output.id) is not None
-
-
-def test_publishing_makes_the_phase_current(
-    plane: SqliteControlPlane, publisher: PhasePublisher, project: str
-) -> None:
-    phase = _phase(plane, _workflow(plane, project).id, DATA)
-    output = publisher.publish(
-        phase,
-        project_id=project,
-        scenario_id=None,
-        scenario_key="",
-        input_fingerprint="fp-1",
-    )
-
     current = plane.phase_output.get_current(project, "", DATA)
     assert current is not None
     assert current.current_output_id == output.id
     assert current.stale_since is None
-
-
-def test_publishing_marks_the_phase_published(
-    plane: SqliteControlPlane, publisher: PhasePublisher, project: str
-) -> None:
-    phase = _phase(plane, _workflow(plane, project).id, DATA)
-    publisher.publish(
-        phase,
-        project_id=project,
-        scenario_id=None,
-        scenario_key="",
-        input_fingerprint="fp-1",
-    )
-
     stored = plane.workflow.get_phase(phase.id)
     assert stored is not None
     assert stored.publication_status == "published"
     assert plane.workflow.list_unresolved_publications() == []
+    assert publisher.reconcile() == 0, "nor is a published one"
+
+    again = publish()
+    assert (again.id, again.generation) == (output.id, output.generation)
 
 
 def test_publishing_invalidates_descendants_from_the_registry(
@@ -189,7 +167,7 @@ def test_publishing_invalidates_descendants_from_the_registry(
     """The repository does not know the phase graph; the registry does."""
     workflow = _workflow(plane, project)
     indicators = _phase(plane, workflow.id, INDICATORS, position=200)
-    publisher.publish(
+    first = publisher.publish(
         indicators,
         project_id=project,
         scenario_id=None,
@@ -206,6 +184,7 @@ def test_publishing_invalidates_descendants_from_the_registry(
         input_fingerprint="fp-d",
     )
 
+    assert (first.generation, upstream.generation) == (1, 1), "counted per phase"
     downstream = plane.phase_output.get_current(project, "", INDICATORS)
     assert downstream is not None
     assert downstream.stale_since is not None
@@ -213,33 +192,6 @@ def test_publishing_invalidates_descendants_from_the_registry(
 
 
 # --- Crash boundaries -------------------------------------------------
-
-
-def test_publishing_twice_returns_the_same_output(
-    plane: SqliteControlPlane, publisher: PhasePublisher, project: str
-) -> None:
-    """The retry path, and the reason both stores deduplicate on the phase run.
-
-    A second generation here would make two outputs claim the same run.
-    """
-    phase = _phase(plane, _workflow(plane, project).id, DATA)
-    first = publisher.publish(
-        phase,
-        project_id=project,
-        scenario_id=None,
-        scenario_key="",
-        input_fingerprint="fp-1",
-    )
-    second = publisher.publish(
-        phase,
-        project_id=project,
-        scenario_id=None,
-        scenario_key="",
-        input_fingerprint="fp-1",
-    )
-
-    assert second.id == first.id
-    assert second.generation == first.generation
 
 
 def test_a_crash_after_the_marker_is_finished_by_reconciliation(
@@ -358,80 +310,7 @@ def test_a_crash_before_the_marker_leaves_nothing_published(
     assert stored.publication_status == "not_required"
 
 
-def test_reconciliation_is_idempotent(
-    plane: SqliteControlPlane, publisher: PhasePublisher, project: str
-) -> None:
-    workflow = _workflow(plane, project)
-    phase = _phase(plane, workflow.id, DATA)
-    publisher.publish(
-        phase,
-        project_id=project,
-        scenario_id=None,
-        scenario_key="",
-        input_fingerprint="fp-1",
-    )
-
-    assert publisher.reconcile() == 0
-
-
-def test_reconciliation_scans_only_unresolved_phases(
-    plane: SqliteControlPlane, publisher: PhasePublisher, project: str
-) -> None:
-    """A healthy deployment pays nothing for recovery being available."""
-    workflow = _workflow(plane, project)
-    _phase(plane, workflow.id, DATA)
-
-    assert publisher.reconcile() == 0
-
-
 # --- Failed reruns ----------------------------------------------------
-
-
-def test_a_failed_rerun_leaves_the_previous_output_current(
-    plane: SqliteControlPlane, publisher: PhasePublisher, project: str
-) -> None:
-    """Acceptance 20. Invalidation follows publication, so a phase that never
-    publishes cannot disturb what is already current."""
-    workflow = _workflow(plane, project)
-    good = _phase(plane, workflow.id, DATA)
-    published = publisher.publish(
-        good,
-        project_id=project,
-        scenario_id=None,
-        scenario_key="",
-        input_fingerprint="fp-1",
-    )
-
-    failing = _phase(plane, workflow.id, INDICATORS, position=200)
-    plane.workflow.complete_phase(failing.id, status="failed", now=NOW, error="boom")
-
-    current = plane.phase_output.get_current(project, "", DATA)
-    assert current is not None
-    assert current.current_output_id == published.id
-    assert current.stale_since is None
-
-
-def test_a_republished_phase_takes_the_next_generation(
-    plane: SqliteControlPlane, publisher: PhasePublisher, project: str
-) -> None:
-    workflow = _workflow(plane, project)
-    first = publisher.publish(
-        _phase(plane, workflow.id, DATA, position=100),
-        project_id=project,
-        scenario_id=None,
-        scenario_key="",
-        input_fingerprint="fp-1",
-    )
-    second = publisher.publish(
-        _phase(plane, workflow.id, INDICATORS, position=200),
-        project_id=project,
-        scenario_id=None,
-        scenario_key="",
-        input_fingerprint="fp-2",
-    )
-
-    assert first.generation == 1
-    assert second.generation == 1, "generations are per phase, not per project"
 
 
 def test_one_unreconcilable_project_does_not_abort_the_sweep(
@@ -509,8 +388,9 @@ def test_a_publication_that_lands_mid_sweep_is_not_reset(
     assert stored.publication_status == "published"
 
 
+@pytest.mark.parametrize("status", ["marker_committed", "pending"])
 def test_a_repeatedly_failing_publication_is_abandoned_as_failed(
-    plane: SqliteControlPlane, project: str
+    plane: SqliteControlPlane, project: str, status: Any
 ) -> None:
     """The durable bound. Without it a deterministic commit failure loops on
     the 2-second reconciler forever: the workflow stays active, every new
@@ -530,7 +410,7 @@ def test_a_repeatedly_failing_publication_is_abandoned_as_failed(
         now=lambda: NOW,
     )
     phase = _phase(plane, _workflow(plane, project).id, DATA)
-    plane.workflow.set_publication_status(phase.id, status="marker_committed")
+    plane.workflow.set_publication_status(phase.id, status=status)
 
     for _ in range(MAX_PUBLICATION_ATTEMPTS):
         assert publisher.reconcile() == 0
@@ -587,36 +467,3 @@ def test_a_locked_project_database_does_not_burn_the_durable_attempt_budget(
     assert stored.publication_status == "pending", (
         "a busy database must never abandon a succeeded phase's publication"
     )
-
-
-def test_a_deterministic_failure_still_counts_against_the_budget(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    """The other half: the durable bound must still work.
-
-    Exempting locks is only safe because everything else still counts — a
-    genuinely broken commit has to become a visible failure rather than looping
-    on the sweep forever.
-    """
-    workflow = _workflow(plane, project)
-    phase = _phase(plane, workflow.id, DATA)
-    plane.workflow.set_publication_status(phase.id, status="pending")
-
-    publisher = PhasePublisher(
-        workflows=plane.workflow,
-        outputs=plane.phase_output,
-        registry=build_default_registry(
-            data_preparation=_impl(), indicator_computation=_impl()
-        ),
-        markers_for=lambda _project_id: (_ for _ in ()).throw(
-            RuntimeError("commit is broken")
-        ),
-        now=lambda: NOW,
-    )
-
-    for _ in range(MAX_PUBLICATION_ATTEMPTS):
-        publisher.reconcile()
-
-    stored = plane.workflow.get_phase(phase.id)
-    assert stored is not None
-    assert stored.publication_status == "failed"

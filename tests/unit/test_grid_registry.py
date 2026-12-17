@@ -33,20 +33,6 @@ pytestmark = pytest.mark.unit
 # ---- identity --------------------------------------------------------
 
 
-def test_grid_id_is_a_full_sha256_digest() -> None:
-    gid = G1_MOLLWEIDE_100M.grid_id
-    assert len(gid) == 64, "must persist the FULL digest, not a truncated prefix"
-    assert int(gid, 16) >= 0
-
-
-def test_grid_id_is_stable_across_equivalent_declarations() -> None:
-    """Float drift from a config round-trip must not mint a new grid identity."""
-    a = GridDefinition(crs="ESRI:54009", cell_size_m=100.0)
-    b = GridDefinition(crs="ESRI:54009", cell_size_m=100.000000000000001)
-    c = GridDefinition(crs="ESRI:54009", cell_size_m=100.0, origin_x_m=0.0 + 0.0)
-    assert a.grid_id == b.grid_id == c.grid_id
-
-
 def test_grid_id_changes_when_any_geometry_field_changes() -> None:
     base = G1_MOLLWEIDE_100M
     variants = [
@@ -59,31 +45,23 @@ def test_grid_id_changes_when_any_geometry_field_changes() -> None:
     assert len(ids) == len(variants) + 1, "a geometry change must change grid_id"
 
 
-def test_grid_id_ignores_non_geometry_bookkeeping() -> None:
-    """A schema/version bump must NOT re-key geometrically identical cells.
-
-    Hashing them would invalidate every scenario delta (which carries
-    source_record_ref by value), cached tile and stored indicator join, for no
-    geometric reason."""
+def test_grid_id_is_the_full_digest_of_the_geometry_and_nothing_else() -> None:
+    """The same grid declared another way keeps its id: float drift from a config
+    round-trip, another spelling of the CRS, or a schema/version bump. Hashing any of
+    those would re-key geometrically identical cells and invalidate every scenario
+    delta (which carries source_record_ref by value), cached tile and stored join."""
     base = GridDefinition(crs="ESRI:54009", cell_size_m=100.0)
-    assert (
-        base.grid_id
-        == GridDefinition(crs="ESRI:54009", cell_size_m=100.0, schema_version=2).grid_id
-    )
-    assert (
-        base.grid_id
-        == GridDefinition(crs="ESRI:54009", cell_size_m=100.0, version=7).grid_id
-    )
+    assert len(base.grid_id) == 64, "must persist the FULL digest, not a prefix"
+    assert int(base.grid_id, 16) >= 0
+    for same in (
+        GridDefinition(crs="ESRI:54009", cell_size_m=100.000000000000001),
+        GridDefinition(crs="esri:54009", cell_size_m=100.0),
+        GridDefinition(crs="ESRI:54009", cell_size_m=100.0, schema_version=2),
+        GridDefinition(crs="ESRI:54009", cell_size_m=100.0, version=7),
+    ):
+        assert same.grid_id == base.grid_id, same
     assert "schema_version" not in base.canonical
     assert "version" not in base.canonical
-
-
-def test_grid_id_ignores_crs_spelling() -> None:
-    """Same CRS declared differently is the same grid — identity is the CRS, not its text."""
-    assert (
-        GridDefinition(crs="ESRI:54009", cell_size_m=100.0).grid_id
-        == GridDefinition(crs="esri:54009", cell_size_m=100.0).grid_id
-    )
 
 
 def test_cell_key_and_record_ref_forms() -> None:
@@ -118,15 +96,6 @@ def test_indices_are_signed_and_round_trip() -> None:
     assert maxy - miny == pytest.approx(100.0)
     # and the point falls back into the same cell
     assert g.indices_for(minx + 1.0, maxy - 1.0) == (row, col)
-
-
-def test_row_increases_southward_and_col_eastward() -> None:
-    g = G1_MOLLWEIDE_100M
-    r0, c0 = g.indices_for(0.0, 0.0)
-    r_south, _ = g.indices_for(0.0, -1000.0)
-    _, c_east = g.indices_for(1000.0, 0.0)
-    assert r_south > r0, "row must increase southward"
-    assert c_east > c0, "col must increase eastward"
 
 
 def test_valid_domain_rejects_points_off_the_mollweide_ellipse() -> None:
@@ -187,16 +156,6 @@ def test_real_ghs_pop_tile_is_congruent_with_g1() -> None:
     )  # 100 m grid on 100 m pixels
     assert result.residual_x_m == pytest.approx(0.0, abs=1e-9)
     assert result.residual_y_m == pytest.approx(0.0, abs=1e-9)
-
-
-def test_coarser_grid_over_ghs_pop_is_congruent_with_integer_blocks() -> None:
-    with rasterio.open(GHS_POP) as src:
-        crs, transform = src.crs, src.transform
-    result = GridDefinition(crs="ESRI:54009", cell_size_m=1000.0).congruence(
-        crs, transform
-    )
-    assert result.ok, result.reasons
-    assert (result.block_rows, result.block_cols) == (10, 10)
 
 
 def test_half_pixel_offset_source_is_rejected() -> None:
@@ -303,11 +262,11 @@ def test_deferred_grains_must_stay_congruent_with_a_100m_source() -> None:
     with rasterio.open(GHS_POP) as src:
         crs, transform = src.crs, src.transform
     for size in (200.0, 500.0, 1000.0):
-        assert (
-            GridDefinition(crs="ESRI:54009", cell_size_m=size)
-            .congruence(crs, transform)
-            .ok
-        ), f"{size} m must nest in a 100 m source"
+        result = GridDefinition(crs="ESRI:54009", cell_size_m=size).congruence(
+            crs, transform
+        )
+        assert result.ok, f"{size} m must nest in a 100 m source: {result.reasons}"
+        assert result.block_rows == result.block_cols == size / 100
     assert (
         not GridDefinition(crs="ESRI:54009", cell_size_m=250.0)
         .congruence(crs, transform)

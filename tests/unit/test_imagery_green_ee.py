@@ -62,6 +62,7 @@ def test_build_keeps_the_region_and_both_bands(
 ) -> None:
     monkeypatch.setattr(earth_engine_client, "computed", _fake_geotiff(0.5, 7))
     g = green_ee.grid(REGION_METRIC, CRS)
+    assert g.res == 50.0  # legacy's pixel
     green_ee.build(2025, BOUNDS, ["a"], REGION_METRIC, g, "qa60", tmp_path / "n.tif")
     with rasterio.open(tmp_path / "n.tif") as src:
         ndvi, count = src.read(1), src.read(2)
@@ -144,8 +145,3 @@ def test_the_build_is_narrowed_to_the_year_and_bounds(
     g = green_ee.grid(REGION_METRIC, CRS)
     green_ee.build(2025, BOUNDS, ["a"], REGION_METRIC, g, "qa60", tmp_path / "n.tif")
     _narrowed_before_the_id_filter()
-
-
-def test_no_metric_crs_uses_the_local_utm_zone() -> None:
-    assert green_ee.grid(REGION_METRIC, CRS).res == 50.0
-    assert CRS == "EPSG:32628"

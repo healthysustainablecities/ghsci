@@ -30,15 +30,6 @@ def _submit(client: TestClient, **body: object):
 
 
 @pytest.mark.e2e
-def test_a_stranger_can_ask_for_an_account(client: TestClient) -> None:
-    response = _submit(client, note="I work with the mobility team")
-
-    assert response.status_code == 202
-    assert response.json() == {"status": "accepted"}
-    assert response.headers["Cache-Control"] == "no-store"
-
-
-@pytest.mark.e2e
 def test_every_outcome_answers_identically(client: TestClient) -> None:
     """The response must not be an account-enumeration oracle.
 
@@ -47,25 +38,14 @@ def test_every_outcome_answers_identically(client: TestClient) -> None:
     stranger whether an address is already known.
     """
 
-    first = _submit(client)
+    first = _submit(client, note="I work with the mobility team")
     duplicate = _submit(client)
     honeypot = _submit(client, company="spam corp")
 
     for response in (first, duplicate, honeypot):
         assert response.status_code == 202
         assert response.json() == {"status": "accepted"}
-
-
-@pytest.mark.e2e
-def test_the_honeypot_stores_nothing(client: TestClient, tmp_path: Path) -> None:
-    """Accepted and discarded. Refusing would tell a bot which field gave it
-    away, and it would stop filling that one."""
-
-    _submit(client, email="bot@example.org", company="spam corp")
-
-    # Nothing queued: a later genuine request for the same address is accepted
-    # as new rather than absorbed as a duplicate.
-    assert _submit(client, email="bot@example.org").status_code == 202
+        assert response.headers["Cache-Control"] == "no-store"
 
 
 @pytest.mark.e2e
@@ -85,20 +65,14 @@ def test_requests_are_counted_not_failures(client: TestClient) -> None:
 
 
 @pytest.mark.e2e
-def test_an_oversized_note_is_rejected_by_the_schema(client: TestClient) -> None:
-    response = _submit(client, note="x" * 1001)
+@pytest.mark.parametrize("body", [{"note": "x" * 1001}, {"role": "admin"}])
+def test_an_unbounded_field_is_rejected_by_the_schema(
+    client: TestClient, body: dict[str, str]
+) -> None:
+    """An oversized note, and a field we do not know: on an unauthenticated
+    write, that is a field we have not bounded."""
+    response = _submit(client, **body)
 
     # This repo maps request-validation failures to 400 (see errors.py).
-    assert response.status_code == 400
-    assert response.json()["code"] == "request_validation_failed"
-
-
-@pytest.mark.e2e
-def test_an_unknown_field_is_rejected(client: TestClient) -> None:
-    """``extra="forbid"`` on an unauthenticated write: a field we do not know
-    is a field we have not bounded."""
-
-    response = _submit(client, role="admin")
-
     assert response.status_code == 400
     assert response.json()["code"] == "request_validation_failed"

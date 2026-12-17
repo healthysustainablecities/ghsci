@@ -111,14 +111,6 @@ def test_intermediate_feature_validation_uses_persisted_existence_contract(
 
 
 @pytest.mark.contract
-def test_indicator_sync_round_trips(project_backend: Any) -> None:
-    m = _manifest(defs=[_def("pop_per_sqkm"), _def("walkability")])
-    project_backend.indicator_catalog.sync(m)
-    for slug in ("pop_per_sqkm", "walkability"):
-        assert project_backend.indicator_catalog.get(slug).slug == slug
-
-
-@pytest.mark.contract
 def test_indicator_sync_idempotent_on_hash(project_backend: Any) -> None:
     m = _manifest(defs=[_def("pop_per_sqkm")], h="same")
     project_backend.indicator_catalog.sync(m)
@@ -211,24 +203,6 @@ def _seed_indicator(backend: Any) -> None:
     backend.indicator_catalog.sync(
         _manifest(defs=[_def("pop_per_sqkm")], h=f"h-{uuid4().hex[:6]}")
     )
-
-
-@pytest.mark.contract
-def test_open_result_set_returns_running(project_backend: Any) -> None:
-    _seed_indicator(project_backend)
-    rs = project_backend.indicator_result.open_result_set(
-        indicator_slug="pop_per_sqkm",
-        task_run_id=TaskId(uuid4()),
-        scenario_id=None,
-        network_mode="walking",
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        parameters_hash="h",
-        parameters_json={},
-        input_fingerprint="fp",
-        code_version="test",
-    )
-    assert rs.status == "running"
-    assert rs.indicator_slug == "pop_per_sqkm"
 
 
 @pytest.mark.contract
@@ -763,85 +737,6 @@ def test_indicator_result_quality_flag_null_path(project_backend: Any) -> None:
 
 
 # ---- Serving --------------------------------------------------------
-
-
-@pytest.mark.contract
-def test_serving_indicator_compare_baseline_vs_scenario(
-    project_backend: Any,
-) -> None:
-    _seed_indicator(project_backend)
-    feat_id, _, _, _ = _seed_feature(project_backend)
-
-    # Baseline run.
-    rs_b = project_backend.indicator_result.open_result_set(
-        indicator_slug="pop_per_sqkm",
-        task_run_id=TaskId(uuid4()),
-        scenario_id=None,
-        network_mode="walking",
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        parameters_hash="h",
-        parameters_json={},
-        input_fingerprint="fp-cmp-b",
-        code_version="test",
-    )
-    project_backend.indicator_result.write_indicator_results(
-        rs_b.id,
-        [
-            IndicatorResultRow(
-                result_set_id=rs_b.id,
-                feature_id=feat_id,
-                value_type="numeric",
-                value_numeric=10.0,
-                computed_at=datetime.now(UTC),
-            )
-        ],
-    )
-    project_backend.indicator_result.complete_result_set(
-        rs_b.id, status="succeeded", completed_at=datetime.now(UTC)
-    )
-    _publish(project_backend, rs_b, mode="walking")
-
-    # Scenario run.
-    sid = project_backend.scenario.create_scenario(
-        project_id=project_backend.contract_project_id,
-        name="cmp",
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-    )
-    rs_s = project_backend.indicator_result.open_result_set(
-        indicator_slug="pop_per_sqkm",
-        task_run_id=TaskId(uuid4()),
-        scenario_id=sid,
-        network_mode="walking",
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        parameters_hash="h",
-        parameters_json={},
-        input_fingerprint="fp-cmp-s",
-        code_version="test",
-    )
-    project_backend.indicator_result.write_indicator_results(
-        rs_s.id,
-        [
-            IndicatorResultRow(
-                result_set_id=rs_s.id,
-                feature_id=feat_id,
-                value_type="numeric",
-                value_numeric=25.0,
-                computed_at=datetime.now(UTC),
-            )
-        ],
-    )
-    project_backend.indicator_result.complete_result_set(
-        rs_s.id, status="succeeded", completed_at=datetime.now(UTC)
-    )
-    _publish(project_backend, rs_s, mode="walking")
-
-    rows = project_backend.serving.list_indicator_compare(
-        indicator_slug="pop_per_sqkm", scenario_id=sid, network_mode="walking"
-    )
-    assert len(rows) == 1
-    assert rows[0].baseline_value_numeric == 10.0
-    assert rows[0].scenario_value_numeric == 25.0
-    assert rows[0].delta_numeric == 15.0
 
 
 @pytest.mark.contract

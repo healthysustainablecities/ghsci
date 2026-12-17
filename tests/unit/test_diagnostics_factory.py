@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from ghsci.diagnostics import FailureEnvelopeFactory
+from ghsci.loaders.builtins.osm_network_extract import NetworkExtractionError
 from ghsci.redaction import Redactor
 from ghsci.storage.duckdb import connection
 from ghsci.storage.errors import (
@@ -150,53 +151,89 @@ def test_a_loader_code_carried_by_an_expectation_failure_is_the_subtype(
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    ("exc", "code"),
+    ("exc", "component", "code", "subtype"),
     [
+        # Whoever raised it, a map projection failure goes to Region.
         pytest.param(
             ValueError(
                 "metric_crs EPSG:5635 (Spain - Canary Islands) does not cover this "
                 "region (centroid lon=12.496°, lat=41.903°)"
             ),
+            "loader.region",
             "unknown_error",
+            "metric_crs_invalid",
             id="loader-coverage",
         ),
         pytest.param(
             UnresolvableConfigError(
                 "metric_crs must be a projected (metric) CRS — Got 'EPSG:4326'"
             ),
+            "loader.region",
             "unresolvable_config",
+            "metric_crs_invalid",
             id="resolver-geographic",
+        ),
+        pytest.param(
+            ValueError(
+                "indicator run rejected: street_network.profile='cycling' is a "
+                "DIRECTED profile and the accessibility engine routes undirected"
+            ),
+            "workflow",
+            "unknown_error",
+            "directed_network_profile",
+            id="directed-profile",
+        ),
+        pytest.param(
+            ValueError(
+                "RasterGridLoader: region bounds (0.0, 0.0, 1.0, 1.0) don't intersect "
+                "raster 'pop.tif'."
+            ),
+            "loader.population",
+            "unknown_error",
+            "population_source_invalid",
+            id="population-misses-the-area",
+        ),
+        # The network and OSM extraction errors carry their own code.
+        pytest.param(
+            NetworkExtractionError(
+                "OSM PBF coverage does not contain the network acquisition area",
+                error_code="osm_source_coverage_insufficient",
+            ),
+            "loader.osm",
+            "unknown_error",
+            "osm_source_coverage_insufficient",
+            id="extraction-error-unwrapped",
+        ),
+        pytest.param(
+            UnresolvableConfigError(
+                "indicators.disabled references unknown slug(s) ['walkability_x']"
+            ),
+            "workflow",
+            "unresolvable_config",
+            "indicator_settings_invalid",
+            id="unknown-slug",
+        ),
+        pytest.param(
+            UnresolvableConfigError(
+                "indicators.overrides['walkability'] is invalid: bad value"
+            ),
+            "workflow",
+            "unresolvable_config",
+            "indicator_settings_invalid",
+            id="invalid-override",
         ),
     ],
 )
-def test_a_map_projection_failure_is_named_whoever_raised_it(
-    tmp_path: Path, exc: Exception, code: str
+def test_the_subtype_names_the_setting_that_fixes_the_failure(
+    tmp_path: Path, exc: Exception, component: str, code: str, subtype: str
 ) -> None:
-    """The failure screen sends both to Region."""
+    """The failure screen picks the settings page to open from the subtype."""
     envelope = _factory(tmp_path).from_exception(
-        exc, component="loader.region", operation="execute"
+        exc, component=component, operation="execute"
     )
 
     assert envelope.error_code == code
-    assert envelope.error_subtype == "metric_crs_invalid"
-
-
-@pytest.mark.unit
-def test_an_indicator_run_refused_for_a_directed_profile_is_named(
-    tmp_path: Path,
-) -> None:
-    """The failure screen sends it to Street network."""
-    envelope = _factory(tmp_path).from_exception(
-        ValueError(
-            "indicator run rejected: street_network.profile='cycling' is a "
-            "DIRECTED profile and the accessibility engine routes undirected"
-        ),
-        component="workflow",
-        operation="launch:indicator_computation",
-    )
-
-    assert envelope.error_code == "unknown_error"
-    assert envelope.error_subtype == "directed_network_profile"
+    assert envelope.error_subtype == subtype
 
 
 @pytest.mark.unit
@@ -275,54 +312,3 @@ def test_incident_ids_are_unique_per_failure(tmp_path: Path) -> None:
     second = factory.from_exception(ValueError("b"), component="c", operation="o")
 
     assert first.incident_id != second.incident_id
-
-
-@pytest.mark.unit
-def test_a_population_raster_that_misses_the_study_area_is_named(
-    tmp_path: Path,
-) -> None:
-    """The failure screen sends it to Population."""
-    envelope = _factory(tmp_path).from_exception(
-        ValueError(
-            "RasterGridLoader: region bounds (0.0, 0.0, 1.0, 1.0) don't intersect "
-            "raster 'pop.tif'."
-        ),
-        component="loader.population",
-        operation="execute",
-    )
-
-    assert envelope.error_subtype == "population_source_invalid"
-
-
-@pytest.mark.unit
-def test_an_extraction_error_raised_unwrapped_names_itself(tmp_path: Path) -> None:
-    """The network and OSM extraction errors carry their own code."""
-    from ghsci.loaders.builtins.osm_network_extract import NetworkExtractionError
-
-    envelope = _factory(tmp_path).from_exception(
-        NetworkExtractionError(
-            "OSM PBF coverage does not contain the network acquisition area",
-            error_code="osm_source_coverage_insufficient",
-        ),
-        component="loader.osm",
-        operation="execute",
-    )
-
-    assert envelope.error_subtype == "osm_source_coverage_insufficient"
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    "message",
-    [
-        "indicators.disabled references unknown slug(s) ['walkability_x']",
-        "indicators.overrides['walkability'] is invalid: bad value",
-    ],
-)
-def test_an_indicator_settings_refusal_is_named(tmp_path: Path, message: str) -> None:
-    """The failure screen sends it to Indicators."""
-    envelope = _factory(tmp_path).from_exception(
-        UnresolvableConfigError(message), component="workflow", operation="launch"
-    )
-
-    assert envelope.error_subtype == "indicator_settings_invalid"

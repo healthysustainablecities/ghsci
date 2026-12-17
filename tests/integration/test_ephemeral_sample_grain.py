@@ -262,21 +262,6 @@ def test_sample_grain_result_set_succeeds_while_writing_no_rows(
     assert rs.lineage_json["ephemeral_row_count"] == 4
 
 
-def test_the_override_puts_the_intermediate_back_on_disk(
-    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The research escape hatch: per-sample-point values, on disk, on request."""
-    backend, project_id, snap_id = project_backend
-    _seed(backend)
-    monkeypatch.setenv("GHSCI_PERSIST_SAMPLE_GRAIN", "1")
-
-    rs = _worker(backend, project_id, snap_id).run_indicator(_SP_SLUG)
-
-    assert sorted(_values(backend, rs).values()) == sorted(_METRIC_VALUES)
-    assert EPHEMERAL_LINEAGE_KEY not in rs.lineage_json
-
-
 @pytest.mark.parametrize("backend_kind", CONTRACT_BACKENDS)
 def test_the_override_rows_survive_the_post_publish_prune(
     backend_kind: str,

@@ -215,88 +215,34 @@ def test_aggregation_config_transports_active_grid_name() -> None:
 
 
 @pytest.mark.unit
-def test_canonical_requires_active_grid_name() -> None:
-    with pytest.raises(ValidationError, match="requires active_grid_name"):
-        RasterGridLoaderParams(
-            source_path="/x.tif",
-            feature_type_id=str(uuid4()),
-            grid_method="canonical",
-            dataset_id="ghs_pop_2023a",
-            value_semantics="count",
-            nodata_policy="zero",
-        )
-
-
-@pytest.mark.unit
-def test_unknown_grid_name_is_a_config_error() -> None:
-    with pytest.raises(ValidationError, match="Unknown grid 'not_a_grid'"):
-        RasterGridLoaderParams(
-            source_path="/x.tif",
-            feature_type_id=str(uuid4()),
-            grid_method="canonical",
-            active_grid_name="not_a_grid",
-            dataset_id="ghs_pop_2023a",
-            value_semantics="count",
-            nodata_policy="zero",
-        )
-
-
-@pytest.mark.unit
-def test_active_grid_name_without_canonical_is_rejected() -> None:
-    """A silently ignored grid id is how a project comes to believe it is canonical."""
-    with pytest.raises(ValidationError, match="is set but grid_method"):
-        RasterGridLoaderParams(
-            source_path="/x.tif",
-            feature_type_id=str(uuid4()),
-            active_grid_name=GRID_NAME,
-        )
-
-
-@pytest.mark.unit
-def test_canonical_rejects_enabled_ingestion_threshold() -> None:
-    """Canonical features carry no value attribute, so the Filter phase would find
-    nothing to compare and degrade to ``on_missing`` instead of thresholding."""
-    with pytest.raises(
-        ValidationError, match="does not support an ingestion threshold"
-    ):
-        RasterGridLoaderParams(
-            source_path="/x.tif",
-            feature_type_id=str(uuid4()),
-            grid_method="canonical",
-            active_grid_name=GRID_NAME,
-            threshold=Threshold(enabled=True, value=1.0),
-        )
-
-
-@pytest.mark.unit
-def test_canonical_rejects_uncertified_or_non_count_semantics() -> None:
-    with pytest.raises(ValidationError, match="requires dataset_id"):
-        RasterGridLoaderParams(
-            source_path="/x.tif",
-            feature_type_id=str(uuid4()),
-            grid_method="canonical",
-            active_grid_name=GRID_NAME,
-            value_semantics="count",
-        )
-    with pytest.raises(ValidationError, match="requires value_semantics='count'"):
-        RasterGridLoaderParams(
-            source_path="/x.tif",
-            feature_type_id=str(uuid4()),
-            grid_method="canonical",
-            active_grid_name=GRID_NAME,
-            dataset_id="ghs_pop_2023a",
-            value_semantics="density",
-            nodata_policy="zero",
-        )
-
-
-def test_custom_dataset_requires_a_full_lowercase_sha256_identity() -> None:
-    base = _canonical_params(
-        dataset_id="custom:not-a-content-sha256",
-        nodata_policy="error",
-    )
-    with pytest.raises(ValidationError, match="lowercase-64-character-sha256"):
-        RasterGridLoaderParams.model_validate(base)
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"active_grid_name": None}, "requires active_grid_name"),
+        ({"active_grid_name": "not_a_grid"}, "Unknown grid 'not_a_grid'"),
+        # A silently ignored grid id is how a project comes to believe it is canonical.
+        ({"grid_method": "raster_pixels"}, "is set but grid_method"),
+        # Canonical features carry no value attribute, so the Filter phase would find
+        # nothing to compare and degrade to ``on_missing`` instead of thresholding.
+        (
+            {"threshold": Threshold(enabled=True, value=1.0)},
+            "does not support an ingestion threshold",
+        ),
+        ({"dataset_id": None}, "requires dataset_id"),
+        ({"value_semantics": "density"}, "requires value_semantics='count'"),
+        (
+            {"dataset_id": "custom:not-a-content-sha256", "nodata_policy": "error"},
+            "lowercase-64-character-sha256",
+        ),
+        ({"round_value": True}, "round_value=True"),
+        ({"grid_size_m": 100.0}, "grid_size_m/grid_crs"),
+    ],
+)
+def test_canonical_rejects_params_it_cannot_honour(
+    overrides: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValidationError, match=message):
+        RasterGridLoaderParams.model_validate(_canonical_params(**overrides))
 
 
 def test_custom_dataset_identity_is_bound_to_runtime_source_bytes(
@@ -313,15 +259,6 @@ def test_custom_dataset_identity_is_bound_to_runtime_source_bytes(
 
     with pytest.raises(ValueError, match="not bound to the raster"):
         RasterGridLoader().derive(ctx, {})
-
-
-@pytest.mark.unit
-def test_canonical_rejects_rounding_and_foreign_grid_knobs() -> None:
-    base = _canonical_params()
-    with pytest.raises(ValidationError, match="round_value=True"):
-        RasterGridLoaderParams.model_validate({**base, "round_value": True})
-    with pytest.raises(ValidationError, match="grid_size_m/grid_crs"):
-        RasterGridLoaderParams.model_validate({**base, "grid_size_m": 100.0})
 
 
 # ---- emission ------------------------------------------------------

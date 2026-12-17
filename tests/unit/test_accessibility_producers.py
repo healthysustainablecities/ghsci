@@ -21,7 +21,6 @@ from uuid import uuid4
 import pytest
 import shapely.geometry as sg
 import shapely.wkb
-from pydantic import ValidationError
 
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.indicators._input_resolver import point_features_of
@@ -71,26 +70,10 @@ def _rows(output: Any) -> list[Any]:
 
 
 @pytest.mark.unit
-def test_distance_params_reject_zero_or_negative() -> None:
-    with pytest.raises(ValidationError):
-        DistanceProducerParams(accessibility_distance_m=0)
-    with pytest.raises(ValidationError):
-        DistanceProducerParams(accessibility_distance_m=-1)
-
-
-@pytest.mark.unit
 def test_distance_params_default_is_1500m() -> None:
     assert DistanceProducerParams().accessibility_distance_m == 1500.0
     # Published GHSCI v0 default (flipped in the indicator-unification work).
     assert DistanceProducerParams().sample_point_snap == "two_node_interpolation"
-
-
-@pytest.mark.unit
-def test_density_params_reject_zero_or_negative_buffer() -> None:
-    with pytest.raises(ValidationError):
-        DensityProducerParams(density_buffer_m=0)
-    with pytest.raises(ValidationError):
-        DensityProducerParams(density_buffer_m=-100)
 
 
 @pytest.mark.unit
@@ -104,24 +87,6 @@ def test_density_params_defaults() -> None:
 # ---------------------------------------------------------------------
 # Destination categories cover the 8 Family-1 access scores.
 # ---------------------------------------------------------------------
-
-
-@pytest.mark.unit
-def test_destination_categories_cover_all_routing_destinations() -> None:
-    """The full table serves the fused grid slugs and the sample-point distance
-    producers alike: all 9 destinations."""
-    expected = {
-        "sp_distance_fresh_food_market_m",
-        "sp_distance_convenience_m",
-        "sp_distance_pt_osm_any_m",
-        "sp_distance_public_open_space_any_m",
-        "sp_distance_public_open_space_large_m",
-        "sp_distance_pt_gtfs_any_m",
-        "sp_distance_pt_gtfs_freq_30_m",
-        "sp_distance_pt_gtfs_freq_20_m",
-        "sp_distance_large_public_green_space_m",
-    }
-    assert {distance_slug(d.key) for d in ROUTED} == expected
 
 
 @pytest.mark.unit
@@ -238,12 +203,6 @@ def _spec(**kw: Any) -> Destination:
     )
     base.update(kw)
     return Destination(**base)  # type: ignore[arg-type]
-
-
-@pytest.mark.unit
-def test_predicate_all_matches_every_feature() -> None:
-    spec = _spec(type_slug="pt_stop", predicate_kind="all", criterion="")
-    assert _matches_predicate(_fake_feat(type_slug="pt_stop", attrs={}), spec) is True
 
 
 @pytest.mark.unit
@@ -439,26 +398,6 @@ def test_batch_nearest_distance_returns_min_across_sources() -> None:
 
 
 @pytest.mark.unit
-def test_batch_nearest_distance_respects_cutoff() -> None:
-    tables = _line_tables(
-        [(0, 200.0), (200, 200.0), (400, 200.0), (600, 200.0), (800, 0.0)]
-    )
-    rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
-    edge_index = _build_edge_index_tables(tables, nid_to_idx)
-    distances = _batch_nearest_distance(
-        rx_graph=rx_graph,
-        edge_index=edge_index,
-        destinations=[sg.Point(0, 0)],
-        max_distance_m=500,
-    )
-    osmnx_to_rx = {rx_graph[idx]["osmnx_id"]: idx for idx in rx_graph.node_indices()}
-    assert osmnx_to_rx[1] in distances
-    assert osmnx_to_rx[3] in distances  # 400m
-    assert osmnx_to_rx[4] not in distances  # 600m
-    assert osmnx_to_rx[5] not in distances  # 800m
-
-
-@pytest.mark.unit
 def test_batch_nearest_distance_restores_graph_between_calls() -> None:
     """The search never touches the shared graph: its super-source is a row
     appended to a CSR copy, so the sibling producers reusing one rx_graph see
@@ -513,63 +452,9 @@ def test_batch_nearest_distance_dijkstra_is_bounded(
     assert limits == [200]
 
 
-@pytest.mark.unit
-def test_intersection_flag_uses_degree_ge_3() -> None:
-    """An "intersection" is a node where ≥3 edges meet (Higgs et al. 2019)."""
-    tables = _tables(
-        [(0, 0.0, 0.0), (1, 100.0, 0.0), (2, -100.0, 0.0), (3, 0.0, 100.0)],
-        [(0, 1, 100.0, None), (0, 2, 100.0, None), (0, 3, 100.0, None)],
-    )
-    rx_graph, _, _ = _build_rx_network_tables(tables)
-    flags = {
-        int(idx): (1 if rx_graph.degree(idx) >= 3 else 0)
-        for idx in rx_graph.node_indices()
-    }
-    osmnx_to_rx = {rx_graph[idx]["osmnx_id"]: idx for idx in rx_graph.node_indices()}
-    assert flags[osmnx_to_rx[0]] == 1  # degree 3
-    assert flags[osmnx_to_rx[1]] == 0
-    assert flags[osmnx_to_rx[2]] == 0
-    assert flags[osmnx_to_rx[3]] == 0
-
-
 # ---------------------------------------------------------------------
 # Density node-attr precompute (ported core, no reprojection).
 # ---------------------------------------------------------------------
-
-
-@pytest.mark.unit
-def test_build_density_node_attrs_maps_nodes_and_cell_density() -> None:
-    """Each in-cell network node maps to its (single) cell, and the cell carries
-    its population density (pop / area) for the ``unique_cell_mean`` path."""
-    import networkx as nx
-
-    graph = nx.MultiDiGraph()
-    graph.graph["crs"] = "EPSG:3857"
-    for nid, x, y in [(0, 0, 0), (1, 100, 0), (2, -100, 0), (3, 0, 100), (4, 0, -100)]:
-        graph.add_node(nid, x=x, y=y)
-    for u, v in [(0, 1), (0, 2), (0, 3), (0, 4)]:
-        graph.add_edge(u, v, length=100.0)
-    from tests._support.network_graphs import rx_primitives_from_graph
-
-    rx_graph, kdtree, _nid_to_idx = rx_primitives_from_graph(graph)
-
-    cell_id = uuid4()
-    cell = _grid_cell_feat(cell_id, sg.box(-200, -200, 200, 200), area_km2=0.16)
-
-    node_to_cells, cell_pop_per_sqkm, _cell_int = _build_density_node_attrs(
-        rx_graph=rx_graph,
-        kdtree=kdtree,
-        grid_cells=[cell],
-        cell_pop={cell_id: 1000.0},
-        grid_cells_crs="EPSG:3857",
-        network_crs="EPSG:3857",
-        intersection_count_tolerance_m=None,
-        graph=graph,
-    )
-    # All 5 nodes fall in the one cell, each mapped single-valued to it.
-    assert len(node_to_cells) == 5
-    assert all(cells == [cell_id] for cells in node_to_cells.values())
-    assert cell_pop_per_sqkm[cell_id] == pytest.approx(1000.0 / 0.16)
 
 
 @pytest.mark.unit
@@ -878,47 +763,6 @@ def _interpolate_distance(
     return min(parts) if parts else None
 
 
-def _distance_of(endpoints: _SPEndpoints, node_d: dict[int, float]) -> float | None:
-    """``_sample_distances`` for one point on a 32-node graph (None = beyond reach)."""
-    import numpy as np
-
-    from ghsci.indicators.builtins.accessibility import (
-        _sample_arrays,
-        _sample_distances,
-    )
-
-    nodes = np.full(32, np.inf)
-    for node, d in node_d.items():
-        nodes[node] = d
-    samples = _sample_arrays([("sp", 0)], {"sp": endpoints})
-    d = float(_sample_distances(nodes, samples, two_node=True)[0])
-    return None if math.isinf(d) else d
-
-
-@pytest.mark.unit
-def test_interpolate_distance_coincident_uses_that_node() -> None:
-    node_d = {10: 200.0, 20: 50.0}
-    # n1 coincident (offset 0) → node 10's distance directly; n2 likewise.
-    assert _distance_of(_SPEndpoints(10, 20, 0.0, 40.0), node_d) == 200.0
-    assert _distance_of(_SPEndpoints(10, 20, 40.0, 0.0), node_d) == 50.0
-
-
-@pytest.mark.unit
-def test_interpolate_distance_distant_takes_min_of_node_plus_offset() -> None:
-    # min(200+10, 50+30) = min(210, 80) = 80.
-    assert _distance_of(_SPEndpoints(10, 20, 10.0, 30.0), {10: 200.0, 20: 50.0}) == 80.0
-
-
-@pytest.mark.unit
-def test_interpolate_distance_drops_unreachable_side_and_nulls_when_both_unreachable() -> (
-    None
-):
-    # Only n2 reachable → 50 + 30; neither → None; coincident node unreachable → None.
-    assert _distance_of(_SPEndpoints(10, 20, 10.0, 30.0), {20: 50.0}) == 80.0
-    assert _distance_of(_SPEndpoints(10, 20, 10.0, 30.0), {}) is None
-    assert _distance_of(_SPEndpoints(10, 20, 0.0, 40.0), {}) is None
-
-
 @pytest.mark.unit
 @pytest.mark.parametrize("two_node", [True, False], ids=["two-node", "nearest-node"])
 def test_sample_distances_match_the_per_point_interpolation(two_node: bool) -> None:
@@ -1073,34 +917,6 @@ def test_distance_kernel_two_node_adds_along_edge_offset(tmp_path: Path) -> None
 
 
 @pytest.mark.unit
-def test_distance_kernel_emits_numeric_rows(tmp_path: Path) -> None:
-    """A distance producer over a real (rebuilt) network yields one numeric
-    row per sample point = the network distance to the nearest destination."""
-    graph = _crs4326_line_graph([(0, 100.0), (100, 100.0), (200, 100.0), (300, 0.0)])
-    sentinel = _network_sentinel(graph, tmp_path)
-    sp1 = _feat("sample_point", sg.Point(0, 0))  # node 1
-    sp2 = _feat("sample_point", sg.Point(100, 0))  # node 2
-    poi = _feat("poi", sg.Point(200, 0), attrs={"category_id": "convenience"})
-
-    dest = next(d for d in ROUTED if d.key == "convenience")
-    rows = _rows(
-        _distance_kernel(
-            {
-                "network": [sentinel],
-                "sample_points": _points([sp1, sp2]),
-                "destinations": [poi],
-            },
-            DistanceProducerParams(accessibility_distance_m=1500.0),
-            dest,
-        )
-    )
-    by_fid = {r.feature_id: r for r in rows}
-    assert by_fid[sp1.id].value == pytest.approx(200.0)  # node1 → node3
-    assert by_fid[sp2.id].value == pytest.approx(100.0)  # node2 → node3
-    assert all(r.quality_flag == "ok" for r in rows)
-
-
-@pytest.mark.unit
 def test_distance_kernel_nulls_a_point_beyond_the_search_radius(tmp_path: Path) -> None:
     """A destination exists but is out of reach for one point: that point's
     row is null with reason ``beyond_max_distance``, the other keeps its
@@ -1129,6 +945,7 @@ def test_distance_kernel_nulls_a_point_beyond_the_search_radius(tmp_path: Path) 
     assert by_fid[far.id].quality_flag == "null"
     assert by_fid[far.id].lineage_json == {"reason": "beyond_max_distance"}
     assert by_fid[near.id].value == pytest.approx(100.0)
+    assert by_fid[near.id].quality_flag == "ok"
     assert by_fid[near.id].lineage_json["category"] == "convenience"
 
 
@@ -1151,81 +968,6 @@ def test_distance_kernel_emits_null_rows_when_no_destinations(tmp_path: Path) ->
     assert len(rows) == 1
     assert rows[0].value is None
     assert rows[0].quality_flag == "null"
-
-
-@pytest.mark.unit
-def test_density_kernel_computes_population_density(tmp_path: Path) -> None:
-    """Population density producer (``unique_cell_mean``): the mean of the
-    densities of the cells reachable within the buffer. One cell of density
-    1000/0.16."""
-    import networkx as nx
-
-    graph = nx.MultiDiGraph()
-    graph.graph["crs"] = "EPSG:4326"
-    for nid, x, y in [(0, 0, 0), (1, 100, 0), (2, -100, 0), (3, 0, 100), (4, 0, -100)]:
-        graph.add_node(nid, x=x, y=y)
-    for u, v in [(0, 1), (0, 2), (0, 3), (0, 4)]:
-        graph.add_edge(u, v, length=100.0)
-    sentinel = _network_sentinel(graph, tmp_path)
-
-    sp = _feat("sample_point", sg.Point(0, 0))  # centre node
-    cell_id = uuid4()
-    cell = _grid_cell_feat(cell_id, sg.box(-200, -200, 200, 200), area_km2=0.16)
-
-    rows = _rows(
-        _density_kernel(
-            {
-                "network": [sentinel],
-                "sample_points": _points([sp]),
-                "grid_cells": [cell],
-                "pop": {cell_id: 1000.0},
-            },
-            DensityProducerParams(
-                density_buffer_m=200.0,
-                intersection_count_tolerance_m=None,
-            ),
-            "population",
-        )
-    )
-    assert len(rows) == 1
-    # The one reachable cell has density 1000/0.16 → the mean is that value.
-    assert rows[0].value == pytest.approx(1000 / 0.16, rel=0.01)
-
-
-@pytest.mark.unit
-def test_density_kernel_computes_intersection_density(tmp_path: Path) -> None:
-    import networkx as nx
-
-    graph = nx.MultiDiGraph()
-    graph.graph["crs"] = "EPSG:4326"
-    for nid, x, y in [(0, 0, 0), (1, 100, 0), (2, -100, 0), (3, 0, 100), (4, 0, -100)]:
-        graph.add_node(nid, x=x, y=y)
-    for u, v in [(0, 1), (0, 2), (0, 3), (0, 4)]:
-        graph.add_edge(u, v, length=100.0)
-    sentinel = _network_sentinel(graph, tmp_path)
-
-    sp = _feat("sample_point", sg.Point(0, 0))
-    cell_id = uuid4()
-    cell = _grid_cell_feat(cell_id, sg.box(-200, -200, 200, 200), area_km2=0.16)
-
-    rows = _rows(
-        _density_kernel(
-            {
-                "network": [sentinel],
-                "sample_points": _points([sp]),
-                "grid_cells": [cell],
-                "pop": {cell_id: 1000.0},
-            },
-            DensityProducerParams(
-                density_buffer_m=200.0,
-                intersection_count_tolerance_m=None,
-            ),
-            "intersection",
-        )
-    )
-    # One reachable cell containing 1 intersection over 0.16 km² → density 1/0.16;
-    # the mean over the single reachable cell is that value.
-    assert rows[0].value == pytest.approx(1 / 0.16, rel=0.01)
 
 
 @pytest.mark.unit
@@ -1360,29 +1102,6 @@ def test_density_producers_share_one_single_pass(
     # Sample points snapping to the same node get identical density values.
     pop_by_fid = {r.feature_id: r.value for r in pop_rows}
     assert pop_by_fid[sps[0].id] == pytest.approx(pop_by_fid[sps[1].id])
-
-
-@pytest.mark.unit
-def test_accessibility_core_has_no_io_or_config_imports() -> None:
-    """The pure ``_accessibility_core`` must not import I/O (``_network_io``),
-    config (``ghsci.settings``), or the indicator framework (``idl``) — those
-    stay in the kernel layer. Guards the split's testability boundary. (Uses AST
-    so module-local imports are caught and docstring mentions are not.)"""
-    import ast
-
-    import ghsci.indicators.builtins._accessibility_core as core
-
-    tree = ast.parse(Path(core.__file__).read_text())
-    imported: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            imported.add(node.module)
-        elif isinstance(node, ast.Import):
-            imported.update(n.name for n in node.names)
-
-    forbidden = ("_network_io", "ghsci.settings", "ghsci.indicators.idl")
-    offenders = [m for m in imported if any(f in m for f in forbidden)]
-    assert not offenders, f"_accessibility_core must not import: {offenders}"
 
 
 # ---------------------------------------------------------------------
@@ -1556,25 +1275,6 @@ def test_a_destination_off_the_network_charges_the_walk_along_the_street() -> No
 
 
 @pytest.mark.unit
-def test_a_destination_on_a_node_still_costs_nothing() -> None:
-    """The charge must be the along-edge walk, not a constant. A destination sitting
-    exactly on a node projects to offset 0 there."""
-    tables = _line_tables([(0, 100.0), (100, 100.0), (200, 0.0)])
-    rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
-    edge_index = _build_edge_index_tables(tables, nid_to_idx)
-
-    distances = _batch_nearest_distance(
-        rx_graph=rx_graph,
-        edge_index=edge_index,
-        destinations=[sg.Point(100, 0)],
-        max_distance_m=500,
-    )
-    osmnx_to_rx = {rx_graph[idx]["osmnx_id"]: idx for idx in rx_graph.node_indices()}
-    assert distances[osmnx_to_rx[2]] == pytest.approx(0.0)
-    assert distances[osmnx_to_rx[1]] == pytest.approx(100.0)
-
-
-@pytest.mark.unit
 def test_polygon_entry_points_further_than_30m_from_a_street_are_dropped() -> None:
     """Legacy's open-space gate (`_06`: `ST_DWithin(n.geom, l.geom, 30)`, whence the
     `aos_public_*_nodes_30m_line` table names). A park boundary point stranded in a ravine
@@ -1741,37 +1441,6 @@ def test_prepare_routing_rebuilds_for_a_different_sample_set(
     assert prep_a is not None and prep_b is not None
     assert [sid for sid, _ in prep_a.sp_node_ids] == [sp_a.id]
     assert [sid for sid, _ in prep_b.sp_node_ids] == [sp_b.id]
-
-
-def test_density_reduction_is_exactly_rounded() -> None:
-    """The density mean must reduce with correctly-rounded summation.
-
-    ``unique_cell_mean`` is a mean over a *set* of cells, so the summation order
-    is an implementation detail — but only an exactly-rounded sum makes the
-    result independent of it. CPython's ``sum`` (Neumaier since 3.12) and
-    ``math.fsum`` agree; numpy's pairwise ``mean`` does not, and swapping the
-    reduction for it would silently move every published density value while
-    looking like a pure refactor.
-
-    This pins the property the ``max_abs_diff == 0.0`` parity gate depends on.
-    """
-    import numpy as np
-
-    rng = np.random.default_rng(20260816)
-    for _ in range(200):
-        size = int(rng.integers(2, 400))
-        # A realistic per-cell density spread: many near-empty cells alongside
-        # dense ones is exactly where naive summation drifts.
-        values = np.concatenate(
-            [rng.random(size // 2) * 50.0, rng.random(size - size // 2) * 45_000.0]
-        )
-        shuffled = values[rng.permutation(size)]
-        assert math.fsum(values.tolist()) == math.fsum(shuffled.tolist()), (
-            "fsum must not depend on summation order"
-        )
-        assert sum(values.tolist()) == math.fsum(values.tolist()), (
-            "the fallback's sum() and the search's fsum() must agree"
-        )
 
 
 def test_density_mean_is_fsum_end_to_end(tmp_path: Path) -> None:

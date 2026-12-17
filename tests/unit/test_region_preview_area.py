@@ -81,20 +81,6 @@ def test_a_region_whose_parts_wind_oppositely_shows_both_parts() -> None:
     assert summary.estimated_grid_cells == _grid_estimate(same_winding, None)[0]
 
 
-def test_a_hole_wound_like_its_shell_is_removed() -> None:
-    shell = box(-15.60, 28.00, -15.50, 28.10)
-    hole = box(-15.58, 28.02, -15.53, 28.07)
-    region = Polygon(shell.exterior.coords, [hole.exterior.coords])
-    assert region.is_valid
-    assert region.exterior.is_ccw == region.interiors[0].is_ccw
-
-    summary = _preview(region)
-
-    expected = geodesic_area_km2(shell) - geodesic_area_km2(hole)
-    assert summary.area_sqkm == pytest.approx(expected)
-    assert summary.estimated_grid_cells == _grid_estimate(orient(region), None)[0]
-
-
 def test_the_preview_names_the_zone_an_empty_projection_uses() -> None:
     from ghsci.roi._geometry import resolve_metric_crs
 

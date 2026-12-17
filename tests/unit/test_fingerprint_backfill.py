@@ -35,7 +35,6 @@ pytestmark = pytest.mark.unit
 
 PROJECT_ID = ProjectId(UUID("22222222-2222-2222-2222-222222222222"))
 NOW = datetime(2026, 10, 28, 9, 0, tzinfo=UTC)
-PHASES = ("data_preparation", "indicator_computation", "report_generation")
 
 
 @pytest.fixture

@@ -83,11 +83,12 @@ const CATALOG = [
 const ramp = (classes: number) => Array.from({ length: classes }, (_, i) => `#${i}`);
 
 describe('areaMeasures', () => {
-	it('offers the figures with a region twin in catalog order, with the city figure', () => {
+	it('offers the figures the server gives reader copy, in catalog order, with the city figure', () => {
 		const measures = areaMeasures(summary([]), CATALOG, [
 			{ slug: 'pop_pct_access_500m_fresh_food_market_score', value: 69.5 }
 		]);
 
+		expect(measures.map((m) => m.slug)).toEqual([INDEX, SHARE, WALKABILITY]);
 		expect(measures.slice(0, 2).map((m) => m.label)).toEqual(['Walkability', 'Food market']);
 		expect(measures[1]).toMatchObject({
 			slug: SHARE,
@@ -110,12 +111,6 @@ describe('areaMeasures', () => {
 			unitLabel: 'relative score',
 			cityValue: null
 		});
-	});
-
-	it('offers only the figures the server gives reader copy, in catalog order', () => {
-		const slugs = areaMeasures(summary([]), CATALOG, []).map((m) => m.slug);
-
-		expect(slugs).toEqual([INDEX, SHARE, WALKABILITY]);
 	});
 });
 

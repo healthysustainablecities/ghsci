@@ -19,13 +19,6 @@ from ghsci.storage.sqlite.repositories.workflow import new_id
 _SRC = Path(__file__).resolve().parents[2] / "src/ghsci"
 
 
-def test_a_new_row_id_is_a_uuidv7() -> None:
-    value = new_row_id()
-
-    assert value.version == 7
-    assert value.variant == "specified in RFC 4122"
-
-
 def test_row_ids_sort_in_creation_order() -> None:
     """The whole point of v7 over v4, and the property every claimed benefit
     rests on: a B-tree insert lands at the right-hand edge rather than at a

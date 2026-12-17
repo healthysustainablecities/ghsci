@@ -50,24 +50,34 @@ def test_the_catalog_is_readable_without_a_session(client: TestClient) -> None:
 @pytest.mark.e2e
 def test_the_public_dto_never_leaks_the_project_config(client: TestClient) -> None:
     """A template's config names bundled locators and dataset provenance. The
-    catalog page needs none of it, and this is an anonymous endpoint."""
+    catalog page needs none of it, and this is an anonymous endpoint.
 
-    detail = client.get(f"/api/v1/templates/{_TEMPLATE.id}").json()
+    An ALLOWLIST, not a subset check: widening what an anonymous caller sees has
+    to be a decision somebody typed here, not a side effect of adding a field
+    upstream."""
 
-    assert "config" not in detail
-    assert "sources" not in detail
-    serialized = repr(detail)
-    assert "package://" not in serialized
-    assert _TEMPLATE.config.region.path not in serialized
-
-
-@pytest.mark.e2e
-def test_detail_is_conditionally_cacheable(client: TestClient) -> None:
     response = client.get(f"/api/v1/templates/{_TEMPLATE.id}")
-
     assert response.status_code == 200
     assert response.headers["ETag"].startswith('W/"las-palmas-')
     assert response.headers["X-Content-Type-Options"] == "nosniff"
+
+    detail = response.json()
+    assert set(detail) == {
+        "id",
+        "version",
+        "name",
+        "description",
+        "config_hash",
+        "country_code",
+        "target_year",
+        "estimated_runtime_minutes",
+        "estimated_storage_gb",
+        "preview",
+        "settings",
+    }
+    serialized = repr(detail)
+    assert "package://" not in serialized
+    assert _TEMPLATE.config.region.path not in serialized
 
 
 @pytest.mark.e2e
@@ -94,13 +104,9 @@ def test_the_preview_is_served_as_an_immutable_asset(client: TestClient) -> None
 
 
 @pytest.mark.e2e
-def test_a_preview_for_an_unknown_template_is_404(client: TestClient) -> None:
-    assert client.get("/api/v1/templates/nope/preview.svg").status_code == 404
-
-
-@pytest.mark.e2e
 def test_an_unknown_template_is_404(client: TestClient) -> None:
     assert client.get("/api/v1/templates/not-a-template").status_code == 404
+    assert client.get("/api/v1/templates/nope/preview.svg").status_code == 404
 
 
 @pytest.mark.e2e
@@ -129,35 +135,6 @@ def test_instantiating_without_a_session_creates_nothing(
     assert response.status_code == 409
     assert response.json()["code"] == "instantiation_requires_identity"
     assert client.get("/api/v1/projects").json() == before.json()
-
-
-@pytest.mark.e2e
-def test_no_project_endpoint_became_public(client: TestClient) -> None:
-    """Guards the invariant the template model exists to preserve."""
-
-    for path in (
-        "/api/v1/templates",
-        f"/api/v1/templates/{_TEMPLATE.id}",
-    ):
-        assert client.get(path).status_code == 200
-
-    # ...and nothing project-shaped rides along with them. An ALLOWLIST, not a
-    # subset check: widening what an anonymous caller sees has to be a decision
-    # somebody typed here, not a side effect of adding a field upstream.
-    detail = client.get(f"/api/v1/templates/{_TEMPLATE.id}").json()
-    assert set(detail) == {
-        "id",
-        "version",
-        "name",
-        "description",
-        "config_hash",
-        "country_code",
-        "target_year",
-        "estimated_runtime_minutes",
-        "estimated_storage_gb",
-        "preview",
-        "settings",
-    }
 
 
 @pytest.mark.e2e

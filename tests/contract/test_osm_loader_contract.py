@@ -92,70 +92,15 @@ def project_apply(
 
 
 @pytest.mark.contract
-def test_osm_loader_runs_end_to_end_on_both_backends(
+def test_osm_loader_runs_end_to_end_and_a_repeat_reuses_the_run(
     project_apply: tuple[Any, ProjectId, ConfigSnapshotId, dict[str, Any], Path],
     tmp_path: Path,
 ) -> None:
-    """Drive the runner with [OsmLoader] on both backends; assert
-    the standardized parquet lands on disk and the ingestion_run
-    transitions to succeeded."""
+    """Drive the runner with [OsmLoader]: the standardized parquet lands on
+    disk, the ingestion_run transitions to succeeded, and re-ingesting the same
+    PBF reuses that run via the M6 deterministic-key contract."""
     backend, project_id, snapshot_id, seeded, pbf_path = project_apply
 
-    runner = LoaderRunner(
-        project_backend=backend,
-        project_id=project_id,
-        config_snapshot_id=snapshot_id,
-        phase_run_id=RunId(uuid4()),
-        scratch_dir=tmp_path / "scratch",
-        registry=loader_registry,
-    )
-    results = runner.run(
-        [RegionLoader, OsmLoader],
-        sources={
-            "region": seeded["region_src"],
-            "osm": seeded["osm_src"],
-        },
-        params_by_role={
-            "region": {
-                "bounds": {"bbox": (7.41, 43.72, 7.43, 43.74)},
-                "feature_type_id": str(seeded["region_ftype"]),
-            },
-            "osm": {
-                "source_path": str(pbf_path),
-                "aoi_bbox": (7.41, 43.72, 7.43, 43.74),
-            },
-        },
-    )
-    assert "osm" in results
-    osm_result = results["osm"]
-    assert osm_result.ingestion_run_id is not None
-
-    # ingestion_run row transitions to succeeded.
-    run_row = backend.ingestion_run.get(osm_result.ingestion_run_id)
-    assert run_row.status == "succeeded"
-
-    # Standardized parquet exists in the role-scoped standardized_dir
-    # and is readable. The runner places it under
-    # ``scratch_dir / <integration_role> / standardized`` (no durable
-    # artifact_dir plumbed here), in a content-addressed subdir
-    # (``<key16>/osm.parquet``) so re-applies reuse the prior parse.
-    std_root = tmp_path / "scratch" / "osm" / "standardized"
-    parquets = list(std_root.glob("**/*.parquet"))
-    assert len(parquets) == 1, f"expected 1 standardized parquet, got {parquets}"
-    assert parquets[0].name == "osm.parquet"
-    rows = pq.read_metadata(parquets[0]).num_rows
-    assert rows >= 1
-
-
-@pytest.mark.contract
-def test_osm_loader_repeat_ingest_reuses_prior_run(
-    project_apply: tuple[Any, ProjectId, ConfigSnapshotId, dict[str, Any], Path],
-    tmp_path: Path,
-) -> None:
-    """Re-ingesting the same PBF reuses the prior succeeded
-    ingestion_run via the M6 deterministic-key contract on
-    BOTH backends."""
-    backend, project_id, snapshot_id, seeded, pbf_path = project_apply
     runner = LoaderRunner(
         project_backend=backend,
         project_id=project_id,
@@ -166,7 +111,7 @@ def test_osm_loader_repeat_ingest_reuses_prior_run(
     )
 
     def _go() -> Any:
-        results = runner.run(
+        return runner.run(
             [RegionLoader, OsmLoader],
             sources={
                 "region": seeded["region_src"],
@@ -182,12 +127,24 @@ def test_osm_loader_repeat_ingest_reuses_prior_run(
                     "aoi_bbox": (7.41, 43.72, 7.43, 43.74),
                 },
             },
-        )
-        return results["osm"].ingestion_run_id
+        )["osm"].ingestion_run_id
 
     first = _go()
-    second = _go()
-    assert first == second, (
+    assert first is not None
+    assert backend.ingestion_run.get(first).status == "succeeded"
+
+    # Standardized parquet exists in the role-scoped standardized_dir
+    # and is readable. The runner places it under
+    # ``scratch_dir / <integration_role> / standardized`` (no durable
+    # artifact_dir plumbed here), in a content-addressed subdir
+    # (``<key16>/osm.parquet``) so re-applies reuse the prior parse.
+    std_root = tmp_path / "scratch" / "osm" / "standardized"
+    parquets = list(std_root.glob("**/*.parquet"))
+    assert len(parquets) == 1, f"expected 1 standardized parquet, got {parquets}"
+    assert parquets[0].name == "osm.parquet"
+    assert pq.read_metadata(parquets[0]).num_rows >= 1
+
+    assert _go() == first, (
         "OsmLoader did not reuse the prior succeeded ingestion_run for "
         "identical PBF content"
     )

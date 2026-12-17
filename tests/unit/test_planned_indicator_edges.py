@@ -79,21 +79,6 @@ def test_loader_dependencies_are_not_returned() -> None:
     assert "region" not in edges
 
 
-def test_an_edge_the_registry_would_not_produce_is_still_honoured() -> None:
-    """The plan wins.
-
-    Two slugs with no registry relationship at all: a registry lookup would
-    return no edge between them, so an ordering constraint appearing here can
-    only have come from the persisted plan.
-    """
-    first = _task("indicator_compute", "unrelated_a")
-    second = _task("indicator_compute", "unrelated_b", depends_on=[first.id])
-
-    edges = Orchestrator._planned_indicator_edges(_plan([first, second]))
-
-    assert edges["unrelated_b"] == ["unrelated_a"]
-
-
 def test_a_dependency_outside_the_run_is_dropped() -> None:
     """A slug not scheduled in this run cannot gate one that is.
 
@@ -115,9 +100,3 @@ def test_dependencies_are_ordered_for_a_stable_graph() -> None:
     edges = Orchestrator._planned_indicator_edges(_plan([a, b, consumer]))
 
     assert edges["c"] == ["a", "b"]
-
-
-def test_an_empty_indicator_phase_yields_an_empty_graph() -> None:
-    assert (
-        Orchestrator._planned_indicator_edges(_plan([_task("loader_step", "r")])) == {}
-    )

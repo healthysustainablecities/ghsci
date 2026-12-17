@@ -78,14 +78,9 @@ def test_no_declared_cadence_is_unknown() -> None:
     assert _freshness(_source(frequency=None), _NOW, now=_NOW) == "unknown"
 
 
-def test_changed_upstream_outranks_a_fresh_copy() -> None:
+def test_changed_upstream_outranks_every_cadence() -> None:
     """A weekly source fetched today is still stale if the publisher moved on."""
-    source = _source(frequency="weekly", upstream="v1", last_known="v2")
-    assert _freshness(source, _NOW, now=_NOW) == "upstream_changed"
-
-
-def test_changed_upstream_outranks_static_and_irregular() -> None:
-    for frequency in ("static", "irregular", None):
+    for frequency in ("weekly", "static", "irregular", None):
         source = _source(frequency=frequency, upstream="v1", last_known="v2")
         assert _freshness(source, _NOW, now=_NOW) == "upstream_changed"
 

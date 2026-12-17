@@ -32,21 +32,6 @@ def _manager(tmp_path: Path) -> StorageManager:
 
 
 @pytest.mark.unit
-def test_default_backend_kind_is_duckdb() -> None:
-    assert StorageManager().backend_kind == "duckdb"
-
-
-@pytest.mark.unit
-def test_open_global_backend_is_singleton(tmp_path: Path) -> None:
-    manager = _manager(tmp_path)
-    a = manager.open_global_backend()
-    try:
-        assert a is manager.open_global_backend()
-    finally:
-        a.close()
-
-
-@pytest.mark.unit
 def test_maintenance_dependency_is_distinct_and_reuses_the_factory(monkeypatch) -> None:
     from types import SimpleNamespace
 

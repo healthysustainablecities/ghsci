@@ -32,92 +32,84 @@ def _old_shaped_draft(population: dict[str, Any]) -> dict[str, Any]:
     return draft
 
 
-def test_metric_regular_draft_heals() -> None:
-    config = ProjectConfig.model_validate(
-        normalize_draft(
-            _old_shaped_draft(
-                {
-                    "grid_method": "metric_regular",
-                    "grid_size_m": 250.0,
-                    "grid_crs": "EPSG:32628",
-                    "round_value": False,
-                }
-            )
-        )
-    )
-    assert config.aggregation.method == "metric_regular"
-    assert config.aggregation.grid_size_m == 250.0
-    assert config.aggregation.grid_crs == "EPSG:32628"
-    assert set(config.population.model_dump()) == {"round_value", "threshold"}
-
-
-def test_canonical_draft_heals_and_drops_foreign_keys() -> None:
-    config = ProjectConfig.model_validate(
-        normalize_draft(
-            _old_shaped_draft(
-                {
-                    "grid_method": "canonical",
-                    "active_grid_name": "g1_mollweide_100m",
-                    # The deleted validator nulled the grain off-metric; the
-                    # canonical variant does not carry it at all.
-                    "grid_size_m": None,
-                    "grid_crs": None,
-                }
-            )
-        )
-    )
-    assert config.aggregation.method == "canonical"
-    assert config.aggregation.active_grid_name == "g1_mollweide_100m"
-
-
-def test_raster_pixels_draft_heals() -> None:
-    config = ProjectConfig.model_validate(
-        normalize_draft(_old_shaped_draft({"grid_method": "raster_pixels"}))
-    )
-    assert config.aggregation.method == "raster_pixels"
-
-
-def test_partial_draft_with_only_a_grain_defaults_to_metric() -> None:
-    """``grid_method`` had a default, so a draft could carry only the grain."""
-    config = ProjectConfig.model_validate(
-        normalize_draft(_old_shaped_draft({"grid_size_m": 250.0}))
-    )
-    assert config.aggregation.method == "metric_regular"
-    assert config.aggregation.grid_size_m == 250.0
-
-
-def test_null_grain_falls_to_the_variant_default() -> None:
-    """Old drafts hold ``grid_size_m: null``; the new field is non-optional."""
-    config = ProjectConfig.model_validate(
-        normalize_draft(
-            _old_shaped_draft({"grid_method": "metric_regular", "grid_size_m": None})
-        )
-    )
-    assert config.aggregation.grid_size_m == 100.0
-
-
-def test_orphan_lattice_name_under_metric_is_dropped() -> None:
-    """``active_grid_name`` was carried-but-unused off-canonical; the strict
-    metric variant would reject it, so the migration drops it."""
-    config = ProjectConfig.model_validate(
-        normalize_draft(
-            _old_shaped_draft(
-                {
-                    "grid_method": "metric_regular",
-                    "active_grid_name": "g1_mollweide_100m",
-                }
-            )
-        )
-    )
-    assert config.aggregation.method == "metric_regular"
-
-
-def test_existing_aggregation_section_wins_over_stale_population_keys() -> None:
-    draft = _old_shaped_draft({"grid_method": "canonical", "round_value": False})
-    draft["aggregation"] = {"method": "metric_regular", "grid_size_m": 150.0}
+@pytest.mark.parametrize(
+    ("population", "aggregation", "healed"),
+    [
+        pytest.param(
+            {
+                "grid_method": "metric_regular",
+                "grid_size_m": 250.0,
+                "grid_crs": "EPSG:32628",
+                "round_value": False,
+            },
+            None,
+            {
+                "method": "metric_regular",
+                "grid_size_m": 250.0,
+                "grid_crs": "EPSG:32628",
+            },
+            id="metric_regular",
+        ),
+        # The deleted validator nulled the grain off-metric; the canonical
+        # variant does not carry it at all.
+        pytest.param(
+            {
+                "grid_method": "canonical",
+                "active_grid_name": "g1_mollweide_100m",
+                "grid_size_m": None,
+                "grid_crs": None,
+            },
+            None,
+            {"method": "canonical", "active_grid_name": "g1_mollweide_100m"},
+            id="canonical_drops_foreign_keys",
+        ),
+        pytest.param(
+            {"grid_method": "raster_pixels"},
+            None,
+            {"method": "raster_pixels"},
+            id="raster_pixels",
+        ),
+        # ``grid_method`` had a default, so a draft could carry only the grain.
+        pytest.param(
+            {"grid_size_m": 250.0},
+            None,
+            {"method": "metric_regular", "grid_size_m": 250.0},
+            id="only_a_grain_is_metric",
+        ),
+        # Old drafts hold ``grid_size_m: null``; the new field is non-optional.
+        pytest.param(
+            {"grid_method": "metric_regular", "grid_size_m": None},
+            None,
+            {"method": "metric_regular", "grid_size_m": 100.0},
+            id="null_grain_is_the_default",
+        ),
+        # ``active_grid_name`` was carried-but-unused off-canonical; the strict
+        # metric variant would reject it, so the migration drops it.
+        pytest.param(
+            {"grid_method": "metric_regular", "active_grid_name": "g1_mollweide_100m"},
+            None,
+            {"method": "metric_regular"},
+            id="orphan_lattice_name_dropped",
+        ),
+        pytest.param(
+            {"grid_method": "canonical", "round_value": False},
+            {"method": "metric_regular", "grid_size_m": 150.0},
+            {"method": "metric_regular", "grid_size_m": 150.0},
+            id="existing_aggregation_wins",
+        ),
+    ],
+)
+def test_an_old_draft_heals(
+    population: dict[str, Any],
+    aggregation: dict[str, Any] | None,
+    healed: dict[str, Any],
+) -> None:
+    draft = _old_shaped_draft(population)
+    if aggregation is not None:
+        draft["aggregation"] = aggregation
     config = ProjectConfig.model_validate(normalize_draft(draft))
-    assert config.aggregation.method == "metric_regular"
-    assert config.aggregation.grid_size_m == 150.0
+    assert config.aggregation.model_dump().items() >= healed.items()
+    assert set(config.population.model_dump()) == {"round_value", "threshold"}
 
 
 def test_snapshot_json_is_migrated_without_being_rewritten() -> None:

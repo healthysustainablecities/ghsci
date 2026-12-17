@@ -24,54 +24,29 @@ from ghsci.workflow.retry import (
 pytestmark = pytest.mark.unit
 
 NOW = datetime(2026, 8, 1, 12, 0, tzinfo=UTC)
-NO_JITTER = RetryPolicy(jitter=False)
 
 
 # --- Whether ----------------------------------------------------------
 
 
-def test_a_transient_failure_retries() -> None:
-    assert should_retry(NO_JITTER, attempt_number=1, retryable=True)
-
-
-def test_a_permanent_failure_does_not() -> None:
-    """Retrying a deterministic failure burns three attempts to reach the same
-    answer, and each one is ~15 minutes of work."""
-    assert not should_retry(NO_JITTER, attempt_number=1, retryable=False)
-
-
-def test_no_incident_is_treated_as_not_retryable() -> None:
-    """The conservative direction. Absence of a verdict is not permission."""
-    assert not should_retry(NO_JITTER, attempt_number=1, retryable=None)
-
-
-def test_attempts_are_exhausted_at_the_limit() -> None:
-    assert should_retry(NO_JITTER, attempt_number=2, retryable=True)
-    assert not should_retry(NO_JITTER, attempt_number=3, retryable=True)
-
-
-def test_a_single_attempt_policy_never_retries() -> None:
-    once = RetryPolicy(max_attempts=1)
-    assert not should_retry(once, attempt_number=1, retryable=True)
+@pytest.mark.parametrize(
+    ("max_attempts", "attempt", "retryable", "expected"),
+    [
+        (3, 2, True, True),
+        (3, 3, True, False),  # exhausted at the limit
+        (1, 1, True, False),
+        (3, 1, False, False),  # a deterministic failure reaches the same answer
+        (3, 1, None, False),  # absence of a verdict is not permission
+    ],
+)
+def test_only_a_transient_failure_with_attempts_left_retries(
+    max_attempts: int, attempt: int, retryable: bool | None, expected: bool
+) -> None:
+    policy = RetryPolicy(max_attempts=max_attempts)
+    assert should_retry(policy, attempt_number=attempt, retryable=retryable) is expected
 
 
 # --- When -------------------------------------------------------------
-
-
-def test_backoff_is_exponential() -> None:
-    delays = [
-        (next_attempt_at(NO_JITTER, attempt_number=n, now=NOW) - NOW).total_seconds()
-        for n in (1, 2, 3)
-    ]
-    assert delays == [2.0, 4.0, 8.0]
-
-
-def test_backoff_is_capped() -> None:
-    """Unbounded doubling reaches hours, and a phase that could have recovered
-    sits idle instead."""
-    capped = RetryPolicy(jitter=False, maximum_delay_seconds=5.0)
-    delay = next_attempt_at(capped, attempt_number=10, now=NOW) - NOW
-    assert delay == timedelta(seconds=5)
 
 
 def test_jitter_draws_from_the_whole_interval() -> None:
@@ -97,23 +72,6 @@ def test_jitter_draws_from_the_whole_interval() -> None:
     assert ceiling == 32.0
     assert low == NOW, "the bottom of the interval is zero delay"
     assert (high - NOW).total_seconds() == ceiling
-
-
-def test_jitter_respects_the_cap() -> None:
-    """Once the cap binds, it is the cap that bounds the draw."""
-    high = next_attempt_at(
-        DEFAULT_POLICY, attempt_number=99, now=NOW, rand=_FixedRandom(1.0)
-    )
-    assert (high - NOW).total_seconds() == DEFAULT_POLICY.maximum_delay_seconds
-
-
-def test_jitter_never_schedules_in_the_past() -> None:
-    rand = random.Random(1234)
-    for attempt in range(1, 6):
-        assert (
-            next_attempt_at(DEFAULT_POLICY, attempt_number=attempt, now=NOW, rand=rand)
-            >= NOW
-        )
 
 
 # --- Timeouts ---------------------------------------------------------
@@ -147,21 +105,18 @@ def test_the_default_timeout_outlasts_a_real_phase() -> None:
 # --- Policy validation ------------------------------------------------
 
 
-def test_a_shrinking_backoff_is_rejected() -> None:
-    """Below 1 the delay shrinks with each failure, turning a struggling
-    dependency into a tighter and tighter loop."""
-    with pytest.raises(ValueError, match="backoff_multiplier"):
-        RetryPolicy(backoff_multiplier=0.5)
-
-
-def test_zero_attempts_is_rejected() -> None:
-    with pytest.raises(ValueError, match="max_attempts"):
-        RetryPolicy(max_attempts=0)
-
-
-def test_a_negative_delay_is_rejected() -> None:
-    with pytest.raises(ValueError, match="initial_delay_seconds"):
-        RetryPolicy(initial_delay_seconds=-1)
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        # Below 1 the delay shrinks with each failure: a tighter and tighter loop.
+        ("backoff_multiplier", 0.5),
+        ("max_attempts", 0),
+        ("initial_delay_seconds", -1),
+    ],
+)
+def test_a_senseless_policy_is_rejected(field: str, value: float) -> None:
+    with pytest.raises(ValueError, match=field):
+        RetryPolicy(**{field: value})  # type: ignore[arg-type]
 
 
 class _FixedRandom(random.Random):

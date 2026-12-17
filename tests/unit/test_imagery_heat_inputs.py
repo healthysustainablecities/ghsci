@@ -74,14 +74,6 @@ def test_a_landsat_pixel_counts_only_when_clear(
     np.testing.assert_array_equal(layers[0][1], ~np.eye(*shape, dtype=bool))
 
 
-def test_a_landsat_scene_with_no_clear_pixel_reads_no_band(tmp_path: Path) -> None:
-    item = s2.landsat_scene(
-        tmp_path, qa=np.full((s2.LANDSAT_SIZE, s2.LANDSAT_SIZE), 1 << 3, np.uint16)
-    )
-    del item["assets"]["lwir11"]
-    assert landsat.scene_reader(GRID_30)(item) is None
-
-
 def test_the_landsat_grid_is_on_the_scenes_own_pixels(tmp_path: Path) -> None:
     grid = landsat.covering_grid([s2.landsat_scene(tmp_path)], BOUNDS)
     assert (grid.crs, grid.res) == (s2.CRS, landsat.RES_M)

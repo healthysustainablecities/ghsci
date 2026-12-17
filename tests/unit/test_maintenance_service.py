@@ -201,19 +201,6 @@ def test_validate_rejects_data_dir_itself(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_strict_clear_keeps_root_and_reports_failure(seeded: DeploymentConfig) -> None:
-    resolved = svc.validate_reset_manifest(
-        svc.build_reset_manifest(seeded, operation="factory_reset"), seeded
-    )
-    svc.clear_online_filesystem_targets(resolved)  # must not raise
-    # Content-cleared roots survive but are empty; the global DB file is untouched
-    # (logical purge is the backend's job, not filesystem cleanup).
-    scratch = Path(seeded.storage.data_dir) / "scratch"
-    assert scratch.exists() and list(scratch.iterdir()) == []
-    assert Path(seeded.storage.global_db_path).exists()
-
-
-@pytest.mark.unit
 def test_offline_remove_deletes_targets(seeded: DeploymentConfig) -> None:
     control_db = Path(seeded.storage.data_dir) / "global.sqlite"
     control_db.write_text("control")

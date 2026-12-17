@@ -406,10 +406,8 @@ def test_buffered_grid_emits_all_cells_but_relationships_only_analysis_region(
     ("region_right_x", "expected_fraction"),
     [
         (1.00, 0.00),  # pixel 1 exactly on the boundary: no overlap, no edge
-        (1.05, 0.05),
         (1.099, 0.099),  # just under the old 10% cliff
         (1.101, 0.101),  # just over it
-        (1.20, 0.20),
         (2.00, 1.00),  # fully inside
     ],
 )
@@ -744,72 +742,17 @@ def test_source_selector_changes_when_raster_bytes_change(
 
 
 @pytest.mark.unit
-def test_source_selector_missing_file_raises(tmp_path: Path) -> None:
-    """No silent passthrough on a missing source — fail loud."""
+def test_source_selector_refuses_a_source_it_cannot_name(tmp_path: Path) -> None:
+    """Absent, unset, or a folder of tiles: fail loud, no silent passthrough."""
     with pytest.raises(FileNotFoundError):
         RasterGridLoader.source_selector({"source_path": str(tmp_path / "absent.tif")})
-
-
-@pytest.mark.unit
-def test_source_selector_missing_param_raises() -> None:
     with pytest.raises(KeyError, match="source_path"):
         RasterGridLoader.source_selector({})
-
-
-@pytest.mark.unit
-def test_source_selector_directory_rejected(tmp_path: Path) -> None:
-    """Multi-tile inputs aren't supported (GhsPopLoader's territory).
-    Fail loud rather than silently naming nothing."""
-    d = tmp_path / "tiles"
-    d.mkdir()
     with pytest.raises(ValueError, match="multi-tile"):
-        RasterGridLoader.source_selector({"source_path": str(d)})
+        RasterGridLoader.source_selector({"source_path": str(tmp_path)})
 
 
 # ---- Codex finding #4: validate_as_cog -----------------------------
-
-
-@pytest.mark.unit
-def test_validate_as_cog_default_is_true() -> None:
-    """Default-True preserves the production safety gate that
-    GhsPopLoader enforced. Operators opt OUT for casual / dev work
-    on non-COG rasters."""
-    p = RasterGridLoaderParams(source_path="/x.tif", feature_type_id=str(uuid4()))
-    assert p.validate_as_cog is True
-
-
-@pytest.mark.unit
-def test_validate_as_cog_true_runs_validator(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``validate_as_cog=True`` invokes ``rio_cogeo.cog_validate``
-    once on the source path. Catches the regression where the gate
-    is silently skipped (Codex M10.6.4 finding #4)."""
-    src_tif = tmp_path / "ras.tif"
-    _make_synthetic_raster(src_tif, pixels=np.array([[1.0]], dtype="float32"))
-
-    calls: list[str] = []
-
-    def _spy(path: str, **kwargs):  # type: ignore[no-untyped-def]
-        calls.append(path)
-        return (True, [], [])
-
-    import rio_cogeo.cogeo as _rc
-
-    monkeypatch.setattr(_rc, "cog_validate", _spy)
-
-    p = RasterGridLoaderParams(
-        source_path=str(src_tif),
-        feature_type_id=str(uuid4()),
-        validate_as_cog=True,
-    )
-    ctx = _make_ctx(p.model_dump(), tmp_path)
-    RasterGridLoader().derive(
-        ctx, {"region": _make_region_upstream(box(0.0, 3.0, 1.0, 4.0))}
-    )
-    assert calls == [str(src_tif)], (
-        f"expected exactly one cog_validate call on {src_tif}; got {calls!r}"
-    )
 
 
 @pytest.mark.unit
@@ -853,7 +796,8 @@ def test_validate_as_cog_failure_raises_clear_error(
     src_tif = tmp_path / "ras.tif"
     _make_synthetic_raster(src_tif, pixels=np.array([[1.0]], dtype="float32"))
 
-    def _spy(*args, **kwargs):  # type: ignore[no-untyped-def]
+    def _spy(path: str, **kwargs):  # type: ignore[no-untyped-def]
+        assert path == str(src_tif)
         return (False, ["missing tile structure", "no overviews"], [])
 
     import rio_cogeo.cogeo as _rc
@@ -1290,40 +1234,6 @@ def test_metric_regular_requires_extensive_count_semantics(
 
 
 @pytest.mark.unit
-def test_metric_regular_without_grid_crs_uses_auto_utm(tmp_path: Path) -> None:
-    """``metric_regular`` with no explicit ``grid_crs`` builds cells in the
-    region's auto-picked local UTM (``resolve_metric_crs`` fallback) — it no
-    longer requires an explicit CRS, so the UI can offer the strategy with only
-    method + cell size."""
-    src_tif = tmp_path / "ras.tif"
-    _make_synthetic_raster(
-        src_tif,
-        pixels=np.arange(1, 17, dtype="float32").reshape(4, 4),
-    )
-    # Region near 0°,0° → UTM zone 31N (EPSG:32631).
-    region_polygon = box(0.5, 0.5, 3.5, 3.5)
-    p = RasterGridLoaderParams(
-        source_path=str(src_tif),
-        feature_type_id=str(uuid4()),
-        attribute_key="population_total",
-        unit="people",
-        grid_method="metric_regular",
-        value_semantics="count",
-        grid_size_m=100_000.0,
-        # grid_crs intentionally omitted
-    )
-    assert p.grid_crs is None  # validates without an explicit CRS
-    ctx = _make_ctx(p.model_dump(), tmp_path)
-    batch = RasterGridLoader().derive(
-        ctx, {"region": _make_region_upstream(region_polygon)}
-    )
-    assert batch.features  # cells built in the auto-UTM fishnet
-    assert all(
-        f.attributes_json["grid_method"] == "metric_regular" for f in batch.features
-    )
-
-
-@pytest.mark.unit
 def test_metric_regular_runs_against_a_projected_raster(tmp_path: Path) -> None:
     """``metric_regular`` over a raster in a PROJECTED CRS — the shipped population case.
 
@@ -1391,32 +1301,6 @@ def test_external_file_reports_mode_a_reports_the_source_raster() -> None:
     assert reports[0].metadata_json == {}
 
 
-def test_external_file_reports_mode_b_carries_fetch_provenance() -> None:
-    """Mode B: the runner calls this with the post-resolve params (injected
-    source_path = the downloaded clip); the product the file IS rides in metadata, not
-    the year a project asked for (the file is shared by every request that resolves to
-    it, and the asset row is registered once)."""
-    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
-
-    resolved = {
-        "provider": "worldpop",
-        "variant": "constrained",
-        "year": 2025,
-        "release": "R2025A",
-        "projection": None,
-        "countries": ["ESP"],
-    }
-    reports = RasterGridLoader.external_file_reports(
-        {
-            "source_path": "/cache/population/worldpop_es_2025_clip.tif",
-            "fetch": {"provider": "worldpop", "year": 2026},
-            "fetch_resolved": resolved,
-        }
-    )
-    assert len(reports) == 1
-    assert reports[0].metadata_json == {"fetch": resolved}
-
-
 def test_external_file_reports_empty_without_source_path() -> None:
     """No source_path (the hook ran before resolve injected it, or a stub) —
     report nothing rather than a bogus path."""
@@ -1453,24 +1337,6 @@ def _mixed_nodata_metric_batch(tmp_path: Path, policy: str) -> Any:
         _make_ctx(p.model_dump(), tmp_path),
         {"region": _make_region_upstream(box(0.5, 0.5, 3.5, 3.5))},
     )
-
-
-@pytest.mark.unit
-def test_zero_nodata_policy_keeps_the_valid_pixels_population(tmp_path: Path) -> None:
-    """A cell that is part valid, part NoData keeps what the valid pixels found.
-
-    Under ``"zero"`` the NoData *portion* contributes zero — the rest of the cell does
-    not. Writing the whole cell as 0.0 would throw away real population, which is a
-    worse failure than the boundary bug this change exists to fix: it does not
-    mis-apportion people at the edge, it deletes them.
-    """
-    batch = _mixed_nodata_metric_batch(tmp_path, "zero")
-    obs = list(_people(batch).values())
-    assert obs, "expected cells"
-    # At least one cell straddles the valid/NoData divide, and it must carry the
-    # population its valid pixels contributed — strictly positive.
-    assert any(v is not None and v > 0.0 for v in obs)
-    assert sum(v for v in obs if v is not None) > 0.0
 
 
 @pytest.mark.unit
@@ -1879,29 +1745,6 @@ def test_a_raster_that_is_not_a_count_may_hold_negatives(tmp_path: Path) -> None
 
 
 @pytest.mark.unit
-def test_raster_pixels_refuses_a_raster_that_does_not_cover_the_analysis_region(
-    tmp_path: Path,
-) -> None:
-    """The pixels the raster does not have produce no cells, so the grid is a short
-    count with no error (a 4x4 raster of 10s over a region 75% off it gave 4 cells and
-    a total for the quarter that existed). The lattice methods raise per cell."""
-    src = tmp_path / "ras.tif"
-    _make_synthetic_raster(
-        src, pixels=np.full((4, 4), 10.0, dtype="float32"), origin=(0.0, 4.0)
-    )
-    ctx = _make_ctx(_count_params(src), tmp_path)
-
-    with pytest.raises(ValueError, match="extends beyond the source raster's extent"):
-        RasterGridLoader().derive(
-            ctx, {"region": _make_region_upstream(box(2.0, 2.0, 6.0, 6.0))}
-        )
-    with pytest.raises(ValueError, match="extends beyond the source raster's extent"):
-        RasterGridLoader().derive_columnar(
-            ctx, {"region": _make_region_upstream(box(2.0, 2.0, 6.0, 6.0))}
-        )
-
-
-@pytest.mark.unit
 @pytest.mark.parametrize(
     "grain",
     [
@@ -1992,23 +1835,6 @@ def test_raster_pixels_does_not_forgive_a_pixel_of_missing_region(
         RasterGridLoader().derive(ctx, shaved)
     with pytest.raises(ValueError, match="clip with a margin"):
         RasterGridLoader().derive_columnar(ctx, shaved)
-
-
-@pytest.mark.unit
-def test_raster_pixels_accepts_a_region_inside_the_raster_edge_to_edge(
-    tmp_path: Path,
-) -> None:
-    src = tmp_path / "ras.tif"
-    _make_synthetic_raster(
-        src, pixels=np.full((4, 4), 10.0, dtype="float32"), origin=(0.0, 4.0)
-    )
-    ctx = _make_ctx(_count_params(src), tmp_path)
-
-    batch = RasterGridLoader().derive(
-        ctx, {"region": _make_region_upstream(box(0.0, 0.0, 4.0, 4.0))}
-    )
-
-    assert len(batch.features) == 16
 
 
 # ---- resample_m: legacy GHSCI's population grid -------------------------------

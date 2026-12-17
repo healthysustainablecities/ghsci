@@ -43,38 +43,20 @@ def _request(*, phase_key: str | None, tracked: bool, backend: str | None) -> An
 
 
 @pytest.mark.parametrize(
-    ("phase_key", "backend", "locked"),
+    ("phase_key", "tracked", "backend", "locked"),
     [
-        ("data_preparation", "duckdb", True),
-        ("indicator_computation", "duckdb", True),
-        ("data_preparation", "postgres", True),
-        ("indicator_computation", "postgres", False),
+        ("data_preparation", True, "duckdb", True),
+        ("indicator_computation", True, "duckdb", True),
+        ("data_preparation", True, "postgres", True),
+        ("indicator_computation", True, "postgres", False),
+        ("data_preparation", False, "duckdb", False),  # runs in this process
+        (None, True, "duckdb", False),  # nothing runs
+        ("indicator_computation", True, None, True),  # unknown engine
     ],
 )
 def test_a_worker_locks_reads_only_where_the_engine_needs_it(
-    phase_key: str, backend: str, locked: bool
+    phase_key: str | None, tracked: bool, backend: str | None, locked: bool
 ) -> None:
-    request = _request(phase_key=phase_key, tracked=True, backend=backend)
+    request = _request(phase_key=phase_key, tracked=tracked, backend=backend)
 
     assert project_db_locked(request, uuid4()) is locked
-
-
-def test_an_in_process_phase_never_locks_reads() -> None:
-    request = _request(phase_key="data_preparation", tracked=False, backend="duckdb")
-
-    assert project_db_locked(request, uuid4()) is False
-
-
-def test_nothing_running_never_locks_reads() -> None:
-    assert (
-        project_db_locked(
-            _request(phase_key=None, tracked=True, backend="duckdb"), uuid4()
-        )
-        is False
-    )
-
-
-def test_an_unknown_engine_keeps_the_lock() -> None:
-    request = _request(phase_key="indicator_computation", tracked=True, backend=None)
-
-    assert project_db_locked(request, uuid4()) is True

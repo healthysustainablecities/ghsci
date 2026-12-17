@@ -152,13 +152,16 @@ def test_activation_writes_the_sentinel_then_mirrors_the_marker(
     deployment: DeploymentConfig, tmp_path: Path
 ) -> None:
     owner = _admin(deployment)
-    _project(deployment, owner_id=owner)
+    project_id = _project(deployment, owner_id=owner)
 
     report = _run(deployment, tmp_path)
 
     assert report.ok, report.render()
     sentinel = Path(deployment.auth.sentinel_path)
     assert sentinel.is_file()
+    # The ownership snapshot records the pre-activation map.
+    doc = json.loads((tmp_path / "ownership.json").read_text())
+    assert doc["projects"] == [{"id": project_id, "owner_id": owner}]
 
     from ghsci.storage.sqlite.auth_store import AuthStore
 
@@ -168,18 +171,6 @@ def test_activation_writes_the_sentinel_then_mirrors_the_marker(
             assert repo.get_meta(META_ACTIVATION) is not None
     finally:
         store.close()
-
-
-def test_the_ownership_snapshot_records_the_pre_activation_map(
-    deployment: DeploymentConfig, tmp_path: Path
-) -> None:
-    owner = _admin(deployment)
-    project_id = _project(deployment, owner_id=owner)
-
-    _run(deployment, tmp_path)
-
-    doc = json.loads((tmp_path / "ownership.json").read_text())
-    assert doc["projects"] == [{"id": project_id, "owner_id": owner}]
 
 
 def test_dry_run_validates_and_writes_nothing(

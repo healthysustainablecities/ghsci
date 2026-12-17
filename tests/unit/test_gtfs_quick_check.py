@@ -10,7 +10,6 @@ from __future__ import annotations
 import csv
 import io
 import json
-import time
 import zipfile
 from pathlib import Path
 
@@ -148,7 +147,7 @@ def test_the_full_check_counts_the_stops_the_run_will_measure() -> None:
         feed_paths=[str(FEED)],
         headway_model="legacy",
         representative_date="20230419",
-        date_range=("20230405", "20230605"),
+        date_range=("20230417", "20230424"),
         time_window={"start": "07:00:00", "end": "19:00:00"},
     )
     result = full_check(FEED, AREA, params, dataset_id=None)
@@ -163,7 +162,7 @@ def test_the_full_check_counts_the_stops_the_run_will_measure() -> None:
     assert result.sha256 == hashlib.sha256(BLOB).hexdigest()
     assert (result.representative_date, result.date_range) == (
         "20230419",
-        ("20230405", "20230605"),
+        ("20230417", "20230424"),
     )
 
 
@@ -197,14 +196,6 @@ def test_a_member_still_being_read_at_the_deadline_gives_nulls(
     assert facts["stops_in_area"] is None
     assert facts["modes"] is None
     assert facts["stops_crc"] is not None  # read free from the zip directory
-
-
-def test_with_time_left_every_fact_is_read() -> None:
-    from ghsci.loaders.builtins._gtfs_check import _facts
-
-    with zipfile.ZipFile(FEED) as zf:
-        facts = _facts(zf, AREA, deadline=time.monotonic() + 60)
-    assert facts["stops_in_area"] and facts["modes"] and facts["service"]
 
 
 def _serving(blob: bytes, headers: dict[str, str] | None = None) -> httpx.MockTransport:

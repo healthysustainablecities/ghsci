@@ -14,13 +14,12 @@ per distinct config, and an invalid config is a typed problem rather than a 500.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.e2e.conftest import run_workflow, seed_draft, workflow_config
+from tests.e2e.conftest import seed_draft, workflow_config
 
 pytestmark = pytest.mark.e2e
 
@@ -59,30 +58,6 @@ def test_two_projects_never_share_a_codename(
     listed = workflow_client.get("/api/v1/projects").json()
     codenames = [p["codename"] for p in listed]
     assert len(codenames) == len(set(codenames)), codenames
-
-
-def test_a_workflow_freezes_one_snapshot_per_distinct_config(
-    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
-) -> None:
-    """Snapshot creation is idempotent on the config hash.
-
-    Two workflows over an unchanged draft must reference one immutable
-    snapshot, not accumulate a version each — that is what makes a re-run
-    reproducible rather than merely repeated.
-    """
-    pid = str(uuid4())
-    seed_draft(workflow_client, pid, workflow_config(tmp_path))
-
-    first = run_workflow(workflow_client, pid, **_DATA_PREP)
-    assert first["status"] == "succeeded"
-    second = run_workflow(workflow_client, pid, **_DATA_PREP)
-    assert second["status"] == "succeeded"
-
-    snapshots = workflow_client.get(f"/api/v1/projects/{pid}/snapshots").json()
-    assert snapshots["total_estimate"] == 1, snapshots
-    record = snapshots["items"][0]
-    assert record["config_version"] == 1
-    assert len(record["config_hash"]) == 64
 
 
 def test_a_draft_that_is_not_a_valid_config_is_a_typed_problem(

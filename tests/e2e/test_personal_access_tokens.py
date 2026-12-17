@@ -35,7 +35,6 @@ from ghsci.auth.ratelimit import LoginRateLimiter, RequestRateLimiter
 from ghsci.auth.sessions import utcnow
 from ghsci.storage.ids import AuthUserId, ProjectId
 from ghsci.storage.sqlite._serde import to_timestamp_text
-from ghsci.storage.sqlite.repositories.identity import SqliteIdentityRepository
 from tests._support.auth_http import DEFAULT_PASSWORD, enroll_and_verify_totp
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.workflow_plane import make_control_plane
@@ -203,6 +202,12 @@ def test_a_member_confirms_with_their_password_and_sees_the_token_once(
     assert item["id"] == body["id"] and item["name"] == "notebook"
     assert listed.json()["reauthentication"] == "password"
 
+    # Nor is it at rest.
+    for path in world.db.parent.glob(f"{world.db.name}*"):
+        content = path.read_bytes()
+        assert raw.encode() not in content, path
+        assert secret.encode() not in content, path
+
 
 def test_an_administrator_confirms_with_a_recent_authenticator_check(
     world: _World,
@@ -251,27 +256,16 @@ def test_an_account_with_no_password_cannot_confirm_a_new_token(world: _World) -
     assert refused.json()["code"] == "password_required"
 
 
-@pytest.mark.parametrize("days", [0, -5, 366])
-def test_expiry_is_bounded(world: _World, days: int) -> None:
-    refused = _create(world.session(), expires_in_days=days)
-    assert refused.status_code == 400, refused.text
-
-
-def test_expiry_can_be_as_long_as_the_ceiling(world: _World) -> None:
-    body = _create(world.session(), expires_in_days=365).json()
+def test_expiry_is_bounded(world: _World) -> None:
+    session = world.session()
+    for days in (0, -5, 366):
+        refused = _create(session, expires_in_days=days)
+        assert refused.status_code == 400, (days, refused.text)
+    body = _create(session, expires_in_days=365).json()
     lifetime = datetime.fromisoformat(body["expires_at"]) - datetime.fromisoformat(
         body["created_at"]
     )
     assert lifetime == timedelta(days=365)
-
-
-def test_the_raw_token_is_never_at_rest(world: _World) -> None:
-    raw = _token(world.session())
-    secret = raw.rsplit("_", 1)[1]
-    for path in world.db.parent.glob(f"{world.db.name}*"):
-        content = path.read_bytes()
-        assert raw.encode() not in content, path
-        assert secret.encode() not in content, path
 
 
 # --- using ---------------------------------------------------------------
@@ -595,11 +589,3 @@ def test_with_auth_disabled_tokens_are_not_offered_and_the_header_is_ignored(
                 "/api/v1/projects", headers={"Authorization": f"Bearer {bearer}"}
             )
             assert (sent.status_code, sent.json()) == (plain.status_code, plain.json())
-
-
-def test_the_identity_store_holds_the_token_table(world: _World) -> None:
-    """Same database, same port as users and sessions (§3 D1)."""
-
-    with world.app.state.auth_runtime.store.repository() as repo:
-        assert isinstance(repo, SqliteIdentityRepository)
-        assert repo.list_access_tokens(AuthUserId(uuid.UUID(world.member_id))) == []

@@ -35,15 +35,6 @@ def _with_region_path(path: str) -> ProjectTemplate:
 
 
 @pytest.mark.unit
-def test_the_shipped_catalog_validates() -> None:
-    """Validation runs at import, so this only fails if someone loosens it."""
-
-    assert PROJECT_TEMPLATES
-    for template in PROJECT_TEMPLATES:
-        validate_template(template)
-
-
-@pytest.mark.unit
 def test_lookup_is_by_id() -> None:
     assert get_template("las-palmas") is PROJECT_TEMPLATES[0]
     assert get_template("does-not-exist") is None

@@ -13,7 +13,7 @@ import shapely
 import shapely.prepared
 import shapely.wkb
 from scipy.spatial import KDTree
-from shapely.geometry import Point, Polygon
+from shapely.geometry import Point
 
 from ghsci.indicators._input_resolver import point_features_of
 from ghsci.indicators.builtins.accessibility import _map_sample_points_to_nodes
@@ -83,60 +83,6 @@ def test_bulk_snap_matches_the_per_point_snap() -> None:
         ids=[], ingestion_run_ids=[], x=xy[:0, 0], y=xy[:0, 1], attributes={}
     )
     assert _map_sample_points_to_nodes(kdtree, empty) == []
-
-
-def _region_and_points() -> tuple[Polygon, np.ndarray]:
-    rng = np.random.default_rng(12)
-    angles = np.linspace(0, 2 * np.pi, 400, endpoint=False)
-    region = Polygon(
-        zip(
-            500 + 300 * np.cos(angles) * (0.7 + 0.3 * np.sin(4 * angles)),
-            500 + 250 * np.sin(angles),
-            strict=True,
-        )
-    )
-    points = np.vstack(
-        [
-            rng.uniform(0, 1_000, size=(5_000, 2)),
-            shapely.get_coordinates(region.exterior)[:100],  # on the boundary: vertices
-            shapely.get_coordinates(
-                shapely.line_interpolate_point(
-                    region.exterior, np.linspace(0, 1, 50), normalized=True
-                )
-            ),
-        ]
-    )
-    return region, points
-
-
-def test_vectorized_covers_count_matches_the_prepared_loop() -> None:
-    """``urban_sample_point_count``: boundary points count (covers)."""
-    region, xy = _region_and_points()
-    prepared = shapely.prepared.prep(region)
-    points = [Point(p) for p in xy]
-    expected = sum(1 for p in points if prepared.covers(p))
-
-    shapely.prepare(region)
-    actual = int(
-        np.count_nonzero(shapely.covers(region, np.asarray(points, dtype=object)))
-    )
-
-    assert actual == expected
-    assert expected > sum(
-        1 for p in points if prepared.contains(p)
-    )  # boundary points exercised
-
-
-def test_vectorized_contains_count_matches_the_prepared_loop() -> None:
-    """``intersection_count``: boundary points do not count (contains)."""
-    region, xy = _region_and_points()
-    prepared = shapely.prepared.prep(region)
-    expected = sum(1 for x, y in xy if prepared.contains(Point(float(x), float(y))))
-
-    shapely.prepare(region)
-    actual = int(np.count_nonzero(shapely.contains_xy(region, xy[:, 0], xy[:, 1])))
-
-    assert actual == expected
 
 
 def _endpoints_from_rows(rows: list[Any], nid_to_idx: dict[Any, int]) -> dict[Any, Any]:

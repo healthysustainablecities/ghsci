@@ -95,70 +95,36 @@ def _owner(manager: StorageManager, project_id: str) -> str | None:
     raise AssertionError(project_id)
 
 
-def test_the_upload_moves_into_the_destination_root(
+def test_a_transfer_moves_the_upload_the_draft_and_the_owner(
     deployment: DeploymentConfig, manager: StorageManager
 ) -> None:
+    """Without the draft rewrite the project is transferred and instantly
+    broken: its config names a file outside the new owner's sandbox. The
+    idempotency key is what makes a client timeout safe: retrying must not start
+    a second operation over the same files."""
+
     project_id, boundary = _project_with_upload(deployment, manager, ALICE)
+    service = _service(deployment, manager)
 
-    _service(deployment, manager).transfer(
-        project_id, dst_owner_id=BOB, idempotency_key="k1"
-    )
-
-    bob_root = Path(user_uploads_root(deployment.storage.uploads_dir, BOB))
-    assert (
-        bob_root / "projects" / project_id / "boundary.gpkg"
-    ).read_bytes() == boundary.read_bytes()
-    # Copied, never moved: a crash after a delete would destroy data nothing
-    # else holds, and the source is reclaimed by a separate sweep.
-    assert boundary.exists()
-
-
-def test_the_draft_points_at_the_new_path(
-    deployment: DeploymentConfig, manager: StorageManager
-) -> None:
-    """Without this the project is transferred and instantly broken: its config
-    names a file outside the new owner's sandbox."""
-
-    project_id, _ = _project_with_upload(deployment, manager, ALICE)
-
-    _service(deployment, manager).transfer(
-        project_id, dst_owner_id=BOB, idempotency_key="k1"
-    )
-
-    draft = manager.open_control_plane().project_config.get_draft(uuid.UUID(project_id))
-    assert draft is not None
-    path = draft["region"]["path"]
-    assert str(user_uploads_root(deployment.storage.uploads_dir, BOB)) in path
-    assert Path(path).exists()
-
-
-def test_the_new_owner_owns_the_project_afterwards(
-    deployment: DeploymentConfig, manager: StorageManager
-) -> None:
-    project_id, _ = _project_with_upload(deployment, manager, ALICE)
-
-    operation = _service(deployment, manager).transfer(
-        project_id, dst_owner_id=BOB, idempotency_key="k1"
-    )
+    operation = service.transfer(project_id, dst_owner_id=BOB, idempotency_key="k1")
 
     assert operation.state == "done"
     assert _owner(manager, project_id) == BOB
+    bob_root = Path(user_uploads_root(deployment.storage.uploads_dir, BOB))
+    moved = bob_root / "projects" / project_id / "boundary.gpkg"
+    assert moved.read_bytes() == boundary.read_bytes()
+    # Copied, never moved: a crash after a delete would destroy data nothing
+    # else holds, and the source is reclaimed by a separate sweep.
+    assert boundary.exists()
+    draft = manager.open_control_plane().project_config.get_draft(uuid.UUID(project_id))
+    assert draft is not None
+    path = draft["region"]["path"]
+    assert str(bob_root) in path
+    assert Path(path).exists()
 
-
-def test_a_retry_resumes_the_same_operation(
-    deployment: DeploymentConfig, manager: StorageManager
-) -> None:
-    """The idempotency key is what makes a client timeout safe: retrying must
-    not start a second operation over the same files."""
-
-    project_id, _ = _project_with_upload(deployment, manager, ALICE)
-    service = _service(deployment, manager)
-
-    first = service.transfer(project_id, dst_owner_id=BOB, idempotency_key="k1")
-    second = service.transfer(project_id, dst_owner_id=BOB, idempotency_key="k1")
-
-    assert first.id == second.id
-    assert second.state == "done"
+    again = service.transfer(project_id, dst_owner_id=BOB, idempotency_key="k1")
+    assert again.id == operation.id
+    assert again.state == "done"
 
 
 def test_an_interrupted_transfer_resumes_rather_than_restarting(

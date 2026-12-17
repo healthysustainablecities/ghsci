@@ -128,65 +128,37 @@ describe('project readiness', () => {
 		});
 	});
 
-	it('accepts an explicit {start,end} analysis window, not just a preset name', () => {
-		// Regression: the readiness check used a bare `typeof === 'string'` test, so an
-		// explicit band (an OBJECT) read as "unset" and flagged EVERY GTFS feed as
-		// "needs attention" the moment an operator used a non-preset window.
+	// The explicit band is a regression: the check was a bare `typeof === 'string'`,
+	// so an OBJECT read as unset and flagged every feed that used one.
+	it.each([
+		[
+			'an explicit {start,end} window',
+			{
+				source_path: '/feeds/guaguas.zip',
+				representative_date: '20260618',
+				time_window: { start: '06:30:00', end: '20:00:00' }
+			}
+		],
+		[
+			'no time_window: the backend defaults it',
+			{ source_path: '/feeds/a.zip', representative_date: '20260618' }
+		],
+		[
+			'no stated days: they are picked at apply',
+			{ fetch: { provider: 'mobilitydatabase', feed_id: 'mdb-2666' } }
+		]
+	])('a timetable is complete with %s', (_, params) => {
 		const config = baseConfig();
 		config.sources.gtfs = [
 			{
 				loader: 'gtfs_loader',
 				preset: null,
-				params: {
-					source_path: '/feeds/guaguas.zip',
-					representative_date: '20260618',
-					time_window: { start: '06:30:00', end: '20:00:00' }
-				},
+				params,
 				metadata: {
 					title: 'Transit',
 					attribution: 'Transit',
 					license: 'custom',
 					citations: ['Transit']
-				}
-			}
-		];
-		const readiness = getProjectReadiness(config);
-		expect(warnings(readiness).map((section) => section.slug)).not.toContain('gtfs');
-	});
-
-	it('does not flag a feed that omits time_window — the backend defaults it', () => {
-		// F3: omitting the key is a VALID config (weekday_am_peak). Flagging it produced a
-		// warning about a window the editor was displaying at the same time.
-		const config = baseConfig();
-		config.sources.gtfs = [
-			{
-				loader: 'gtfs_loader',
-				preset: null,
-				params: { source_path: '/feeds/a.zip', representative_date: '20260618' },
-				metadata: {
-					title: 'Transit',
-					attribution: 'Transit',
-					license: 'custom',
-					citations: ['Transit']
-				}
-			}
-		];
-		const readiness = getProjectReadiness(config);
-		expect(warnings(readiness).map((section) => section.slug)).not.toContain('gtfs');
-	});
-
-	it('a timetable with no stated days is complete: they are picked from it at apply', () => {
-		const config = baseConfig();
-		config.sources.gtfs = [
-			{
-				loader: 'gtfs_loader',
-				preset: null,
-				params: { fetch: { provider: 'mobilitydatabase', feed_id: 'mdb-2666' } },
-				metadata: {
-					title: 'ATM',
-					attribution: 'ATM',
-					license: 'Unknown',
-					citations: ['https://mobilitydatabase.org/feeds/gtfs/mdb-2666']
 				}
 			}
 		];
@@ -216,12 +188,6 @@ describe('project readiness', () => {
 			preset: 'ghs_pop_2023a',
 			params: { source_path: 'uploads/turin.tif' }
 		};
-		expect(getProjectReadiness(config).missingRequired).toEqual([]);
-	});
-
-	it('a download population preset needs nothing more', () => {
-		const config = baseConfig();
-		config.region = { kind: 'bounds', bbox: [7.6, 45.0, 7.7, 45.1] };
 		expect(getProjectReadiness(config).missingRequired).toEqual([]);
 	});
 

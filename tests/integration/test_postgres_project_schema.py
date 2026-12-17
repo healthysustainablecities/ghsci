@@ -29,8 +29,6 @@ from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
 _MIGRATIONS = (
     Path(__file__).resolve().parents[2] / "src/ghsci_server/storage_postgres/migrations"
 )
-_GLOBAL_DDL = _MIGRATIONS / "0001_orchestration.sql"
-_PROJECT_DDL = _MIGRATIONS / "0002_project.sql"
 
 # Every migration, in the adapter's own order — not just the two that create
 # the tiers. This file asserts what the schema IS, and the schema is the end
