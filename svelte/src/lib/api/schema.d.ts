@@ -419,6 +419,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/invites/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Invites
+         * @description Approve a list of addresses: one member invitation each, no mail (§4.5).
+         *
+         *     The colleague signs in with Google or GitHub under the address and the
+         *     callback redeems the invitation by verified email; the raw token is
+         *     discarded, and Resend mints a link for anyone who needs one. A live
+         *     invitation is never touched — extending a member one would need a rotation
+         *     that kills a link already sent, and an admin or recovery one must not be
+         *     downgraded. One outcome per distinct address, in the order sent.
+         */
+        post: operations["approve_invites"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/invites/{invite_id}/resend": {
         parameters: {
             query?: never;
@@ -2821,6 +2848,33 @@ export interface components {
             last_failed_phase_run_id?: string | null;
             /** Last Failed Phase */
             last_failed_phase?: string | null;
+        };
+        /** ApprovalOutcome */
+        ApprovalOutcome: {
+            /** Email */
+            email: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "approved" | "already_member" | "already_approved" | "conflicting_invitation" | "domain_not_allowed" | "invalid" | "rate_limited";
+            /** Expires At */
+            expires_at?: string | null;
+        };
+        /** ApprovalsCreate */
+        ApprovalsCreate: {
+            /** Emails */
+            emails: string[];
+            /**
+             * Expires In Days
+             * @default 30
+             */
+            expires_in_days: number;
+        };
+        /** ApprovalsResult */
+        ApprovalsResult: {
+            /** Items */
+            items: components["schemas"]["ApprovalOutcome"][];
         };
         /** AreaIndicator */
         AreaIndicator: {
@@ -6994,6 +7048,36 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    approve_invites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalsCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalsResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             default: components["responses"]["Problem"];
         };
     };
