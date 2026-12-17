@@ -47,6 +47,9 @@
 	let statistic = $state<Statistic>('share_within');
 	let unit = $state('region');
 	let answer = $state<Answer | null>(null);
+	// The last view that came back: the controls are drawn from it, so a request
+	// that answers "not computed" (409) leaves the way back to the published one.
+	let lastView = $state<AccessView | null>(null);
 	let failed = $state(false);
 	let loading = $state(true);
 
@@ -67,7 +70,10 @@
 		(result) => {
 			loading = false;
 			failed = 'error' in result;
-			if ('ok' in result) answer = result.ok;
+			if ('ok' in result) {
+				answer = result.ok;
+				if (result.ok.view) lastView = result.ok.view;
+			}
 		}
 	);
 	$effect(() => {
@@ -76,7 +82,9 @@
 	});
 	$effect(() => () => loader.dispose());
 
-	const view = $derived(answer?.view ?? null);
+	const view = $derived(lastView);
+	/** The latest answer's figures; null when it was "not computed". */
+	const figures = $derived(answer?.view ?? null);
 	// The controls start at the published method.
 	$effect(() => {
 		if (!view || threshold != null) return;
@@ -108,9 +116,9 @@
 		<Skeleton class="h-16 w-full" />
 	{:else if failed && !answer}
 		<p class="text-destructive">{m.access_view_failed()}</p>
-	{:else if answer && !view}
+	{:else if !view}
 		<p class="text-muted-foreground">{m.access_view_not_computed()}</p>
-	{:else if view}
+	{:else}
 		{#if view.views_available}
 			<Segmented
 				label={m.access_view_method()}
@@ -179,7 +187,7 @@
 		{/if}
 
 		<div class="flex items-center gap-2">
-			{#if view.exploratory}
+			{#if figures?.exploratory}
 				<Badge variant="outline">{m.access_view_exploratory()}</Badge>
 			{/if}
 			{#if loading}
@@ -189,15 +197,20 @@
 				<span class="text-destructive">{m.access_view_failed()}</span>
 			{/if}
 		</div>
+		{#if !figures}
+			<p class="text-muted-foreground">{m.access_view_not_computed()}</p>
+		{/if}
 		<ul class="max-h-40 space-y-0.5 overflow-auto" aria-busy={loading}>
-			{#each view.groups as group (group.feature_id)}
+			{#each figures?.groups ?? [] as group (group.feature_id)}
 				<li class="flex justify-between gap-2">
 					<span class="truncate">{group.name ?? m.access_view_unit_city()}</span>
 					<span class="font-medium tabular-nums">{format(group.value)}</span>
 				</li>
 			{/each}
 		</ul>
-		{#if answer?.query.unit === 'region' && basisNote}
+		{#if !figures}
+			<!-- no figures, nothing to qualify -->
+		{:else if answer?.query.unit === 'region' && basisNote}
 			<p class="text-muted-foreground">{basisNote}</p>
 		{:else if answer?.query.unit?.startsWith('area:')}
 			<p class="text-muted-foreground">{m.access_view_area_note()}</p>

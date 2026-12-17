@@ -72,10 +72,8 @@
 	);
 
 	function toggleCategory(layer: VisibleLayer, id: string, on: boolean) {
-		const hidden = new Set(layer.hiddenCategories);
-		if (on) hidden.delete(id);
-		else hidden.add(id);
-		layer.hiddenCategories = [...hidden];
+		const others = (layer.hiddenCategories ?? []).filter((hidden) => hidden !== id);
+		layer.hiddenCategories = on ? others : [...others, id];
 	}
 
 	/** What hides a surface that is on, in words; '' when it shows or is a line. */

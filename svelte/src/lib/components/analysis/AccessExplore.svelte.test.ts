@@ -106,3 +106,24 @@ test('an area file: its unit and the note that its figures depend on the file', 
 		.element(page.getByText('Area figures depend on where the uploaded file draws its boundaries.'))
 		.toBeVisible();
 });
+
+test('a 409 in Explore keeps the controls, and Published brings the figures back', async () => {
+	mocks.answer = (q) => (q.statistic === 'median_distance' ? null : view());
+	const thresholds: (number | null)[] = [];
+	render(AccessExplore, {
+		projectId: 'p',
+		accessKey: 'bar',
+		onThreshold: (t: number | null) => thresholds.push(t)
+	});
+	await page.getByRole('radio', { name: 'Explore' }).click();
+	await page.getByRole('combobox', { name: 'Figure' }).selectOptions('median_distance');
+	await expect.element(page.getByText('Run the analysis to explore this access.')).toBeVisible();
+	await expect.element(page.getByRole('combobox', { name: 'Figure' })).toBeVisible();
+	await expect.element(page.getByText('62.5 %')).not.toBeInTheDocument();
+	await page.getByRole('radio', { name: 'Published' }).click();
+	await expect.element(page.getByText('62.5 %')).toBeVisible();
+	await expect
+		.element(page.getByText('Run the analysis to explore this access.'))
+		.not.toBeInTheDocument();
+	expect(thresholds.at(-1)).toBeNull();
+});
