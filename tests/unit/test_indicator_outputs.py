@@ -56,7 +56,7 @@ def test_an_indicator_holds_every_way_of_reading_it() -> None:
         "sp_walkability_index",  # sample point
         "local_walkability",  # map square
         "pop_walkability",  # city, per person
-        "mean_walkability",  # city, simple average
+        "mean_walkability",  # city, simple average (computed, not published)
         "area_pop_walkability",  # custom area, per person
         "area_local_walkability",  # custom area, plain mean of the points
     }

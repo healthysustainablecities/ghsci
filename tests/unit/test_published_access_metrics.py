@@ -16,7 +16,7 @@ from ghsci.indicators.builtins.destinations import (
 )
 from ghsci.indicators.metrics import published_metrics
 
-KEYS = [d.key for d in ROUTED] + ["pt_any"]
+KEYS = [d.key for d in ROUTED if d.published] + ["pt_any"]
 
 
 def _grains(key: str, **kw: object) -> dict[str, object]:
@@ -49,3 +49,28 @@ def test_mixed_support_is_stated_on_the_city_figure() -> None:
     assert grains["region"].basis_note == BASIS_NOTES["mixed_support"]
     assert grains["grid_cell"].basis_note != BASIS_NOTES["mixed_support"]
     assert _grains("bar")["region"].basis_note != BASIS_NOTES["mixed_support"]
+
+
+@pytest.mark.unit
+def test_duplicate_cards_are_hidden_but_still_computed() -> None:
+    from ghsci.indicators.registry import indicator_registry
+
+    hidden = {
+        "mean_walkability",
+        "mean_daily_living",
+        "mean_nh_pop_density",
+        "mean_nh_intersection_density",
+        grid_distance_slug("pt_osm_any"),
+        grid_distance_slug("pt_gtfs_any"),
+        access_share_slug("pt_osm_any"),
+        access_share_slug("pt_gtfs_any"),
+    }
+    shown = {g.slug for m in published_metrics() for g in m.grains}
+    assert not hidden & shown
+    registered = {s.slug for s in indicator_registry.all_specs()}
+    assert hidden <= registered
+    assert {
+        grid_distance_slug("pt_any"),
+        grid_distance_slug("pt_gtfs_freq_20"),
+        grid_distance_slug("pt_gtfs_freq_30"),
+    } <= shown

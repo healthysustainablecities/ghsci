@@ -74,6 +74,9 @@ class Destination(BaseModel):
     """Set: only the features whose observation of this key is 1 are destinations
     (``ndvi_green``, which ``GreennessLoader`` writes on open spaces). The producers
     then read it, so they are scheduled only in a project that produces it."""
+    published: bool = True
+    """False: computed (``pt_any`` and the legacy downloads read it) but with no card of
+    its own, because another card already tells the same story."""
     access: Access
     """The destination's access family (distance, scores, grid and regional shares)."""
 
@@ -102,8 +105,15 @@ def access_share_slug(key: str) -> str:
     return f"pop_pct_access_500m_{key}_score"
 
 
-def _poi(key: str, criterion: str | None = None, **access: str) -> Destination:
-    return Destination(key=key, criterion=criterion or key, access=Access(**access))
+def _poi(
+    key: str, criterion: str | None = None, published: bool = True, **access: str
+) -> Destination:
+    return Destination(
+        key=key,
+        criterion=criterion or key,
+        published=published,
+        access=Access(**access),
+    )
 
 
 DESTINATIONS: tuple[Destination, ...] = (
@@ -125,6 +135,7 @@ DESTINATIONS: tuple[Destination, ...] = (
     _poi(
         "pt_osm_any",
         criterion="pt_any",
+        published=False,
         phrase="public transport (OSM)",
         label="Access to public transport (mapped stops)",
         summary="Any mapped public transport stop within a 500 m walk.",
@@ -168,6 +179,7 @@ DESTINATIONS: tuple[Destination, ...] = (
         key="pt_gtfs_any",
         type_slug="pt_stop",
         predicate_kind="all",
+        published=False,
         access=Access(
             phrase="transit stop (GTFS)",
             label="Access to timetabled public transport",

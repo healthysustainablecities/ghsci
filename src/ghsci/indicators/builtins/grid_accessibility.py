@@ -866,7 +866,9 @@ def _build_distance(
                 summary=dest.access.summary,
                 unit_label="% with access",
                 grid_unit_label="metres to the nearest",
-            ),
+            )
+            if dest.published
+            else None,
             name=f"Walking distance to the nearest {dest.access.phrase}",
             description=(
                 "Per-cell walking distance in metres from one representative "

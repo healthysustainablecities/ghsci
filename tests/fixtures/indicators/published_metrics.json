@@ -144,54 +144,6 @@
     ]
   },
   {
-    "key": "sp_access_pt_osm_any_score",
-    "label": "Access to public transport (mapped stops)",
-    "summary": "Any mapped public transport stop within a 500 m walk.",
-    "unit_label": "% with access",
-    "topic": "access",
-    "topic_label": "Access to destinations",
-    "grains": [
-      {
-        "grain": "grid_cell",
-        "slug": "grid_distance_pt_osm_any_m",
-        "label": "Map grid",
-        "unit_label": "metres to the nearest",
-        "basis_note": "Measured directly for this area, not averaged from smaller ones."
-      },
-      {
-        "grain": "region",
-        "slug": "pop_pct_access_500m_pt_osm_any_score",
-        "label": "Whole city",
-        "unit_label": "% with access",
-        "basis_note": "Averaged across the whole city, weighted by where people live."
-      }
-    ]
-  },
-  {
-    "key": "sp_access_pt_gtfs_any_score",
-    "label": "Access to timetabled public transport",
-    "summary": "A timetabled public transport stop within a 500 m walk.",
-    "unit_label": "% with access",
-    "topic": "access",
-    "topic_label": "Access to destinations",
-    "grains": [
-      {
-        "grain": "grid_cell",
-        "slug": "grid_distance_pt_gtfs_any_m",
-        "label": "Map grid",
-        "unit_label": "metres to the nearest",
-        "basis_note": "Measured directly for this area, not averaged from smaller ones."
-      },
-      {
-        "grain": "region",
-        "slug": "pop_pct_access_500m_pt_gtfs_any_score",
-        "label": "Whole city",
-        "unit_label": "% with access",
-        "basis_note": "Averaged across the whole city, weighted by where people live."
-      }
-    ]
-  },
-  {
     "key": "sp_daily_living_score",
     "label": "Daily living amenities nearby",
     "summary": "How many of food, convenience and transport are within a 500 m walk.",
@@ -212,23 +164,6 @@
         "label": "Whole city",
         "unit_label": "amenities nearby (0 to 3)",
         "basis_note": "Averaged across the whole city, weighted by where people live."
-      }
-    ]
-  },
-  {
-    "key": "mean_daily_living",
-    "label": "Daily living amenities nearby, simple average",
-    "summary": "The plain average over the city's map squares, whether or not anyone lives there.",
-    "unit_label": "amenities nearby (0 to 3)",
-    "topic": "access",
-    "topic_label": "Access to destinations",
-    "grains": [
-      {
-        "grain": "region",
-        "slug": "mean_daily_living",
-        "label": "Whole city",
-        "unit_label": "amenities nearby (0 to 3)",
-        "basis_note": "Averaged across the map squares of the city, each counted once however many people live in it."
       }
     ]
   },
@@ -613,23 +548,6 @@
     ]
   },
   {
-    "key": "mean_walkability",
-    "label": "Walkability, simple average",
-    "summary": "The plain average over the city's map squares, whether or not anyone lives there.",
-    "unit_label": "relative score",
-    "topic": "walkability",
-    "topic_label": "Walkability",
-    "grains": [
-      {
-        "grain": "region",
-        "slug": "mean_walkability",
-        "label": "Whole city",
-        "unit_label": "relative score",
-        "basis_note": "Averaged across the map squares of the city, each counted once however many people live in it."
-      }
-    ]
-  },
-  {
     "key": "neighbourhood_population_density",
     "label": "Neighbourhood population density",
     "summary": "People per km² in the surrounding walkable neighbourhood.",
@@ -654,23 +572,6 @@
     ]
   },
   {
-    "key": "mean_nh_pop_density",
-    "label": "Neighbourhood population density, simple average",
-    "summary": "The plain average over the city's map squares, whether or not anyone lives there.",
-    "unit_label": "people per km²",
-    "topic": "density",
-    "topic_label": "Density and street connectivity",
-    "grains": [
-      {
-        "grain": "region",
-        "slug": "mean_nh_pop_density",
-        "label": "Whole city",
-        "unit_label": "people per km²",
-        "basis_note": "Averaged across the map squares of the city, each counted once however many people live in it."
-      }
-    ]
-  },
-  {
     "key": "neighbourhood_intersection_density",
     "label": "Neighbourhood street connectivity",
     "summary": "Street intersections per km² in the surrounding walkable neighbourhood.",
@@ -691,23 +592,6 @@
         "label": "Whole city",
         "unit_label": "intersections per km²",
         "basis_note": "Averaged across the whole city, weighted by where people live."
-      }
-    ]
-  },
-  {
-    "key": "mean_nh_intersection_density",
-    "label": "Neighbourhood street connectivity, simple average",
-    "summary": "The plain average over the city's map squares, whether or not anyone lives there.",
-    "unit_label": "intersections per km²",
-    "topic": "density",
-    "topic_label": "Density and street connectivity",
-    "grains": [
-      {
-        "grain": "region",
-        "slug": "mean_nh_intersection_density",
-        "label": "Whole city",
-        "unit_label": "intersections per km²",
-        "basis_note": "Averaged across the map squares of the city, each counted once however many people live in it."
       }
     ]
   },
