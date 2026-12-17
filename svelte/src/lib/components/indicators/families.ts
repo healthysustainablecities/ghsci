@@ -8,7 +8,6 @@ import {
 	Footprints,
 	Boxes,
 	Building2,
-	Store,
 	Trees
 } from '@lucide/svelte';
 import type { Component } from 'svelte';
@@ -40,7 +39,6 @@ const TOPIC_ICONS: Record<string, Component> = {
 	access: MapPin,
 	walkability: Footprints,
 	density: LayoutGrid,
-	destinations: Store,
 	city_profile: Building2,
 	green_space: Trees,
 	// Not a catalog topic: the Overview splits public transport out of `access`
