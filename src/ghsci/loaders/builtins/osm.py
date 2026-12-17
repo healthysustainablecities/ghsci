@@ -39,11 +39,11 @@ import math
 import shutil
 import time
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci._abort import raise_if_aborted
 from ghsci._hashing import sha256_file, tagged_digest
@@ -688,13 +688,87 @@ def _current_upstream_md5(url: str, *, timeout_seconds: float) -> str | None:
     return _sidecar_md5(response)
 
 
+#: Default for ``OsmLoaderParams.reuse_cached_extract_max_age_days``.
+DEFAULT_REUSE_CACHED_EXTRACT_MAX_AGE_DAYS = 15.0
+
+
+def _fresh_cached_validator(
+    extract_id: str,
+    url: str,
+    *,
+    cache_catalog_path: Path,
+    max_age_days: float,
+) -> OsmUpstreamValidator | None:
+    """The validator of the newest cached download of this extract, when it is
+    at most ``max_age_days`` old and its bytes still verify; else ``None``.
+
+    Geofabrik republishes every ``*-latest`` file daily, so the upstream MD5
+    moves on before a second project nearby is created. Reusing a recent
+    snapshot already on disk saves a multi-hundred-MB download; the project is
+    still pinned to those exact bytes. Age is the download time.
+
+    Only bytes a project pin already names are reused: the cache budget never
+    evicts those (``enforce_shared_cache_budget``). An unpinned download could
+    be evicted between this selection and the fetch, and the provider no
+    longer serves that snapshot, so the new project would fail closed.
+    """
+    from ghsci.cache.artifacts import artifact_cache_for
+
+    if max_age_days <= 0:
+        return None
+    cache = artifact_cache_for(str(cache_catalog_path.resolve()))
+    cutoff = datetime.now(UTC) - timedelta(days=max_age_days)
+    retained = cache.repository.list_retained_artifacts()
+    candidates = sorted(
+        (
+            record
+            for record in retained
+            if record.artifact_kind == "osm_source_pbf"
+            and record.state == "ready"
+            and record.created_at >= cutoff
+            and record.input_manifest.get("extract_id") == extract_id
+            and record.input_manifest.get("source_uri") == url
+            and record.input_manifest.get("upstream_validator_kind")
+            in {"md5", "etag", "last_modified"}
+        ),
+        key=lambda record: record.created_at,
+        reverse=True,
+    )
+    for record in candidates:
+        if (
+            cache.lookup(
+                Path(record.landing_path).parent, artifact_key=record.artifact_key
+            )
+            is None
+        ):
+            continue
+        manifest = record.input_manifest
+        logging.getLogger("ghsci.loaders.osm").info(
+            "OsmLoader: reusing cached %s downloaded %s (within %g days)",
+            extract_id,
+            record.created_at.isoformat(),
+            max_age_days,
+        )
+        return OsmUpstreamValidator(
+            kind=manifest["upstream_validator_kind"],
+            value=str(manifest["upstream_validator"]),
+        )
+    return None
+
+
 def _resolve_auto_extract(
     aoi_bbox: tuple[float, float, float, float] | list[float],
     extract_source: str = "any",
     *,
     sidecar_timeout_seconds: float = 30.0,
+    reuse_cache_catalog_path: Path | None = None,
+    reuse_max_age_days: float = 0.0,
 ) -> OsmExtractResolution:
-    """Resolve an AOI to one immutable extract identity and typed validator."""
+    """Resolve an AOI to one immutable extract identity and typed validator.
+
+    With ``reuse_cache_catalog_path`` set, a cached download of the chosen
+    extract younger than ``reuse_max_age_days`` is selected instead of the
+    snapshot the provider serves now (see ``_fresh_cached_validator``)."""
 
     import httpx
     import shapely.geometry
@@ -747,6 +821,20 @@ def _resolve_auto_extract(
             extract.id,
         )
     url = extract.url
+    if reuse_cache_catalog_path is not None:
+        reused = _fresh_cached_validator(
+            extract.id,
+            url,
+            cache_catalog_path=reuse_cache_catalog_path,
+            max_age_days=reuse_max_age_days,
+        )
+        if reused is not None:
+            return OsmExtractResolution(
+                extract_id=extract.id,
+                url=url,
+                validator=reused,
+                extract_bounds=_bounds4(extract.geometry),
+            )
     md5_url = url + ".md5"
     sidecar_error: str
     try:
@@ -814,12 +902,15 @@ def _resolve_auto_extract_for_policy(
     cache_catalog_path: Path | None,
     cache_enabled: bool,
     source_update_mode: SourceUpdateMode,
+    reuse_max_age_days: float = DEFAULT_REUSE_CACHED_EXTRACT_MAX_AGE_DAYS,
 ) -> OsmExtractResolution:
     """Resolve the selected extract according to the run's source policy.
 
-    ``use_available`` reads the durable catalog without touching the network.
-    The other modes revalidate the lightweight upstream metadata. Payload
-    redownload is separately controlled by ``force_refresh``.
+    ``use_available`` reads the durable catalog without touching the network,
+    and on a miss reuses a cached download of the chosen extract younger than
+    ``reuse_max_age_days``. The other modes revalidate the lightweight
+    upstream metadata. Payload redownload is separately controlled by
+    ``force_refresh``.
     """
 
     def _network_resolve() -> OsmExtractResolution:
@@ -827,6 +918,10 @@ def _resolve_auto_extract_for_policy(
             aoi_bbox,
             extract_source,
             sidecar_timeout_seconds=sidecar_timeout_seconds,
+            reuse_cache_catalog_path=(
+                cache_catalog_path if source_update_mode == "use_available" else None
+            ),
+            reuse_max_age_days=reuse_max_age_days,
         )
 
     if not cache_enabled:
@@ -970,6 +1065,15 @@ class OsmLoaderParams(BaseModel):
     slow upstream that occasionally throttles the sidecar
     while keeping the main PBF stream healthy. (M8 slice 2
     review #4.)"""
+
+    reuse_cached_extract_max_age_days: float = Field(
+        default=DEFAULT_REUSE_CACHED_EXTRACT_MAX_AGE_DAYS, ge=0
+    )
+    """Auto-fetch (Mode B): when a new AOI resolves to an extract already
+    downloaded for another project, reuse that cached snapshot if it is at
+    most this many days old instead of downloading the provider's current
+    one. ``0`` always takes the current snapshot. "Check for updates" and
+    "Refresh sources" ignore it."""
 
 
 class OsmExpectations(ExpectationSet):
@@ -1273,6 +1377,12 @@ class OsmLoader:
             cache_catalog_path=cache_catalog_path,
             cache_enabled=cache_enabled,
             source_update_mode=source_update_mode,
+            reuse_max_age_days=float(
+                params.get(
+                    "reuse_cached_extract_max_age_days",
+                    DEFAULT_REUSE_CACHED_EXTRACT_MAX_AGE_DAYS,
+                )
+            ),
         )
         return ResolvedSource(
             source_key=selector,
