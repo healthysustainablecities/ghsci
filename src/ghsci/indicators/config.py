@@ -135,12 +135,21 @@ def indicator_params_by_slug(
         if hit:
             seeds[slug] = hit
 
-    # A grid score and its walking distance share one search only at one horizon:
-    # the score's override reaches the distance, the distance's the score only when
-    # the score has none. Seeds, so an explicit override of the target still wins.
+    # A grid score and its walking distance share one search, so one horizon:
+    # either's override reaches the other; two different overrides are refused.
     for score, distance in _shared_horizon_pairs():
         score_horizon = overrides.get(score, {}).get(_HORIZON_FIELD)
         distance_horizon = overrides.get(distance, {}).get(_HORIZON_FIELD)
+        if (
+            score_horizon is not None
+            and distance_horizon is not None
+            and score_horizon != distance_horizon
+        ):
+            raise UnresolvableConfigError(
+                f"indicators.overrides sets {_HORIZON_FIELD} to {score_horizon} on "
+                f"{score!r} and to {distance_horizon} on {distance!r}; they share "
+                "one search, so set one horizon (or the same value on both)."
+            )
         source, target = (
             (score_horizon, distance)
             if score_horizon is not None

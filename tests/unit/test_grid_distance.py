@@ -234,6 +234,7 @@ def test_pt_any_distance_is_the_min_with_nulls() -> None:
 def test_horizon_override_is_shared() -> None:
     from ghsci.indicators.config import indicator_params_by_slug
     from ghsci.settings import IndicatorSettings
+    from ghsci.storage.errors import UnresolvableConfigError
     from ghsci.testing import make_project_config
 
     score, distance = grid_access_slug("convenience"), grid_distance_slug("convenience")
@@ -246,8 +247,12 @@ def test_horizon_override_is_shared() -> None:
     assert params({score: {horizon: 2000.0}})[distance][horizon] == 2000.0
     # Vice versa, only when the score has none.
     assert params({distance: {horizon: 900.0}})[score][horizon] == 900.0
-    both = params({score: {horizon: 2000.0}, distance: {horizon: 900.0}})
-    assert both[score][horizon] == 2000.0 and both[distance][horizon] == 900.0
+    both = params({score: {horizon: 900.0}, distance: {horizon: 900.0}})
+    assert both[score][horizon] == both[distance][horizon] == 900.0
+    # Two different horizons for one search are refused, naming both slugs.
+    with pytest.raises(UnresolvableConfigError) as exc:
+        params({score: {horizon: 2000.0}, distance: {horizon: 900.0}})
+    assert score in str(exc.value) and distance in str(exc.value)
 
 
 class _KeyRecorder(RunScopedArtifactCache):
