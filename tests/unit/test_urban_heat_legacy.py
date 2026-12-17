@@ -16,9 +16,10 @@ from shapely.geometry import box
 from ghsci._hashing import tagged_digest
 from ghsci.imagery import heat_ee, heat_inputs, legacy_grid
 from ghsci.loaders.builtins import _legacy_heat_files, _urban_heat_legacy
+from ghsci.loaders.builtins._heat_keys import LEGACY_RESULT_KEYS
 from ghsci.loaders.builtins.urban_heat import (
-    _CELL_KEYS,
-    LEGACY_RESULT_KEYS,
+    CELL_KEYS,
+    SEASON_KEYS,
     UrbanHeatLoader,
 )
 from ghsci.loaders.types import CuratedWriteBatch, ResolvedSource
@@ -159,10 +160,9 @@ def _cells(tmp_path: Path) -> tuple[Any, list[Any]]:
             "source_content_sha256": "raster-bytes",
         }
     )
-    grid.applied["observations"] = [  # type: ignore[index]
-        s2.PopulationObservation(west.id, 800.0),
-        s2.PopulationObservation(east.id, 400.0),
-    ]
+    grid.applied["grid_layers"] = {  # type: ignore[index]
+        "population_total": {west.id: 800.0, east.id: 400.0}
+    }
     return grid, [west, east]
 
 
@@ -228,14 +228,12 @@ def _source(key: str, **metadata: Any) -> ResolvedSource:
 
 
 def _written(batch: CuratedWriteBatch) -> dict[str, list[Any]]:
-    found: dict[str, list[Any]] = {}
-    for o in batch.observations:
-        found.setdefault(o.attribute_key, []).append(o.value_numeric)
-    return found
+    """Each key's values on the cells."""
+    return {w.attribute_key: w.values.tolist() for w in batch.grid_layers}
 
 
 def _retired(batch: CuratedWriteBatch) -> set[str]:
-    return {key for _, key in batch.retired_observation_scopes}
+    return set(batch.retired_grid_layers)
 
 
 def test_legacy_without_season_is_refused() -> None:
@@ -282,17 +280,17 @@ def test_legacy_writes_inputs_and_results(tmp_path: Path) -> None:
     ):
         assert key in written, key
         assert len(written[key]) == 2
-    assert written["hot_season_start"] == [None]
+    assert {o.attribute_key: o.value_text for o in batch.observations} == dict(
+        zip(SEASON_KEYS, WINDOW, strict=True)
+    )
     classes = written[LEGACY_RESULT_KEYS["guhvi_class"]]
-    assert all(c is not None and float(c).is_integer() for c in classes)
+    assert all(c.is_integer() for c in classes)
     assert written["lcz_rank"] == [3.0, 3.0]
     details = batch.details_json
     assert details["method"] == "legacy_open"
     assert details["hot_season"] == WINDOW
     assert details["quintiles"] is not None
     assert set(details["scene_ids"]) == {"landsat_hot_season", "s2_hot_season"}
-    # every own-pixel key is reviewed's: retired
-    assert {k for k in _CELL_KEYS if k.endswith("_cell")} <= _retired(batch)
 
 
 @pytest.mark.usefixtures("stub_inputs")
@@ -353,9 +351,7 @@ def test_layers_of_another_method_are_refused(tmp_path: Path) -> None:
 def test_legacy_retires_the_keys_it_does_not_write(tmp_path: Path) -> None:
     batch = _derive(tmp_path, _upstreams(tmp_path))
     written = set(_written(batch))
-    assert _retired(batch) == {
-        k for k in (*_CELL_KEYS, *LEGACY_RESULT_KEYS.values()) if k not in written
-    }
+    assert _retired(batch) == {k for k in CELL_KEYS if k not in written}
 
 
 def test_pinned_inputs_read_nothing(

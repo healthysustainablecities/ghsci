@@ -133,7 +133,7 @@ def _resolve_schedulable_indicator_slugs(
         # Per-instance ``attribute_key`` augments the static spec for
         # general-purpose loaders (e.g. RasterGridLoader, configurable for any
         # raster product). Without this, a pop-configured RasterGridLoader
-        # writes ``population_total`` observations but the planner thinks no
+        # writes ``population_total`` but the planner thinks no
         # loader produces them and silently schedules zero indicators (Codex
         # M10.6.4 round-2 finding #1).
         if params_by_role is not None:
@@ -199,10 +199,12 @@ def _resolve_schedulable_indicator_slugs(
     def _observation_present_in_prior_state(
         attribute_key: str, feature_type_slug: str
     ) -> bool:
-        """Probe whether ≥1 current observation exists for this
-        (attribute_key, feature_type_slug). Treats repository errors as "not
+        """Probe whether this (attribute_key, feature_type_slug) has a current
+        observation, or its layer if it is on the grid. Treats repository errors as "not
         present" — better to under-schedule than crash the planner."""
         try:
+            if feature_type_slug == "grid_cell":
+                return project_backend.grid_layers.digest(attribute_key) is not None
             return bool(
                 project_backend.observation.exists_current_observation(
                     attribute_key=attribute_key,

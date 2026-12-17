@@ -27,7 +27,7 @@ from ghsci.storage.interfaces.indicator_result import (
 from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultRow as PersistedIndicatorResultRow,
 )
-from ghsci.storage.interfaces.observation import ValueType
+from ghsci.storage.interfaces.observation import QualityFlag, ValueType
 
 _log = logging.getLogger(__name__)
 _AUTO_COLUMNAR_MIN_ROWS = 1_024
@@ -337,9 +337,10 @@ def iter_persisted_rows(
 
 def intermediate_values(
     spec: IndicatorSpec, kernel_rows: Iterable[IndicatorResultRow]
-) -> dict[FeatureId, float | None]:
-    """A numeric compute intermediate's ``{feature_id: value}``, under exactly
-    the checks :func:`iter_persisted_rows` applies, without its storage rows.
+) -> tuple[dict[FeatureId, float | None], dict[FeatureId, QualityFlag]]:
+    """``{feature_id: value}`` of a numeric result that stores no rows, and the flag
+    of each value that is not ``ok``, under exactly the checks
+    :func:`iter_persisted_rows` applies.
 
     Building a storage row per value only to read ``value_numeric`` back cost
     ~4.7 s per 1.6M-point London distance producer. The storage row re-checks
@@ -348,6 +349,7 @@ def intermediate_values(
     the declared-range count below are the ones the row path runs.
     """
     values: dict[FeatureId, float | None] = {}
+    flags: dict[FeatureId, QualityFlag] = {}
     out_of_bounds = 0
     for row in kernel_rows:
         if row.feature_id in values:
@@ -360,10 +362,13 @@ def intermediate_values(
         )
         if flagged:
             out_of_bounds += 1
-        values[FeatureId(row.feature_id)] = value
+        fid = FeatureId(row.feature_id)
+        values[fid] = value
+        if flagged or row.quality_flag not in ("ok", "null"):
+            flags[fid] = "suspect" if flagged else row.quality_flag
     if out_of_bounds:
         _warn_out_of_bounds(spec, out_of_bounds)
-    return values
+    return values, flags
 
 
 def _warn_out_of_bounds(spec: IndicatorSpec, out_of_bounds: int) -> None:

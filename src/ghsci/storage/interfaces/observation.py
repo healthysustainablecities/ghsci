@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -102,14 +102,13 @@ class ObservationRepository(Protocol):
 
         The only legal path to flip ``is_current``. Direct UPDATEs are
         forbidden; the contract tier (parameterized over every registered
-        backend) enforces the invariant. The rows: :meth:`list_observations_by_ids`.
+        backend) enforces the invariant.
         """
         ...
 
-    def list_observations_by_ids(self, ids: Sequence[str]) -> list[ObservationRow]:
-        """The observations of ``ids``, in that order, current or not (a step's
-        rows stay readable after a later step retired them); ``KeyError`` for an
-        id it does not hold."""
+    def count_current_for_retired_features(self) -> int:
+        """How many current observations ``retire_current_for_retired_features`` would
+        retire."""
         ...
 
     def retire_current_for_retired_features(self) -> int:
@@ -167,7 +166,6 @@ class ObservationRepository(Protocol):
         scenario_id: ScenarioId | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-        feature_ids: Collection[FeatureId] | None = None,
     ) -> list[ObservationRow]:
         """Paginated, scenario-aware read of current observations.
 
@@ -178,8 +176,6 @@ class ObservationRepository(Protocol):
         since the manifest records produced types but not attribute keys. That
         form is baseline-only: a scenario overlay is defined per attribute, so
         combining it with ``scenario_id`` is an error.
-        ``feature_ids`` restricts both baseline and scenario deltas before
-        pagination. An empty collection returns no rows.
         """
 
     def list_current_values(
@@ -240,7 +236,8 @@ class ObservationRepository(Protocol):
 
         Ordered by ``(attribute_key, feature_id)``: a re-export of unchanged
         data is byte-identical, and the file merges against an id-sorted layer
-        export without a sort.
+        export without a sort. The published file appends the grid layers to
+        these rows: see ``docs/architecture/25_ANALYTICS_SNAPSHOTS.md``.
         """
 
 

@@ -1,7 +1,7 @@
 """The migration tool, end to end: a real DuckDB city into a real Postgres.
 
 The synthetic city is the same one the perf suite benchmarks — region, grid,
-sample points, containment relationships, population observations, a routable
+sample points, containment relationships, a population layer, a routable
 network sentinel and destination layers — so the copy is exercised by data
 shaped like production's, including the case that breaks naive copies:
 ``sample_point`` geometry stored in the network's metric CRS while everything
@@ -16,26 +16,62 @@ migrated project actually serves through the Postgres API surface.
 
 from __future__ import annotations
 
+import dataclasses
 import os
+import runpy
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import duckdb
 import pytest
 
 from tests._support.control_plane import seed_project
 
-pytest.importorskip("psycopg", reason="the server extra is not installed")
+psycopg = pytest.importorskip("psycopg", reason="the server extra is not installed")
 
 from ghsci.indicators.registry import indicator_registry  # noqa: E402
+from ghsci.orchestration.rasters import (  # noqa: E402
+    attribute_raster_key,
+    composite_raster_key,
+    raster_files,
+)
 from ghsci.settings.deployment import DeploymentConfig  # noqa: E402
 from ghsci.storage.duckdb import DuckdbBackend  # noqa: E402
+from ghsci.storage.duckdb.backend import _resolve_project_path  # noqa: E402
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId  # noqa: E402
+from ghsci.storage.project_lifecycle import ProjectLifecycle  # noqa: E402
 from ghsci.testing.synthetic import seed_synthetic_city  # noqa: E402
-from ghsci_server.migrate import MigrationError, migrate_project  # noqa: E402
+from ghsci_server.migrate import (  # noqa: E402
+    MigrationError,
+    _plane_projects,
+    migrate_project,
+)
+from ghsci_server.storage_postgres.project_anchor import ensure_anchor  # noqa: E402
 from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
+from tests._support.grid import grid_batch, write_grid, write_layer  # noqa: E402
+from tests._support.indicator_results import (  # noqa: E402
+    complete_on_grid,
+    open_set,
+    publish,
+    stored_flags,
+)
 
 pytestmark = pytest.mark.integration
+
+PEOPLE = "population_total"
+
+
+def _deployment(home: Path) -> DeploymentConfig:
+    return DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(home),
+                "global_db_path": str(home / "global.duckdb"),
+                "project_db_dir": str(home / "projects"),
+            }
+        }
+    )
 
 
 @pytest.fixture(scope="module")
@@ -45,15 +81,7 @@ def duckdb_city(tmp_path_factory: pytest.TempPathFactory) -> Any:
     import ghsci.indicators.builtins  # noqa: F401 - registers the catalog
 
     home = tmp_path_factory.mktemp("duck_city")
-    deployment = DeploymentConfig.model_validate(
-        {
-            "storage": {
-                "data_dir": str(home),
-                "global_db_path": str(home / "global.duckdb"),
-                "project_db_dir": str(home / "projects"),
-            }
-        }
-    )
+    deployment = _deployment(home)
     backend = DuckdbBackend(deployment)
     project_id = ProjectId(uuid4())
     project = backend.open_project_backend(project_id)
@@ -94,7 +122,8 @@ def target(tmp_path: Path) -> Any:
 
     worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
     schema = f"ghsci_mig_{worker}_{abs(hash(str(tmp_path))) % 10**8}"
-    handle = PostgresBackend(dsn=dsn, schema=schema)
+    server = DeploymentConfig(storage={"data_dir": str(tmp_path / "server")})
+    handle = PostgresBackend(dsn=dsn, schema=schema, deployment=server)
     try:
         yield handle
     finally:
@@ -120,6 +149,7 @@ def test_a_seeded_city_migrates_and_its_digests_agree(
         counts["grid_cells"] + counts["sample_points"] + 1  # + region
     )
     assert copied["observation"] > 0
+    assert copied["grid_input"] == 1
     assert copied["feature_relationship"] > 0
     assert "projects" not in copied  # the anchor is ensure()d, not copied
     with target._connections.connection() as conn:  # noqa: SLF001
@@ -132,10 +162,6 @@ def test_a_seeded_city_migrates_and_its_digests_agree(
     project = target.open_project_backend(project_id)
     grid = project.feature.list_current_features(feature_type_slug="grid_cell")
     assert len(grid) == counts["grid_cells"]
-    values = project.observation.list_current_values(
-        attribute_key="population_total", feature_type_slug="grid_cell"
-    )
-    assert len(values) == counts["grid_cells"]
     # sample_point survived the SRID stamping with its metric CRS intact.
     with target._connections.connection() as conn:
         (srid,) = conn.execute(
@@ -144,6 +170,279 @@ def test_a_seeded_city_migrates_and_its_digests_agree(
             (str(project_id),),
         ).fetchone()
     assert srid not in (0, None)
+
+
+def test_an_older_project_moves_without_grid_rows(tmp_path: Path, target: Any) -> None:
+    """A file the previous release wrote last (migration 0019) holds the grid's values
+    as rows. None arrives, and without loader manifests the project asks for a run."""
+    deployment = _deployment(tmp_path)
+    backend = DuckdbBackend(deployment)
+    project_id = ProjectId(uuid4())
+    project = backend.open_project_backend(project_id)
+    project.indicator_catalog.sync(indicator_registry.to_manifest())
+    squares = write_grid(project, {"a": (0, 0), "b": (0, 1)})
+    _seed_plane_project(deployment, project_id)
+    backend.close()
+    connection = duckdb.connect(str(_resolve_project_path(deployment, project_id)))
+    try:
+        _back_to_0019(connection)
+        _grid_values_as_rows(connection, list(squares.values()))
+    finally:
+        connection.close()
+
+    # A refused move changes nothing: opening the file to copy it would upgrade it.
+    file = _resolve_project_path(deployment, project_id)
+    before = file.read_bytes()
+    with target._connections.unit_of_work(), target._connections.connection() as conn:
+        ensure_anchor(conn, _plane_projects(deployment)[project_id])
+    with pytest.raises(MigrationError, match="already exists"):
+        migrate_project(deployment, target, project_id, report=lambda _: None)
+    assert file.read_bytes() == before
+    with target._connections.connection() as conn:
+        conn.execute("DELETE FROM projects")
+
+    copied = migrate_project(deployment, target, project_id, report=lambda _: None)
+
+    assert copied["feature"] == 2
+    for table in (
+        "observation",
+        "indicator_result",
+        "indicator_result_set",
+        "indicator_result_publication",
+        "loader_output_manifest",
+        "grid_input",
+        "grid",
+    ):
+        assert copied[table] == 0, table
+
+
+def _back_to_0019(connection: Any) -> None:
+    """Undo migrations 0020 and 0021."""
+    connection.execute("""
+        INSTALL spatial; LOAD spatial;
+        DROP TABLE curated.grid;
+        DROP TABLE curated.grid_input;
+        DROP VIEW serving.indicator_result_set_v;
+        ALTER TABLE curated.indicator_result_set DROP COLUMN grid_layer_digest;
+        ALTER TABLE curated.indicator_result_set DROP COLUMN grid_digest;
+        ALTER TABLE curated.indicator_result_generation DROP COLUMN grid_digest;
+        DELETE FROM _migration WHERE id IN
+            ('0020_grid_layers.sql', '0021_generation_grid.sql');
+    """)
+
+
+def _grid_values_as_rows(connection: Any, squares: list[Any]) -> None:
+    """The population of each square, as an observation and as a published result."""
+    snapshot, result_set, generation = uuid4(), uuid4(), uuid4()
+    connection.execute(
+        "INSERT INTO curated.observation (id, feature_id, source_id, "
+        "ingestion_run_id, attribute_key, value_type, value_numeric, valid_from, "
+        "is_current) SELECT uuid(), id, source_id, ingestion_run_id, "
+        "'population_total', 'numeric', 1.0, valid_from, TRUE FROM curated.feature"
+    )
+    connection.execute(
+        "INSERT INTO curated.indicator_result_set (id, indicator_slug, "
+        "task_run_id, config_snapshot_id, parameters_hash, input_fingerprint, "
+        "code_version, status) VALUES (?, 'grid_population', ?, ?, 'h', 'f', 'v', "
+        "'succeeded')",
+        [result_set, uuid4(), snapshot],
+    )
+    for square in squares:
+        connection.execute(
+            "INSERT INTO curated.indicator_result (id, result_set_id, feature_id, "
+            "value_type, value_numeric) VALUES (uuid(), ?, ?, 'numeric', 1.0)",
+            [result_set, square],
+        )
+    connection.execute(
+        "INSERT INTO curated.indicator_result_generation (id, config_snapshot_id, "
+        "published_at) VALUES (?, ?, now())",
+        [generation, snapshot],
+    )
+    connection.execute(
+        "INSERT INTO curated.indicator_result_generation_member "
+        "(generation_id, indicator_slug, result_set_id) "
+        "VALUES (?, 'grid_population', ?)",
+        [generation, result_set],
+    )
+    connection.execute(
+        "INSERT INTO curated.indicator_result_publication "
+        "(generation_id, published_at) VALUES (?, now())",
+        [generation],
+    )
+    connection.execute(
+        "INSERT INTO catalog.loader_output_manifest (ingestion_run_id, "
+        "integration_role) SELECT id, 'raster_grid' FROM catalog.ingestion_run LIMIT 1"
+    )
+
+
+@pytest.fixture
+def small_city(tmp_path: Path) -> Any:
+    """Two squares with their people, and a published result on them."""
+    deployment = _deployment(tmp_path / "desktop")
+    backend = DuckdbBackend(deployment)
+    project_id = ProjectId(uuid4())
+    project = backend.open_project_backend(project_id)
+    project.indicator_catalog.sync(indicator_registry.to_manifest())
+    a, b = write_grid(project, {"a": (0, 0), "b": (0, 1)}).values()
+    write_layer(project, PEOPLE, {a: 10.0, b: None})
+    result = complete_on_grid(
+        project,
+        open_set(project, network_mode="walking").id,
+        {a: 0.1 + 0.2, b: 4.0},
+        {b: "suspect"},
+    )
+    publish(project, result)
+    _seed_plane_project(deployment, project_id)
+    layers = project.grid_layers
+    stored = {
+        "people": layers.values(PEOPLE, include_nulls=True),
+        "result": layers.result_values(result),
+        "flags": stored_flags(project, result),
+    }
+    grid = backend.project_lifecycle.grid_dir(project_id)
+    digests = {PEOPLE: layers.digest(PEOPLE), "result": result.grid_layer_digest}
+    backend.close()
+    return deployment, project_id, result.id, stored, grid, digests
+
+
+def test_the_move_brings_the_grid_files(small_city: Any, target: Any) -> None:
+    """Into a server with another data folder: every value reads there, and the map
+    draws."""
+    deployment, project_id, result_id, stored, grid, digests = small_city
+    (grid / f"{'0' * 64}.tif").write_bytes(b"named by no row")
+
+    migrate_project(deployment, target, project_id, report=lambda _: None)
+
+    project = target.open_project_backend(project_id)
+    result = project.indicator_result.get_result_set(result_id)
+    layers = project.grid_layers
+    assert layers.values(PEOPLE, include_nulls=True) == stored["people"]
+    assert layers.result_values(result) == stored["result"]
+    assert stored_flags(project, result) == stored["flags"]
+    moved = target.project_lifecycle.grid_dir(project_id)
+    assert moved != grid
+    assert {p.stem for p in moved.iterdir()} == set(digests.values())
+    key = attribute_raster_key(project, PEOPLE)
+    assert raster_files(moved.parent, key) is not None
+
+    # The restore drill asks the store for these same files.
+    deploy = Path(__file__).resolve().parents[2] / "deploy"
+    drill = runpy.run_path(str(deploy / "restore_drill.py"))
+    with psycopg.connect(os.environ[POSTGRES_DSN_ENV]) as conn:
+        named = conn.execute(
+            drill["grid_digests_sql"](target._connections._names["global"])
+        ).fetchall()
+    assert {(str(project), digest) for project, digest in named} == {
+        (str(project_id), digest) for digest in digests.values()
+    }
+
+
+def _add_greenness(deployment: DeploymentConfig, project_id: ProjectId) -> Path:
+    """A satellite layer, as its loader leaves it; its file in the loaders' store."""
+    backend = DuckdbBackend(deployment)
+    project = backend.open_project_backend(project_id)
+    stored = Path(deployment.storage.data_dir) / "cache" / "ndvi.tif"
+    stored.parent.mkdir(parents=True)
+    stored.write_bytes(b"pixels")
+    facts = {"layer_key": "ab" * 32, "path": str(stored), "bands": ["ndvi"]}
+    scene = project.feature_type.upsert_feature_type(
+        type_slug="ndvi_year", name="Greenness", geometry_family="polygon"
+    )
+    batch = grid_batch(project, {"scene": (0, 0)}, lattice=None)
+    features = dataclasses.replace(
+        batch.features,
+        attributes_json=[facts],
+        type_slug="ndvi_year",
+        feature_type_id=scene.id,
+    )
+    project.apply_curated_write_batch(dataclasses.replace(batch, features=features))
+    backend.close()
+    return stored
+
+
+@pytest.mark.parametrize("image", ["linked", "stored", "gone"])
+def test_the_move_brings_the_satellite_images(
+    small_city: Any, target: Any, image: str
+) -> None:
+    """From the map's own link, or from the loaders' store; one that is nowhere is
+    named, and the project has moved."""
+    deployment, project_id, *_ = small_city
+    stored = _add_greenness(deployment, project_id)
+    link = ProjectLifecycle(deployment).artifacts_dir(project_id) / "rasters"
+    name = f"{composite_raster_key('ab' * 32, 1)}.tif"
+    if image == "linked":
+        link.mkdir(parents=True, exist_ok=True)
+        (link / name).write_bytes(b"pixels")
+    if image != "stored":
+        stored.unlink()
+    said: list[str] = []
+
+    migrate_project(deployment, target, project_id, report=said.append)
+
+    moved = target.project_lifecycle.artifacts_dir(project_id) / "rasters" / name
+    assert moved.is_file() == (image != "gone")
+    assert ("ndvi_year" in "".join(said)) == (image == "gone")
+
+
+def test_a_map_that_cannot_be_made_does_not_undo_the_move(
+    small_city: Any, target: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ghsci_server.migrate as migrate
+
+    def full(*_: Any) -> None:
+        raise OSError("is the disk full?")
+
+    monkeypatch.setattr(migrate, "publish_rasters", full)
+    deployment, project_id, result_id, stored, *_ = small_city
+    said: list[str] = []
+
+    migrate_project(deployment, target, project_id, report=said.append)
+
+    assert "disk full" in "".join(said)
+    project = target.open_project_backend(project_id)
+    result = project.indicator_result.get_result_set(result_id)
+    assert project.grid_layers.result_values(result) == stored["result"]
+
+
+@pytest.mark.parametrize("damage", ["damaged", "missing"])
+@pytest.mark.parametrize("layer", [PEOPLE, "result"])
+def test_a_move_refuses_a_layer_it_cannot_read(
+    small_city: Any, target: Any, layer: str, damage: str
+) -> None:
+    """By name, and it leaves no project and no file behind."""
+    deployment, project_id, _, _, grid, digests = small_city
+    file = grid / f"{digests[layer]}.tif"
+    content = file.read_bytes()
+    if damage == "damaged":
+        file.write_bytes(content[:-100])
+    else:
+        file.unlink()
+
+    # A result is named with its travel mode: only a run of that mode makes it again.
+    name = PEOPLE if layer == PEOPLE else r"population_per_sqkm \(walking\)"
+    with pytest.raises(
+        MigrationError, match=f"{name}.*{file.name}.* {damage}.*or clear its results"
+    ):
+        migrate_project(deployment, target, project_id, report=lambda _: None)
+
+    with target._connections.connection() as conn:
+        (projects,) = conn.execute("SELECT count(*) FROM projects").fetchone()
+    assert projects == 0
+    assert not target.project_lifecycle.grid_dir(project_id).exists()
+    file.write_bytes(content)
+    migrate_project(deployment, target, project_id, report=lambda _: None)
+
+
+def test_a_move_inside_one_folder_copies_nothing(small_city: Any, target: Any) -> None:
+    deployment, project_id, _, _, grid, _ = small_city
+    before = {p: p.stat().st_mtime_ns for p in grid.iterdir()}
+    target.project_lifecycle = ProjectLifecycle(deployment)
+
+    migrate_project(deployment, target, project_id, report=lambda _: None)
+
+    assert {p: p.stat().st_mtime_ns for p in grid.iterdir()} == before
+    layers = target.open_project_backend(project_id).grid_layers
+    assert layers.digest(PEOPLE) is not None
 
 
 def test_migration_refuses_an_existing_target_project(
@@ -164,8 +463,6 @@ def test_the_source_survives_migration_untouched(
     """Read-only is the contract, so prove it with bytes: the project file
     must be identical before and after."""
     deployment, project_id, _ = duckdb_city
-    from ghsci.storage.duckdb.backend import _resolve_project_path
-
     source_file = _resolve_project_path(deployment, project_id)
     before = source_file.read_bytes()
 
@@ -214,7 +511,7 @@ def test_an_unknown_project_fails_before_touching_the_target(
     deployment, _, _ = duckdb_city
     missing = ProjectId(uuid4())
 
-    with pytest.raises(MigrationError, match="no database file"):
+    with pytest.raises(MigrationError, match="not in the control plane"):
         migrate_project(deployment, target, missing, report=lambda _: None)
     with target._connections.connection() as conn:
         (projects,) = conn.execute("SELECT count(*) FROM projects").fetchone()
@@ -231,9 +528,6 @@ def test_layer_srids_resolve_the_network_metric_crs(duckdb_city: Any) -> None:
     import json
     import shutil
 
-    import duckdb as _duckdb
-
-    from ghsci.storage.duckdb.backend import _resolve_project_path
     from ghsci_server.migrate import _Source
 
     deployment, project_id, _ = duckdb_city
@@ -242,7 +536,7 @@ def test_layer_srids_resolve_the_network_metric_crs(duckdb_city: Any) -> None:
     doctored = _resolve_project_path(deployment, doctored_id)
     doctored.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(original, doctored)
-    con = _duckdb.connect(str(doctored))
+    con = duckdb.connect(str(doctored))
     try:
         # The feature table carries an RTREE index; modifying the table needs
         # the extension that owns it, same as every real writer loads it.
@@ -288,20 +582,9 @@ def test_a_retired_indicator_slug_does_not_break_the_generation_copy(
     hpc4ai, mid-cutover, with the API already stopped.
     """
 
-    import duckdb
-
     import ghsci.indicators.builtins  # noqa: F401 - registers the catalog
-    from ghsci.storage.duckdb.backend import _resolve_project_path
 
-    deployment = DeploymentConfig.model_validate(
-        {
-            "storage": {
-                "data_dir": str(tmp_path),
-                "global_db_path": str(tmp_path / "global.duckdb"),
-                "project_db_dir": str(tmp_path / "projects"),
-            }
-        }
-    )
+    deployment = _deployment(tmp_path)
     backend = DuckdbBackend(deployment)
     project_id = ProjectId(uuid4())
     project = backend.open_project_backend(project_id)
@@ -389,25 +672,20 @@ def test_a_failed_copy_leaves_no_anchor_and_a_rerun_succeeds(
 def test_a_project_file_absent_from_the_plane_is_refused_before_any_write(
     tmp_path: Path, target: Any
 ) -> None:
-    from ghsci.storage.duckdb.backend import _resolve_project_path
-
-    deployment = DeploymentConfig.model_validate(
-        {
-            "storage": {
-                "data_dir": str(tmp_path),
-                "global_db_path": str(tmp_path / "global.duckdb"),
-                "project_db_dir": str(tmp_path / "projects"),
-            }
-        }
-    )
+    deployment = _deployment(tmp_path)
     backend = DuckdbBackend(deployment)
     orphan = ProjectId(uuid4())
     backend.open_project_backend(orphan)
     backend.close()
-    assert _resolve_project_path(deployment, orphan).is_file()
+    file = _resolve_project_path(deployment, orphan)
+    connection = duckdb.connect(str(file))
+    _back_to_0019(connection)
+    connection.close()
+    before = file.read_bytes()
 
     with pytest.raises(MigrationError, match="not in the control plane"):
         migrate_project(deployment, target, orphan, report=lambda _: None)
+    assert file.read_bytes() == before
     with target._connections.connection() as conn:  # noqa: SLF001
         (anchors,) = conn.execute("SELECT count(*) FROM projects").fetchone()
     assert anchors == 0

@@ -3,10 +3,11 @@
 - **Status:** Accepted — 2026-10-02. Decision 2 superseded by
   [ADR 0015](0015-grid-block-pyramid-and-indicator-tiles.md) (2026-10-13):
   an unbaked metric paints from dynamic tiles, and the join is removed.
+  Superseded for the grid by [ADR 0027](0027-rasters-are-served-as-value-tiles.md) (2026-12-14): grid values are raster value tiles.
 - **Date:** 2026-10-02
 - **Deciders:** Rossano (owner)
 - **Related:** `26_FRONTEND_PERFORMANCE.md` (browser budgets),
-  `src/ghsci/api/layer_registry.py` (`GEOJSON_MAX_FEATURES`),
+  `src/ghsci/spatial/layer_registry.py` (`GEOJSON_MAX_FEATURES`),
   `svelte/src/lib/analysis/resultsController.svelte.ts`, maplibre-gl-js#6633
 
 ## Context

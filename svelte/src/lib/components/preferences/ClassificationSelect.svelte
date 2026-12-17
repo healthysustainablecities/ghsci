@@ -7,7 +7,7 @@
 
 	// Radio groups (bits-ui): one tab stop per group, arrow keys move AND select,
 	// as WAI-ARIA radios do. Selection following focus repaints the map on each
-	// arrow press, which a baked metric does from its tiles at no fetch cost.
+	// arrow press, which a value raster does as a paint change, at no fetch cost.
 	const METHODS: { id: ClassMethod; label: string; hint: string }[] = [
 		{ id: 'quantile', label: m.classify_quantile(), hint: m.classify_quantile_hint() },
 		{ id: 'equal', label: m.classify_equal(), hint: m.classify_equal_hint() },

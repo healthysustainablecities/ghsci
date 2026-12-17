@@ -1,4 +1,4 @@
-"""The effective population weight — one definition, two execution paths.
+"""The effective population weight — one definition.
 
 A regional indicator is a population-weighted mean over its grid cells. Population is
 an **extensive** quantity, so a cell straddling the analysis-region boundary brings only
@@ -20,16 +20,13 @@ weighting is a standard, defensible estimator — strictly better founded than a
 all-or-nothing threshold — but it is an estimate, and nothing here should be read as
 asserting where people actually live.
 
-The weight is *resolved*, never stored. A coverage-adjusted population observation
+The weight is *resolved*, never stored. A coverage-adjusted population
 materialised at ingest would go stale the moment a scenario overrode
 ``population_total`` or swapped a cell, and would silently oblige scenario authors to
 maintain a second derived row by hand.
 
-Regional aggregation runs down two paths — a DuckDB pushdown on the baseline, and
-Python under a scenario overlay — and they must agree to the last bit. This module is
-the reference: the rules below are written once here, and the SQL mirrors them
-explicitly. When they drift, the two paths disagree and nobody notices until a
-scenario's city number quietly differs from its baseline.
+One function aggregates by these rules, the regions on the baseline and under a
+scenario and the custom areas alike: ``grouped_population_weighted_mean``.
 
 The rules, in full:
 
@@ -71,8 +68,7 @@ Stamped on every cell by ``RasterGridLoader``, measured on the source pixels as
 P(cell ∩ region) ÷ P(cell) (``_grid_allocation.population_shares``), resampled cells
 (``resample_m``) included, on the original raster's pixels; where a cell is one source
 pixel, or holds no population, it is the cell's geodesic area fraction
-(``analysis_region_area_fraction``, stamped alongside). Named here so the indicators that weight by it, the SQL that
-multiplies by it, and the scenario service that derives it for an added cell all say the
+(``analysis_region_area_fraction``, stamped alongside). Named here so the indicators that weight by it and the scenario service that derives it for an added cell all say the
 same word."""
 
 BOUNDARY_APPORTIONING_LINEAGE: dict[str, str] = {
@@ -114,10 +110,10 @@ def validated_population_weight(
     if value is None:
         raise PreconditionFailedError(
             f"{context}: feature_id={feature_id!r} contributes an indicator value to "
-            "the regional weighted mean but has no population observation. Missing "
+            "the regional weighted mean but has no population. Missing "
             "population is not zero population — a cell nobody has measured cannot be "
             "silently dropped from the denominator, and a scenario that means 'nobody "
-            "lives here' must override the observation to 0 rather than remove it."
+            "lives here' must override the population to 0 rather than remove it."
         )
     weight = float(value)
     if not math.isfinite(weight):

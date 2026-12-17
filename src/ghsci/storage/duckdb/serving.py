@@ -1,5 +1,6 @@
 """DuckDB-backed ``ServingRepository``: the baseline-vs-scenario comparison
-read over ``serving.indicator_result_compare_v``."""
+read over ``serving.indicator_result_compare_v``, and over two layers for a result on the
+grid."""
 
 from __future__ import annotations
 
@@ -8,13 +9,23 @@ from typing import Any
 
 import duckdb
 
+from ghsci.storage.grid_layers import GridLayers, compare_grid_results
 from ghsci.storage.ids import FeatureId, ScenarioId
+from ghsci.storage.interfaces.indicator_result import IndicatorResultRepository
 from ghsci.storage.interfaces.serving import ServingComparisonRow
+from ghsci.storage.row_mapping import page_of
 
 
 class DuckdbServingRepository:
-    def __init__(self, connection: duckdb.DuckDBPyConnection) -> None:
+    def __init__(
+        self,
+        connection: duckdb.DuckDBPyConnection,
+        results: IndicatorResultRepository,
+        grid_layers: GridLayers,
+    ) -> None:
         self._con = connection
+        self._results = results
+        self._grid_layers = grid_layers
 
     def list_indicator_compare(
         self,
@@ -25,6 +36,15 @@ class DuckdbServingRepository:
         limit: int | None = None,
         cursor: str | None = None,
     ) -> list[ServingComparisonRow]:
+        on_grid = compare_grid_results(
+            self._results,
+            self._grid_layers,
+            indicator_slug=indicator_slug,
+            scenario_id=scenario_id,
+            network_mode=network_mode,
+        )
+        if on_grid is not None:
+            return page_of(on_grid, cursor, limit)
         # Cursor + limit applied in Python after the fetch so that the
         # ``cursor`` slice doesn't truncate a SQL-LIMIT'd page (which
         # would short-page or empty-page the result silently).
@@ -55,16 +75,7 @@ class DuckdbServingRepository:
             )
             for r in rows
         ]
-        if cursor is not None:
-            for index, row in enumerate(out):
-                if str(row.feature_id) == cursor:
-                    out = out[index + 1 :]
-                    break
-            else:
-                return []
-        if limit is not None:
-            out = out[: int(limit)]
-        return out
+        return page_of(out, cursor, limit)
 
 
 __all__ = ["DuckdbServingRepository"]

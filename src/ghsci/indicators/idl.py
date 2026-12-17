@@ -172,12 +172,11 @@ class IndicatorResultInput(_InputCommon):
     dependency_indicator_slug: str
     weight: float | None = None
     aggregation: Literal["mean", "weighted_mean"] | None = None
-    """SQL-pushdown hint for grouped-aggregate indicators
-    (Family 4 / 2-gc / 5).
+    """Hint for grouped-aggregate indicators (Family 4 / 2-gc / 5).
 
-    When set together with ``grouped_by``, the worker bypasses the
-    full row materialization path and pushes the aggregation into a
-    single DuckDB query. The kernel then receives ``inputs[alias]``
+    When set together with ``grouped_by``, the worker aggregates
+    without materializing the rows: a mean in one SQL query, a
+    weighted mean in one Python kernel. The kernel then receives ``inputs[alias]``
     as a ``dict[FeatureId, float]`` instead of the usual
     ``dict[FeatureId, list[IndicatorResultRow]]``.
 
@@ -190,18 +189,15 @@ class IndicatorResultInput(_InputCommon):
     weight_input: str | None = None
     """When ``aggregation='weighted_mean'``, the alias of the sibling
     ``ObservationInput`` whose values are the per-feature weights.
-    The worker reads its ``attribute_key`` + ``feature_type_slug``
-    from ``spec.inputs[weight_input]`` and joins observation against
-    indicator_result on ``feature_id`` in the pushdown query. The
-    weight input itself is then NOT resolved separately — its
-    contribution is captured by the upstream observation lineage in
-    the indicator's fingerprint."""
+    The worker reads its values with the mean, so the weight input
+    itself is NOT resolved separately — its contribution is the digest
+    of its values in the indicator's fingerprint."""
 
     weight_multiplier_input: str | None = None
     """Optional alias of a sibling ``FeatureAttributeInput`` whose per-feature scalar
     multiplies ``weight_input``, giving the *effective* weight::
 
-        effective_weight = weight_observation x multiplier_attribute
+        effective_weight = weight_value x multiplier_attribute
 
     This is how boundary coverage enters a regional aggregate. Population is
     extensive, so a grid cell only half inside the analysis region should bring half
@@ -209,10 +205,10 @@ class IndicatorResultInput(_InputCommon):
     ``analysis_region_overlap_fraction``, and the resulting weighted mean is
     ``Σ(v·w·m) / Σ(w·m)``.
 
-    Deliberately *not* a coverage-adjusted population observation materialised at
-    ingest: such a row goes stale the moment a scenario overrides ``population_total``
+    Deliberately *not* a coverage-adjusted population stored at
+    ingest: such a value goes stale the moment a scenario overrides ``population_total``
     or swaps a cell, and would quietly oblige scenario authors to maintain a second
-    derived observation by hand. Resolving both factors live means every scenario
+    derived value by hand. Resolving both factors live means every scenario
     delta flows through for free.
 
     Both factors are validated per participating child: a missing, non-finite,

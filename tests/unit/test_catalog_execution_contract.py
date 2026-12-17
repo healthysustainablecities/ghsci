@@ -63,6 +63,7 @@ class _ResultSet:
     id = UUID("11111111-1111-1111-1111-111111111111")
     input_fingerprint = "upstream-fingerprint"
     status = "succeeded"
+    grid_layer_digest = None
 
 
 _UPSTREAM = _ResultSet()
@@ -114,6 +115,14 @@ class _ObservationRepo:
         return "d"
 
 
+class _GridLayers:
+    def values(self, key: str, **_: Any) -> dict[Any, Any]:
+        return {}
+
+    def digest(self, key: str) -> str:
+        return "d"
+
+
 class _RelationshipRepo:
     def count_current_children_by_parent(self, **_: Any) -> dict[Any, int]:
         return {}
@@ -138,9 +147,6 @@ class _IndicatorResultRepo:
     def aggregate_by_parent(self, *a: Any, **k: Any) -> dict[Any, float]:
         return {}
 
-    def aggregate_weighted_by_parent(self, *a: Any, **k: Any) -> dict[Any, float]:
-        return {}
-
     def list_values_for_set(self, *a: Any, **k: Any) -> dict[Any, Any]:
         return {}
 
@@ -153,6 +159,7 @@ class _Backend:
         self.feature = _FeatureRepo()
         self.feature_type = _FeatureTypeRepo()
         self.observation = _ObservationRepo()
+        self.grid_layers = _GridLayers()
         self.feature_relationship = _RelationshipRepo()
         self.indicator_result = _IndicatorResultRepo(result_set=upstream)
 
@@ -173,8 +180,8 @@ def test_every_indicator_resolves_to_its_declared_execution_class() -> None:
     """The declared class is a promise; this is the check that it is kept.
 
     Fails when a resolver guard narrows — deleting the aggregate pushdown, or
-    widening the ``scenario_id is None`` condition on it — because the 26 rollup
-    slugs then report ``relational_rollup.*.python``. pytest names every slug
+    widening the ``scenario_id is None`` condition on it — because the mean rollups
+    then report ``relational_rollup.*.python``. pytest names every slug
     that degraded, so the blast radius is visible in the failure itself.
     """
     degraded: dict[str, tuple[str, str]] = {}
@@ -220,7 +227,12 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +1 (LPUGS): the regional share of the green space destination.
         # +15 (urban heat): its population-weighted regional figures.
         # +1 (urban heat): the regional share of people with an index.
-        "rollup_pushdown": 43,
+        # -34 (ADR 0028): the population-weighted ones, one average in Python whatever
+        # the run; their people are a layer on the grid, not rows to join.
+        # -4 (ADR 0028): the regional means of grid results, which are no rows either.
+        "rollup_pushdown": 5,
+        "rollup_values": 4,
+        "rollup_weighted": 34,
         # +3 (S3.6): the cells ``grid_area_sqkm`` and the two ``grid_intersection_*``
         # indicators read for their area, bounds and footprint.
         # +2 (S4.4): the cells the two regional intersection indicators count in.

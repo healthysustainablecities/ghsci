@@ -66,6 +66,9 @@ _MIGRATIONS = (
     "0024_runtime_maintenance.sql",
     "0025_pin_legacy_defaults.sql",
     "0026_drop_frozen_tables.sql",
+    "0027_drop_grid_pyramid.sql",
+    "0028_grid_layers.sql",
+    "0029_generation_grid.sql",
 )
 
 

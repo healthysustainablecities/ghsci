@@ -14,12 +14,13 @@ from rasterio.features import geometry_mask
 
 from ghsci.imagery import composite, green_ee, sentinel2
 from ghsci.loaders.builtins.greenness import (
+    GRID_KEYS,
     OBSERVATION_SCOPES,
     GreennessLoader,
     _zonal_means,
 )
-from ghsci.loaders.types import CuratedWriteBatch
 from tests._support import sentinel2 as s2
+from tests._support.grid import batch_values
 
 pytestmark = pytest.mark.unit
 
@@ -29,15 +30,9 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     return s2.green_setup(tmp_path, monkeypatch)
 
 
-def _values(batch: CuratedWriteBatch) -> dict[tuple[Any, str], float | None]:
-    return {
-        (o.feature_id, o.attribute_key): o.value_numeric for o in batch.observations
-    }
-
-
 def test_composite_and_observations(tmp_path: Path, setup: dict[str, Any]) -> None:
     batch = s2.run_green(tmp_path, setup["upstreams"])
-    v, ids = _values(batch), setup["ids"]
+    v, ids = batch_values(batch), setup["ids"]
     assert v[ids["park"], "ndvi_mean"] == pytest.approx(2 / 3, abs=1e-3)
     assert v[ids["park"], "ndvi_valid_share"] == pytest.approx(1.0)
     assert v[ids["park"], "ndvi_green"] == 1.0  # 2/3 >= 0.2
@@ -48,7 +43,14 @@ def test_composite_and_observations(tmp_path: Path, setup: dict[str, Any]) -> No
     assert v[ids["region"], "green_share"] == pytest.approx(0.5, abs=1e-3)
     # the region's own mean over its pixels: its two halves read 2/3 and 1/6
     assert v[ids["region"], "ndvi_mean"] == pytest.approx(5 / 12, abs=1e-3)
-    assert len(batch.observations) == 9
+    # the park's three and the region's two are rows, the cells' two keys are layers
+    assert len(batch.observations) == 5
+    cells = [ids["west"], ids["east"]]
+    assert [(w.attribute_key, w.unit, w.feature_ids) for w in batch.grid_layers] == [
+        ("ndvi_mean", "NDVI", cells),
+        ("green_share", "fraction", cells),
+    ]
+    assert batch.grid_layers[0].lineage_json == batch.observations[0].lineage_json
     d = batch.details_json
     assert d["outcome"] == "ok" and d["crs"] == s2.CRS
     assert d["scene_ids"] == ["S2A_a", "S2B_b"]
@@ -108,7 +110,7 @@ def test_greenness_measures_each_custom_area(
     # one inside the green half, one across both, one overlapping the other two
     upstreams, areas = _with_areas(setup, [(0, 150), (150, 300), (100, 250)])
     batch = s2.run_green(tmp_path, upstreams, **params)
-    v = _values(batch)
+    v = batch_values(batch)
     expected = zonal(
         _composite(tmp_path),
         [shapely.wkb.loads(bytes.fromhex(a.geometry_wkb_hex)) for a in areas],
@@ -144,7 +146,7 @@ def test_legacy_measures_a_park_on_its_public_part(
     batch = s2.run_green(tmp_path, upstreams, **params)
     on_whole, on_public = zonal(_composite(tmp_path), [whole, public], 0.2)["ndvi"]
     assert on_whole != on_public
-    measured = _values(batch)[park.id, "ndvi_mean"]
+    measured = batch_values(batch)[park.id, "ndvi_mean"]
     assert measured == (on_public if method == "legacy_ee" else on_whole)
 
 
@@ -175,7 +177,7 @@ def test_tiling_areas_green_adds_up(
     _, params = METHODS[method]
     upstreams, areas = _with_areas(setup, TILING[method])
     batch = s2.run_green(tmp_path, upstreams, **params)
-    v, composite = _values(batch), _composite(tmp_path)
+    v, composite = batch_values(batch), _composite(tmp_path)
     region = setup["upstreams"]["region"].applied["features"][0]
 
     def green_pixels(f: Any) -> float:
@@ -205,13 +207,13 @@ def test_greenness_without_custom_areas_is_unchanged(
         (ids["region"], "green_share"),
         (ids["region"], "ndvi_mean"),
     }
-    assert set(_values(without)) == expected
+    assert set(batch_values(without)) == expected
     assert {
         k: x
-        for k, x in _values(with_areas).items()
+        for k, x in batch_values(with_areas).items()
         if k[0] not in {a.id for a in areas}
-    } == _values(without)
-    assert without.retired_observation_scopes == []
+    } == batch_values(without)
+    assert without.retired_observation_scopes == without.retired_grid_layers == []
 
 
 def test_an_area_with_clear_pixels_does_not_make_a_clear_region(
@@ -232,7 +234,7 @@ def test_an_area_with_clear_pixels_does_not_make_a_clear_region(
     }
     batch = s2.run_green(tmp_path, upstreams, region_record_ref="unbuffered")
     assert batch.details_json["outcome"] == "no_clear_pixel"
-    assert batch.observations == []
+    assert batch.observations == [] and batch.grid_layers == []
 
 
 def test_a_clear_open_space_keeps_a_cloudy_region_ok(
@@ -252,9 +254,27 @@ def test_a_clear_open_space_keeps_a_cloudy_region_ok(
     }
     batch = s2.run_green(tmp_path, upstreams, region_record_ref="unbuffered")
     assert batch.details_json["outcome"] == "ok"
-    v = _values(batch)
+    v = batch_values(batch)
     assert v[park.id, "ndvi_mean"] == pytest.approx(1 / 3, abs=1e-3)
     assert v[region.id, "green_share"] is None
+
+
+def test_a_cell_no_clear_pixel_saw_is_a_null(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (cloudy_west, _) = s2.scenes(tmp_path)
+    monkeypatch.setattr(httpx, "post", s2.fake_search([cloudy_west], []))
+    region = s2.feature("region", "project_region", s2.utm_box(0, 400))
+    west = s2.feature("grid_cell", "px_0_0", s2.utm_box(0, 200))
+    east = s2.feature("grid_cell", "px_0_1", s2.utm_box(200, 400))
+    upstreams = {
+        "region": s2.upstream("region", [region]),
+        "open_space": s2.upstream("open_space", []),
+        "raster_grid": s2.upstream("raster_grid", [west, east]),
+    }
+    v = batch_values(s2.run_green(tmp_path, upstreams))
+    assert v[west.id, "ndvi_mean"] is None and v[west.id, "green_share"] is None
+    assert v[east.id, "ndvi_mean"] == pytest.approx(1 / 3, abs=1e-3)
 
 
 @pytest.mark.parametrize("method", list(METHODS))
@@ -283,7 +303,7 @@ def test_greenness_reads_no_scene_and_builds_nothing(
     batch = GreennessLoader().derive(
         s2.green_context(tmp_path), setup["upstreams"] | {"ndvi_year": layer}
     )
-    assert batch.details_json["outcome"] == "ok" and len(batch.observations) == 9
+    assert batch.details_json["outcome"] == "ok" and len(batch_values(batch)) == 9
     assert batch.details_json["method"] == method
     assert not batch.required_artifacts
 
@@ -293,8 +313,9 @@ def test_a_layer_without_a_file_retires_the_observations(
 ) -> None:
     setup["items"].clear()
     batch = s2.run_green(tmp_path, setup["upstreams"])
-    assert batch.observations == []
+    assert batch.observations == [] and batch.grid_layers == []
     assert batch.retired_observation_scopes == list(OBSERVATION_SCOPES)
+    assert batch.retired_grid_layers == list(GRID_KEYS)
     assert batch.details_json == {
         "method": "reviewed",
         "year": 2025,
@@ -311,8 +332,9 @@ def test_scenes_with_no_clear_pixel_retire_the_observations(
             s2.blank(item["assets"][asset]["href"])
     batch = s2.run_green(tmp_path, setup["upstreams"])
     assert batch.details_json["outcome"] == "no_clear_pixel"
-    assert batch.observations == []
+    assert batch.observations == [] and batch.grid_layers == []
     assert batch.retired_observation_scopes == list(OBSERVATION_SCOPES)
+    assert batch.retired_grid_layers == list(GRID_KEYS)
 
 
 def test_a_parameter_no_loader_takes_is_refused(

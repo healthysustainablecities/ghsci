@@ -4,8 +4,6 @@
   counts; data-readiness signal).
 - ``GET /api/v1/projects/{id}/layers/{type_slug}/geojson`` — a GeoJSON
   FeatureCollection for a ``geojson``-transport layer.
-- ``GET /api/v1/projects/{id}/layers/{type_slug}/raster`` — one band's values
-  for a ``raster``-transport layer (a satellite composite).
 
 ``async def`` endpoints: every DuckDB read runs through the app-owned DB
 execution gate (``get_db_gate``), off the event loop and bounded, so a busy
@@ -14,15 +12,13 @@ analysis run can't wedge or starve these reads.
 
 from __future__ import annotations
 
-import functools
 import hashlib
 import logging
 import time
-from pathlib import Path
+from collections.abc import Mapping
 from typing import Annotated, Any
 from uuid import UUID
 
-import anyio
 from fastapi import APIRouter, Query, Request, Response, status
 from fastapi import Path as PathParameter
 from starlette.responses import FileResponse
@@ -32,34 +28,30 @@ from ghsci.api.attribution import published_credits
 from ghsci.api.bbox import BBoxDep
 from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.downloads import geojson_file, immutable_file
-from ghsci.api.errors import (
-    GridPyramidUnavailableError,
-    IndicatorTileRequestError,
-    SupersededGenerationError,
-    TileUnavailableError,
-)
+from ghsci.api.errors import SupersededGenerationError, TileUnavailableError
 from ghsci.api.etag import (
     PRIVATE_IMMUTABLE,
     PRIVATE_REVALIDATE,
     etagged_json,
 )
-from ghsci.api.layer_raster import LayerRaster, layer_raster
-from ghsci.api.layer_registry import LAYER_REGISTRY, MAX_TILE_ZOOM, LayerStyle
 from ghsci.api.layers_service import (
     DEFAULT_FEATURE_CAP,
-    RASTER_KEY_LENGTH,
     LastRun,
     LayersManifestResponse,
+    MaterializedLayersManifest,
     build_layers_manifest,
+    choropleth_values,
+    composite_unlisted,
     feature_collection,
     manifest_cache_miss,
-    raster_file,
+    served_manifest,
 )
 from ghsci.api.map_generation import (
     MapGeneration,
     generation_was_built,
     resolve_current_map_generation,
 )
+from ghsci.api.map_tile_cache import cached, cached_or_produced
 from ghsci.api.openapi import content, problem_responses
 from ghsci.api.project_db import (
     ensure_project_readable,
@@ -69,18 +61,12 @@ from ghsci.api.project_db import (
 )
 from ghsci.api.vocabulary import LocaleDep, localized_layer_names
 from ghsci.launch.run_launcher import resolve_paths
-from ghsci.spatial.grid_pyramid import current_grid_pyramid
-from ghsci.spatial.pmtiles import (
-    PYRAMID_LAYERS,
-    PYRAMID_NATIVE_Z,
-    REVISION_RE,
-    archive_name,
-    published_archives,
-)
+from ghsci.orchestration.rasters import published_composites
+from ghsci.spatial.layer_registry import LAYER_REGISTRY, MAX_TILE_ZOOM, LayerStyle
+from ghsci.spatial.pmtiles import REVISION_RE, archive_name, published_archives
 from ghsci.storage.errors import NotFoundError, TileReadTimeout
-from ghsci.storage.ids import IndicatorResultSetId, ProjectId, ScenarioId
+from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import GlobalBackend
-from ghsci.storage.interfaces.feature import TileIndicator, block_rule
 
 router = APIRouter(prefix="/api/v1/projects", tags=["layers"])
 
@@ -180,6 +166,15 @@ async def get_layers_manifest(
             payload, request, cache_control=PRIVATE_REVALIDATE, language=locale
         )
 
+    def served(
+        materialized: Mapping[str, Any] | MaterializedLayersManifest,
+    ) -> dict[str, Any]:
+        """The materialized manifest with its rasters read off the disk."""
+        return served_manifest(
+            MaterializedLayersManifest.model_validate(materialized),
+            artifact_root=resolve_paths(request, ProjectId(project_id)).artifact_root,
+        ).model_dump(mode="json")
+
     def _build() -> Response:
         backend = request.app.state.backend
         plane = get_control_plane(request)
@@ -212,7 +207,7 @@ async def get_layers_manifest(
                 if cached is not None and miss is None:
                     return respond(
                         {
-                            **cached,
+                            **served(cached),
                             "has_data": True,
                             "pipeline_running": True,
                             "compute_running": False,
@@ -242,7 +237,7 @@ async def get_layers_manifest(
             backend, plane, registry, pid
         )
         # The exposed + cache version folds the manifest STRUCTURE fingerprint into the
-        # data version, so a manifest-shape change (e.g. adding choropleth_stats)
+        # data version, so a manifest-shape change (a field added)
         # invalidates stale cached rows even when the config — and thus config_hash — is
         # unchanged. Analysis State owns the data-state verdict.
         version = generation.version if generation is not None else None
@@ -250,6 +245,7 @@ async def get_layers_manifest(
             last_run.model_dump(mode="json") if last_run is not None else None
         )
 
+        composites = published_composites(resolve_paths(request, pid).artifact_root)
         # Fast path — serve the MATERIALIZED manifest from the global DB without
         # opening the (possibly locked) per-project DB. Only for the baseline
         # scenario (the cache is keyed by build version, not scenario) and only when
@@ -265,9 +261,16 @@ async def get_layers_manifest(
             miss = manifest_cache_miss(
                 cached, generation, _published_tile_archives(request, pid, generation)
             )
+            if (
+                cached is not None
+                and miss is None
+                and composite_unlisted(cached, composites)
+                and not project_db_locked(request, project_id)
+            ):
+                miss = "composite_unlisted"
             if cached is not None and miss is None:
                 payload = {
-                    **cached,
+                    **served(cached),
                     "data_state": data_state,
                     "last_run": last_run_json,
                     "pipeline_running": False,
@@ -320,6 +323,7 @@ async def get_layers_manifest(
                 if generation is not None
                 else None
             ),
+            composites=composites,
         )
         if scenario_id is None and version is not None:
             # Cache the run-state-NEUTRAL manifest (compute_running stays its default
@@ -329,7 +333,7 @@ async def get_layers_manifest(
                 version=version,
                 manifest_json=manifest.model_dump(mode="json"),
             )
-        payload = manifest.model_dump(mode="json")
+        payload = served(manifest)
         # An in-process compute is readable (so we built here) but still in flight —
         # surface it so the UI's badge/notice match the cache-hit path.
         payload["compute_running"] = compute_running
@@ -370,23 +374,25 @@ async def get_layer_geojson(
     if requested is not None and scenario_id is None:
         await _require_current_generation(request, project_id, requested)
     # A choropleth layer (e.g. grid_cell coloured by population_total) carries its
-    # observation value as a per-feature property so the frontend can build a
+    # value as a per-feature property so the frontend can build a
     # data-driven ramp + matching legend; flat-fill layers request none.
-    choropleth_attr = style.choropleth_attribute
+    scenario = ScenarioId(scenario_id) if scenario_id is not None else None
 
     def _read() -> Any:
         project_backend = open_project_backend_or_404(request, project_id)
         # Fetch cap+1 so the response can flag truncation honestly.
-        return project_backend.feature.list_current_features_geojson(
+        rows = project_backend.feature.list_current_features_geojson(
             feature_type_slug=type_slug,
-            scenario_id=ScenarioId(scenario_id) if scenario_id is not None else None,
+            scenario_id=scenario,
             bbox=bbox,
             limit=limit + 1,
-            include_observations=[choropleth_attr] if choropleth_attr else None,
         )
+        return rows, choropleth_values(project_backend, style, scenario)
 
-    rows = await get_db_gate(request).run(_read, label="layers:geojson")
-    payload = feature_collection(rows, cap=limit).model_dump(mode="json")
+    rows, values = await get_db_gate(request).run(_read, label="layers:geojson")
+    payload = feature_collection(
+        rows, cap=limit, attribute=style.choropleth_attribute, values=values
+    ).model_dump(mode="json")
     return etagged_json(
         payload,
         request,
@@ -395,54 +401,6 @@ async def get_layer_geojson(
             if requested is not None and scenario_id is None
             else PRIVATE_REVALIDATE
         ),
-    )
-
-
-@router.get(
-    "/{project_id}/layers/{type_slug}/raster",
-    status_code=status.HTTP_200_OK,
-    response_model=LayerRaster,
-    responses=problem_responses(409),
-)
-async def get_layer_raster(
-    project_id: UUID,
-    type_slug: str,
-    request: Request,
-    version: Annotated[str | None, Query(alias="v", max_length=128)] = None,
-) -> Response:
-    """One band of a raster layer, for drawing: its values, its size and its corners
-    on the map (``layer_raster``). ``v`` is the key of the file the manifest named;
-    while it is still the layer's file the answer can be kept for good."""
-    style = _layer_or_404(type_slug, project_id)
-    if style.raster_band is None or style.value_unit is None:
-        raise NotFoundError(
-            f"layer {type_slug!r} is not a raster",
-            context={"type_slug": type_slug, "project_id": str(project_id)},
-        )
-    ensure_project_readable(request, project_id)
-    band_name, unit, scale = style.raster_band, style.value_unit, style.value_scale
-
-    def _read() -> dict[str, Any] | None:
-        return raster_file(open_project_backend_or_404(request, project_id), type_slug)
-
-    facts = await get_db_gate(request).run(_read, label="layers:raster") or {}
-    path = Path(str(facts.get("path") or ""))
-    bands = list(facts.get("bands") or [])
-    if not path.is_file() or band_name not in bands:
-        raise NotFoundError(
-            f"layer {type_slug!r} has no file to draw",
-            context={"type_slug": type_slug, "project_id": str(project_id)},
-        )
-    band = bands.index(band_name) + 1
-    # the warp is pure computation: off the event loop, and off the database gate
-    raster = await anyio.to_thread.run_sync(
-        functools.partial(layer_raster, path, band, scale=scale, unit=unit)
-    )
-    current = str(facts["layer_key"])[:RASTER_KEY_LENGTH]
-    return etagged_json(
-        raster.model_dump(mode="json"),
-        request,
-        cache_control=PRIVATE_IMMUTABLE if version == current else PRIVATE_REVALIDATE,
     )
 
 
@@ -457,12 +415,13 @@ async def export_layer(project_id: UUID, type_slug: str, request: Request) -> Re
     attribute the map colours it by (population on the grid). The ``/geojson``
     feed above is capped for drawing; this is the file a user takes away, so it
     carries the data's credits (``catalog.attribution``) in a top-level
-    ``attribution`` member.
+    ``attribution`` member. A top-level ``missing_layers`` names that attribute when
+    the project has no values of it to export.
 
     - 404 ``not_found`` for an unknown layer or project.
     - 409 ``pipeline_running`` while a run holds the project DB.
     """
-    choropleth_attr = _layer_or_404(type_slug, project_id).choropleth_attribute
+    style = _layer_or_404(type_slug, project_id)
     ensure_project_readable(request, project_id)
 
     def _export() -> Response:
@@ -470,10 +429,15 @@ async def export_layer(project_id: UUID, type_slug: str, request: Request) -> Re
         # metro-scale street network ever makes this response too large.
         project_backend = open_project_backend_or_404(request, project_id)
         rows = project_backend.feature.list_current_features_geojson(
-            feature_type_slug=type_slug,
-            include_observations=[choropleth_attr] if choropleth_attr else None,
+            feature_type_slug=type_slug
         )
-        collection = feature_collection(rows, cap=len(rows)).model_dump(mode="json")
+        attribute = style.choropleth_attribute
+        values = choropleth_values(project_backend, style)
+        collection = feature_collection(
+            rows, cap=len(rows), attribute=attribute, values=values
+        ).model_dump(mode="json")
+        if attribute is not None and values is None:
+            collection["missing_layers"] = [attribute]
         # A foreign member (RFC 7946 §6.1): readers that do not know it skip it.
         collection["attribution"] = [
             c.model_dump(mode="json")
@@ -496,7 +460,6 @@ def _tile_cache_key(
     z: int,
     x: int,
     y: int,
-    indicator: UUID | None = None,
 ) -> str:
     """Fixed-size cache key for one immutable baseline build tile.
 
@@ -504,12 +467,7 @@ def _tile_cache_key(
     be minted from a version that has been validated, or an arbitrary ``?v=``
     would mint an arbitrary key and churn the cache at will.
     """
-    # A result set never changes its values, so its id makes the key exact:
-    # the generation alone does not move when indicators are recomputed.
-    identity = (
-        f"mvt-v2:{project_id}:{generation.version}:{type_slug}:{z}:{x}:{y}"
-        f":{indicator or '-'}"
-    )
+    identity = f"mvt-v2:{project_id}:{generation.version}:{type_slug}:{z}:{x}:{y}"
     return hashlib.sha256(identity.encode()).hexdigest()
 
 
@@ -622,31 +580,6 @@ async def _require_current_generation(
     await get_db_gate(request).run(_check, label="layers:tile-version")
 
 
-def _tile_indicator(project_backend: Any, result_set_id: UUID) -> TileIndicator:
-    """The result set a tile is asked to carry, checked as ``/values`` checks
-    it: it must be this project's (404 otherwise), of the grid's grain, and
-    finished. Its slug names the attribute; its aggregation method decides
-    whether an overview block weighs members by population, as the bake does."""
-    rs = project_backend.indicator_result.get_result_set(
-        IndicatorResultSetId(result_set_id)
-    )
-    definition = project_backend.indicator_catalog.get(rs.indicator_slug)
-    if definition.result_grain != "grid_cell":
-        raise IndicatorTileRequestError(
-            f"{rs.indicator_slug} is a {definition.result_grain} indicator, "
-            "not a grid_cell one"
-        )
-    if rs.status != "succeeded":
-        raise IndicatorTileRequestError(
-            f"result set {result_set_id} is {rs.status}, not succeeded"
-        )
-    return TileIndicator(
-        result_set_id=IndicatorResultSetId(result_set_id),
-        slug=rs.indicator_slug,
-        block=block_rule(definition.unit, definition.aggregation_method),
-    )
-
-
 @router.get(
     "/{project_id}/tiles/{type_slug}/{z}/{x}/{y}.mvt",
     status_code=status.HTTP_200_OK,
@@ -666,18 +599,13 @@ async def get_layer_tile(
     request: Request,
     scenario_id: Annotated[UUID | None, Query()] = None,
     version: Annotated[str | None, Query(alias="v", max_length=128)] = None,
-    indicator: Annotated[
-        UUID | None,
-        Query(
-            description="An indicator result set whose values the grid tile carries, "
-            "as an attribute named by its slug — the name the baked archive uses."
-        ),
-    ] = None,
 ) -> Response:
     style = _layer_or_404(type_slug, project_id)
-    if indicator is not None and (type_slug != "grid_cell" or scenario_id is not None):
-        raise IndicatorTileRequestError(
-            "indicator values ride the baseline grid_cell tiles only",
+    if style.transport_hint == "raster":
+        # drawn from its value raster (ADR 0027), never as vector tiles
+        raise NotFoundError(
+            f"layer {type_slug!r} is a raster",
+            context={"type_slug": type_slug, "project_id": str(project_id)},
         )
     # A versioned request is a claim about WHICH build's bytes are wanted, answered
     # with a year of immutability. Parse it before anything else — a malformed
@@ -686,8 +614,6 @@ async def get_layer_tile(
     # Scenario overlays are mutable independently of the baseline build version,
     # so they intentionally bypass this cache. Baseline URLs emitted by the
     # manifest carry `v=<build-version>` and are immutable/cacheable.
-    cache = request.app.state.map_tile_cache
-    limiter = request.app.state.map_tile_cache_limiter
     cache_key: str | None = None
     if requested is not None and scenario_id is None:
         cache_key = _tile_cache_key(
@@ -697,18 +623,13 @@ async def get_layer_tile(
             z=z,
             x=x,
             y=y,
-            indicator=indicator,
         )
         # A HIT is bytes generated earlier under a version that passed validation
         # then — its own version — so serving it needs no revalidation. Only the
         # MISS path pays for the currency lookup, keeping it off the hot path.
-        # Every cache call blocks on a file, so none runs on the event loop: a
-        # write that evicts would hold every request this process is serving.
-        cached = await anyio.to_thread.run_sync(cache.get, cache_key, limiter=limiter)
-        if isinstance(cached, bytes):
-            return _tile_response(
-                cached or None, versioned=True, timing=_CACHE_HIT_TIMING
-            )
+        hit = await cached(request, cache_key)
+        if hit is not None:
+            return _tile_response(hit or None, versioned=True, timing=_CACHE_HIT_TIMING)
         await _require_current_generation(request, project_id, requested)
 
     # Coordinates outside the XYZ pyramid are empty by definition. Reject them
@@ -716,10 +637,6 @@ async def get_layer_tile(
     if x >= 2**z or y >= 2**z:
         return _tile_response(None, versioned=cache_key is not None)
     ensure_project_readable(request, project_id)
-    # A choropleth layer (e.g. grid_cell by population_total) bakes its observation
-    # value into each tile feature so the client colours by it at any zoom — the
-    # MVT counterpart of the geojson path's include_observations.
-    choropleth_attr = style.choropleth_attribute
     # Half a Web-Mercator pixel: enough to remove invisible line vertices while
     # retaining viewport detail. Applied only to the network line artifact;
     # polygon boundaries and points stay exact.
@@ -727,29 +644,9 @@ async def get_layer_tile(
         0.5 * 156_543.033_928_040_97 / (2**z) if type_slug == "network" else None
     )
 
-    # An overview grid tile reads the stored block pyramid when the current grid
-    # has one, instead of building its blocks from the cells.
-    pyramid_read = (
-        type_slug in PYRAMID_LAYERS and z < PYRAMID_NATIVE_Z and scenario_id is None
-    )
-
     def _read() -> tuple[bytes | None, float]:
         started = time.perf_counter()
         project_backend = open_project_backend_or_404(request, project_id)
-        tile_indicator = (
-            _tile_indicator(project_backend, indicator)
-            if indicator is not None
-            else None
-        )
-        pyramid_key = (
-            current_grid_pyramid(project_backend)
-            if pyramid_read or tile_indicator is not None
-            else None
-        )
-        if tile_indicator is not None and pyramid_key is None:
-            raise GridPyramidUnavailableError(
-                "the current grid has no stored block pyramid yet"
-            )
         tile = project_backend.feature.read_layer_tile(
             type_slug=type_slug,
             z=z,
@@ -757,9 +654,6 @@ async def get_layer_tile(
             y=y,
             scenario_id=ScenarioId(scenario_id) if scenario_id is not None else None,
             simplify_tolerance_m=simplify_tolerance_m,
-            include_observation=choropleth_attr,
-            pyramid_key=pyramid_key,
-            indicator=tile_indicator,
         )
         elapsed_ms = (time.perf_counter() - started) * 1000
         return (bytes(tile) if tile is not None else None), elapsed_ms
@@ -774,24 +668,17 @@ async def get_layer_tile(
         tile, db_ms = await _read_gated()
         return _tile_response(tile, versioned=False, timing=f"db;dur={db_ms:.1f}")
 
-    locks = request.app.state.map_tile_locks
-    stripe = locks[int(cache_key[:8], 16) % len(locks)]
-    async with stripe:
-        # Another request for this tile may have populated the cache while this
-        # request waited. Recheck before entering the DuckDB execution gate.
-        cached = await anyio.to_thread.run_sync(cache.get, cache_key, limiter=limiter)
-        if isinstance(cached, bytes):
-            return _tile_response(
-                cached or None, versioned=True, timing=_CACHE_HIT_TIMING
-            )
-        # A timeout raises before the set below, so it is never cached. The set
-        # completes before the stripe is released, so a request waiting on it
-        # finds the tile rather than reading it again.
+    db_ms = 0.0
+
+    async def _produce() -> bytes:
+        # A timeout raises, so it is never cached.
+        nonlocal db_ms
         tile, db_ms = await _read_gated()
-        await anyio.to_thread.run_sync(
-            cache.set, cache_key, tile if tile is not None else b"", limiter=limiter
-        )
-        return _tile_response(tile, versioned=True, timing=f"db;dur={db_ms:.1f}")
+        return tile or b""
+
+    tile, was_hit = await cached_or_produced(request, cache_key, _produce)
+    timing = _CACHE_HIT_TIMING if was_hit else f"db;dur={db_ms:.1f}"
+    return _tile_response(tile or None, versioned=True, timing=timing)
 
 
 __all__ = ["router"]

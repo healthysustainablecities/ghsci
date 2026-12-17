@@ -29,13 +29,11 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-import numpy as np
 import pytest
 
 from ghsci.loaders.columnar import (
     ColumnarCuratedBatch,
     ColumnarFeatures,
-    ColumnarObservations,
 )
 from ghsci.settings import DeploymentConfig
 
@@ -301,7 +299,7 @@ def ingestion_run(handle: Any) -> Any:
 
 
 def cell_batch(handle: Any, n: int) -> ColumnarCuratedBatch:
-    """One uniform grid-cell batch with its population observations."""
+    """One uniform batch of places."""
     ftype = handle.feature_type.upsert_feature_type(
         type_slug="cell", name="Cell", geometry_family="point"
     )
@@ -323,17 +321,6 @@ def cell_batch(handle: Any, n: int) -> ColumnarCuratedBatch:
             attributes_json=[{} for _ in range(n)],
             feature_type_id=ftype.id,
             type_slug="cell",
-            source_id=source.id,
-            ingestion_run_id=handle.contract_ingestion_run_id,
-            valid_from=now,
-        ),
-        observations=ColumnarObservations(
-            feature_idx=np.arange(n, dtype=np.int64),
-            value_numeric=[1.0] * n,
-            quality_flag=["ok"] * n,
-            lineage_json=[{"band": 1}] * n,
-            attribute_key="population_total",
-            unit="people",
             source_id=source.id,
             ingestion_run_id=handle.contract_ingestion_run_id,
             valid_from=now,

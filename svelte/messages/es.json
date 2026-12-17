@@ -641,6 +641,9 @@
 	"maintenance_description": "Comprueba, restablece o elimina los datos de este proyecto.",
 	"maintenance_integrity": "Integridad de los datos curados",
 	"maintenance_integrity_failed": "No se ha podido auditar la integridad de los datos curados.",
+	"maintenance_layer_damaged": "archivo dañado",
+	"maintenance_layer_missing": "falta el archivo",
+	"maintenance_layer_other_grid": "calculada en otra cuadrícula",
 	"maintenance_no_repairable": "No se han encontrado problemas reparables.",
 	"maintenance_no_results": "No hay resultados calculados de indicadores que eliminar.",
 	"maintenance_nothing_built": "Aún no se ha construido nada: no hay nada que restablecer.",
@@ -650,7 +653,7 @@
 	"maintenance_open_project_reset": "Abre primero un proyecto para restablecer sus datos.",
 	"maintenance_page_title": "Mantenimiento — GHSCI",
 	"maintenance_repair_confirm": "Reparar",
-	"maintenance_repair_confirm_description": "Retira las filas de observaciones y relaciones que apuntan a elementos retirados. NO reconstruye los huecos de cobertura de las coropletas: vuelve a aplicar el proyecto para regenerar los valores de referencia. No se puede deshacer.",
+	"maintenance_repair_confirm_description": "Retira las filas de observaciones y relaciones que apuntan a elementos retirados y elimina los archivos dañados de las capas de la cuadrícula. NO reconstruye los huecos de cobertura de las coropletas: vuelve a aplicar el proyecto para regenerar los valores de referencia y esas capas. No se puede deshacer.",
 	"maintenance_repair_confirm_title": "¿Reparar la integridad de los datos curados?",
 	"maintenance_repair_failed": "No se ha podido reparar la integridad de los datos curados.",
 	"maintenance_repair_rows": [
@@ -658,8 +661,8 @@
 			"declarations": ["input count", "local countPlural = count: plural"],
 			"selectors": ["countPlural"],
 			"match": {
-				"countPlural=one": "Reparar {count} fila",
-				"countPlural=other": "Reparar {count} filas"
+				"countPlural=one": "Reparar {count} problema",
+				"countPlural=other": "Reparar {count} problemas"
 			}
 		}
 	],
@@ -682,8 +685,11 @@
 	"maintenance_retired_relationships": "Relaciones con extremos retirados",
 	"maintenance_run_check": "Ejecuta una comprobación para auditar las filas de elementos retirados y la cobertura de las coropletas.",
 	"maintenance_this_project": "este proyecto",
+	"maintenance_unreadable_layers": "Capas de la cuadrícula que no se pueden leer",
+	"maintenance_unreadable_layers_hint": "Reparar elimina los archivos dañados. Después, vuelve a ejecutar el proyecto para generar estas capas.",
 	"map_behavior_description": "Controles de cómo responde la geometría del mapa cuando lo desplazas o haces zoom.",
 	"map_behavior_title": "Comportamiento del mapa",
+	"map_card_updating": "Este valor se está actualizando.",
 	"map_credit_licence": "licencia",
 	"map_credit_licence_not_stated": "licencia no indicada",
 	"map_failed": "No se pudo cargar este indicador · recarga la página para reintentar",
@@ -699,6 +705,7 @@
 	"map_loading": "Cargando el mapa…",
 	"map_not_yet": "Aún no está en el mapa · aparecerá tras la próxima actualización",
 	"map_read_nothing": "No hay nada que leer en el centro del mapa.",
+	"map_read_unavailable": "No se ha podido cargar el valor de este lugar. Inténtalo de nuevo.",
 	"map_reset_all": "Restablecer todo",
 	"map_reset_description": "Devuelve la paleta, la clasificación, los colores de las capas, el tamaño de los símbolos y la opacidad a sus valores predeterminados.",
 	"map_reset_title": "Restablecer las preferencias de mapa",
@@ -708,7 +715,6 @@
 	"map_tooltip_access_restricted": "Restringido",
 	"map_tooltip_address": "Dirección",
 	"map_tooltip_area": "Superficie",
-	"map_tooltip_area_average": "Media de las celdas de esta zona",
 	"map_tooltip_category": "Categoría",
 	"map_tooltip_crs": "SRC",
 	"map_tooltip_headway": "Intervalo",
@@ -717,7 +723,6 @@
 	"map_tooltip_headway_one_day": "No cuenta: medido en un solo día",
 	"map_tooltip_headway_some_days": "Solo en algunos de los días medidos",
 	"map_tooltip_headway_within_30": "≤30 min",
-	"map_tooltip_no_data": "Sin datos",
 	"map_tooltip_open_space": "Espacio abierto",
 	"map_tooltip_place": "Lugar",
 	"map_tooltip_point_of_interest": "Punto de interés",

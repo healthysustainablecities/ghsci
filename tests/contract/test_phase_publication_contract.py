@@ -303,6 +303,41 @@ def test_a_crash_after_the_marker_is_finished_by_reconciliation(
     assert stored.publication_status == "published"
 
 
+def test_a_publication_finished_after_a_crash_keeps_its_file_list(
+    plane: SqliteControlPlane,
+    publisher: PhasePublisher,
+    project: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without it the output would read as one whose files are gone."""
+    phase = _phase(plane, _workflow(plane, project).id, DATA)
+    files = {"files": ["grid/lst_c.tif"]}
+
+    def crash(*_: Any, **__: Any) -> None:
+        raise SystemExit
+
+    with monkeypatch.context() as patched:
+        patched.setattr(publisher, "_commit_control_plane", crash)
+        with pytest.raises(SystemExit):
+            publisher.publish(
+                phase,
+                project_id=project,
+                scenario_id=None,
+                scenario_key="",
+                input_fingerprint="fp-1",
+                artifact_manifest=files,
+            )
+    assert plane.phase_output.get_current(project, "", DATA) is None
+
+    assert publisher.reconcile() == 1
+
+    current = plane.phase_output.get_current(project, "", DATA)
+    assert current is not None
+    output = plane.phase_output.get_output(current.current_output_id)
+    assert output is not None
+    assert output.artifact_manifest_json == files
+
+
 def test_a_crash_before_the_marker_leaves_nothing_published(
     plane: SqliteControlPlane, publisher: PhasePublisher, project: str
 ) -> None:

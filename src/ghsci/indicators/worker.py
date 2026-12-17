@@ -5,8 +5,9 @@ worker is the only layer that performs canonical I/O for one indicator request.
 It (1) resolves typed inputs (``InputResolver``), (2) fingerprints them
 (``compute_input_fingerprint``), (3) reuses a matching active result_set if one
 exists (duplicate-run guard), else (4) opens a new ``running`` result_set,
-invokes the kernel, writes the mapped rows (``to_persisted_rows``), and
-transitions to ``succeeded`` — or to ``failed`` + re-raise on any exception.
+invokes the kernel, writes its values (a layer for a result on the grid, rows
+for any other) and transitions to ``succeeded`` — or to ``failed`` + re-raise on
+any exception.
 
 Input resolution, fingerprinting, and result-row mapping live in the
 ``_input_resolver`` / ``_input_fingerprint`` / ``_result_writer`` collaborators;
@@ -23,6 +24,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
+
+import numpy as np
 
 from ghsci._abort import IndicatorAbortedError
 from ghsci._code_identity import software_versions
@@ -72,6 +75,7 @@ from ghsci.storage.ids import (
     new_row_id,
 )
 from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
+from ghsci.storage.interfaces.observation import QualityFlag
 
 _log = logging.getLogger("ghsci.indicators.worker")
 
@@ -98,21 +102,20 @@ def _values_from_kernel_output(
     spec: IndicatorSpec,
     result_set_id: IndicatorResultSetId,
     kernel_rows: IndicatorResultBatch | list[Any],
-) -> dict[Any, float | None]:
-    """A compute intermediate's values, validated exactly as if they were stored.
+) -> tuple[dict[FeatureId, float | None], dict[FeatureId, QualityFlag]]:
+    """The values of a result that stores no rows, and the flag of each that is not
+    ``ok``: a compute intermediate, or a result on the grid, whose values and flags
+    are a layer.
 
-    Both branches apply the ``_result_writer`` checks the persisted path does,
+    Both branches apply the ``_result_writer`` checks the row path does,
     so the declared-contract checks (numeric shape, finiteness, integrality)
-    still raise and the out-of-range warning still fires. Skipping
-    the disk write must not also skip the validation that write performed —
-    that is how a NaN would reach a grid rollup unannounced.
+    still raise and the out-of-range warning still fires.
     """
     if spec.value_type not in {"numeric", "integer"}:
         raise IndicatorWorkerError(
-            f"indicator {spec.slug!r} reports at the compute-intermediate grain "
-            f"{spec.result_grain!r} but declares value_type={spec.value_type!r}; "
-            "only numeric intermediates can be held in memory for downstream "
-            "aggregation"
+            f"indicator {spec.slug!r} reports at the grain {spec.result_grain!r} "
+            f"but declares value_type={spec.value_type!r}; only numeric results "
+            "can be stored without rows"
         )
     if isinstance(kernel_rows, IndicatorResultBatch):
         persisted = to_persisted_batch(spec, result_set_id, kernel_rows)
@@ -122,8 +125,14 @@ def _values_from_kernel_output(
                 None if null else value
                 for null, value in zip(kernel_rows.nulls, values, strict=True)
             ]
-        result: dict[Any, float | None] = {}
-        for feature_id, value in zip(persisted.feature_ids, values, strict=True):
+        flag_of = persisted.quality_flags
+        if isinstance(flag_of, str):
+            flag_of = [flag_of] * len(values)
+        result: dict[FeatureId, float | None] = {}
+        flags: dict[FeatureId, QualityFlag] = {}
+        for feature_id, value, flag in zip(
+            persisted.feature_ids, values, flag_of, strict=True
+        ):
             fid = FeatureId(
                 feature_id if isinstance(feature_id, UUID) else UUID(str(feature_id))
             )
@@ -132,7 +141,9 @@ def _values_from_kernel_output(
                     f"indicator {spec.slug!r}: duplicate feature_id={fid}"
                 )
             result[fid] = value
-        return result
+            if value is not None and flag != "ok":
+                flags[fid] = flag
+        return result, flags
     return intermediate_values(spec, kernel_rows)
 
 
@@ -232,7 +243,7 @@ class IndicatorWorker:
         policy = resolve_methodology(methodology)
         self._ephemeral.put_thunk(
             result.id,
-            lambda: self._recompute_ephemeral_values(
+            lambda: self._recompute_values(  # its flags are not kept
                 spec,
                 kernel,
                 params,
@@ -243,7 +254,7 @@ class IndicatorWorker:
                 unavailable_upstreams=unavailable_upstreams,
                 policy=policy,
                 upstream_result_sets=upstream_result_sets,
-            ),
+            )[0],
         )
 
     def run_indicator(
@@ -361,7 +372,8 @@ class IndicatorWorker:
             spec, persist_intermediates=self._persist_intermediates
         )
         if existing is not None:
-            if existing.status == "succeeded":
+            stands = self._backend.grid_layers.holds(existing)
+            if existing.status == "succeeded" and stands:
                 recorder = current_task_performance()
                 if recorder is not None:
                     recorder.increment("reused_result_set")
@@ -374,19 +386,35 @@ class IndicatorWorker:
                     upstream_result_sets=upstream_result_sets,
                 )
                 return existing
+            if existing.status == "succeeded" and self._write_lost_layer(
+                spec,
+                kernel,
+                params,
+                existing,
+                task_id=effective_task_id,
+                unavailable_upstreams=unavailable_upstreams,
+                policy=policy,
+                upstream_result_sets=upstream_result_sets,
+            ):
+                return existing
             # A previous worker can die after opening a result_set but before
             # completing it. Reusing that ``running`` row as task success makes
             # downstream inputs fail because they correctly look for
             # ``succeeded`` upstreams. Orchestration already allows one in-flight
             # run per project, so a matching running row observed by a later task
-            # is stale; retire it and recompute.
+            # is stale; retire it and recompute. So is a succeeded one of an earlier
+            # grid, or whose lost values no longer come out the same.
             self._backend.indicator_result.complete_result_set(
                 existing.id,
                 status="failed",
                 completed_at=datetime.now(UTC),
                 lineage_json={
                     **(existing.lineage_json or {}),
-                    "reason": "stale_running_duplicate_recomputed",
+                    "reason": (
+                        "stale_running_duplicate_recomputed"
+                        if stands
+                        else "grid_layer_unavailable_recomputed"
+                    ),
                 },
             )
 
@@ -431,9 +459,6 @@ class IndicatorWorker:
                     methodology_policy=policy,
                 )
             phase = "kernel"
-            kernel_inputs = {
-                alias: resolved.data for alias, resolved in resolved_inputs.items()
-            }
             # Drain the kernel BEFORE the write transaction opens. Leaving it
             # lazy pushes the kernel body inside write_results_and_complete's
             # transaction, so one producer holds a write transaction for its
@@ -441,23 +466,9 @@ class IndicatorWorker:
             # test_parallel_dispatch_runs_independent_producers_concurrently
             # deadlocks on exactly that. Only the row *mapping* streams.
             with task_performance_phase("kernel"):
-                kernel_rows, output_mode = _materialize_kernel_output(
-                    spec, kernel(ctx, kernel_inputs, params)
+                kernel_rows, output_mode = self._run_kernel(
+                    spec, kernel, ctx, resolved_inputs, params
                 )
-                if (
-                    policy.grid_cell_min_inside is not None
-                    and spec.result_grain == "grid_cell"
-                ):
-                    # Legacy keeps a grid cell in its summaries only when enough of it
-                    # lies inside the region; the rest carry no indicator of any kind.
-                    kernel_rows = restrict_to_cells(
-                        kernel_rows,
-                        analysed_cell_ids(
-                            self._backend,
-                            min_inside=policy.grid_cell_min_inside,
-                            scenario_id=scenario_id,
-                        ),
-                    )
                 recorder = current_task_performance()
                 if recorder is not None:
                     recorder.increment(f"result_mode_{output_mode}")
@@ -487,6 +498,16 @@ class IndicatorWorker:
                         kernel_rows,
                         completion_lineage=completion_lineage,
                         scenario_id=scenario_id,
+                    )
+                if spec.result_grain == "grid_cell":
+                    values, flags = _values_from_kernel_output(spec, rs.id, kernel_rows)
+                    return self._backend.indicator_result.complete_result_set(
+                        rs.id,
+                        status="succeeded",
+                        completed_at=datetime.now(UTC),
+                        lineage_json=completion_lineage,
+                        # A kernel that found nothing has no values to store.
+                        grid_layer=self._put_layer(values, flags) if values else None,
                     )
                 if isinstance(kernel_rows, IndicatorResultBatch):
                     # Mapped first, so its contract checks raise before
@@ -562,6 +583,70 @@ class IndicatorWorker:
                 )
             raise
 
+    def _run_kernel(
+        self,
+        spec: IndicatorSpec,
+        kernel: Any,
+        ctx: IndicatorContext,
+        resolved_inputs: Mapping[str, Any],
+        params: Any,
+    ) -> tuple[IndicatorResultBatch | list[Any], str]:
+        """The rows of one kernel, drained, and the shape they came in."""
+        rows, mode = _materialize_kernel_output(
+            spec,
+            kernel(ctx, {a: r.data for a, r in resolved_inputs.items()}, params),
+        )
+        min_inside = ctx.methodology.grid_cell_min_inside
+        if min_inside is not None and spec.result_grain == "grid_cell":
+            # Legacy keeps a grid cell in its summaries only when enough of it
+            # lies inside the region; the rest carry no indicator of any kind.
+            rows = restrict_to_cells(
+                rows,
+                analysed_cell_ids(
+                    self._backend, min_inside=min_inside, scenario_id=ctx.scenario_id
+                ),
+            )
+        return rows, mode
+
+    # ---- values of a set that stands --------------------------------
+
+    def _write_lost_layer(
+        self,
+        spec: IndicatorSpec,
+        kernel: Any,
+        params: Any,
+        result: IndicatorResultSetRow,
+        **run: Any,
+    ) -> bool:
+        """Compute the values of ``result``, whose grid layer cannot be read, and
+        write its file again. ``False`` when that gives another layer: other values, or
+        another grid, which the digest covers too.
+
+        The set stays published meanwhile: a failure here leaves every reader saying
+        that the layer is missing, and the next run tries again."""
+        values, flags = self._recompute_values(
+            spec,
+            kernel,
+            params,
+            result_set_id=result.id,
+            scenario_id=result.scenario_id,
+            network_mode=result.network_mode,
+            **run,
+        )
+        digest, _ = self._put_layer(values, flags)
+        return digest == result.grid_layer_digest
+
+    def _put_layer(
+        self,
+        values: Mapping[FeatureId, float | None],
+        flags: Mapping[FeatureId, QualityFlag],
+    ) -> tuple[str, str]:
+        """``GridLayers.put_result`` of a kernel's values."""
+        layer: tuple[str, str] = self._backend.grid_layers.put_result(
+            list(values), np.array(list(values.values()), dtype=float), flags
+        )
+        return layer
+
     # ---- compute intermediates --------------------------------------
 
     def _complete_ephemeral(
@@ -580,7 +665,7 @@ class IndicatorWorker:
         lineage ledger all keep working. Only ``curated.indicator_result``
         stays empty, and the lineage says so.
         """
-        values = _values_from_kernel_output(spec, result_set_id, kernel_rows)
+        values, _ = _values_from_kernel_output(spec, result_set_id, kernel_rows)
         self._validate_intermediate_features(spec, values, scenario_id=scenario_id)
         self._ephemeral.put(result_set_id, values)
         recorder = current_task_performance()
@@ -601,7 +686,7 @@ class IndicatorWorker:
             lineage_json=lineage,
         )
 
-    def _recompute_ephemeral_values(
+    def _recompute_values(
         self,
         spec: IndicatorSpec,
         kernel: Any,
@@ -614,8 +699,9 @@ class IndicatorWorker:
         unavailable_upstreams: set[str] | None,
         policy: MethodologyPolicy,
         upstream_result_sets: Mapping[str, IndicatorResultSetId] | None,
-    ) -> dict[Any, float | None]:
-        """Re-run a reused intermediate's kernel because a consumer needs it.
+    ) -> tuple[dict[FeatureId, float | None], dict[FeatureId, QualityFlag]]:
+        """Re-run the kernel of a set that stands: a reused intermediate a consumer
+        needs, or a grid result whose file is gone.
 
         Deliberately NOT a second ``run_indicator``: the result_set already
         exists and its identity is what every downstream fingerprint was built
@@ -624,8 +710,8 @@ class IndicatorWorker:
         resolves, computes and returns — no lifecycle, no writes.
         """
         _log.info(
-            "recomputing compute-intermediate values for %s (result_set %s): "
-            "a consumer needs them and this run reused the producer",
+            "recomputing the values of %s (result_set %s): the set stands and "
+            "they are not stored",
             spec.slug,
             result_set_id,
         )
@@ -645,17 +731,10 @@ class IndicatorWorker:
             network_mode,
             methodology_policy=policy,
         )
-        kernel_rows, _mode = _materialize_kernel_output(
-            spec,
-            kernel(
-                ctx,
-                {alias: r.data for alias, r in resolved.items()},
-                params,
-            ),
-        )
-        values = _values_from_kernel_output(spec, result_set_id, kernel_rows)
+        kernel_rows, _mode = self._run_kernel(spec, kernel, ctx, resolved, params)
+        values, flags = _values_from_kernel_output(spec, result_set_id, kernel_rows)
         self._validate_intermediate_features(spec, values, scenario_id=scenario_id)
-        return values
+        return values, flags
 
     def _validate_intermediate_features(
         self,

@@ -53,11 +53,19 @@ export_from() {
 	for var in "$@"; do export "$var=$value"; done
 }
 
-export_from ghsci-backup-s3-key PGBACKREST_REPO1_S3_KEY LITESTREAM_ACCESS_KEY_ID || missing="ghsci-backup-s3-key"
+export_from ghsci-backup-s3-key PGBACKREST_REPO1_S3_KEY LITESTREAM_ACCESS_KEY_ID \
+	RCLONE_CONFIG_STORE_ACCESS_KEY_ID || missing="ghsci-backup-s3-key"
 export_from ghsci-backup-s3-secret PGBACKREST_REPO1_S3_KEY_SECRET LITESTREAM_SECRET_ACCESS_KEY \
+	RCLONE_CONFIG_STORE_SECRET_ACCESS_KEY \
 	|| missing="${missing:-} ghsci-backup-s3-secret"
 export_from ghsci-backup-cipher-pass PGBACKREST_REPO1_CIPHER_PASS || true
 export_from ghsci-backup-age-identity LITESTREAM_AGE_IDENTITY || true
+# rclone takes a password only in its own encoding. Without one it refuses the
+# encrypted remote, so nothing is ever sent in the clear.
+if [ "${1##*/}" = rclone ] && value="$(credential ghsci-backup-grid-pass)" && [ -n "$value" ]; then
+	RCLONE_CONFIG_GRID_PASSWORD="$(printf '%s\n' "$value" | "$1" obscure -)"
+	export RCLONE_CONFIG_GRID_PASSWORD
+fi
 
 # Every caller needs the S3 pair; say so when it is not there.
 if [ -n "${missing:-}" ]; then

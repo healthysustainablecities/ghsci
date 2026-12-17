@@ -1,0 +1,39 @@
+[Unit]
+# Copies the grid files of every project (data/artifacts/<project>/grid/) to the
+# off-host store, encrypted. They hold the values on the grid, which the database
+# only names, so a restored database is not whole without them. The small records and
+# masks the map draws them by (rasters/) go too: without them a restored map has no
+# grid layer, and no project asks for the run that writes them.
+#
+# A file never changes once written: only new ones are sent, and nothing in the
+# store is replaced or deleted. A file a project dropped is thus still there when
+# the database goes back to a moment that names it.
+#
+# OFF until provisioned: rclone.conf is rendered by deploy/install-backups.sh.
+Description=GHSCI copy of the grid files to the off-host store (rclone)
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/mnt/work
+ConditionPathExists=/etc/ghsci-backup/rclone.conf
+ConditionPathExists=/usr/local/lib/ghsci/with-backup-credentials
+
+[Service]
+Type=oneshot
+User=ghsci
+Group=ghsci
+LoadCredential=ghsci-backup-s3-key:/etc/credstore/ghsci-backup-s3-key
+LoadCredential=ghsci-backup-s3-secret:/etc/credstore/ghsci-backup-s3-secret
+# Its own passphrase: this user is the app's, and must not read the one of the
+# database backups.
+LoadCredential=ghsci-backup-grid-pass:/etc/credstore/ghsci-backup-grid-pass
+StateDirectory=ghsci-backup/grid
+ExecStart=/usr/local/lib/ghsci/with-backup-credentials /usr/bin/rclone copy --config=/etc/ghsci-backup/rclone.conf --ignore-existing --include=/*/grid/*.tif --include=/*/rasters/*.json --include=/*/rasters/*.scope.tif data: grid:
+ExecStartPost=/usr/bin/touch /var/lib/ghsci-backup/grid/copy.ok
+TimeoutStartSec=12h
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

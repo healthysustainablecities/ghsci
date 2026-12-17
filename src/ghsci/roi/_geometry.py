@@ -145,9 +145,9 @@ def _to_4326_transform(crs_id: str) -> Any:
     per-pair Transformer cache in ``spatial.geo`` (PROJ pipeline construction
     is expensive; the per-cell paths hit the same handful of CRS pairs
     hundreds of thousands of times)."""
-    from ghsci.spatial.geo import _transformer
+    from ghsci.spatial.geo import transformer
 
-    return _transformer(crs_id, "EPSG:4326").transform
+    return transformer(crs_id, "EPSG:4326").transform
 
 
 def _ring_edges(geom: Any) -> list[tuple[tuple[float, float], tuple[float, float]]]:
@@ -842,10 +842,10 @@ def buffer_polygon(
     """
     if distance_m <= 0.0:
         return geom
-    from ghsci.spatial.geo import _transformer
+    from ghsci.spatial.geo import transformer
 
     metric_crs = resolve_metric_crs(geom, crs)
-    to_metric = _transformer("EPSG:4326", metric_crs)
+    to_metric = transformer("EPSG:4326", metric_crs)
     buffered_metric = shapely.ops.transform(to_metric.transform, geom).buffer(
         distance_m, quad_segs=quad_segs
     )

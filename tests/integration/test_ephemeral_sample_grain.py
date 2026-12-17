@@ -39,6 +39,7 @@ from ghsci.testing import make_project_config
 from tests._support.backends import CONTRACT_BACKENDS, open_backend
 from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.indicator_results import stored_values
 from tests._support.progress import plane_progress
 from tests.integration.test_indicator_worker_m10_4a import (
     _now,
@@ -193,10 +194,7 @@ def _worker(backend: Any, project_id: ProjectId, snap_id: ConfigSnapshotId) -> A
 
 
 def _values(backend: Any, rs: Any) -> dict[Any, float | None]:
-    return {
-        row.feature_id: row.value_numeric
-        for row in backend.indicator_result.list_results(rs.id)
-    }
+    return stored_values(backend, rs)
 
 
 # ---- the intermediate itself -------------------------------------------

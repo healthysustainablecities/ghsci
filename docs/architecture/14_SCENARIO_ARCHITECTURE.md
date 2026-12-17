@@ -33,7 +33,7 @@ flowchart TD
     worker["Worker<br/>passes scenario_id to repos"]
     kernel["Kernel<br/>(scenario-unaware)"]
     rs["indicator_result_set<br/>scenario_id stamped"]
-    res["indicator_result"]
+    res["indicator_result<br/>or a grid layer"]
     cmp["Compare baseline vs scenario<br/>(serving)"]
 
     base --> overlay
@@ -213,7 +213,7 @@ The contract: **kernels read `inputs`. The worker decides whether `inputs` came 
 
 The comparison **data model** is in place:
 
-- `serving.indicator_result_compare_v(baseline_set_id, scenario_set_id)` serving view — one row per `feature_id` with both values and a delta column — **stays** (migration `0007`), as does `ServingRepository.list_indicator_compare`.
+- `serving.indicator_result_compare_v(baseline_set_id, scenario_set_id)` serving view — one row per `feature_id` with both values and a delta column — **stays** (migration `0007`), as does `ServingRepository.list_indicator_compare`. Results on the grid are not in the view: the repository compares their two layers in Python.
 - The HTTP endpoint that wrapped it (`GET /api/v1/projects/{project_id}/indicators/compare`) was **removed in slice 2c**: with no API to author scenarios it could only ever return baseline rows, so it was unreachable for its purpose. Unparking it is a thin re-add of the router over the view that already exists.
 
 The data model's long-format shape (one row per feature, `scenario_id` first-class) keeps comparison a mechanical join whenever the surface is unparked.

@@ -88,7 +88,6 @@
 				{@const style = resolveLayerStyle(layer.type_slug, layer.color, prefs)}
 				{@const label = displayName(layer)}
 				{@const raster = layer.transport === 'raster'}
-				{@const choropleth = !!layer.choropleth_attribute || raster}
 				{@const cover = coverNote(layer)}
 				{@const renderAs = CATALOG_BY_SLUG[layer.type_slug]?.renderAs ?? 'circle'}
 				<li
@@ -114,7 +113,7 @@
 								color={style.color}
 								opacity={style.opacity}
 								size={style.size}
-								ramp={choropleth ? paletteRamp(prefs.palette, prefs.classification.classes) : null}
+								ramp={raster ? paletteRamp(prefs.palette, prefs.classification.classes) : null}
 							/>
 							<span class="text-foreground min-w-0 truncate font-medium leading-5">{label}</span>
 						</span>
@@ -130,7 +129,7 @@
 							{label}
 							{renderAs}
 							{style}
-							{choropleth}
+							choropleth={raster}
 							overridden={!!prefs.layers[layer.type_slug]}
 							class="opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
 						/>
@@ -143,7 +142,14 @@
 							{cover}
 						</p>
 					{:else if raster && layer.visible && layer.raster_url}
-						<RasterLegend {layer} {label} />
+						<RasterLegend {layer} url={layer.raster_url} {label} />
+					{:else if raster && layer.visible}
+						<p
+							class="text-muted-foreground mt-0.5 ml-7 text-xs"
+							data-testid={`layer-not-yet-${layer.type_slug}`}
+						>
+							{m.map_not_yet()}
+						</p>
 					{/if}
 				</li>
 			{/each}

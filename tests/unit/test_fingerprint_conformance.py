@@ -52,7 +52,7 @@ BAIL_KINDS = {AssetInput, ParameterInput}
 # with the reuse-key term covering the same signal:
 #   data                → per-alias row/values/attribute digests
 #   relationships       → relationship-lineage digest (+ parent row digest)
-#   weight_observations → weight observation lineage digest
+#   weights             → the weights' values digest
 #   weight_multipliers  → coverage-multiplier values digest
 #   upstream_result_set → the upstream's values digest, or its
 #                         (result_set_id, input_fingerprint) pair when it
@@ -62,7 +62,7 @@ BAIL_KINDS = {AssetInput, ParameterInput}
 IDENTITY_FIELDS = {
     "data",
     "relationships",
-    "weight_observations",
+    "weights",
     "weight_multipliers",
     "upstream_result_set",
     "database_digests",

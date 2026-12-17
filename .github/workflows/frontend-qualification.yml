@@ -1,7 +1,7 @@
 name: Frontend qualification
 
 # The timing qualification (docs/architecture/26_FRONTEND_PERFORMANCE.md, browser
-# budgets): metric switches on generated grids, judged over five trials each. The
+# budgets): metric switches on a generated grid, judged over five trials. The
 # durations it judges mean something only as a distribution on a known machine,
 # so it runs nightly on the self-hosted runner rather than on every PR.
 on:
@@ -48,11 +48,10 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      # The grid generator builds its archives through the server's own tile
-      # code, installed the one way every workflow installs GHSCI: the
-      # hash-locked pins in a fresh venv. That also gives the steps below an
-      # empty HOME, so npm and Playwright fetch cold — a nightly cost, not a
-      # merge-path one, and nothing a previous run cached can make this pass.
+      # Installed the one way every workflow installs GHSCI: the hash-locked pins
+      # in a fresh venv. That also gives the steps below an empty HOME, so npm and
+      # Playwright fetch cold — a nightly cost, not a merge-path one, and nothing a
+      # previous run cached can make this pass.
       - name: Install the locked dependencies (fresh venv, empty HOME)
         uses: ./.github/actions/install-locked
 
@@ -62,29 +61,19 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install chromium
 
-      # tippecanoe and tile-join are host tools (docs/DEPLOY.md). A missing one
-      # fails the generator, and so the run: the budgets are never skipped.
-      # One grid, its archive and the archive's dynamic twin: the baked case paints
-      # from the first, the dynamic case from the second.
-      - name: Generate the qualification grid
-        working-directory: .
-        run: python scripts/make_grid_pmtiles_fixture.py --side 224 --cell-m 100 --out "$RUNNER_TEMP/grid"
-
-      # One Playwright run per case, since the fixture reads its scenario at load, on
-      # a fixed port outside the ephemeral range CI's suites draw theirs from.
-      - name: Qualify (5 trials per case)
+      # A metro grid (224 × 224 cells of 100 m), which the fixture generates as
+      # value rasters at load; on a fixed port outside the ephemeral range CI's
+      # suites draw theirs from.
+      - name: Qualify (5 trials)
         env:
           GHSCI_E2E_MODE: qualification
           GHSCI_E2E_PORT: "4174"
+          GHSCI_QUALIFICATION: raster
+          GHSCI_GRID_SIDE: "224"
+          GHSCI_GRID_CELL_M: "100"
           # No GPU here: the runner's bounds, not a user device's (switching.spec.ts).
           GHSCI_QUALIFICATION_PROFILE: runner
-        run: |
-          status=0
-          for case in baked dynamic; do
-            GHSCI_QUALIFICATION="$case" GHSCI_GRID_FIXTURE_DIR="$RUNNER_TEMP/grid" \
-              npx playwright test --output "test-results/qualification-$case" || status=1
-          done
-          exit "$status"
+        run: npx playwright test --output test-results/qualification-raster
 
       - name: Upload the qualification reports
         if: always()

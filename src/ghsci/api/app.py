@@ -88,6 +88,7 @@ from ghsci.api.routes.layers import router as layers_router
 from ghsci.api.routes.privacy import router as privacy_router
 from ghsci.api.routes.project_deletions import router as project_deletions_router
 from ghsci.api.routes.projects import router as projects_router
+from ghsci.api.routes.rasters import router as rasters_router
 from ghsci.api.routes.regions import project_router as project_regions_router
 from ghsci.api.routes.regions import router as regions_router
 from ghsci.api.routes.reports import router as reports_router
@@ -284,6 +285,9 @@ def create_app(
     app.state.map_tile_cache = open_map_tile_cache()
     app.state.map_tile_locks = tuple(asyncio.Lock() for _ in range(64))
     app.state.map_tile_cache_limiter = anyio.CapacityLimiter(16)
+    # Raster value tiles render on threads under a limit of their own, so a burst
+    # of tiles leaves the rest of the API responsive (ADR 0027).
+    app.state.raster_render_limiter = anyio.CapacityLimiter(4)
     # (project_id, grain) -> (map generation version, publishable feature ids).
     # The reporting scope costs a full transitive containment closure to derive but
     # changes only when a build publishes, so it is memoized against the same
@@ -503,6 +507,7 @@ def create_app(
     app.include_router(attribution_router, dependencies=project_scoped)
     app.include_router(analysis_router, dependencies=project_scoped)
     app.include_router(layers_router, dependencies=project_scoped)
+    app.include_router(rasters_router, dependencies=project_scoped)
     app.include_router(workspace_router, dependencies=project_scoped)
     app.include_router(reports_router, dependencies=project_scoped)
     app.include_router(system_router, dependencies=system_protected)

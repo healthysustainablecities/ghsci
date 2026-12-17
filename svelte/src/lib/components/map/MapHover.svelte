@@ -15,9 +15,13 @@
 	//   </BaseMap>
 	//
 	// The highlight needs the source's `promoteId` (a stable feature id) and paint
-	// built with `hoverCase()` (`layers/paint.ts`); the map must be interactive.
+	// built with `hoverCase()` (`layers/paint.ts`); the map must be interactive. A
+	// placed hit (a value raster's cell) is outlined here instead.
 	// Precedence is draw order: the topmost layer drawn under the pointer answers.
-	import { getMapContext, Popup } from 'svelte-maplibre-gl';
+	import { GeoJSONSource, getMapContext, LineLayer, Popup } from 'svelte-maplibre-gl';
+
+	import { HOVER_ACCENT } from '#lib/components/layers/paint.js';
+	import { themeStore } from '#lib/stores/theme.svelte.js';
 
 	import * as m from '#lib/paraglide/messages.js';
 	import {
@@ -47,24 +51,51 @@
 	const card = (f: HoveredFeature | null) =>
 		f?.layer.tooltip ? { ...f, tooltip: f.layer.tooltip } : null;
 	// No hover card on the pinned feature: a tap is a move and a click, and the pinned
-	// card already says it.
-	const hoverCard = $derived(sameFeature(hover.current, hover.pinned) ? null : card(hover.current));
+	// card already says it. Nor on what lies under a card being updated, or under the
+	// message that a value could not be loaded.
 	const pinCard = $derived(card(hover.pinned));
+	// A value that could not be loaded is said where it was asked for, as a card.
+	const unavailable = $derived(hover.missed?.why === 'unavailable' ? hover.missed : null);
+	const hoverCard = $derived(
+		sameFeature(hover.current, hover.pinned) || sameFeature(hover.current, hover.over)
+			? null
+			: card(hover.current)
+	);
 
 	// What a screen reader hears when a card is pinned: the card's text in reading order.
 	const pinnedText = $derived(
 		pinCard
 			? [
 					tooltipTitle(pinCard.tooltip, pinCard.properties),
-					pinCard.aggregate ? m.map_tooltip_area_average() : '',
 					...tooltipRows(pinCard.tooltip, pinCard.properties).map(
 						(row) => `${row.label}: ${row.value}`
-					)
+					),
+					hover.updating && m.map_card_updating()
 				]
 					.filter(Boolean)
 					.join('. ')
 			: ''
 	);
+
+	const missedText = $derived(
+		unavailable ? m.map_read_unavailable() : hover.missed ? m.map_read_nothing() : ''
+	);
+
+	// The outlines of the placed hits, hovered and pinned.
+	const outlines = $derived<GeoJSON.FeatureCollection>({
+		type: 'FeatureCollection',
+		features: [hover.current, hover.pinned].flatMap((f) =>
+			f?.outline
+				? [
+						{
+							type: 'Feature',
+							properties: {},
+							geometry: { type: 'LineString', coordinates: f.outline }
+						}
+					]
+				: []
+		)
+	});
 
 	// Escape closes the cards without moving the pointer (WCAG 1.4.13). A key a menu
 	// or dialog already handled is theirs.
@@ -76,6 +107,13 @@
 
 <svelte:window {onkeydown} />
 
+<GeoJSONSource id="map-hover-outline" data={outlines}>
+	<LineLayer
+		id="map-hover-outline:line"
+		paint={{ 'line-color': HOVER_ACCENT[themeStore.resolved], 'line-width': 2 }}
+	/>
+</GeoJSONSource>
+
 {#if hoverCard}
 	<Popup
 		lnglat={hoverCard.lngLat}
@@ -84,11 +122,7 @@
 		offset={12}
 		class="ghsci-tooltip-popup"
 	>
-		<FeatureTooltip
-			descriptor={hoverCard.tooltip}
-			properties={hoverCard.properties}
-			aggregate={hoverCard.aggregate}
-		/>
+		<FeatureTooltip descriptor={hoverCard.tooltip} properties={hoverCard.properties} />
 	</Popup>
 {/if}
 {#if pinCard}
@@ -105,7 +139,23 @@
 		<FeatureTooltip
 			descriptor={pinCard.tooltip}
 			properties={pinCard.properties}
-			aggregate={pinCard.aggregate}
+			updating={hover.updating}
+			onclose={hover.unpin}
+		/>
+	</Popup>
+{/if}
+{#if unavailable}
+	<Popup
+		lnglat={unavailable.lngLat}
+		closeButton={false}
+		closeOnClick={false}
+		focusAfterOpen={false}
+		offset={12}
+		class="ghsci-tooltip-popup is-pinned"
+	>
+		<FeatureTooltip
+			descriptor={{ title: m.map_read_unavailable, fields: [] }}
+			properties={{}}
 			onclose={hover.unpin}
 		/>
 	</Popup>
@@ -113,21 +163,18 @@
 <!-- Keyed on the reads: Enter on the same card again is said again. The count on
 	 it lets a test wait for the read it asked for. -->
 <div class="sr-only" aria-live="polite" data-testid="map-card-live" data-reads={hover.reads}>
-	{#key hover.reads}{pinnedText || (hover.missed ? m.map_read_nothing() : '')}{/key}
+	{#key hover.reads}{pinnedText || missedText}{/key}
 </div>
 <div class="sr-only" id={hintId}>{m.map_keys_hint()}</div>
 <div class="ghsci-map-reticle" data-testid="map-reticle" aria-hidden="true"></div>
 
 <style>
-	/* The hover tooltip must not eat pointer events, or moving onto it fires the
-	   map's mouseout and the tooltip flickers. */
-	:global(.ghsci-tooltip-popup) {
+	/* The hover card must not take the pointer, or moving onto it fires the map's
+	   mouseout: the card goes and the cell under it is not read. MapLibre gives the
+	   pointer to a popup's content, not its wrapper. A pinned card keeps it: it is
+	   read, selected and closed. */
+	:global(.ghsci-tooltip-popup:not(.is-pinned) .maplibregl-popup-content) {
 		pointer-events: none;
-	}
-
-	/* A pinned card is read, selected and closed: it takes the pointer. */
-	:global(.ghsci-tooltip-popup.is-pinned) {
-		pointer-events: auto;
 	}
 
 	/* Neutralize MapLibre's default popup chrome. The tooltip card owns its theme,

@@ -50,7 +50,11 @@ from ghsci.loaders.builtins._population_dataset_registry import (
 )
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.file_asset import FileAssetRow, FileAssetZone
-from ghsci.storage.interfaces.ingestion_run import IngestionRunRow, IngestionStatus
+from ghsci.storage.interfaces.ingestion_run import (
+    IngestionRunRow,
+    IngestionStatus,
+    settled_at,
+)
 from ghsci.storage.interfaces.source_catalog import (
     DataSourceRow,
     IntegrationRole,
@@ -335,7 +339,7 @@ def _recency(run: IngestionRunRow | None) -> datetime:
     """When this run last settled; a run nobody can find sorts first."""
     if run is None:
         return datetime.min.replace(tzinfo=UTC)
-    return as_utc(run.completed_at or run.started_at)
+    return settled_at(run)
 
 
 def _current_rows(

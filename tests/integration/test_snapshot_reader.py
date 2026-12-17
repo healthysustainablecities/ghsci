@@ -9,7 +9,6 @@ the store without changing what it computes.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,21 +24,15 @@ from ghsci.spatial.snapshots import (
     materialize_generation_snapshots,
     snapshots_root,
 )
-from ghsci.storage.interfaces.feature import FeatureWrite
-from ghsci.storage.interfaces.observation import ObservationWrite
-from tests._support.backends import (
-    CONTRACT_BACKENDS,
-    ingestion_run,
-    open_backend,
-    open_project,
-)
+from tests._support.backends import CONTRACT_BACKENDS, open_backend, open_project
+from tests._support.grid import write_grid, write_layer
 
 _POLY_WKB_HEX = (
     "0103000000010000000500000000000000000000000000000000000000000000000000F03F"
     "0000000000000000000000000000F03F000000000000F03F00000000000000000000000000"
     "00F03F00000000000000000000000000000000"
 )
-_LAYERS = (SnapshotLayerSpec("grid_cell", include_observation="population_total"),)
+_LAYERS = (SnapshotLayerSpec("grid_cell", include_grid_layer="population_total"),)
 _GENERATION = "22222222-2222-2222-2222-222222222222"
 _POPULATIONS = (10.0, 20.0, 70.0)
 
@@ -50,56 +43,10 @@ def project_backend(request: Any, tmp_path: Path) -> Any:
         yield open_project(backend).backend
 
 
-def _seed(backend: Any) -> list[Any]:
-    ftype = backend.feature_type.upsert_feature_type(
-        type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
-    )
-    source = backend.source_catalog.register_or_get_source(
-        slot_name="population",
-        provider="GHS-POP",
-        storage_type="raster",
-        integration_role="population",
-        loader="raster_grid_loader",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "GHS-POP",
-            "attribution": "© JRC",
-            "license": "CC-BY-4.0",
-            "citations": ["x"],
-        },
-    )
-    run = ingestion_run(backend)
-    features = backend.feature.bulk_insert_features(
-        [
-            FeatureWrite(
-                feature_type_id=ftype.id,
-                type_slug="grid_cell",
-                source_id=source.id,
-                ingestion_run_id=run,
-                geometry_wkb_hex=_POLY_WKB_HEX,
-                source_record_ref=f"cell-{index}",
-                valid_from=datetime.now(UTC),
-            )
-            for index in range(len(_POPULATIONS))
-        ]
-    )
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=feature.id,
-                source_id=source.id,
-                ingestion_run_id=run,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=population,
-                unit="people",
-                valid_from=datetime.now(UTC),
-            )
-            for feature, population in zip(features, _POPULATIONS, strict=True)
-        ]
-    )
-    return list(features)
+def _seed(backend: Any) -> None:
+    squares = write_grid(backend, {f"cell-{i}": (0, i) for i in range(3)})
+    people = dict(zip(squares.values(), _POPULATIONS, strict=True))
+    write_layer(backend, "population_total", people)
 
 
 def _materialize(backend: Any, root: Path) -> None:

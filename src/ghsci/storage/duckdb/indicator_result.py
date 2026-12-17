@@ -27,6 +27,7 @@ from uuid import UUID
 import duckdb
 
 from ghsci.performance import task_performance_phase
+from ghsci.storage._fk import grid_rows_error
 from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.duckdb._shared import (
     bulk_insert_arrow,
@@ -80,7 +81,7 @@ _SET_COLUMNS = (
     "id, indicator_slug, task_run_id, scenario_id, source_ingestion_run_id, "
     "config_snapshot_id, parameters_hash, parameters_json, "
     "input_fingerprint, code_version, status, lineage_json, "
-    "created_at, completed_at, network_mode"
+    "created_at, completed_at, network_mode, grid_layer_digest, grid_digest"
 )
 
 _RESULT_COLUMNS = (
@@ -151,7 +152,8 @@ class DuckdbIndicatorResultRepository:
             now = datetime.now(UTC)
             self._con.execute(
                 f"INSERT INTO curated.indicator_result_set ({_SET_COLUMNS}) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, NULL, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, NULL, ?, "
+                "NULL, NULL)",
                 [
                     str(new_id),
                     indicator_slug,
@@ -300,7 +302,18 @@ class DuckdbIndicatorResultRepository:
                 )
         finally:
             self._con.unregister(relation)
+        self._refuse_grid_rows(result_set_id)
         return len(batch.feature_ids)
+
+    def _refuse_grid_rows(self, result_set_id: IndicatorResultSetId) -> None:
+        """Undo the write (its transaction) if it put a row on a grid square."""
+        if self._con.execute(
+            "SELECT 1 FROM curated.indicator_result r "
+            "JOIN curated.feature f ON f.id = r.feature_id "
+            "WHERE r.result_set_id = ? AND f.type_slug = 'grid_cell' LIMIT 1",
+            [str(result_set_id)],
+        ).fetchone():
+            raise grid_rows_error()
 
     def _ensure_result_set_exists(self, result_set_id: IndicatorResultSetId) -> None:
         existing = self._con.execute(
@@ -331,6 +344,7 @@ class DuckdbIndicatorResultRepository:
             written += self._write_indicator_results_chunk(
                 result_set_id, chunk, seen_feature_ids
             )
+        self._refuse_grid_rows(result_set_id)
         return written
 
     def _write_indicator_results_chunk(
@@ -412,6 +426,7 @@ class DuckdbIndicatorResultRepository:
         status: Literal["succeeded", "failed", "cancelled"],
         completed_at: datetime,
         lineage_json: dict[str, Any] | None = None,
+        grid_layer: tuple[str, str] | None = None,
     ) -> IndicatorResultSetRow:
         existing = self._con.execute(
             "SELECT 1 FROM curated.indicator_result_set WHERE id = ?",
@@ -420,24 +435,19 @@ class DuckdbIndicatorResultRepository:
         if existing is None:
             raise NotFoundError(str(result_set_id))
 
-        if lineage_json is None:
-            self._con.execute(
-                "UPDATE curated.indicator_result_set "
-                "SET status = ?, completed_at = ? WHERE id = ?",
-                [status, completed_at, str(result_set_id)],
-            )
-        else:
-            self._con.execute(
-                "UPDATE curated.indicator_result_set "
-                "SET status = ?, completed_at = ?, lineage_json = ? "
-                "WHERE id = ?",
-                [
-                    status,
-                    completed_at,
-                    json.dumps(lineage_json),
-                    str(result_set_id),
-                ],
-            )
+        self._con.execute(
+            "UPDATE curated.indicator_result_set "
+            "SET status = ?, completed_at = ?, "
+            "lineage_json = COALESCE(CAST(? AS JSON), lineage_json), "
+            "grid_layer_digest = ?, grid_digest = ? WHERE id = ?",
+            [
+                status,
+                completed_at,
+                None if lineage_json is None else json.dumps(lineage_json),
+                *(grid_layer or (None, None)),
+                str(result_set_id),
+            ],
+        )
         return self.get_result_set(result_set_id)
 
     def publish_generation(
@@ -514,8 +524,9 @@ class DuckdbIndicatorResultRepository:
 
             self._con.execute(
                 "INSERT INTO curated.indicator_result_generation "
-                "(id, scenario_id, network_mode, config_snapshot_id, published_at) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "(id, scenario_id, network_mode, config_snapshot_id, published_at, "
+                "grid_digest) VALUES (?, ?, ?, ?, ?, "
+                "(SELECT grid_digest FROM curated.grid))",
                 [
                     str(generation_id),
                     str(scenario_id) if scenario_id is not None else None,
@@ -569,13 +580,25 @@ class DuckdbIndicatorResultRepository:
             ],
         )
 
+    def current_generation(
+        self, *, scenario_id: ScenarioId | None, network_mode: str | None
+    ) -> IndicatorResultGenerationRow | None:
+        row = self._con.execute(
+            "SELECT generation_id FROM curated.indicator_result_publication "
+            "WHERE scenario_id IS NOT DISTINCT FROM ? "
+            "AND network_mode IS NOT DISTINCT FROM ?",
+            [str(scenario_id) if scenario_id is not None else None, network_mode],
+        ).fetchone()
+        return None if row is None else self._generation(row[0])
+
     def _generation(
         self, generation_id: IndicatorResultGenerationId
     ) -> IndicatorResultGenerationRow | None:
         row = fetch_one_dict(
             self._con.execute(
                 "SELECT id, scenario_id, network_mode, config_snapshot_id, "
-                "published_at FROM curated.indicator_result_generation WHERE id = ?",
+                "published_at, grid_digest "
+                "FROM curated.indicator_result_generation WHERE id = ?",
                 [str(generation_id)],
             )
         )
@@ -601,6 +624,7 @@ class DuckdbIndicatorResultRepository:
                 for slug, result_set_id in members
             },
             published_at=_aware(row["published_at"]),
+            grid_digest=row["grid_digest"],
         )
 
     def get_result_set(
@@ -681,7 +705,7 @@ class DuckdbIndicatorResultRepository:
     def current_succeeded_sets_by_slug(
         self,
         *,
-        network_mode: str,
+        network_mode: str | None,
         scenario_id: ScenarioId | None = None,
     ) -> dict[str, IndicatorResultSetRow]:
         # One query over the deduped serving view (status='succeeded', current per
@@ -929,8 +953,8 @@ class DuckdbIndicatorResultRepository:
         per parent.
 
         Returns ``{parent_feature_id: float}``; NULL aggregates are
-        dropped (mirrors ``grouped_mean`` semantics that emits no
-        result row when all upstream values are None/NaN).
+        dropped, so a parent whose values are all None/NaN gets no
+        result.
         """
         from ghsci.storage.errors import PreconditionFailedError
 
@@ -1001,160 +1025,6 @@ class DuckdbIndicatorResultRepository:
                 table.column(0).to_pylist(), bounds[:-1], bounds[1:], strict=True
             )
         }
-
-    def aggregate_weighted_by_parent(
-        self,
-        result_set_id: Any,
-        *,
-        parent_type_slug: str,
-        weight_attribute_key: str,
-        weight_feature_type_slug: str,
-        weight_multiplier_feature_attribute: str | None = None,
-        keep_null_weights: bool = False,
-        relationship_kind: str = "spatial_containment",
-        scenario_id: Any = None,
-    ) -> dict[Any, float]:
-        """Per-parent population-weighted mean, ``SUM(v·w·m) / SUM(w·m)``, in one query.
-
-        ``weight_multiplier_feature_attribute`` names a key in the child's
-        ``attributes_json`` (``analysis_region_overlap_fraction``) whose value scales
-        the weight. Population is extensive, so a grid cell half inside the analysis
-        region brings half its people to the city's mean. Omit it and the mean is the
-        plain ``SUM(v·w)/SUM(w)``.
-
-        This is the **baseline** path; under a scenario overlay the same arithmetic
-        runs in Python (``grouped_population_weighted_mean``). Both are held to the
-        rules in ``ghsci.indicators._weights``, and both raise through the *same*
-        helpers below — so a bad weight produces one message, not two dialects of one.
-        """
-        from ghsci.indicators._weights import (
-            validated_multiplier,
-            validated_population_weight,
-        )
-        from ghsci.storage.errors import PreconditionFailedError
-        from ghsci.storage.ids import FeatureId
-
-        if scenario_id is not None:
-            raise PreconditionFailedError(
-                "aggregate_weighted_by_parent: scenario_id != None not supported in v1"
-            )
-        existing = self._con.execute(
-            "SELECT 1 FROM curated.indicator_result_set WHERE id = ?",
-            [str(result_set_id)],
-        ).fetchone()
-        if existing is None:
-            raise NotFoundError(str(result_set_id))
-
-        # The participating set, once. A child participates when it has a containment
-        # edge into a parent of the right type AND a finite indicator value. Note the
-        # LEFT JOIN to observation: an INNER JOIN (what this used to do) structurally
-        # cannot see a *missing* weight — it just drops the child, quietly shrinking
-        # the city. Missing population is not zero population, and detecting it at all
-        # requires the outer join.
-        multiplier_expr = (
-            "TRY_CAST(child.attributes_json ->> ? AS DOUBLE)"
-            if weight_multiplier_feature_attribute is not None
-            else "1.0"
-        )
-        multiplier_params: list[Any] = (
-            [f"$.{weight_multiplier_feature_attribute}"]
-            if weight_multiplier_feature_attribute is not None
-            else []
-        )
-        # ``keep_null_weights`` (legacy's denominator): a child with no value stays in
-        # the participating set, flagged, so its weight reaches the denominator and
-        # its numerator term is left out. Off, the set is the valued children only,
-        # and the statement is what it always was.
-        has_value = "ir.value_numeric IS NOT NULL AND isfinite(ir.value_numeric)"
-        participating = (
-            "WITH participating AS ("
-            "  SELECT ir.feature_id AS child_id, "
-            "         fr.parent_feature_id AS parent_id, "
-            "         ir.value_numeric AS value, "
-            + (f"         ({has_value}) AS has_value, " if keep_null_weights else "")
-            + "         obs.value_numeric AS weight, "
-            f"        {multiplier_expr} AS multiplier "
-            "  FROM curated.indicator_result ir "
-            "  JOIN curated.feature child "
-            "    ON child.id = ir.feature_id "
-            "   AND child.type_slug = ? "
-            "   AND child.is_current = TRUE "
-            "  JOIN curated.feature_relationship fr "
-            "    ON fr.child_feature_id = ir.feature_id "
-            "  JOIN curated.feature parent "
-            "    ON parent.id = fr.parent_feature_id "
-            "  LEFT JOIN curated.observation obs "
-            "    ON obs.feature_id = ir.feature_id "
-            "   AND obs.attribute_key = ? "
-            "   AND obs.is_current = TRUE "
-            "  WHERE ir.result_set_id = ? "
-            + ("" if keep_null_weights else f"    AND {has_value} ")
-            + "    AND fr.is_current = TRUE "
-            "    AND fr.scenario_id IS NULL "
-            "    AND fr.relationship_kind = ? "
-            "    AND parent.is_current = TRUE "
-            "    AND parent.type_slug = ? "
-            ")"
-        )
-        base_params: list[Any] = [
-            *multiplier_params,
-            weight_feature_type_slug,
-            weight_attribute_key,
-            str(result_set_id),
-            relationship_kind,
-            parent_type_slug,
-        ]
-
-        # Validate and aggregate in one physical join. The former implementation
-        # executed ``participating`` twice: once with LIMIT 1 for validation, then
-        # again for the weighted aggregate. ``first(... ORDER BY child_id) FILTER``
-        # carries one deterministic invalid-row witness per parent alongside the
-        # aggregate, so Python can keep using the shared validation/error helpers
-        # without a second city-scale scan.
-        invalid = (
-            "weight IS NULL OR NOT isfinite(weight) OR weight < 0 "
-            "OR multiplier IS NULL OR NOT isfinite(multiplier) "
-            "OR multiplier < 0 OR multiplier > 1"
-        )
-        # Both sums in child order: a parallel hash aggregate otherwise adds a
-        # group's products in whatever order its threads and the table's layout
-        # deliver them. Child order is also the order the Postgres twin's plan
-        # has fed them in (its ordered witness presorts the input).
-        numerator = (
-            "SUM(CASE WHEN has_value THEN value * weight * multiplier END "
-            "ORDER BY child_id)"
-            if keep_null_weights
-            else "SUM(value * weight * multiplier ORDER BY child_id)"
-        )
-        rows = self._con.execute(
-            participating + f" SELECT parent_id, {numerator} "
-            "       / NULLIF(SUM(weight * multiplier ORDER BY child_id), 0) "
-            "         AS weighted_mean, "
-            f"      first(child_id ORDER BY child_id) FILTER (WHERE {invalid}) "
-            "         AS invalid_child_id, "
-            f"      first(weight ORDER BY child_id) FILTER (WHERE {invalid}) "
-            "         AS invalid_weight, "
-            f"      first(multiplier ORDER BY child_id) FILTER (WHERE {invalid}) "
-            "         AS invalid_multiplier "
-            "FROM participating GROUP BY parent_id",
-            base_params,
-        ).fetchall()
-        context = (
-            f"aggregate_weighted_by_parent (baseline path), "
-            f"result_set_id={result_set_id!r}"
-        )
-        for _, _, child_id, weight, multiplier in rows:
-            if child_id is None:
-                continue
-            validated_population_weight(weight, feature_id=child_id, context=context)
-            validated_multiplier(
-                multiplier,
-                feature_id=child_id,
-                attribute_key=weight_multiplier_feature_attribute
-                or "weight multiplier",
-                context=context,
-            )
-        return {FeatureId(r[0]): float(r[1]) for r in rows if r[1] is not None}
 
     def export_current_results_parquet(self, *, output_path: Path) -> None:
         """See the port. One COPY over the serving view, no Python rows."""

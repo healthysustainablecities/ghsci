@@ -31,11 +31,15 @@ describe('analysis controllers', () => {
 		expect(topSurface(seedAnalysisLayers(entries, saved, 'ndvi_year'))).toBe('ndvi_year');
 	});
 
-	it('re-seeds the layers when a recompute republishes a tile archive under the same generation', () => {
-		const prepared = (url: string | null) =>
+	it('re-seeds the layers when a file they draw from appears or changes under the same generation', () => {
+		const prepared = (url: string | null, raster: string | null = null) =>
 			({
 				generation: 'g1',
-				items: [{ ...layer('grid_cell'), pmtiles_url: url }, layer('region')]
+				items: [
+					{ ...layer('open_space'), pmtiles_url: url },
+					{ ...layer('grid_cell'), raster_url: raster },
+					layer('region')
+				]
 			}) as Parameters<typeof layersSeedKey>[1];
 		const first = layersSeedKey('p', prepared('/a.pmtiles?v=g1&r=aaaaaaaaaaaa'));
 
@@ -43,6 +47,10 @@ describe('analysis controllers', () => {
 		expect(layersSeedKey('p', prepared('/a.pmtiles?v=g1&r=bbbbbbbbbbbb'))).not.toBe(first);
 		expect(layersSeedKey('p', prepared(null))).not.toBe(first);
 		expect(layersSeedKey('q', prepared('/a.pmtiles?v=g1&r=aaaaaaaaaaaa'))).not.toBe(first);
+		// A value raster written after the manifest was first read.
+		expect(
+			layersSeedKey('p', prepared('/a.pmtiles?v=g1&r=aaaaaaaaaaaa', '/rasters/k.json'))
+		).not.toBe(first);
 		expect(layersSeedKey('p', undefined)).toBe('p::');
 	});
 });

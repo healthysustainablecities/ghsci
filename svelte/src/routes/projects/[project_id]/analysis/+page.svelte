@@ -3,8 +3,7 @@
 	// indicator results. The metric picker switches which indicator the map paints.
 	//
 	// Shows COMPUTED INDICATORS only (no raw-count fallback): the first renderable
-	// indicator is auto-selected and painted from the grid's tiles — the baked
-	// archive, or the dynamic route for a result set the archive does not carry —
+	// indicator is auto-selected and painted from its value raster (ADR 0027),
 	// classed by a scale computed client-side from its value summary.
 	// With nothing computed yet, the page prompts to compute indicators.
 	//
@@ -89,13 +88,8 @@
 	// classification are owned by the result controller above.
 	const pickableMetrics = $derived(results.metrics);
 	const frame = $derived(results.frame);
-	const grainLayer = $derived(results.grainLayer);
-	// The map could not get the committed frame's tiles yet (the grid's block
-	// pyramid is still being built); it keeps asking.
-	let tilesUnavailable = $state(false);
 	const scale = $derived(results.scale);
 	const switching = $derived(results.switching);
-	const paintedGrain = $derived(results.paintedGrain);
 	const paintedLabel = $derived(results.paintedLabel);
 	const paintedUnit = $derived(results.paintedUnit);
 	// The single prop every panel receives. GETTERS, not a snapshot: each access
@@ -178,8 +172,8 @@
 			const phase = indicatorPhase;
 			if (phase?.status !== 'running' || !phase.stepsTotal) return null;
 			const done = phase.stepsDone ?? 0;
-			// Every step done: the set publishes now, while the phase still bakes
-			// the map's tiles, and from then on it can be opened.
+			// Every step done: the set publishes now, while the phase still writes
+			// the map's value rasters, and from then on it can be opened.
 			if (done === phase.stepsTotal && results.metrics.length) return null;
 			return { done, total: phase.stepsTotal };
 		},
@@ -417,12 +411,10 @@
 				<svelte:boundary onerror={(e) => console.error('results map failed to render', e)}>
 					<ResultsMap
 						projectId={projectStore.id}
-						{grainLayer}
 						frame={results.paintFrame}
 						staged={results.stagedFrame}
 						onTilesReady={results.tilesReady}
-						onUnavailable={(unavailable) => (tilesUnavailable = unavailable)}
-						grain={paintedGrain}
+						grain="grid_cell"
 						metricLabel={paintedLabel}
 						metricUnit={paintedUnit}
 						pending={switching}
@@ -458,9 +450,9 @@
 					</div>
 				{/if}
 				<!-- Why the map paints nothing for the chosen indicator, when it cannot yet:
-					 a chip at the top of the map, clear of the city, gone as soon as the
-					 tiles arrive. There is nothing to do but wait. -->
-				{#if frame && !areaFrame && results.indicatorVisible && tilesUnavailable && !switching}
+					 its raster file is not written. A chip at the top of the map, clear of
+					 the city, gone as soon as the file is. There is nothing to do but wait. -->
+				{#if results.paintFrame && !results.paintFrame.rasterUrl && !areaFrame && results.indicatorVisible && !switching}
 					<p
 						role="status"
 						data-testid="map-blocked"

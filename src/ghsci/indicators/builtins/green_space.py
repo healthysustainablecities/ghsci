@@ -28,7 +28,7 @@ from ghsci.indicators.idl import (
 
 
 def _percent(values: dict[Any, float]) -> IndicatorResultBatch:
-    # ``projection="values"`` already dropped the NULLs (no valid pixel) in SQL.
+    # ``projection="values"`` already left out the nulls (no valid pixel).
     return IndicatorResultBatch(
         feature_ids=list(values),
         values=[100.0 * v for v in values.values()],
@@ -42,7 +42,7 @@ def _percent(values: dict[Any, float]) -> IndicatorResultBatch:
     description=(
         "Percentage of the cell's valid Sentinel-2 pixels whose annual mean NDVI is "
         "at least the green threshold (0.2 by default): 100 × its ``green_share`` "
-        "observation. The grid-grain twin of ``green_cover_pct``; a cell no clear "
+        "value. The grid-grain twin of ``green_cover_pct``; a cell no clear "
         "pixel saw has no value."
     ),
     category=Topic.GREEN_SPACE,
@@ -119,7 +119,7 @@ def _as_measured(values: dict[Any, float]) -> IndicatorResultBatch:
     name="Grid cell vegetation greenness (NDVI)",
     description=(
         "Mean, over the cell's valid Sentinel-2 pixels, of the year's mean NDVI: its "
-        "``ndvi_mean`` observation as measured. The grid-grain twin of "
+        "``ndvi_mean`` value as measured. The grid-grain twin of "
         "``green_index``; a cell no clear pixel saw has no value."
     ),
     category=Topic.GREEN_SPACE,

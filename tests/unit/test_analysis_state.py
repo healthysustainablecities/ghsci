@@ -59,6 +59,8 @@ class _IndicatorResultRepo:
 
 
 class _Backend:
+    project_lifecycle = None
+
     def __init__(
         self,
         *,
@@ -81,6 +83,7 @@ class _Backend:
             indicator_result = _IndicatorResultRepo(
                 cast(set[str], self._stored_results)
             )
+            grid_layers = SimpleNamespace(readable=list)
             ingestion_run = SimpleNamespace(list_by_phase_run=lambda _id: loader_runs)
 
         return _Opened()
@@ -337,6 +340,40 @@ def test_a_partial_apply_and_a_draft_that_moved_on_says_both(plane: Any) -> None
     state = service.get_state(PROJECT_ID)
 
     assert state.map_layers.reason_codes == ["previous_run_failed", "settings_changed"]
+
+
+@pytest.mark.parametrize(
+    ("invalidation", "running", "reason"),
+    [
+        ("upstream_inputs_changed", False, "previous_run_failed"),
+        ("upstream_source_changed", False, "previous_run_failed"),
+        ("upstream_source_changed", True, "upstream_output_changed"),
+        ("upstream_refresh_pending", True, "upstream_output_changed"),
+        ("results_deleted", False, "missing_indicator_results"),
+        ("project_reset", False, "missing_indicator_results"),
+    ],
+)
+def test_stored_results_are_not_called_missing(
+    plane: Any, invalidation: str, running: bool, reason: str
+) -> None:
+    """The settings match the published output. A run that was to replace it stopped
+    first, or is still going: only removed results are missing."""
+    service = _service(plane, stored_results={"walkability"})
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
+    if running:
+        active = _workflow(plane, status="running")
+        _phase(plane, active.id, DATA, status="pending", position=100)
+    assert plane.phase_output.invalidate_current(
+        str(PROJECT_ID), "", INDICATORS, now=NOW, reason=invalidation
+    )
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.indicators.status == "stale"
+    assert state.indicators.reason_codes == [reason]
 
 
 def _fetch_config() -> Any:

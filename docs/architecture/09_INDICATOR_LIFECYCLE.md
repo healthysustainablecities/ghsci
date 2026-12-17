@@ -185,7 +185,7 @@ fresh result sets rather than reuse entries created under the old identity rules
 
 Not every result set keeps rows. An indicator explicitly declaring `result_storage="intermediate"` is a **compute intermediate**: it runs, validates values and feature references against its declared contract, opens and completes a result set with full lineage — and holds its values in a run-scoped store instead of writing them to `curated.indicator_result`. Storage defaults to `"persisted"` at every grain and is independent of portal visibility. Intermediate value types are currently numeric/integer only; invalid definitions fail before execution.
 
-Today that is the fifteen `sample_point` indicators — five distance producers, five access scores, two neighbourhood densities, three composites. They are 85–93 % of every persisted indicator row on a metro-scale project (London: 66.5 M of 74.3 M), no baked tile carries a sample-grain attribute, and the published data dictionary reports at city and grid scale only. Each exists to feed one of the four grid rollups that terminate its chain.
+Today that is the fifteen `sample_point` indicators — five distance producers, five access scores, two neighbourhood densities, three composites. They are 85–93 % of every persisted indicator row on a metro-scale project (London: 66.5 M of 74.3 M), no map tile carries a sample-grain value, and the published data dictionary reports at city and grid scale only. Each exists to feed one of the four grid rollups that terminate its chain.
 
 The rule is the publication rule, not a slug list: a new sample-grain indicator is intermediate the day it is authored, and promoting a grain to the portal makes its results durable with no code change.
 

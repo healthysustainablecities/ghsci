@@ -21,7 +21,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from datetime import datetime
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from ghsci.performance import TaskPerformanceMetrics
 from ghsci.storage.ids import (
@@ -42,6 +42,7 @@ from ghsci.storage.interfaces.incident import FailureEnvelope
 from ghsci.storage.interfaces.indicator_catalog import IndicatorCatalogRepository
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRepository
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRepository
+from ghsci.storage.interfaces.loader_manifest import LoaderManifestRepository
 from ghsci.storage.interfaces.observation import ObservationRepository
 from ghsci.storage.interfaces.phase_output_marker import (
     PhaseOutputMarkerRepository,
@@ -65,13 +66,18 @@ from ghsci.storage.interfaces.task import (
     TaskStatus,
 )
 
+if TYPE_CHECKING:
+    # It reads the ports itself, so a runtime import would be a cycle.
+    from ghsci.storage.grid_layers import GridLayers
+    from ghsci.storage.project_lifecycle import ProjectLifecycle
+
 
 class ProjectBackend(Protocol):
     """Per-project handle: the curated/catalog/serving repository ports plus
     the curated-write entrypoint (the Unit-of-Work boundary for one loader step).
 
     ``apply_curated_write_batch`` is the transactional write seam — features,
-    observations, and relationships from one step land atomically (the duckdb
+    observations, relationships and grid layers from one step land atomically (the duckdb
     adapter wraps it in ``atomic()``; any backend applies the batch
     all-or-nothing).
     """
@@ -101,11 +107,14 @@ class ProjectBackend(Protocol):
 
     source_catalog: SourceCatalogRepository
     ingestion_run: IngestionRunRepository
+    loader_manifest: LoaderManifestRepository
     file_asset: FileAssetRepository
     feature_type: FeatureTypeRepository
     feature: FeatureRepository
     feature_relationship: FeatureRelationshipRepository
     observation: ObservationRepository
+    # The values on the grid (ADR 0028); ``observation`` has those of every other place.
+    grid_layers: GridLayers
     indicator_catalog: IndicatorCatalogRepository
     indicator_result: IndicatorResultRepository
     report_run: ReportRunRepository
@@ -117,9 +126,9 @@ class ProjectBackend(Protocol):
     # that it commits with the database that state lives in.
     phase_output_marker: PhaseOutputMarkerRepository
 
-    def apply_curated_write_batch(self, batch: Any) -> Mapping[str, list[Any]]:
+    def apply_curated_write_batch(self, batch: Any) -> Mapping[str, Any]:
         """Atomically apply a ``CuratedWriteBatch`` (features + observations +
-        relationships); returns the persisted rows keyed by kind."""
+        relationships + grid layers); returns the persisted rows keyed by kind."""
         ...
 
     def unit_of_work(self) -> AbstractContextManager[None]:
@@ -203,6 +212,12 @@ class GlobalBackend(Protocol):
 
     project_layers_manifest: ProjectLayersManifestRepository
     project_anchor: ProjectAnchor
+
+    @property
+    def project_lifecycle(self) -> ProjectLifecycle | None:
+        """Where each project's files are; ``None`` for a handle built without a
+        deployment."""
+        ...
 
     def open_project_backend(self, project_id: ProjectId) -> ProjectBackend:
         """Return the per-project handle (cached per project_id)."""

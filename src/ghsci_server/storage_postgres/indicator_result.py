@@ -34,7 +34,7 @@ import pyarrow as pa
 from psycopg.types.json import Jsonb
 
 from ghsci.performance import task_performance_phase
-from ghsci.storage._fk import unknown_feature_ids_error
+from ghsci.storage._fk import grid_rows_error, unknown_feature_ids_error
 from ghsci.storage.errors import (
     DuplicateRunError,
     NotFoundError,
@@ -68,7 +68,7 @@ _SET_COLUMNS = (
     "id, indicator_slug, task_run_id, scenario_id, source_ingestion_run_id, "
     "config_snapshot_id, parameters_hash, parameters_json, "
     "input_fingerprint, code_version, status, lineage_json, "
-    "created_at, completed_at, network_mode"
+    "created_at, completed_at, network_mode, grid_layer_digest, grid_digest"
 )
 
 _RESULT_COLUMNS = (
@@ -224,6 +224,7 @@ class PostgresIndicatorResultRepository:
         status: Literal["succeeded", "failed", "cancelled"],
         completed_at: datetime,
         lineage_json: dict[str, Any] | None = None,
+        grid_layer: tuple[str, str] | None = None,
     ) -> IndicatorResultSetRow:
         with self._connections.connection() as conn:
             return self._complete_on(
@@ -232,6 +233,7 @@ class PostgresIndicatorResultRepository:
                 status=status,
                 completed_at=completed_at,
                 lineage_json=lineage_json,
+                grid_layer=grid_layer,
             )
 
     def _complete_on(
@@ -242,24 +244,24 @@ class PostgresIndicatorResultRepository:
         status: str,
         completed_at: datetime,
         lineage_json: dict[str, Any] | None,
+        grid_layer: tuple[str, str] | None = None,
     ) -> IndicatorResultSetRow:
         """The UPDATE on a caller-held connection, so the write-and-complete
         paths keep rows and status transition in ONE transaction — the
         interface's whole point — instead of a second pooled connection."""
-        lineage_sql = "" if lineage_json is None else ", lineage_json = %s"
-        lineage_params: list[Any] = (
-            [] if lineage_json is None else [Jsonb(lineage_json)]
-        )
         with dict_cursor(conn) as cur:
             cur.execute(
                 "UPDATE indicator_result_set "
-                f"SET status = %s::result_set_status, completed_at = %s{lineage_sql} "
+                "SET status = %s::result_set_status, completed_at = %s, "
+                "lineage_json = COALESCE(%s::jsonb, lineage_json), "
+                "grid_layer_digest = %s, grid_digest = %s "
                 "WHERE project_id = %s AND id = %s "
                 f"RETURNING {_SET_COLUMNS}",
                 (
                     status,
                     completed_at,
-                    *lineage_params,
+                    None if lineage_json is None else Jsonb(lineage_json),
+                    *(grid_layer or (None, None)),
                     self._project_id,
                     str(result_set_id),
                 ),
@@ -398,7 +400,8 @@ class PostgresIndicatorResultRepository:
             conn.execute(
                 "INSERT INTO indicator_result_generation "
                 "(id, project_id, scenario_id, network_mode, config_snapshot_id, "
-                "published_at) VALUES (%s, %s, %s, %s, %s, %s)",
+                "published_at, grid_digest) VALUES (%s, %s, %s, %s, %s, %s, "
+                "(SELECT grid_digest FROM grid WHERE project_id = %s))",
                 (
                     str(generation_id),
                     self._project_id,
@@ -406,6 +409,7 @@ class PostgresIndicatorResultRepository:
                     network_mode,
                     str(config_snapshot_id),
                     published_at,
+                    self._project_id,
                 ),
             )
             if members:
@@ -467,13 +471,29 @@ class PostgresIndicatorResultRepository:
             ),
         )
 
+    def current_generation(
+        self, *, scenario_id: ScenarioId | None, network_mode: str | None
+    ) -> IndicatorResultGenerationRow | None:
+        with self._connections.connection() as conn:
+            row = conn.execute(
+                "SELECT generation_id FROM indicator_result_publication "
+                "WHERE project_id = %s AND scenario_id IS NOT DISTINCT FROM %s "
+                "AND network_mode IS NOT DISTINCT FROM %s",
+                (
+                    self._project_id,
+                    str(scenario_id) if scenario_id is not None else None,
+                    network_mode,
+                ),
+            ).fetchone()
+            return None if row is None else self._generation(conn, row[0])
+
     def _generation(
         self, conn: Any, generation_id: IndicatorResultGenerationId
     ) -> IndicatorResultGenerationRow | None:
         with dict_cursor(conn) as cur:
             cur.execute(
                 "SELECT id, scenario_id, network_mode, config_snapshot_id, "
-                "published_at FROM indicator_result_generation "
+                "published_at, grid_digest FROM indicator_result_generation "
                 "WHERE project_id = %s AND id = %s",
                 (self._project_id, str(generation_id)),
             )
@@ -500,6 +520,7 @@ class PostgresIndicatorResultRepository:
                 for slug, result_set_id in members
             },
             published_at=aware_identity(row["published_at"]),
+            grid_digest=row["grid_digest"],
         )
 
     def find_current_succeeded_result_set(
@@ -545,7 +566,7 @@ class PostgresIndicatorResultRepository:
     def current_succeeded_sets_by_slug(
         self,
         *,
-        network_mode: str,
+        network_mode: str | None,
         scenario_id: ScenarioId | None = None,
     ) -> dict[str, IndicatorResultSetRow]:
         # One query over the deduped serving view (≤1 current row per
@@ -826,6 +847,7 @@ class PostgresIndicatorResultRepository:
                 chunk = []
         if chunk:
             written += self._write_chunk(conn, result_set_id, chunk, seen_feature_ids)
+        self._refuse_grid_rows(conn, result_set_id)
         if written:
             # Once per result set, after its last chunk, not after every chunk:
             # nothing reads this partition between the chunks of one write
@@ -983,8 +1005,20 @@ class PostgresIndicatorResultRepository:
                     quality_param,
                 ),
             )
+        self._refuse_grid_rows(conn, result_set_id)
         self._analyze_partition(conn)
         return len(feature_ids)
+
+    def _refuse_grid_rows(self, conn: Any, result_set_id: IndicatorResultSetId) -> None:
+        """Undo the write (its transaction) if it put a row on a grid square."""
+        if conn.execute(
+            "SELECT 1 FROM indicator_result r "
+            "JOIN feature f ON f.project_id = r.project_id AND f.id = r.feature_id "
+            "WHERE r.project_id = %s AND r.result_set_id = %s "
+            "AND f.type_slug = 'grid_cell' LIMIT 1",
+            (self._project_id, str(result_set_id)),
+        ).fetchone():
+            raise grid_rows_error()
 
     def _analyze_partition(self, conn: Any) -> None:
         """Refresh this project's ``indicator_result`` statistics, in the
@@ -992,10 +1026,10 @@ class PostgresIndicatorResultRepository:
 
         A project's partition is created empty with the project, and the
         planner keeps believing that until an autoanalyze happens to come
-        round. The tile bake reads these rows the moment the indicator phase
+        round. Publication reads these rows the moment the indicator phase
         ends, so it plans against an empty relation and picks a shape that is
         right for zero rows and catastrophic for a city's worth: measured on
-        the deployment, ``baked_indicator_slugs`` was planned at 09:19:32 with
+        the deployment, the former tile bake's slug query was planned at 09:19:32 with
         no statistics for a 149,982-row partition, autoanalyze arrived 32
         seconds too late, and the query was still burning CPU 4m40s later —
         the same statement takes 193 ms once the statistics exist.
@@ -1145,154 +1179,6 @@ class PostgresIndicatorResultRepository:
                 binary=True,
             )
             return {FeatureId(r[0]): math.fsum(r[1]) / len(r[1]) for r in rows}
-
-    def aggregate_weighted_by_parent(
-        self,
-        result_set_id: Any,
-        *,
-        parent_type_slug: str,
-        weight_attribute_key: str,
-        weight_feature_type_slug: str,
-        weight_multiplier_feature_attribute: str | None = None,
-        keep_null_weights: bool = False,
-        relationship_kind: str = "spatial_containment",
-        scenario_id: Any = None,
-    ) -> dict[Any, float]:
-        """Per-parent ``SUM(v·w·m) / SUM(w·m)`` in one fused statement.
-
-        Exactly two statements — the existence guard and the fused
-        validate-and-aggregate — the same count the contract pins on the
-        baseline, because the participating join is city-scale and must not
-        run twice. The LEFT JOIN to observation is what makes a *missing*
-        weight visible at all; the invalid-row witness rides along as the
-        first element of an ordered, filtered ``array_agg`` (Postgres has no
-        ``first()`` aggregate), all three witness columns ordered by
-        ``child_id`` so they describe the same row.
-
-        The multiplier reads the child's ``attributes_json`` only when the
-        key holds a JSON number — the ``jsonb_typeof`` guard is the stand-in
-        for DuckDB's ``TRY_CAST``, mapping absent or non-numeric to NULL for
-        the shared validators to reject.
-        """
-        from ghsci.indicators._weights import (
-            validated_multiplier,
-            validated_population_weight,
-        )
-
-        if scenario_id is not None:
-            raise PreconditionFailedError(
-                "aggregate_weighted_by_parent: scenario_id != None not supported in v1"
-            )
-        multiplier_expr = (
-            "CASE WHEN jsonb_typeof(child.attributes_json -> %s) = 'number' "
-            "THEN (child.attributes_json ->> %s)::double precision END"
-            if weight_multiplier_feature_attribute is not None
-            else "1.0"
-        )
-        multiplier_params: list[Any] = (
-            [weight_multiplier_feature_attribute, weight_multiplier_feature_attribute]
-            if weight_multiplier_feature_attribute is not None
-            else []
-        )
-        # ``keep_null_weights`` (legacy's denominator): a child with no value stays in
-        # the participating set, flagged, so its weight reaches the denominator and
-        # its numerator term is left out. Off, the set is the valued children only,
-        # and the statement is what it always was.
-        has_value = f"ir.value_numeric IS NOT NULL AND {_FINITE}"
-        invalid = (
-            "weight IS NULL "
-            "OR NOT (weight > '-Infinity'::float8 AND weight < 'Infinity'::float8) "
-            "OR weight < 0 "
-            "OR multiplier IS NULL "
-            "OR NOT (multiplier > '-Infinity'::float8 "
-            "        AND multiplier < 'Infinity'::float8) "
-            "OR multiplier < 0 OR multiplier > 1"
-        )
-        with self._connections.connection() as conn, conn.transaction():
-            self._ensure_result_set_exists(conn, result_set_id)
-            # Same misestimate, same pin as aggregate_by_parent: the planner
-            # sizes ir↔fr at a few rows and drives a nested loop that scans
-            # the result set per edge — 3584 s on a 183k-cell city.
-            conn.execute("SET LOCAL enable_nestloop = off")
-            conn.execute("SET LOCAL work_mem = '64MB'")
-            rows = conn.execute(
-                "WITH participating AS ("
-                "  SELECT ir.feature_id AS child_id, "
-                "         fr.parent_feature_id AS parent_id, "
-                "         ir.value_numeric AS value, "
-                + (
-                    f"         ({has_value}) AS has_value, "
-                    if keep_null_weights
-                    else ""
-                )
-                + "         obs.value_numeric AS weight, "
-                f"        {multiplier_expr} AS multiplier "
-                "  FROM indicator_result ir "
-                "  JOIN feature child "
-                "    ON child.project_id = ir.project_id "
-                "   AND child.id = ir.feature_id "
-                "   AND child.type_slug = %s AND child.is_current "
-                "  JOIN feature_relationship fr "
-                "    ON fr.project_id = ir.project_id "
-                "   AND fr.child_feature_id = ir.feature_id "
-                "  JOIN feature parent "
-                "    ON parent.project_id = ir.project_id "
-                "   AND parent.id = fr.parent_feature_id "
-                "  LEFT JOIN observation obs "
-                "    ON obs.project_id = ir.project_id "
-                "   AND obs.feature_id = ir.feature_id "
-                "   AND obs.attribute_key = %s AND obs.is_current "
-                "  WHERE ir.project_id = %s AND ir.result_set_id = %s "
-                + ("" if keep_null_weights else f"    AND {has_value} ")
-                + "    AND fr.is_current AND fr.scenario_id IS NULL "
-                "    AND fr.relationship_kind = %s "
-                "    AND parent.is_current AND parent.type_slug = %s "
-                ") "
-                # Both sums in child order. The ordered witnesses already make
-                # the planner presort the input that way; stating it keeps the
-                # sums deterministic whatever plan the planner picks.
-                "SELECT parent_id, "
-                + (
-                    "       SUM(CASE WHEN has_value THEN value * weight * multiplier END "
-                    "ORDER BY child_id) "
-                    if keep_null_weights
-                    else "       SUM(value * weight * multiplier ORDER BY child_id) "
-                )
-                + "       / NULLIF(SUM(weight * multiplier ORDER BY child_id), 0) "
-                "         AS weighted_mean, "
-                "       (array_agg(child_id ORDER BY child_id) "
-                f"        FILTER (WHERE {invalid}))[1] AS invalid_child_id, "
-                "       (array_agg(weight ORDER BY child_id) "
-                f"        FILTER (WHERE {invalid}))[1] AS invalid_weight, "
-                "       (array_agg(multiplier ORDER BY child_id) "
-                f"        FILTER (WHERE {invalid}))[1] AS invalid_multiplier "
-                "FROM participating GROUP BY parent_id",
-                (
-                    *multiplier_params,
-                    weight_feature_type_slug,
-                    weight_attribute_key,
-                    self._project_id,
-                    str(result_set_id),
-                    relationship_kind,
-                    parent_type_slug,
-                ),
-            ).fetchall()
-        context = (
-            f"aggregate_weighted_by_parent (baseline path), "
-            f"result_set_id={result_set_id!r}"
-        )
-        for _, _, child_id, weight, multiplier in rows:
-            if child_id is None:
-                continue
-            validated_population_weight(weight, feature_id=child_id, context=context)
-            validated_multiplier(
-                multiplier,
-                feature_id=child_id,
-                attribute_key=weight_multiplier_feature_attribute
-                or "weight multiplier",
-                context=context,
-            )
-        return {FeatureId(r[0]): float(r[1]) for r in rows if r[1] is not None}
 
     def export_current_results_parquet(self, *, output_path: Path) -> None:
         """See the port. One server-side cursor streamed into parquet."""

@@ -40,8 +40,9 @@ class LoaderRunResult(BaseModel):
     ingestion_run_id: IngestionRunId
     batch: CuratedWriteBatch | ColumnarCuratedBatch
     # Not validated: a ``LazyApplied`` (``ghsci.storage.curated_batch``) must not be
-    # iterated into a dict here.
-    applied: SkipValidation[Mapping[str, list[Any]]]
+    # iterated into a dict here. A list of rows per kind, and under ``grid_layers`` each
+    # key's values by feature id, nulls included.
+    applied: SkipValidation[Mapping[str, Any]]
     standardized_asset: Any | None = None
     """The ``StandardizedAsset`` produced by this loader's ``standardize``
     step, when applicable. Populated for external-fetch loaders so

@@ -155,23 +155,20 @@
   parent_type_slug	VARCHAR	NULL
   type_slug	VARCHAR	NOT NULL
 
-# TABLE curated.grid_block
-  geometry	GEOMETRY	NOT NULL
-  id	VARCHAR	NOT NULL
-  kx	BIGINT	NOT NULL
-  ky	BIGINT	NOT NULL
-  name	VARCHAR	NULL
-  population_total	DOUBLE	NULL
-  pyramid_key	VARCHAR	NOT NULL
-  z	SMALLINT	NOT NULL
+# TABLE curated.grid
+  crs	VARCHAR	NOT NULL
+  grid_digest	VARCHAR	NOT NULL
+  transform_json	JSON	NOT NULL
 
-# TABLE curated.grid_cell_block
-  feature_id	UUID	NOT NULL
-  in_scope	BOOLEAN	NOT NULL
-  kx	BIGINT	NOT NULL
-  ky	BIGINT	NOT NULL
-  population	DOUBLE	NULL
-  pyramid_key	VARCHAR	NOT NULL
+# TABLE curated.grid_input
+  attribute_key	VARCHAR	NOT NULL
+  digest	VARCHAR	NOT NULL
+  grid_digest	VARCHAR	NOT NULL
+  ingestion_run_id	UUID	NOT NULL
+  lineage_json	JSON	NOT NULL
+  source_id	UUID	NOT NULL
+  unit	VARCHAR	NULL
+  updated_at	TIMESTAMP	NOT NULL
 
 # TABLE curated.indicator_definition
   aggregation_method	VARCHAR	NULL
@@ -232,6 +229,7 @@
 
 # TABLE curated.indicator_result_generation
   config_snapshot_id	UUID	NOT NULL
+  grid_digest	VARCHAR	NULL
   id	UUID	NOT NULL
   network_mode	VARCHAR	NULL
   published_at	TIMESTAMP	NOT NULL
@@ -253,6 +251,8 @@
   completed_at	TIMESTAMP	NULL
   config_snapshot_id	UUID	NOT NULL
   created_at	TIMESTAMP	NOT NULL
+  grid_digest	VARCHAR	NULL
+  grid_layer_digest	VARCHAR	NULL
   id	UUID	NOT NULL
   indicator_slug	VARCHAR	NOT NULL
   input_fingerprint	VARCHAR	NOT NULL
@@ -583,6 +583,8 @@
   completed_at	TIMESTAMP	NULL
   config_snapshot_id	UUID	NOT NULL
   created_at	TIMESTAMP	NOT NULL
+  grid_digest	VARCHAR	NULL
+  grid_layer_digest	VARCHAR	NULL
   id	UUID	NOT NULL
   indicator_slug	VARCHAR	NOT NULL
   input_fingerprint	VARCHAR	NOT NULL

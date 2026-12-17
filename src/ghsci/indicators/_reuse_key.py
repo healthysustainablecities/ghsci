@@ -11,9 +11,9 @@ indicator is therefore recognised without materialising a single row.
 Correctness stance — conservative by construction:
 
 - Every signal the detailed fingerprint hashes has an identity term here: row
-  state per feature/observation alias, projected observation values,
-  feature-attribute VALUES, relationship lineage for grouped inputs (plus
-  the parent type's row digest, covering the resolver's parent-validity
+  state per feature/observation alias, projected observation values, a grid
+  layer's digest, feature-attribute VALUES, relationship lineage for grouped
+  inputs (plus the parent type's row digest, covering the resolver's parent-validity
   filter), each upstream result set's values digest (its
   ``(result_set_id, input_fingerprint)`` when it recorded none; see
   ``_values_digest``), weight observation lineage and coverage-multiplier
@@ -191,7 +191,15 @@ def _compute(
         elif isinstance(input_obj, ObservationInput):
             if input_obj.feature_type_slug is None:
                 raise _Unsupported("observation_missing_feature_type")
-            if (
+            if input_obj.feature_type_slug == "grid_cell":
+                layer = cached(
+                    ("digest_grid_layer", input_obj.attribute_key),
+                    lambda o=input_obj: backend.grid_layers.digest(o.attribute_key),
+                )
+                if layer is None and input_obj.required:
+                    raise _Unsupported("grid_layer_unavailable")
+                entry["grid_layer"] = layer or "absent"
+            elif (
                 input_obj.projection in ("values", "values_with_nulls")
                 and input_obj.grouped_by is None
             ):
@@ -334,13 +342,13 @@ def _indicator_result_terms(
         weight_type = weight_obs.feature_type_slug
         if weight_type is None:
             raise _Unsupported("weight_missing_feature_type")
-        entry["weights"] = cached(
-            ("digest_obs_rows", weight_obs.attribute_key, weight_type),
-            lambda: backend.observation.digest_current_observations(
-                attribute_key=weight_obs.attribute_key,
-                feature_type_slug=weight_type,
-            ),
+        weights = cached(
+            ("digest_weights", weight_obs.attribute_key),
+            lambda: backend.grid_layers.digest(weight_obs.attribute_key),
         )
+        if weights is None:
+            raise _Unsupported("grid_layer_unavailable")
+        entry["weights"] = weights
         if input_obj.weight_multiplier_input is not None:
             multiplier = spec.inputs.get(input_obj.weight_multiplier_input)
             if multiplier is None or not isinstance(multiplier, FeatureAttributeInput):

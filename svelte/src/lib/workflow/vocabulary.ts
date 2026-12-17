@@ -259,14 +259,14 @@ export type ReasonCode = components['schemas']['AnalysisComponentState']['reason
 /** Why an output stopped being up to date. The API has always sent these; nothing
  *  rendered them, so "Out of date" was a verdict with no cause attached. */
 export const REASONS: Record<ReasonCode, string> = {
-	missing_map_layers: 'The input layers have not been built yet',
-	missing_indicator_results: 'No indicator results have been computed yet',
+	missing_map_layers: 'The input layers are missing',
+	missing_indicator_results: 'There are no indicator results',
 	missing_report: 'The report has not been made yet',
 	settings_changed: 'A project setting changed',
 	region_changed: 'The study area changed',
 	population_source_changed: 'The population data was updated',
 	indicator_settings_changed: 'The indicator settings changed',
-	upstream_output_changed: 'An earlier step produced new output',
+	upstream_output_changed: 'An earlier step was updated or needs an update',
 	previous_run_failed: 'The previous run stopped before finishing',
 	code_changed: 'The app was updated since this was built'
 };

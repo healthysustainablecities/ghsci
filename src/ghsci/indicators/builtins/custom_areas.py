@@ -296,13 +296,6 @@ def _points_in_areas(ctx: Any, inputs: dict[str, Any]) -> dict[Any, list[Any]]:
     return cast(dict[Any, list[Any]], _once(ctx, "custom_area_points", compute))
 
 
-class _Row(NamedTuple):
-    """What ``grouped_population_weighted_mean`` reads of a value or weight row."""
-
-    feature_id: Any
-    value_numeric: float | None
-
-
 def _weighted_mean(
     ctx: IndicatorContext, inputs: dict[str, Any], params: Any
 ) -> Iterable[IndicatorResultRow]:
@@ -322,21 +315,19 @@ def _weighted(
 ) -> Iterable[IndicatorResultRow]:
     """One group per call, because a cell's share differs between its areas and the
     shared kernel takes one multiplier per child."""
-    values, people = inputs["value"], inputs["people"]
     lineage = _lineage(ctx, kept_null_weights=keep_null_weights)
     for area_id, shares in _read_cell_shares(ctx, inputs, basis="people").items():
-        cells = [cell for cell in shares if cell in values]
-        for row in grouped_population_weighted_mean(
-            {area_id: [_Row(cell, values[cell]) for cell in cells]},
-            {area_id: [_Row(cell, people.get(cell)) for cell in cells]},
+        means = grouped_population_weighted_mean(
+            {area_id: list(shares)},
+            inputs["value"],
+            inputs["people"],
             shares,
             multiplier_attribute_key=_SHARE,
             keep_null_weights=keep_null_weights,
-        ):
+        )
+        for feature_id, value in means.items():
             yield IndicatorResultRow(
-                feature_id=row.feature_id,
-                value=row.value,
-                lineage_json=dict(lineage),
+                feature_id=feature_id, value=value, lineage_json=dict(lineage)
             )
 
 

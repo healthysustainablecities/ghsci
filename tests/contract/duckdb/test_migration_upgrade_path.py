@@ -47,8 +47,9 @@ def test_pre_window_database_upgrades_by_applying_only_the_tail(
 ) -> None:
     old_tree = tmp_path / "pre_window"
     old_tree.mkdir()
-    for sql in sorted(_PROJECT_SERIES.glob("*.sql")):
-        if sql.name not in {_TAIL, _PUBLICATION_TAIL}:
+    series = sorted(_PROJECT_SERIES.glob("*.sql"))
+    for sql in series:
+        if sql.name < _TAIL:
             shutil.copy(sql, old_tree / sql.name)
 
     db = tmp_path / "project.duckdb"
@@ -59,7 +60,7 @@ def test_pre_window_database_upgrades_by_applying_only_the_tail(
 
     con = duckdb.connect(str(db))
     newly = MigrationRunner(con).apply_directory(_PROJECT_SERIES)
-    assert [m.id for m in newly] == [_TAIL, _PUBLICATION_TAIL]
+    assert [m.id for m in newly] == [sql.name for sql in series if sql.name >= _TAIL]
     assert "dataset_preset" not in _catalog_tables(con)
     con.close()
 
@@ -92,7 +93,7 @@ def test_indicator_publication_upgrade_preserves_latest_serving_results(
     old_tree = tmp_path / "before_publication"
     old_tree.mkdir()
     for sql in sorted(_PROJECT_SERIES.glob("*.sql")):
-        if sql.name != _PUBLICATION_TAIL:
+        if sql.name < _PUBLICATION_TAIL:
             shutil.copy(sql, old_tree / sql.name)
 
     con = duckdb.connect(str(tmp_path / "publication.duckdb"))
@@ -124,7 +125,8 @@ def test_indicator_publication_upgrade_preserves_latest_serving_results(
         newer,
     )
 
-    newly = MigrationRunner(con).apply_directory(_PROJECT_SERIES)
+    shutil.copy(_PROJECT_SERIES / _PUBLICATION_TAIL, old_tree)
+    newly = MigrationRunner(con).apply_directory(old_tree)
 
     assert [migration.id for migration in newly] == [_PUBLICATION_TAIL]
     assert con.execute("SELECT id FROM serving.indicator_result_set_v").fetchall() == [

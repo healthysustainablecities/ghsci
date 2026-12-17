@@ -9,10 +9,10 @@ import pytest
 from ghsci.indicators import IndicatorWorker, indicator_registry
 from ghsci.orchestration import Orchestrator
 from ghsci.storage.ids import TaskId
-from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.workflow.progress import WorkflowProgressBackend
 from tests._support.backends import CONTRACT_BACKENDS, open_backend, open_project
+from tests._support.grid import LATTICE, write_layer
 from tests._support.workflow_plane import open_running_phase
 from tests.contract.test_layer_transport_contract import _seed
 from tests.integration.test_ephemeral_sample_grain import _seed as _seed_intermediate
@@ -21,13 +21,16 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.mark.parametrize("backend_kind", CONTRACT_BACKENDS)
-@pytest.mark.parametrize("intermediate", [False, True])
+@pytest.mark.parametrize("case", ["grid", "intermediate", "lost"])
 def test_indicator_resume_adopts_a_completed_result_without_a_new_attempt(
     backend_kind: str,
-    intermediate: bool,
+    case: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A grid result whose file is lost since (``lost``) is computed again, still
+    without a new attempt of its task."""
+    intermediate = case == "intermediate"
     monkeypatch.delenv("GHSCI_PERSIST_SAMPLE_GRAIN", raising=False)
     monkeypatch.setattr(
         indicator_registry, "_kernels", dict(indicator_registry._kernels)
@@ -44,20 +47,9 @@ def test_indicator_resume_adopts_a_completed_result_without_a_new_attempt(
             # The density divides the cell's population too, computed fresh on resume.
             siblings = ["grid_population"]
         cells = project.feature.list_current_features(feature_type_slug="grid_cell")
-        project.observation.write_current_observations(
-            [
-                ObservationWrite(
-                    feature_id=cell.id,
-                    source_id=cell.source_id,
-                    ingestion_run_id=cell.ingestion_run_id,
-                    attribute_key="population_total",
-                    value_type="numeric",
-                    value_numeric=500.0,
-                    valid_from=datetime.now(UTC),
-                )
-                for cell in cells
-            ]
-        )
+        project.grid_layers.record_grid(LATTICE)
+        people = dict.fromkeys((cell.id for cell in cells), 500.0)
+        write_layer(project, "population_total", people)
         project.indicator_catalog.sync(indicator_registry.to_manifest())
         path = tmp_path / "control.sqlite"
         plane = SqliteControlPlane(path)
@@ -116,6 +108,12 @@ def test_indicator_resume_adopts_a_completed_result_without_a_new_attempt(
         finally:
             plane.close()
 
+        layers = project.grid_layers
+        if case == "lost":
+            lost = f"{result.grid_layer_digest}.tif"
+            (file,) = (tmp_path / "backend").rglob(lost)
+            file.unlink()
+
         # A fresh control-plane connection has no completion-call arguments
         # or in-memory task state to rescue a broken read projection.
         reopened = SqliteControlPlane(path)
@@ -127,7 +125,8 @@ def test_indicator_resume_adopts_a_completed_result_without_a_new_attempt(
             assert adopted.status == "succeeded"
             assert adopted.current_attempt_number == 1
             assert adopted.canonical_output_reference == str(result.id)
-            assert project.indicator_result.get_result_set(result.id) == result
+            if case != "lost":
+                assert project.indicator_result.get_result_set(result.id) == result
             computed = tasks[consumer]
             assert computed.status == "succeeded"
             assert computed.current_attempt_number == 1
@@ -137,12 +136,12 @@ def test_indicator_resume_adopts_a_completed_result_without_a_new_attempt(
                 .indicator_result_set_id
             )
             assert reference is not None
-            assert len(project.indicator_result.list_results(reference)) == len(cells)
+            values = layers.result_values(
+                project.indicator_result.get_result_set(reference)
+            )
+            assert len(values) == len(cells)
             if intermediate:
-                assert sorted(
-                    row.value_numeric
-                    for row in project.indicator_result.list_results(reference)
-                ) == pytest.approx([5.4, 15.6])
+                assert sorted(values.values()) == pytest.approx([5.4, 15.6])
                 assert project.indicator_result.list_results(result.id) == []
         finally:
             reopened.close()

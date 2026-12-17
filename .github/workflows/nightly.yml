@@ -34,7 +34,7 @@ env:
   PYTHON_VERSION: "3.12"
   # The install step puts its venv first on PATH, so point the Makefile's
   # overridable `PY` at plain `python` — same as ci.yml and network-smoke.yml.
-  # Without this `make test-e2e` expands to `.venv/bin/python` and exits 127
+  # Without this `make test-integration-e2e` expands to `.venv/bin/python` and exits 127
   # before any test runs.
   PY: python
 
@@ -84,7 +84,7 @@ jobs:
           echo "GHSCI_TEST_POSTGRES_DSN=postgresql://postgres@/ghsci_test?host=$sock" >> "$GITHUB_ENV"
 
       - name: Tier 4 + 5 (loader integration, apply smoke / E2E)
-        run: make test-integration test-e2e
+        run: make test-integration-e2e
 
       - name: Stop the job's Postgres
         if: always() && env.PG_BIN != ''

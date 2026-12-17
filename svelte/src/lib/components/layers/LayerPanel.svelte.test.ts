@@ -22,15 +22,8 @@ function layer(partial: Partial<VisibleLayer>): VisibleLayer {
 		default_visible: false,
 		scenario_aware: true,
 		choropleth_attribute: 'population_total',
-		choropleth_stats: {
-			attribute: 'population_total',
-			min: 1,
-			max: 10,
-			percentiles: [1, 4, 7, 10]
-		},
 		geojson_url: '/grid',
 		tile_url_template: null,
-		baked_result_sets: {},
 		visible: true,
 		...partial
 	};
@@ -60,7 +53,7 @@ test('renders the grid_cell layer as Population without a row subtitle', async (
 });
 
 test('a graduated layer offers the palette, not a single colour', async () => {
-	const layers = $state([layer({ name: 'Grid cells' })]);
+	const layers = $state([layer({ transport: 'raster', geojson_url: null })]);
 	const screen = await render(LayerPanel, { layers });
 
 	await screen.getByRole('button', { name: 'Style Population' }).click();
@@ -78,8 +71,7 @@ test('a flat layer exposes colour and size behind the styling menu', async () =>
 			name: 'Open spaces',
 			count: 796,
 			color: '#22c55e',
-			choropleth_attribute: null,
-			choropleth_stats: null
+			choropleth_attribute: null
 		})
 	]);
 	const screen = await render(LayerPanel, { layers });
@@ -101,8 +93,7 @@ const streets = () =>
 		surface: false,
 		transport: 'mvt',
 		render_as: 'line',
-		choropleth_attribute: null,
-		choropleth_stats: null
+		choropleth_attribute: null
 	});
 const ndvi = (more: Partial<VisibleLayer> = {}) =>
 	layer({
@@ -114,7 +105,6 @@ const ndvi = (more: Partial<VisibleLayer> = {}) =>
 		count: 1,
 		z_index: 12,
 		choropleth_attribute: null,
-		choropleth_stats: null,
 		geojson_url: null,
 		value_unit: 'ndvi',
 		// no address: the legend asks the server for nothing in this test
@@ -178,4 +168,12 @@ test('a surface under a result on the map says the result covers it', async () =
 		.element(screen.getByTestId('layer-cover-grid_cell'))
 		.toHaveTextContent('Covered by Walkability');
 	expect(screen.getByTestId('layer-cover-network').query()).toBeNull();
+});
+
+test('a raster layer whose file is not written yet says it is not on the map yet', async () => {
+	const layers = $state([layer({ transport: 'raster', raster_url: null })]);
+	const screen = await render(LayerPanel, { layers });
+	await expect
+		.element(screen.getByTestId('layer-not-yet-grid_cell').getByText(/^Not on the map yet/))
+		.toBeVisible();
 });

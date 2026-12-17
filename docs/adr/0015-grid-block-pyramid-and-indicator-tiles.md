@@ -1,6 +1,7 @@
 # 15. Overview grid blocks are stored once per grid, and every indicator can paint from tiles
 
-- **Status:** Accepted — 2026-10-13. Landed in four steps:
+- **Status:** Accepted — 2026-10-13. Superseded by [ADR 0027](0027-rasters-are-served-as-value-tiles.md) (2026-12-14), except
+  decision 7, which it keeps. Landed in four steps:
   - the stored pyramid and its use by the dynamic route (#671);
   - indicator values on dynamic tiles, `?indicator=` (#682);
   - one paint path in the browser, with the feature-state join removed (#688);

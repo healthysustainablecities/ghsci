@@ -1,6 +1,6 @@
 """Green space through real re-applies.
 
-``GreennessLoader`` writes observations only, on features other loaders own, so a
+``GreennessLoader`` writes values only, on features other loaders own, so a
 change of its settings or its scenes moves no other loader's reuse key.
 """
 
@@ -201,12 +201,14 @@ def _layer_path(project_backend: Any) -> Path:
 
 def _current_rows(project_backend: Any) -> dict[str, list[str]]:
     """The ids of what is current: features (the NDVI layer's own apart), then
-    observations by whether ``GreennessLoader`` wrote them."""
+    observations by whether ``GreennessLoader`` wrote them, its grid layers by key and
+    digest."""
     con = project_backend._con
 
     def ids(sql: str) -> list[str]:
         return sorted(str(row[0]) for row in con.execute(sql).fetchall())
 
+    layers = project_backend.grid_layers
     keys = ", ".join(f"'{key}'" for key in OBSERVATION_KEYS)
     current = "FROM curated.observation WHERE is_current = TRUE AND attribute_key"
     return {
@@ -221,6 +223,7 @@ def _current_rows(project_backend: Any) -> dict[str, list[str]]:
             "WHERE f.is_current = TRUE AND t.type_slug = 'ndvi_year'"
         ),
         "green": ids(f"SELECT id {current} IN ({keys})"),
+        "grid": [f"{k}:{layers.digest(k)}" for k in layers.keys()],  # noqa: SIM118
         "other": ids(f"SELECT id {current} NOT IN ({keys})"),
     }
 
@@ -319,6 +322,8 @@ def test_a_new_scene_rebuilds_what_reuse_would_otherwise_keep(
     assert applies[1].details_json["scene_ids"] == ["S2A_a", "S2B_b"]
     after = _current_rows(project_backend)
     assert after["green"] and after["green"] != before["green"]
+    assert len(after["grid"]) == 3  # with the population
+    assert after["grid"] != before["grid"]
     assert after["layer"] != before["layer"]
     assert after["features"] == before["features"]
     assert after["other"] == before["other"]
@@ -420,9 +425,12 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
     scopes = project_backend.observation.list_current_observation_scopes(
         source_id=provisioned.sources["greenness"]
     )
-    # No custom areas in this project, so none of their green_share.
+    # No custom areas in this project, so none of their green_share; the grid's are
+    # layers.
     written = {s for s in OBSERVATION_SCOPES if s[0] != "custom_area"}
     assert scopes == written
+    people = [k for k in built["grid"] if k.startswith("population_total:")]
+    assert len(built["grid"]) == 3 and len(people) == 1
     assert planned() == {"green_cover_pct", "grid_green_cover_pct"}
     generations = _generations(project_backend)
     applies = _count_applies(project_backend, monkeypatch)
@@ -431,7 +439,7 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
     # current, and what read those rows sees them move.
     _apply(backends, park_loader, tmp_path, _YEAR_2024, "nothing")
     assert [a.details_json["outcome"] for a in applies] == outcomes
-    assert _kept(project_backend) == {**built, "green": []}
+    assert _kept(project_backend) == {**built, "green": [], "grid": people}
     empty = _generations(project_backend)
     assert {g[:2] for g in set(empty) - set(generations)} == {
         observation_term(*scope) for scope in written
@@ -449,6 +457,7 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
     _apply(backends, park_loader, tmp_path, _CONFIG, "good-again")
     assert len(applies) == 2 and applies[1].observations
     assert len(_current_rows(project_backend)["green"]) == len(built["green"])
+    assert _current_rows(project_backend)["grid"] == built["grid"]
     assert planned() == {"green_cover_pct", "grid_green_cover_pct"}
 
     # And to the empty year again. That run wrote no row to digest, so only its
@@ -456,7 +465,7 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
     applies.clear()
     _apply(backends, park_loader, tmp_path, _YEAR_2024, "nothing-again")
     assert [a.details_json["outcome"] for a in applies] == outcomes
-    assert _kept(project_backend) == {**built, "green": []}
+    assert _kept(project_backend) == {**built, "green": [], "grid": people}
     assert planned() == set()
 
     # The scenes come: the same year writes them.
@@ -524,6 +533,7 @@ def test_a_removed_layer_file_is_rebuilt_and_green_runs_again(
     now = _current_rows(project_backend)
     assert now["layer"] != rows["layer"]
     assert now["green"] == rows["green"] and now["other"] == rows["other"]
+    assert now["grid"] == rows["grid"]
 
 
 @pytest.mark.integration

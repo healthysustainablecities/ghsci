@@ -61,6 +61,7 @@ IDENTITY_ARCHIVE="${GHSCI_BACKUP_DIR:-/opt/ghsci/backups/auth}"
 # docs/architecture/22_PRODUCTION_READINESS.md §8.
 RECOVERY_POINT_AGE="3600 7200"      # newest verified WAL archive: the RPO is 1 h
 BASE_BACKUP_AGE="93600 180000"      # newest full/diff/incr: a nightly missed, two
+GRID_FILES_AGE="3600 7200"          # newest copy of the grid files: the RPO too
 IDENTITY_ARCHIVE_AGE="7200 14400"   # newest local identity snapshot (hourly)
 RESTORE_DRILL_AGE="2592000 3888000" # last restore drill: 30 and 45 days
 
@@ -181,13 +182,15 @@ check_age() {
 
 check_backups() {
 	if [ ! -f "$BACKUP_ENV" ]; then
-		ops warn backups-unconfigured "off-host backups are NOT configured ($BACKUP_ENV is missing): the Postgres project data has no copy off this box. docs/DEPLOY.md, 'Off-host backups'"
+		ops warn backups-unconfigured "off-host backups are NOT configured ($BACKUP_ENV is missing): the project data has no copy off this box. docs/DEPLOY.md, 'Off-host backups'"
 	else
 		check_age recovery-point "the newest WAL archive proven off the box (the recovery point)" \
 			"$(age_of "$BACKUP_STATE/pg/archive-check.ok")" "$RECOVERY_POINT_AGE"
 		check_age base-backup "the newest Postgres base backup" \
 			"$(age_of "$BACKUP_STATE/pg/backup-full.ok" "$BACKUP_STATE/pg/backup-diff.ok" "$BACKUP_STATE/pg/backup-incr.ok")" \
 			"$BASE_BACKUP_AGE"
+		check_age grid-files "the newest copy of the grid files" \
+			"$(age_of "$BACKUP_STATE/grid/copy.ok")" "$GRID_FILES_AGE"
 		check_age restore-drill "the last restore drill" \
 			"$(age_of "$BACKUP_STATE/drills/latest.json")" "$RESTORE_DRILL_AGE" warn
 		if grep -q '"status": "fail"' "$BACKUP_STATE/drills/latest.json" 2>/dev/null; then

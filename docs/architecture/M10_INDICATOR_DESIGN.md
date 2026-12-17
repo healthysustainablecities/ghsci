@@ -101,7 +101,7 @@ instantiate six recurring kernel patterns:
 | **C-max. Element-wise max** | Family 3.1 | per feature_id, `max(values)` across N upstream `IndicatorResultInput`s | `element_wise_max(input_rows_by_alias)` |
 | **C-mean. Element-wise weighted mean** | Family 3.2 | per feature_id, `sum(w_i · v_i) / sum(w_i)` | `element_wise_weighted_mean(input_rows_by_alias, *, weights)` |
 | **D. Z-score sum vs benchmark** | Family 3.3 | per feature_id, `Σ (v_i − μ_i) / σ_i` | `z_score_sum_against_benchmark(...)` |
-| **E. Group-and-mean** | Family 4 (5) | per group_id, `mean(values)` over grouped rows | `grouped_mean(grouped_rows)` |
+| **E. Group-and-mean** | Family 4 (5) | per group_id, `mean(values)` over grouped rows | `aggregated_mean_passthrough(...)`: the worker has averaged (`aggregation="mean"`) |
 | **F. Group-and-population-weighted-mean** | Family 5 (5) | per group_id, `Σ (v · w) / Σ w` paired by feature_id | `grouped_population_weighted_mean(value_grouped, weight_grouped)` |
 
 **Implication.** ~7 reusable kernel helpers + 25 thin decorator
@@ -195,12 +195,6 @@ def z_score_sum_against_benchmark(
     """Pattern D. benchmark_obs carries per-component
     (mean, sd) keyed by attribute_key like
     `walkability_z_reference_<component>_mean`. 1 caller (3.3)."""
-
-def grouped_mean(
-    grouped_rows: dict[Any, list[IndicatorResult]],
-) -> Iterable[IndicatorResultRow]:
-    """Pattern E. Worker has already done the parent-relationship
-    grouping; kernel just averages each group. 5 callers (Family 4)."""
 
 def grouped_population_weighted_mean(
     value_grouped: dict[Any, list[IndicatorResult]],

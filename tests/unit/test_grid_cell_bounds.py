@@ -165,10 +165,64 @@ def test_a_geographic_raster_and_a_fishnet_carry_no_bounds(tmp_path: Path) -> No
         assert attrs and not any("cell_bounds_m" in a for a in attrs)
 
 
-def test_a_rotated_raster_carries_no_bounds(tmp_path: Path) -> None:
+_STRATEGIES = {
+    "raster_pixels": {"grid_method": "raster_pixels"},
+    "resample": {
+        "grid_method": "raster_pixels",
+        "value_semantics": "count",
+        "resample_m": 100.0,
+        "resample_crs": "EPSG:32628",
+    },
+    "metric_regular": {
+        "grid_method": "metric_regular",
+        "value_semantics": "count",
+        "grid_size_m": 100.0,
+        "grid_crs": "EPSG:32628",
+    },
+    "canonical": {
+        "grid_method": "canonical",
+        "value_semantics": "count",
+        "active_grid_name": "g1_mollweide_100m",
+        "dataset_id": "ghs_pop_2023a",
+    },
+}
+
+
+@pytest.mark.parametrize("strategy", sorted(_STRATEGIES))
+@pytest.mark.parametrize(
+    ("transform", "crs", "error"),
+    [
+        (
+            (100.0, 5.0, 456000.0, 5.0, -100.0, 3100300.0),
+            "EPSG:32628",
+            "rotated/sheared",
+        ),
+        (
+            (100.0, 0.0, 456000.0, 0.0, 100.0, 3100000.0),
+            "EPSG:32628",
+            "east-positive, north-up",
+        ),
+        (
+            (-100.0, 0.0, 456300.0, 0.0, -100.0, 3100300.0),
+            "EPSG:32628",
+            "east-positive, north-up",
+        ),
+        ((100.0, 0.0, 456000.0, 0.0, -100.0, 3100300.0), None, "has no CRS"),
+    ],
+    ids=["rotated", "south_up", "west_positive", "no_crs"],
+)
+def test_every_strategy_refuses_a_source_the_lattice_cannot_index(
+    tmp_path: Path,
+    strategy: str,
+    transform: tuple[float, ...],
+    crs: str | None,
+    error: str,
+) -> None:
+    """Every strategy runs the one source preflight first, so a raster that is not
+    north-up, or has no CRS, fails with its clear error and never later."""
     from rasterio.transform import Affine
 
-    src = tmp_path / "rot.tif"
+    src = tmp_path / "not_north_up.tif"
     with rasterio.open(
         src,
         "w",
@@ -177,22 +231,28 @@ def test_a_rotated_raster_carries_no_bounds(tmp_path: Path) -> None:
         width=3,
         count=1,
         dtype="float64",
-        crs="EPSG:32628",
-        transform=Affine(100.0, 5.0, 456000.0, 5.0, -100.0, 3100300.0),
+        crs=crs,
+        transform=Affine(*transform),
     ) as dst:
         dst.write(np.ones((3, 3)), 1)
-    loader = RasterGridLoader()
+    to_4326 = pyproj.Transformer.from_crs(
+        "EPSG:32628", "EPSG:4326", always_xy=True
+    ).transform
+    footprint = box(456000.0, 3100000.0, 456300.0, 3100300.0)
     params = RasterGridLoaderParams(
         source_path=str(src),
         feature_type_id=str(uuid4()),
         attribute_key="population_total",
         unit="people",
-        grid_method="raster_pixels",
-        exact_cell_bounds=True,
+        nodata_policy="zero",
+        validate_as_cog=False,
+        **_STRATEGIES[strategy],
     )
-    attrs = [{"col": 0, "row": 0}]
-    loader._stamp_cell_bounds(attrs, params, None)  # noqa: SLF001
-    assert "cell_bounds_m" not in attrs[0]
+    region = _make_region_upstream(shapely.ops.transform(to_4326, footprint))
+    with pytest.raises(ValueError, match=error):
+        RasterGridLoader().derive_columnar(
+            _make_ctx(params.model_dump(), tmp_path), {"region": region}
+        )
 
 
 def test_the_bounds_are_not_stamped_unless_asked_and_the_dump_says_nothing(

@@ -155,11 +155,6 @@ def fold_edges(graph: FoldGraph) -> dict[tuple[int, int, int], tuple[Any, ...]]:
     return facts
 
 
-def osmnx_streets(graph: Any) -> dict[tuple[int, int, int], tuple[Any, ...]]:
-    """An undirected graph's edges, reported from the earlier node as networkx does."""
-    return osmnx_edges(graph)
-
-
 def folded_streets(
     folded: FoldedStreets, graph: FoldGraph
 ) -> dict[tuple[int, int, int], tuple[Any, ...]]:

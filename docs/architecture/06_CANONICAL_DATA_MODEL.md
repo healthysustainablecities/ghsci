@@ -18,14 +18,16 @@ Configuration snapshots are part of the global orchestration/config layer, not t
 | `catalog` | `scenario` | Named scenarios (active in v1) |
 | `curated` | `feature_type` | Feature class registry |
 | `curated` | `feature` | Spatial objects with identity |
-| `curated` | `observation` | Measured/derived attribute values per feature |
+| `curated` | `observation` | Measured/derived attribute values per feature, except on the project grid |
+| `curated` | `grid` | The project grid's lattice and digest (one row) |
+| `curated` | `grid_input` | One row per value layer of the grid, naming its raster file ([ADR 0028](../adr/0028-grid-values-are-stored-as-raster-files.md)) |
 | `curated` | `feature_relationship` | Typed relationships (containment, proximity, membership); transitive containment closure recomputed on read |
 | `curated` | `scenario_delta` | Append-only typed deltas per scenario |
 | `curated` | `indicator_definition` | Synced from Python `@indicator` registry |
 | `curated` | `indicator_input` | Per-indicator typed input contract rows |
 | `curated` | `indicator_dependency` | Indicator-to-indicator DAG edges (derived) |
 | `curated` | `indicator_result_set` | Run/batch metadata per execution |
-| `curated` | `indicator_result` | Long-format per-feature values |
+| `curated` | `indicator_result` | Long-format per-feature values, except on the grid |
 | `curated` | `report_definition` | Synced from Python `@report` registry. Schema details: see [`13_REPORTS.md`](13_REPORTS.md). |
 | `curated` | `report_run` | One render of one report (per language). Schema details: see [`13_REPORTS.md`](13_REPORTS.md). |
 | `serving` | views | Stable read contracts over curated tables |
@@ -74,7 +76,7 @@ Rules:
 - **"Current" means `valid_to IS NULL OR valid_to > now()`** combined with the explicit `is_current = true` flag. The flag is denormalized for fast lookups; partial uniqueness constraints (see "Current-row uniqueness" rules under `curated.feature` and `curated.observation`) enforce that exactly one current row exists per identity tuple.
 - **Replacement retires old rows.** When new observations arrive that supersede current ones, the repository sets `valid_to = now()` and `is_current = false` on the prior row in the same transaction as it inserts the new row. No silent overwrites; full history preserved.
 - **Multi-temporal observations** (e.g. `population_total_2015` and `population_total_2020` for the same feature) are different `attribute_key` values, not different `valid_from` slices of the same key. The `attribute_key` carries the temporal scope when it matters; `valid_from`/`valid_to` carry data-vintage information (when the dataset was published).
-- **Multi-year temporal queries** (e.g. "compare population observations across vintages") in v1 use the `attribute_key` distinction. v2 may add `as_of(timestamp)` planner support against historical rows retired by `valid_to`. Reserved as a deferred capability; the current schema supports it without change.
+- **Multi-year temporal queries** (e.g. "compare the population across vintages") in v1 use the `attribute_key` distinction. v2 may add `as_of(timestamp)` planner support against historical rows retired by `valid_to`. Reserved as a deferred capability; the current schema supports it without change.
 
 This three-level split (system / validity / analysis) is the standard pattern in temporal-database literature (Snodgrass, "Developing Time-Oriented Database Applications in SQL") and matches how mature analytical platforms (OMOP, Iceberg time travel, dbt snapshots) separate the same concerns.
 
@@ -396,6 +398,7 @@ Minimum fields:
 Rules:
 
 - Observations are long-format.
+- A value on the project grid (`grid_cell`), the population included, is never an observation: it is in a raster file, one per key, named by a row of `curated.grid_input` ([ADR 0028](../adr/0028-grid-values-are-stored-as-raster-files.md)). A batch that holds such a row is refused, and a missing or outdated layer is an error, never an empty or zero value.
 - Exactly one value field is populated per row.
 - **Current-row uniqueness:** at most one `curated.observation` row with `is_current = true` per `(feature_id, attribute_key)`. PostgreSQL enforces via a partial unique index `WHERE is_current = true`. **DuckDB does not support partial unique indexes** (verified on v1.5; see `02_DATABASE_ARCHITECTURE.md` "DuckDB requirements"); the repository's bulk-upsert method enforces the invariant at the application layer (read-modify-write inside a transaction). The invariant is defined by the repository-port contract; Tier 3 tests exercise it against the v1 DuckDB backend (the in-memory adapter was removed — see [`../adr/0001-eliminate-in-memory-storage-adapter.md`](../adr/0001-eliminate-in-memory-storage-adapter.md)), and a future PostgreSQL backend reuses the same contract.
 - Replacement must retire old current rows rather than overwrite them. The repository's `ObservationRepository.write_current_observations` is the only legal path to flip `is_current`; it retires-old + inserts-new in one atomic transaction, and keeps a current row that already says exactly what the write says (value, type, unit, flag, confidence, source and lineage; for an edge, endpoints, kind, metric, distance and metadata) instead of re-issuing it. The kept row keeps the run that wrote it. Its generation term moves only when a row actually changed, so an identical re-apply leaves indicator reuse keys alone. Direct `UPDATE … SET is_current = true` outside this path is forbidden.
@@ -491,7 +494,7 @@ Minimum fields:
   - For `feature_add`: NOT NULL — the **new feature's UUIDv7 id** (chosen client-side at delta-write time so downstream relationship-add deltas can reference it). Indicators querying under the scenario see this id alongside baseline ids; baseline reads do not.
   - For `relationship_add`: NULL — the new relationship row goes in `payload_json`; no single feature is the "target".
   - For `relationship_remove`: NOT NULL when the targeted baseline relationship has a one-parent-per-child kind (containment); otherwise NULL with full identifiers in `payload_json`.
-- `target_attribute_key` — nullable; required for `observation_override` and `observation_remove`.
+- `target_attribute_key` — nullable; required for `observation_override` and `observation_remove`. On a grid square they change the value of the grid layer of that key, for this scenario's readers only.
 - `payload_json` — the new feature row, the override observation value, the new relationship row, etc.
 - `derived_from_ingestion_run_id` — nullable; the ingestion run that applied this delta (if a loader runs under a scenario and produces deltas as side-effects)
 - `created_at`
@@ -623,7 +626,7 @@ Rules:
 
 - One result set represents one logical execution of one indicator.
 - Result sets can be `running`, `succeeded`, `failed`, `stale`, or `cancelled`.
-- Result rows reference the result set.
+- Result rows reference the result set. A result on the project grid has no rows: the set names its raster file (`grid_layer_digest`) and the grid the file is of (`grid_digest`) ([ADR 0028](../adr/0028-grid-values-are-stored-as-raster-files.md)). Both are null for every other set.
 - Recomputing an indicator creates a new result set. Result sets are immutable
   compute/cache records; serving state changes only through generation
   publication rather than per-set mutation.
@@ -633,7 +636,8 @@ Rules:
 Three small relations separate build state from serving state:
 
 - `indicator_result_generation` identifies one successful analysis generation
-  for a scenario/network-mode scope;
+  for a scenario/network-mode scope, and the grid it was published on
+  (`grid_digest`): a run that fails in part replaces it only when the grid has changed;
 - `indicator_result_generation_member` is its immutable slug-to-result-set
   manifest;
 - `indicator_result_publication` is the single mutable pointer for that scope.
@@ -643,7 +647,9 @@ same scenario/network-mode scope, and has a unique indicator slug. It then write
 the immutable manifest and replaces the pointer in one transaction. API, tile,
 export, and workspace reads join from this pointer, so they observe either the
 complete previous generation or the complete replacement—never a per-indicator
-mixture. A failed or cancelled replacement leaves the pointer unchanged.
+mixture. A cancelled replacement leaves the pointer unchanged, and so does one in
+which an indicator failed, unless no result of the current grid is served: then what
+succeeded is published (ADR 0028, decision 6).
 
 Cache reuse and in-run dependency resolution bind each upstream input to the
 *build* result set that upstream produced in the same run (computed, reused, or
@@ -688,13 +694,13 @@ The hash is computed over a canonical, ordered serialization of:
 4. `parameters_hash` — a stable hash of the resolved parameter object after defaults are applied and config-snapshot overrides are merged (including any scenario-level parameter overrides).
 5. The ordered list of resolved inputs, one tuple per declared `indicator_input.input_alias`: - `input_alias` - `input_kind` (`feature` | `observation` | `indicator_result` | `asset` | `parameter`) - source identity for that kind: - `feature`: `feature_type_slug` + the set of `ingestion_run_id`s that produced the current features of that type. - `observation`: `attribute_key` + `feature_type_slug` (if scoped) + the set of `ingestion_run_id`s that produced the current observations. - `indicator_result`: `dependency_indicator_slug` + the digest of the values the upstream result set stored (`values_sha256` in its `lineage_json`), or, for a set computed before that digest existed, its `indicator_result_set.id` and `input_fingerprint`. - `asset`: `file_asset.id`. - `parameter`: not duplicated here (already covered by `parameters_hash`). - `valid_at` (the temporal slice the worker resolved against, or `null` if temporal scoping is not used).
 
-V1 uses **lineage-based identity** for canonical inputs (ingestion-run IDs, or the generations that stand for them, and asset IDs) rather than content hashes of their rows. This is cheaper and trusts upstream lineage; an identical re-derive keeps the rows and their lineage, so it moves nothing. An upstream indicator result set is the exception: it is identified by the content hash of its values, because its id and fingerprint move on every recompute, and keying on them invalidated every consumer of an upstream that recomputed to the same values (early cutoff, `12_ORCHESTRATION.md`, "Idempotency at task dispatch").
+V1 uses **lineage-based identity** for canonical inputs (ingestion-run IDs, or the generations that stand for them, and asset IDs) rather than content hashes of their rows. This is cheaper and trusts upstream lineage; an identical re-derive keeps the rows and their lineage, so it moves nothing. An upstream indicator result set is the exception: it is identified by the content hash of its values (on the grid, its layer's digest), because its id and fingerprint move on every recompute, and keying on them invalidated every consumer of an upstream that recomputed to the same values (early cutoff, `12_ORCHESTRATION.md`, "Idempotency at task dispatch").
 
 The exact hash function and serialization format are an implementation decision, but the input set above is stable contract. Backends must use the same composition to remain interchangeable.
 
 ## `curated.indicator_result`
 
-Stores user-facing computed metric values, one row per feature and result set.
+Stores user-facing computed metric values, one row per feature and result set. A row on a grid square is refused: a result on the grid is a raster file named by its result set, and a missing or outdated file is an error, never an empty or zero value.
 
 Minimum fields:
 
@@ -775,8 +781,8 @@ Minimum v1 serving views:
 - `serving.indicator_input_v`: indicator input contracts.
 - `serving.indicator_result_set_v`: result-set metadata for the one atomically
   published generation in each scenario/network-mode scope.
-- `serving.indicator_result_current_v`: current indicator results with feature metadata.
-- `serving.indicator_result_compare_v`: per-`(scenario_id, indicator_slug)` comparison view + `ServingRepository.list_indicator_compare`. The HTTP scenario-compare endpoint that wrapped it was parked in slice 2c (the view/repository remain); see `14_SCENARIO_ARCHITECTURE.md` "Status".
+- `serving.indicator_result_current_v`: current indicator results with feature metadata. It holds rows only, so no result on the grid; those are read through `GridLayers`.
+- `serving.indicator_result_compare_v`: per-`(scenario_id, indicator_slug)` comparison view + `ServingRepository.list_indicator_compare`, which compares results on the grid in Python, from their two layers. The HTTP scenario-compare endpoint that wrapped it was parked in slice 2c (the view/repository remain); see `14_SCENARIO_ARCHITECTURE.md` "Status".
 
 Serving views are the preferred read interface for APIs, tiles, and workers. They are logical contracts. DuckDB may implement them as views; a later PostgreSQL backend may implement them as views, materialized views, or functions as long as repository/API behavior is equivalent.
 

@@ -6,9 +6,9 @@
     python3 deploy/backup_config.py status [--env ...] [--state-dir /var/lib/ghsci-backup]
 
 ``backup.env`` is the only file an operator edits; everything pgBackRest,
-Litestream, Postgres and systemd read is rendered from it, so the five files
+Litestream, rclone, Postgres and systemd read is rendered from it, so the files
 cannot disagree about a bucket, a port or a path. It holds nothing secret: the
-S3 key, its secret and the repository passphrase are systemd credentials (root-
+S3 key, its secret and the two passphrases are systemd credentials (root-
 only files under /etc/credstore), loaded per unit.
 
 Rendering refuses anything that would quietly weaken a backup: a value with a
@@ -41,6 +41,7 @@ CREDSTORE = Path("/etc/credstore")
 STANZA = "ghsci"
 PGBACKREST_CONF = Path("/etc/ghsci-backup/pgbackrest.conf")
 LITESTREAM_CONF = Path("/etc/ghsci-backup/litestream.yml")
+RCLONE_CONF = Path("/etc/ghsci-backup/rclone.conf")
 WRAPPER = Path("/usr/local/lib/ghsci/with-backup-credentials")
 
 #: Pilot recovery point objective (22_PRODUCTION_READINESS.md §1).
@@ -51,7 +52,8 @@ RPO_SECONDS = 3600
 CREDENTIALS = {
     "ghsci-backup-s3-key": ("S3 access key id", "write"),
     "ghsci-backup-s3-secret": ("S3 secret access key", "write"),
-    "ghsci-backup-cipher-pass": ("pgBackRest repository passphrase", "write"),
+    "ghsci-backup-cipher-pass": ("pgBackRest passphrase", "write"),
+    "ghsci-backup-grid-pass": ("rclone passphrase of the grid files", "write"),
     "ghsci-backup-age-identity": ("age private key for Litestream replicas", "restore"),
 }
 
@@ -329,6 +331,17 @@ def render_litestream(s: BackupSettings, *, restore: bool = False) -> str:
     return _fill(_template("litestream.yml.template"), {"DATABASES": "\n".join(blocks)})
 
 
+def render_rclone(s: BackupSettings) -> str:
+    return _fill(
+        _template("rclone.conf.template"),
+        {
+            **_values(s),
+            "DATA_DIR": s.data_dir,
+            "S3_PATH_STYLE": "true" if s.s3_uri_style == "path" else "false",
+        },
+    )
+
+
 def render_archive_conf(s: BackupSettings) -> str:
     return _fill(_template("postgresql-archive.conf.template"), _values(s))
 
@@ -342,6 +355,7 @@ def rendered_files(s: BackupSettings) -> dict[Path, str]:
 
     files = {
         PGBACKREST_CONF: render_pgbackrest(s),
+        RCLONE_CONF: render_rclone(s),
         Path(
             f"/etc/postgresql/{s.pg_version}/{s.pg_cluster}/conf.d/ghsci-archive.conf"
         ): (render_archive_conf(s)),
@@ -403,6 +417,7 @@ def is_file(path: Path) -> bool:
 THRESHOLDS = {
     "recovery_point": (RPO_SECONDS, 2 * RPO_SECONDS),
     "base_backup": (26 * 3600, 50 * 3600),
+    "grid_files": (RPO_SECONDS, 2 * RPO_SECONDS),
     "identity_archive": (2 * 3600, 4 * 3600),
     "restore_drill": (30 * 86400, 45 * 86400),
 }
@@ -411,6 +426,7 @@ THRESHOLDS = {
 STAMPS = {
     "recovery_point": ("pg/archive-check.ok",),
     "base_backup": ("pg/backup-full.ok", "pg/backup-diff.ok", "pg/backup-incr.ok"),
+    "grid_files": ("grid/copy.ok",),
     "restore_drill": ("drills/latest.json",),
 }
 

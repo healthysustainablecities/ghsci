@@ -4,26 +4,24 @@
 // means something as a distribution, so these run here, nightly and before a
 // release, and not in the per-PR journeys.
 //
-// GHSCI_QUALIFICATION names the case, and GHSCI_GRID_FIXTURE_DIR the grid that
-// scripts/make_grid_pmtiles_fixture.py generated for it. The report is written
-// whatever the verdict.
+// GHSCI_QUALIFICATION names the case, and GHSCI_GRID_SIDE and GHSCI_GRID_CELL_M
+// the grid the fixture generates for it (artifact-fixtures.ts). The report is
+// written whatever the verdict.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import {
 	ARTIFACT_SCENARIOS,
 	FIXTURE_PROJECT_ID,
 	GRID_FIXTURE,
-	UNBAKED_METRIC,
+	HEALTHCARE,
 	installArtifactFixture
 } from '../deterministic/artifact-fixtures';
 import { COMMIT, WEB_VITALS } from '../deterministic/fixtures';
 
 const CASES = {
-	/** A metro grid painted from its tiles: a switch is a paint-property change. */
-	baked: ARTIFACT_SCENARIOS.current_tiles,
-	/** The same grid with no metric in its archive: every metric paints from the
-	 *  dynamic route, so a switch loads new tiles into the idle source and swaps. */
-	dynamic: ARTIFACT_SCENARIOS.current_dynamic
+	/** A metro grid's metrics as value rasters (ADR 0027): a switch mounts the
+	 *  other metric's raster and loads its tiles. */
+	raster: ARTIFACT_SCENARIOS.current
 };
 const TRIALS = 5;
 /** Unmeasured switches first: the heap grows for about twenty (MapLibre's buckets
@@ -45,7 +43,7 @@ const PROFILES = {
 };
 const PROFILE = process.env.GHSCI_QUALIFICATION_PROFILE === 'runner' ? 'runner' : 'device';
 const BUDGET = { ...PROFILES[PROFILE], abortMs: 100, heapGrowth: 1.1 };
-/** A switch that retains less is noise: a baked switch reloads the grid's tiles,
+/** A switch that retains less is noise: a switch reloads the grid's tiles,
  *  and the caches holding them keep settling by tens of KiB well past the warm-up.
  *  A leak worth the name shows above it on every switch. */
 const HEAP_NOISE_BYTES = 128 * 1024;
@@ -146,9 +144,8 @@ async function trial(browser: Browser): Promise<Trial> {
 		const start = await page.evaluate(() => performance.now());
 		await pickMetric(page, metric);
 		await expect(legend).toContainText(metric);
-		// The window closes when the MAP has settled: a paint change re-lays out the
-		// tiles in MapLibre's worker, and the main thread takes them back after the
-		// legend has already changed.
+		// The window closes when the MAP has settled: the new raster's tiles load and
+		// decode after the legend has already changed.
 		await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
 		await settle(page);
 		const end = await page.evaluate(() => performance.now());
@@ -170,11 +167,11 @@ async function trial(browser: Browser): Promise<Trial> {
 	// A metric never fetched before, held in flight, then left for another: the
 	// time from that choice to the held request's abort.
 	await page.route(
-		(url) => url.pathname.endsWith(`/indicator-results/${UNBAKED_METRIC.resultSetId}/values`),
+		(url) => url.pathname.endsWith(`/indicator-results/${HEALTHCARE.resultSetId}/values`),
 		() => {},
 		{ times: 1 }
 	);
-	await pickMetric(page, UNBAKED_METRIC.name);
+	await pickMetric(page, HEALTHCARE.name);
 	await pickMetric(page, METRICS[0]);
 	await expect
 		.poll(() =>
@@ -183,7 +180,7 @@ async function trial(browser: Browser): Promise<Trial> {
 					(window as unknown as { __aborts: { url: string }[] }).__aborts.some((abort) =>
 						abort.url.includes(id)
 					),
-				UNBAKED_METRIC.resultSetId
+				HEALTHCARE.resultSetId
 			)
 		)
 		.toBe(true);
@@ -195,7 +192,7 @@ async function trial(browser: Browser): Promise<Trial> {
 		const abort = w.__aborts.find((entry) => entry.url.includes(id))!;
 		const choice = Math.max(...w.__pointerDowns.filter((at) => at <= abort.at));
 		return abort.at - choice;
-	}, UNBAKED_METRIC.resultSetId);
+	}, HEALTHCARE.resultSetId);
 
 	// web-vitals reports INP's final value when the page is hidden.
 	await page.evaluate(() => {

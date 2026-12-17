@@ -14,10 +14,8 @@ import csv
 import io
 from collections.abc import Iterable, Iterator
 from dataclasses import fields, replace
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -32,23 +30,12 @@ from ghsci.indicators.methodology import (
     policy_sha256,
     resolve_methodology,
 )
-from ghsci.storage.ids import RunId
-from ghsci.storage.interfaces.feature import FeatureWrite
-from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ProjectFixture, open_backend, open_project
+from tests._support.grid import write_grid, write_layer
 from tests._support.workflow_plane import plane_with_project
 
 _SLUG = "identity_probe"
 _LABEL = f"legacy_v4_16 (26 of {len(fields(MethodologyPolicy)) - 1} aligned)"
-# WKB POLYGON((0 0,1 0,1 1,0 1,0 0)).
-_BOX_WKB = (
-    "01030000000100000005000000"
-    "00000000000000000000000000000000"
-    "000000000000F03F0000000000000000"
-    "000000000000F03F000000000000F03F"
-    "0000000000000000000000000000F03F"
-    "00000000000000000000000000000000"
-)
 
 
 @pytest.fixture(autouse=True)
@@ -63,62 +50,16 @@ def _restore_indicator_registry() -> Iterator[None]:
 
 @pytest.fixture
 def seeded(backend_kind: str, tmp_path: Path) -> Iterator[tuple[Any, ProjectFixture]]:
-    """A project with two grid cells carrying a ``raw`` observation, and an
+    """A project with two grid cells and their population, and an
     indicator that reports each cell's value."""
     with open_backend(backend_kind, tmp_path) as backend:
         project = open_project(backend)
         handle = project.backend
-        now = datetime.now(UTC)
-        grid = handle.feature_type.upsert_feature_type(
-            type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
-        )
-        source = handle.source_catalog.register_or_get_source(
-            slot_name="identity-seed",
-            provider="synthetic",
-            storage_type="vector",
-            integration_role="custom",
-            loader="identity_seed",
-            upstream_version="v1",
-            citation={"title": "T", "attribution": "A", "license": "CC0-1.0"},
-        )
-        run = handle.ingestion_run.start_ingestion_run(
-            source_id=source.id,
-            orchestrator="contract",
-            phase_run_id=RunId(uuid4()),
-            transformation_step="derive",
-            code_version="ghsci/0.1.0",
-            idempotency_key="identity-seed",
-            source_content_sha256=None,
-            parameters_json={},
-            config_snapshot_id=project.snapshot_id,
-        ).id
-        cells = handle.feature.bulk_insert_features(
-            [
-                FeatureWrite(
-                    feature_type_id=grid.id,
-                    type_slug="grid_cell",
-                    source_id=source.id,
-                    ingestion_run_id=run,
-                    geometry_wkb_hex=_BOX_WKB,
-                    source_record_ref=f"cell-{i}",
-                    valid_from=now,
-                )
-                for i in (1, 2)
-            ]
-        )
-        handle.observation.write_current_observations(
-            [
-                ObservationWrite(
-                    feature_id=cell.id,
-                    attribute_key="raw",
-                    value_type="numeric",
-                    value_numeric=value,
-                    source_id=source.id,
-                    ingestion_run_id=run,
-                    valid_from=now,
-                )
-                for cell, value in zip(cells, (0.1, 2.5), strict=True)
-            ]
+        cells = write_grid(handle, {"cell-1": (0, 0), "cell-2": (0, 1)})
+        write_layer(
+            handle,
+            "population_total",
+            {cells["cell-1"]: 0.1, cells["cell-2"]: 2.5},
         )
 
         @indicator(
@@ -133,17 +74,17 @@ def seeded(backend_kind: str, tmp_path: Path) -> Iterator[tuple[Any, ProjectFixt
             aggregation_method="mean",
             inputs={
                 "obs": ObservationInput(
-                    attribute_key="raw", feature_type_slug="grid_cell"
+                    attribute_key="population_total",
+                    feature_type_slug="grid_cell",
+                    projection="values",
                 )
             },
         )
         def _probe(
             ctx: IndicatorContext, inputs: dict[str, Any], params: Any
         ) -> Iterable[IndicatorResultRow]:
-            for obs in inputs["obs"]:
-                yield IndicatorResultRow(
-                    feature_id=obs.feature_id, value=float(obs.value_numeric) * 3.0
-                )
+            for feature_id, value in inputs["obs"].items():
+                yield IndicatorResultRow(feature_id=feature_id, value=value * 3.0)
 
         handle.indicator_catalog.sync(indicator_registry.to_manifest())
         yield backend, project

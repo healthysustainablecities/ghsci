@@ -31,6 +31,7 @@ from uuid import uuid4
 import geopandas as gpd
 import numpy as np
 import pytest
+import rasterio
 from fastapi.testclient import TestClient
 
 import ghsci.indicators._input_fingerprint as input_fingerprint
@@ -114,6 +115,34 @@ def _run(data: Path, project: str, body: dict[str, Any] | None) -> None:
         assert state["status"] == "succeeded", state
 
 
+def _grid_results(con: Any, data: Path) -> list[tuple[Any, ...]]:
+    """The results on the grid, read from their files, as rows of the same shape."""
+    squares = con.execute(
+        "SELECT source_record_ref, CAST(attributes_json ->> '$.row' AS INTEGER), "
+        "CAST(attributes_json ->> '$.col' AS INTEGER) FROM curated.feature "
+        "WHERE type_slug = 'grid_cell' AND is_current"
+    ).fetchall()
+    top, left = min(s[1] for s in squares), min(s[2] for s in squares)
+    rows: list[tuple[Any, ...]] = []
+    for slug, mode, digest, completed_at in con.execute(
+        "SELECT indicator_slug, network_mode, grid_layer_digest, completed_at "
+        "FROM curated.indicator_result_set "
+        "WHERE grid_layer_digest IS NOT NULL AND scenario_id IS NULL"
+    ).fetchall():
+        (file,) = data.rglob(f"grid/{digest}.tif")
+        with rasterio.open(file) as src:
+            value, state = src.read()
+        for ref, row, col in squares:
+            number, flag = value[row - top, col - left], state[row - top, col - left]
+            if flag:
+                numeric = None if np.isnan(number) else float(number)
+                rows.append(
+                    (slug, mode, "grid_cell", ref, completed_at, "numeric", numeric)
+                    + (None, None, None, float(flag), None, None)
+                )
+    return rows
+
+
 def _results(data: Path) -> tuple[dict[tuple[Any, ...], tuple[Any, ...]], Any]:
     """Every current value, keyed by (indicator, mode, feature type, record ref),
     as raw bits; and the network sentinel's attributes."""
@@ -135,6 +164,7 @@ def _results(data: Path) -> tuple[dict[tuple[Any, ...], tuple[Any, ...]], Any]:
             WHERE r.status = 'ok' AND rs.scenario_id IS NULL
             """
         ).fetchall()
+        rows += _grid_results(con, data)
         (network,) = con.execute(
             "SELECT CAST(attributes_json AS TEXT) FROM curated.feature "
             "WHERE type_slug = 'network'"

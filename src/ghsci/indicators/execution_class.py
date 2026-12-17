@@ -59,6 +59,8 @@ InputStrategy = Literal[
     # IndicatorResultInput
     "rollup_pushdown",
     "rollup_python",
+    "rollup_values",
+    "rollup_weighted",
     "ephemeral_rollup",
     "ephemeral_values",
     "result_values_pushdown",
@@ -68,18 +70,28 @@ InputStrategy = Literal[
 ]
 """How one declared input was actually resolved.
 
-``*_pushdown`` means the work happened in SQL and no per-row Python object was
-built for it; ``*_materialized`` / ``*_rows_*`` / ``rollup_python`` /
-``feature_count_python`` mean rows came back into Python. The distinction is the
-whole point — see the module docstring.
+``*_pushdown`` means the work happened in SQL (for a value on the grid, in reading its
+layer) and no per-row Python object was built for it; ``*_materialized`` /
+``*_rows_*`` / ``rollup_python`` / ``feature_count_python`` mean rows came back into
+Python. The distinction is the whole point — see the module docstring. ``rollup_weighted``
+is the one way a population-weighted mean runs, and ``rollup_values`` the one way a mean
+of a result on the grid does: in Python, on maps of values.
 """
 
 _DEGRADED_SUFFIX = ".python"
 
-_ROLLUP_STRATEGIES = frozenset({"rollup_pushdown", "rollup_python", "ephemeral_rollup"})
+_ROLLUP_STRATEGIES = frozenset(
+    {
+        "rollup_pushdown",
+        "rollup_python",
+        "rollup_values",
+        "rollup_weighted",
+        "ephemeral_rollup",
+    }
+)
 
 _PYTHON_ROLLUP_STRATEGIES = frozenset({"rollup_python", "ephemeral_rollup"})
-"""Rollups whose aggregation ran in Python rather than as a SQL aggregate.
+"""Rollups whose aggregation ran in Python where another runs as a SQL aggregate.
 
 ``rollup_python`` is a genuine degradation (a scenario overlay the pushdown
 cannot express). ``ephemeral_rollup`` is by design — its upstream is a compute

@@ -11,7 +11,7 @@ not involved anywhere in it.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -79,8 +79,7 @@ def launcher() -> _Launcher:
     return _Launcher()
 
 
-@pytest.fixture
-def engine(plane: SqliteControlPlane, launcher: _Launcher) -> WorkflowExecutionEngine:
+def _engine(plane: SqliteControlPlane, launcher: _Launcher) -> WorkflowExecutionEngine:
     return WorkflowExecutionEngine(
         workflows=plane.workflow,
         registry=build_default_registry(
@@ -91,6 +90,14 @@ def engine(plane: SqliteControlPlane, launcher: _Launcher) -> WorkflowExecutionE
         outputs=plane.phase_output,
         now=lambda: NOW,
     )
+
+
+@pytest.fixture
+def engine(
+    plane: SqliteControlPlane, launcher: _Launcher, release: Callable[[str], None]
+) -> WorkflowExecutionEngine:
+    release("v1")
+    return _engine(plane, launcher)
 
 
 @pytest.fixture
@@ -108,6 +115,7 @@ def _workflow(
     *,
     stop_after_phase: bool = False,
     source_update_mode: SourceUpdateMode = "use_available",
+    code_version: str = "v1",
 ) -> WorkflowRunRow:
     return plane.workflow.create_workflow(
         WorkflowRunRow(
@@ -128,7 +136,7 @@ def _workflow(
             idempotency_key=None,
             request_fingerprint=None,
             created_by="tester",
-            code_version="v1",
+            code_version=code_version,
             trace_context=None,
             created_at=NOW,
         )
@@ -850,13 +858,19 @@ def _data_prep_run(
     source_update_mode: SourceUpdateMode = "use_available",
     started: bool = True,
     descendants_stale: str | None = None,
+    code_version: str = "v1",
 ) -> None:
     """Run data preparation at ``desired`` to ``outcome`` (failed / cancelled).
 
     ``started=False`` is a run whose executor never claimed the phase.
     ``descendants_stale`` is the reason the command service stamps on the
     indicators when it admits the run."""
-    workflow = _workflow(plane, project_id, source_update_mode=source_update_mode)
+    workflow = _workflow(
+        plane,
+        project_id,
+        source_update_mode=source_update_mode,
+        code_version=code_version,
+    )
     (phase, _) = _plan(plane, workflow.id, (DATA, INDICATORS), desired=desired)
     if descendants_stale is not None:
         plane.phase_output.invalidate_current(
@@ -913,6 +927,47 @@ def test_a_same_input_rerun_that_fails_keeps_the_output_current(
 
     state = plane.phase_output.get_current(project, "", DATA)
     assert state is not None and state.stale_since is None
+
+
+@pytest.mark.parametrize(
+    ("created_by", "finished_by", "started", "stale"),
+    [
+        ("v2", "v2", True, True),
+        # Created before the update and taken up again after the restart.
+        ("v1", "v2", True, True),
+        # Worked by an update that was then rolled back.
+        ("v2", "v1", True, True),
+        ("v2", "v2", False, False),
+    ],
+)
+def test_a_same_input_rerun_by_other_code_that_stops_stops_vouching(
+    plane: SqliteControlPlane,
+    launcher: _Launcher,
+    release: Callable[[str], None],
+    project: str,
+    created_by: str,
+    finished_by: str,
+    started: bool,
+    stale: bool,
+) -> None:
+    """Other code may write other data from the same inputs, so a run that started
+    may have left the store part one, part the other."""
+    _publish_output(plane, project, "fp-A")
+    release(finished_by)
+
+    _data_prep_run(
+        plane,
+        _engine(plane, launcher),
+        project,
+        desired="fp-A",
+        outcome="cancelled",
+        started=started,
+        code_version=created_by,
+    )
+
+    state = plane.phase_output.get_current(project, "", DATA)
+    assert state is not None
+    assert state.invalidation_reason == ("partial_apply" if stale else None)
 
 
 @pytest.mark.parametrize("mode", ["check_for_updates", "force_redownload"])
@@ -1022,6 +1077,7 @@ def test_after_a_stopped_refresh_the_next_default_run_starts_at_data_preparation
             project_id=project,
             scenario_key="",
             desired=AnalysisFingerprints(map_layers="fp-A", indicators="fp-I"),
+            lifecycle=None,
         ),
     )
     plan = select_phases(

@@ -17,8 +17,9 @@ from ghsci.indicators._input_cache import RunScopedInputCache
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import ProjectRecord
-from ghsci.testing.synthetic import Scale, seed_synthetic_city
+from ghsci.testing.synthetic import Scale
 from tests._support.backends import POSTGRES_DSN_ENV, open_backend
+from tests._support.grid import seed_city_with_layers
 
 
 @pytest.fixture(scope="session")
@@ -54,7 +55,7 @@ def seed_backend(backend: Any, scale: Scale, kind: str) -> tuple[Any, ...]:
     snapshot_id = ConfigSnapshotId(uuid4())
     pb = backend.open_project_backend(project_id)
     pb.indicator_catalog.sync(indicator_registry.to_manifest())
-    counts = seed_synthetic_city(pb, scale=scale, config_snapshot_id=snapshot_id)
+    counts = seed_city_with_layers(pb, scale=scale, config_snapshot_id=snapshot_id)
     if kind == "postgres":
         # Match a prepared analytical fixture, not a race with autovacuum.
         # Explicit owned schemas: never ANALYZE unrelated tables in the test DB.

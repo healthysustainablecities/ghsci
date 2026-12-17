@@ -5499,7 +5499,7 @@
           "indicator-results"
         ],
         "summary": "Get Indicator Result Values",
-        "description": "The per-feature numeric values of one computed indicator result_set.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist (the\n  result_set is looked up inside *this* project's DB, so a foreign id 404s).\n- 409 ``pipeline_running`` while a run holds the project DB.\n\n``include_nulls=true`` keeps features whose value is NULL (value ``null`` in\nthe map) \u2014 e.g. a no-GTFS project's transit-distance rows; the default omits\nthem so the distribution + scale see only real numbers.\n\n``format=summary`` returns a bounded 101-quantile distribution for a metric\nalready carried by vector tiles. ``format=classes`` counts the same values\ninto the classes ``breaks`` divide them into (repeat the parameter, low to\nhigh; none is one class), with each class's people: the map's legend, which\nthe browser classes from the summary. ``minimum`` applies the same inclusive\ndisplay floor to both; it is rejected for ``json``, and ``breaks`` for all\nbut ``classes``.\n\n``format=json`` pages like every list (``limit``, ``page_token``, ``Link``),\nin feature-id order. The page is cut after the reporting-scope filter, so\nthe whole set is read for each page; what the cap bounds is the answer.\n``limit`` and ``page_token`` are rejected for ``summary`` and ``classes``,\nwhich have one bounded answer each.",
+        "description": "The per-feature numeric values of one computed indicator result_set.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist (the\n  result_set is looked up inside *this* project's DB, so a foreign id 404s).\n- 409 ``pipeline_running`` while a run holds the project DB.\n- 409 ``grid_layer_unavailable`` when the result was computed on an earlier grid\n  or its file is gone: the indicator has to run again.\n\n``include_nulls=true`` keeps features whose value is NULL (value ``null`` in\nthe map) \u2014 e.g. a no-GTFS project's transit-distance rows; the default omits\nthem so the distribution + scale see only real numbers.\n\n``format=summary`` returns a bounded 101-quantile distribution for a metric\nalready carried by vector tiles. ``format=classes`` counts the same values\ninto the classes ``breaks`` divide them into (repeat the parameter, low to\nhigh; none is one class), with each class's people: the map's legend, which\nthe browser classes from the summary. ``minimum`` applies the same inclusive\ndisplay floor to both; it is rejected for ``json``, and ``breaks`` for all\nbut ``classes``.\n\n``format=json`` pages like every list (``limit``, ``page_token``, ``Link``),\nin feature-id order. The page is cut after the reporting-scope filter, so\nthe whole set is read for each page; what the cap bounds is the answer.\n``limit`` and ``page_token`` are rejected for ``summary`` and ``classes``,\nwhich have one bounded answer each.",
         "operationId": "get_indicator_result_values",
         "security": [
           {
@@ -5703,7 +5703,7 @@
           "indicator-results"
         ],
         "summary": "Export Indicator Result",
-        "description": "Download one computed result_set as CSV (``feature_id,value`` plus the\n``methodology`` it was computed under and the SHA-256 of that methodology's\nrules) or GeoJSON (the values joined onto each feature's geometry, and a\ntop-level ``result_set`` member naming the methodology and the software).\nTwo results under one methodology label but different rules have different\n``methodology_sha256``, so the export alone tells them apart.\n\nEach carries the data's credits (``catalog.attribution``) the way its format\nallows: GeoJSON in a top-level ``attribution`` member, CSV, which has no\nplace for them, in a ``Link`` header naming each licence and the project's\ncredits as its ``describedby``.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist.\n- 409 ``pipeline_running`` while a run holds the project DB.\n\nGeoJSON geometry comes from ``list_current_features_geojson`` for the\nindicator's result grain, which already reprojects ``sample_point`` from the\nnetwork metric CRS to EPSG:4326 \u2014 so the export is canonical lon/lat.",
+        "description": "Download one computed result_set as CSV (``feature_id,value`` plus the\n``methodology`` it was computed under and the SHA-256 of that methodology's\nrules) or GeoJSON (the values joined onto each feature's geometry, and a\ntop-level ``result_set`` member naming the methodology and the software).\nTwo results under one methodology label but different rules have different\n``methodology_sha256``, so the export alone tells them apart.\n\nEach carries the data's credits (``catalog.attribution``) the way its format\nallows: GeoJSON in a top-level ``attribution`` member, CSV, which has no\nplace for them, in a ``Link`` header naming each licence and the project's\ncredits as its ``describedby``.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist.\n- 409 ``pipeline_running`` while a run holds the project DB.\n- 409 ``grid_layer_unavailable``, as for the values.\n\nGeoJSON geometry comes from ``list_current_features_geojson`` for the\nindicator's result grain, which already reprojects ``sample_point`` from the\nnetwork metric CRS to EPSG:4326 \u2014 so the export is canonical lon/lat.",
         "operationId": "export_indicator_result",
         "security": [
           {
@@ -6264,107 +6264,13 @@
         }
       }
     },
-    "/api/v1/projects/{project_id}/layers/{type_slug}/raster": {
-      "get": {
-        "tags": [
-          "layers"
-        ],
-        "summary": "Get Layer Raster",
-        "description": "One band of a raster layer, for drawing: its values, its size and its corners\non the map (``layer_raster``). ``v`` is the key of the file the manifest named;\nwhile it is still the layer's file the answer can be kept for good.",
-        "operationId": "get_layer_raster",
-        "security": [
-          {
-            "APIKeyCookie": []
-          },
-          {
-            "PersonalAccessToken": [
-              "projects:read"
-            ]
-          }
-        ],
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          },
-          {
-            "name": "type_slug",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Type Slug"
-            }
-          },
-          {
-            "name": "v",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 128
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "V"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LayerRaster"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
-          },
-          "default": {
-            "$ref": "#/components/responses/Problem"
-          }
-        }
-      }
-    },
     "/api/v1/projects/{project_id}/layers/{type_slug}/export": {
       "get": {
         "tags": [
           "layers"
         ],
         "summary": "Export Layer",
-        "description": "Download one input layer whole, as GeoJSON: every current feature, with the\nattribute the map colours it by (population on the grid). The ``/geojson``\nfeed above is capped for drawing; this is the file a user takes away, so it\ncarries the data's credits (``catalog.attribution``) in a top-level\n``attribution`` member.\n\n- 404 ``not_found`` for an unknown layer or project.\n- 409 ``pipeline_running`` while a run holds the project DB.",
+        "description": "Download one input layer whole, as GeoJSON: every current feature, with the\nattribute the map colours it by (population on the grid). The ``/geojson``\nfeed above is capped for drawing; this is the file a user takes away, so it\ncarries the data's credits (``catalog.attribution``) in a top-level\n``attribution`` member. A top-level ``missing_layers`` names that attribute when\nthe project has no values of it to export.\n\n- 404 ``not_found`` for an unknown layer or project.\n- 409 ``pipeline_running`` while a run holds the project DB.",
         "operationId": "export_layer",
         "security": [
           {
@@ -6652,25 +6558,6 @@
               ],
               "title": "V"
             }
-          },
-          {
-            "name": "indicator",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "An indicator result set whose values the grid tile carries, as an attribute named by its slug \u2014 the name the baked archive uses.",
-              "title": "Indicator"
-            },
-            "description": "An indicator result set whose values the grid tile carries, as an attribute named by its slug \u2014 the name the baked archive uses."
           }
         ],
         "responses": {
@@ -6708,6 +6595,187 @@
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/rasters/{key}.json": {
+      "get": {
+        "tags": [
+          "rasters"
+        ],
+        "summary": "Get Raster Tilejson",
+        "operationId": "get_raster_tilejson",
+        "security": [
+          {
+            "APIKeyCookie": []
+          },
+          {
+            "PersonalAccessToken": [
+              "projects:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RasterTileJson"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/rasters/{key}/{z}/{x}/{y}.png": {
+      "get": {
+        "tags": [
+          "rasters"
+        ],
+        "summary": "Get Raster Tile",
+        "operationId": "get_raster_tile",
+        "security": [
+          {
+            "APIKeyCookie": []
+          },
+          {
+            "PersonalAccessToken": [
+              "projects:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "z",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 22,
+              "minimum": 0,
+              "title": "Z"
+            }
+          },
+          {
+            "name": "x",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "title": "X"
+            }
+          },
+          {
+            "name": "y",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "title": "Y"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No cell of the raster holds a value in this tile"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -8800,39 +8868,6 @@
         "title": "ChoroplethCoverageIssue",
         "description": "One choropleth layer's missing-value count."
       },
-      "ChoroplethStats": {
-        "properties": {
-          "attribute": {
-            "type": "string",
-            "title": "Attribute"
-          },
-          "min": {
-            "type": "number",
-            "title": "Min"
-          },
-          "max": {
-            "type": "number",
-            "title": "Max"
-          },
-          "percentiles": {
-            "items": {
-              "type": "number"
-            },
-            "type": "array",
-            "title": "Percentiles"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "attribute",
-          "min",
-          "max",
-          "percentiles"
-        ],
-        "title": "ChoroplethStats",
-        "description": "The DATA summary a choropleth layer needs for CLIENT-SIDE classification \u2014 the\nglobal value distribution the frontend can't derive from vector tiles (which are\nviewport subsets). This is the tilestats-in-TileJSON pattern: a compact summary\nrides the manifest (the TileJSON-equivalent), fetched once + cached, so geojson\nand MVT layers classify identically.\n\n``percentiles`` is an evenly-spaced quantile array (0%,1%,\u2026,100% \u2192 101 points): a\nfixed-size sorted resample of the distribution that serves every classification\nmethod client-side \u2014 ``min``/``max`` for equal-interval, interpolation for\nquantile, a faithful input for ckmeans natural breaks \u2014 regardless of feature\ncount. It is DATA, not a classification DECISION: the frontend still picks the\nmethod, class count, and ramp and computes the breaks."
-      },
       "CityFigure": {
         "properties": {
           "slug": {
@@ -9139,6 +9174,13 @@
             },
             "type": "array",
             "title": "Choropleth Coverage"
+          },
+          "unreadable_grid_layers": {
+            "items": {
+              "$ref": "#/components/schemas/UnreadableGridLayer"
+            },
+            "type": "array",
+            "title": "Unreadable Grid Layers"
           }
         },
         "additionalProperties": false,
@@ -9146,10 +9188,11 @@
         "required": [
           "current_observations_on_retired_features",
           "current_relationships_with_retired_endpoints",
-          "choropleth_coverage"
+          "choropleth_coverage",
+          "unreadable_grid_layers"
         ],
         "title": "CuratedIntegrityAudit",
-        "description": "Canonical dependent-row integrity report for one project backend."
+        "description": "What a project's stored data lacks: dependent rows of retired features, values\nof current ones, and files of the grid's layers."
       },
       "CurrentRegionResponse": {
         "properties": {
@@ -11768,17 +11811,6 @@
             ],
             "title": "Maxzoom"
           },
-          "native_min_zoom": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Native Min Zoom"
-          },
           "cluster": {
             "type": "boolean",
             "title": "Cluster"
@@ -11801,27 +11833,6 @@
               }
             ],
             "title": "Choropleth Attribute"
-          },
-          "baked_result_sets": {
-            "additionalProperties": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "type": "object",
-            "title": "Baked Result Sets",
-            "default": {}
-          },
-          "choropleth_stats": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ChoroplethStats"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "geojson_url": {
             "anyOf": [
@@ -11901,71 +11912,6 @@
           "scenario_aware"
         ],
         "title": "LayerManifestEntry"
-      },
-      "LayerRaster": {
-        "properties": {
-          "width": {
-            "type": "integer",
-            "title": "Width"
-          },
-          "height": {
-            "type": "integer",
-            "title": "Height"
-          },
-          "bounds": {
-            "prefixItems": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "number"
-              },
-              {
-                "type": "number"
-              },
-              {
-                "type": "number"
-              }
-            ],
-            "type": "array",
-            "maxItems": 4,
-            "minItems": 4,
-            "title": "Bounds"
-          },
-          "scale": {
-            "type": "integer",
-            "title": "Scale"
-          },
-          "nodata": {
-            "type": "integer",
-            "title": "Nodata",
-            "default": -32768
-          },
-          "unit": {
-            "type": "string",
-            "enum": [
-              "ndvi",
-              "celsius",
-              "index"
-            ],
-            "title": "Unit"
-          },
-          "values": {
-            "type": "string",
-            "title": "Values"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "width",
-          "height",
-          "bounds",
-          "scale",
-          "unit",
-          "values"
-        ],
-        "title": "LayerRaster"
       },
       "LayersManifestResponse": {
         "properties": {
@@ -13373,6 +13319,10 @@
             "type": "integer",
             "title": "Tile Bytes Pruned"
           },
+          "raster_bytes_pruned": {
+            "type": "integer",
+            "title": "Raster Bytes Pruned"
+          },
           "db_bytes_before": {
             "type": "integer",
             "title": "Db Bytes Before"
@@ -13393,6 +13343,7 @@
           "orphan_generations_deleted",
           "tile_generations_pruned",
           "tile_bytes_pruned",
+          "raster_bytes_pruned",
           "db_bytes_before",
           "db_bytes_after"
         ],
@@ -13796,6 +13747,123 @@
         ],
         "title": "QuickCheck",
         "description": "What one feed offers a study area. A null field could not be read\nwithin the size or time limit."
+      },
+      "RasterTileJson": {
+        "properties": {
+          "vmin": {
+            "type": "number",
+            "title": "Vmin"
+          },
+          "step": {
+            "type": "number",
+            "title": "Step"
+          },
+          "rule": {
+            "type": "string",
+            "enum": [
+              "peak",
+              "mean",
+              "weighted",
+              "nearest"
+            ],
+            "title": "Rule"
+          },
+          "crs": {
+            "type": "string",
+            "title": "Crs"
+          },
+          "transform": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Transform"
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          },
+          "bounds": {
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array",
+            "maxItems": 4,
+            "minItems": 4,
+            "title": "Bounds"
+          },
+          "exact_zoom": {
+            "type": "integer",
+            "title": "Exact Zoom"
+          },
+          "minzoom": {
+            "type": "integer",
+            "title": "Minzoom"
+          },
+          "maxzoom": {
+            "type": "integer",
+            "title": "Maxzoom"
+          },
+          "percentiles": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Percentiles"
+          },
+          "tilejson": {
+            "type": "string",
+            "const": "3.0.0",
+            "title": "Tilejson",
+            "default": "3.0.0"
+          },
+          "tiles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tiles"
+          },
+          "tileSize": {
+            "type": "integer",
+            "const": 256,
+            "title": "Tilesize",
+            "default": 256
+          }
+        },
+        "type": "object",
+        "required": [
+          "vmin",
+          "step",
+          "rule",
+          "crs",
+          "transform",
+          "width",
+          "height",
+          "bounds",
+          "exact_zoom",
+          "minzoom",
+          "maxzoom",
+          "percentiles",
+          "tiles"
+        ],
+        "title": "RasterTileJson",
+        "description": "A TileJSON 3.0.0 document carrying the raster's facts."
       },
       "RegionFromBounds": {
         "properties": {
@@ -15398,6 +15466,31 @@
         ],
         "title": "UiLanguagesResponse"
       },
+      "UnreadableGridLayer": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "problem": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "damaged",
+              "other_grid"
+            ],
+            "title": "Problem"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "problem"
+        ],
+        "title": "UnreadableGridLayer",
+        "description": "A layer of the grid whose values cannot be read (ADR 0028, decision 12)."
+      },
       "UploadProfileInfo": {
         "properties": {
           "accept": {
@@ -16223,6 +16316,17 @@
           "network_mode": {
             "type": "string",
             "title": "Network Mode"
+          },
+          "raster_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raster Url"
           }
         },
         "additionalProperties": false,

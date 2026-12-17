@@ -114,8 +114,6 @@ BOB = str(uuid4())
         "observation_lineage",
         "feature_relationship",
         "indicator_result",
-        "grid_block",
-        "grid_cell_block",
     ],
 )
 def test_runtime_cannot_bypass_parent_policy_through_a_partition(

@@ -16,7 +16,7 @@ on insert and ``ST_AsHEXWKB`` on read so the Pydantic surface
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -25,7 +25,6 @@ import duckdb
 
 from ghsci.storage._geojson import (
     drawable_properties,
-    enrich_geojson,
     scenario_geojson,
 )
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
@@ -45,7 +44,6 @@ from ghsci.storage.duckdb.input_generation import (
     feature_term,
     read_generation,
 )
-from ghsci.storage.duckdb.observation import DuckdbObservationRepository
 from ghsci.storage.duckdb.tile import DuckdbTileReader
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import NotFoundError
@@ -60,11 +58,8 @@ from ghsci.storage.interfaces.feature import (
     FeatureGeoJSONRow,
     FeatureRow,
     FeatureWrite,
-    GridBlock,
-    GridPyramidBuild,
     PointFeatures,
     SpatialFeature,
-    TileIndicator,
 )
 from ghsci.storage.interfaces.scenario import ScenarioRepository
 from ghsci.storage.row_mapping import feature_row
@@ -762,17 +757,7 @@ class DuckdbFeatureRepository:
         scenario_id: ScenarioId | None = None,
         bbox: tuple[float, float, float, float] | None = None,
         limit: int | None = None,
-        include_observations: list[str] | None = None,
     ) -> list[FeatureGeoJSONRow]:
-        def enriched(rows: list[FeatureGeoJSONRow]) -> list[FeatureGeoJSONRow]:
-            return enrich_geojson(
-                rows,
-                observations=DuckdbObservationRepository(self._con, self._scenarios),
-                feature_type_slug=feature_type_slug,
-                scenario_id=scenario_id,
-                attribute_keys=include_observations,
-            )
-
         if scenario_id is None:
             # Stored CRS: EPSG:4326 for every layer except sample_point (network
             # metric CRS). GeoJSON is always WGS84, so transform the output + the
@@ -834,18 +819,16 @@ class DuckdbFeatureRepository:
                         properties=drawable_properties(base_props),
                     )
                 )
-            return enriched(out)
+            return out
 
-        return enriched(
-            scenario_geojson(
-                self.list_current_features(
-                    feature_type_slug=feature_type_slug,
-                    scenario_id=scenario_id,
-                ),
-                src_crs=layer_geometry_crs(self._con, feature_type_slug),
-                bbox=bbox,
-                limit=limit,
-            )
+        return scenario_geojson(
+            self.list_current_features(
+                feature_type_slug=feature_type_slug,
+                scenario_id=scenario_id,
+            ),
+            src_crs=layer_geometry_crs(self._con, feature_type_slug),
+            bbox=bbox,
+            limit=limit,
         )
 
     def read_layer_tile(
@@ -859,9 +842,6 @@ class DuckdbFeatureRepository:
         extent: int = 4096,
         buffer: int = 64,
         simplify_tolerance_m: float | None = None,
-        include_observation: str | None = None,
-        pyramid_key: str | None = None,
-        indicator: TileIndicator | None = None,
     ) -> bytes | None:
         """One MVT for a ``(z, x, y)`` slippy tile, or ``None`` for an empty tile.
 
@@ -878,68 +858,12 @@ class DuckdbFeatureRepository:
             extent=extent,
             buffer=buffer,
             simplify_tolerance_m=simplify_tolerance_m,
-            include_observation=include_observation,
-            pyramid_key=pyramid_key,
-            indicator=indicator,
         )
 
-    def grid_pyramid_exists(self, *, pyramid_key: str) -> bool:
-        """Whether the grid block pyramid ``pyramid_key`` names is stored."""
-        return self._tiles.grid_pyramid_exists(pyramid_key=pyramid_key)
-
-    def build_grid_pyramid(
-        self, *, pyramid_key: str, scope: Collection[FeatureId] | None
-    ) -> GridPyramidBuild | None:
-        """Store the current grid's block pyramid (see the port)."""
-        return self._tiles.build_grid_pyramid(pyramid_key=pyramid_key, scope=scope)
-
-    def grid_block_rows(self, *, pyramid_key: str, z: int) -> list[GridBlock]:
-        """The stored blocks of one overview zoom, by block key."""
-        return self._tiles.grid_block_rows(pyramid_key=pyramid_key, z=z)
-
-    def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
-        """Indicator slugs available to bake as tile attributes for a layer."""
-        return self._tiles.baked_indicator_slugs(type_slug)
-
-    def baked_result_set_ids(self, slugs: tuple[str, ...]) -> dict[str, list[str]]:
-        """Bake-key material: current succeeded result_set ids per baked slug."""
-        return self._tiles.baked_result_set_ids(slugs)
-
-    def export_layer_flatgeobuf(
-        self,
-        *,
-        type_slug: str,
-        output_path: Path,
-        include_observation: str | None = None,
-        include_indicators: tuple[str, ...] = (),
-        indicator_scope: Collection[FeatureId] | None = None,
-    ) -> None:
+    def export_layer_flatgeobuf(self, *, type_slug: str, output_path: Path) -> None:
         """Database-native, streaming build-plane export for PMTiles."""
         self._tiles.export_layer_flatgeobuf(
-            type_slug=type_slug,
-            output_path=output_path,
-            include_observation=include_observation,
-            include_indicators=include_indicators,
-            indicator_scope=indicator_scope,
-        )
-
-    def export_layer_overviews_flatgeobuf(
-        self,
-        *,
-        type_slug: str,
-        finest_block_m: float,
-        output_paths: Sequence[Path],
-        include_observation: str | None = None,
-        include_indicators: tuple[str, ...] = (),
-        indicator_scope: Collection[FeatureId] | None = None,
-    ) -> None:
-        self._tiles.export_layer_overviews_flatgeobuf(
-            type_slug=type_slug,
-            finest_block_m=finest_block_m,
-            output_paths=output_paths,
-            include_observation=include_observation,
-            include_indicators=include_indicators,
-            indicator_scope=indicator_scope,
+            type_slug=type_slug, output_path=output_path
         )
 
     def export_layer_geoparquet(
@@ -947,9 +871,6 @@ class DuckdbFeatureRepository:
         *,
         type_slug: str,
         output_path: Path,
-        include_observation: str | None = None,
-        include_indicators: tuple[str, ...] = (),
-        indicator_scope: Collection[FeatureId] | None = None,
         file_metadata: Mapping[str, str] | None = None,
         include_attributes: tuple[str, ...] = (),
     ) -> None:
@@ -957,9 +878,6 @@ class DuckdbFeatureRepository:
         self._tiles.export_layer_geoparquet(
             type_slug=type_slug,
             output_path=output_path,
-            include_observation=include_observation,
-            include_indicators=include_indicators,
-            indicator_scope=indicator_scope,
             file_metadata=file_metadata,
             include_attributes=include_attributes,
         )

@@ -17,10 +17,11 @@ from ghsci.indicators import (
 )
 from ghsci.indicators.metrics import metric_publications
 from ghsci.storage.ids import ConfigSnapshotId, IndicatorResultSetId, ProjectId, TaskId
-from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.testing.indicators import evaluate_indicator
 from tests._support.duckdb_backend import duckdb_backend
-from tests.integration.test_indicator_worker_m10_4a import _now, _seed_minimal_project
+from tests._support.grid import write_layer
+from tests._support.indicator_results import stored_values
+from tests.integration.test_indicator_worker_m10_4a import _seed_minimal_project
 
 pytestmark = pytest.mark.integration
 
@@ -81,21 +82,8 @@ def test_examples_schedule_compute_and_reuse_without_engine_changes(examples, tm
     with duckdb_backend(tmp_path) as backend:
         project_id, snapshot_id = ProjectId(uuid4()), ConfigSnapshotId(uuid4())
         pb = backend.open_project_backend(project_id)
-        _, _, cells, _, source_id, run_id = _seed_minimal_project(pb)
-        pb.observation.write_current_observations(
-            [
-                ObservationWrite(
-                    feature_id=cell.id,
-                    attribute_key="population_total",
-                    value_type="numeric",
-                    value_numeric=3.0,
-                    source_id=source_id,
-                    ingestion_run_id=run_id,
-                    valid_from=_now(),
-                )
-                for cell in cells
-            ]
-        )
+        _, _, cells, *_ = _seed_minimal_project(pb)
+        write_layer(pb, "population_total", {cell.id: 3.0 for cell in cells})
         pb.indicator_catalog.sync(local.to_manifest())
         slugs = planner._resolve_schedulable_indicator_slugs(
             loader_classes=[], project_backend=pb
@@ -114,8 +102,5 @@ def test_examples_schedule_compute_and_reuse_without_engine_changes(examples, tm
                 slug, upstream_result_sets={s: r.id for s, r in sets.items()}
             )
             sets[slug] = result
-        assert [
-            r.value_numeric
-            for r in pb.indicator_result.list_results(sets[slugs[-1]].id)
-        ] == [7.0, 7.0]
+        assert list(stored_values(pb, sets[slugs[-1]]).values()) == [7.0, 7.0]
         assert worker.run_indicator(slugs[0]).id == sets[slugs[0]].id

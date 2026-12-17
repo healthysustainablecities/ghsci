@@ -374,7 +374,7 @@ def test_pop_per_sqkm_raises_when_a_contained_cell_has_no_population() -> None:
         "pop": {present: 600.0},
         "cell_overlap": {region.id: {present: 1.0, removed: 1.0}},
     }
-    with pytest.raises(PreconditionFailedError, match="no population observation"):
+    with pytest.raises(PreconditionFailedError, match="has no population"):
         list(compute_pop_per_sqkm(_ctx(), inputs, None))
 
 
@@ -389,7 +389,7 @@ def test_pop_per_sqkm_raises_on_a_null_population() -> None:
         "pop": {cell: None},
         "cell_overlap": {region.id: {cell: 1.0}},
     }
-    with pytest.raises(PreconditionFailedError, match="no population observation"):
+    with pytest.raises(PreconditionFailedError, match="has no population"):
         list(compute_pop_per_sqkm(_ctx(), inputs, None))
 
 
@@ -779,7 +779,7 @@ def test_whole_border_cells_still_refuse_a_missing_population() -> None:
         "pop": {present: 600.0},
         "cell_overlap": {region.id: {present: 1.0, removed: 0.2}},
     }
-    with pytest.raises(PreconditionFailedError, match="no population observation"):
+    with pytest.raises(PreconditionFailedError, match="has no population"):
         list(compute_region_population(_ctx("legacy_v4_16"), inputs, None))
 
 

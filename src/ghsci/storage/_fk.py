@@ -35,6 +35,13 @@ def unknown_feature_ids_error(entity: str, missing: set[Any]) -> NotFoundError:
     )
 
 
+def grid_rows_error() -> PreconditionFailedError:
+    """Raised when an ``indicator_result`` row is on a grid square (ADR 0028)."""
+    return PreconditionFailedError(
+        "a result on the grid is a layer, not rows: store it with GridLayers.put_result"
+    )
+
+
 def inactive_feature_ids_error(
     entity: str, inactive: set[Any]
 ) -> PreconditionFailedError:

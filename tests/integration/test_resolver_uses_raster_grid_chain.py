@@ -19,7 +19,7 @@ This test asserts:
    ``source_path`` and the registered ``feature_type_id`` for
    ``grid_cell``.
 4. End-to-end ``LoaderRunner.run`` against a synthetic raster
-   produces region + grid_cell features + population observations
+   produces region + grid_cell features + the population layer
    on a real backend.
 """
 
@@ -308,12 +308,12 @@ def test_pedestrian_sample_model_reaches_sample_points_params(
 
 
 @pytest.mark.integration
-def test_full_apply_via_resolver_writes_population_observations(
+def test_full_apply_via_resolver_writes_the_population(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
     """End-to-end: resolve → run loader chain via LoaderRunner →
     verify region feature + grid_cell features + per-pixel
-    population observations land on the backend.
+    population land on the backend.
 
     This is the production-path validation Codex specifically
     asked for — the prior parity probe bypassed the resolver."""
@@ -331,8 +331,8 @@ def test_full_apply_via_resolver_writes_population_observations(
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )
-    # This test validates the population path (region + grid_cell + population
-    # observations) lands via the resolver-produced params. OSM is mandatory so
+    # This test validates the population path (region + grid_cell + population)
+    # lands via the resolver-produced params. OSM is mandatory so
     # the full chain is resolved, but here we run only the self-contained
     # population prefix — the OSM chain needs a real PBF and is exercised by the
     # auto-fetch integration test + e2e. The params/sources still come from the
@@ -356,18 +356,9 @@ def test_full_apply_via_resolver_writes_population_observations(
     grid_feats = pb.feature.list_current_features(feature_type_slug="grid_cell")
     assert len(grid_feats) > 0, "RasterGridLoader emitted no grid_cell features"
 
-    # Population observations exist (one per grid cell) under the
-    # configured attribute_key.
-    obs = pb.observation.list_current_observations(
-        attribute_key="population_total",
-        feature_type_slug="grid_cell",
-    )
-    assert len(obs) > 0, (
-        "RasterGridLoader did not emit population_total observations "
-        "through the orchestrator-resolved chain"
-    )
-    # Sanity: roughly one obs per cell.
-    assert len(obs) >= len(grid_feats) // 2
+    # Every square has its population, under the configured attribute_key.
+    people = pb.grid_layers.values("population_total")
+    assert set(people) == {cell.id for cell in grid_feats}
 
     # Raw-zone inventory: the chain recorded the raster it read (bounds
     # regions read no external files, so exactly one row).
@@ -387,7 +378,7 @@ def test_indicator_run_schedules_population_per_sqkm_after_ingest(
 ) -> None:
     """``resolve_indicator_run_args`` MUST schedule ``population_per_sqkm``
     once the population chain has ingested — the planner's prior-state
-    probes find the grid_cell features + ``population_total`` observations
+    probes find the grid_cell features + ``population_total`` layer
     the loaders actually wrote.
 
     Codex M10.6.4 round-2 finding #1, reframed for the ingest/indicator
@@ -411,7 +402,7 @@ def test_indicator_run_schedules_population_per_sqkm_after_ingest(
         registry=loader_registry,
     )
     # Self-contained population prefix (the OSM chain needs a real PBF;
-    # see test_full_apply_via_resolver_writes_population_observations).
+    # see test_full_apply_via_resolver_writes_the_population).
     runner.run(
         [RegionLoader, RasterGridLoader],
         sources=args.sources,
@@ -422,7 +413,7 @@ def test_indicator_run_schedules_population_per_sqkm_after_ingest(
     assert "population_per_sqkm" in ind_args.indicator_slugs, (
         f"indicator run resolved indicator_slugs={ind_args.indicator_slugs!r}; "
         "expected population_per_sqkm to be schedulable after the population "
-        "ingest wrote grid_cell features + population_total observations."
+        "ingest wrote grid_cell features + the population_total layer."
     )
 
 

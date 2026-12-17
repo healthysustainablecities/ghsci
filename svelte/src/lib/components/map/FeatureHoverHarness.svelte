@@ -23,11 +23,16 @@
 		untrack(() => (updates += 1));
 	});
 	const show = (f: HoveredFeature | null) =>
-		f ? `${f.layerId} ${JSON.stringify(f.properties)}${f.aggregate ? ' aggregate' : ''}` : 'none';
+		f ? `${f.layerId} ${JSON.stringify(f.properties)}` : 'none';
 </script>
 
 <output data-testid="hovered">{show(hover.current)}</output>
 <output data-testid="pinned">{show(hover.pinned)}</output>
-<output data-testid="missed">{hover.missed}</output>
+<output data-testid="missed">{hover.missed?.why ?? 'none'}</output>
+<output data-testid="missedAt">{JSON.stringify(hover.missed?.lngLat)}</output>
+<output data-testid="over">{show(hover.over)}</output>
+<output data-testid="updating">{hover.updating}</output>
+<output data-testid="reads">{hover.reads}</output>
 <output data-testid="updates">{updates}</output>
 <button data-testid="dismiss" onclick={hover.dismiss}>dismiss</button>
+<button data-testid="unpin" onclick={hover.unpin}>unpin</button>

@@ -9,6 +9,8 @@
   groups the layer panel by theme
   (`docs/superpowers/specs/2026-12-07-map-raster-layers-design.md`).
   Amended by [ADR 0025](0025-urban-heat-legacy-methods.md) (2026-12-12): decision 4.
+  Stage 4 amended by [ADR 0027](0027-rasters-are-served-as-value-tiles.md) (2026-12-14): the composites reach the map as value tiles,
+  read from the loaders' own files.
 - **Deciders:** Rossano (owner)
 - **Related:** [ADR 0019](0019-green-space-and-urban-heat-from-open-imagery.md) (green space
   and urban heat from open imagery), which this revises in one point;

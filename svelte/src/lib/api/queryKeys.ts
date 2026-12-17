@@ -66,6 +66,7 @@ export const queryKeys = {
 	layersAll: () => ['layers'] as const,
 	layerGeojson: (projectId: string, typeSlug: string, generation: string | null) =>
 		['layer-geojson', projectId, typeSlug, generation] as const,
+	rasterTileJson: (url: string | null) => ['raster-tilejson', url] as const,
 
 	runDiagnostics: (runId: string | null) => ['run-diagnostics', runId] as const,
 

@@ -1,8 +1,7 @@
 // TanStack Query factory for the Analysis page's results map: the bounded
 // distribution of a computed indicator result_set, which classifies the map and
-// draws its legend. The per-feature values themselves ride the map's tiles — the
-// baked archive or the dynamic route's `?indicator=` — so the browser never
-// downloads them whole.
+// draws its legend. The per-feature values themselves ride the map's value-raster
+// tiles, so the browser never downloads them whole.
 import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
 import { queryKeys } from '#lib/api/queryKeys.js';

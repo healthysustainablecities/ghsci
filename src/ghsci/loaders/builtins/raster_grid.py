@@ -29,7 +29,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ghsci._hashing import sha256_file, tagged_digest
 from ghsci.domain import SourceUpdateMode
 from ghsci.loaders.builtins import _upstreams
-from ghsci.loaders.builtins._grid_registry import get_grid, registered_grids
+from ghsci.loaders.builtins._grid_registry import (
+    GridDefinition,
+    get_grid,
+    registered_grids,
+)
 from ghsci.loaders.builtins._population_dataset_registry import (
     get_population_dataset,
 )
@@ -61,6 +65,7 @@ from ghsci.loaders.types import (
     ResolvedSource,
 )
 from ghsci.settings.threshold import Threshold
+from ghsci.spatial.lattice import Lattice, cell_square
 from ghsci.storage.ids import FeatureId, FeatureTypeId
 
 _LOG = logging.getLogger("ghsci.loaders.raster_grid")
@@ -70,7 +75,7 @@ class RasterGridLoaderParams(BaseModel):
     """Validated input for ``RasterGridLoader``.
 
     The selected ``grid_method`` defines cell geometry and identity. Every mode
-    emits EPSG:4326 ``grid_cell`` features plus numeric observations, with
+    emits EPSG:4326 ``grid_cell`` features and their values as a grid layer, with
     analysis-boundary weighting stored separately from the full-cell value.
     """
 
@@ -177,8 +182,8 @@ class RasterGridLoaderParams(BaseModel):
     - ``"zero"``: NoData means zero population. Valid **only** where the product's
       documentation says so — cite it in the preset. The shipped population presets
       set this.
-    - ``"missing"``: NoData means unknown. The cell is emitted with a *null* population
-      observation, which makes the regional aggregate raise rather than quietly
+    - ``"missing"``: NoData means unknown. The cell is emitted with a *null* population,
+      which makes the regional aggregate raise rather than quietly
       understate itself.
 
     Under ``"zero"`` and ``"missing"`` the cell is still **emitted**, with its
@@ -216,8 +221,8 @@ class RasterGridLoaderParams(BaseModel):
     grid indicators."""
 
     threshold: Threshold = Threshold()
-    """Minimum-value filter on the cell's stamped value (the
-    ``attribute_key`` observation, e.g. ``population_total``). Applied in
+    """Minimum-value filter on the cell's value (its ``attribute_key`` in the grid's
+    layer, e.g. ``population_total``). Applied in
     the ingestion Filter phase (``loaders/filters.py``), NOT during the
     pixel read — the grid is built complete, then sub-threshold cells are
     dropped. ``enabled=False`` (default) keeps every cell."""
@@ -453,10 +458,9 @@ class RasterGridLoaderParams(BaseModel):
             if self.threshold.enabled:
                 raise ValueError(
                     "grid_method='canonical' does not support an ingestion threshold. "
-                    "Canonical feature content is required to be dataset-independent, so "
-                    "the cell value is not stamped into attributes_json — the Filter "
-                    "phase would find nothing to compare and silently fall back to its "
-                    "on_missing policy instead of thresholding. Curated canonical grids "
+                    "Which cells a canonical grid has is required to be "
+                    "dataset-independent, and a threshold would drop cells by their "
+                    "values. Curated canonical grids "
                     "are complete by contract; filter for VISUALISATION downstream "
                     "(settings.population.threshold)."
                 )
@@ -611,13 +615,12 @@ def _lattice_cover_bbox(
 
 
 class RasterGridExpectations(ExpectationSet):
-    """At least one cell + one observation, else the run is empty
+    """At least one cell, else the run is empty
     (region doesn't intersect raster, or filter is too strict).
     The relationship floor is independent: buffered acquisition cells outside the
     analysis region intentionally have no containment edge."""
 
     expected_min_features: int = 1
-    expected_min_observations: int = 1
     expected_min_relationships: int = 1
 
 
@@ -634,18 +637,18 @@ class RasterGridExpectations(ExpectationSet):
 )
 class RasterGridLoader:
     """Allocate a raster onto the configured analysis grid and emit cells,
-    observations, and analysis-region containment edges."""
+    the layer of their values, and analysis-region containment edges."""
 
     @staticmethod
     def build_filters(params: dict[str, Any]) -> list[FeatureFilter]:
-        """Filter phase: drop cells whose value (stamped under ``attribute_key``,
-        e.g. ``population_total``) is below the configured threshold. Off by
+        """Filter phase: drop cells whose value (under ``attribute_key``, e.g.
+        ``population_total``, in the batch's layer) is below the configured threshold. Off by
         default — the grid is complete unless an operator enables it."""
         p = RasterGridLoaderParams.model_validate(params)
         if not p.threshold.enabled:
             return []
-        # Raster-pixel compatibility mode compares the same rounded value that was
-        # stamped. Other allocation modes reject round_value because it breaks
+        # Raster-pixel compatibility mode compares the same rounded value that is
+        # stored. Other allocation modes reject round_value because it breaks
         # conservation.
         return [
             ThresholdFilter(p.attribute_key, p.threshold, round_value=p.round_value)
@@ -1194,16 +1197,20 @@ class RasterGridLoader:
                 batch.features.attributes_json,
                 batch.features.geometry_wkb,
                 analysis_region_polygon_4326,
-                self._lattice_crs(params, analysis_region_polygon_4326),
+                self._lattice_crs(
+                    params, region_polygon_4326, analysis_region_polygon_4326
+                ),
             )
         if params.planar_cell_area:
-            self._stamp_planar_cell_area(batch.features.attributes_json, params)
-        if params.exact_cell_bounds:
-            self._stamp_cell_bounds(
-                batch.features.attributes_json,
-                params,
-                batch.details_json.get("resample"),
+            self._stamp_planar_cell_area(
+                batch.features.attributes_json, params, region_polygon_4326
             )
+        lattice = self._lattice(
+            params, region_polygon_4326, batch.details_json.get("resample")
+        )
+        batch.lattice = lattice
+        if params.exact_cell_bounds:
+            self._stamp_cell_bounds(batch.features.attributes_json, params, lattice)
         batch.details_json["population_source"] = self._population_source(
             params, ctx.source_content_sha256
         )
@@ -1232,14 +1239,7 @@ class RasterGridLoader:
         from ghsci.roi._geometry import AnalysisRegionOverlap
 
         attributes = batch.features.attributes_json
-        people = np.zeros(len(attributes), dtype="float64")
-        if batch.observations is not None:
-            for i, value in zip(
-                batch.observations.feature_idx,
-                batch.observations.value_numeric,
-                strict=True,
-            ):
-                people[int(i)] = 0.0 if value is None else float(value)
+        people = np.nan_to_num(batch.grid_layers[0].values)
         fractions = [float(a["analysis_region_area_fraction"]) for a in attributes]
         split = [
             i
@@ -1272,21 +1272,15 @@ class RasterGridLoader:
 
     @staticmethod
     def _lattice_cell_size(
-        params: RasterGridLoaderParams,
+        params: RasterGridLoaderParams, region_polygon_4326: Any
     ) -> tuple[float, float] | None:
         """The ``(width, height)`` in metres of the grid's cells, or ``None`` when they are
         not metric boxes (a geographic raster's pixels)."""
         import rasterio
 
-        from ghsci.loaders.builtins._grid_registry import get_grid
-
-        if params.grid_method == "canonical":
-            assert params.active_grid_name is not None  # params validator guarantees it
-            size = get_grid(params.active_grid_name).cell_size_m
-            return (size, size)
-        if params.grid_method == "metric_regular":
-            assert params.grid_size_m is not None  # params validator guarantees it
-            return (params.grid_size_m, params.grid_size_m)
+        grid = RasterGridLoader._grid_definition(params, region_polygon_4326)
+        if grid is not None:
+            return (grid.cell_size_m, grid.cell_size_m)
         if params.resample_m is not None:
             return (params.resample_m, params.resample_m)
         if params.source_path is not None:
@@ -1297,65 +1291,63 @@ class RasterGridLoader:
         return None
 
     @staticmethod
-    def _lattice_transform(
-        params: RasterGridLoaderParams, resample_audit: dict[str, Any] | None
-    ) -> tuple[tuple[float, float, float, float, float, float], str] | None:
-        """``((a, b, c, d, e, f), crs)`` of the raster whose pixels are the cells, or
-        ``None`` when they are not the pixels of a projected, north-up raster."""
+    def _lattice(
+        params: RasterGridLoaderParams,
+        region_polygon_4326: Any,
+        resample_audit: dict[str, Any] | None,
+    ) -> Lattice:
+        """The lattice the cells' ``row`` and ``col`` index: the canonical grid's, the
+        fishnet's (anchored at its CRS origin), the resampled raster's, or the source
+        raster's own. Every strategy numbers its cells globally in it, and every
+        lattice is north-up: ``validate_raster_source`` refuses a rotated, sheared or
+        south-up source before any strategy reads it, the resample writes a north-up
+        raster and a ``GridDefinition`` is north-up by construction."""
         import rasterio
+        from pyproj import CRS
 
-        if params.grid_method != "raster_pixels":
-            return None
-        if resample_audit is not None:
-            transform = tuple(float(v) for v in resample_audit["transform"])
-            return (
-                (
-                    transform[0],
-                    transform[1],
-                    transform[2],
-                    transform[3],
-                    transform[4],
-                    transform[5],
-                ),
-                str(resample_audit["crs"]),
+        grid = RasterGridLoader._grid_definition(params, region_polygon_4326)
+        if grid is not None:
+            size = grid.cell_size_m
+            return Lattice(
+                CRS.from_user_input(grid.crs).to_string(),
+                (size, 0.0, grid.origin_x_m, 0.0, -size, grid.origin_y_m),
             )
-        if params.source_path is None:
-            return None
+        if resample_audit is not None:
+            return Lattice.of(resample_audit["crs"], resample_audit["transform"])
         with rasterio.open(params.source_path) as src:
-            if src.crs is None or not src.crs.is_projected:
-                return None
             t = src.transform
-            return ((t.a, t.b, t.c, t.d, t.e, t.f), str(src.crs.to_string()))
+            return Lattice(src.crs.to_string(), (t.a, t.b, t.c, t.d, t.e, t.f))
 
+    @staticmethod
     def _stamp_cell_bounds(
+        attributes_json: Sequence[dict[str, Any]],
+        params: RasterGridLoaderParams,
+        lattice: Lattice,
+    ) -> None:
+        """``cell_bounds_m`` of every raster pixel cell from its projected lattice, in
+        place."""
+        from pyproj import CRS
+
+        if (
+            params.grid_method != "raster_pixels"
+            or not CRS.from_user_input(lattice.crs).is_projected
+        ):
+            return  # not projected pixels: no box GDAL writes
+        for attrs in attributes_json:
+            attrs["cell_bounds_m"] = list(
+                cell_square(lattice, attrs["row"], attrs["col"])
+            )
+            attrs["cell_bounds_crs"] = lattice.crs
+
+    def _stamp_planar_cell_area(
         self,
         attributes_json: Sequence[dict[str, Any]],
         params: RasterGridLoaderParams,
-        resample_audit: dict[str, Any] | None,
-    ) -> None:
-        """``cell_bounds_m`` of every cell from the raster's transform, in place."""
-        lattice = self._lattice_transform(params, resample_audit)
-        if lattice is None:
-            return
-        (a, b, c, d, e, f), crs = lattice
-        if b != 0.0 or d != 0.0 or a <= 0.0 or e >= 0.0:
-            return  # rotated or south-up: the cell is no axis-aligned box in the usual order
-        for attrs in attributes_json:
-            col, row = attrs["col"], attrs["row"]
-            attrs["cell_bounds_m"] = [
-                c + col * a,
-                f + (row + 1) * e,
-                c + (col + 1) * a,
-                f + row * e,
-            ]
-            attrs["cell_bounds_crs"] = crs
-
-    def _stamp_planar_cell_area(
-        self, attributes_json: Sequence[dict[str, Any]], params: RasterGridLoaderParams
+        region_polygon_4326: Any,
     ) -> None:
         """``area_km2`` of every cell from the lattice, in place; the geodesic area stays
         where the lattice has no metric cell."""
-        size = self._lattice_cell_size(params)
+        size = self._lattice_cell_size(params, region_polygon_4326)
         if size is None:
             return
         area = lattice_cell_area_km2(size)
@@ -1363,7 +1355,30 @@ class RasterGridLoader:
             attrs["area_km2"] = area
 
     @staticmethod
-    def _lattice_crs(params: RasterGridLoaderParams, analysis_polygon_4326: Any) -> str:
+    def _grid_definition(
+        params: RasterGridLoaderParams, region_polygon_4326: Any
+    ) -> GridDefinition | None:
+        """The canonical grid, or the fishnet in the CRS its strategy builds it in;
+        ``None`` for a raster's own pixels."""
+        from ghsci.roi._geometry import resolve_metric_crs
+
+        if params.grid_method == "canonical":
+            assert params.active_grid_name is not None  # params validator
+            return get_grid(params.active_grid_name)
+        if params.grid_method == "metric_regular":
+            assert params.grid_size_m is not None  # params validator
+            return GridDefinition(
+                crs=resolve_metric_crs(region_polygon_4326, params.grid_crs),
+                cell_size_m=params.grid_size_m,
+            )
+        return None
+
+    @staticmethod
+    def _lattice_crs(
+        params: RasterGridLoaderParams,
+        region_polygon_4326: Any,
+        analysis_polygon_4326: Any,
+    ) -> str:
         """The metric CRS the grid's cells are straight-sided boxes in.
 
         ``resample_crs`` (the project's ``metric_crs``) when the raster is resampled,
@@ -1376,13 +1391,9 @@ class RasterGridLoader:
 
         from ghsci.roi._geometry import resolve_metric_crs
 
-        if params.grid_method == "canonical":
-            assert params.active_grid_name is not None  # params validator guarantees it
-            return str(
-                CRS.from_user_input(get_grid(params.active_grid_name).crs).to_string()
-            )
-        if params.grid_method == "metric_regular":
-            return resolve_metric_crs(analysis_polygon_4326, params.grid_crs)
+        grid = RasterGridLoader._grid_definition(params, region_polygon_4326)
+        if grid is not None:
+            return str(CRS.from_user_input(grid.crs).to_string())
         if params.resample_m is None and params.source_path is not None:
             with rasterio.open(params.source_path) as src:
                 if src.crs is not None and src.crs.is_projected:

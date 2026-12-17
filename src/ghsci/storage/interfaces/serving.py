@@ -19,7 +19,7 @@ from ghsci.storage.ids import FeatureId, ScenarioId
 
 
 class ServingComparisonRow(BaseModel):
-    """``serving.indicator_result_compare_v`` — baseline-vs-scenario row."""
+    """One feature's value in the baseline and in a scenario."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -45,7 +45,8 @@ class ServingRepository(Protocol):
         limit: int | None = None,
         cursor: str | None = None,
     ) -> list[ServingComparisonRow]:
-        """Reads ``serving.indicator_result_compare_v`` for one scenario."""
+        """Every feature in both current results, the baseline's and the scenario's, by
+        id. Raises ``GridLayerUnavailable`` when a layer cannot be read."""
 
 
 __all__ = [

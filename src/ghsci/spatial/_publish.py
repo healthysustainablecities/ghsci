@@ -13,6 +13,8 @@ two generations share one file, and deleting either leaves the other's intact.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -32,6 +34,18 @@ def durable_replace(source: Path, destination: Path) -> None:
         os.fsync(directory_fd)
     finally:
         os.close(directory_fd)
+
+
+@contextmanager
+def staged_file(destination: Path) -> Iterator[Path]:
+    """A hidden path beside ``destination`` to write to, published there at the end. An
+    error leaves neither; a writer that died leaves a ``.*.tmp``, which prunes sweep."""
+    staged = destination.with_name(f".{uuid4().hex}-{destination.name}.tmp")
+    try:
+        yield staged
+        durable_replace(staged, destination)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def durable_link(source: Path, destination: Path) -> None:
@@ -59,4 +73,4 @@ def published_elsewhere(directory: Path, name: str) -> Path | None:
     return None
 
 
-__all__ = ["durable_link", "durable_replace", "published_elsewhere"]
+__all__ = ["durable_link", "durable_replace", "published_elsewhere", "staged_file"]

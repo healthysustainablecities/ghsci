@@ -20,7 +20,9 @@ feature id, the result set's natural key. Nothing of the run enters it: not the
 result set id, a row id or a timestamp, so the same rows digest the same
 whichever run stored them, and whether the kernel returned rows or a columnar
 batch. A compute intermediate, which stores no rows, is digested the same way
-from the rows it would have stored.
+from the rows it would have stored. A result on the grid needs none of this: its
+layer is named by the digest of its values, which is what its consumers are keyed
+on (ADR 0028).
 """
 
 from __future__ import annotations
@@ -62,9 +64,12 @@ _LOW_64 = (1 << 64) - 1
 def upstream_identity(result_set: Any) -> str:
     """What a consumer is keyed on for one upstream result set.
 
-    The upstream's values digest when it recorded one. A set from before the
-    digest keeps its ``id|input_fingerprint``, which no recompute can match, so
+    The digest of its grid layer, or the values digest it recorded. A set from
+    before the digest keeps its ``id|input_fingerprint``, which no recompute can match, so
     such a set never stands in for values nobody digested."""
+    layer = getattr(result_set, "grid_layer_digest", None)
+    if layer is not None:
+        return f"layer:{layer}"
     digest = (getattr(result_set, "lineage_json", None) or {}).get(VALUES_DIGEST_KEY)
     if isinstance(digest, str) and digest:
         return f"values:{digest}"

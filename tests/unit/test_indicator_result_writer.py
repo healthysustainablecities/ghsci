@@ -104,7 +104,7 @@ def test_intermediate_values_match_the_storage_row_path(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A compute intermediate skips the storage rows, not their checks: same
-    ``{feature_id: value}``, same null handling, same out-of-range warning."""
+    ``{feature_id: value}``, same flags and null handling, same out-of-range warning."""
     import logging
 
     from ghsci.indicators._result_writer import intermediate_values
@@ -113,17 +113,19 @@ def test_intermediate_values_match_the_storage_row_path(
     rows = [_row(3.5), _row(None, quality_flag="null"), _row(11), _row(-2.0)]
 
     with caplog.at_level(logging.WARNING):
-        expected = {
-            row.feature_id: row.value_numeric
-            for row in to_persisted_rows(spec, IndicatorResultSetId(uuid4()), rows)
-        }
+        stored = to_persisted_rows(spec, IndicatorResultSetId(uuid4()), rows)
+        expected = {row.feature_id: row.value_numeric for row in stored}
         storage_warnings = [r.getMessage() for r in caplog.records]
         caplog.clear()
-        actual = intermediate_values(spec, rows)
+        actual, flags = intermediate_values(spec, rows)
         lean_warnings = [r.getMessage() for r in caplog.records]
 
     assert actual == expected
     assert list(actual) == list(expected)
+    assert flags == {
+        row.feature_id: "suspect" for row in stored if row.quality_flag == "suspect"
+    }
+    assert len(flags) == 2
     assert all(type(value) is float for value in actual.values() if value is not None)
     assert lean_warnings == storage_warnings and len(lean_warnings) == 1
 
@@ -186,10 +188,15 @@ def test_intermediate_values_of_a_batch_match_its_rows() -> None:
     batch = _null_bearing_batch()
     rs_id = IndicatorResultSetId(uuid4())
 
-    from_batch = _values_from_kernel_output(spec, rs_id, batch)
-    from_rows = intermediate_values(spec, batch_rows(batch))
+    from_batch, batch_flags = _values_from_kernel_output(spec, rs_id, batch)
+    from_rows, row_flags = intermediate_values(spec, batch_rows(batch))
 
     assert list(from_batch.items()) == list(from_rows.items())
+    assert (
+        batch_flags
+        == row_flags
+        == {fid: "low_coverage" for fid, v in from_rows.items() if v is not None}
+    )
 
 
 def test_a_null_entry_is_not_validated_but_a_value_is() -> None:

@@ -22,12 +22,11 @@ flowchart TD
     asset --> zones["population to_curated step<br/>(zonal stats)"]
     gfeat --> zones
 
-    zones --> obs["curated.observation<br/>population values by grid_cell"]
+    zones --> obs["grid layer population_total<br/>(raster file + curated.grid_input)"]
     obs --> ind["population_per_sqkm indicator"]
     ind --> rs["curated.indicator_result_set"]
-    rs --> res["curated.indicator_result"]
-    res --> serving["serving.observation_current_v + indicator_result_current_v"]
-    serving --> api["API / tiles / frontend"]
+    rs --> res["grid layer of the result<br/>(raster file)"]
+    res --> api["API / tiles / frontend"]
 ```
 
 The slice exercises the full chain: a region loader (`RegionLoader`) and a raster→cells loader (`RasterGridLoader`) — the raster IS the grid; no separate tessellation needed for the population pipeline. The validation gate, the canonical indicator runtime, and serving views complete the chain. See `05_DATA_PIPELINE.md`, "Loader contract" for the loader patterns.
@@ -66,7 +65,7 @@ Rules:
 
 ## Curated features
 
-The population workflow requires spatial units to attach observations to.
+The population workflow requires spatial units to attach values to.
 
 Minimum v1 options:
 
@@ -75,39 +74,36 @@ Minimum v1 options:
 
 The implementation should choose one default spatial unit for the first slice: grid cells are preferred because population values naturally attach to repeated spatial units and can feed later indicators.
 
-## Curated observations
+## Curated values
 
-Zonal stats compute population values per feature.
+Zonal stats compute population values per feature. On the grid they are one grid layer, a raster file named by a row of `curated.grid_input`, not rows ([ADR 0028](../adr/0028-grid-values-are-stored-as-raster-files.md)).
 
-Recommended observation keys:
+Recommended keys:
 
 - `population_total_<year>`
 - `population_count_<year>` if preserving current indicator language is useful
 
-Observation rows must include:
+The layer's record must include:
 
-- Feature ID.
 - Source ID.
 - Ingestion run ID.
-- Numeric value.
 - Unit `people`.
 - Lineage pointing to the raster asset and statistics method.
 
 ## Indicator result
 
-`population_per_sqkm` should become a canonical indicator result over the population observations.
+`population_per_sqkm` should become a canonical indicator result over the population layer.
 
-During transition, the existing raster artifact may still be materialized for API compatibility. The canonical result is the row set in `curated.indicator_result`.
+During transition, the existing raster artifact may still be materialized for API compatibility. The canonical result is the raster file its `curated.indicator_result_set` names (ADR 0028).
 
 ## Serving views
 
 Population v1 should expose:
 
-- Current population observations by feature.
 - Current population indicator results by feature.
 - A map-friendly view with feature geometry and population value.
 
-The exact view names follow the canonical model: population observations are served via `serving.observation_current_v` (current observations joined to feature type) and the `population_per_sqkm` indicator via `serving.indicator_result_current_v`. (There is no dedicated `population_observation_v` view.)
+The `population_per_sqkm` indicator and the population itself are both read from their grid layers.
 
 ## Compatibility
 
@@ -115,7 +111,6 @@ Existing API behavior should continue while the slice is introduced:
 
 - Job submission still returns run/job IDs.
 - Artifacts still exist where current frontend/API paths require them.
-- New canonical result rows are additive until consumers migrate.
 
 ## Acceptance criteria
 
@@ -163,8 +158,8 @@ The architecture is documentation-first; every commitment is a *claim* until exe
 
 ### Scenario claims tested
 
-- **Scenario apply** — define a scenario that overrides a population observation for one grid cell; confirm `pop_per_sqkm` differs only for that cell under `scenario_id=S` and is unchanged in baseline.
-- **Comparison** — the `serving.indicator_result_compare_v` view + `ServingRepository.list_indicator_compare` return per-feature baseline-vs-scenario deltas. (The HTTP comparison endpoint that wrapped it was parked in slice 2c — see `14_SCENARIO_ARCHITECTURE.md` "Status".)
+- **Scenario apply** — define a scenario that overrides the population of one grid cell; confirm `pop_per_sqkm` differs only for that cell under `scenario_id=S` and is unchanged in baseline.
+- **Comparison** — the `serving.indicator_result_compare_v` view + `ServingRepository.list_indicator_compare` return per-feature baseline-vs-scenario deltas; on the grid the repository compares the two layers. (The HTTP comparison endpoint that wrapped it was parked in slice 2c — see `14_SCENARIO_ARCHITECTURE.md` "Status".)
 - **Scenario duplicate-run guard** — re-applying the same scenario reuses prior `succeeded` per-step records.
 - **Baseline reuse under scenario** — only inputs that change under the scenario invalidate downstream fingerprints; unchanged upstreams reuse baseline `ingestion_run`s.
 

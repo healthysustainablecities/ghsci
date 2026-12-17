@@ -40,6 +40,7 @@ from ghsci.storage.duckdb.project_layers_manifest import (
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.loader_manifest import LoaderManifestRepository
 from ghsci.storage.interfaces.project_anchor import ProjectAnchor
 from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
@@ -264,6 +265,7 @@ class DuckdbProjectBackend:
         project_id: ProjectId,
         connection: duckdb.DuckDBPyConnection,
         lease: ProjectDbLease | None = None,
+        grid_dir: Path | None = None,
     ) -> None:
         self.project_id: ProjectId = project_id
         self._con: duckdb.DuckDBPyConnection = connection
@@ -277,6 +279,7 @@ class DuckdbProjectBackend:
         )
         from ghsci.storage.duckdb.feature_type import DuckdbFeatureTypeRepository
         from ghsci.storage.duckdb.file_asset import DuckdbFileAssetRepository
+        from ghsci.storage.duckdb.grid_records import DuckdbGridRecords
         from ghsci.storage.duckdb.indicator_catalog import (
             DuckdbIndicatorCatalogRepository,
         )
@@ -295,6 +298,7 @@ class DuckdbProjectBackend:
         from ghsci.storage.duckdb.scenario import DuckdbScenarioRepository
         from ghsci.storage.duckdb.serving import DuckdbServingRepository
         from ghsci.storage.duckdb.source_catalog import DuckdbSourceCatalogRepository
+        from ghsci.storage.grid_layers import GridLayers
 
         self.source_catalog: SourceCatalogRepository = DuckdbSourceCatalogRepository(
             connection
@@ -314,7 +318,9 @@ class DuckdbProjectBackend:
         )
         # Per-loader durable output manifests (migration 0011): the reuse
         # no-op path's rehydration source.
-        self.loader_manifest = DuckdbLoaderManifestRepository(connection)
+        self.loader_manifest: LoaderManifestRepository = DuckdbLoaderManifestRepository(
+            connection
+        )
         # The reports this project has rendered (migration 0008).
         self.report_run: ReportRunRepository = DuckdbReportRunRepository(connection)
 
@@ -329,47 +335,51 @@ class DuckdbProjectBackend:
         self.observation: ObservationRepository = DuckdbObservationRepository(
             connection, self.scenario
         )
+        self.grid_layers = GridLayers(
+            DuckdbGridRecords(connection), self.feature, grid_dir
+        )
         self.indicator_catalog: IndicatorCatalogRepository = (
             DuckdbIndicatorCatalogRepository(connection)
         )
         self.indicator_result: IndicatorResultRepository = (
             DuckdbIndicatorResultRepository(connection)
         )
-        self.serving: ServingRepository = DuckdbServingRepository(connection)
+        self.serving: ServingRepository = DuckdbServingRepository(
+            connection, self.indicator_result, self.grid_layers
+        )
 
-    def apply_curated_write_batch(self, batch: Any) -> Mapping[str, list[Any]]:
+    def apply_curated_write_batch(self, batch: Any) -> Mapping[str, Any]:
         """Apply a ``CuratedWriteBatch`` (row or columnar form) atomically.
 
         Per ``05_DATA_PIPELINE.md`` "CuratedWriteBatch with
-        relationships": features + observations + relationships
-        produced by one loader step are written in a single
+        relationships": features, observations, relationships and grid
+        layers produced by one loader step are written in a single
         transaction. The reentrant ``atomic()`` lets each underlying
         repo method keep its own atomic guard while this composer
         owns the outer commit/rollback.
         """
         from ghsci.loaders.columnar import ColumnarCuratedBatch
-        from ghsci.storage.curated_batch import apply_row_batch
+        from ghsci.storage.curated_batch import (
+            apply_grid,
+            apply_row_batch,
+            writes_grid,
+        )
         from ghsci.storage.duckdb.columnar_apply import apply_columnar_batch
         from ghsci.storage.duckdb.transactions import atomic
 
         columnar = isinstance(batch, ColumnarCuratedBatch)
-        writes_cells = (
-            batch.features.type_slug == "grid_cell"
-            if columnar
-            else any(f.type_slug == "grid_cell" for f in batch.features)
-        )
         # The shared row composer runs under unit_of_work(), which delegates to
         # the same reentrant atomic() as the columnar apply, so the cell check
-        # below rolls back with the write it refuses.
+        # below rolls back with the write it refuses, and the grid's part with both.
         with atomic(self._con):
             applied = (
                 apply_columnar_batch(self._con, batch)
                 if columnar
                 else apply_row_batch(self, batch)
             )
-            if writes_cells:
+            if writes_grid(batch):
                 _refuse_two_current_cells_per_key(self._con)
-        return applied
+            return apply_grid(self, batch, applied)
 
     def unit_of_work(self) -> AbstractContextManager[None]:
         """Application-level Unit of Work over this project DB (delegates to the
@@ -543,7 +553,12 @@ class DuckdbBackend:
                 _PROJECT_MIGRATIONS
             )
             con = cast("duckdb.DuckDBPyConnection", ThreadSafeConnection(raw))
-            backend = DuckdbProjectBackend(project_id, con, lease=lease)
+            backend = DuckdbProjectBackend(
+                project_id,
+                con,
+                lease=lease,
+                grid_dir=self.project_lifecycle.grid_dir(project_id),
+            )
             # Per-project ingestion_run / indicator_result_set reconciliation
             # pairs with the global-tier pass in ``api.app.create_app``. Gated on
             # the SAME deployment setting (Codex M6 review #10): in a

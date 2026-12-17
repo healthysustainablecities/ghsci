@@ -1,4 +1,4 @@
-"""Scenario map reads obey the same spatial and observation contracts."""
+"""Scenario map reads obey the same spatial contract, and lay over a grid layer."""
 
 from datetime import UTC, datetime
 from typing import Any
@@ -10,8 +10,9 @@ import shapely
 from ghsci.spatial.geo import reproject
 from ghsci.storage.ids import ConfigSnapshotId, FeatureId, ScenarioDeltaId
 from ghsci.storage.interfaces.feature import FeatureWrite
-from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.storage.interfaces.scenario import ScenarioDelta
+from ghsci.storage.scenario_overlay import grid_values
+from tests._support.grid import write_grid, write_layer
 from tests.contract.test_layer_transport_contract import (
     _feature_write_at,
     _register_type,
@@ -104,145 +105,45 @@ def test_scenario_projected_geojson(project_backend: Any) -> None:
         ),
     ],
 )
-def test_geojson_effective_observations(
+def test_a_scenario_changes_the_values_of_a_grid_layer(
     project_backend: Any, kind: Any, payload: dict[str, Any], expected: float | None
 ) -> None:
     b = project_backend
-    ft, src, run = _seed_types_only(b)
-    cells = b.feature.bulk_insert_features(
-        [
-            _feature_write_at(
-                ftype_id=ft, src_id=src, run_id=run, record_ref=str(x), x0=x
-            )
-            for x in (0.0, 10.0)
-        ]
-    )
-    b.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=c.id,
-                source_id=src,
-                ingestion_run_id=run,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=100.0,
-                valid_from=datetime.now(UTC),
-            )
-            for c in cells
-        ]
-    )
+    cells = write_grid(b, {"changed": (0, 0), "kept": (0, 1)})
+    changed, kept = cells["changed"], cells["kept"]
+    write_layer(b, "population_total", dict.fromkeys(cells.values(), 100.0))
+    write_layer(b, "lst_c", dict.fromkeys(cells.values(), 30.0))
     parent = _scenario(b)
-    b.scenario.add_delta(
-        parent,
-        ScenarioDelta(
-            id=ScenarioDeltaId(uuid4()),
-            scenario_id=parent,
-            delta_kind=kind,
-            target_feature_id=cells[0].id,
-            target_attribute_key="population_total",
-            payload_json=payload,
-            created_at=datetime.now(UTC),
-        ),
-    )
-    rows = b.feature.list_current_features_geojson(
-        feature_type_slug="grid_cell",
-        scenario_id=_scenario(b, parent),
-        include_observations=["population_total"],
-    )
-    assert rows[0].properties.get("population_total") == expected
-    assert rows[1].properties["population_total"] == 100.0
-
-
-@pytest.mark.parametrize("scenario", [False, True])
-def test_observation_enrichment_is_page_scoped(
-    project_backend: Any,
-    monkeypatch: Any,
-    scenario: bool,
-) -> None:
-    b = project_backend
-    ft, src, run = _seed_types_only(b)
-    cells = b.feature.bulk_insert_features(
-        [
-            _feature_write_at(
-                ftype_id=ft, src_id=src, run_id=run, record_ref=str(x), x0=x
-            )
-            for x in (0.0, 10.0)
-        ]
-    )
-    repo_type = type(b.observation)
-    original = repo_type.list_current_observations
-    calls = []
-
-    def checked(self: Any, **kwargs: Any) -> Any:
-        calls.append(set(kwargs["feature_ids"]))
-        return original(self, **kwargs)
-
-    monkeypatch.setattr(repo_type, "list_current_observations", checked)
-    rows = b.feature.list_current_features_geojson(
-        feature_type_slug="grid_cell",
-        bbox=(10.2, 0.2, 10.8, 0.8),
-        limit=1,
-        scenario_id=_scenario(b) if scenario else None,
-        include_observations=["population_total", "population_total"],
-    )
-    assert [r.id for r in rows] == [cells[1].id]
-    assert calls == [{cells[1].id}]
-    assert not b.observation.list_current_observations(
-        feature_type_slug="grid_cell",
-        feature_ids=[],
-    )
-
-
-def test_scenario_added_feature_receives_its_observation(project_backend: Any) -> None:
-    b = project_backend
-    ft, src, run = _seed_types_only(b)
-    sid = _scenario(b)
-    fid = FeatureId(uuid4())
-    b.scenario.add_deltas(
-        sid,
-        [
+    added = FeatureId(uuid4())
+    for target, delta_kind, what in (
+        (changed, kind, payload),
+        # a square the scenario adds has the people it gives it
+        (added, "observation_override", {"value_type": "numeric", "value_numeric": 42}),
+    ):
+        b.scenario.add_delta(
+            parent,
             ScenarioDelta(
                 id=ScenarioDeltaId(uuid4()),
-                scenario_id=sid,
-                delta_kind="feature_add",
-                target_feature_type_slug="grid_cell",
-                payload_json={
-                    "id": str(fid),
-                    "feature_type_id": str(ft),
-                    "source_id": str(src),
-                    "ingestion_run_id": str(run),
-                    "source_record_ref": "added",
-                    "geometry_wkb_hex": shapely.to_wkb(
-                        shapely.box(10, 0, 11, 1), hex=True
-                    ),
-                },
-                created_at=datetime.now(UTC),
-            ),
-            ScenarioDelta(
-                id=ScenarioDeltaId(uuid4()),
-                scenario_id=sid,
-                delta_kind="observation_override",
-                target_feature_id=fid,
+                scenario_id=parent,
+                delta_kind=delta_kind,
+                target_feature_id=target,
                 target_attribute_key="population_total",
-                payload_json={
-                    "source_id": str(src),
-                    "ingestion_run_id": str(run),
-                    "value_type": "numeric",
-                    "value_numeric": 42.0,
-                },
+                payload_json=what,
                 created_at=datetime.now(UTC),
             ),
-        ],
-    )
-    rows = b.feature.list_current_features_geojson(
-        feature_type_slug="grid_cell",
-        scenario_id=sid,
-        bbox=(10.2, 0.2, 10.8, 0.8),
-        limit=1,
-        include_observations=["population_total"],
-    )
-    assert len(rows) == 1 and rows[0].id == fid
-    assert rows[0].properties["population_total"] == 42
+        )
+    sid = _scenario(b, parent)
+
+    people = grid_values(b, "population_total", scenario_id=sid)
+    assert people.get(changed) == expected
+    assert (changed in people) == (expected is not None)
+    assert (people[kept], people[added]) == (100.0, 42)
+    # A null the scenario sets is a null; a value it removes is nothing.
+    with_nulls = grid_values(b, "population_total", scenario_id=sid, include_nulls=True)
+    assert (changed in with_nulls) == (kind == "observation_override")
+    # It changes nothing else.
+    assert grid_values(b, "lst_c", scenario_id=sid) == b.grid_layers.values("lst_c")
+    assert b.grid_layers.values("population_total")[changed] == 100.0
 
 
 def test_scenario_does_not_materialize_postgres_baseline(

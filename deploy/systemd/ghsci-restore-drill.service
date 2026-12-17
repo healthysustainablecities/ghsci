@@ -23,6 +23,7 @@ Type=oneshot
 LoadCredential=ghsci-backup-s3-key:/etc/credstore/ghsci-backup-s3-key
 LoadCredential=ghsci-backup-s3-secret:/etc/credstore/ghsci-backup-s3-secret
 LoadCredential=ghsci-backup-cipher-pass:/etc/credstore/ghsci-backup-cipher-pass
+LoadCredential=ghsci-backup-grid-pass:/etc/credstore/ghsci-backup-grid-pass
 LoadCredential=ghsci-backup-age-identity:/etc/credstore/ghsci-backup-age-identity
 ExecStart=/usr/bin/python3 /opt/ghsci/deploy/restore_drill.py run
 TimeoutStartSec=6h

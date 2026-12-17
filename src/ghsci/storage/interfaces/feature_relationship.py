@@ -100,6 +100,11 @@ class FeatureRelationshipRepository(Protocol):
         (checked by walking the base containment edges).
         """
 
+    def count_current_for_retired_features(self) -> int:
+        """How many relationships ``retire_current_for_retired_features`` would
+        retire."""
+        ...
+
     def retire_current_for_retired_features(self) -> int:
         """Retire current relationships with retired endpoints; returns the
         number retired (0 == the zero-orphan invariant holds). Audit path —
@@ -149,8 +154,7 @@ class FeatureRelationshipRepository(Protocol):
         """Identity of the current ``relationship_kind`` edges into
         ``child_type_slug`` features: their input-generation tokens when both
         are recorded, else a digest of the rows' lineage. Changes whenever an
-        edge, or a child feature, does. Backs the indicators' reuse key and the
-        grid block pyramid's."""
+        edge, or a child feature, does. Backs the indicators' reuse key."""
         ...
 
     def count_current_children_by_parent(

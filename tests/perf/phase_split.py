@@ -84,6 +84,7 @@ _DEFAULT_PROBES: tuple[tuple[str, str], ...] = (
         "ghsci.storage.duckdb.observation:"
         "DuckdbObservationRepository.list_current_observations",
     ),
+    ("  grid layer reads", "ghsci.storage.grid_layers:GridLayers.values"),
     (
         "  relationship reads",
         "ghsci.storage.duckdb.feature_relationship:"

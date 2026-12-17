@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -155,6 +156,7 @@ class _FakeProject:
         self, resumed: dict[TaskId, IndicatorResultSetId], tasks: list[TaskWrite]
     ) -> None:
         self.indicator_result = _FakeIndicatorResultRepo(resumed, tasks)
+        self.grid_layers = SimpleNamespace(readable=list, holds=lambda _: True)
 
 
 def _orchestrator(plan: ApplyDagPlan, **kwargs: Any) -> tuple[Orchestrator, Any]:

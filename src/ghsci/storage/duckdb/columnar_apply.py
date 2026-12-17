@@ -7,14 +7,14 @@ semantics exactly:
 - feature identity handling (duplicate-identity rejection, no-op preserve,
   retire-then-insert with a fresh id, run-scoped orphan retirement) mirrors
   ``feature.bulk_insert_features``;
-- observation/relationship handling mirrors the single-kind containment fast
-  case of their bulk repos (the only shape the columnar loaders emit);
+- relationship handling mirrors the single-kind containment fast case of its
+  bulk repo (the only shape the columnar loaders emit);
 - everything runs in ONE ``atomic`` transaction like
   ``apply_curated_write_batch``.
 
 Metro-scale differences from the row path, deliberate:
 
-- membership predicates (FK validation, retire-by-ids) run against Arrow-
+- membership predicates (retire-by-ids) run against Arrow-
   registered relations instead of bound ``IN`` lists — the row-value binder
   pathology documented in ``feature.py`` starts far below 1.5 M ids;
 - when requested, ``applied`` rows are built from the write-side columns as
@@ -34,7 +34,6 @@ from ghsci.loaders.columnar import (
     ColumnarCuratedBatch,
     LiteRow,
     applied_feature_rows,
-    applied_observation_rows,
 )
 from ghsci.storage.duckdb._shared import bulk_insert_arrow, retire_current_by_ids
 from ghsci.storage.duckdb.input_generation import (
@@ -71,37 +70,6 @@ def _taken_feature_ids(con: Any, ids: list[str]) -> set[str]:
     finally:
         con.unregister("_col_id_taken")
     return {str(row[0]) for row in rows}
-
-
-def _validate_feature_ids_current_bulk(con: Any, ids: list[str], entity: str) -> None:
-    """Arrow-registered current-FK check (the ``IN``-list variant in
-    ``_shared`` is unbounded and metro batches exceed sane bind sizes)."""
-    if not ids:
-        return
-    unique = list(set(ids))
-    _register_ids(con, "_col_fk_ids", unique)
-    try:
-        missing = con.execute(
-            "SELECT count(*) FROM _col_fk_ids i "
-            "LEFT JOIN curated.feature f ON f.id = CAST(i.id AS UUID) "
-            "WHERE f.id IS NULL"
-        ).fetchone()[0]
-        inactive = con.execute(
-            "SELECT count(*) FROM _col_fk_ids i "
-            "JOIN curated.feature f ON f.id = CAST(i.id AS UUID) "
-            "WHERE f.is_current = FALSE"
-        ).fetchone()[0]
-    finally:
-        con.unregister("_col_fk_ids")
-    if missing:
-        raise ValueError(
-            f"{entity}: {missing} referenced feature id(s) do not exist in "
-            "curated.feature"
-        )
-    if inactive:
-        raise ValueError(
-            f"{entity}: {inactive} referenced feature id(s) are not current"
-        )
 
 
 def _retire_dependents_of_retired_features(
@@ -178,9 +146,6 @@ def apply_columnar_batch(con: Any, batch: ColumnarCuratedBatch) -> dict[str, lis
         # this batch's own retirements (earlier applies swept their own, and
         # the startup reconcile audits the residue).
         dependent_terms = _retire_dependents_of_retired_features(con, retired_ids, now)
-        applied_obs, observations_changed = _apply_observations(
-            con, batch, applied_ids, now
-        )
         applied_rels, relationships_changed = _apply_relationships(
             con, batch, applied_ids, now
         )
@@ -189,13 +154,6 @@ def apply_columnar_batch(con: Any, batch: ColumnarCuratedBatch) -> dict[str, lis
         generation_terms: list[GenerationTerm] = list(dependent_terms)
         if features_changed:
             generation_terms.append(feature_term(batch.features.type_slug))
-        if observations_changed:
-            assert batch.observations is not None
-            generation_terms.append(
-                observation_term(
-                    batch.features.type_slug, batch.observations.attribute_key
-                )
-            )
         if relationships_changed:
             assert batch.relationships is not None
             generation_terms.append(
@@ -206,7 +164,6 @@ def apply_columnar_batch(con: Any, batch: ColumnarCuratedBatch) -> dict[str, lis
         bump_generations(con, generation_terms)
     return {
         "features": applied_features,
-        "observations": applied_obs,
         "relationships": applied_rels,
     }
 
@@ -376,140 +333,6 @@ def _apply_features(
     if batch.materialize_applied_rows:
         applied_rows = applied_feature_rows(f, applied_ids, now)
     return applied_ids, applied_rows, bool(insert_pos) or orphan_changed, retired_ids
-
-
-def _apply_observations(
-    con: Any, batch: ColumnarCuratedBatch, applied_ids: list[str], now: datetime
-) -> tuple[list[LiteRow], bool]:
-    """Apply the batch's observations, writing only those that differ from the
-    current row. Returns the applied rows in batch order and whether anything
-    was written."""
-    o = batch.observations
-    if o is None or len(o) == 0:
-        return [], False
-    feature_ids = [applied_ids[int(i)] for i in o.feature_idx]
-    _validate_feature_ids_current_bulk(con, feature_ids, entity="observation")
-
-    m = len(o)
-    lineage = [json.dumps(d or {}) for d in o.lineage_json]
-    kept = _current_identical_observations(con, o, feature_ids, lineage)
-    changed = [i for i in range(m) if i not in kept]
-    new_ids = {i: str(new_row_id()) for i in changed}
-    if changed:
-        # Retire the changed features' current same-key observations in ONE
-        # registered anti-join UPDATE (the row path chunks 1000-id IN lists).
-        _register_ids(con, "_col_obs_feat", list({feature_ids[i] for i in changed}))
-        try:
-            con.execute(
-                "UPDATE curated.observation SET valid_to = ?, is_current = FALSE "
-                "WHERE is_current = TRUE AND attribute_key = ? "
-                "AND feature_id::VARCHAR IN (SELECT id FROM _col_obs_feat)",
-                [now, o.attribute_key],
-            )
-        finally:
-            con.unregister("_col_obs_feat")
-
-        n = len(changed)
-        src = str(o.source_id)
-        run_id = str(o.ingestion_run_id)
-        bulk_insert_arrow(
-            con,
-            relation="_obs_bulk_insert",
-            columns={
-                "id": [new_ids[i] for i in changed],
-                "feature_id": [feature_ids[i] for i in changed],
-                "source_id": [src] * n,
-                "ingestion_run_id": [run_id] * n,
-                "attribute_key": [o.attribute_key] * n,
-                "value_type": [o.value_type] * n,
-                "value_numeric": [o.value_numeric[i] for i in changed],
-                "value_text": [None] * n,
-                "value_json": [None] * n,
-                "unit": [o.unit] * n,
-                "quality_flag": [o.quality_flag[i] for i in changed],
-                "confidence": [None] * n,
-                "valid_from": [o.valid_from] * n,
-                "valid_to": [None] * n,
-                "is_current": [True] * n,
-                "created_at": [now] * n,
-            },
-            insert_sql=(
-                "INSERT INTO curated.observation ("
-                " id, feature_id, source_id, ingestion_run_id, attribute_key, "
-                " value_type, value_numeric, value_text, value_json, unit, "
-                " quality_flag, confidence, valid_from, valid_to, "
-                " is_current, created_at) "
-                "SELECT id, feature_id, source_id, ingestion_run_id, attribute_key, "
-                " value_type, value_numeric, value_text, value_json, unit, "
-                " quality_flag, confidence, valid_from, valid_to, "
-                " is_current, created_at "
-                "FROM _obs_bulk_insert"
-            ),
-        )
-        # Provenance to its satellite (migration 0015), same rule as the row
-        # path in storage/duckdb/observation.py: empty lineage is not stored,
-        # because the readers coalesce a missing row to `{}`.
-        lineage_pairs = [(new_ids[i], lineage[i]) for i in changed if o.lineage_json[i]]
-        if lineage_pairs:
-            bulk_insert_arrow(
-                con,
-                relation="_col_obs_lineage",
-                columns={
-                    "observation_id": [oid for oid, _ in lineage_pairs],
-                    "lineage_json": [payload for _, payload in lineage_pairs],
-                },
-                insert_sql=(
-                    "INSERT INTO curated.observation_lineage "
-                    "(observation_id, lineage_json) "
-                    "SELECT observation_id, lineage_json FROM _col_obs_lineage"
-                ),
-            )
-    return applied_observation_rows(o, feature_ids, new_ids, kept, now), bool(changed)
-
-
-def _current_identical_observations(
-    con: Any, o: Any, feature_ids: list[str], lineage: list[str]
-) -> dict[int, tuple[str, Any, Any, Any]]:
-    """Batch index -> (id, ingestion_run_id, valid_from, created_at) of every
-    current observation that already says exactly what the batch says: value,
-    flag, unit, type, source and lineage. Rewriting one only re-stamped the run
-    that last derived it, with a new row and a new lineage row each time.
-    Lineage compares as the text the writer stores, so a key order that differs
-    re-issues the row, which is the safe direction."""
-    import pyarrow as pa
-
-    con.register(
-        "_col_obs_cmp",
-        pa.table(
-            {
-                "idx": list(range(len(feature_ids))),
-                "feature_id": feature_ids,
-                "value_numeric": pa.array(o.value_numeric, type=pa.float64()),
-                "quality_flag": o.quality_flag,
-                "lineage_json": lineage,
-            }
-        ),
-    )
-    try:
-        rows = con.execute(
-            "SELECT c.idx, CAST(ob.id AS VARCHAR), "
-            "CAST(ob.ingestion_run_id AS VARCHAR), ob.valid_from, ob.created_at "
-            "FROM _col_obs_cmp c JOIN curated.observation ob "
-            "ON ob.is_current = TRUE AND ob.attribute_key = ? "
-            "AND ob.feature_id = CAST(c.feature_id AS UUID) "
-            "LEFT JOIN curated.observation_lineage l ON l.observation_id = ob.id "
-            "WHERE CAST(ob.source_id AS VARCHAR) = ? AND ob.value_type = ? "
-            "AND ob.value_numeric IS NOT DISTINCT FROM c.value_numeric "
-            "AND ob.value_text IS NULL AND ob.value_json IS NULL "
-            "AND ob.unit IS NOT DISTINCT FROM ? "
-            "AND ob.quality_flag IS NOT DISTINCT FROM c.quality_flag "
-            "AND ob.confidence IS NULL "
-            "AND coalesce(CAST(l.lineage_json AS VARCHAR), '{}') = c.lineage_json",
-            [o.attribute_key, str(o.source_id), o.value_type, o.unit],
-        ).fetchall()
-    finally:
-        con.unregister("_col_obs_cmp")
-    return {int(idx): (oid, run_id, vf, ca) for idx, oid, run_id, vf, ca in rows}
 
 
 def _apply_relationships(

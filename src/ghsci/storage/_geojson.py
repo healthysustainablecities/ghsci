@@ -7,9 +7,7 @@ from typing import Any
 import shapely
 
 from ghsci.spatial.geo import reproject, reproject_many
-from ghsci.storage.ids import ScenarioId
 from ghsci.storage.interfaces.feature import FeatureGeoJSONRow, FeatureRow
-from ghsci.storage.interfaces.observation import ObservationRepository
 
 
 def drawable_properties(attributes: Mapping[str, Any]) -> dict[str, Any]:
@@ -58,31 +56,3 @@ def scenario_geojson(
         )
         for r, g in zip(rows, converted, strict=True)
     ]
-
-
-def enrich_geojson(
-    rows: list[FeatureGeoJSONRow],
-    *,
-    observations: ObservationRepository,
-    feature_type_slug: str,
-    scenario_id: ScenarioId | None,
-    attribute_keys: list[str] | None,
-) -> list[FeatureGeoJSONRow]:
-    """Resolve only this page's observations using the canonical overlay rules.
-
-    One bounded query per requested attribute, never one query per feature.
-    Filters apply before overlay/pagination, including scenario-added features.
-    """
-    if not rows or not attribute_keys:
-        return rows
-    by_id = {r.id: dict(r.properties) for r in rows}
-    for key in dict.fromkeys(attribute_keys):
-        for obs in observations.list_current_observations(
-            attribute_key=key,
-            feature_type_slug=feature_type_slug,
-            scenario_id=scenario_id,
-            feature_ids=by_id.keys(),
-        ):
-            if obs.quality_flag != "null" and obs.value_numeric is not None:
-                by_id[obs.feature_id][key] = float(obs.value_numeric)
-    return [r.model_copy(update={"properties": by_id[r.id]}) for r in rows]

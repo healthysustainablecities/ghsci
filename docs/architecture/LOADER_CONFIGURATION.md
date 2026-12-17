@@ -158,7 +158,7 @@ re-applies and sibling projects. See `specs/loaders/raster_grid.md` §4.
 
 For each pixel that survives the filters, the loader emits:
 - One `grid_cell` feature: geometry = the pixel's densified EPSG:4326 footprint, `attributes_json` carrying `row`, `col`, `area_km2`, `acquisition_region_overlap_fraction` (planar, vs the buffered acquisition polygon — a diagnostic), `analysis_region_area_fraction` (geodesic, vs the unbuffered `project_region` — membership) and `analysis_region_overlap_fraction` (the share of the cell's population inside the unbuffered `project_region`, measured on the source pixels — P(cell ∩ region) ÷ P(cell) — the analytical quantity every regional population number is weighted by; for a one-pixel cell it equals the area fraction), plus `population_share_basis` (`"area"` for a cell that is one native source pixel, `"pixels"` for a multi-pixel cell, resampled ones included, which `RasterGridLoader.derive_columnar` restamps after a `resample_m` run; `CustomAreasLoader` reads it)
-- One observation: `value_numeric` = pixel value (optionally rounded), `attribute_key`/`unit` from params, `lineage_json` recording source raster + band + (row, col)
+- Its value in one grid layer for the whole grid: the pixel value (optionally rounded), `attribute_key`/`unit` from params, `lineage_json` recording the source raster and band
 - One `spatial_containment` relationship: region → pixel cell
 
 ### When to use this vs other loaders

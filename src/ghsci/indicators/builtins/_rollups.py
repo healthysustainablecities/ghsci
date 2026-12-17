@@ -1,8 +1,8 @@
 """Rollup indicators — a coarser-grain indicator is the finer grain *aggregated up*.
 
 A rollup IS a derived indicator. The worker already executes the aggregation
-declaratively (``IndicatorResultInput(grouped_by=…, aggregation=…)`` + SQL
-pushdown; the kernels are passthroughs), so each coarser-grain slug is *generated*
+declaratively (``IndicatorResultInput(grouped_by=…, aggregation=…)``; the
+kernels are passthroughs), so each coarser-grain slug is *generated*
 from one ``Rollup`` row instead of being hand-authored. This collapses the former
 three parallel rollup tables — Family 2-gc (``density.py``), Family 4
 (``grid_aggregations.py``), Family 5 (``city_aggregations.py``) — into one
@@ -60,7 +60,7 @@ from ghsci.indicators.idl import (
 # fraction being the share of its people the source pixels put inside the region.
 #
 # The two factors are multiplied at compute time, never stored pre-multiplied. A
-# coverage-adjusted population observation would go stale the moment a scenario
+# coverage-adjusted population would go stale the moment a scenario
 # overrode ``population_total`` or swapped a cell.
 _POPULATION_WEIGHT_ATTRIBUTE_KEY = "population_total"
 _COVERAGE_MULTIPLIER_ATTRIBUTE_KEY = ANALYSIS_REGION_OVERLAP_ATTRIBUTE
@@ -74,8 +74,7 @@ def _city_weighted_mean_kernel(
     """Region rollup kernel: the worker delivers ``inputs['cell_value']`` already
     coverage-weighted-aggregated as ``dict[region_id, mean_value]``, via the
     ``IndicatorResultInput(aggregation='weighted_mean', weight_input='cell_population',
-    weight_multiplier_input='cell_overlap')`` declaration below — a SQL pushdown on the
-    baseline, the same arithmetic in Python under a scenario. Emit one row per
+    weight_multiplier_input='cell_overlap')`` declaration below. Emit one row per
     (region, value), stamping how the boundary was handled."""
     lineage = population_boundary_lineage(
         ctx.methodology.population_border_cells,

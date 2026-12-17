@@ -2088,6 +2088,8 @@ export interface paths {
          *     - 404 ``not_found`` when the project or the result_set doesn't exist (the
          *       result_set is looked up inside *this* project's DB, so a foreign id 404s).
          *     - 409 ``pipeline_running`` while a run holds the project DB.
+         *     - 409 ``grid_layer_unavailable`` when the result was computed on an earlier grid
+         *       or its file is gone: the indicator has to run again.
          *
          *     ``include_nulls=true`` keeps features whose value is NULL (value ``null`` in
          *     the map) — e.g. a no-GTFS project's transit-distance rows; the default omits
@@ -2139,6 +2141,7 @@ export interface paths {
          *
          *     - 404 ``not_found`` when the project or the result_set doesn't exist.
          *     - 409 ``pipeline_running`` while a run holds the project DB.
+         *     - 409 ``grid_layer_unavailable``, as for the values.
          *
          *     GeoJSON geometry comes from ``list_current_features_geojson`` for the
          *     indicator's result grain, which already reprojects ``sample_point`` from the
@@ -2254,28 +2257,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/layers/{type_slug}/raster": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Layer Raster
-         * @description One band of a raster layer, for drawing: its values, its size and its corners
-         *     on the map (``layer_raster``). ``v`` is the key of the file the manifest named;
-         *     while it is still the layer's file the answer can be kept for good.
-         */
-        get: operations["get_layer_raster"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/projects/{project_id}/layers/{type_slug}/export": {
         parameters: {
             query?: never;
@@ -2289,7 +2270,8 @@ export interface paths {
          *     attribute the map colours it by (population on the grid). The ``/geojson``
          *     feed above is capped for drawing; this is the file a user takes away, so it
          *     carries the data's credits (``catalog.attribution``) in a top-level
-         *     ``attribution`` member.
+         *     ``attribution`` member. A top-level ``missing_layers`` names that attribute when
+         *     the project has no values of it to export.
          *
          *     - 404 ``not_found`` for an unknown layer or project.
          *     - 409 ``pipeline_running`` while a run holds the project DB.
@@ -2342,6 +2324,40 @@ export interface paths {
         };
         /** Get Layer Tile */
         get: operations["get_layer_tile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/rasters/{key}.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Raster Tilejson */
+        get: operations["get_raster_tilejson"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/rasters/{key}/{z}/{x}/{y}.png": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Raster Tile */
+        get: operations["get_raster_tile"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3165,31 +3181,6 @@ export interface components {
             /** Features Missing Current Value */
             features_missing_current_value: number;
         };
-        /**
-         * ChoroplethStats
-         * @description The DATA summary a choropleth layer needs for CLIENT-SIDE classification — the
-         *     global value distribution the frontend can't derive from vector tiles (which are
-         *     viewport subsets). This is the tilestats-in-TileJSON pattern: a compact summary
-         *     rides the manifest (the TileJSON-equivalent), fetched once + cached, so geojson
-         *     and MVT layers classify identically.
-         *
-         *     ``percentiles`` is an evenly-spaced quantile array (0%,1%,…,100% → 101 points): a
-         *     fixed-size sorted resample of the distribution that serves every classification
-         *     method client-side — ``min``/``max`` for equal-interval, interpolation for
-         *     quantile, a faithful input for ckmeans natural breaks — regardless of feature
-         *     count. It is DATA, not a classification DECISION: the frontend still picks the
-         *     method, class count, and ramp and computes the breaks.
-         */
-        ChoroplethStats: {
-            /** Attribute */
-            attribute: string;
-            /** Min */
-            min: number;
-            /** Max */
-            max: number;
-            /** Percentiles */
-            percentiles: number[];
-        };
         /** CityFigure */
         CityFigure: {
             /** Slug */
@@ -3324,7 +3315,8 @@ export interface components {
         };
         /**
          * CuratedIntegrityAudit
-         * @description Canonical dependent-row integrity report for one project backend.
+         * @description What a project's stored data lacks: dependent rows of retired features, values
+         *     of current ones, and files of the grid's layers.
          */
         CuratedIntegrityAudit: {
             /** Current Observations On Retired Features */
@@ -3333,6 +3325,8 @@ export interface components {
             current_relationships_with_retired_endpoints: number;
             /** Choropleth Coverage */
             choropleth_coverage: components["schemas"]["ChoroplethCoverageIssue"][];
+            /** Unreadable Grid Layers */
+            unreadable_grid_layers: components["schemas"]["UnreadableGridLayer"][];
         };
         /** CurrentRegionResponse */
         CurrentRegionResponse: {
@@ -4296,8 +4290,6 @@ export interface components {
             minzoom: number;
             /** Maxzoom */
             maxzoom?: number | null;
-            /** Native Min Zoom */
-            native_min_zoom?: number | null;
             /** Cluster */
             cluster: boolean;
             /** Default Visible */
@@ -4306,14 +4298,6 @@ export interface components {
             scenario_aware: boolean;
             /** Choropleth Attribute */
             choropleth_attribute?: string | null;
-            /**
-             * Baked Result Sets
-             * @default {}
-             */
-            baked_result_sets: {
-                [key: string]: string[];
-            };
-            choropleth_stats?: components["schemas"]["ChoroplethStats"] | null;
             /** Geojson Url */
             geojson_url?: string | null;
             /** Tile Url Template */
@@ -4324,34 +4308,6 @@ export interface components {
             raster_url?: string | null;
             /** Value Unit */
             value_unit?: ("ndvi" | "celsius" | "index") | null;
-        };
-        /** LayerRaster */
-        LayerRaster: {
-            /** Width */
-            width: number;
-            /** Height */
-            height: number;
-            /** Bounds */
-            bounds: [
-                number,
-                number,
-                number,
-                number
-            ];
-            /** Scale */
-            scale: number;
-            /**
-             * Nodata
-             * @default -32768
-             */
-            nodata: number;
-            /**
-             * Unit
-             * @enum {string}
-             */
-            unit: "ndvi" | "celsius" | "index";
-            /** Values */
-            values: string;
         };
         /** LayersManifestResponse */
         LayersManifestResponse: {
@@ -4867,6 +4823,8 @@ export interface components {
             tile_generations_pruned: number;
             /** Tile Bytes Pruned */
             tile_bytes_pruned: number;
+            /** Raster Bytes Pruned */
+            raster_bytes_pruned: number;
             /** Db Bytes Before */
             db_bytes_before: number;
             /** Db Bytes After */
@@ -5006,6 +4964,58 @@ export interface components {
             feed_info: {
                 [key: string]: string;
             } | null;
+        };
+        /**
+         * RasterTileJson
+         * @description A TileJSON 3.0.0 document carrying the raster's facts.
+         */
+        RasterTileJson: {
+            /** Vmin */
+            vmin: number;
+            /** Step */
+            step: number;
+            /**
+             * Rule
+             * @enum {string}
+             */
+            rule: "peak" | "mean" | "weighted" | "nearest";
+            /** Crs */
+            crs: string;
+            /** Transform */
+            transform: number[];
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+            /** Bounds */
+            bounds: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Exact Zoom */
+            exact_zoom: number;
+            /** Minzoom */
+            minzoom: number;
+            /** Maxzoom */
+            maxzoom: number;
+            /** Percentiles */
+            percentiles: number[];
+            /**
+             * Tilejson
+             * @default 3.0.0
+             * @constant
+             */
+            tilejson: "3.0.0";
+            /** Tiles */
+            tiles: string[];
+            /**
+             * Tilesize
+             * @default 256
+             * @constant
+             */
+            tileSize: 256;
         };
         /** RegionFromBounds */
         RegionFromBounds: {
@@ -5675,6 +5685,19 @@ export interface components {
             items: components["schemas"]["UiLanguageEntry"][];
         };
         /**
+         * UnreadableGridLayer
+         * @description A layer of the grid whose values cannot be read (ADR 0028, decision 12).
+         */
+        UnreadableGridLayer: {
+            /** Name */
+            name: string;
+            /**
+             * Problem
+             * @enum {string}
+             */
+            problem: "missing" | "damaged" | "other_grid";
+        };
+        /**
          * UploadProfileInfo
          * @description Read-only profile shape returned to the browser — `accept` is the HTML
          *     input filter (the client splits it for its own validation).
@@ -5988,6 +6011,8 @@ export interface components {
             completed_at?: string | null;
             /** Network Mode */
             network_mode: string;
+            /** Raster Url */
+            raster_url?: string | null;
         };
         /** WorkspaceLayerArtifacts */
         WorkspaceLayerArtifacts: {
@@ -9284,39 +9309,6 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
-    get_layer_raster: {
-        parameters: {
-            query?: {
-                v?: string | null;
-            };
-            header?: never;
-            path: {
-                project_id: string;
-                type_slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LayerRaster"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-            429: components["responses"]["TooManyRequests"];
-            503: components["responses"]["ServiceUnavailable"];
-            default: components["responses"]["Problem"];
-        };
-    };
     export_layer: {
         parameters: {
             query?: never;
@@ -9402,8 +9394,6 @@ export interface operations {
             query?: {
                 scenario_id?: string | null;
                 v?: string | null;
-                /** @description An indicator result set whose values the grid tile carries, as an attribute named by its slug — the name the baked archive uses. */
-                indicator?: string | null;
             };
             header?: never;
             path: {
@@ -9440,6 +9430,76 @@ export interface operations {
             409: components["responses"]["Conflict"];
             410: components["responses"]["Gone"];
             422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    get_raster_tilejson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RasterTileJson"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    get_raster_tile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                key: string;
+                z: number;
+                x: number;
+                y: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            /** @description No cell of the raster holds a value in this tile */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];

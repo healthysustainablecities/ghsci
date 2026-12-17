@@ -243,8 +243,7 @@ export function linePaint(
  *  reads as "no data", not zero. */
 export const NO_DATA_COLOR = 'rgba(15,23,42,0.06)';
 
-/** The value to classify: the feature's own attribute — baked into the tile or
- *  GeoJSON, or written by the dynamic tile route under the same name. */
+/** The value to classify: the feature's own attribute, in its tile or GeoJSON. */
 export const valueOf = (key: string): ExpressionSpecification =>
 	['to-number', ['get', key]] as unknown as ExpressionSpecification;
 
@@ -257,17 +256,14 @@ export const presentOf = (key: string): ExpressionSpecification =>
 /** The value a hover over `feature` reports, or null for "nothing painted here".
  *
  *  It reads the attribute `valueOf` paints from, so the tooltip can never
- *  disagree with the colour under the cursor. Null also covers what the paint
- *  does not claim: values below `hideBelowValue`. */
+ *  disagree with the colour under the cursor. */
 export function hoverValue(
 	feature: { properties?: unknown } | undefined,
-	key: string,
-	{ hideBelowValue = null }: { hideBelowValue?: number | null } = {}
+	key: string
 ): number | null {
 	if (!feature) return null;
 	const raw = (feature.properties as Record<string, unknown> | null | undefined)?.[key];
-	if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
-	return hideBelowValue != null && raw < hideBelowValue ? null : raw;
+	return typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
 }
 
 /** The classed colour expression both choropleth paint builders share: a `step`

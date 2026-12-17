@@ -13,9 +13,7 @@ from ghsci.principal import acting_as, current_principal
 pytestmark = pytest.mark.unit
 
 
-@pytest.mark.parametrize(
-    "kind", ["pyramid", "tiles", "snapshot-geometry", "snapshot-results"]
-)
+@pytest.mark.parametrize("kind", ["tiles", "snapshot-geometry", "snapshot-results"])
 @pytest.mark.parametrize("principal", ["project-owner", None])
 @pytest.mark.parametrize("fails", [False, True])
 def test_artifact_threads_bind_only_the_dispatch_identity(
@@ -41,7 +39,6 @@ def test_artifact_threads_bind_only_the_dispatch_identity(
         credits.append(current_principal())
         return []
 
-    monkeypatch.setattr("ghsci.spatial.grid_pyramid.ensure_grid_pyramid", materialize)
     monkeypatch.setattr("ghsci.spatial.pmtiles.materialize_pmtiles", materialize)
     monkeypatch.setattr(
         "ghsci.spatial.snapshots.materialize_generation_snapshots", materialize
@@ -57,10 +54,8 @@ def test_artifact_threads_bind_only_the_dispatch_identity(
     with acting_as(principal):
         token = transaction.set("caller-connection")
         try:
-            if kind == "pyramid":
-                thread = publisher._start_pyramid()
-            elif kind == "tiles":
-                thread = publisher._start_tiles("generation", tmp_path, ())
+            if kind == "tiles":
+                thread = publisher._start_tiles("generation", tmp_path)
             else:
                 thread = publisher._start_snapshot(
                     "generation", tmp_path, kind.removeprefix("snapshot-")

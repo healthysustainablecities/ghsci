@@ -13,7 +13,7 @@ features.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -38,6 +38,7 @@ from ghsci.storage.scenario_overlay import (
     apply_observation_overlay,
     paginate_overlaid_rows,
 )
+from ghsci_server.storage_postgres._bulk import insert_rows, windows
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._parquet_stream import stream_query_to_parquet
 from ghsci_server.storage_postgres._partitions import analyze_project_partition
@@ -54,6 +55,40 @@ from ghsci_server.storage_postgres.input_generation import (
     observation_term,
     read_generation,
 )
+
+#: ``observation``'s columns as ``insert_rows`` writes them.
+OBSERVATION_COLUMNS = (
+    ("id", "uuid"),
+    ("project_id", "uuid"),
+    ("feature_id", "uuid"),
+    ("source_id", "uuid"),
+    ("ingestion_run_id", "uuid"),
+    ("attribute_key", "text"),
+    ("value_type", "value_type"),
+    ("value_numeric", "double precision"),
+    ("value_text", "text"),
+    ("value_json", "jsonb"),
+    ("unit", "text"),
+    ("quality_flag", "quality_flag"),
+    ("confidence", "double precision"),
+    ("valid_from", "timestamptz"),
+    ("valid_to", "timestamptz"),
+    ("is_current", "boolean"),
+    ("created_at", "timestamptz"),
+)
+
+
+def insert_lineage(
+    conn: Any, project_id: Any, lineage: Iterable[tuple[str, dict[str, Any]]]
+) -> None:
+    """``(observation_id, lineage_json)`` pairs into ``observation_lineage``."""
+    insert_rows(
+        conn,
+        "observation_lineage",
+        (("observation_id", "uuid"), ("project_id", "uuid"), ("lineage_json", "jsonb")),
+        ((oid, project_id, Jsonb(payload)) for oid, payload in lineage),
+    )
+
 
 #: The observation row WITHOUT provenance. `lineage_json` moved to
 #: `observation_lineage` in migration 0010 — it was 64% of the row and the value
@@ -156,60 +191,65 @@ class PostgresObservationRepository:
                 )
         return [kept.get(i) or new_ids[i] for i in range(len(writes))]
 
-    def list_observations_by_ids(self, ids: Sequence[str]) -> list[ObservationRow]:
-        if not ids:
-            return []
-        with self._connections.connection() as conn, dict_cursor(conn) as cur:
-            cur.execute(
-                f"SELECT {_COLUMNS} FROM observation o {_LINEAGE_JOIN} "  # noqa: S608 - constant columns
-                "WHERE o.project_id = %s AND o.id = ANY(%s)",
-                (self._project_id, list(ids)),
-            )
-            by_id = {str(d["id"]): d for d in cur.fetchall()}
-        return [_row(by_id[i]) for i in ids]
-
     def _current_identical(
         self, conn: Any, writes: list[ObservationWrite]
     ) -> dict[int, str]:
         """Write index -> id of the current observation that already says
         exactly what the write says: value, type, unit, flag, confidence,
         source and lineage."""
-        rows = conn.execute(
-            "SELECT u.idx, o.id FROM unnest(%s::uuid[], %s::text[], %s::uuid[], "
-            "%s::value_type[], %s::double precision[], %s::text[], %s::jsonb[], "
-            "%s::text[], %s::quality_flag[], %s::double precision[], %s::jsonb[]) "
-            "WITH ORDINALITY AS u(feature_id, attribute_key, source_id, value_type, "
-            "value_numeric, value_text, value_json, unit, quality_flag, confidence, "
-            "lineage_json, idx) "
-            "JOIN observation o ON o.project_id = %s AND o.is_current "
-            "AND o.feature_id = u.feature_id AND o.attribute_key = u.attribute_key "
-            "LEFT JOIN observation_lineage l "
-            "ON l.project_id = o.project_id AND l.observation_id = o.id "
-            "WHERE o.source_id = u.source_id AND o.value_type = u.value_type "
-            "AND o.value_numeric IS NOT DISTINCT FROM u.value_numeric "
-            "AND o.value_text IS NOT DISTINCT FROM u.value_text "
-            "AND o.value_json IS NOT DISTINCT FROM u.value_json "
-            "AND o.unit IS NOT DISTINCT FROM u.unit "
-            "AND o.quality_flag IS NOT DISTINCT FROM u.quality_flag "
-            "AND o.confidence IS NOT DISTINCT FROM u.confidence "
-            "AND coalesce(l.lineage_json, '{}'::jsonb) "
-            "  = coalesce(u.lineage_json, '{}'::jsonb)",
-            (
-                [str(w.feature_id) for w in writes],
-                [w.attribute_key for w in writes],
-                [str(w.source_id) for w in writes],
-                [w.value_type for w in writes],
-                [w.value_numeric for w in writes],
-                [w.value_text for w in writes],
-                [None if w.value_json is None else Jsonb(w.value_json) for w in writes],
-                [w.unit for w in writes],
-                [w.quality_flag for w in writes],
-                [w.confidence for w in writes],
-                [Jsonb(w.lineage_json or {}) for w in writes],
-                self._project_id,
-            ),
-        ).fetchall()
-        return {int(idx) - 1: str(oid) for idx, oid in rows}
+        found: dict[int, str] = {}
+        for start, window in windows(writes):
+            rows = conn.execute(
+                "SELECT u.idx, o.id FROM unnest(%s::uuid[], %s::text[], %s::uuid[], "
+                "%s::value_type[], %s::double precision[], %s::text[], %s::jsonb[], "
+                "%s::text[], %s::quality_flag[], %s::double precision[], %s::jsonb[]) "
+                "WITH ORDINALITY AS u(feature_id, attribute_key, source_id, value_type, "
+                "value_numeric, value_text, value_json, unit, quality_flag, confidence, "
+                "lineage_json, idx) "
+                "JOIN observation o ON o.project_id = %s AND o.is_current "
+                "AND o.feature_id = u.feature_id AND o.attribute_key = u.attribute_key "
+                "LEFT JOIN observation_lineage l "
+                "ON l.project_id = o.project_id AND l.observation_id = o.id "
+                "WHERE o.source_id = u.source_id AND o.value_type = u.value_type "
+                "AND o.value_numeric IS NOT DISTINCT FROM u.value_numeric "
+                "AND o.value_text IS NOT DISTINCT FROM u.value_text "
+                "AND o.value_json IS NOT DISTINCT FROM u.value_json "
+                "AND o.unit IS NOT DISTINCT FROM u.unit "
+                "AND o.quality_flag IS NOT DISTINCT FROM u.quality_flag "
+                "AND o.confidence IS NOT DISTINCT FROM u.confidence "
+                "AND coalesce(l.lineage_json, '{}'::jsonb) "
+                "  = coalesce(u.lineage_json, '{}'::jsonb)",
+                (
+                    [str(w.feature_id) for w in window],
+                    [w.attribute_key for w in window],
+                    [str(w.source_id) for w in window],
+                    [w.value_type for w in window],
+                    [w.value_numeric for w in window],
+                    [w.value_text for w in window],
+                    [
+                        None if w.value_json is None else Jsonb(w.value_json)
+                        for w in window
+                    ],
+                    [w.unit for w in window],
+                    [w.quality_flag for w in window],
+                    [w.confidence for w in window],
+                    [Jsonb(w.lineage_json or {}) for w in window],
+                    self._project_id,
+                ),
+            ).fetchall()
+            found.update({start + int(idx) - 1: str(oid) for idx, oid in rows})
+        return found
+
+    def count_current_for_retired_features(self) -> int:
+        with self._connections.connection() as conn:
+            row = conn.execute(
+                "SELECT count(*) FROM observation o "
+                "JOIN feature f ON f.project_id = o.project_id "
+                "  AND f.id = o.feature_id "
+                "WHERE o.project_id = %s AND o.is_current AND NOT f.is_current",
+                (self._project_id,),
+            ).fetchone()
+        return int(row[0]) if row else 0
 
     def retire_current_for_retired_features(self) -> int:
         """Retire current observations whose feature is no longer current.
@@ -298,15 +338,12 @@ class PostgresObservationRepository:
         scenario_id: ScenarioId | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-        feature_ids: Collection[FeatureId] | None = None,
     ) -> list[ObservationRow]:
         if attribute_key is None and scenario_id is not None:
             raise ValueError(
                 "attribute_key=None is baseline-only: a scenario overlay is "
                 "defined per attribute"
             )
-        if feature_ids is not None and not feature_ids:
-            return []
         params: list[Any] = [self._project_id, feature_type_slug]
         sql = (
             f"SELECT {_O_COLUMNS} FROM observation o "  # noqa: S608 - constant columns
@@ -318,9 +355,6 @@ class PostgresObservationRepository:
         if attribute_key is not None:
             sql += " AND o.attribute_key = %s"
             params.append(attribute_key)
-        if feature_ids is not None:
-            sql += " AND o.feature_id = ANY(%s::uuid[])"
-            params.append(list(feature_ids))
         if scenario_id is None and cursor is not None:
             sql += (
                 " AND (o.created_at, o.id) > (SELECT created_at, id FROM observation "
@@ -342,7 +376,6 @@ class PostgresObservationRepository:
                 scenarios=self._scenarios,
                 scenario_id=scenario_id,
                 attribute_key=attribute_key,
-                feature_ids=feature_ids,
             )
             rows = paginate_overlaid_rows(rows, cursor=cursor, limit=limit)
         return rows
@@ -443,41 +476,34 @@ class PostgresObservationRepository:
         writes: list[ObservationWrite],
         now: datetime,
     ) -> None:
-        """One statement over unnested arrays — the counterpart to the baseline's
-        Arrow registration, which replaced a per-row bind that cost 23.7 s on a
-        290k-observation apply."""
-        conn.execute(
-            "INSERT INTO observation (id, project_id, feature_id, source_id, "
-            "ingestion_run_id, attribute_key, value_type, value_numeric, "
-            "value_text, value_json, unit, quality_flag, confidence, "
-            "valid_from, valid_to, is_current, created_at) "
-            "SELECT u.id, %s, u.feature_id, u.source_id, u.ingestion_run_id, "
-            "u.attribute_key, u.value_type, u.value_numeric, u.value_text, "
-            "u.value_json, u.unit, u.quality_flag, u.confidence, "
-            "u.valid_from, NULL, true, %s "
-            "FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[], %s::text[], "
-            "%s::value_type[], %s::double precision[], %s::text[], %s::jsonb[], "
-            "%s::text[], %s::quality_flag[], %s::double precision[], %s::jsonb[], "
-            "%s::timestamptz[]) AS u(id, feature_id, source_id, ingestion_run_id, "
-            "attribute_key, value_type, value_numeric, value_text, value_json, unit, "
-            "quality_flag, confidence, lineage_json, valid_from)",
+        """Streamed through ``insert_rows`` (COPY, windowed): one statement over
+        the whole batch overran PostgreSQL's 1 GB message limit on a city-sized
+        grid."""
+        insert_rows(
+            conn,
+            "observation",
+            OBSERVATION_COLUMNS,
             (
-                self._project_id,
-                now,
-                new_ids,
-                [str(w.feature_id) for w in writes],
-                [str(w.source_id) for w in writes],
-                [str(w.ingestion_run_id) for w in writes],
-                [w.attribute_key for w in writes],
-                [w.value_type for w in writes],
-                [w.value_numeric for w in writes],
-                [w.value_text for w in writes],
-                [None if w.value_json is None else Jsonb(w.value_json) for w in writes],
-                [w.unit for w in writes],
-                [w.quality_flag for w in writes],
-                [w.confidence for w in writes],
-                [Jsonb(w.lineage_json or {}) for w in writes],
-                [w.valid_from for w in writes],
+                (
+                    observation_id,
+                    self._project_id,
+                    str(w.feature_id),
+                    str(w.source_id),
+                    str(w.ingestion_run_id),
+                    w.attribute_key,
+                    w.value_type,
+                    w.value_numeric,
+                    w.value_text,
+                    None if w.value_json is None else Jsonb(w.value_json),
+                    w.unit,
+                    w.quality_flag,
+                    w.confidence,
+                    w.valid_from,
+                    None,
+                    True,
+                    now,
+                )
+                for observation_id, w in zip(new_ids, writes, strict=True)
             ),
         )
         # Before the first lineage row: its FK check plans against this
@@ -486,23 +512,15 @@ class PostgresObservationRepository:
         # Provenance lands in its satellite (migration 0010). Empty lineage is
         # not stored: the readers coalesce a missing row to `{}`, so writing one
         # would cost a row per observation to say nothing.
-        lineage = [
-            (observation_id, w.lineage_json)
-            for observation_id, w in zip(new_ids, writes, strict=True)
-            if w.lineage_json
-        ]
-        if lineage:
-            conn.execute(
-                "INSERT INTO observation_lineage "
-                "(observation_id, project_id, lineage_json) "
-                "SELECT u.id, %s, u.lineage_json "
-                "FROM unnest(%s::uuid[], %s::jsonb[]) AS u(id, lineage_json)",
-                (
-                    self._project_id,
-                    [observation_id for observation_id, _ in lineage],
-                    [Jsonb(payload) for _, payload in lineage],
-                ),
-            )
+        insert_lineage(
+            conn,
+            self._project_id,
+            (
+                (observation_id, w.lineage_json)
+                for observation_id, w in zip(new_ids, writes, strict=True)
+                if w.lineage_json
+            ),
+        )
 
     def export_current_observations_parquet(self, *, output_path: Path) -> None:
         """See the port. One server-side cursor streamed into parquet."""

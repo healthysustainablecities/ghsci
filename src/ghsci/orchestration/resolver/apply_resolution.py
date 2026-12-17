@@ -258,6 +258,7 @@ def planned_indicator_slugs(project_config: ProjectConfig) -> list[str]:
                 feature_type_slug == BENCHMARK_TYPE_SLUG
             )
         ),
+        grid_layers=SimpleNamespace(digest=lambda key: None),
     )
     args = _settings_only_args(project_config)
     return _resolve_schedulable_indicator_slugs(

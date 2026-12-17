@@ -187,11 +187,15 @@ def seed_completed_workflow(
 
 
 def publish_data_preparation(
-    plane: Any, project_id: str, *, workflow_status: str = "succeeded"
+    plane: Any,
+    project_id: str,
+    *,
+    workflow_status: str = "succeeded",
+    config_snapshot_id: str | None = None,
 ) -> str:
     """A data-preparation output published for ``project_id`` (current in
-    ``project_phase_state``), under a workflow left in ``workflow_status``; its
-    output id."""
+    ``project_phase_state``), under a workflow left in ``workflow_status`` that
+    built ``config_snapshot_id``; its output id."""
     from ghsci.storage.ids import ProjectId
     from ghsci.storage.interfaces.workflow import (
         PhaseOutputRow,
@@ -212,7 +216,7 @@ def publish_data_preparation(
             recompute_policy="if_changed",
             stop_after_phase=False,
             status=workflow_status,
-            config_snapshot_id=None,
+            config_snapshot_id=config_snapshot_id,
             workflow_definition_json={"phases": []},
             workflow_definition_hash="h",
             idempotency_key=None,

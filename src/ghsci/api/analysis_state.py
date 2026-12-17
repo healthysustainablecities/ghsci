@@ -483,6 +483,7 @@ class AnalysisStateService:
             project_id=project_key,
             scenario_key="",
             desired=desired,
+            lifecycle=self._backend.project_lifecycle,
         )
         stored = {
             state.phase_key: state for state in outputs.list_current(project_key, "")
@@ -526,6 +527,16 @@ class AnalysisStateService:
                 reasons = ["previous_run_failed"]
                 if state.input_fingerprint != fingerprint_for(desired, phase_key):
                     reasons.append("settings_changed")
+            elif state.input_fingerprint == fingerprint_for(desired, phase_key):
+                # Built from these very settings. A run that was to replace what is
+                # upstream marked it out of date and is still going, or stopped before
+                # it did; with any other cause, what it wrote is gone.
+                if not (state.invalidation_reason or "").startswith("upstream_"):
+                    reasons = [missing_reason]
+                elif active is not None:
+                    reasons = ["upstream_output_changed"]
+                else:
+                    reasons = ["previous_run_failed"]
             else:
                 reasons = ["settings_changed"]
                 if not revision_free:
@@ -565,9 +576,9 @@ class AnalysisStateService:
             # started and its indicator phase is still to come. The previous
             # results must not read as current or merely stale meanwhile. The
             # project database is readable again before the indicator phase is
-            # readied (1-6 s measured locally, longer while a large grid's block
-            # pyramid is joined), and a map that paints stale results showed the
-            # old choropleth there, between a blank one and the new one.
+            # readied (1-6 s measured locally), and a map that paints stale
+            # results showed the old choropleth there, between a blank one and
+            # the new one.
             replacing_indicators = status_of.get(_INDICATOR_PHASE) in (
                 "pending",
                 "blocked",
@@ -834,7 +845,7 @@ class AnalysisStateService:
         )
 
     def _has_results(self, project_id: ProjectId, config: ProjectConfig) -> bool | None:
-        """Whether any indicator result set is actually stored for ``config``.
+        """Whether any indicator result can be read for ``config``.
 
         Three answers, not two: ``None`` means the question could not be asked
         because another process owns the database. That is a different fact from
@@ -848,12 +859,11 @@ class AnalysisStateService:
         """
         try:
             project_backend = self._backend.open_project_backend(project_id)
-            return bool(
-                project_backend.indicator_result.current_succeeded_sets_by_slug(
-                    network_mode=config.street_network.profile,
-                    scenario_id=None,
-                )
+            sets = project_backend.indicator_result.current_succeeded_sets_by_slug(
+                network_mode=config.street_network.profile,
+                scenario_id=None,
             )
+            return bool(project_backend.grid_layers.readable(sets.values()))
         except (DbLockedError, DbConnectionClosedError, ProjectDbBusy):
             # Somebody else owns the project database — an apply worker, almost
             # always. We did not learn that there are no results; we learned we

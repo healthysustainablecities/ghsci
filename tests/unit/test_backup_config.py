@@ -11,6 +11,7 @@ shows on the night the backup does not run.
 
 from __future__ import annotations
 
+import configparser
 import importlib.util
 import os
 import re
@@ -126,6 +127,40 @@ def test_identity_streaming_off_needs_no_recipient_and_renders_no_litestream() -
         bc.render_litestream(s)
 
 
+def test_the_grid_files_are_copied_encrypted_from_the_data_folder() -> None:
+    conf = configparser.ConfigParser()
+    conf.read_string(
+        bc.render_rclone(
+            _settings(
+                GHSCI_BACKUP_DATA_DIR="/srv/data", GHSCI_BACKUP_S3_URI_STYLE="path"
+            )
+        )
+    )
+    assert conf["data"]["remote"] == "/srv/data/artifacts"
+    assert conf["store"]["endpoint"] == "https://s3.example.org"
+    assert conf["store"]["force_path_style"] == "true"
+    assert conf["grid"]["type"] == "crypt"
+    assert conf["grid"]["remote"] == "store:ghsci-backups/ghsci/grid"
+
+
+def test_the_grid_copy_takes_whole_layers_and_never_replaces_or_deletes() -> None:
+    command = re.search(r"^ExecStart=(.*)$", _unit("ghsci-grid-backup.service"), re.M)
+    assert command is not None
+    argv = command.group(1).split()
+    assert argv[:3] == [str(bc.WRAPPER), "/usr/bin/rclone", "copy"], "never sync"
+    assert f"--config={bc.RCLONE_CONF}" in argv and "--ignore-existing" in argv
+    # A layer being written is a hidden `.tmp` file beside the others. The map's
+    # records and masks go too: without them a restored map has no grid layer, and no
+    # project asks for the run that writes them. Its composites are the loaders'.
+    assert [a for a in argv if a.startswith("--include")] == [
+        "--include=/*/grid/*.tif",
+        "--include=/*/rasters/*.json",
+        "--include=/*/rasters/*.scope.tif",
+    ]
+    assert argv[-2:] == ["data:", "grid:"]
+    assert "OnCalendar=" in _unit("ghsci-grid-backup.timer")
+
+
 # --- what is rendered ---------------------------------------------------------------
 
 
@@ -162,6 +197,7 @@ def test_no_secret_is_ever_rendered_into_a_file() -> None:
             r"repo1-s3-key\s*=|repo1-s3-key-secret|cipher-pass\s*=", body
         ), path
         assert "access-key-id" not in body and "secret-access-key" not in body, path
+        assert not re.search(r"(access_key|password)", body), path
         assert "identities" not in body, path
 
 
@@ -205,13 +241,14 @@ def test_every_file_lands_where_its_reader_looks(tmp_path: Path) -> None:
     assert set(files) == {
         Path("/etc/ghsci-backup/pgbackrest.conf"),
         Path("/etc/ghsci-backup/litestream.yml"),
+        Path("/etc/ghsci-backup/rclone.conf"),
         Path("/etc/postgresql/18/main/conf.d/ghsci-archive.conf"),
         Path(
             "/etc/systemd/system/postgresql@18-main.service.d/ghsci-backup-credentials.conf"
         ),
     }
     written = bc.write_files(files, tmp_path)
-    assert len(written) == 4
+    assert len(written) == 5
     target = tmp_path / "etc/ghsci-backup/pgbackrest.conf"
     assert target.read_text() == files[Path("/etc/ghsci-backup/pgbackrest.conf")]
     assert oct(target.stat().st_mode & 0o777) == "0o644"
@@ -241,6 +278,7 @@ _BACKUP_UNITS = [
     "ghsci-pg-backup-incr.service",
     "ghsci-pg-archive-check.service",
     "ghsci-litestream.service",
+    "ghsci-grid-backup.service",
     "ghsci-restore-drill.service",
 ]
 
@@ -273,9 +311,13 @@ def test_the_wrapper_and_the_drop_in_name_the_same_credentials() -> None:
         assert name in wrapper, name
     dropin = bc.render_credentials_dropin(_settings())
     named = re.findall(r"^LoadCredential=([^:]+):", dropin, re.M)
-    assert sorted(named) == sorted(
-        n for n, (_, use) in bc.CREDENTIALS.items() if use == "write"
+    grid = re.findall(
+        r"^LoadCredential=([^:]+):", _unit("ghsci-grid-backup.service"), re.M
     )
+    # The grid copy runs as the app's user: it never gets the database's passphrase.
+    store = {"ghsci-backup-s3-key", "ghsci-backup-s3-secret"}
+    assert set(named) == store | {"ghsci-backup-cipher-pass"}
+    assert set(grid) == store | {"ghsci-backup-grid-pass"}
 
 
 def test_each_backup_unit_stamps_the_file_its_freshness_is_judged_by() -> None:
@@ -286,7 +328,9 @@ def test_each_backup_unit_stamps_the_file_its_freshness_is_judged_by() -> None:
             r"^ExecStartPost=/usr/bin/touch (\S+)$", _unit(unit), re.M
         )
     }
-    judged = {s for group in bc.STAMPS.values() for s in group if s.startswith("pg/")}
+    judged = {
+        s for group in bc.STAMPS.values() for s in group if not s.startswith("drills/")
+    }
     assert stamps == judged
 
 
@@ -302,6 +346,7 @@ def test_litestream_requires_the_same_volume_as_the_api() -> None:
         return re.findall(r"^RequiresMountsFor=(\S+)$", _unit(name), re.M)
 
     assert mounts("ghsci-litestream.service") == mounts("ghsci-api.service")
+    assert mounts("ghsci-grid-backup.service") == mounts("ghsci-api.service")
 
 
 # --- freshness ------------------------------------------------------------------------
@@ -332,6 +377,7 @@ def test_status_judges_each_kind_of_backup_against_its_thresholds(
     assert levels == {
         "recovery_point": "ok",
         "base_backup": "warn",
+        "grid_files": "page",  # never copied
         "restore_drill": "warn",  # never drilled: loud, not a page
     }
     stamp("pg/archive-check.ok", 3 * 3600)  # past twice the RPO
@@ -449,6 +495,66 @@ def test_a_litestream_restore_by_hand_carries_the_identity_as_a_credential(
     config = (tmp_path / "restore-config.yml").read_text()
     assert "${LITESTREAM_AGE_IDENTITY}" in config and "SECRET-" not in config
     assert not list((tmp_path / "run").iterdir()), "the restore config is removed"
+
+
+def test_the_wrapper_gives_rclone_the_passphrase_and_the_store_key(
+    tmp_path: Path,
+) -> None:
+    """The passphrase as rclone takes it, read from stdin and never from argv."""
+    rclone = tmp_path / "rclone"
+    rclone.write_text(
+        "#!/bin/bash\n"
+        'if [ "$1 $2" = "obscure -" ]; then read -r p; echo "obscured-$p"; exit; fi\n'
+        'echo "$* $RCLONE_CONFIG_GRID_PASSWORD $RCLONE_CONFIG_STORE_ACCESS_KEY_ID'
+        ' $RCLONE_CONFIG_STORE_SECRET_ACCESS_KEY"\n'
+    )
+    rclone.chmod(0o755)
+    for name in bc.CREDENTIALS:
+        (tmp_path / name).write_text(name)
+
+    def run() -> str:
+        return subprocess.run(
+            ["bash", str(_UNITS / "ghsci-with-backup-credentials.sh"), rclone, "copy"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env={"PATH": os.environ["PATH"], "CREDENTIALS_DIRECTORY": str(tmp_path)},
+        ).stdout
+
+    assert run().split() == [
+        "copy",
+        "obscured-ghsci-backup-grid-pass",
+        "ghsci-backup-s3-key",
+        "ghsci-backup-s3-secret",
+    ]
+    # With no passphrase, no password: rclone then refuses the encrypted remote.
+    (tmp_path / "ghsci-backup-grid-pass").write_text("\n")
+    assert "obscured" not in run()
+    (tmp_path / "ghsci-backup-grid-pass").unlink()
+    assert "obscured" not in run()
+
+
+def test_the_grid_files_are_restored_by_hand_as_the_service_user(
+    tmp_path: Path,
+) -> None:
+    rc, argv, out = _backup_run(tmp_path, "rclone", "copy", "grid:", "data:")
+    assert rc == 0, out
+    lines = argv.splitlines()
+    assert "User=ghsci" in lines and "SECRET-" not in argv
+    assert lines[-5:] == [
+        "/usr/bin/rclone",
+        f"--config={bc.RCLONE_CONF}",
+        "copy",
+        "grid:",
+        "data:",
+    ]
+    other = tmp_path / "other"
+    other.mkdir()
+    rc, argv, out = _backup_run(
+        other, "rclone", "copy", "grid:", "data:", missing="ghsci-backup-grid-pass"
+    )
+    assert rc != 0 and argv == ""
+    assert "ghsci-backup-grid-pass is missing" in out
 
 
 def test_a_missing_credential_is_named_before_anything_runs(tmp_path: Path) -> None:

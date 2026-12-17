@@ -41,10 +41,12 @@ and creates the same coupling the legacy conftest had.
 
 import logging  # noqa: E402
 import pathlib  # noqa: E402
-from collections.abc import Iterator  # noqa: E402
+from collections.abc import Callable, Iterator  # noqa: E402
 from typing import TYPE_CHECKING  # noqa: E402
 
 import pytest  # noqa: E402
+
+from ghsci.code_version import CODE_VERSION_ENV, code_version  # noqa: E402
 
 if TYPE_CHECKING:
     from ghsci.storage.sqlite.backend import SqliteControlPlane
@@ -283,3 +285,16 @@ def plane(tmp_path: pathlib.Path) -> Iterator["SqliteControlPlane"]:
         yield control
     finally:
         control.close()
+
+
+@pytest.fixture
+def release(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], None]]:
+    """Name the app's version: a server or an engine made after it is that version."""
+
+    def install(version: str) -> None:
+        monkeypatch.setenv(CODE_VERSION_ENV, version)
+        code_version.cache_clear()
+
+    yield install
+    monkeypatch.undo()
+    code_version.cache_clear()

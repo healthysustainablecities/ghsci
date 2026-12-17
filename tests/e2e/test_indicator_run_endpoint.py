@@ -17,7 +17,6 @@ IndicatorWorker all run for real against DuckDB.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -27,8 +26,8 @@ from fastapi.testclient import TestClient
 
 from ghsci.indicators.metrics import indicator_outputs
 from ghsci.settings.street_network import StreetNetworkConfig
-from ghsci.storage.ids import IngestionRunId, ProjectId
-from ghsci.storage.interfaces.observation import ObservationWrite
+from ghsci.storage.ids import ProjectId
+from tests._support.grid import LATTICE, write_layer
 from tests.e2e.conftest import (
     phase_of,
     run_workflow,
@@ -78,32 +77,14 @@ def _ingest(client: TestClient, pid: str, tmp_path: Path, **extra: Any) -> dict:
     return state
 
 
-def _seed_population_observations(
-    client: TestClient, pid: str, stub_state: dict[str, Any]
-) -> None:
-    """Attach ``population_total`` observations to the stub-ingested grid cells
-    so ``population_per_sqkm`` becomes schedulable — the stub loaders write
-    features only."""
-    backend = client.app.state.backend
-    pb = backend.open_project_backend(ProjectId(UUID(pid)))
-    cells = pb.feature.list_current_features(feature_type_slug="grid_cell")
-    assert cells, "stub ingest produced no grid cells"
-    src_id = stub_state["args"]["sources"]["grid_cells"]
-    run_id = IngestionRunId(uuid4())
-    pb.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=cell.id,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=100.0,
-                source_id=src_id,
-                ingestion_run_id=run_id,
-                valid_from=datetime.now(UTC),
-            )
-            for cell in cells
-        ]
-    )
+def seed_population(client: TestClient, pid: str) -> None:
+    """Give the stub-ingested squares their population, so ``population_per_sqkm``
+    becomes schedulable: the stub loaders write features only."""
+    pb = client.app.state.backend.open_project_backend(ProjectId(UUID(pid)))
+    squares = pb.feature.list_current_feature_ids(feature_type_slug="grid_cell")
+    assert squares, "stub ingest produced no grid cells"
+    pb.grid_layers.record_grid(LATTICE)
+    write_layer(pb, "population_total", dict.fromkeys(squares, 100.0))
 
 
 def test_indicators_before_any_ingest_are_refused(
@@ -202,7 +183,7 @@ def test_indicators_compute_against_a_prior_ingest(
         "the ingest phase scheduled indicator work"
     )
 
-    _seed_population_observations(workflow_client, pid, stub_apply_chain)
+    seed_population(workflow_client, pid)
     state = run_workflow(workflow_client, pid, **_INDICATORS)
 
     assert state["status"] == "succeeded", state
@@ -222,7 +203,7 @@ def test_an_indicator_phase_finishes_with_nobody_watching(
     started it."""
     pid = str(uuid4())
     _ingest(workflow_client, pid, tmp_path)
-    _seed_population_observations(workflow_client, pid, stub_apply_chain)
+    seed_population(workflow_client, pid)
 
     accepted, created = start_workflow(workflow_client, pid, **_INDICATORS)
     assert accepted == 202, created
@@ -286,7 +267,7 @@ def test_the_indicator_listing_reflects_what_was_computed(
     the slug a phase produced and carries its result_set_id."""
     pid = str(uuid4())
     _ingest(workflow_client, pid, tmp_path)
-    _seed_population_observations(workflow_client, pid, stub_apply_chain)
+    seed_population(workflow_client, pid)
 
     before = workflow_client.get(f"/api/v1/projects/{pid}/indicators").json()
     assert before["ingested"] is True
@@ -343,7 +324,7 @@ def test_the_indicator_listing_stays_readable_mid_phase(
     """
     pid = str(uuid4())
     _ingest(workflow_client, pid, tmp_path)
-    _seed_population_observations(workflow_client, pid, stub_apply_chain)
+    seed_population(workflow_client, pid)
 
     accepted, created = start_workflow(workflow_client, pid, **_INDICATORS)
     assert accepted == 202, created

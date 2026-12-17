@@ -18,10 +18,15 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.api.layer_registry import MAX_TILE_ZOOM
-from ghsci.api.layers_service import build_layers_manifest
+from ghsci.api.layers_service import (
+    build_layers_manifest,
+    choropleth_values,
+    feature_collection,
+    served_manifest,
+)
 from ghsci.api.map_generation import MapGeneration
-from ghsci.spatial.pmtiles import PYRAMID_NATIVE_Z
+from ghsci.orchestration.rasters import composite_raster_key, rasters_dir
+from ghsci.spatial.layer_registry import LAYER_REGISTRY, MAX_TILE_ZOOM
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -29,8 +34,8 @@ from ghsci.storage.ids import (
     ProjectId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
-from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.grid import LATTICE, write_layer
 
 # A VALID unit-square polygon in EPSG:4326 — POLYGON((0 0,1 0,1 1,0 1,0 0)).
 # (The shared fixture constant elsewhere is a self-crossing ring that
@@ -88,6 +93,11 @@ def _write(
         ingestion_run_id=run_id,
         geometry_wkb_hex=_POLY_WKB_HEX,
         source_record_ref=ref,
+        attributes_json=(
+            {"row": 0, "col": int(ref.removeprefix("cell_"))}
+            if slug == "grid_cell"
+            else {}
+        ),
         valid_from=datetime.now(UTC),
     )
 
@@ -228,64 +238,44 @@ def test_scenario_geojson_matches_the_baseline_geometries(
 
 
 @pytest.mark.contract
-def test_geojson_include_observations_merges_choropleth_value(
-    project_backend: Any,
-) -> None:
-    """``include_observations`` joins each named observation's current numeric
-    value into the feature's ``properties`` (the choropleth data path). Cells
-    with no observation simply omit the key. DuckDB-only (geojson is native)."""
+def test_geojson_carries_the_choropleth_value(project_backend: Any) -> None:
+    """The layer's value of each cell is a property of its feature; a cell with none
+    omits it, as the frontend reads a missing value as "no data", not zero."""
     backend = project_backend
+    style = LAYER_REGISTRY["grid_cell"]
     _seed(backend)
-    grid = backend.feature.list_current_features(feature_type_slug="grid_cell")
-    src = _source(backend, slot="population", role="population")
-    # One cell gets a population value; the other deliberately gets none.
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=grid[0].id,
-                source_id=src,
-                ingestion_run_id=ingestion_run(project_backend),
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=1234.0,
-                unit="people",
-                valid_from=datetime.now(UTC),
-            )
-        ]
-    )
-    by_id = {
-        str(r.id): r
-        for r in backend.feature.list_current_features_geojson(
-            feature_type_slug="grid_cell",
-            include_observations=["population_total"],
-        )
+    rows = backend.feature.list_current_features_geojson(feature_type_slug="grid_cell")
+    assert choropleth_values(backend, style) is None
+    first, second = (r.id for r in rows)
+    backend.grid_layers.record_grid(LATTICE)
+    write_layer(backend, "population_total", {first: 1234.0, second: None})
+
+    values = choropleth_values(backend, style)
+    features = {
+        f["id"]: f["properties"]
+        for f in feature_collection(
+            rows, cap=2, attribute=style.choropleth_attribute, values=values
+        ).features
     }
-    assert by_id[str(grid[0].id)].properties["population_total"] == 1234.0
-    # The cell with no observation must not carry the key (frontend treats a
-    # missing value as "no data", not zero).
-    assert "population_total" not in by_id[str(grid[1].id)].properties
-    # Without include_observations the value is NOT merged (flat-fill default).
-    plain = backend.feature.list_current_features_geojson(feature_type_slug="grid_cell")
-    assert all("population_total" not in r.properties for r in plain)
+    assert features[str(first)]["population_total"] == 1234.0
+    assert "population_total" not in features[str(second)]
+    assert choropleth_values(backend, LAYER_REGISTRY["region"]) is None
 
 
 @pytest.mark.contract
-def test_build_layers_manifest_parity(project_backend: Any) -> None:
+def test_build_layers_manifest_parity(project_backend: Any, tmp_path: Path) -> None:
     backend = project_backend
     _seed(backend)
     manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
     by_slug = {entry.type_slug: entry for entry in manifest.layers}
     assert set(by_slug) == {"region", "grid_cell"}
-    assert by_slug["grid_cell"].transport == "geojson"
+    assert by_slug["grid_cell"].transport == "raster"
     assert by_slug["grid_cell"].count == 2
-    assert by_slug["grid_cell"].geojson_url is not None
     # Choropleth is a registry FACT (which attribute), not a server-computed scale:
     # grid_cell flags population_total regardless of seeded values; region is flat.
     # Classification (breaks/class-count/ramp) is owned by the frontend.
     assert by_slug["grid_cell"].choropleth_attribute == "population_total"
     assert by_slug["region"].choropleth_attribute is None
-    # No population observations seeded → no distribution summary (flat-fill fallback).
-    assert by_slug["grid_cell"].choropleth_stats is None
     # region present but does not by itself constitute "data".
     assert manifest.has_data is True
     # z-order: region (10) before grid_cell (20).
@@ -309,7 +299,7 @@ def _seed_raster_layer(backend: Any, *, slug: str, facts: dict[str, Any]) -> Non
 
 @pytest.mark.contract
 def test_manifest_lists_a_raster_layer_only_when_it_has_a_file(
-    project_backend: Any,
+    project_backend: Any, tmp_path: Path
 ) -> None:
     backend = project_backend
     _seed(backend)
@@ -320,8 +310,17 @@ def test_manifest_lists_a_raster_layer_only_when_it_has_a_file(
         facts={
             "path": "/layers/ab/ndvi.tif",
             "layer_key": "ab" * 32,
-            "bands": ["ndvi"],
+            "bands": ["ndvi_count", "ndvi"],
         },
+    )
+    linked = rasters_dir(tmp_path) / f"{composite_raster_key('ab' * 32, 2)}.tif"
+    linked.parent.mkdir(parents=True)
+    linked.write_bytes(b"")
+    # built, but its band never linked: still nothing to draw
+    _seed_raster_layer(
+        backend,
+        slug="s2_hot_season",
+        facts={"path": "/layers/cd/s2.tif", "layer_key": "cd" * 32, "bands": ["ndbi"]},
     )
     # found no scene: a feature, and nothing to draw
     _seed_raster_layer(
@@ -329,16 +328,18 @@ def test_manifest_lists_a_raster_layer_only_when_it_has_a_file(
         slug="landsat_hot_season",
         facts={"path": None, "layer_key": None, "reason": "no_scenes"},
     )
-    manifest = build_layers_manifest(backend, project_id=project_id)
+    manifest = served_manifest(
+        build_layers_manifest(backend, project_id=project_id), artifact_root=tmp_path
+    )
     by_slug = {entry.type_slug: entry for entry in manifest.layers}
     assert set(by_slug) == {"region", "grid_cell", "ndvi_year"}
     ndvi = by_slug["ndvi_year"]
     assert (ndvi.transport, ndvi.render_as) == ("raster", "raster")
     assert (ndvi.theme, ndvi.surface, ndvi.value_unit) == ("green_space", True, "ndvi")
     assert ndvi.default_visible is False
-    # the address names the file, so a rebuilt layer is a new address
+    # the TileJSON of the shown band's file: a rebuilt layer is a new address
     assert ndvi.raster_url == (
-        f"/api/v1/projects/{project_id}/layers/ndvi_year/raster?v={'ab' * 8}"
+        f"/api/v1/projects/{project_id}/rasters/{composite_raster_key('ab' * 32, 2)}.json"
     )
     assert ndvi.geojson_url is None and ndvi.tile_url_template is None
     # drawn under the cells, the lines and the points
@@ -374,7 +375,9 @@ def _seed_sample_point(backend: Any) -> None:
 
 
 @pytest.mark.contract
-def test_manifest_prefers_matching_pmtiles_generation(project_backend: Any) -> None:
+def test_manifest_prefers_matching_pmtiles_generation(
+    project_backend: Any, tmp_path: Path
+) -> None:
     backend = project_backend
     _seed_sample_point(backend)
     generation = MapGeneration(
@@ -416,10 +419,10 @@ def test_manifest_prefers_matching_pmtiles_generation(project_backend: Any) -> N
 
 @pytest.mark.contract
 def test_manifest_advertises_the_archive_revision_published_on_disk(
-    project_backend: Any,
+    project_backend: Any, tmp_path: Path
 ) -> None:
-    """A baked layer has one registered archive per revision, each describing
-    what IT carries; the manifest advertises the one the disk says is current.
+    """A layer has one registered archive per revision, each describing what
+    IT carries; the manifest advertises the one the disk says is current.
     (The registry is first-write-wins on the URI, so a single row rewritten in
     place kept describing its first build.)"""
     backend = project_backend
@@ -428,7 +431,7 @@ def test_manifest_advertises_the_archive_revision_published_on_disk(
         config_hash="a" * 64, apply_run_id=uuid4(), schema_version="b" * 12
     )
     first, second = "1" * 12, "2" * 12
-    for revision, baked in ((first, ["walkability"]), (second, ["greenspace"])):
+    for revision in (first, second):
         backend.file_asset.register_file_asset(
             source_id=None,
             ingestion_run_id=None,
@@ -439,10 +442,6 @@ def test_manifest_advertises_the_archive_revision_published_on_disk(
                 "type_slug": "sample_point",
                 "data_generation": generation.data_generation,
                 "revision": revision,
-                "baked_indicators": baked,
-                "bake_inputs": {
-                    "result_sets": {slug: [f"rs-{slug}"] for slug in baked}
-                },
                 "maxzoom": 14,
             },
         )
@@ -457,11 +456,10 @@ def test_manifest_advertises_the_archive_revision_published_on_disk(
         [layer] = manifest.layers
         return layer
 
-    for revision, baked in ((first, ["walkability"]), (second, ["greenspace"])):
+    for revision in (first, second):
         layer = advertised({"sample_point": revision})
         assert layer.pmtiles_url is not None
         assert layer.pmtiles_url.endswith(f"?v={generation.version}&r={revision}")
-        assert layer.baked_result_sets == {slug: [f"rs-{slug}"] for slug in baked}
 
     # Neither is a plain archive, and a manifest built without disk knowledge
     # does not guess a revision.
@@ -470,42 +468,70 @@ def test_manifest_advertises_the_archive_revision_published_on_disk(
 
 
 @pytest.mark.contract
-def test_manifest_advertises_the_pyramid_switch_for_tiled_grid(
-    project_backend: Any, monkeypatch: Any
+def test_grid_cell_has_no_vector_tile_url(
+    project_backend: Any, tmp_path: Path, monkeypatch: Any
 ) -> None:
-    """An mvt-transport grid_cell layer advertises ``native_min_zoom`` — below
-    it the tiles carry overview blocks, and the client legend says so. The
-    fixture crosses the geojson→mvt promotion threshold by lowering the knob
-    rather than seeding 15k features."""
+    """Population is a value raster at every size: no GeoJSON and no vector
+    tiles, even with enough cells to promote a GeoJSON layer to tiles (ADR
+    0027)."""
     from ghsci.api import layers_service
 
     backend = project_backend
-    feature_type = _register_type(backend, slug="grid_cell")
-    source = _source(backend, slot="grid", role="custom")
-    run = ingestion_run(backend)
-    backend.feature.bulk_insert_features(
-        [
-            _write(
-                ftype_id=feature_type,
-                slug="grid_cell",
-                src_id=source,
-                ref=f"cell-{i}",
-                run_id=run,
-            )
-            for i in range(2)
-        ]
-    )
-    # layers_service binds the knob by value at import; patch ITS name.
+    _seed(backend)
     monkeypatch.setattr(layers_service, "GEOJSON_MAX_FEATURES", 1)
 
     manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
-    by_slug = {entry.type_slug: entry for entry in manifest.layers}
-    assert by_slug["grid_cell"].transport == "mvt"
-    assert by_slug["grid_cell"].native_min_zoom == PYRAMID_NATIVE_Z
+    grid = {entry.type_slug: entry for entry in manifest.layers}["grid_cell"]
+    assert grid.transport == "raster"
+    assert grid.geojson_url is None
+    assert grid.tile_url_template is None
+    assert grid.pmtiles_url is None
+    assert grid.maxzoom is None
 
 
 @pytest.mark.contract
-def test_manifest_zoom_ceiling_without_an_archive(project_backend: Any) -> None:
+def test_an_archive_the_build_does_not_make_is_never_advertised(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """An indicator-only rerun reuses its generation directory, so a grid archive
+    an older build left there is still published on disk. The map reads archives
+    only for the layers the build makes; anything else would hand out a tile URL
+    that 404s."""
+    backend = project_backend
+    _seed(backend)
+    generation = MapGeneration(
+        config_hash="a" * 64, apply_run_id=uuid4(), schema_version="b" * 12
+    )
+    revision = "1" * 12
+    backend.file_asset.register_file_asset(
+        source_id=None,
+        ingestion_run_id=None,
+        zone="serving",
+        storage_uri=(Path("/tmp") / f"grid_cell.{revision}.pmtiles").as_uri(),
+        format="pmtiles",
+        metadata_json={
+            "type_slug": "grid_cell",
+            "data_generation": generation.data_generation,
+            "revision": revision,
+            "maxzoom": 14,
+        },
+    )
+
+    manifest = build_layers_manifest(
+        backend,
+        project_id=ProjectId(uuid4()),
+        generation=generation,
+        tile_revisions={"grid_cell": revision},
+    )
+    grid = {entry.type_slug: entry for entry in manifest.layers}["grid_cell"]
+    assert grid.pmtiles_url is None
+    assert grid.tile_url_template is None
+
+
+@pytest.mark.contract
+def test_manifest_zoom_ceiling_without_an_archive(
+    project_backend: Any, tmp_path: Path
+) -> None:
     """Layers served dynamically advertise the tile ROUTE's maximum, and a layer
     that is not tiled at all advertises none."""
     backend = project_backend
@@ -518,21 +544,11 @@ def test_manifest_zoom_ceiling_without_an_archive(project_backend: Any) -> None:
     assert by_slug["sample_point"].maxzoom == MAX_TILE_ZOOM
     assert by_slug["region"].transport == "geojson"
     assert by_slug["region"].maxzoom is None
-    # A pyramid layer is tiled at every size, even drawn as GeoJSON with no
-    # archive: the results surface reads it as tiles, from the dynamic route
-    # here, so it advertises that route's ceiling and the pyramid switch.
-    # sample_point is tiled but not pyramid-aggregated; region is not tiled.
-    assert by_slug["grid_cell"].transport == "geojson"
-    assert by_slug["grid_cell"].tile_url_template is not None
-    assert by_slug["grid_cell"].maxzoom == MAX_TILE_ZOOM
-    assert by_slug["grid_cell"].native_min_zoom == PYRAMID_NATIVE_Z
-    assert by_slug["sample_point"].native_min_zoom is None
-    assert by_slug["region"].native_min_zoom is None
 
 
 @pytest.mark.contract
 def test_manifest_states_no_ceiling_for_an_archive_missing_zoom_metadata(
-    project_backend: Any,
+    project_backend: Any, tmp_path: Path
 ) -> None:
     """An archive registered without a usable ``maxzoom`` yields ``None`` — the
     manifest never invents a ceiling. Guessing high hides nothing but requests
@@ -555,49 +571,13 @@ def test_manifest_states_no_ceiling_for_an_archive_missing_zoom_metadata(
     )
 
     manifest = build_layers_manifest(
-        backend, project_id=ProjectId(uuid4()), generation=generation
+        backend,
+        project_id=ProjectId(uuid4()),
+        generation=generation,
     )
     [layer] = manifest.layers
     assert layer.pmtiles_url is not None
     assert layer.maxzoom is None
-
-
-@pytest.mark.contract
-def test_manifest_choropleth_stats(project_backend: Any) -> None:
-    """With population observations, a choropleth layer carries a DATA distribution
-    summary (attribute + min/max + a monotonic percentile array) so the client can
-    classify globally — no server-side breaks. Backend-agnostic (list_current_values)."""
-    backend = project_backend
-    _seed(backend)
-    grid = backend.feature.list_current_features(feature_type_slug="grid_cell")
-    src = _source(backend, slot="population", role="population")
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=grid[i].id,
-                source_id=src,
-                ingestion_run_id=ingestion_run(project_backend),
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=value,
-                unit="people",
-                valid_from=datetime.now(UTC),
-            )
-            for i, value in enumerate((10.0, 200.0))
-        ]
-    )
-    manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
-    stats = {e.type_slug: e for e in manifest.layers}["grid_cell"].choropleth_stats
-    assert stats is not None
-    assert stats.attribute == "population_total"
-    assert stats.min == 10.0
-    assert stats.max == 200.0
-    # Evenly-spaced percentiles, bounded by min/max and monotonic non-decreasing.
-    assert stats.percentiles[0] == 10.0
-    assert stats.percentiles[-1] == 200.0
-    assert all(
-        b >= a for a, b in zip(stats.percentiles, stats.percentiles[1:], strict=False)
-    )
 
 
 @pytest.mark.contract
@@ -611,29 +591,6 @@ def test_read_layer_tile(project_backend: Any) -> None:
     # A far NW tile contains no feature → None (HTTP 204).
     empty = backend.feature.read_layer_tile(type_slug="grid_cell", z=5, x=0, y=0)
     assert empty is None
-    # Choropleth: include_observation bakes the value into the tile so the client
-    # colours by it. After seeding an observation, the key appears in the MVT.
-    grid = backend.feature.list_current_features(feature_type_slug="grid_cell")
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=grid[0].id,
-                source_id=_source(backend, slot="population", role="population"),
-                ingestion_run_id=ingestion_run(project_backend),
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=42.0,
-                unit="people",
-                valid_from=datetime.now(UTC),
-            )
-        ]
-    )
-    choro_tile = backend.feature.read_layer_tile(
-        type_slug="grid_cell", z=0, x=0, y=0, include_observation="population_total"
-    )
-    assert isinstance(choro_tile, bytes)
-    # The property key is encoded as a string in the MVT layer's key table.
-    assert b"population_total" in choro_tile
 
 
 @pytest.mark.contract
@@ -679,88 +636,3 @@ def test_read_layer_tile_network(project_backend: Any, tmp_path: Path) -> None:
     assert len(tile) > 0
     empty = backend.feature.read_layer_tile(type_slug="network", z=12, x=0, y=0)
     assert empty is None
-
-
-@pytest.mark.contract
-def test_a_dynamic_grid_tile_aggregates_below_its_native_zoom(
-    project_backend: Any,
-) -> None:
-    """The fallback owes the same bound the archive does.
-
-    Unbounded, this path serves every feature in the region: measured in
-    production while archives were missing, 36.7 MB and 11.7 s for one z8 grid
-    tile. Below ``PYRAMID_NATIVE_Z`` the tile now carries aggregated blocks —
-    the same representation ``export_layer_flatgeobuf`` builds for the archive,
-    so a map looks the same whichever path served it.
-    """
-    from ghsci.spatial.pmtiles import PYRAMID_NATIVE_Z
-
-    backend = project_backend
-    _seed(backend)
-
-    overview = backend.feature.read_layer_tile(type_slug="grid_cell", z=0, x=0, y=0)
-    native = backend.feature.read_layer_tile(
-        type_slug="grid_cell",
-        z=PYRAMID_NATIVE_Z,
-        x=(1 << PYRAMID_NATIVE_Z) // 2,
-        y=(1 << PYRAMID_NATIVE_Z) // 2,
-    )
-
-    assert isinstance(overview, bytes) and overview
-    # The native zoom is untouched by the pyramid — features stay individually
-    # addressable exactly where a user can inspect them.
-    assert native is None or isinstance(native, bytes)
-
-
-@pytest.mark.contract
-def test_an_aggregated_tile_of_disjoint_cells_uses_the_fast_dissolve(
-    project_backend: Any,
-) -> None:
-    """Adjacent-but-disjoint cells — the shape a real grid has.
-
-    Every other aggregate-tile test seeds COINCIDENT cells, which on Postgres
-    always trips ST_CoverageUnion's overlap error into the ST_Union fallback —
-    so the fast path's output had never met the ST_Transform that follows it,
-    and its dropped SRID (ST_CoverageUnion returns 0 where ST_Union preserves
-    the input's) shipped unseen and failed on the first real city. This seed
-    is a valid coverage, so the fast dissolve itself must produce the tile.
-    """
-    backend = project_backend
-    ftype, src, run = _seed_types_only(backend)
-    backend.feature.bulk_insert_features(
-        [
-            _feature_write_at(
-                ftype_id=ftype,
-                src_id=src,
-                run_id=run,
-                record_ref=f"cell-{index}",
-                x0=float(index),
-            )
-            for index in range(2)
-        ]
-    )
-
-    tile = backend.feature.read_layer_tile(type_slug="grid_cell", z=0, x=0, y=0)
-
-    assert isinstance(tile, bytes)
-    assert len(tile) > 0
-
-
-@pytest.mark.contract
-def test_an_aggregated_tile_still_carries_a_real_feature_id(
-    project_backend: Any,
-) -> None:
-    """Blocks keep one member's real id, so the client's feature-state value
-    join and hover keep resolving at overview zooms. A synthetic id would render
-    a choropleth that silently colours nothing."""
-    backend = project_backend
-    _seed(backend)
-    grid = backend.feature.list_current_features(feature_type_slug="grid_cell")
-    real_ids = {str(f.id).encode() for f in grid}
-
-    tile = backend.feature.read_layer_tile(type_slug="grid_cell", z=0, x=0, y=0)
-
-    assert isinstance(tile, bytes)
-    assert any(fid in tile for fid in real_ids), (
-        "no real feature id survived aggregation"
-    )

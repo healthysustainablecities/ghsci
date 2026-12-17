@@ -4,7 +4,7 @@
 
 .PHONY: help
 .PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e test-reports
-.PHONY: test-fast test-pre-merge test-all test-scaling test-perf test-perf-compare test-perf-certify test-perf-certify-compare test-perf-certify-apply
+.PHONY: test-fast test-pre-merge test-all test-scaling test-perf test-perf-compare test-perf-certify test-perf-certify-compare
 .PHONY: lint type-check install-dev py shell build-previews reset-data rebaseline clean-test-schemas
 .PHONY: build dev run stop mail-dev migration-checksums dump-openapi generate-api test-web-e2e check-api-port
 .PHONY: network-deployment-preflight network-recovery-drill network-deployment-gate
@@ -150,6 +150,12 @@ test-network:
 test-e2e:
 	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "e2e$(SLOW_FILTER)$(PIPELINE_FILTER)" tests/e2e $(PYTEST_ARGS)
 
+# Tiers 4 and 5 in one session, for CI: one Tier 5 test takes over eight minutes,
+# and in a session of its own the other workers wait for it. Tier 5 first, so that
+# it starts early.
+test-integration-e2e:
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "(e2e or integration) and not network$(SLOW_FILTER)$(PIPELINE_FILTER)" tests/e2e tests/integration $(PYTEST_ARGS)
+
 test-perf:
 	@mkdir -p reports/benchmarks
 	$(PY) -m pytest -q -m performance tests/perf \
@@ -183,7 +189,6 @@ endif
 CERT_SLUG ?= local_walkability
 CERT_OUTPUT ?= $(CERT_DIR)/$(CERT_SCALE)-$(CERT_BACKEND)-$(CERT_SLUG)-$(shell git rev-parse --short HEAD).json
 CERT_TRIALS ?= 3
-CERT_APPLY_SCALE ?= medium
 # improvement: certify one optimization (demands the class speedup; the SAME
 # commit fails, by design).  regression: gate an unrelated change (parity
 # passes, a slowdown does not).  CI wants regression.
@@ -193,11 +198,6 @@ test-perf-certify:
 	@mkdir -p $(CERT_DIR)
 	@test -f $(CERT_FIXTURE)$(if $(filter postgres,$(CERT_BACKEND)),.manifest.json) || $(PY) -m tests.perf.certify_indicator_execution prepare --backend $(CERT_BACKEND) --scale $(CERT_SCALE) --fixture $(CERT_FIXTURE)
 	$(PY) -m tests.perf.certify_indicator_execution run --fixture $(CERT_FIXTURE) --output $(CERT_OUTPUT) --trials $(CERT_TRIALS) --indicator-slug $(CERT_SLUG)
-
-# COPY-vs-unnest evidence for the columnar apply (bench only; adoption bar
-# is printed by `compare`). Fixture is deterministic in-process generation.
-test-perf-certify-apply:
-	$(PY) -m tests.perf.certify_columnar_apply run --scale $(CERT_APPLY_SCALE) --trials $(CERT_TRIALS) --output $(CERT_DIR)/apply-$(CERT_APPLY_SCALE)-$(shell git rev-parse --short HEAD).json
 
 test-perf-certify-compare:
 	$(PY) -m tests.perf.certify_indicator_execution compare $(BASELINE) $(CANDIDATE) --mode $(CERT_MODE)

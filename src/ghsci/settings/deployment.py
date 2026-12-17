@@ -1279,7 +1279,7 @@ class SpatialServingSettings(BaseModel):
     """Write per-generation GeoParquet snapshots for the analytics lane.
 
     On by default now that the cost is measured: ~0.5 s and ~8 MB per
-    generation for a 200k-cell city (`bench/bench_snapshots.py`), against
+    generation for a 200k-cell city, against
     batch reads that stop touching the transactional store entirely. Nothing
     in the request path reads a snapshot, so turning it off changes build time
     and disk, never serving."""

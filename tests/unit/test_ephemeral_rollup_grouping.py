@@ -1,10 +1,7 @@
-"""An intermediate's grid rollup is grouped with arrays, not a row per child.
+"""The mean of a result's values over their parents, grouped with arrays.
 
-``grouped_mean_of_values`` must return exactly what the row grouping it
-replaced returned: the same parents, in the same order, with the same doubles.
-The builtin ``sum`` is not order-free, so "the same doubles" means each
-parent's children summed in the intermediate's own order. The row grouping is
-kept below, verbatim, as the oracle."""
+``grouped_mean_of_values`` must return what grouping them one by one returns: the
+same parents, in the same order, each mean ``math.fsum`` over the count."""
 
 from __future__ import annotations
 
@@ -17,35 +14,30 @@ from uuid import UUID
 import pytest
 
 from ghsci.indicators._input_resolver import (
-    _EphemeralResultRow,
     _parent_index,
     grouped_mean_of_values,
 )
-from ghsci.indicators.builtins._kernels import grouped_mean
 
 pytestmark = pytest.mark.unit
 
 
-def _row_grouping(
+def _one_by_one(
     values: dict[Any, float | None], relationships: list[Any]
 ) -> dict[Any, float]:
-    """``_group_rows_by_parent`` + ``grouped_mean`` as the resolver ran them."""
-    rows = [_EphemeralResultRow(fid, value) for fid, value in values.items()]
     parent_by_child: dict[Any, Any] = {
         r.child_feature_id: r.parent_feature_id for r in relationships
     }
-    grouped: dict[Any, list[Any]] = {}
-    for row in rows:
-        parent_id = parent_by_child.get(row.feature_id)
-        if parent_id is None:
-            continue
-        grouped.setdefault(parent_id, []).append(row)
-    return {row.feature_id: row.value for row in grouped_mean(grouped)}
+    grouped: dict[Any, list[float]] = {}
+    for child, value in values.items():
+        if child in parent_by_child:
+            usable = grouped.setdefault(parent_by_child[child], [])
+            if value is not None and math.isfinite(value):
+                usable.append(value)
+    return {p: math.fsum(v) / len(v) for p, v in grouped.items() if v}
 
 
-# The builtin ``sum`` compensates ordinary rounding (Neumaier), so random
-# values almost never show their order. These do: summed in this order they
-# give 7.666666666666666, reversed or sorted either way 7.666666666666667.
+# The builtin ``sum`` gives another double in this order than reversed: a mean that
+# is not a correctly rounded sum differs on them.
 _ORDER_SENSITIVE = [7.0, 1e16, -1e16, 1 / 3, 1 / 3]
 
 
@@ -53,7 +45,7 @@ def _fixture(seed: int) -> tuple[dict[Any, float | None], list[Any]]:
     """Children in no particular order, some without an edge and some with
     two (the last wins); values null, NaN, infinite or finite; one parent whose
     children are all unusable, parents whose first child carries no value, and
-    one parent whose children sum to a different double in any other order."""
+    one parent whose children show the order they are summed in."""
     rng = random.Random(seed)
     parents = [UUID(int=rng.getrandbits(128)) for _ in range(150)]
     children = [UUID(int=rng.getrandbits(128)) for _ in range(4000)]
@@ -99,39 +91,16 @@ def _fixture(seed: int) -> tuple[dict[Any, float | None], list[Any]]:
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3])
-def test_array_grouping_returns_what_the_row_grouping_returned(seed: int) -> None:
+def test_array_grouping_returns_what_grouping_one_by_one_returns(seed: int) -> None:
     values, relationships = _fixture(seed)
     parents, parent_of_child = _parent_index(relationships)
 
-    expected = _row_grouping(values, relationships)
+    expected = _one_by_one(values, relationships)
     actual = grouped_mean_of_values(values, parents, parent_of_child)
 
     assert list(actual.items()) == list(expected.items())  # order and doubles
-
-
-def test_the_fixture_is_sensitive_to_summation_order() -> None:
-    """Otherwise a grouping that reorders children would pass the test above."""
-    values, relationships = _fixture(1)
-    parent_by_child = {r.child_feature_id: r.parent_feature_id for r in relationships}
-    by_parent: dict[Any, list[float]] = {}
-    for child, value in values.items():
-        if child in parent_by_child and value is not None and math.isfinite(value):
-            by_parent.setdefault(parent_by_child[child], []).append(value)
-    assert any(
-        sum(v) != sum(reversed(v)) and sum(v) != sum(sorted(v))
-        for v in by_parent.values()
-    )
-    # A parent whose first child has no usable value is still placed by that
-    # child, which changes the output order if the grouping filters too early.
-    first_child: dict[Any, Any] = {}
-    for child in values:
-        if child in parent_by_child:
-            first_child.setdefault(parent_by_child[child], child)
-    assert any(
-        values[child] is None or not math.isfinite(values[child])  # type: ignore[arg-type]
-        for parent, child in first_child.items()
-        if parent in by_parent
-    )
+    backwards = dict(reversed(values.items()))
+    assert grouped_mean_of_values(backwards, parents, parent_of_child) == actual
 
 
 def test_nothing_to_group() -> None:

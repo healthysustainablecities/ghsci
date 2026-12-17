@@ -25,15 +25,20 @@ from ghsci.api.analysis_state import (
 from ghsci.api.indicator_service import IndicatorListItem, build_indicator_list
 from ghsci.api.layers_service import (
     LayerManifestEntry,
-    LayersManifestResponse,
+    MaterializedLayersManifest,
     build_layers_manifest,
+    composite_unlisted,
     manifest_cache_miss,
+    raster_tilejson_url,
+    served_manifest,
 )
 from ghsci.api.map_generation import resolve_current_map_generation
+from ghsci.orchestration.rasters import grid_raster_keys, published_composites
 from ghsci.settings import ProjectConfig
 from ghsci.spatial.pmtiles import published_archives
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
+from ghsci.storage.interfaces.feature import block_rule
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.workflow.registry import PhaseRegistry
 
@@ -81,6 +86,9 @@ class WorkspaceIndicatorDescriptor(BaseModel):
     result_set_id: UUID
     completed_at: datetime | None = None
     network_mode: str
+    raster_url: str | None = None
+    """For a ``grid_cell`` result: the TileJSON of its value raster, present only
+    once its file is written (ADR 0027)."""
 
 
 class WorkspaceReportDescriptor(BaseModel):
@@ -209,21 +217,27 @@ def _layers(
 ) -> WorkspaceLayerArtifacts:
     generation = resolve_current_map_generation(control_plane, project_id)
     # The archives the generation really serves. The cache is keyed by
-    # generation, and a baked archive is republished under the SAME generation
-    # whenever its results are recomputed: this is what tells the two apart.
+    # generation, and archives land under it one layer at a time: this is what
+    # tells a complete manifest from a partial one.
     published = (
         published_archives(artifact_root / "tiles" / generation.data_generation)
         if generation is not None
         else None
     )
-    manifest: LayersManifestResponse | None = None
+    composites = published_composites(artifact_root)
+    manifest: MaterializedLayersManifest | None = None
+    news = False
     if generation is not None:
         cached = backend.project_layers_manifest.get(project_id)
-        if manifest_cache_miss(cached, generation, published) is None:
-            manifest = LayersManifestResponse.model_validate(cached)
+        if (
+            cached is not None
+            and manifest_cache_miss(cached, generation, published) is None
+        ):
+            manifest = MaterializedLayersManifest.model_validate(cached)
+            news = composite_unlisted(cached, composites)
 
     if (
-        manifest is None
+        (manifest is None or news)
         and generation is not None
         and project_backend_factory is not None
     ):
@@ -233,6 +247,7 @@ def _layers(
             generation=generation,
             data_state=component.status,
             tile_revisions=published,
+            composites=composites,
         )
         backend.project_layers_manifest.put(
             project_id=project_id,
@@ -249,12 +264,16 @@ def _layers(
         status=status,
         generation=generation.version if generation is not None else None,
         reason_codes=component.reason_codes,
-        items=manifest.layers if manifest is not None else [],
+        items=(
+            served_manifest(manifest, artifact_root=artifact_root).layers
+            if manifest is not None
+            else []
+        ),
     )
 
 
 def _indicator_descriptor(
-    item: IndicatorListItem, *, default_network_mode: str
+    item: IndicatorListItem, *, default_network_mode: str, raster_url: str | None
 ) -> WorkspaceIndicatorDescriptor:
     return WorkspaceIndicatorDescriptor.model_validate(
         item.model_dump(
@@ -272,7 +291,33 @@ def _indicator_descriptor(
                 "completed_at",
             }
         )
-        | {"network_mode": item.network_mode or default_network_mode}
+        | {
+            "network_mode": item.network_mode or default_network_mode,
+            "raster_url": raster_url,
+        }
+    )
+
+
+def _grid_raster_keys(
+    items: list[IndicatorListItem],
+    network_mode: str,
+    project_backend_factory: Callable[[], ProjectBackend] | None,
+) -> dict[UUID, str]:
+    """The raster key of each computed ``grid_cell`` result, its block rule read
+    off the catalog item: one read of what the keys share, none per item."""
+    rules = {
+        item.result_set_id: block_rule(item.unit, item.aggregation_method)
+        for item in items
+        if item.result_grain == "grid_cell" and item.result_set_id is not None
+    }
+    if not rules or project_backend_factory is None:
+        return {}
+    project_backend = project_backend_factory()
+    current = project_backend.indicator_result.current_succeeded_sets_by_slug(
+        network_mode=network_mode, scenario_id=None
+    )
+    return grid_raster_keys(
+        project_backend, [(s, rules[s.id]) for s in current.values() if s.id in rules]
     )
 
 
@@ -288,7 +333,7 @@ def build_workspace_manifest(
     """Compose one workspace response from existing authoritative projections.
 
     ``artifact_root`` is the project's serving-artifact directory, read only to
-    check which tile archives are published."""
+    check which tile archives and value rasters are published."""
     state = AnalysisStateService(backend, control_plane, registry).get_state(project_id)
     readiness = _readiness(control_plane, project_id, registry)
     indicators = build_indicator_list(
@@ -303,8 +348,21 @@ def build_workspace_manifest(
     # artifact status communicates ``updating``; failure never masquerades as
     # absence and never exposes the private partial build.
     computed = [item for item in indicators.items if item.computed]
+    raster_keys = _grid_raster_keys(
+        computed, indicators.network_mode, project_backend_factory
+    )
     descriptors = [
-        _indicator_descriptor(item, default_network_mode=indicators.network_mode)
+        _indicator_descriptor(
+            item,
+            default_network_mode=indicators.network_mode,
+            raster_url=raster_tilejson_url(
+                project_id,
+                artifact_root,
+                raster_keys.get(item.result_set_id)
+                if item.result_set_id is not None
+                else None,
+            ),
+        )
         for item in computed
     ]
     map_items = [item for item in descriptors if item.result_grain == "grid_cell"]

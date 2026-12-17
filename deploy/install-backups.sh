@@ -9,6 +9,7 @@
 #
 #   /etc/ghsci-backup/pgbackrest.conf
 #   /etc/ghsci-backup/litestream.yml            (unless IDENTITY_STREAM=off)
+#   /etc/ghsci-backup/rclone.conf
 #   /etc/postgresql/<v>/<cluster>/conf.d/ghsci-archive.conf
 #   /etc/systemd/system/postgresql@<v>-<cluster>.service.d/ghsci-backup-credentials.conf
 #
@@ -63,7 +64,8 @@ PG_CLUSTER="${PG_CLUSTER:-main}"
 
 say "checking the systemd credentials in $CREDSTORE"
 missing=""
-for name in ghsci-backup-s3-key ghsci-backup-s3-secret ghsci-backup-cipher-pass; do
+for name in ghsci-backup-s3-key ghsci-backup-s3-secret ghsci-backup-cipher-pass \
+	ghsci-backup-grid-pass; do
 	file="$CREDSTORE/$name"
 	if [ ! -s "$file" ]; then
 		missing="$missing $name"
@@ -93,6 +95,11 @@ if [ "$STREAM" = litestream ]; then
 	echo "    litestream $version"
 	[ "$version" = "v0.3.13" ] || echo "  !! litestream is $version, not the pinned v0.3.13. The rendered config and its age encryption are written for 0.3; check both before trusting replicas." >&2
 fi
+[ -x /usr/bin/rclone ] || die "rclone is not installed: sudo apt-get install rclone"
+# The wrapper gives rclone the passphrase on stdin, which an old rclone does not
+# read: it would encrypt with the password "-".
+[ "$(/usr/bin/rclone reveal "$(echo probe | /usr/bin/rclone obscure -)")" = probe ] \
+	|| die "this rclone does not read a password from stdin: install a newer one"
 
 say "installing $WRAPPER"
 run install -D -m 0755 -o root -g root "$HERE/systemd/ghsci-with-backup-credentials.sh" "$WRAPPER"

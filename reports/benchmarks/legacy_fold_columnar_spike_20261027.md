@@ -1,5 +1,7 @@
 # Legacy fold on NumPy + one numba kernel: spike S2-0 (2026-10-27)
 
+> Historical record (2026-10-27). The spike scripts it cites (`scripts/columnar_fold_spike*.py`) now live in git history only.
+
 ## Decision
 
 **GO.** A columnar engine reproduces the OSMnx/networkx fold (directed build, simplify, `to_undirected`, dead-end prune) **bit for

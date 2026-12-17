@@ -27,12 +27,14 @@ from ghsci.loaders.columnar import (
     ColumnarCuratedBatch,
     LiteRow,
     applied_feature_rows,
-    applied_observation_rows,
 )
 from ghsci.performance import task_performance_phase
 from ghsci.storage.errors import CycleDetectedError, PreconditionFailedError
 from ghsci.storage.ids import new_row_id
+from ghsci_server.storage_postgres import _bulk
+from ghsci_server.storage_postgres._bulk import insert_rows
 from ghsci_server.storage_postgres._partitions import analyze_project_partition
+from ghsci_server.storage_postgres.feature import FEATURE_COLUMNS
 from ghsci_server.storage_postgres.input_generation import (
     GenerationTerm,
     bump_generations,
@@ -40,11 +42,6 @@ from ghsci_server.storage_postgres.input_generation import (
     observation_term,
     relationship_term,
 )
-
-# Rows per bind. The baseline windows its Arrow buffers at the same size, for
-# the same reason: peak memory for the conversion-and-insert boundary should not
-# scale with the city.
-_WRITE_WINDOW = 100_000
 
 
 def apply_columnar_batch(
@@ -66,10 +63,6 @@ def apply_columnar_batch(
             dependent_terms = _retire_dependents_of_retired_features(
                 conn, project_id, retired_ids, now
             )
-        with task_performance_phase("persist_curated.observations"):
-            applied_obs, observations_changed = _apply_observations(
-                conn, project_id, batch, applied_ids, now
-            )
         with task_performance_phase("persist_curated.relationships"):
             applied_rels, relationships_changed = _apply_relationships(
                 project_backend, conn, project_id, batch, applied_ids, now
@@ -80,13 +73,6 @@ def apply_columnar_batch(
         terms: list[GenerationTerm] = list(dependent_terms)
         if features_changed:
             terms.append(feature_term(batch.features.type_slug))
-        if observations_changed:
-            assert batch.observations is not None
-            terms.append(
-                observation_term(
-                    batch.features.type_slug, batch.observations.attribute_key
-                )
-            )
         if relationships_changed:
             assert batch.relationships is not None
             terms.append(
@@ -98,7 +84,6 @@ def apply_columnar_batch(
 
     return {
         "features": applied_features,
-        "observations": applied_obs,
         "relationships": applied_rels,
     }
 
@@ -278,104 +263,35 @@ def _apply_features(
             (now, project_id, ftype, src, retire_refs),
         )
 
-    # COPY, not INSERT ... SELECT FROM unnest. Measured on the real 1,611,778
-    # London sample points, four paired rounds alternating with the unnest
-    # writer on a fresh clone each time: median 24.7% faster end to end
-    # (worst round 19.7%, every round positive, 35-59 s saved per round), with
-    # a byte-identical output digest in all eight runs. The saving is entirely
-    # this statement — the relationship write does not move, because it is
-    # bound by FK and index maintenance rather than transport.
-    #
-    # Not to be confused with the COPY prototype this project already
-    # REJECTED: that one staged into a temp table and then ran the original
-    # INSERT ... SELECT off it, paying for every row twice, and returned only
-    # 13.28%. The gain here is from writing straight into the target relation.
-    #
-    # Text format on purpose. Binary was measured too and is SLOWER here
-    # (11.9% vs 24.5% in the same harness): psycopg applies no cast rules in
-    # binary mode, so geometry needs an EWKB header rewrite and every id needs
-    # a real UUID object, and that per-row Python work costs more than the
-    # narrower wire format saves. `SRID=<srid>;<hex>` is PostGIS's own text
-    # input form, so the server parses it without a function call per row.
-    #
-    # Windowing is retained from the unnest path for the same reason it
-    # existed there: peak memory at the conversion boundary should not scale
-    # with the city.
-    #
-    # ...but ONLY when row-level security is inactive for this session, because
-    # PostgreSQL refuses outright: "COPY FROM not supported with row-level
-    # security. HINT: Use INSERT statements instead." The deployed application
-    # runs as the table owner, and RLS is ENABLEd rather than FORCEd, so the
-    # owner bypasses it and takes the fast path; the restricted runtime role
-    # keeps the unnest writer. Two paths here are a PostgreSQL limitation, not
-    # a preference — `analyze_project_partition` branches on the same predicate
-    # for the same reason. The fallback is the original, already-certified
-    # statement, so the restricted path is unchanged rather than newly written.
+    # COPY where allowed (see ``_bulk``: measured 24.7 % faster than the unnest
+    # insert on 1.6 M London sample points, byte-identical output). Text format:
+    # binary measured slower here (geometry needs an EWKB header rewrite and every
+    # id a UUID object). `SRID=<srid>;<hex>` is PostGIS's own text input form.
     srid = _layer_srid(conn, project_id, f.type_slug)
-    rls_active = bool(
-        conn.execute("SELECT row_security_active('feature'::regclass)").fetchone()[0]
-    )
-    for start in range(0, len(insert_pos), _WRITE_WINDOW):
-        window = insert_pos[start : start + _WRITE_WINDOW]
-        ids_window = insert_ids[start : start + _WRITE_WINDOW]
-        if rls_active:
-            # Batch-uniform values stay SQL scalars rather than becoming
-            # repeated array columns — the same economy the baseline makes.
-            conn.execute(
-                "INSERT INTO feature (id, project_id, feature_type_id, "
-                "type_slug, source_id, ingestion_run_id, geometry, name, "
-                "source_record_ref, attributes_json, valid_from, valid_to, "
-                "is_current, created_at) "
-                "SELECT u.id, %s, %s, %s, %s, %s, "
-                "ST_SetSRID(ST_GeomFromWKB(u.geometry), %s), %s, "
-                "u.ref, u.attributes, %s, NULL, true, %s "
-                "FROM unnest(%s::uuid[], %s::bytea[], %s::text[], %s::jsonb[]) "
-                "AS u(id, geometry, ref, attributes)",
-                (
-                    project_id,
-                    ftype,
-                    f.type_slug,
-                    src,
-                    run_id,
-                    srid,
-                    f.name,
-                    f.valid_from,
-                    now,
-                    ids_window,
-                    [f.geometry_wkb[i] for i in window],
-                    [refs[i] for i in window],
-                    [Jsonb(f.attributes_json[i] or {}) for i in window],
-                ),
+    insert_rows(
+        conn,
+        "feature",
+        FEATURE_COLUMNS,
+        (
+            (
+                row_id,
+                project_id,
+                ftype,
+                f.type_slug,
+                src,
+                run_id,
+                f"SRID={srid};{f.geometry_wkb[i].hex()}",
+                f.name,
+                refs[i],
+                Jsonb(f.attributes_json[i] or {}),
+                f.valid_from,
+                None,
+                True,
+                now,
             )
-            continue
-        with (
-            conn.cursor() as cur,
-            cur.copy(
-                "COPY feature (id, project_id, feature_type_id, type_slug, "
-                "source_id, ingestion_run_id, geometry, name, source_record_ref, "
-                "attributes_json, valid_from, valid_to, is_current, created_at) "
-                "FROM STDIN"
-            ) as copy,
-        ):
-            for row_id, i in zip(ids_window, window, strict=True):
-                copy.write_row(
-                    (
-                        row_id,
-                        project_id,
-                        ftype,
-                        f.type_slug,
-                        src,
-                        run_id,
-                        f"SRID={srid};{f.geometry_wkb[i].hex()}",
-                        f.name,
-                        refs[i],
-                        Jsonb(f.attributes_json[i] or {}),
-                        f.valid_from,
-                        None,
-                        True,
-                        now,
-                    )
-                )
+            for row_id, i in zip(insert_ids, insert_pos, strict=True)
+        ),
+    )
 
     if insert_pos:
         # Before the first row of any dependent table: their FK checks plan
@@ -386,132 +302,6 @@ def _apply_features(
     if batch.materialize_applied_rows:
         applied_rows = applied_feature_rows(f, applied_ids, now)
     return applied_ids, applied_rows, bool(insert_pos) or orphan_changed, retired_ids
-
-
-def _apply_observations(
-    conn: Any,
-    project_id: Any,
-    batch: ColumnarCuratedBatch,
-    applied_ids: list[str],
-    now: datetime,
-) -> tuple[list[LiteRow], bool]:
-    """Apply the batch's observations, writing only those that differ from the
-    current row. Returns the applied rows in batch order and whether anything
-    was written."""
-    o = batch.observations
-    if o is None or len(o) == 0:
-        return [], False
-    feature_ids = [applied_ids[int(i)] for i in o.feature_idx]
-    _validate_features_current(conn, project_id, feature_ids, entity="observation")
-
-    m = len(o)
-    kept = _current_identical_observations(conn, project_id, o, feature_ids)
-    changed = [i for i in range(m) if i not in kept]
-    new_ids = {i: str(new_row_id()) for i in changed}
-    if changed:
-        changed_features = [feature_ids[i] for i in changed]
-        # Retire the same-key current observations of the changed features in
-        # ONE statement. The row path chunks a 1000-id IN list; `= ANY` needs
-        # no chunk.
-        conn.execute(
-            "UPDATE observation SET valid_to = %s, is_current = false "
-            "WHERE project_id = %s AND is_current AND attribute_key = %s "
-            "AND feature_id = ANY(%s)",
-            (now, project_id, o.attribute_key, sorted(set(changed_features))),
-        )
-    for start in range(0, len(changed), _WRITE_WINDOW):
-        window = changed[start : start + _WRITE_WINDOW]
-        conn.execute(
-            "INSERT INTO observation (id, project_id, feature_id, source_id, "
-            "ingestion_run_id, attribute_key, value_type, value_numeric, "
-            "value_text, value_json, unit, quality_flag, confidence, "
-            "valid_from, valid_to, is_current, created_at) "
-            "SELECT u.id, %s, u.feature_id, %s, %s, %s, %s, u.value_numeric, "
-            "NULL, NULL, %s, u.quality_flag, NULL, %s, NULL, true, %s "
-            "FROM unnest(%s::uuid[], %s::uuid[], %s::double precision[], "
-            "%s::quality_flag[]) "
-            "AS u(id, feature_id, value_numeric, quality_flag)",
-            (
-                project_id,
-                str(o.source_id),
-                str(o.ingestion_run_id),
-                o.attribute_key,
-                o.value_type,
-                o.unit,
-                o.valid_from,
-                now,
-                [new_ids[i] for i in window],
-                [feature_ids[i] for i in window],
-                [o.value_numeric[i] for i in window],
-                [o.quality_flag[i] for i in window],
-            ),
-        )
-        if start == 0:
-            # Before the first lineage row: its FK check plans against this
-            # partition and must see it populated (analyze_project_partition).
-            analyze_project_partition(conn, project_id, "observation")
-        # Provenance to its satellite (migration 0010), windowed with its
-        # parent. Empty lineage is not stored — the readers coalesce a missing
-        # row to `{}`.
-        window_lineage = [
-            (new_ids[i], o.lineage_json[i]) for i in window if o.lineage_json[i]
-        ]
-        if window_lineage:
-            conn.execute(
-                "INSERT INTO observation_lineage "
-                "(observation_id, project_id, lineage_json) "
-                "SELECT u.id, %s, u.lineage_json "
-                "FROM unnest(%s::uuid[], %s::jsonb[]) AS u(id, lineage_json)",
-                (
-                    project_id,
-                    [oid for oid, _ in window_lineage],
-                    [Jsonb(payload) for _, payload in window_lineage],
-                ),
-            )
-    return applied_observation_rows(o, feature_ids, new_ids, kept, now), bool(changed)
-
-
-def _current_identical_observations(
-    conn: Any, project_id: Any, o: Any, feature_ids: list[str]
-) -> dict[int, tuple[str, Any, Any, Any]]:
-    """Batch index -> (id, ingestion_run_id, valid_from, created_at) of every
-    current observation that already says exactly what the batch says: value,
-    flag, unit, type, source and lineage. Rewriting one only re-stamped the run
-    that last derived it, with a new row and a new lineage row each time."""
-    kept: dict[int, tuple[str, Any, Any, Any]] = {}
-    for start in range(0, len(feature_ids), _WRITE_WINDOW):
-        stop = min(start + _WRITE_WINDOW, len(feature_ids))
-        for idx, oid, run_id, valid_from, created_at in conn.execute(
-            "SELECT u.idx, ob.id, ob.ingestion_run_id, ob.valid_from, ob.created_at "
-            "FROM unnest(%s::uuid[], %s::double precision[], %s::quality_flag[], "
-            "%s::jsonb[]) WITH ORDINALITY "
-            "AS u(feature_id, value_numeric, quality_flag, lineage_json, idx) "
-            "JOIN observation ob ON ob.project_id = %s AND ob.is_current "
-            "AND ob.attribute_key = %s AND ob.feature_id = u.feature_id "
-            "LEFT JOIN observation_lineage l "
-            "ON l.project_id = ob.project_id AND l.observation_id = ob.id "
-            "WHERE ob.source_id = %s AND ob.value_type = %s "
-            "AND ob.value_numeric IS NOT DISTINCT FROM u.value_numeric "
-            "AND ob.value_text IS NULL AND ob.value_json IS NULL "
-            "AND ob.unit IS NOT DISTINCT FROM %s "
-            "AND ob.quality_flag IS NOT DISTINCT FROM u.quality_flag "
-            "AND ob.confidence IS NULL "
-            "AND coalesce(l.lineage_json, '{}'::jsonb) "
-            "  = coalesce(u.lineage_json, '{}'::jsonb)",
-            (
-                feature_ids[start:stop],
-                [o.value_numeric[i] for i in range(start, stop)],
-                [o.quality_flag[i] for i in range(start, stop)],
-                [Jsonb(o.lineage_json[i] or {}) for i in range(start, stop)],
-                project_id,
-                o.attribute_key,
-                str(o.source_id),
-                o.value_type,
-                o.unit,
-            ),
-        ).fetchall():
-            kept[start + int(idx) - 1] = (str(oid), run_id, valid_from, created_at)
-    return kept
 
 
 def _apply_relationships(
@@ -610,8 +400,8 @@ def _apply_relationships(
     # millions of objects right after a bulk insert is the cost being avoided.
     new_ids = [str(new_row_id()) for _ in range(m)] if materialize else []
 
-    for start in range(0, m, _WRITE_WINDOW):
-        stop = min(start + _WRITE_WINDOW, m)
+    for start in range(0, m, _bulk.WRITE_WINDOW):
+        stop = min(start + _bulk.WRITE_WINDOW, m)
         id_expr = "u.id" if materialize else "gen_random_uuid()"
         conn.execute(
             "INSERT INTO feature_relationship (id, project_id, parent_feature_id, "  # noqa: S608 - id_expr is one of two literals
@@ -662,8 +452,8 @@ def _current_identical_edges(
     columnar path would write it. Found through the current-containment unique
     index on the child."""
     kept: dict[int, tuple[str, Any, Any, Any]] = {}
-    for start in range(0, len(children), _WRITE_WINDOW):
-        stop = min(start + _WRITE_WINDOW, len(children))
+    for start in range(0, len(children), _bulk.WRITE_WINDOW):
+        stop = min(start + _bulk.WRITE_WINDOW, len(children))
         for idx, rid, run_id, valid_from, created_at in conn.execute(
             "SELECT u.idx, rel.id, rel.derived_from_ingestion_run_id, "
             "rel.valid_from, rel.created_at "

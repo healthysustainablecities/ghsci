@@ -48,6 +48,7 @@ from ghsci.reports.context import ReportBasemap, ReportContext
 from ghsci.settings import ProjectConfig
 from ghsci.settings.deployment import ReportingSettings
 from ghsci.spatial._publish import durable_link, durable_replace, published_elsewhere
+from ghsci.storage.errors import GridLayerUnavailable
 from ghsci.storage.ids import IndicatorResultSetId, ReportRunId, RunId, TaskId
 from ghsci.storage.interfaces.report_run import ReportRun
 from ghsci.storage.interfaces.task import TaskWrite
@@ -263,11 +264,16 @@ class ReportPhase:
         from ghsci.reports.build import (
             build_context,
             large_green_spaces,
+            report_slugs,
             reports_by_areas,
             result_set_ids,
             results_methodology,
         )
-        from ghsci.spatial.snapshots import materialize_generation_snapshots
+        from ghsci.spatial.snapshots import (
+            RESULTS_NAME,
+            materialize_generation_snapshots,
+            result_name,
+        )
 
         # the layer files credited as the run's publisher credits them: what the
         # database names (no timetable, which no layer file holds)
@@ -285,6 +291,18 @@ class ReportPhase:
             )
         snapshot = open_generation_snapshot(self._artifact_root, self._generation)
         mode = self._project.street_network.profile
+        left_out = snapshot.manifest["files"][RESULTS_NAME].get("missing_layers", [])
+        missing = [
+            slug
+            for slug in sorted(report_slugs(by_areas=reports_by_areas(self._project)))
+            if result_name(slug, mode) in left_out
+        ]
+        if missing:
+            raise GridLayerUnavailable(
+                "the report needs results that cannot be read: "
+                f"{', '.join(missing)}. Run the analysis again",
+                context={"indicator_slugs": missing},
+            )
         sets = self._project_backend.indicator_result
         # what only a report by areas reads: a grid report's inputs stay as they are
         methodology = (

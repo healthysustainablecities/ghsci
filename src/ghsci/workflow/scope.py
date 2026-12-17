@@ -53,7 +53,8 @@ class PhaseState:
     available: bool
     # None when the phase has never published.
     stored_fingerprint: str | None = None
-    # Set when an upstream phase published a newer generation.
+    # Set when an upstream phase published a newer generation, or the phase's own
+    # output no longer stands.
     invalidated: bool = False
     # None when the desired fingerprint cannot be computed — an unavailable
     # phase, or one whose config subset is incomplete.

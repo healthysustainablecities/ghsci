@@ -66,7 +66,7 @@ from ghsci.loaders.types import (
     SourceSelectorHook,
 )
 from ghsci.performance import current_task_performance
-from ghsci.storage.curated_batch import LazyApplied
+from ghsci.storage.curated_batch import LazyApplied, layer_values
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -80,20 +80,19 @@ _log = logging.getLogger(__name__)
 # Observation and relationship digests ride in the manifest's digest map (no schema
 # change, so both storage engines get them): ``observation:<feature type>:<attribute
 # key>`` and ``relationship:<child feature type>:<kind>``. A key may itself contain
-# ":", so parse with ``split(":", 2)``.
+# ":", so parse with ``split(":", 2)``. ``grid_layer:<attribute key>`` is the digest
+# of a layer the step wrote, "" for one it left absent.
 _OBSERVATION_DIGEST_PREFIX = "observation:"
 _RELATIONSHIP_DIGEST_PREFIX = "relationship:"
+_GRID_LAYER_DIGEST_PREFIX = "grid_layer:"
 
 
 def _observation_pairs(batch: Any, columnar: bool) -> set[tuple[str, str]] | None:
     """``(feature type, attribute key)`` of every observation ``batch`` wrote or
-    retired, or ``None`` when a type cannot be resolved from the batch itself."""
+    retired, or ``None`` when a type cannot be resolved from the batch itself. A grid
+    layer is not one (``_grid_layer_digests``)."""
     if columnar:
-        return (
-            {(batch.features.type_slug, batch.observations.attribute_key)}
-            if batch.n_observations
-            else set()
-        )
+        return set()
     type_of = {f.id: f.type_slug for f in batch.features}
     pairs = set(batch.retired_observation_scopes)
     for observation in batch.observations:
@@ -163,10 +162,10 @@ def _output_identity(
 ) -> str | None:
     """What a loader stored, as its consumers' reuse keys read it: the digests
     of its output manifest (one per produced feature type, observation and
-    relationship scope), which move only when its stored rows do.
+    relationship scope, and grid layer), which move only when what it stored does.
 
     ``None`` when there is no such answer, and its consumers key on its run:
-    nothing was digested (no rows, or the manifest write failed), or it also
+    nothing was digested (an empty batch, or the manifest write failed), or it also
     wrote files its consumers read by path (osm's PBF and GeoParquet), which no
     digest describes."""
     if not digests or std_asset is not None or raw_asset is not None:
@@ -536,7 +535,7 @@ class LoaderRunner:
         t2 = time.perf_counter()
         applied = self._backend.apply_curated_write_batch(batch)
         t3 = time.perf_counter()
-        n_feat, n_obs, n_rel = _batch_counts(batch)
+        n_feat, n_obs, n_rel, n_layers = _batch_counts(batch)
         if recorder is not None:
             recorder.add_phase("derive_and_filter", max(0.0, (t1 - t0) - (p1 - p0)))
             recorder.add_phase("validate", t2 - t1)
@@ -544,6 +543,7 @@ class LoaderRunner:
             recorder.increment("features", n_feat)
             recorder.increment("observations", n_obs)
             recorder.increment("relationships", n_rel)
+            recorder.increment("grid_layers", n_layers)
             recorder.increment("reused_ingestion", int(reused))
         if os.environ.get("GHSCI_LOADER_TIMING"):
             print(  # noqa: T201 — env-gated dev diagnostic
@@ -553,7 +553,8 @@ class LoaderRunner:
                 f"apply={(t3 - t2):.1f}s "
                 f"feats={n_feat:,} "
                 f"obs={n_obs:,} "
-                f"rels={n_rel:,}",
+                f"rels={n_rel:,} "
+                f"layers={n_layers}",
                 flush=True,
             )
         return batch, applied, std_asset, raw_asset, t3
@@ -715,10 +716,10 @@ class LoaderRunner:
         raw_asset: Any,
     ) -> dict[str, str] | None:
         """Persist what this succeeded run produced (see migration 0011), and
-        return its digests (``None`` when the write failed).
+        return its digests (``None`` when the write failed, or a layer the batch wrote
+        cannot be read back).
 
-        The per-type feature digests and the per-(type, attribute) observation
-        digests are computed AFTER persist, so they describe exactly the
+        The digests are read AFTER persist, so they describe exactly the
         canonical state a later identical apply must find to trust the
         manifest."""
         try:
@@ -730,7 +731,7 @@ class LoaderRunner:
                 # is a batch-uniform scalar, not a column.
                 produced_types = [batch.features.type_slug]
                 n_features = batch.n_features
-                n_observations = batch.n_observations
+                n_observations = 0
                 n_relationships = batch.n_relationships
             else:
                 produced_types = sorted({f.type_slug for f in batch.features})
@@ -741,11 +742,10 @@ class LoaderRunner:
                 t: self._backend.feature.digest_current_features(feature_type_slug=t)
                 for t in produced_types
             }
-            # A canonical grid carries its population ONLY as observations on
-            # features whose ids and lineage do not change when the source does, so
-            # the feature digest alone cannot tell "same lattice, other source"
-            # apart. Without these a return to an earlier source (A -> B -> A)
-            # rehydrated B's observations under A's identity.
+            # The features' ids and lineage can stay when the source changes, so the
+            # feature digest alone cannot tell "same features, other source" apart.
+            # Without these, and the layers' below, a return to an earlier source
+            # (A -> B -> A) rehydrated B's values under A's identity.
             pairs = _observation_pairs(batch, isinstance(batch, _Col))
             if pairs is None:
                 # Written on features other loaders keep (greenness): the batch
@@ -771,6 +771,7 @@ class LoaderRunner:
                         relationship_kind=cast(Any, kind), child_type_slug=type_slug
                     )
                 )
+            digests |= self._grid_layer_digests(batch)
             self._backend.loader_manifest.commit_manifest(
                 LoaderOutputManifest(
                     ingestion_run_id=str(ingestion_run_id),
@@ -802,6 +803,23 @@ class LoaderRunner:
                 exc_info=True,
             )
             return None
+        return digests
+
+    def _grid_layer_digests(
+        self, batch: CuratedWriteBatch | ColumnarCuratedBatch
+    ) -> dict[str, str]:
+        """The store's digest of each layer ``batch`` wrote, "" for each it retired.
+        Raises when a written layer is not there."""
+        digests = {
+            f"{_GRID_LAYER_DIGEST_PREFIX}{key}": ""
+            for key in getattr(batch, "retired_grid_layers", ())
+        }
+        for layer in batch.grid_layers:
+            key = layer.attribute_key
+            digest = self._backend.grid_layers.digest(key)
+            if digest is None:
+                raise RuntimeError(f"the grid layer {key!r} was not stored")
+            digests[f"{_GRID_LAYER_DIGEST_PREFIX}{key}"] = digest
         return digests
 
     # Sole ``batch.features`` consumer downstream is the region bbox helper
@@ -1072,19 +1090,19 @@ class LoaderRunner:
                 [asset.path for asset in (std_asset, raw_asset) if asset is not None]
             )
 
-            # Reuse must reproduce what the upstream run produced — features AND
-            # observations. This used to hand downstream loaders a hardcoded
-            # ``"observations": []``, which is a lie the manifest itself
-            # contradicts (it records the count). A canonical grid carries its
-            # population ONLY as observations, so on every re-apply the
-            # sample-point loader saw no population at all and dropped 100% of
-            # origins. Attribute keys are not in the manifest, so list all
-            # observations of each produced type. Read only when a downstream
-            # loader asks (``LazyApplied``): the digests above already proved
-            # these rows are the ones the original run wrote.
+            # Reuse must give a downstream loader what the upstream run gave it:
+            # features AND grid layers (the sample-point loader needs the population
+            # on every re-apply). The layers are named by their digests. Read only
+            # when a downstream loader asks (``LazyApplied``): the digests above
+            # already proved these are the ones the original run wrote.
             produced = list(manifest.produced_feature_types)
             features = self._backend.feature
-            observations = self._backend.observation
+            layers = self._backend.grid_layers
+            layer_keys = [
+                key.removeprefix(_GRID_LAYER_DIGEST_PREFIX)
+                for key, digest in manifest.feature_digests.items()
+                if key.startswith(_GRID_LAYER_DIGEST_PREFIX) and digest
+            ]
             applied = LazyApplied(
                 {
                     "features": lambda: [
@@ -1094,19 +1112,13 @@ class LoaderRunner:
                             feature_type_slug=type_slug
                         )
                     ],
-                    "observations": lambda: [
-                        row
-                        for type_slug in produced
-                        for row in observations.list_current_observations(
-                            attribute_key=None, feature_type_slug=type_slug
-                        )
-                    ],
                     # ponytail: relationships are still fabricated as empty. The
                     # manifest records neither attribute keys nor relationship
                     # kinds, and the relationship repository lists by kind only.
                     # Record produced kinds in the manifest the day a downstream
                     # loader reads upstream relationships from ``applied``.
                     "relationships": list,
+                    "grid_layers": lambda: layer_values(layers, layer_keys),
                 }
             )
             batch_features: list[FeatureWrite] = []
@@ -1169,6 +1181,10 @@ class LoaderRunner:
                 current = self._backend.feature_relationship.digest_current_relationship_lineage(
                     relationship_kind=cast(Any, kind), child_type_slug=type_slug
                 )
+            elif key.startswith(_GRID_LAYER_DIGEST_PREFIX):
+                # A missing file is a mismatch, as a missing row is.
+                layer_key = key.removeprefix(_GRID_LAYER_DIGEST_PREFIX)
+                current = self._backend.grid_layers.digest(layer_key) or ""
             else:
                 type_slug = key
                 current = self._backend.feature.digest_current_features(
@@ -1299,11 +1315,11 @@ class LoaderRunner:
         from ghsci.loaders.columnar import batch_counts as _counts
         from ghsci.storage.errors import ExpectationSuiteFailed
 
-        n_feat, n_obs, n_rel = _counts(batch)
-        if not n_feat and not n_obs and not n_rel:
+        n_feat, n_obs, n_rel, n_layers = _counts(batch)
+        if not (n_feat or n_obs or n_rel or n_layers):
             _log.warning(
-                "loader %s produced an empty batch: no features, observations "
-                "or relationships",
+                "loader %s produced an empty batch: no features, observations, "
+                "relationships or grid layers",
                 spec.integration_role,
                 extra={
                     "event": "loader_empty_batch",

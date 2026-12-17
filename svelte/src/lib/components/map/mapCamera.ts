@@ -3,11 +3,11 @@ import type { LngLatBBox } from './bounds';
 
 export type MapBbox = LngLatBBox;
 
-const DEFAULT_FIT_OPTIONS: FitBoundsOptions = {
-	padding: 40,
-	maxZoom: 14,
-	animate: false
-};
+/** How a map frames its content: px of padding around it, and the closest zoom.
+ *  The e2e specs project a place to the page with these. */
+export const MAP_FIT = { padding: 40, maxZoom: 14 } as const;
+
+const DEFAULT_FIT_OPTIONS: FitBoundsOptions = { ...MAP_FIT, animate: false };
 
 export function isValidBbox(bbox: MapBbox | null | undefined): bbox is MapBbox {
 	if (!bbox) return false;

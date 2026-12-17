@@ -59,14 +59,28 @@ indicator-only rerun rewrites only values.
 **Each file records what it was written from**, as `identity` in its manifest
 entry: a layer file, its rows' input generations (`digest_current_features`,
 and the observation it carries) and its credits; `indicator_results.parquet`,
-the ids of the current baseline result sets (a set's rows never change once it
-succeeded, and the file names them); `scope.parquet`, the region, grid and
+the ids of the current baseline result sets (a set's values never change once it
+succeeded, and the file names them), unless a layer had to be left out; `scope.parquet`, the region, grid and
 containment edges. A pass does not write a file whose identity is unchanged:
 this generation's copy is kept, and another generation's is hard-linked in. So
 a data preparation that left a layer alone exports nothing for it, and the
 report phase's pass after the indicator run's own one writes nothing new.
 `observations.parquet` carries no identity (the store has none across every
 attribute) and is rewritten by each results pass.
+
+**`observations.parquet` holds the grid layers too.** A grid layer is a raster
+file in the store (ADR 0028); here its values are rows like any other. First
+come the store's rows, ordered by attribute key and feature id, then each layer,
+ordered by feature id, in a row group of its own. A square with no record has no
+row. A layer that is not available (its file is missing or damaged, or it is not of
+the current grid) is left out: the pass logs a warning, and the file's manifest
+entry lists its key in `missing_layers`, a field only such a file has. The next
+pass writes the layer once it is back. Any other error fails the pass.
+
+**`indicator_results.parquet` holds the results on the grid the same way:** the
+rows first, then each result's layer in a row group of its own. `missing_layers`
+names one that cannot be read as `slug (travel mode)`. The report phase fails if
+the report needs it.
 
 **The long tables are long, not pivoted**, because attribute keys and indicator
 slugs are open-ended. A wide file would need columns discovered at write time
@@ -163,15 +177,13 @@ ignore the join key.
 ## When it runs
 
 The materializer runs from the indicator-computation phase, on the same hooks
-and generation as the PMTiles build, and mirrors its ordering for the same
-reason:
+and generation as the PMTiles build, in two passes:
 
 - the **geometry** pass overlaps indicator compute on a background thread;
 - the **values** pass runs *after* the indicator join, where results are
   committed and current.
 
-Overlapping the values pass would publish the previous run's numbers — exactly
-the bug the baked-tile split already exists to prevent.
+Overlapping the values pass would publish the previous run's numbers.
 
 Failures are optional-task: logged, run unaffected. Nothing in the request path
 depends on a snapshot.
@@ -214,8 +226,7 @@ incomplete build must not be able to masquerade as an empty city.
 
 ## Measured
 
-`bench/bench_snapshots.py`, PostgreSQL 17.10 / PostGIS 3.5.6 and DuckDB 1.5.5,
-synthetic grid, one generation:
+PostgreSQL 17.10 / PostGIS 3.5.6 and DuckDB 1.5.5, synthetic grid, one generation:
 
 | Cells | Engine | Export (geometry + values) | Snapshot size | Store query | Snapshot query |
 |---|---|---|---|---|---|

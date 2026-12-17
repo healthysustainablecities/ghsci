@@ -7,13 +7,16 @@ promises here are about the artifact, not about one adapter's SQL.
 from __future__ import annotations
 
 import json
+import operator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+import pyarrow.parquet as pq
 import pytest
 
+from ghsci.analytics.snapshots import open_generation_snapshot
 from ghsci.catalog.attribution import credits_metadata, read_credits
 from ghsci.loaders.builtins.region import (
     REGION_BUFFERED_SOURCE_RECORD_REF,
@@ -40,6 +43,7 @@ from tests._support.backends import (
     open_backend,
     open_project,
 )
+from tests._support.grid import grid_source, write_grid, write_layer
 from tests._support.indicator_results import seed_grid_result_set
 
 _POLY_WKB_HEX = (
@@ -47,7 +51,7 @@ _POLY_WKB_HEX = (
     "0000000000000000000000000000F03F000000000000F03F00000000000000000000000000"
     "00F03F00000000000000000000000000000000"
 )
-_LAYERS = (SnapshotLayerSpec("grid_cell", include_observation="population_total"),)
+_LAYERS = (SnapshotLayerSpec("grid_cell", include_grid_layer="population_total"),)
 _GENERATION = "11111111-1111-1111-1111-111111111111"
 
 
@@ -58,54 +62,9 @@ def project_backend(request: Any, tmp_path: Path) -> Any:
 
 
 def _seed(backend: Any) -> None:
-    ftype = backend.feature_type.upsert_feature_type(
-        type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
-    )
-    source = backend.source_catalog.register_or_get_source(
-        slot_name="population",
-        provider="GHS-POP",
-        storage_type="raster",
-        integration_role="population",
-        loader="raster_grid_loader",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "GHS-POP",
-            "attribution": "© JRC",
-            "license": "CC-BY-4.0",
-            "citations": ["x"],
-        },
-    )
-    run = ingestion_run(backend)
-    features = backend.feature.bulk_insert_features(
-        [
-            FeatureWrite(
-                feature_type_id=ftype.id,
-                type_slug="grid_cell",
-                source_id=source.id,
-                ingestion_run_id=run,
-                geometry_wkb_hex=_POLY_WKB_HEX,
-                source_record_ref=f"cell-{index}",
-                valid_from=datetime.now(UTC),
-            )
-            for index in range(3)
-        ]
-    )
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=feature.id,
-                source_id=source.id,
-                ingestion_run_id=run,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=float(index),
-                unit="people",
-                valid_from=datetime.now(UTC),
-            )
-            for index, feature in enumerate(features)
-        ]
-    )
+    squares = write_grid(backend, {f"cell-{i}": (0, i) for i in range(3)})
+    people = dict(zip(squares.values(), (0.0, 1.0, 2.0), strict=True))
+    write_layer(backend, "population_total", people)
 
 
 def _build(backend: Any, root: Path, phase: str, **kwargs: Any) -> Any:
@@ -217,10 +176,14 @@ def test_each_layer_file_credits_the_generations_data(
         upstream_version="v1",
         citation={"title": "OSM", "attribution": "OSM", "license": "ODbL"},
     )
-    population = next(
-        s
-        for s in project_backend.source_catalog.list()
-        if s.integration_role == "population"
+    population = project_backend.source_catalog.register_or_get_source(
+        slot_name="population",
+        provider="WorldPop",
+        storage_type="raster",
+        integration_role="population",
+        loader="raster_grid_loader",
+        upstream_version="v1",
+        citation={"title": "P", "attribution": "P", "license": "CC-BY-4.0"},
     )
     run = project_backend.ingestion_run.start_ingestion_run(
         source_id=population.id,
@@ -420,7 +383,7 @@ def test_an_unchanged_file_is_kept_and_a_changed_one_rewritten(
 
     import pyarrow.parquet as pq
 
-    result_set, _ = seed_grid_result_set(project_backend, [1.0, 2.0])
+    result_set, _ = seed_grid_result_set(project_backend, [1.0, 2.0], [5.0, 6.0])
     # mode-less, like the sets of an indicator that reads no network
     project_backend.indicator_result.publish_generation(
         generation_id=IndicatorResultGenerationId(uuid4()),
@@ -492,6 +455,180 @@ def test_a_failed_pass_leaves_no_manifest(
     assert not (directory / MANIFEST_NAME).exists()
     # The staged temp is cleaned up rather than left to look like an artifact.
     assert not list(directory.glob(".*"))
+
+
+def _observe(backend: Any, key: str, values: dict[Any, float | None]) -> None:
+    """``values`` as observation rows, with the unit ``write_layer`` gives."""
+    backend.observation.write_current_observations(
+        [
+            ObservationWrite(
+                feature_id=feature_id,
+                source_id=grid_source(backend).id,
+                ingestion_run_id=ingestion_run(backend),
+                attribute_key=key,
+                value_type="numeric",
+                value_numeric=value,
+                quality_flag="null" if value is None else "ok",
+                unit="u",
+                valid_from=datetime.now(UTC),
+            )
+            for feature_id, value in values.items()
+        ]
+    )
+
+
+def _observations(root: Path) -> pq.ParquetFile:
+    return pq.ParquetFile(snapshots_root(root) / _GENERATION / OBSERVATIONS_NAME)
+
+
+@pytest.mark.integration
+def test_the_export_holds_the_rows_then_each_layer(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    squares = write_grid(project_backend, {"a": (0, 0), "b": (0, 1), "c": (1, 0)})
+    a, b, _ = squares.values()
+    region, _ = _seed_regions(project_backend)
+    _observe(project_backend, "green_share", {region.id: 0.4})
+    write_layer(project_backend, "ndvi_mean", {b: None, a: 1.5})
+    write_layer(project_backend, "green_share", {a: 0.1 + 0.2})
+    _build(project_backend, tmp_path, "results")
+
+    exported = _observations(tmp_path)
+
+    def row(feature_id: Any, key: str, value: float | None) -> dict[str, Any]:
+        return {
+            "feature_id": str(feature_id),
+            "attribute_key": key,
+            "value_type": "numeric",
+            "value_numeric": value,
+            "value_text": None,
+            "value_json": None,
+            "unit": "u",
+            "quality_flag": "null" if value is None else "ok",
+        }
+
+    by_id = operator.itemgetter("feature_id")
+    # the rows, then a row group per layer
+    groups = [
+        sorted(exported.read_row_group(i).to_pylist(), key=by_id)
+        for i in range(exported.num_row_groups)
+    ]
+    assert groups == [
+        [row(region.id, "green_share", 0.4)],
+        [row(a, "green_share", 0.1 + 0.2)],
+        sorted([row(a, "ndvi_mean", 1.5), row(b, "ndvi_mean", None)], key=by_id),
+    ]
+
+
+@pytest.mark.integration
+def test_a_grid_without_layers_exports_its_rows_alone(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    write_grid(project_backend, {"a": (0, 0)})
+    region, _ = _seed_regions(project_backend)
+    _observe(project_backend, "green_share", {region.id: 0.4})
+    _build(project_backend, tmp_path, "results")
+
+    rows = tmp_path / "rows.parquet"
+    project_backend.observation.export_current_observations_parquet(output_path=rows)
+    exported = snapshots_root(tmp_path) / _GENERATION / OBSERVATIONS_NAME
+    assert exported.read_bytes() == rows.read_bytes()
+
+
+def _exported(root: Path) -> tuple[set[str], dict[str, Any]]:
+    """The keys ``observations.parquet`` holds, and its manifest entry."""
+    directory = snapshots_root(root) / _GENERATION
+    keys = _observations(root).read(["attribute_key"]).column(0).to_pylist()
+    manifest = json.loads((directory / MANIFEST_NAME).read_text())
+    return set(keys), manifest["files"][OBSERVATIONS_NAME]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("lost", ["file", "content", "squares"])
+def test_a_layer_that_cannot_be_read_is_left_out_and_named(
+    project_backend: Any,
+    tmp_path: Path,
+    lost: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    a, *_ = write_grid(project_backend, {"a": (0, 0)}).values()
+    region, _ = _seed_regions(project_backend)
+    _observe(project_backend, "green_share", {region.id: 0.4})
+    write_layer(project_backend, "lst_c", {a: 1.0})
+    write_layer(project_backend, "ndvi_mean", {a: 2.0})
+    if lost != "squares":
+        digest = project_backend.grid_layers.digest("lst_c")
+        (path,) = (tmp_path / "home").rglob(f"{digest}.tif")
+        if lost == "file":
+            path.unlink()
+        else:
+            path.write_bytes(b"damaged")
+        missing = ["lst_c"]
+    else:
+        project_backend.feature.retire_current_features_of_type("grid_cell")
+        project_backend.grid_layers._index = None  # as a new process reads it
+        missing = ["lst_c", "ndvi_mean"]
+
+    _build(project_backend, tmp_path, "results")
+
+    keys, entry = _exported(tmp_path)
+    assert keys == {"green_share", "lst_c", "ndvi_mean"} - set(missing)
+    assert entry["missing_layers"] == missing
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert all(any(key in message for message in warned) for key in missing)
+    # its reader opens it
+    with open_generation_snapshot(tmp_path, _GENERATION).session() as con:
+        read = con.execute("SELECT DISTINCT attribute_key FROM observations")
+        assert {key for (key,) in read.fetchall()} == keys
+
+
+@pytest.mark.integration
+def test_a_layer_that_is_back_is_exported_again(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """In the same generation and in a later one: the incomplete file is not reused."""
+    a, *_ = write_grid(project_backend, {"a": (0, 0)}).values()
+    write_layer(project_backend, "lst_c", {a: 1.0})
+    (path,) = (tmp_path / "home").rglob("*.tif")
+    content = path.read_bytes()
+    path.unlink()
+    _build(project_backend, tmp_path, "results")
+    assert _exported(tmp_path)[1]["missing_layers"] == ["lst_c"]
+
+    path.write_bytes(content)
+    later = "22222222-2222-2222-2222-222222222222"
+    materialize_generation_snapshots(
+        project_backend=project_backend,
+        artifact_root=tmp_path,
+        data_generation=later,
+        phase="results",
+    )
+    _build(project_backend, tmp_path, "results")
+
+    keys, entry = _exported(tmp_path)
+    assert keys == {"lst_c"} and "missing_layers" not in entry
+    other = snapshots_root(tmp_path) / later
+    assert pq.read_metadata(other / OBSERVATIONS_NAME).num_rows == 1
+    files = json.loads((other / MANIFEST_NAME).read_text())["files"]
+    assert "missing_layers" not in files[OBSERVATIONS_NAME]
+
+
+@pytest.mark.integration
+def test_any_other_read_error_of_a_layer_fails_the_pass(
+    project_backend: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A database that fails is an error, not a layer that cannot be read."""
+    a, *_ = write_grid(project_backend, {"a": (0, 0)}).values()
+    write_layer(project_backend, "lst_c", {a: 1.0})
+
+    def fail(key: str) -> Any:
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(project_backend.grid_layers, "table", fail)
+    with pytest.raises(RuntimeError, match="no database"):
+        _build(project_backend, tmp_path, "results")
+
+    assert not list((snapshots_root(tmp_path) / _GENERATION).iterdir())
 
 
 @pytest.mark.integration

@@ -21,6 +21,7 @@ from ghsci.indicators.idl import (
     IndicatorResultInput,
     ObservationInput,
 )
+from ghsci.performance import TaskPerformanceRecorder, bind_task_performance
 from ghsci.storage.ids import ScenarioId
 
 pytestmark = pytest.mark.unit
@@ -35,6 +36,7 @@ class _Backend:
             "attr": "10|bbb",
             "obs_values": "10|ccc",
             "obs_rows": "10|ddd",
+            "layer": "fff",
             "rels": "20|eee",
             "upstream": ("rs-1", "fp-1"),
         }
@@ -85,7 +87,13 @@ class _Backend:
 
                 return _RS()
 
+        class _GridLayers:
+            def digest(self, key):
+                backend.digest_calls.append(f"layer:{key}")
+                return backend.state["layer"]
+
         self.feature = _Feature()
+        self.grid_layers = _GridLayers()
         self.observation = _Observation()
         self.feature_relationship = _Relationship()
         self.indicator_result = _IndicatorResult()
@@ -118,10 +126,13 @@ def _spec(inputs: dict[str, Any]) -> Any:
 
 _FULL_SPEC_INPUTS = {
     "points": FeatureInput(feature_type_slug="sample_point"),
-    "pop_values": ObservationInput(
-        attribute_key="population_total",
-        feature_type_slug="grid_cell",
+    "green": ObservationInput(
+        attribute_key="green_share",
+        feature_type_slug="custom_area",
         projection="values",
+    ),
+    "heat": ObservationInput(
+        attribute_key="lst_c", feature_type_slug="grid_cell", projection="values"
     ),
     "headway": ObservationInput(attribute_key="headway", feature_type_slug="pt_stop"),
     "overlap": FeatureAttributeInput(
@@ -152,7 +163,7 @@ def test_unchanged_state_gives_a_stable_key() -> None:
 
 @pytest.mark.parametrize(
     "mutation",
-    ["features", "attr", "obs_values", "obs_rows", "upstream"],
+    ["features", "attr", "obs_values", "obs_rows", "layer", "upstream"],
 )
 def test_every_mutation_class_moves_the_key(mutation: str) -> None:
     backend = _Backend()
@@ -255,6 +266,36 @@ def test_missing_required_upstream_falls_back_optional_is_encoded() -> None:
     )
     assert unavailable is not None
     assert absent != unavailable, "absent vs unavailable must stay distinct"
+
+
+def _layer_key(backend: _Backend, *, required: bool) -> str | None:
+    layer = ObservationInput(
+        attribute_key="lst_c",
+        feature_type_slug="grid_cell",
+        projection="values",
+        required=required,
+    )
+    return compute_reuse_key(
+        _spec({"heat": layer}),
+        {},
+        backend=backend,
+        registry=_Registry(),
+        scenario_id=None,
+        network_mode=None,
+    )
+
+
+def test_a_missing_required_layer_falls_back_an_optional_one_is_encoded() -> None:
+    backend = _Backend()
+    present = _layer_key(backend, required=False)
+    backend.state["layer"] = None
+    recorder = TaskPerformanceRecorder()
+    with bind_task_performance(recorder):
+        # the full path owns the error
+        assert _layer_key(backend, required=True) is None
+    assert recorder.snapshot().counters == {"reuse_key_bail_grid_layer_unavailable": 1}
+    absent = _layer_key(backend, required=False)
+    assert absent is not None and absent != present
 
 
 def test_run_scoped_cache_deduplicates_digest_queries() -> None:

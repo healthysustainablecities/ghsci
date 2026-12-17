@@ -624,12 +624,6 @@ def fake_earth_engine(monkeypatch: Any) -> FakeEarthEngine:
     return fake
 
 
-class PopulationObservation:
-    def __init__(self, feature_id: Any, value: float) -> None:
-        self.feature_id, self.attribute_key = feature_id, "population_total"
-        self.value_numeric = value
-
-
 def heat_setup(tmp_path: Path, monkeypatch: Any) -> dict[str, Any]:
     """Sentinel-2 and Landsat scenes, the static layers, a region and two cells."""
     from ghsci.imagery import planetary
@@ -646,7 +640,7 @@ def heat_setup(tmp_path: Path, monkeypatch: Any) -> dict[str, Any]:
     west = feature("grid_cell", "px_0_0", utm_box(0, 200))
     east = feature("grid_cell", "px_0_1", utm_box(200, 400))
     raster_grid = upstream("raster_grid", [west, east])
-    raster_grid.applied["observations"] = [PopulationObservation(west.id, 80.0)]  # type: ignore[index]
+    raster_grid.applied["grid_layers"] = {"population_total": {west.id: 80.0}}  # type: ignore[index]
     return {
         "scenes": found,
         "bodies": bodies,
@@ -732,22 +726,28 @@ def pinned(
         for result in upstreams.values()
         for f in result.applied.get("features", [])
     }
+    rows = {
+        f"{refs[o.feature_id]}/{o.attribute_key}": [
+            o.value_numeric if o.value_type == "numeric" else o.value_text,
+            o.unit,
+            o.quality_flag,
+            o.lineage_json,
+        ]
+        for o in batch.observations
+    }
+    on_grid = {
+        f"{refs[fid]}/{layer.attribute_key}": [
+            None if np.isnan(value) else float(value),
+            layer.unit,
+            "null" if np.isnan(value) else "ok",
+            layer.lineage_json,
+        ]
+        for layer in batch.grid_layers
+        for fid, value in zip(layer.feature_ids, layer.values, strict=True)
+    }
     return {
-        "observations": dict(
-            sorted(
-                (
-                    f"{refs[o.feature_id]}/{o.attribute_key}",
-                    [
-                        o.value_numeric if o.value_type == "numeric" else o.value_text,
-                        o.unit,
-                        o.quality_flag,
-                        o.lineage_json,
-                    ],
-                )
-                for o in batch.observations
-            )
-        ),
-        "retired": [list(scope) for scope in batch.retired_observation_scopes],
+        "observations": dict(sorted((rows | on_grid).items())),
+        "retired": [*batch.retired_observation_scopes, *batch.retired_grid_layers],
         "details": batch.details_json,
         # without a cache catalog a folder is named by its key's first 16 characters
         "artifacts": sorted(

@@ -21,19 +21,14 @@ from ghsci.indicators import indicator_registry
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.orchestration import Orchestrator
+from ghsci.orchestration.resolver.apply_provisioning import provision_apply
+from ghsci.testing.factories import make_project_config
 from tests._support.control_plane import seed_project
 from tests._support.progress import plane_progress
 
 #: ``population_per_sqkm`` and the two stored results it is the ratio of
 #: (``city_profile.RATIOS``): the density cannot run without them.
 POPULATION_DENSITY_SLUGS = ["grid_population", "grid_area_sqkm", "population_per_sqkm"]
-
-_CITATION = {
-    "title": "test",
-    "attribution": "test",
-    "license": "CC0-1.0",
-    "citations": ["test"],
-}
 
 
 def write_population_raster(
@@ -70,41 +65,16 @@ def write_population_raster(
 
 
 def seed_real_chain_backend(project_backend: Any) -> dict[str, Any]:
-    """Register the region + grid_cell feature types and region + population
-    source rows the real chain writes against, and sync the indicator catalog
-    (so ``population_per_sqkm`` can run). Idempotent."""
-    region_ft = project_backend.feature_type.upsert_feature_type(
-        type_slug="region", name="Region", geometry_family="polygon"
-    )
-    grid_ft = project_backend.feature_type.upsert_feature_type(
-        type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
-    )
-    region_src = project_backend.source_catalog.register_or_get_source(
-        slot_name="region",
-        provider="custom",
-        storage_type="vector",
-        integration_role="region",
-        loader="region",
-        upstream_version="v1",
-        preset_id=None,
-        citation=_CITATION,
-    )
-    raster_grid_src = project_backend.source_catalog.register_or_get_source(
-        slot_name="population",
-        provider="GHS-POP",
-        storage_type="raster",
-        integration_role="population",
-        loader="raster_grid",
-        upstream_version="v1",
-        preset_id=None,
-        citation=_CITATION,
-    )
+    """Register the feature types and sources the real chain writes against, as an
+    apply does, and sync the indicator catalog (so ``population_per_sqkm`` can run).
+    Idempotent."""
+    provisioned = provision_apply(make_project_config(), project_backend)
     project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
     return {
-        "region_ftype": region_ft.id,
-        "grid_ftype": grid_ft.id,
-        "region_src": region_src.id,
-        "raster_grid_src": raster_grid_src.id,
+        "region_ftype": provisioned.feature_type_ids["region"],
+        "grid_ftype": provisioned.feature_type_ids["grid_cell"],
+        "region_src": provisioned.sources["region"],
+        "raster_grid_src": provisioned.sources["raster_grid"],
     }
 
 
@@ -185,7 +155,7 @@ def run_real_apply(
     with real grid cells + indicator results (e.g. before exercising the compare
     endpoint over the same ``global_backend``)."""
     from ghsci.settings import RegionFromBounds
-    from ghsci.testing import make_population_source, make_project_config
+    from ghsci.testing import make_population_source
 
     if raster_path is None:
         raster_path = write_population_raster(tmp_path / "pop.tif", base=base)

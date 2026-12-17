@@ -187,6 +187,15 @@ _REVIEWED_EXEMPTIONS = frozenset(
         # with the GTFS secrets change (#672, 2026-10-13). The Postgres half is
         # storage_postgres migration 0020.
         "project/0017_scrub_gtfs_secret.sql",
+        # Drops the grid block pyramid 0016 created (two tables and their RTREE):
+        # derived data no code reads once value rasters (ADR 0027) replaced it,
+        # so nothing is lost. Raster value tiles plan, 2026-12-15. The Postgres
+        # half is storage_postgres migration 0026.
+        "project/0019_drop_grid_pyramid.sql",
+        # The UPDATE removes a square's copy of its population, which is now read
+        # from the grid's layer only (ADR 0028). No value is left with another
+        # meaning, and the project asks for the run that stores the layer.
+        "project/0020_grid_layers.sql",
     }
 )
 

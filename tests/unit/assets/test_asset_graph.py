@@ -39,6 +39,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.grid import LATTICE, write_layer
 
 pytestmark = pytest.mark.unit
 
@@ -160,7 +161,7 @@ def test_a_transit_change_reaches_the_indicators_that_read_stops() -> None:
 
 def _write_what_the_plan_writes(project: Any, config: ProjectConfig) -> None:
     """A project as a data preparation leaves it: provisioned for real, then a row
-    of every feature type and observation key the plan's loaders write."""
+    of every feature type and a value of every key the plan's loaders write."""
     provisioned = provision_apply(config, project)
     specs = [cls.__loader_spec__ for cls in planned_loader_classes(config)]  # type: ignore[attr-defined]
     run_id, now = IngestionRunId(uuid4()), datetime.now(UTC)
@@ -174,12 +175,21 @@ def _write_what_the_plan_writes(project: Any, config: ProjectConfig) -> None:
                 ingestion_run_id=run_id,
                 geometry_wkb_hex=_POINT_WKB_HEX,
                 source_record_ref=slug,
+                attributes_json={"row": 0, "col": 0},
                 valid_from=now,
             )
             for spec in specs
             for slug in spec.produces_feature_types
         ]
     )
+    keys = {
+        "population_total",  # the raster grid's, by its params
+        *(key for spec in specs for key in spec.produces_observation_keys),
+    }
+    project.grid_layers.record_grid(LATTICE)
+    [square] = [f for f in features if f.type_slug == "grid_cell"]
+    for key in keys:
+        write_layer(project, key, {square.id: 1.0})
     project.observation.write_current_observations(
         [
             ObservationWrite(
@@ -192,10 +202,8 @@ def _write_what_the_plan_writes(project: Any, config: ProjectConfig) -> None:
                 valid_from=now,
             )
             for feature in features
-            for key in {
-                "population_total",  # the raster grid's, by its params
-                *(key for spec in specs for key in spec.produces_observation_keys),
-            }
+            for key in keys
+            if feature.type_slug != "grid_cell"
         ]
     )
 

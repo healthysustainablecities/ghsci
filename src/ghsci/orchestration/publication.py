@@ -7,16 +7,12 @@ again. The orchestrator keeps only the join points (after the loader chain,
 around the indicator phase, before terminal status); this module owns the
 rules:
 
-- **Overlap split is by what a layer CARRIES, not by cost.** A geometry-only
-  layer is independent of the indicator phase and overlaps it (tippecanoe is a
-  subprocess holding no DB lock; only the per-layer export statements serialize
-  with indicator queries). A layer that BAKES indicator values is not safe to
-  overlap: the export reads ``is_current = TRUE`` results, which during the
-  overlap are still the PREVIOUS run's — baking under the overlap once
-  published tiles holding last run's numbers while ``/values`` served this
-  run's, silently wrong with no error and no blank. Baked layers therefore
-  build strictly after the indicator join, and snapshots follow the same
-  geometry-then-results split for the same reason.
+- **Tiles overlap the indicator phase; value artifacts follow it.** Every
+  archive is geometry only, independent of the indicator phase, so it
+  overlaps it (tippecanoe is a subprocess holding no DB lock; only the
+  per-layer export statements serialize with indicator queries). Snapshots
+  split geometry-then-results: a results file read during the overlap would
+  carry the PREVIOUS run's ``is_current`` values.
 - **Serving-artifact failure never invalidates canonical data.** The API keeps
   its dynamic MVT fallback until an archive lands; a snapshot pass that dies
   publishes nothing a reader could mistake for a snapshot (the materializer
@@ -40,12 +36,9 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from ghsci.principal import acting_as, current_principal
-
-if TYPE_CHECKING:
-    from ghsci.spatial.pmtiles import TileBuildSpec
 
 _log = logging.getLogger("ghsci.orchestration")
 
@@ -132,7 +125,6 @@ class RunArtifactPublisher:
         self._generation: str | None = None
         self._tiles_thread: threading.Thread | None = None
         self._snapshot_thread: threading.Thread | None = None
-        self._pyramid_thread: threading.Thread | None = None
 
     # -- lifecycle ----------------------------------------------------
 
@@ -144,14 +136,6 @@ class RunArtifactPublisher:
         ~20 s inline on Turin). The generation key: this run's id in
         single-run mode, the workflow-resolved data generation otherwise.
         """
-        from ghsci.spatial.pmtiles import DEFAULT_TILE_BUILDS
-
-        # The grid block pyramid is a database artifact, and the dynamic tiles
-        # that read it are the path a deployment WITHOUT archives depends on,
-        # so it builds before any archive or artifact-root early return. A
-        # data-preparation run builds it (its loaders just changed the grid);
-        # the indicator phase finds it stored, or retries a build that failed.
-        self._pyramid_thread = self._start_pyramid()
         artifact_root = self._artifact_root
         if artifact_root is None:
             return
@@ -160,13 +144,8 @@ class RunArtifactPublisher:
                 self._generation = str(run_id)
             elif self._config.data_generation:
                 self._generation = self._config.data_generation
-            geometry_specs = tuple(
-                s for s in DEFAULT_TILE_BUILDS if not s.bake_indicators
-            )
-            if self._generation is not None and geometry_specs:
-                self._tiles_thread = self._start_tiles(
-                    self._generation, artifact_root, geometry_specs
-                )
+            if self._generation is not None:
+                self._tiles_thread = self._start_tiles(self._generation, artifact_root)
         # The snapshot's geometry pass overlaps for the same reason the tile
         # geometry pass does, and accepts the same exposure: an indicator-phase
         # feature write can land between two layer exports. Each file is
@@ -184,30 +163,19 @@ class RunArtifactPublisher:
 
     def join_overlapped(self) -> None:
         """Join the geometry passes before the run reports terminal status."""
-        self._join(self._pyramid_thread)
         self._join(self._tiles_thread)
         self._join(self._snapshot_thread)
-        self._pyramid_thread = None
         self._tiles_thread = None
         self._snapshot_thread = None
 
     def finish(self, *, cancelled: bool) -> None:
         """Build the value-carrying artifacts, results now committed.
 
-        Skipped on cancel: the build is the expensive half and a cancelled run
-        has nothing to publish. Sequential after the geometry join by
-        necessity, not choice — ``materialize_pmtiles`` sweeps stale temps in
-        the generation directory on entry, which would delete a still-running
-        sibling's scratch files.
+        Skipped on cancel: a cancelled run has nothing to publish.
         """
-        from ghsci.spatial.pmtiles import DEFAULT_TILE_BUILDS
-
         artifact_root = self._artifact_root
         if cancelled or self._generation is None or artifact_root is None:
             return
-        baked_specs = tuple(s for s in DEFAULT_TILE_BUILDS if s.bake_indicators)
-        if baked_specs:
-            self._join(self._start_tiles(self._generation, artifact_root, baked_specs))
         if self._config.snapshots_enabled:
             self._join(self._start_snapshot(self._generation, artifact_root, "results"))
 
@@ -229,39 +197,15 @@ class RunArtifactPublisher:
         thread.start()
         return thread
 
-    def _start_pyramid(self) -> threading.Thread:
-        """Build the grid block pyramid on a background thread, overlapped with
-        the indicator phase like the geometry tiles. A failure is logged and
-        swallowed: overview tiles then keep building their blocks per read."""
-        from ghsci.spatial.grid_pyramid import ensure_grid_pyramid
-
-        project = self._project
-
-        def _build() -> None:
-            try:
-                ensure_grid_pyramid(project)
-            except Exception:
-                _log.exception(
-                    "grid block pyramid build failed; overview tiles keep "
-                    "building their blocks per read",
-                    extra={"event": "grid_pyramid_failed", "component": "orchestrator"},
-                )
-
-        return self._start_thread(target=_build, name="grid-pyramid")
-
     def _start_tiles(
-        self,
-        data_generation: str,
-        artifact_root: Path,
-        specs: tuple[TileBuildSpec, ...],
+        self, data_generation: str, artifact_root: Path
     ) -> threading.Thread:
-        """Run ``materialize_pmtiles`` for ``specs`` on a background thread.
+        """Run ``materialize_pmtiles`` on a background thread.
 
-        Safe by construction for geometry specs: tippecanoe is a subprocess
+        Safe by construction: tippecanoe is a subprocess
         that holds no DB lock; only the per-layer FlatGeobuf export statements
         serialize with indicator queries (per-statement, via the global DuckDB
         lock); archive publication is atomic (staging + fsync + rename).
-        Baked specs reach here only from :meth:`finish`.
         """
         from ghsci.spatial.pmtiles import (
             TippecanoeUnavailableError,
@@ -278,7 +222,6 @@ class RunArtifactPublisher:
                     data_generation=data_generation,
                     tippecanoe_path=self._config.tippecanoe_path,
                     timeout_s=self._config.pmtiles_timeout_s,
-                    specs=specs,
                 )
             except TippecanoeUnavailableError:
                 _log.warning(

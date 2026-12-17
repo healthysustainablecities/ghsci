@@ -216,10 +216,4 @@ describe('hoverValue', () => {
 	])('reports nothing for %s', (_label, feature) => {
 		expect(hoverValue(feature, 'access')).toBeNull();
 	});
-
-	it('reports nothing where the paint claims no value', () => {
-		const feature = { properties: { access: 42 } };
-		expect(hoverValue(feature, 'access', { hideBelowValue: 50 })).toBeNull();
-		expect(hoverValue(feature, 'access', { hideBelowValue: 42 })).toBe(42);
-	});
 });

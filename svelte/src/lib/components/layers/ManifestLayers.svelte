@@ -7,13 +7,15 @@
 	//
 	// Vector layers are declared declaratively via svelte-maplibre-gl. Hover is the
 	// map's one controller, owned by the results map, which hit-tests these layers
-	// under its own.
+	// under its own; a raster layer joins it through `hover`.
 	import GeoJsonLayer from './GeoJsonLayer.svelte';
 	import MvtLayer from './MvtLayer.svelte';
-	import RasterLayer from './RasterLayer.svelte';
+	import RasterInputLayer from './RasterInputLayer.svelte';
 	import { topSurface, UNDER_VECTORS } from './surfaces';
 	import AoiLayer from '#lib/components/map/AoiLayer.svelte';
+	import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
 	import type { LayerManifestEntry } from '#lib/api/layers.js';
+	import type { SvelteMap } from 'svelte/reactivity';
 
 	type VisibleLayer = LayerManifestEntry & { visible: boolean; shownAt?: number };
 
@@ -22,7 +24,8 @@
 		layers,
 		version = null,
 		regionFetchable = true,
-		regionFallbackGeometry = null
+		regionFallbackGeometry = null,
+		hover
 	}: {
 		projectId: string;
 		layers: VisibleLayer[];
@@ -36,6 +39,8 @@
 		/** Forwarded to the region's AoiLayer — the boundary to draw when the fetch
 		 *  above is off, so a rebuild does not blank the study area. */
 		regionFallbackGeometry?: GeoJSON.Geometry | null;
+		/** The map's hover registrations, which a raster layer joins. */
+		hover?: SvelteMap<string, HoverLayer>;
 	} = $props();
 
 	// Back-to-front: lower z_index drawn first (polygons under points/lines).
@@ -63,8 +68,9 @@
 			<GeoJsonLayer {projectId} {layer} />
 		{:else if layer.transport === 'mvt'}
 			<MvtLayer {layer} {version} />
-		{:else if layer.transport === 'raster'}
-			<RasterLayer {projectId} {layer} beforeId={UNDER_VECTORS} />
+		{:else if layer.transport === 'raster' && layer.raster_url}
+			<!-- No `raster_url` until its file is written: nothing to draw yet. -->
+			<RasterInputLayer {layer} url={layer.raster_url} beforeId={UNDER_VECTORS} {hover} />
 		{/if}
 	{/if}
 {/each}

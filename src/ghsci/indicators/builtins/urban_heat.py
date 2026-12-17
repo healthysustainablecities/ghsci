@@ -4,7 +4,7 @@ cell, the three sub-indices, the index and its class, each published as the load
 wrote it. Only the share of people in the most vulnerable class and the share with an
 index are computed here.
 
-The loader does the scoring; this module reads observations only, and imports nothing
+The loader does the scoring; this module reads its grid layers only, and imports nothing
 of the loaders but ``_heat_keys`` (the indicators' code hash follows their imports).
 """
 
@@ -35,7 +35,7 @@ class HeatInput:
     """One input of the index and its published form."""
 
     key: str
-    """The ``UrbanHeatLoader`` observation."""
+    """The ``UrbanHeatLoader`` grid layer."""
     slug: str
     name: str
     unit: str
@@ -177,7 +177,7 @@ class HeatIndex:
     """One of legacy's results: a sub-index, the index or its class."""
 
     key: str
-    """The ``UrbanHeatLoader`` observation (``LEGACY_RESULT_KEYS``)."""
+    """The ``UrbanHeatLoader`` grid layer (``LEGACY_RESULT_KEYS``)."""
     slug: str
     name: str
     publication: MetricLabel
@@ -255,7 +255,7 @@ def _raw_kernel(key: str) -> KernelBody:
     def kernel(
         ctx: IndicatorContext, inputs: dict[str, Any], params: Any
     ) -> IndicatorResultBatch:
-        # ``projection="values"`` already dropped the NULLs in SQL.
+        # ``projection="values"`` already left out the nulls.
         values = inputs["value"]
         return IndicatorResultBatch(
             feature_ids=list(values),
@@ -267,13 +267,13 @@ def _raw_kernel(key: str) -> KernelBody:
 
 
 def _build(spec: HeatInput | HeatIndex) -> tuple[dict[str, Any], KernelBody]:
-    """One observation of ``UrbanHeatLoader`` on each grid cell, as it was written."""
+    """One grid layer of ``UrbanHeatLoader``, as it was written."""
     return dict(
         publication=spec.publication,
         slug=spec.slug,
         name=spec.name,
         description=(
-            f"The {spec.key!r} observation of ``UrbanHeatLoader`` on each grid cell, "
+            f"The {spec.key!r} value of ``UrbanHeatLoader`` on each grid cell, "
             "by legacy's method."
         ),
         category=Topic.URBAN_HEAT,

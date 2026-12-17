@@ -2,7 +2,7 @@
 offline (``tests._support.legacy_heat_offline``).
 
 ``heat_season`` and the two hot-season layers each write one feature, and
-``UrbanHeatLoader`` observations only, on features other loaders keep. Reuse skips
+``UrbanHeatLoader`` values only, on features other loaders keep. Reuse skips
 ``derive``: what a loader reads there has to be in its key, or new imagery goes unseen.
 A failed heat step must not fail the run.
 """
@@ -25,11 +25,14 @@ from ghsci.loaders.builtins.hot_season import (
 )
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
-from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
+from ghsci.loaders.builtins.urban_heat import (
+    CELL_KEYS,
+    SEASON_KEYS,
+    UrbanHeatLoader,
+)
 from ghsci.orchestration import Orchestrator
 from ghsci.orchestration.resolver.apply_provisioning import (
     HEAT_FEATURE_TYPES,
-    RETIRED_HEAT_KEYS,
     _retire_heat_of_other_method,
     provision_apply,
 )
@@ -182,10 +185,16 @@ def _count_applies(project_backend: Any, monkeypatch: pytest.MonkeyPatch) -> lis
 
 
 def _current_values(project_backend: Any) -> dict[tuple[Any, str], Any]:
-    rows = project_backend.observation.list_current_observations(
-        feature_type_slug="grid_cell"
+    """Every heat value on the grid, and the season on the region."""
+    layers = project_backend.grid_layers
+    season = project_backend.observation.list_current_observations(
+        feature_type_slug="region"
     )
-    return {(row.feature_id, row.attribute_key): row.value_numeric for row in rows}
+    return {(row.feature_id, row.attribute_key): row.value_text for row in season} | {
+        (fid, key): value
+        for key in layers.keys()  # noqa: SIM118 - not a dict
+        for fid, value in layers.values(key, include_nulls=True).items()
+    }
 
 
 @pytest.mark.integration
@@ -209,7 +218,7 @@ def test_an_identical_reapply_writes_nothing_and_a_new_scene_rebuilds(
     # the Sentinel-2 layer and heat; Landsat's, with no new scene, is left alone
     layer, heat = applies
     assert [f.type_slug for f in layer.features] == ["s2_hot_season"]
-    assert heat.observations and not heat.features
+    assert heat.grid_layers and not heat.features
     assert _layer(project_backend, "landsat_hot_season") == landsat
 
 
@@ -256,7 +265,7 @@ def test_an_outage_keeps_the_values_and_costs_the_next_run_nothing(
 
 def _heat_current(project_backend: Any) -> bool:
     return bool(
-        {k for _, k in _current_values(project_backend)} & {"lst_c", "legacy_guhvi"}
+        {k for _, k in _current_values(project_backend)} & {*CELL_KEYS, *SEASON_KEYS}
     ) or any(
         project_backend.feature.list_current_features(feature_type_slug=t, limit=1)
         for t in HEAT_FEATURE_TYPES
@@ -280,6 +289,31 @@ def test_a_method_change_retires_heat_once(
     _apply(backends, tmp_path, "open-again")
     assert _heat_current(project_backend)
     assert _retire_heat_of_other_method(project_backend, "legacy_open") is False
+
+
+@pytest.mark.integration
+def test_a_method_change_leaves_no_layer_of_the_old_one(
+    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Told by the layers alone, with no season; and the way back makes them again,
+    though every loader's settings are ones it has run with."""
+    _, project_backend, _, _ = backends
+    offline(monkeypatch)
+    _apply(backends, tmp_path, "open")
+    values = _current_values(project_backend)
+    people = project_backend.grid_layers.values("population_total")
+    for slug in HEAT_FEATURE_TYPES:
+        project_backend.feature.retire_current_features_of_type(slug)
+
+    assert _retire_heat_of_other_method(project_backend, "legacy_ee") is True
+    assert project_backend.grid_layers.keys() == ["population_total"]
+    assert people and people == project_backend.grid_layers.values("population_total")
+    assert {key for _, key in _current_values(project_backend)} == {"population_total"}
+
+    _apply(backends, tmp_path, "open-again")
+    assert _current_values(project_backend) == values
 
 
 @pytest.mark.integration
@@ -307,29 +341,25 @@ def test_a_season_without_an_index_is_retired_on_a_change(
 
 
 @pytest.mark.integration
-def test_values_from_before_the_release_are_retired(
+def test_a_run_that_names_no_method_counts_as_another(
     backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A reviewed run's details hold no method, and it had no season: missing counts
-    as different, and its own-pixel keys go too."""
+    """The method is the one of the run that wrote the first layer, when there is no
+    season to say it."""
     _, project_backend, _, _ = backends
     offline(monkeypatch)
     _apply(backends, tmp_path, "open")
-    con = project_backend._con
-    con.execute(
-        "UPDATE catalog.ingestion_run SET details_json = '{}' "
-        "WHERE id IN (SELECT ingestion_run_id FROM curated.observation "
-        "WHERE attribute_key = 'lst_c')"
+    run = project_backend.grid_layers.input("lst_c").ingestion_run_id
+    for slug in HEAT_FEATURE_TYPES:
+        project_backend.feature.retire_current_features_of_type(slug)
+    assert _retire_heat_of_other_method(project_backend, "legacy_open") is False
+    project_backend._con.execute(
+        "UPDATE catalog.ingestion_run SET details_json = '{}' WHERE id = ?", [str(run)]
     )
-    project_backend.feature.retire_current_features_of_type("heat_season")
     assert _retire_heat_of_other_method(project_backend, "legacy_open") is True
     assert not _heat_current(project_backend)
-    for key in RETIRED_HEAT_KEYS:
-        assert not project_backend.observation.list_current_observations(
-            attribute_key=key, feature_type_slug="grid_cell", limit=1
-        )
 
 
 @pytest.mark.integration

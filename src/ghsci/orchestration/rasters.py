@@ -1,0 +1,460 @@
+"""What the map draws its value tiles from, published with each run (ADR 0027).
+
+The values are the stored grid layers, ``{artifact root}/grid/{digest}.tif`` (ADR
+0028). Each layer on the map is one record, ``{artifact root}/rasters/{key}.json``:
+the layer it draws, how, and the mask of the squares it reports on,
+``{mask key}.scope.tif`` beside it. Each composite band the map shows is a hard link to
+its loader's file, ``{layer key}.v{version}.b{band}.tif``. The directory is the truth:
+every file is named by what it holds, written atomically and never rewritten, and the
+tile route needs no database.
+"""
+
+from __future__ import annotations
+
+import errno
+import logging
+import re
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+from typing import Annotated, NamedTuple
+from uuid import UUID
+
+import numpy as np
+import rasterio
+from pydantic import BaseModel, StringConstraints
+from rasterio.errors import RasterioIOError
+
+from ghsci._hashing import tagged_digest
+from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
+from ghsci.spatial._publish import durable_link, staged_file
+from ghsci.spatial.grid_file import layer_file, read_grid_file, write_mask_file
+from ghsci.spatial.layer_registry import LAYER_REGISTRY
+from ghsci.spatial.pmtiles import scope_digest
+from ghsci.spatial.snapshots import published_result_sets
+from ghsci.spatial.value_raster import RasterFiles
+from ghsci.storage.interfaces.backend import ProjectBackend
+from ghsci.storage.interfaces.feature import BlockRule, block_rule
+from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
+
+#: Bump whenever the record, the encoding or the block rule changes: every key moves.
+RASTER_FORMAT_VERSION = 3
+
+GRID = "grid_cell"
+POPULATION = "population_total"
+#: An attribute raster is a count (the population): its blocks take the busiest cell.
+_ATTRIBUTE_RULE: BlockRule = "peak"
+_GRID_KEY = re.compile(r"[0-9a-f]{64}")
+_MASK_SUFFIX = ".scope.tif"
+_LAYER_KEY = re.compile(r"[0-9a-f]{16,64}")
+#: A composite band's key (``composite_raster_key``); its one group is the band.
+COMPOSITE_KEY = re.compile(rf"{_LAYER_KEY.pattern}\.v[0-9]+\.b([1-9][0-9]?)")
+
+_log = logging.getLogger(__name__)
+
+
+def rasters_dir(artifact_root: Path) -> Path:
+    """The project's raster directory."""
+    return artifact_root / "rasters"
+
+
+def composite_raster_key(layer_key: str, band: int) -> str:
+    """The key of band ``band`` (1-based) of the composite layer ``layer_key``."""
+    return f"{layer_key}.v{RASTER_FORMAT_VERSION}.b{band}"
+
+
+_Digest = Annotated[str, StringConstraints(pattern=_GRID_KEY.pattern + "$")]
+
+
+class _Record(BaseModel):
+    """What one layer of the map is drawn from, by digest: ``people`` for the
+    ``weighted`` rule only."""
+
+    value: _Digest
+    rule: BlockRule
+    people: _Digest | None
+    scope: _Digest
+    grid: _Digest
+
+    @property
+    def key(self) -> str:
+        return tagged_digest("grid_raster", RASTER_FORMAT_VERSION, self.model_dump())
+
+
+def _record_path(artifact_root: Path, key: str) -> Path:
+    return rasters_dir(artifact_root) / f"{key}.json"
+
+
+def _mask_path(artifact_root: Path, key: str) -> Path:
+    return rasters_dir(artifact_root) / f"{key}{_MASK_SUFFIX}"
+
+
+def _layer_path(artifact_root: Path, digest: str) -> Path:
+    """Where ``ProjectLifecycle.grid_dir`` keeps the stored layer ``digest``."""
+    return layer_file(artifact_root / "grid", digest)
+
+
+def _read_record(path: Path) -> _Record | None:
+    """``None`` when it is not there or cannot be read: nothing is drawn from it, and
+    the next publication writes it again."""
+    try:
+        return _Record.model_validate_json(path.read_bytes())
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def raster_files(artifact_root: Path, key: str) -> RasterFiles | None:
+    """The files ``key`` draws from; ``None`` for a malformed key, refused before any
+    disk access, and when one of them is not there or the record cannot be read."""
+    if composite := COMPOSITE_KEY.fullmatch(key):
+        files = RasterFiles(
+            rasters_dir(artifact_root) / f"{key}.tif", band=int(composite[1])
+        )
+        return files if files.value.is_file() else None
+    if not _GRID_KEY.fullmatch(key):
+        return None
+    record = _read_record(_record_path(artifact_root, key))
+    if record is None:
+        return None
+    people = record.people and _layer_path(artifact_root, record.people)
+    files = RasterFiles(
+        _layer_path(artifact_root, record.value),
+        rule=record.rule,
+        scope=_mask_path(artifact_root, record.scope),
+        people=people or None,
+        grid=record.grid,
+    )
+    needed = filter(None, (files.value, files.scope, files.people))
+    return files if all(path.is_file() for path in needed) else None
+
+
+@dataclass(frozen=True)
+class _Grid:
+    """What the records of one grid share: read once per publication.
+
+    ``layer`` is ``GridLayers.digest``, read once and only for a record that holds
+    it."""
+
+    digest: str
+    scope: str
+    layer: Callable[[str], str | None]
+
+    @classmethod
+    def read(cls, project_backend: ProjectBackend) -> _Grid | None:
+        grid = project_backend.grid_layers.grid()
+        if grid is None:
+            return None
+        scope = scope_digest(project_backend, GRID)
+        return cls(
+            digest=grid.grid_digest,
+            scope=tagged_digest("scope_mask", grid.grid_digest, scope),
+            layer=cache(project_backend.grid_layers.digest),
+        )
+
+    @classmethod
+    def read_for_files(cls, project_backend: ProjectBackend) -> _Grid | None:
+        """``read`` for the files' own upkeep, which says why it does nothing."""
+        grid = cls.read(project_backend)
+        if grid is None:
+            _log.warning("no grid lattice recorded: the grid has no rasters")
+        return grid
+
+    def record(self, value: str | None, rule: BlockRule) -> _Record | None:
+        """The record of the layer ``value``; ``None`` when it, or the population it
+        is weighted by, is not stored."""
+        people = self.layer(POPULATION) if rule == "weighted" else None
+        if value is None or (rule == "weighted" and people is None):
+            return None
+        return _Record(
+            value=value, rule=rule, people=people, scope=self.scope, grid=self.digest
+        )
+
+
+def attribute_raster_key(project_backend: ProjectBackend, attribute: str) -> str | None:
+    """The key of the raster of the grid layer ``attribute``; ``None`` with no grid,
+    or when the layer cannot be read."""
+    grid = _Grid.read(project_backend)
+    if grid is None:
+        return None
+    record = grid.record(grid.layer(attribute), _ATTRIBUTE_RULE)
+    return None if record is None else record.key
+
+
+def grid_raster_keys(
+    project_backend: ProjectBackend,
+    results: Iterable[tuple[IndicatorResultSetRow, BlockRule]],
+) -> dict[UUID, str]:
+    """The key of the raster of each result on the grid, by its id, given its block
+    rule: what every key shares is read once. Empty with no grid; a weighted one is
+    left out with no population."""
+    grid = _Grid.read(project_backend)
+    if grid is None:
+        return {}
+    return {
+        result_set.id: record.key
+        for result_set, rule in results
+        if (record := grid.record(result_set.grid_layer_digest, rule)) is not None
+    }
+
+
+def _write_record(path: Path, record: _Record) -> None:
+    with staged_file(path) as staged:
+        staged.write_text(record.model_dump_json())
+
+
+def _link_composite(source: Path, destination: Path) -> None:
+    try:
+        durable_link(source, destination)
+    except OSError as exc:
+        if exc.errno == errno.EXDEV:
+            raise RuntimeError(
+                f"composite {source} is on another filesystem than {destination}: "
+                "the loaders' store and the artifact root must share one"
+            ) from exc
+        raise
+
+
+def composite_raster_source(
+    project_backend: ProjectBackend, slug: str, raster_band: str
+) -> tuple[str, Path] | None:
+    """The key of band ``raster_band`` of the composite layer ``slug``, and its
+    loader's file; ``None`` when the layer found no scene or lists no such band."""
+    rows = project_backend.feature.list_current_features(
+        feature_type_slug=slug, limit=1
+    )
+    facts = rows[0].attributes_json if rows else {}
+    layer_key, path = facts.get("layer_key"), facts.get("path")
+    bands = list(facts.get("bands") or [])
+    if not (
+        layer_key
+        and path
+        and _LAYER_KEY.fullmatch(str(layer_key))
+        and raster_band in bands
+    ):
+        return None
+    band = bands.index(raster_band) + 1
+    return composite_raster_key(str(layer_key), band), Path(path)
+
+
+class RasterKeys(NamedTuple):
+    """Raster keys, and whether every layer's was found. A layer whose lookup failed
+    may still have its file, so a prune trusts only a ``complete`` set."""
+
+    keys: set[str]
+    complete: bool
+
+
+def composite_sources(
+    project_backend: ProjectBackend,
+) -> tuple[list[tuple[str, str, Path]], bool]:
+    """``(layer, key, loader file)`` of each composite band the map shows, and
+    whether every layer was read. A layer that cannot be read is logged and
+    skipped: one never blocks the others."""
+    sources: list[tuple[str, str, Path]] = []
+    complete = True
+    for slug, style in LAYER_REGISTRY.items():
+        if style.raster_band is None:
+            continue
+        try:
+            source = composite_raster_source(project_backend, slug, style.raster_band)
+        except Exception:  # noqa: BLE001 - one layer never blocks the others
+            _log.exception("composite raster %s not found", slug)
+            complete = False
+            continue
+        if source is not None:
+            sources.append((slug, *source))
+    return sources, complete
+
+
+def _grid_wanted(
+    project_backend: ProjectBackend, grid: _Grid
+) -> tuple[list[tuple[str, _Record]], bool]:
+    """(what it is, record) of every grid layer the map shows, and whether every
+    layer's was found."""
+    wanted: list[tuple[str, _Record]] = []
+    complete = True
+    population = grid.record(grid.layer(POPULATION), _ATTRIBUTE_RULE)
+    if population is not None:
+        wanted.append((POPULATION, population))
+    published = project_backend.grid_layers.readable(
+        published_result_sets(project_backend)
+    )
+    for result_set in published:
+        try:
+            definition = project_backend.indicator_catalog.get(
+                result_set.indicator_slug
+            )
+            if definition.result_grain != GRID:
+                continue
+            rule = block_rule(definition.unit, definition.aggregation_method)
+            record = grid.record(result_set.grid_layer_digest, rule)
+        except Exception:  # noqa: BLE001 - one layer never blocks the others
+            _log.exception("no raster key for %s", result_set.indicator_slug)
+            complete = False
+            continue
+        if record is not None:
+            wanted.append((f"{result_set.indicator_slug} ({result_set.id})", record))
+    return wanted, complete
+
+
+def current_raster_keys(project_backend: ProjectBackend) -> RasterKeys:
+    """Every key the map may draw: the files of ``publish_rasters`` and those of a
+    layer with no value yet. Writes nothing, so a caller that must not publish
+    (maintenance) can still tell a current file from a superseded one."""
+    sources, complete = composite_sources(project_backend)
+    keys = {key for _, key, _ in sources}
+    grid = _Grid.read_for_files(project_backend)
+    if grid is None:
+        return RasterKeys(keys, complete=False)
+    wanted, grid_complete = _grid_wanted(project_backend, grid)
+    keys |= {record.key for _, record in wanted}
+    return RasterKeys(keys, complete and grid_complete)
+
+
+def publish_rasters(project_backend: ProjectBackend, artifact_root: Path) -> RasterKeys:
+    """Write the missing records of the grid's layers, link the composite bands, and
+    return every current key with a file. A layer with no finite in-scope value has no
+    record and no key."""
+    directory = rasters_dir(artifact_root)
+    directory.mkdir(parents=True, exist_ok=True)
+    keys: set[str] = set()
+    sources, complete = composite_sources(project_backend)
+    for slug, key, source in sources:
+        try:
+            destination = directory / f"{key}.tif"
+            if not destination.exists():
+                _link_composite(source, destination)
+        except Exception:  # noqa: BLE001 - one layer never blocks the others
+            _log.exception("composite raster %s not published", slug)
+            continue
+        keys.add(key)
+    grid = _Grid.read_for_files(project_backend)
+    if grid is None:
+        return RasterKeys(keys, complete=False)
+    mask_path = _mask_path(artifact_root, grid.scope)
+    _remove_damaged_mask(mask_path)
+
+    @cache
+    def mask() -> np.ndarray:
+        """The squares the layers report on, their file written."""
+        window, inside = project_backend.grid_layers.mask(
+            reporting_scope_feature_ids(project_backend, GRID)
+        )
+        if not mask_path.is_file():
+            write_mask_file(mask_path, window, inside)
+        return inside
+
+    wanted, grid_complete = _grid_wanted(project_backend, grid)
+    for what, record in wanted:
+        key = record.key
+        try:
+            if raster_files(artifact_root, key) is None:
+                layer = _layer_path(artifact_root, record.value)
+                value, _ = read_grid_file(layer, grid.digest, record.value)
+                if not np.isfinite(value[mask() == 1]).any():
+                    continue
+                _write_record(_record_path(artifact_root, key), record)
+        except Exception:  # noqa: BLE001 - one layer never blocks the others
+            _log.exception("grid raster of %s not published", what)
+            continue
+        keys.add(key)
+    return RasterKeys(keys, complete and grid_complete)
+
+
+def _remove_damaged_mask(path: Path) -> None:
+    """So that it is written again: every layer of the grid is drawn through it."""
+    if not path.is_file():
+        return
+    try:
+        with rasterio.open(path) as mask:
+            mask.read(1)
+    except RasterioIOError:
+        _log.warning("the scope mask %s cannot be read: it is made again", path)
+        path.unlink(missing_ok=True)
+
+
+def recorded_layers(artifact_root: Path) -> set[str]:
+    """The digest of every grid layer a record on disk names: the map may draw it, so
+    its file stays (``GridLayers.prune``)."""
+    records = [r for p in _records(artifact_root) if (r := _read_record(p))]
+    return {r.value for r in records} | {r.people for r in records if r.people}
+
+
+def _records(artifact_root: Path) -> Iterable[Path]:
+    return rasters_dir(artifact_root).glob("*.json")
+
+
+def published_composites(artifact_root: Path) -> set[str]:
+    """The keys of the composite rasters on disk."""
+    stems = (path.stem for path in rasters_dir(artifact_root).glob("*.tif"))
+    return {stem for stem in stems if COMPOSITE_KEY.fullmatch(stem)}
+
+
+def prune_grid_layers(project_backend: ProjectBackend, artifact_root: Path) -> None:
+    """Remove the grid files that no row and no map record names. Best-effort, and
+    never beside a writer (``GridLayers.prune``)."""
+    try:
+        project_backend.grid_layers.prune(recorded_layers(artifact_root))
+    except Exception:  # noqa: BLE001 - retention is fail-open
+        _log.exception("superseded grid layers not removed")
+
+
+def prune_rasters(
+    artifact_root: Path, keep: RasterKeys, *, dry_run: bool = False
+) -> int:
+    """Remove the records and links not in ``keep`` and the records that cannot be
+    read, then the masks no record is left to name, and the temporary files of a write
+    that died; the bytes freed. A composite is a hard link: removing it frees nothing
+    while its loader's file stands, and never touches that file. An incomplete
+    ``keep`` removes nothing: a layer whose key was not found may be current."""
+    if not keep.complete:
+        _log.warning("a raster key lookup failed: rasters not pruned")
+        return 0
+    directory = rasters_dir(artifact_root)
+    stale: list[Path] = []
+    masks: set[str] = set()
+    for path in _records(artifact_root):
+        record = _read_record(path) if path.stem in keep.keys else None
+        if record is None:
+            stale.append(path)
+        else:
+            masks.add(record.scope)
+    for path in directory.glob("*.tif"):
+        mask = path.name.endswith(_MASK_SUFFIX)
+        name = path.name.removesuffix(_MASK_SUFFIX) if mask else path.stem
+        if name not in (masks if mask else keep.keys):
+            stale.append(path)
+    stale += directory.glob(".*.tmp")
+    return sum(_remove(path, dry_run) for path in stale)
+
+
+def _remove(path: Path, dry_run: bool) -> int:
+    """The bytes ``path`` frees; 0 if another prune removed it first."""
+    try:
+        stat = path.stat()
+        if not dry_run:
+            path.unlink()
+    except FileNotFoundError:
+        return 0
+    return stat.st_size if stat.st_nlink == 1 else 0
+
+
+__all__ = [
+    "COMPOSITE_KEY",
+    "RASTER_FORMAT_VERSION",
+    "RasterKeys",
+    "attribute_raster_key",
+    "composite_raster_key",
+    "composite_raster_source",
+    "composite_sources",
+    "current_raster_keys",
+    "grid_raster_keys",
+    "prune_grid_layers",
+    "prune_rasters",
+    "publish_rasters",
+    "published_composites",
+    "raster_files",
+    "rasters_dir",
+    "recorded_layers",
+]

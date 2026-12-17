@@ -36,11 +36,16 @@ import pytest
 import shapely
 from shapely.geometry import box
 
+from ghsci.spatial.snapshots import (
+    SnapshotLayerSpec,
+    materialize_generation_snapshots,
+    snapshots_root,
+)
 from ghsci.storage.duckdb.spatial_session import spatial_session
 from ghsci.storage.ids import FeatureId
 from ghsci.storage.interfaces.feature import FeatureWrite
-from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.grid import LATTICE, write_layer
 
 # Unit squares in a 4 x 4 extent. Cells 0 and 2 share the lower-left quadrant
 # and cell 1 is in the upper-right one, so id order leaves a quadrant and comes
@@ -88,49 +93,41 @@ def _seed_layer(backend: Any) -> list[str]:
                 ingestion_run_id=run,
                 geometry_wkb_hex=shapely.to_wkb(box(x, y, x + 1, y + 1), hex=True),
                 source_record_ref=f"cell-{index}",
+                attributes_json={"row": -y, "col": x},
                 valid_from=datetime.now(UTC),
             )
             for index, (x, y) in enumerate(_CORNERS)
         ]
     )
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=feature.id,
-                source_id=source.id,
-                ingestion_run_id=run,
-                attribute_key="population_total",
-                value_type="numeric",
-                # Distinct per row: a constant would pass even if the two
-                # exports paired values with the wrong features.
-                value_numeric=float(index * 10),
-                unit="people",
-                valid_from=datetime.now(UTC),
-            )
-            for index, feature in enumerate(features)
-        ]
-    )
+    backend.grid_layers.record_grid(LATTICE)
+    # Distinct per square: a constant would pass even if the two exports paired
+    # values with the wrong features.
+    people = {feature.id: float(i * 10) for i, feature in enumerate(features)}
+    write_layer(backend, "population_total", people)
     assert [f.id for f in features] == _IDS, "backend did not honour pinned ids"
     return [str(f.id) for f in features]
 
 
-def _export(kind: str, tmp_path: Path, output: Path) -> None:
+def _export(kind: str, tmp_path: Path) -> Path:
     with open_backend(kind, tmp_path) as backend:
         project = open_project(backend).backend
         _seed_layer(project)
-        project.feature.export_layer_geoparquet(
-            type_slug="grid_cell",
-            output_path=output,
-            include_observation="population_total",
+        materialize_generation_snapshots(
+            project_backend=project,
+            artifact_root=tmp_path / "artifacts",
+            data_generation="g",
+            phase="geometry",
+            layers=(
+                SnapshotLayerSpec("grid_cell", include_grid_layer="population_total"),
+            ),
         )
+    return snapshots_root(tmp_path / "artifacts") / "g" / "grid_cell.parquet"
 
 
 @pytest.mark.integration
 def test_both_engines_export_the_same_snapshot(tmp_path: Path) -> None:
-    duck_out = tmp_path / "duckdb.parquet"
-    pg_out = tmp_path / "postgres.parquet"
-    _export("duckdb", tmp_path / "duckdb-home", duck_out)
-    _export("postgres", tmp_path / "postgres-home", pg_out)
+    duck_out = _export("duckdb", tmp_path / "duckdb-home")
+    pg_out = _export("postgres", tmp_path / "postgres-home")
 
     read = "SELECT id, population_total, ST_AsWKB(geometry) AS wkb FROM read_parquet(?)"
     describe = "DESCRIBE SELECT * FROM read_parquet(?)"

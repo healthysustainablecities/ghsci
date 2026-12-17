@@ -10,16 +10,22 @@ from __future__ import annotations
 
 import functools
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ghsci._hashing import canonical_digest
 from ghsci.api.analysis_state import AnalysisStatus
-from ghsci.api.distributions import percentile_sample
-from ghsci.api.layer_registry import (
+from ghsci.orchestration.rasters import (
+    attribute_raster_key,
+    composite_raster_source,
+    raster_files,
+)
+from ghsci.spatial.layer_registry import (
     GEOJSON_MAX_FEATURES,
     LAYER_REGISTRY,
     MAX_TILE_ZOOM,
@@ -29,9 +35,11 @@ from ghsci.api.layer_registry import (
     TransportHint,
     ValueUnit,
 )
-from ghsci.spatial.pmtiles import PYRAMID_LAYERS, PYRAMID_NATIVE_Z
-from ghsci.storage.ids import ProjectId, ScenarioId
+from ghsci.spatial.pmtiles import DEFAULT_TILE_BUILDS
+from ghsci.storage.errors import GridLayerUnavailable
+from ghsci.storage.ids import FeatureId, ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import ProjectBackend
+from ghsci.storage.scenario_overlay import grid_values
 
 if TYPE_CHECKING:
     # Import-time only: ``map_generation`` imports ``manifest_schema_version``
@@ -44,28 +52,6 @@ _log = logging.getLogger("ghsci.api.layers")
 # generous default (grid_cell at Las Palmas is ~3,590, well under it); later
 # slices may introduce per-type caps. The response flags ``truncated`` when hit.
 DEFAULT_FEATURE_CAP = 50_000
-
-
-class ChoroplethStats(BaseModel):
-    """The DATA summary a choropleth layer needs for CLIENT-SIDE classification — the
-    global value distribution the frontend can't derive from vector tiles (which are
-    viewport subsets). This is the tilestats-in-TileJSON pattern: a compact summary
-    rides the manifest (the TileJSON-equivalent), fetched once + cached, so geojson
-    and MVT layers classify identically.
-
-    ``percentiles`` is an evenly-spaced quantile array (0%,1%,…,100% → 101 points): a
-    fixed-size sorted resample of the distribution that serves every classification
-    method client-side — ``min``/``max`` for equal-interval, interpolation for
-    quantile, a faithful input for ckmeans natural breaks — regardless of feature
-    count. It is DATA, not a classification DECISION: the frontend still picks the
-    method, class count, and ramp and computes the breaks."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    attribute: str
-    min: float
-    max: float
-    percentiles: list[float]
 
 
 class LayerManifestEntry(BaseModel):
@@ -92,45 +78,22 @@ class LayerManifestEntry(BaseModel):
     this rather than assume a maximum: asking an archive for tiles above its top
     zoom returns nothing and the layer disappears, instead of overzooming the
     last zoom it does have."""
-    native_min_zoom: int | None = None
-    """First zoom served from native (unaggregated) features, for layers built
-    on the aggregation pyramid (``PYRAMID_NATIVE_Z``); ``None`` for everything
-    else. Below it, tiles carry overview blocks (averaged members), and the
-    client's legend should say so rather than describe native cells."""
     cluster: bool
     default_visible: bool
     scenario_aware: bool
     choropleth_attribute: str | None = None
-    baked_result_sets: dict[str, list[str]] = {}
-    """The result sets this layer's PMTiles archive carries as tile attributes:
-    each baked indicator slug, with the result set ids its values came from.
-
-    A client may paint a result set from the archive (``["get", slug]``) only
-    when the slug lists exactly that one id. A slug alone is not enough: a
-    rerun publishes new result sets before the archive is rebaked, and the old
-    archive would paint the previous set's values under the new set's legend.
-    A painted metric must not fetch or apply per-feature values: MapLibre
-    rebuilds per-vertex paint arrays on every cached tile for any feature-state
-    change (docs/adr/0012-metro-results-paint-from-baked-tiles.md).
-
-    Read from the ARCHIVE's build-time metadata, never re-derived: results can
-    be computed after a generation is built, and advertising an attribute the
-    tiles lack paints the layer blank instead of falling back."""
-    """The observation key this layer is a choropleth on (a layer-registry fact),
+    """The grid layer this layer is a choropleth on (a layer-registry fact),
     or ``None`` for a flat-fill layer. CLASSIFICATION is a visualization concern
     owned entirely by the frontend (`$lib/choropleth`): it computes the scheme, class
     count, and colour ramp client-side. The data layer never computes breaks — so a
     viz change needs no backend edit and can't stale the manifest cache."""
-    choropleth_stats: ChoroplethStats | None = None
-    """The value distribution summary for a choropleth layer (``None`` until the layer
-    has numeric observations), so the client can classify globally even when geometry
-    is delivered as viewport-subset MVT tiles. See ``ChoroplethStats``."""
     geojson_url: str | None = None
     tile_url_template: str | None = None
     pmtiles_url: str | None = None
     raster_url: str | None = None
-    """For a ``raster`` layer: where one band's values are served. It names the
-    layer's file, so the answer can be kept for good."""
+    """For a ``raster`` layer (Population and the composites): the TileJSON of the
+    value raster the layer shows, present only once its file is written. It names
+    the file, so the answer can be kept for good (ADR 0027)."""
     value_unit: ValueUnit | None = None
 
 
@@ -181,6 +144,46 @@ class LayersManifestResponse(BaseModel):
     powers the failed-state error text and the building-step display."""
 
 
+class MaterializedLayersManifest(LayersManifestResponse):
+    """The manifest the global DB keeps for a map generation: every raster layer
+    listed, with the key of the value raster it shows whether or not its file is
+    written yet. Rasters land and go under one generation (an indicator-only run
+    publishes them, a prune removes them), so ``served_manifest`` resolves their
+    URLs against the disk at every read, never from this cache."""
+
+    raster_keys: dict[str, str] = {}
+    """``type_slug`` → the key of the value raster the layer shows."""
+
+    composites: list[str] = []
+    """The composite rasters on disk when this was built: one that is neither here
+    nor in ``raster_keys`` is news (``composite_unlisted``)."""
+
+
+def served_manifest(
+    materialized: MaterializedLayersManifest, *, artifact_root: Path
+) -> LayersManifestResponse:
+    """``materialized`` as the map is served it: each raster layer's TileJSON
+    resolved against the files on disk, and a composite with no file left out.
+    Population stays listed without one: its counts and stats."""
+    project_id = ProjectId(UUID(materialized.project_id))
+    layers: list[LayerManifestEntry] = []
+    for layer in materialized.layers:
+        if layer.transport == "raster":
+            url = raster_tilejson_url(
+                project_id, artifact_root, materialized.raster_keys.get(layer.type_slug)
+            )
+            style = LAYER_REGISTRY.get(layer.type_slug)
+            if url is None and style is not None and style.raster_band is not None:
+                continue  # a composite that found no scene, or is not linked yet
+            layer = layer.model_copy(update={"raster_url": url})
+        layers.append(layer)
+    public = {
+        name: getattr(materialized, name)
+        for name in LayersManifestResponse.model_fields
+    }
+    return LayersManifestResponse.model_validate(public | {"layers": layers})
+
+
 class LayerFeatureCollection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -190,61 +193,29 @@ class LayerFeatureCollection(BaseModel):
     truncated: bool = False
 
 
-def _choropleth_stats(
+def choropleth_values(
     project_backend: ProjectBackend,
-    *,
     style: LayerStyle,
-    type_slug: str,
-    scenario_id: ScenarioId | None,
-) -> ChoroplethStats | None:
-    """The value distribution summary for a choropleth layer, or ``None`` when it has
-    no numeric values yet (caller renders a flat fill). DATA only — min/max + a
-    percentile resample; the frontend owns the classification. Reuses
-    ``observation.list_current_values`` (both backends); the same value scan the
-    former ``_choropleth_meta`` ran, now yielding a summary instead of baked breaks."""
-    attr = style.choropleth_attribute
-    if attr is None:
+    scenario_id: ScenarioId | None = None,
+) -> dict[FeatureId, float | None] | None:
+    """The values a choropleth layer is coloured by, from its grid layer. ``None`` for
+    a flat layer, and where the grid layer is not available: the map is drawn without
+    it, and an export names it."""
+    if style.choropleth_attribute is None:
         return None
-    values_by_feature = project_backend.observation.list_current_values(
-        attribute_key=attr,
-        feature_type_slug=type_slug,
-        scenario_id=scenario_id,
-    )
-    values = [v for v in values_by_feature.values() if v is not None]
-    if not values:
+    try:
+        return grid_values(
+            project_backend, style.choropleth_attribute, scenario_id=scenario_id
+        )
+    except GridLayerUnavailable as exc:
+        _log.warning("not shown: %s", exc)
         return None
-    return ChoroplethStats(
-        attribute=attr,
-        min=min(values),
-        max=max(values),
-        percentiles=percentile_sample(values),
-    )
 
 
-def _baked_result_sets(archive: dict[str, Any] | None) -> dict[str, list[str]]:
-    """The result set ids an archive was baked from, per baked slug.
-
-    ``archive`` IS the asset's ``metadata_json`` — ``pmtiles_layers`` stores the
-    metadata dict itself, not the asset. A ``getattr(archive, "metadata_json")``
-    read once turned every layer's baked list empty while looking correctly
-    wired at every other tier. The ids are the bake key's ``result_sets``
-    (``spatial/pmtiles.py``), limited to the slugs the archive lists as baked.
-    """
-    if archive is None:
-        return {}
-    baked = archive.get("baked_indicators")
-    inputs = archive.get("bake_inputs")
-    if not isinstance(baked, list) or not isinstance(inputs, dict):
-        return {}
-    result_sets = inputs.get("result_sets")
-    if not isinstance(result_sets, dict):
-        return {}
-    out: dict[str, list[str]] = {}
-    for slug in baked:
-        ids = result_sets.get(slug) if isinstance(slug, str) else None
-        if isinstance(ids, list) and all(isinstance(i, str) for i in ids):
-            out[slug] = list(ids)
-    return out
+ARCHIVED_LAYERS = frozenset(spec.type_slug for spec in DEFAULT_TILE_BUILDS)
+"""The layers the map reads from a PMTiles archive: those the build makes. An
+archive of any other layer on disk (left by an older build in a generation
+directory a later run reuses) is never advertised."""
 
 
 def _pmtiles_url(
@@ -268,13 +239,17 @@ def tile_coverage_matches(
     """Whether a cached manifest advertises exactly the archives that are
     published — the same layers, each at the revision on disk. The manifest cache
     is keyed by generation, and a generation's archives change under it: layers
-    land one at a time, and a baked one is republished whenever its results are."""
+    land one at a time. Only ``ARCHIVED_LAYERS`` count."""
     advertised = {
         layer.get("type_slug"): _archive_revision(layer["pmtiles_url"])
         for layer in cached.get("layers", [])
         if layer.get("pmtiles_url")
     }
-    return advertised == dict(published)
+    return advertised == {
+        slug: revision
+        for slug, revision in published.items()
+        if slug in ARCHIVED_LAYERS
+    }
 
 
 def manifest_cache_miss(
@@ -284,7 +259,8 @@ def manifest_cache_miss(
 ) -> str | None:
     """Why the materialized manifest ``cached`` cannot serve ``generation``, or
     ``None`` when it can. ``published`` is the generation's archives on disk
-    (``published_archives``); ``None`` skips the coverage check.
+    (``published_archives``); ``None`` skips the coverage check. The value
+    rasters it lists need no check: ``served_manifest`` reads them off the disk.
 
     The version folds in ``manifest_schema_version``, the primary invalidation;
     re-validating the blob against the current schema is only a cheap backstop for
@@ -293,19 +269,33 @@ def manifest_cache_miss(
     it started for, so a manifest materialized mid-build freezes a partial view
     and the client falls back to regenerating whole-city tiles on every pan
     (observed on Rome). The same check catches an archive deleted under a
-    manifest that still advertises it, and a baked archive republished under the
-    same generation by an indicator-only recompute."""
+    manifest that still advertises it."""
     if cached is None:
         return "no_row"
     if cached.get("version") != generation.version:
         return "version_mismatch"
     try:
-        LayersManifestResponse.model_validate(cached)
+        MaterializedLayersManifest.model_validate(cached)
     except ValidationError:
         return "shape_invalid"
     if published is not None and not tile_coverage_matches(cached, published):
         return "tile_coverage_changed"
     return None
+
+
+def composite_unlisted(cached: Mapping[str, Any], composites: Set[str]) -> bool:
+    """Whether a composite raster on disk (``published_composites``) is news to the
+    materialized manifest ``cached``, which a rebuild may then list.
+
+    A generation is not one set of scenes. A repeated data preparation on the same
+    inputs commits loader by loader; stopped, it keeps the published generation
+    (``WorkflowEngine._invalidate_partial_applies``) with the scene an optional
+    imagery loader found this time, and the next indicator run links it. ``cached``
+    still serves everything else, so a caller that cannot read the project DB keeps
+    it. What was on disk at the build is never news, listed or not, so a leftover
+    does not rebuild it at every read."""
+    known = {*cached["composites"], *cached["raster_keys"].values()}
+    return not composites <= known
 
 
 @functools.lru_cache(maxsize=1)
@@ -331,7 +321,7 @@ def manifest_schema_version() -> str:
         # different bytes, so the bump documents the one-time lazy manifest
         # rebuild rather than leaving it to look accidental.
         "revision": 3,
-        "schema": LayersManifestResponse.model_json_schema(),
+        "schema": MaterializedLayersManifest.model_json_schema(),
         "registry": {
             slug: style.model_dump(mode="json")
             for slug, style in sorted(LAYER_REGISTRY.items())
@@ -362,23 +352,27 @@ def _tile_maxzoom(tiles_available: bool, archive: dict[str, Any] | None) -> int 
     return int(maxzoom) if isinstance(maxzoom, int) else None
 
 
-#: How much of a layer file's key its address carries.
-RASTER_KEY_LENGTH = 16
+def raster_tilejson_url(
+    project_id: ProjectId, artifact_root: Path, key: str | None
+) -> str | None:
+    """The TileJSON address of the value raster ``key``, or ``None`` until its file
+    is written: a key alone (no finite value, a failed publication) is a 404."""
+    if key is None or raster_files(artifact_root, key) is None:
+        return None
+    return f"/api/v1/projects/{project_id}/rasters/{key}.json"
 
 
-def raster_file(project_backend: ProjectBackend, slug: str) -> dict[str, Any] | None:
-    """What a raster layer's feature says of its file, or ``None`` when the layer
-    was never built or found no scene."""
-    rows = project_backend.feature.list_current_features(
-        feature_type_slug=slug, limit=1
-    )
-    facts = rows[0].attributes_json if rows else {}
-    return facts if facts.get("path") and facts.get("layer_key") else None
-
-
-def _raster_key(project_backend: ProjectBackend, slug: str) -> str | None:
-    facts = raster_file(project_backend, slug)
-    return str(facts["layer_key"])[:RASTER_KEY_LENGTH] if facts else None
+def _raster_key_of(
+    project_backend: ProjectBackend, *, slug: str, style: LayerStyle
+) -> str | None:
+    """The value raster a raster layer shows: the composite band, or the grid's
+    choropleth attribute."""
+    if style.raster_band is not None:
+        source = composite_raster_source(project_backend, slug, style.raster_band)
+        return source[0] if source is not None else None
+    if slug == "grid_cell" and style.choropleth_attribute:
+        return attribute_raster_key(project_backend, style.choropleth_attribute)
+    return None
 
 
 def resolve_transport(style: LayerStyle, count: int) -> TransportHint:
@@ -403,15 +397,20 @@ def build_layers_manifest(
     data_state: AnalysisStatus = "current",
     last_run: LastRun | None = None,
     tile_revisions: Mapping[str, str | None] | None = None,
-) -> LayersManifestResponse:
+    composites: Set[str] = frozenset(),
+) -> MaterializedLayersManifest:
     """Join current feature counts with the layer registry into a manifest.
 
     Only registered layers that the project actually has (count > 0) are
     listed, so the Explore view never advertises an empty/unsupported layer.
 
     ``tile_revisions`` is which archive each layer currently serves, as published
-    on disk (``ghsci.spatial.pmtiles.published_archives``): a baked layer has one
+    on disk (``ghsci.spatial.pmtiles.published_archives``): a layer has one
     registered archive per revision, and this picks the live one.
+
+    Raster layers carry the key of the value raster they show, not its URL:
+    ``served_manifest`` resolves that against the files on disk at every read.
+    ``composites`` is the composite rasters on disk, read before the build.
     """
     counts = {
         row.type_slug: row.count
@@ -436,6 +435,7 @@ def build_layers_manifest(
                 pmtiles_layers[slug_revision] = metadata
 
     layers: list[LayerManifestEntry] = []
+    raster_keys: dict[str, str] = {}
     for slug, style in LAYER_REGISTRY.items():
         count = counts.get(slug, 0)
         if count == 0:
@@ -448,29 +448,30 @@ def build_layers_manifest(
             )
             if rows:
                 count = int(rows[0].attributes_json.get("n_edges") or count)
-        raster_key: str | None = None
-        if style.raster_band is not None:
-            # A layer that found no scene has a feature and no file: nothing to draw.
-            raster_key = _raster_key(project_backend, slug)
-            if raster_key is None:
-                continue
         transport = resolve_transport(style, count)
+        if transport == "raster" and scenario_id is not None:
+            continue  # the rasters are the baseline's: scenarios are parked
+        raster_key = (
+            _raster_key_of(project_backend, slug=slug, style=style)
+            if transport == "raster"
+            else None
+        )
+        if raster_key is not None:
+            raster_keys[slug] = raster_key
+        if style.raster_band is not None and raster_key is None:
+            continue  # a composite that found no scene: never anything to draw
         # An archive is advertised whenever one was BUILT, independently of
         # ``transport``. The two answer different questions: ``transport`` is how the
         # input-layer UI should draw this layer, while the tile URLs are whether the
         # server can serve tiles at all. Conflating them hid a materialized archive
-        # from every project under ``GEOJSON_MAX_FEATURES`` — and the indicator
-        # results surface reads geometry as tiles for ANY project size, so it needs
-        # the honest answer. Inert for input layers: ManifestLayers picks
-        # GeoJsonLayer/MvtLayer on ``transport``, and GeoJsonLayer ignores these.
-        #
-        # For the same reason a pyramid layer always has tiles: with no archive
-        # (pmtiles disabled, or its build failed) the dynamic route serves them,
-        # and without it a small grid had no results map at all.
+        # from every project under ``GEOJSON_MAX_FEATURES``. Inert for the map:
+        # ManifestLayers picks GeoJsonLayer/MvtLayer on ``transport``, and
+        # GeoJsonLayer ignores these.
         revision = (tile_revisions or {}).get(slug)
-        archive = pmtiles_layers.get((slug, revision))
-        pyramid = slug in PYRAMID_LAYERS
-        tiles_available = transport == "mvt" or archive is not None or pyramid
+        archive = (
+            pmtiles_layers.get((slug, revision)) if slug in ARCHIVED_LAYERS else None
+        )
+        tiles_available = transport == "mvt" or archive is not None
         base = f"/api/v1/projects/{project_id}/layers/{slug}"
         layers.append(
             LayerManifestEntry(
@@ -486,22 +487,10 @@ def build_layers_manifest(
                 z_index=style.z_index,
                 minzoom=style.minzoom,
                 maxzoom=_tile_maxzoom(tiles_available, archive),
-                # Whenever the tiles exist, which for a pyramid layer is always:
-                # the results surface reads them whatever ``transport`` says.
-                # ManifestLayers honours it only for an mvt-drawn input layer;
-                # GeoJSON shows native features at every zoom.
-                native_min_zoom=PYRAMID_NATIVE_Z if pyramid else None,
                 cluster=style.cluster and transport == "geojson",
                 default_visible=style.default_visible,
                 scenario_aware=style.scenario_aware,
                 choropleth_attribute=style.choropleth_attribute,
-                baked_result_sets=_baked_result_sets(archive),
-                choropleth_stats=_choropleth_stats(
-                    project_backend,
-                    style=style,
-                    type_slug=slug,
-                    scenario_id=scenario_id,
-                ),
                 geojson_url=(
                     f"{base}/geojson" + (f"?v={version}" if version else "")
                     if transport == "geojson"
@@ -517,15 +506,12 @@ def build_layers_manifest(
                     if archive is not None
                     else None
                 ),
-                raster_url=(
-                    f"{base}/raster?v={raster_key}" if raster_key is not None else None
-                ),
                 value_unit=style.value_unit,
             )
         )
     layers.sort(key=lambda entry: entry.z_index)
     has_data = any(entry.type_slug != "region" for entry in layers)
-    return LayersManifestResponse(
+    return MaterializedLayersManifest(
         project_id=str(project_id),
         scenario_id=str(scenario_id) if scenario_id is not None else None,
         version=version,
@@ -533,20 +519,39 @@ def build_layers_manifest(
         layers=layers,
         data_state=data_state,
         last_run=last_run,
+        raster_keys=raster_keys,
+        composites=sorted(composites),
     )
 
 
-def feature_collection(rows: list[Any], *, cap: int) -> LayerFeatureCollection:
+def feature_collection(
+    rows: list[Any],
+    *,
+    cap: int,
+    attribute: str | None = None,
+    values: Mapping[FeatureId, float | None] | None = None,
+) -> LayerFeatureCollection:
     """Shape ``FeatureGeoJSONRow``s into a GeoJSON FeatureCollection,
-    truncating to ``cap`` and flagging when the cap was hit."""
+    truncating to ``cap`` and flagging when the cap was hit. ``values`` by feature
+    become the property ``attribute``; a feature with none omits it."""
     truncated = len(rows) > cap
     kept = rows[:cap]
+    values = values or {}
     features = [
         {
             "type": "Feature",
             "id": str(row.id),
             "geometry": row.geometry,
-            "properties": {**row.properties, "name": row.name, "_id": str(row.id)},
+            "properties": {
+                **row.properties,
+                **(
+                    {attribute: value}
+                    if attribute and (value := values.get(row.id)) is not None
+                    else {}
+                ),
+                "name": row.name,
+                "_id": str(row.id),
+            },
         }
         for row in kept
     ]
@@ -557,17 +562,18 @@ def feature_collection(rows: list[Any], *, cap: int) -> LayerFeatureCollection:
 
 __all__ = [
     "DEFAULT_FEATURE_CAP",
-    "ChoroplethStats",
     "LastRun",
     "manifest_schema_version",
     "LayerFeatureCollection",
     "LayerManifestEntry",
     "LayersManifestResponse",
+    "MaterializedLayersManifest",
     "build_layers_manifest",
+    "choropleth_values",
     "feature_collection",
     "manifest_cache_miss",
-    "RASTER_KEY_LENGTH",
-    "raster_file",
+    "raster_tilejson_url",
     "resolve_transport",
+    "served_manifest",
     "tile_coverage_matches",
 ]

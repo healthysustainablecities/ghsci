@@ -355,7 +355,4 @@ cannot leave a publishable partial graph.
   Overpass-response parsers and requires identical nodes, keyed edges, and raw
   attributes;
 - contract tests cover atomic persistence, cache reuse/invalidation, metadata,
-  content hashes, and failed-build cleanup;
-- `scripts/benchmark_network_readers.py` runs production XML and the JSON parity
-  oracle in isolated subprocesses and records wall time, peak RSS, topology, and
-  semantic hashes.
+  content hashes, and failed-build cleanup.

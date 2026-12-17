@@ -28,6 +28,7 @@ from ghsci.spatial.geoparquet import (
     layer_file_metadata,
 )
 from ghsci.storage.duckdb._shared import quote_literal
+from ghsci.storage.ids import FeatureId
 
 #: The COPY options of every parquet file written through DuckDB, the
 #: snapshot's long tables included.
@@ -58,7 +59,7 @@ def write_geoparquet(
 
     The rows are materialized once: the Hilbert curve spans the layer's own
     extent, so no row can be placed before every row has been read, and the
-    export query (an indicator pivot, an observation join) must not run twice.
+    export query (an indicator pivot, a join) must not run twice.
     """
     geometry = GEOMETRY_COLUMN
     tiebreak = "".join(f", layer.{column}" for column in key)
@@ -115,4 +116,48 @@ def write_arrow_geoparquet(
         )
 
 
-__all__ = ["PARQUET_COPY_OPTIONS", "write_arrow_geoparquet", "write_geoparquet"]
+def add_value_column(
+    source: Path,
+    *,
+    column: str,
+    values: Mapping[FeatureId, float | None],
+    output_path: Path,
+    file_metadata: Mapping[str, str] | None = None,
+) -> None:
+    """Write the layer file ``source`` again with a DOUBLE ``column``, before its
+    geometry: each feature's number in ``values``, null where it has none. A grid's
+    values are in a raster file, where no query of either edition can join them."""
+    import pyarrow as pa
+
+    from ghsci.storage.duckdb.spatial_session import spatial_session
+
+    if not column.isidentifier():
+        raise ValueError(f"invalid column name: {column!r}")
+    with spatial_session() as con:
+        con.register(
+            "by_id",
+            pa.table(
+                {
+                    "id": pa.array([str(fid) for fid in values], pa.string()),
+                    "value": pa.array(values.values(), pa.float64()),
+                }
+            ),
+        )
+        write_geoparquet(
+            con,
+            select_sql=(
+                f"SELECT l.* EXCLUDE ({GEOMETRY_COLUMN}), v.value AS {column}, "  # noqa: S608 - checked and constant names
+                f"l.{GEOMETRY_COLUMN} FROM read_parquet(?) l LEFT JOIN by_id v USING (id)"
+            ),
+            params=[str(source)],
+            output_path=output_path,
+            file_metadata=file_metadata,
+        )
+
+
+__all__ = [
+    "PARQUET_COPY_OPTIONS",
+    "add_value_column",
+    "write_arrow_geoparquet",
+    "write_geoparquet",
+]

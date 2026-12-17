@@ -718,8 +718,8 @@ Defines the **project's analysis region** as one feature row of type `region`.
 
 `src/ghsci/loaders/builtins/raster_grid.py`
 
-Allocates a raster (typically population) to the selected grid representation and emits
-one observation per cell. The population raster is either uploaded (`source_path`)
+Allocates a raster (typically population) to the selected grid representation and stores
+the cells' values as one grid layer. The population raster is either uploaded (`source_path`)
 or auto-fetched for the AOI (`fetch`) — see `LOADER_CONFIGURATION.md` "Population
 source modes".
 
@@ -732,13 +732,13 @@ source modes".
 | `feature_type_id` | `str` | required | Pre-registered `feature_type.id` for `grid_cell`. |
 | `region_record_ref` | `str` | `"project_region"` | Upstream RegionLoader feature whose polygon clips the raster. |
 | `band` | `int` | `1` | 1-indexed band. |
-| `attribute_key` | `str` | `"raster_value"` | Observation `attribute_key`. Use `"population_total"` for GHS-POP, `"elevation_m"` for DEMs, etc. |
-| `unit` | `str` | `"raster_unit"` | Observation `unit`. |
+| `attribute_key` | `str` | `"raster_value"` | The grid layer's `attribute_key`. Use `"population_total"` for GHS-POP, `"elevation_m"` for DEMs, etc. |
+| `unit` | `str` | `"raster_unit"` | The grid layer's `unit`. |
 | `nodata` | `float \| None` | `None` | Override raster's embedded NoData. `None` honours metadata. Emission follows `nodata_policy`; participating cells are never silently dropped. |
 | `pixel_inclusion` | `Literal["intersect","centroid"]` | `"intersect"` | `"intersect"`: every pixel whose geometry touches the region (modern). `"centroid"`: only pixels whose centroid is inside (faster; legacy GHSCI 4.16 keeps every cell that intersects the region, as `"intersect"` does). |
 | `min_intersection_pct` | `float \| None` | `None` | Drop pixels whose **acquisition**-region coverage < this fraction (0–1). An acquisition-side filter — *not* a boundary-weighting rule. Analytical boundary treatment is fractional and automatic: every cell carries `attributes_json.analysis_region_overlap_fraction` and contributes its population in proportion to it. The old all-or-nothing 10 % membership test is gone. |
 | `nodata_policy` | `Literal["zero","error","missing"]` | `error` | What the source product's NoData *means*: `zero` (unpopulated — ocean/outside the modelled extent; only where the product documents it, as the shipped population presets do), `error` (safe default — refuse to guess), `missing` (unknown; the cell is emitted with a null observation and the regional aggregate refuses). |
-| `threshold` | `Threshold` | `{enabled:false}` | Drop cells whose stamped value (after optional rounding) is below `value`, in the ingestion Filter phase. Off by default (grid built complete). Set `{enabled:true, value:1.0}` to drop sub-1-person cells. |
+| `threshold` | `Threshold` | `{enabled:false}` | Drop cells whose value (after optional rounding) is below `value`, in the ingestion Filter phase. Off by default (grid built complete). Set `{enabled:true, value:1.0}` to drop sub-1-person cells. |
 | `round_value` | `bool` | `False` | Store whole people. Threaded from `population.round_value`; `true` for `legacy_grid`. Allocated grids reject it because rounding breaks count conservation. |
 | `resample_m` | `float \| None` | `None` | `raster_pixels` only, counts only: before its pixels become cells, the raster is clipped to the buffered region's bounds (whole source pixels, as `gdal.Translate(projWin=…)`) and resampled with GDAL's `sum` onto a lattice of this cell size in `resample_crs`, as legacy GHSCI does. Threaded from `aggregation.resample_m`, or from `legacy_grid`'s `cell_size_m`. The run's `details_json.resample` records the window, lattice and totals. |
 | `resample_crs` | `str \| None` | `None` | Resolver-injected from the project's `metric_crs`; unset, the region's local UTM CRS (the CRS the buffer is built in). |

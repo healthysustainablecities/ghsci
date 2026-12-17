@@ -23,8 +23,10 @@ expectation_fields:
 ## 1. Purpose
 
 `GreennessLoader` measures the year's NDVI layer on features other loaders already made
-(the open spaces, the grid cells, the region and the custom areas) and writes the result
-as observations: the green-space family (large public urban green space, LPUGS).
+(the open spaces, the grid cells, the region and the custom areas): the green-space
+family (large public urban green space, LPUGS). The grid's values are grid layers
+([ADR 0028](../../../adr/0028-grid-values-are-stored-as-raster-files.md)), the others
+observations.
 It reads no scene and builds no raster. The layer is built and kept by
 [`NdviYearLoader`](ndvi_year.md), which this loader names as an upstream; the two profiles
 of [ADR 0019](../../../adr/0019-green-space-and-urban-heat-from-open-imagery.md)
@@ -47,13 +49,13 @@ them built it.
   observations by provisioning
 - **Produces** — no features or relationships; observations `ndvi_mean`,
   `ndvi_valid_share`, `ndvi_green` (open spaces; 1 when `ndvi_mean` ≥ `ndvi_threshold`, the
-  LPUGS test, else 0), `ndvi_mean`, `green_share` (grid cells and the region) and
-  `green_share` (each custom area)
+  LPUGS test, else 0), `ndvi_mean`, `green_share` (the region) and `green_share` (each
+  custom area); and the grid layers `ndvi_mean` and `green_share`
 - **Runs when** — always; the data source is registered with the `custom` role, as the
   other derived chain links
 - **Fails how** — optional (`required=False`). It reaches no service itself. When the
   layer loader fails (a catalogue, image or Earth Engine outage, or no Earth Engine credential) this step is skipped: the phase
-  succeeds with a warning, earlier observations stay current, and the next run tries
+  succeeds with a warning, earlier values stay current, and the next run tries
   again. It never runs without its layer, so an outage is never read as "no scene"
 
 ## 3. Configuration parameters
@@ -72,14 +74,15 @@ size are parameters of [`NdviYearLoader`](ndvi_year.md).
 The loader is keyed on what its upstreams stored (ADR 0016), the layer's feature
 included: a new scene, another year or another method replaces that feature and runs
 `derive` again; a layer found as it was leaves this loader reused. The output manifest
-digests the observations, resolving the types of the features they sit on from the
-store, so a store that moved (green space off, then on) also runs `derive` again.
+digests the grid layers and the observations, resolving the types of the features these
+sit on from the store, so a store that moved (green space off, then on) also runs
+`derive` again.
 
 The single `derive` step:
 
 1. Read the region feature (`region_record_ref`) from the upstream region loader, and
    the layer from the `ndvi_year` feature: its file, its key, its method, its period.
-2. A layer with no file (no scene that year): write no observation, retire what an
+2. A layer with no file (no scene that year): write no value, retire what an
    earlier run wrote (section 5), `details_json.outcome = "no_scenes"`.
 3. Zonal statistics on the layer's file.
    - `reviewed`: exactextract, coverage-weighted, the geometries reprojected into the
@@ -92,18 +95,18 @@ The single `derive` step:
      area.
 
    No valid pixel on any open space, cell or the region (the custom areas never decide
-   it): no observation, retire what an earlier run wrote (section 5),
+   it): no value, retire what an earlier run wrote (section 5),
    `outcome = "no_clear_pixel"`.
-4. Write the observations (a geometry with no valid pixel gets `quality_flag="null"`).
-   Their lineage holds the year (the first year of the layer's period) and the first 16
-   characters of the layer's key. `details_json` repeats from the layer what the report
+4. Write the observations (a geometry with no valid pixel gets `quality_flag="null"`)
+   and the two grid layers (a cell with none is null). Their lineage holds the year (the
+   first year of the layer's period) and the first 16 characters of the layer's key. `details_json` repeats from the layer what the report
    reads: the method, the year, the scenes found, the CRS, the pixel size, the scene
    ids, `scenes_with_clear_pixels` (null under Earth Engine, which does not say); and
    adds the median clear observations per pixel and the outcome. Whether the composite
    was built or found, the recipe version and the catalogue address are in the layer
    loader's details.
 
-`tests/unit/test_imagery_value_pins.py` pins the observations on synthetic scenes;
+`tests/unit/test_imagery_value_pins.py` pins the values on synthetic scenes;
 `tests/unit/test_legacy_ee_fixtures.py` holds the parks' means and the green share to the
 seven reference runs in `tests/fixtures/legacy_ee`, on legacy's own raster; and
 `tests/integration/test_green_space_earth_engine_live.py` (skipped without
@@ -116,10 +119,10 @@ legacy's raster and green parks.
 writes none, and the indicators that need them are then not scheduled.
 
 Such a run's batch is empty, but it sits on features other loaders keep, so it would
-replace nothing and leave another year's rows current. It names every scope it wrote
-in `retired_observation_scopes` instead: the apply retires those keys (by attribute
-key, so every `green_share` goes, the custom areas' included, whether or not
-`custom_areas` ran), moving their
+replace nothing and leave another year's values current. It names every scope it writes
+in `retired_observation_scopes` and `retired_grid_layers` instead: the apply removes the two grid layers and
+retires the observations of those keys (by attribute key, so every `green_share` goes,
+the custom areas' included, whether or not `custom_areas` ran), moving their
 generations, and the output manifest digests the emptied scopes. So an identical
 re-apply writes nothing, and a return to that year after a good one retires them again.
 

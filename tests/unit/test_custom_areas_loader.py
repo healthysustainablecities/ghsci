@@ -356,7 +356,7 @@ def _grid(raster: Path, data: Any, cells: list[Any], region: Any, *, basis: str)
                 src=src,
                 params=RasterGridLoaderParams.model_validate(_population(raster)),
             )
-    features, observations = [], []
+    features, stored = [], {}
     for cell, value, fraction, share in zip(
         cells, people, fractions, shares, strict=True
     ):
@@ -373,15 +373,9 @@ def _grid(raster: Path, data: Any, cells: list[Any], region: Any, *, basis: str)
                 },
             )
         )
-        observations.append(
-            SimpleNamespace(
-                feature_id=cell_id,
-                attribute_key="population_total",
-                value_numeric=value,
-            )
-        )
+        stored[cell_id] = value
     return SimpleNamespace(
-        applied={"features": features, "observations": observations},
+        applied={"features": features, "grid_layers": {"population_total": stored}},
         # As the runner leaves them: the grid's params as resolved in this apply
         # and the digest of the raster they name.
         params=_population(raster),
@@ -471,7 +465,8 @@ def test_area_people_share_is_a_fraction_of_pixel_people(tmp_path: Path) -> None
     raster = _raster(tmp_path, data)
     whole = _cell(0.0, 0.0, 0.1)
     grid = _grid(raster, data, [whole], whole, basis="pixels")
-    grid.applied["observations"][0].value_numeric = 600.0
+    people = grid.applied["grid_layers"]["population_total"]
+    people[next(iter(people))] = 600.0
     left = segmentize(box(0.0, 0.0, 0.05, 0.1), 0.001)
     [feature] = _derive(
         _write(tmp_path / "a.gpkg", [left]), region_shape=whole, grid=grid
@@ -598,7 +593,8 @@ def test_an_area_piece_off_the_raster_keeps_its_area_share(tmp_path: Path) -> No
     raster = _raster(tmp_path, data)
     off = _cell(0.2, 0.0, 0.1)
     grid = _grid(raster, data, [off], off, basis="pixels")
-    grid.applied["observations"][0].value_numeric = 1000.0
+    people = grid.applied["grid_layers"]["population_total"]
+    people[next(iter(people))] = 1000.0
     left = segmentize(box(0.2, 0.0, 0.25, 0.1), 0.001)
     [feature] = _derive(
         _write(tmp_path / "a.gpkg", [left]), region_shape=off, grid=grid

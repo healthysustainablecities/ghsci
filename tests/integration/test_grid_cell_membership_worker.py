@@ -27,8 +27,9 @@ from ghsci.indicators.idl import (
 )
 from ghsci.storage.ids import ConfigSnapshotId, IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
-from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.grid import LATTICE, write_layer
+from tests._support.indicator_results import stored_values
 
 pytestmark = pytest.mark.integration
 
@@ -59,14 +60,18 @@ def _register() -> None:
         valid_max=1000.0,
         aggregation_method="mean",
         inputs={
-            "obs": ObservationInput(attribute_key="raw", feature_type_slug="grid_cell")
+            "obs": ObservationInput(
+                attribute_key="population_total",
+                feature_type_slug="grid_cell",
+                projection="values",
+            )
         },
     )
     def upstream(
         ctx: IndicatorContext, inputs: dict, params: Any
     ) -> Iterable[IndicatorResultRow]:
-        for obs in inputs["obs"]:
-            yield IndicatorResultRow(feature_id=obs.feature_id, value=obs.value_numeric)
+        for feature_id, value in inputs["obs"].items():
+            yield IndicatorResultRow(feature_id=feature_id, value=value)
 
     @indicator(
         slug="m31_region",
@@ -160,32 +165,21 @@ def _seed(backend: Any) -> dict[str, Any]:
                 ingestion_run_id=run,
                 geometry_wkb_hex=_SQUARE_WKB,
                 source_record_ref=name,
-                attributes_json=attrs,
+                attributes_json={**attrs, "row": 0, "col": col},
                 valid_from=datetime.now(UTC),
             )
-            for name, attrs in shares.items()
+            for col, (name, attrs) in enumerate(shares.items())
         ]
     )
     by_name = {c.source_record_ref: c for c in cells}
-    backend.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=c.id,
-                attribute_key="raw",
-                value_type="numeric",
-                value_numeric=10.0 * (i + 1),
-                source_id=src.id,
-                ingestion_run_id=run,
-                valid_from=datetime.now(UTC),
-            )
-            for i, c in enumerate(cells)
-        ]
-    )
+    backend.grid_layers.record_grid(LATTICE)
+    people = {c.id: 10.0 * (i + 1) for i, c in enumerate(cells)}
+    write_layer(backend, "population_total", people)
     return by_name
 
 
 def _stored(backend: Any, rs: Any) -> set[str]:
-    return {str(r.feature_id) for r in backend.indicator_result.list_results(rs.id)}
+    return {str(fid) for fid in stored_values(backend, rs)}
 
 
 @pytest.mark.parametrize(

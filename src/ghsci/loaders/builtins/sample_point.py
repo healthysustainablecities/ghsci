@@ -420,7 +420,7 @@ class SamplePointLoader:
         params = SamplePointLoaderParams.model_validate(ctx.params)
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
         grid_cells = list(self._load_grid_cells(upstreams["raster_grid"]))
-        cell_pop = self._load_cell_population(upstreams["raster_grid"])
+        cell_pop = population_by_cell(upstreams["raster_grid"])
         if not grid_cells:
             raise ValueError(
                 "SamplePointLoader: upstream 'raster_grid' loader "
@@ -693,9 +693,9 @@ class SamplePointLoader:
             # where the footprint's projection round trip does.
             cell_geoms = exact_boxes
         elif params.grid_crs != network_crs:
-            from ghsci.spatial.geo import _transformer
+            from ghsci.spatial.geo import transformer
 
-            tf = _transformer(params.grid_crs, network_crs)
+            tf = transformer(params.grid_crs, network_crs)
             coords = sh.get_coordinates(cell_geoms_src)
             new_coords = np.column_stack(tf.transform(coords[:, 0], coords[:, 1]))
             cell_geoms = sh.set_coordinates(cell_geoms_src.copy(), new_coords)
@@ -964,23 +964,6 @@ class SamplePointLoader:
             [feat.attributes_json for feat in grid_cells(grid_result)],
             network_crs,
         )
-
-    def _load_cell_population(self, grid_result: LoaderRunResult) -> dict[Any, float]:
-        """``{grid_cell_id: population_total}`` from the upstream grid's
-        OBSERVATIONS — the curated contract for a cell's population.
-
-        RasterGridLoader also stamps the value onto ``attributes_json``, but that
-        is a convenience for its own Filter phase, not a contract: canonical mode
-        (ADR 0002 — cell content must be dataset- and vintage-independent)
-        deliberately omits it. Reading the stamp here made this loader's result
-        depend on grid mode, and dropped 100% of origins for every canonical
-        project. Cells whose value is null (``nodata_policy="missing"``) are
-        omitted: such an origin carries no ``cell_population`` and an enabled
-        threshold's ``on_missing`` decides it.
-
-        Keyed on the fixed ``population_total`` v1 curated-population contract
-        (CLAUDE.md)."""
-        return population_by_cell(grid_result)
 
     def _open_space_surface(
         self,

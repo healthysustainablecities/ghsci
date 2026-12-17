@@ -175,7 +175,7 @@ the grain, which is the consequence stated above.
 `soft_threshold` (a Higgs et al. 2019 sigmoid) exists and is opt-in.
 
 **Why.** The published method is binary at 500 m, and the slugs
-(`pct_access_500m_*`) are a parity contract pinned across baked tiles,
+(`pct_access_500m_*`) are a parity contract pinned across map tiles,
 baselines and the portal.
 
 **The alternative.** A continuous decay is more defensible as a model of

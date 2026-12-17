@@ -24,6 +24,8 @@ from typing import Any
 
 import pytest
 
+from ghsci.loaders.types import CuratedWriteBatch
+from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import cell_batch, open_backend, open_project
 
 pytestmark = pytest.mark.contract
@@ -82,6 +84,23 @@ def test_apply_analyzes_partitions_inside_transaction(
                         "SELECT row_security_active('feature'::regclass)"
                     ).fetchone()[0]
             handle.apply_curated_write_batch(batch)
+            handle.apply_curated_write_batch(
+                CuratedWriteBatch(
+                    observations=[
+                        ObservationWrite(
+                            feature_id=fid,
+                            source_id=batch.features.source_id,
+                            ingestion_run_id=batch.features.ingestion_run_id,
+                            attribute_key="share",
+                            value_type="numeric",
+                            value_numeric=1.0,
+                            lineage_json={"band": 1},
+                            valid_from=batch.features.valid_from,
+                        )
+                        for fid in batch.features.ids
+                    ]
+                )
+            )
             # Still inside the transaction: the post-commit ANALYZE has not run,
             # so any statistics here came from the apply itself.
             assert _reltuples(handle, "feature") == n

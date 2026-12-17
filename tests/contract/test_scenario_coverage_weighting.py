@@ -3,7 +3,7 @@
 The effective weight is ``population_total x analysis_region_overlap_fraction``, and
 both factors are resolved **live** at compute time rather than materialised at ingest.
 That is not a performance choice, it is the reason scenarios work at all: a
-coverage-adjusted population observation written once at ingest would go stale the
+coverage-adjusted population written once at ingest would go stale the
 moment a scenario overrode the population or swapped a cell, and would quietly oblige
 scenario authors to maintain a second derived row by hand.
 
@@ -36,9 +36,10 @@ from ghsci.storage.ids import (
     ScenarioDeltaId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
-from ghsci.storage.interfaces.observation import ObservationWrite
 from ghsci.storage.interfaces.scenario import ScenarioDelta
+from ghsci.storage.scenario_overlay import grid_values
 from tests._support.backends import open_backend, open_project
+from tests._support.grid import LATTICE, write_layer
 
 _NOW = datetime.now(UTC)
 _OVERLAP = ANALYSIS_REGION_OVERLAP_ATTRIBUTE
@@ -112,25 +113,13 @@ def _seed(pb: Any) -> dict[str, Any]:
                 ingestion_run_id=run.id,
                 geometry_wkb_hex=_hex(box(0.2, 0.2, 0.4, 0.4)),
                 source_record_ref="px_0_0",
-                attributes_json={_OVERLAP: 1.0, "area_km2": 1.0},
+                attributes_json={_OVERLAP: 1.0, "area_km2": 1.0, "row": 0, "col": 0},
                 valid_from=_NOW,
             )
         ]
     )
-    pb.observation.write_current_observations(
-        [
-            ObservationWrite(
-                feature_id=cell.id,
-                source_id=src.id,
-                ingestion_run_id=run.id,
-                attribute_key="population_total",
-                value_type="numeric",
-                value_numeric=100.0,
-                unit="people",
-                valid_from=_NOW,
-            )
-        ]
-    )
+    pb.grid_layers.record_grid(LATTICE)
+    write_layer(pb, "population_total", {cell.id: 100.0})
     scenario_id = pb.scenario.create_scenario(
         # The fixture's project: scenario.project_id is a foreign key under a
         # shared schema, so "a project" has to be one that exists.
@@ -157,14 +146,7 @@ def _overlaps(pb: Any, scenario_id: Any) -> dict[Any, float | None]:
 
 
 def _population(pb: Any, scenario_id: Any) -> dict[Any, float | None]:
-    return {
-        o.feature_id: o.value_numeric
-        for o in pb.observation.list_current_observations(
-            attribute_key="population_total",
-            feature_type_slug="grid_cell",
-            scenario_id=scenario_id,
-        )
-    }
+    return grid_values(pb, "population_total", scenario_id=scenario_id)
 
 
 # ---- the two factors both respond to the overlay ----------------------

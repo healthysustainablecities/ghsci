@@ -279,9 +279,11 @@ jobs:
     # Skipped only on an explicit `false`: a change to svelte/ or prose alone.
     if: needs.changes.outputs.backend != 'false'
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    # Tier 3 takes about four minutes, Tier 4 + 5 about four without the
-    # `pipeline` tests and eight with them.
-    timeout-minutes: 25
+    # With the `pipeline` tests, Tier 3 takes five to seven minutes and Tier 4 + 5
+    # about fifteen. A hung test is ended and named after five (PYTEST_TIMEOUT), so
+    # this limit is only for what that cannot end, with room for a busy host: a job
+    # it cuts reports "cancelled" and no test.
+    timeout-minutes: 40
     env:
       SKIP_PIPELINE: ${{ needs.changes.outputs.pipeline != 'true' && '1' || '' }}
       # As in python: the Postgres leg fails the run without it.
@@ -475,7 +477,7 @@ jobs:
           GHSCI_TEST_POSTGRES_MAINTENANCE_DSN: ${{ steps.pg.outputs.maintenance_dsn }}
           GHSCI_REQUIRE_POSTGRES_MAINTENANCE_DSN: "1"
         # The `slow` tests are nightly's (nightly.yml runs every one).
-        run: make test-integration test-e2e SKIP_SLOW=1 PYTEST_ARGS="--durations=30"
+        run: make test-integration-e2e SKIP_SLOW=1 PYTEST_ARGS="--durations=30"
 
       - name: Stop the job's Postgres
         if: always() && env.PG_BIN != ''

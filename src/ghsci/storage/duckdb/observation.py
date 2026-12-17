@@ -10,7 +10,7 @@ with no current row.
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -223,23 +223,13 @@ class DuckdbObservationRepository:
 
         return ids
 
-    def list_observations_by_ids(self, ids: Sequence[str]) -> list[ObservationRow]:
-        if not ids:
-            return []
-        with registered(
-            self._con, "_obs_by_id", {"id": list(ids), "ord": list(range(len(ids)))}
-        ):
-            dicts = fetch_all_dicts(
-                self._con.execute(
-                    f"SELECT {_COLUMNS} FROM _obs_by_id t "
-                    "JOIN curated.observation o ON o.id = CAST(t.id AS UUID) "
-                    f"{_LINEAGE_JOIN} ORDER BY t.ord"
-                )
-            )
-        if len(dicts) < len(ids):
-            found = {str(d["id"]) for d in dicts}
-            raise KeyError(next(i for i in ids if i not in found))
-        return [_row_from_dict(d) for d in dicts]
+    def count_current_for_retired_features(self) -> int:
+        row = self._con.execute(
+            "SELECT count(*) FROM curated.observation WHERE is_current = TRUE "
+            "AND feature_id NOT IN "
+            "(SELECT id FROM curated.feature WHERE is_current = TRUE)"
+        ).fetchone()
+        return int(row[0]) if row else 0
 
     def retire_current_for_retired_features(self) -> int:
         """Retire current observations whose feature row is no longer current;
@@ -392,15 +382,12 @@ class DuckdbObservationRepository:
         scenario_id: ScenarioId | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-        feature_ids: Collection[FeatureId] | None = None,
     ) -> list[ObservationRow]:
         if attribute_key is None and scenario_id is not None:
             raise ValueError(
                 "attribute_key=None is baseline-only: a scenario overlay is "
                 "defined per attribute"
             )
-        if feature_ids is not None and not feature_ids:
-            return []
         clauses = [
             "o.is_current = TRUE",
             # Gate on the FEATURE's currency too: an observation can be
@@ -414,9 +401,6 @@ class DuckdbObservationRepository:
         if attribute_key is not None:
             clauses.append("o.attribute_key = ?")
             params.append(attribute_key)
-        if feature_ids is not None:
-            clauses.append("o.feature_id IN (SELECT unnest(?::UUID[]))")
-            params.append(list(feature_ids))
         # Baseline keyset pagination is evaluated by DuckDB. Scenario overlays
         # require the complete baseline and retain their compatibility path.
         if scenario_id is None and cursor is not None:
@@ -449,7 +433,6 @@ class DuckdbObservationRepository:
                 scenarios=self._scenarios,
                 scenario_id=scenario_id,
                 attribute_key=attribute_key,
-                feature_ids=feature_ids,
             )
             rows = paginate_overlaid_rows(rows, cursor=cursor, limit=limit)
         return rows

@@ -97,10 +97,10 @@ class RunScopedEphemeralResults:
     re-runs, so a stale entry cannot be served for a new set.
 
     Values are ``dict[FeatureId, float | None]``: the same shape
-    ``IndicatorResultRepository.list_values_for_set(include_nulls=True)``
-    returns, because that is what replaced it. The run-scoped input cache
-    already held a dict this size for every composite input, so keeping it here
-    instead of re-reading it from disk is memory-neutral.
+    ``result_set_values(include_nulls=True)`` returns for a stored result. The
+    run-scoped input cache already held a dict this size for every composite
+    input, so keeping it here instead of re-reading it from disk is
+    memory-neutral.
     """
 
     def __init__(self) -> None:

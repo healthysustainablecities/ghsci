@@ -59,7 +59,7 @@ if TYPE_CHECKING:
 MAX_MATERIALIZED_GRID_CELLS = 500_000
 """Safety ceiling for list-returning grid strategies.
 
-The loader contract retains a feature, observation, and usually a relationship object
+The loader contract retains a feature, a value, and usually a relationship object
 per cell until one transaction can persist the batch. A measured 25,921-cell canonical
 run retained about 194 MB (~7.5 kB/cell), so the old 2,000,000-cell limit admitted a
 roughly 15 GB result before transient geometry/allocation memory and storage copies.
@@ -104,7 +104,7 @@ def estimate_retained_cells(
 
 @dataclass(frozen=True)
 class CellAllocation:
-    """One cell's aggregated value plus the diagnostics reporting/validation needs.
+    """One cell's aggregated value.
 
     ``value is None`` means *unknown* (``nodata_policy="missing"``, a buffer-only cell
     under a strict policy, or a buffer cell hanging off the raster) — never "zero".
@@ -115,54 +115,29 @@ class CellAllocation:
     Measured before the fix: encoding a buffer ring as NoData rather than 0.0 changed the
     emitted lattice by 22,081 of 36,481 cells, same ground and same ``grid_id``, which on
     a vintage bump would have the source-scoped orphan sweep retire and re-mint them all.
-
-    Pixel counts are ``float`` because the two allocators count differently and both
-    answers are exact for their path: the aligned path contributes whole pixels, the
-    off-frame path contributes *coverage-weighted* pixels (a pixel half inside the cell
-    counts 0.5). Rounding the off-frame figures to integers would discard precisely the
-    fractional coverage that distinguishes the two estimators.
     """
 
     value: float | None
-    #: Source pixels carrying real data that contributed to ``value``.
-    valid_pixels: float
-    #: Pixels inside the raster footprint but flagged NoData.
-    nodata_pixels: float
-    #: Pixels the raster does not cover at all (extent shortfall).
-    outside_pixels: float
     #: Numeric contribution from valid source pixels, independent of whether the
     #: public value is null under ``nodata_policy="missing"``. Conservation audits
     #: compare this quantity with a reference that excludes NoData identically.
     valid_value: float = 0.0
-    #: Set when a buffer-only cell could not be resolved under a strict policy.
-    diagnostic: str | None = None
 
 
-def _buffer_only_partial_nodata(
-    params: RasterGridLoaderParams, *, record_ref: str, missing_detail: str
-) -> tuple[bool, str | None]:
-    """Policy for a **buffer-only** cell with NoData under it (some or all of it).
+def _buffer_only_partial_nodata(params: RasterGridLoaderParams) -> bool:
+    """Whether a **buffer-only** cell with NoData under it (some or all of it) keeps its
+    computed value.
 
     Shared by both allocators on purpose: this is the one rule where the obvious
     implementation differs from the correct one, so two copies would drift. NoData means
     what ``nodata_policy`` says it means wherever the raster covers the cell, so ``zero``
     keeps what the valid pixels hold (nothing, when none are valid). A buffer cell has no
     analysis-region overlap, so a strict policy must **not** fail the regional ingestion
-    over it: it records "unknown" plus a diagnostic instead, consistent with
+    over it: the cell is unknown instead, consistent with
     ``resolve_partial_nodata_value``, which guards on positive analysis overlap for the
     same reason.
-
-    Returns ``(keep_the_computed_value, diagnostic)``.
     """
-    if params.nodata_policy == "zero":
-        return True, None
-    if params.nodata_policy == "missing":
-        return False, None
-    return False, (
-        f"buffer-only cell {record_ref} {missing_detail}; recorded as unknown rather "
-        f"than failing the run (nodata_policy={params.nodata_policy!r} applies to "
-        "analysis-participating cells)"
-    )
+    return params.nodata_policy == "zero"
 
 
 def _sum_valid(values: Any, valid: Any) -> float:
@@ -223,9 +198,6 @@ def allocate_block(
             # Nothing under it to aggregate — but the cell still exists on the lattice.
             return CellAllocation(
                 value=None,
-                valid_pixels=0,
-                nodata_pixels=0,
-                outside_pixels=outside,
                 valid_value=0.0,
             )
 
@@ -243,20 +215,10 @@ def allocate_block(
         # for unsettled land), and `zero` reads it as such wherever the raster covers the
         # cell; only a cell hanging off the raster stays unknown.
         if not participates:
-            keep, diagnostic = (
-                (False, None)
-                if truncated
-                else _buffer_only_partial_nodata(
-                    params, record_ref=record_ref, missing_detail="has no valid pixels"
-                )
-            )
+            keep = not truncated and _buffer_only_partial_nodata(params)
             return CellAllocation(
                 value=0.0 if keep else None,
-                valid_pixels=0,
-                nodata_pixels=nodata_count,
-                outside_pixels=outside,
                 valid_value=0.0,
-                diagnostic=diagnostic,
             )
         value = resolve_partial_nodata_value(
             params,
@@ -270,9 +232,6 @@ def allocate_block(
         )
         return CellAllocation(
             value=value,
-            valid_pixels=0,
-            nodata_pixels=nodata_count,
-            outside_pixels=outside,
             valid_value=0.0,
         )
 
@@ -281,9 +240,6 @@ def allocate_block(
     if nodata_count == 0:
         return CellAllocation(
             value=None if truncated else combined,
-            valid_pixels=valid_count,
-            nodata_pixels=0,
-            outside_pixels=outside,
             valid_value=combined,
         )
 
@@ -302,24 +258,13 @@ def allocate_block(
         )
         return CellAllocation(
             value=value,
-            valid_pixels=valid_count,
-            nodata_pixels=nodata_count,
-            outside_pixels=outside,
             valid_value=combined,
         )
 
-    keep, diagnostic = _buffer_only_partial_nodata(
-        params,
-        record_ref=record_ref,
-        missing_detail=f"has {nodata_count} NoData pixels",
-    )
+    keep = _buffer_only_partial_nodata(params)
     return CellAllocation(
         value=combined if keep and not truncated else None,
-        valid_pixels=valid_count,
-        nodata_pixels=nodata_count,
-        outside_pixels=outside,
         valid_value=combined,
-        diagnostic=diagnostic,
     )
 
 
@@ -452,10 +397,6 @@ def allocate_off_frame(
         )
 
     raster_extent = shapely.geometry.box(*src.bounds)
-    pixel_area = abs(
-        float(src.transform.a) * float(src.transform.e)
-        - float(src.transform.b) * float(src.transform.d)
-    )
 
     return [
         _resolve_off_frame_cell(
@@ -463,7 +404,6 @@ def allocate_off_frame(
             valid_area=float(valid_areas[i]),
             cell_raster=cells_raster[i],
             raster_extent=raster_extent,
-            pixel_area=pixel_area,
             analysis_overlap=float(analysis_overlaps[i]),
             record_ref=record_refs[i],
             params=params,
@@ -690,7 +630,6 @@ def _resolve_off_frame_cell(
     valid_area: float,
     cell_raster: Any,
     raster_extent: Any,
-    pixel_area: float,
     analysis_overlap: float,
     record_ref: str,
     params: RasterGridLoaderParams,
@@ -705,29 +644,12 @@ def _resolve_off_frame_cell(
             "there is no meaningful allocation to make."
         )
     in_raster_area = float(cell_raster.intersection(raster_extent).area)
-    outside_area = max(cell_area - in_raster_area, 0.0)
     # Same rule as the aligned path: a buffer-only cell hanging off the raster is part
     # unmodelled, so it is unknown rather than a partial value flagged ok.
     truncated = not participates and in_raster_area < cell_area * (1.0 - _EXTENT_RTOL)
     # NoData is what the raster covers but declines to answer for; anything past the
     # footprint was never modelled and is a different failure entirely.
     nodata_area = max(in_raster_area - valid_area, 0.0)
-
-    def allocated(
-        value: float | None,
-        *,
-        valid_value: float = 0.0,
-        diagnostic: str | None = None,
-    ) -> CellAllocation:
-        """Every return below carries the same coverage accounting, in pixel units."""
-        return CellAllocation(
-            value=value,
-            valid_pixels=valid_area / pixel_area,
-            nodata_pixels=nodata_area / pixel_area,
-            outside_pixels=outside_area / pixel_area,
-            valid_value=valid_value,
-            diagnostic=diagnostic,
-        )
 
     # 1. Extent shortfall. NOT NoData, and not negotiable for a participating cell.
     if in_raster_area < cell_area * (1.0 - _EXTENT_RTOL):
@@ -742,18 +664,15 @@ def _resolve_off_frame_cell(
             )
         if in_raster_area <= 0.0:
             # Outside the raster entirely — unknown, but still a cell on the lattice.
-            return allocated(None)
+            return CellAllocation(None)
 
     # 2. Nothing valid under the cell at all: policy's business, as on the aligned path.
     if valid_area <= 0.0:
         if not participates:
             if truncated:
-                return allocated(None)
-            keep, diagnostic = _buffer_only_partial_nodata(
-                params, record_ref=record_ref, missing_detail="has no valid pixels"
-            )
-            return allocated(0.0 if keep else None, diagnostic=diagnostic)
-        return allocated(
+                return CellAllocation(None)
+            return CellAllocation(0.0 if _buffer_only_partial_nodata(params) else None)
+        return CellAllocation(
             resolve_partial_nodata_value(
                 params,
                 valid_value_sum=0.0,
@@ -781,12 +700,11 @@ def _resolve_off_frame_cell(
 
     # 3. Fully covered by valid data — the ordinary case.
     if nodata_area <= in_raster_area * _EXTENT_RTOL:
-        return allocated(None if truncated else value, valid_value=value)
+        return CellAllocation(None if truncated else value, valid_value=value)
 
     # 4. Part valid, part NoData.
-    missing_detail = f"is {nodata_area / in_raster_area:.1%} NoData by area"
     if participates:
-        return allocated(
+        return CellAllocation(
             resolve_partial_nodata_value(
                 params,
                 # What the VALID pixels contributed. Under "zero" this survives untouched:
@@ -794,17 +712,17 @@ def _resolve_off_frame_cell(
                 # delete real population from every part-NoData cell.
                 valid_value_sum=value,
                 record_ref=record_ref,
-                detail=f"the source raster {missing_detail} over that cell",
+                detail=(
+                    f"the source raster is {nodata_area / in_raster_area:.1%} NoData by "
+                    "area over that cell"
+                ),
             ),
             valid_value=value,
         )
-    keep, diagnostic = _buffer_only_partial_nodata(
-        params, record_ref=record_ref, missing_detail=missing_detail
-    )
-    return allocated(
+    keep = _buffer_only_partial_nodata(params)
+    return CellAllocation(
         value if keep and not truncated else None,
         valid_value=value,
-        diagnostic=diagnostic,
     )
 
 
@@ -895,10 +813,11 @@ def _decoded_source(
 def _transform_to(source_crs: str, target_crs: Any) -> Any:
     """Transform callable via the shared per-pair Transformer cache in
     ``spatial.geo`` — building a PROJ pipeline per call would dominate the
-    runtime of a lattice with thousands of cells."""
-    from ghsci.spatial.geo import _transformer
+    runtime of a lattice with thousands of cells. ``target_crs`` is the raster's
+    own CRS object: the cache keys it by WKT, never an EPSG database search."""
+    from ghsci.spatial.geo import transformer
 
-    return _transformer(source_crs, str(target_crs)).transform
+    return transformer(source_crs, target_crs).transform
 
 
 __all__ = [

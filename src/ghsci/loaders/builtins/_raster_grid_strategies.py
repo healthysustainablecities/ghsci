@@ -1,6 +1,6 @@
 """Alternative grid-construction strategy for ``RasterGridLoader``.
 
-``emit_metric_regular_grid`` (``grid_method="metric_regular"``) builds a regular
+``emit_metric_regular_grid_columnar`` (``grid_method="metric_regular"``) builds a regular
 ``grid_size_m`` metric fishnet over the region and assigns each cell the
 **area-weighted** sum of the raster pixels it covers — a uniform, mass-conserving
 analysis grid decoupled from the raster's native resolution. Split out of
@@ -40,9 +40,6 @@ from ghsci.roi._geometry import (
     to_4326_densified,
 )
 from ghsci.storage.ids import FeatureId, FeatureTypeId
-from ghsci.storage.interfaces.feature import FeatureWrite
-from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
-from ghsci.storage.interfaces.observation import ObservationWrite
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
@@ -62,7 +59,7 @@ def emit_metric_regular_grid_columnar(
 
     Build a regular ``grid_size_m × grid_size_m`` fishnet in ``grid_crs``; for each
     cell, assign the **area-weighted** sum of the raster pixels covering it; emit one
-    ``grid_cell`` per fishnet cell plus one observation carrying that value.
+    ``grid_cell`` per fishnet cell, and the values as the grid's layer.
 
     ``population_total`` is the population of the **complete** cell. The cell is never
     clipped to a region before its value is summed — and this is load-bearing, not a
@@ -226,44 +223,14 @@ def emit_metric_regular_grid_columnar(
             }
             for row, col, _cell in candidate_cells
         ],
-        lineage_extras=[
-            {
-                "grid_method": "metric_regular",
-                "grid_id": grid_id,
-                "grid_size_m": gsize,
-                "grid_crs": grid_crs,
-                "allocation": "off_frame_coverage_fraction",
-                "valid_pixels": allocation.valid_pixels,
-                "nodata_pixels": allocation.nodata_pixels,
-                "outside_pixels": allocation.outside_pixels,
-            }
-            for allocation in allocations
-        ],
+        lineage={
+            "grid_id": grid_id,
+            "grid_size_m": gsize,
+            "grid_crs": grid_crs,
+            "allocation": "off_frame_coverage_fraction",
+        },
         population_shares=shares,
     )
 
 
-def emit_metric_regular_grid(
-    ctx: LoaderContext,
-    params: RasterGridLoaderParams,
-    region_polygon_4326: Any,
-    feature_type_id: FeatureTypeId,
-    region_id: FeatureId,
-    *,
-    analysis_region_polygon_4326: Any | None = None,
-    analysis_region_id: FeatureId | None = None,
-) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
-    """Compatibility row view over the single columnar implementation."""
-    rows = emit_metric_regular_grid_columnar(
-        ctx,
-        params,
-        region_polygon_4326,
-        feature_type_id,
-        region_id,
-        analysis_region_polygon_4326=analysis_region_polygon_4326,
-        analysis_region_id=analysis_region_id,
-    ).materialize()
-    return list(rows.features), list(rows.observations), list(rows.relationships)
-
-
-__all__ = ["emit_metric_regular_grid", "emit_metric_regular_grid_columnar"]
+__all__ = ["emit_metric_regular_grid_columnar"]

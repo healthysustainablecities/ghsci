@@ -36,11 +36,19 @@
 
 	const hasProjectData = $derived(manifest.data?.has_data ?? false);
 	const hasProjectResults = $derived(indicators.data?.items.some((i) => i.computed) ?? false);
-	// Repairable = retired-feature observation/relationship rows (Repair retires them).
+	const unreadable = $derived(integrity?.unreadable_grid_layers ?? []);
+	const LAYER_PROBLEM = {
+		missing: m.maintenance_layer_missing,
+		damaged: m.maintenance_layer_damaged,
+		other_grid: m.maintenance_layer_other_grid
+	};
+	// Repairable = retired-feature observation/relationship rows (Repair retires them)
+	// and damaged grid files (Repair removes them, the next run makes them again).
 	// Advisory = choropleth coverage gaps (need a rebuild, NOT fixed by Repair).
 	const repairableCount = $derived(
 		(integrity?.current_observations_on_retired_features ?? 0) +
-			(integrity?.current_relationships_with_retired_endpoints ?? 0)
+			(integrity?.current_relationships_with_retired_endpoints ?? 0) +
+			unreadable.filter((layer) => layer.problem === 'damaged').length
 	);
 	const coverageIssues = $derived(
 		(integrity?.choropleth_coverage ?? []).filter((c) => c.features_missing_current_value > 0)
@@ -242,6 +250,17 @@
 										total: String(c.current_features)
 									})}
 								</li>
+							{/each}
+						</ul>
+					</div>
+				{/if}
+				{#if unreadable.length > 0}
+					<div class="space-y-1">
+						<p class="text-sm font-medium">{m.maintenance_unreadable_layers()}</p>
+						<p class="text-muted-foreground text-xs">{m.maintenance_unreadable_layers_hint()}</p>
+						<ul class="text-muted-foreground list-disc pl-5 text-xs">
+							{#each unreadable as layer (layer.name)}
+								<li>{layer.name}: {LAYER_PROBLEM[layer.problem]()}</li>
 							{/each}
 						</ul>
 					</div>

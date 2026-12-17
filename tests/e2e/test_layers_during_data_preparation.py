@@ -257,3 +257,86 @@ def test_layer_names_follow_the_request_language(
     # The materialized manifest is shared by every reader, so it stays English.
     assert cached is not None
     assert [layer["name"] for layer in cached["layers"]] == ["Population"]
+
+
+@pytest.mark.e2e
+def test_a_raster_written_after_the_cache_is_served_while_the_db_is_held(
+    tmp_path: Path,
+) -> None:
+    """Rasters land under one generation: the cached manifest is not stale for
+    it, and needs no project DB to show them, so a held DB never empties the map."""
+    from ghsci.api.layers_service import MaterializedLayersManifest
+    from ghsci.launch.run_launcher import resolve_paths
+    from ghsci.orchestration.rasters import composite_raster_key, rasters_dir
+    from ghsci.settings.deployment import DeploymentConfig
+
+    key = composite_raster_key("ab" * 32, 1)
+    with _seeded(tmp_path) as (client, backend, pid):
+        client.app.state.deployment = DeploymentConfig(  # type: ignore[attr-defined]
+            storage={"data_dir": str(tmp_path / "data")}
+        )
+        version = _publish_prior_build(client, backend, pid)
+        blob = _materialized_blob(pid, version)
+        blob["layers"][0] |= {"transport": "raster", "geojson_url": None}
+        backend.project_layers_manifest.put(
+            project_id=pid,
+            version=version,
+            manifest_json=MaterializedLayersManifest.model_validate(
+                {**blob, "raster_keys": {"grid_cell": key}}
+            ).model_dump(mode="json"),
+        )
+        raster = rasters_dir(resolve_paths(client, pid).artifact_root) / f"{key}.tif"
+        raster.parent.mkdir(parents=True)
+        raster.write_bytes(b"")  # published after the manifest was cached
+        open_running_data_preparation(client.app.state.control_plane, pid)  # type: ignore[attr-defined]
+
+        body = client.get(f"/api/v1/projects/{pid}/layers").json()
+
+        [layer] = body["layers"]
+        assert layer["raster_url"] == f"/api/v1/projects/{pid}/rasters/{key}.json"
+        assert "raster_keys" not in body
+        raster.unlink()  # pruned
+        [layer] = client.get(f"/api/v1/projects/{pid}/layers").json()["layers"]
+        assert layer["raster_url"] is None
+
+
+@pytest.mark.e2e
+def test_a_composite_the_cache_does_not_know_rebuilds_it_once_the_db_is_free(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ghsci.api.layers_service import MaterializedLayersManifest
+    from ghsci.launch.run_launcher import resolve_paths
+    from ghsci.orchestration.rasters import composite_raster_key, rasters_dir
+    from ghsci.settings.deployment import DeploymentConfig
+
+    with _seeded(tmp_path) as (client, backend, pid):
+        client.app.state.deployment = DeploymentConfig(  # type: ignore[attr-defined]
+            storage={"data_dir": str(tmp_path / "data")}
+        )
+        version = _publish_prior_build(client, backend, pid)
+        backend.project_layers_manifest.put(
+            project_id=pid,
+            version=version,
+            manifest_json=MaterializedLayersManifest.model_validate(
+                _materialized_blob(pid, version)
+            ).model_dump(mode="json"),
+        )
+        composite = composite_raster_key("cd" * 32, 2)
+        linked = rasters_dir(resolve_paths(client, pid).artifact_root)
+        linked.mkdir(parents=True)
+        (linked / f"{composite}.tif").write_bytes(b"")
+        locked = True
+        monkeypatch.setattr(
+            "ghsci.api.routes.layers.project_db_locked", lambda *_: locked
+        )
+
+        def slugs() -> list[str]:
+            body = client.get(f"/api/v1/projects/{pid}/layers").json()
+            return [layer["type_slug"] for layer in body["layers"]]
+
+        # held: the cached map stands; free: rebuilt from the (empty) project DB
+        assert slugs() == ["grid_cell"]
+        locked = False
+        assert slugs() == []
+        rebuilt = backend.project_layers_manifest.get(pid)
+    assert rebuilt is not None and rebuilt["composites"] == [composite]

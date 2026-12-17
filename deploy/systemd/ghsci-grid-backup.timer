@@ -1,0 +1,11 @@
+[Unit]
+Description=Copy the new GHSCI grid files to the off-host store every 30 minutes
+
+[Timer]
+# Twice an hour, so a copy is never older than the 1 h recovery point objective.
+OnCalendar=*:10/30
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

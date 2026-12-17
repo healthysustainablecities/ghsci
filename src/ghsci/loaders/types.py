@@ -7,17 +7,21 @@ these typed values; the loader DAG runner consumes them.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+import numpy as np
+from pydantic import BaseModel, ConfigDict, Field, InstanceOf
 
 from ghsci.domain import SourceUpdateMode
+from ghsci.spatial.lattice import Lattice
+from ghsci.storage.grid_layers import GridLayerWrite
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
+    FeatureId,
     IngestionRunId,
     ProjectId,
     ScenarioId,
@@ -107,8 +111,8 @@ class StandardizedAsset(BaseModel):
 class CuratedWriteBatch(BaseModel):
     """Output of a loader's ``to_curated`` / ``derive_*`` step.
 
-    Carries features, observations, and relationships that must be
-    written **atomically** to ``curated.*``. Per
+    Carries features, observations, relationships and grid layers that
+    must be written **atomically** to ``curated.*``. Per
     ``05_DATA_PIPELINE.md`` "CuratedWriteBatch with relationships":
     grid_cell features and their containment relationships to the
     parent region land in one batch so the closure table stays
@@ -120,12 +124,19 @@ class CuratedWriteBatch(BaseModel):
     features: list[FeatureWrite] = []
     observations: list[ObservationWrite] = []
     relationships: list[RelationshipWrite] = []
+    lattice: InstanceOf[Lattice] | None = None
+    """What the ``row`` and ``col`` of the squares count in, with a batch of them."""
+    grid_layers: list[InstanceOf[GridLayerWrite]] = []
+    """The values on the grid, one write per key (ADR 0028)."""
+    retired_grid_layers: list[str] = []
+    """The keys this run leaves with no layer, as ``retired_observation_scopes`` does
+    for observations."""
     retired_observation_scopes: list[tuple[str, str]] = []
     """``(feature type, attribute key)`` this run leaves with no current value. An
-    empty batch replaces nothing, so a loader whose rows sit on features other loaders
-    keep must say so when a run finds nothing. The apply retires these keys, and the
-    output manifest digests these scopes, which is what proves the emptiness to a later
-    reuse."""
+    empty batch replaces nothing, so a loader whose values sit on features other loaders
+    keep must say so when a run finds nothing. It retires the key's observations on every
+    kind of place, and leaves its layer. The output manifest digests these scopes, which
+    is what proves the emptiness to a later reuse."""
     # Run-level diagnostics/provenance. Persisted on ingestion_run, never copied
     # into every feature or observation.
     details_json: dict[str, Any] = Field(default_factory=dict)
@@ -222,6 +233,29 @@ class LoaderContext(BaseModel):
 
     # Wall-clock at run start; loaders use this for ``valid_from``.
     started_at: datetime
+
+
+def grid_layer(
+    ctx: LoaderContext,
+    attribute_key: str,
+    *,
+    unit: str | None,
+    lineage: dict[str, Any],
+    feature_ids: Sequence[FeatureId],
+    values: Sequence[float | None] | np.ndarray,
+) -> GridLayerWrite:
+    """The layer a loader writes for ``attribute_key``: one value per square of
+    ``feature_ids``, a null where it is ``None`` or not finite."""
+    numbers = np.asarray(values, dtype=np.float64)
+    return GridLayerWrite(
+        attribute_key=attribute_key,
+        unit=unit,
+        lineage_json=lineage,
+        source_id=ctx.source_id,
+        ingestion_run_id=ctx.ingestion_run_id,
+        feature_ids=feature_ids,
+        values=np.where(np.isfinite(numbers), numbers, np.nan),
+    )
 
 
 class ExpectationSet(BaseModel):

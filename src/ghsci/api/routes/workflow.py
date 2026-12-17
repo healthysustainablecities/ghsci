@@ -28,6 +28,7 @@ from ghsci.api.dependencies import (
     EventBusDep,
     WorkerSupervisorDep,
     admission_exempt_endpoint,
+    get_backend,
     get_control_plane,
     get_deployment,
     get_maintenance_backend,
@@ -59,6 +60,7 @@ from ghsci.storage.interfaces.workflow import (
     TaskDownload,
     WorkflowScope,
 )
+from ghsci.storage.project_lifecycle import ProjectLifecycle
 from ghsci.workflow.creation import NothingToDoError, WorkflowRequest
 from ghsci.workflow.freshness import current_freshness
 from ghsci.workflow.scope import PrerequisiteStaleError
@@ -214,6 +216,7 @@ def _workflow_state_response(
     plane: Any,
     registry: Any,
     include_tasks: bool,
+    lifecycle: ProjectLifecycle | None,
     engine: Any = None,
 ) -> WorkflowStateResponse:
     draft = plane.project_config.get_draft(ProjectId(UUID(workflow.project_id)))
@@ -236,6 +239,7 @@ def _workflow_state_response(
                 project_id=workflow.project_id,
                 scenario_key=workflow.scenario_key,
                 desired=compute_fingerprints(config),
+                lifecycle=lifecycle,
             )
     stats = plane.workflow.count_task_stats(workflow.id)
     rows = list(plane.workflow.list_phases(workflow.id))
@@ -348,6 +352,7 @@ async def get_project_workflow_state(
             registry=request.app.state.phase_registry,
             engine=getattr(request.app.state, "workflow_engine", None),
             include_tasks=False,
+            lifecycle=get_backend(request).project_lifecycle,
         )
 
     # Through the admission gate like every sibling read: this is the app's
@@ -431,6 +436,7 @@ def create_workflow_run(
             registry=registry,
             engine=engine,
             deployment=get_deployment(request),
+            lifecycle=get_backend(request).project_lifecycle,
         )
     except PrerequisiteStaleError as exc:
         # Translated at the boundary: the domain error knows the phase graph,
@@ -501,6 +507,7 @@ async def get_workflow_run(
             registry=request.app.state.phase_registry,
             engine=getattr(request.app.state, "workflow_engine", None),
             include_tasks=True,
+            lifecycle=get_backend(request).project_lifecycle,
         )
 
     return await gate.run(read, label="workflow:run-state")

@@ -18,6 +18,7 @@ import shapely.wkb
 from shapely.geometry.base import BaseGeometry
 
 from ghsci.loaders.result import LoaderRunResult
+from ghsci.storage.ids import FeatureId
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
@@ -75,14 +76,16 @@ def grid_cells(grid_result: LoaderRunResult) -> list[Any]:
     ]
 
 
+def grid_cell_ids(grid_result: LoaderRunResult) -> list[FeatureId]:
+    """The ids of the project grid's cells, in the grid's order."""
+    return [FeatureId(cell.id) for cell in grid_cells(grid_result)]
+
+
 def population_by_cell(grid_result: LoaderRunResult) -> dict[Any, float]:
-    """Each cell's ``population_total`` observation (the curated contract for a
-    cell's people), by cell id; a cell whose value is null is left out."""
-    return {
-        o.feature_id: float(o.value_numeric)
-        for o in grid_result.applied.get("observations", [])
-        if o.attribute_key == "population_total" and o.value_numeric is not None
-    }
+    """The people of each cell, from the grid's ``population_total`` layer, by cell
+    id; a cell whose value is null is left out."""
+    people = grid_result.applied["grid_layers"]["population_total"]
+    return {fid: value for fid, value in people.items() if value is not None}
 
 
 def grid_raster(grid_result: LoaderRunResult, *, owner: str) -> RasterGridLoaderParams:

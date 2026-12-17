@@ -61,8 +61,6 @@ def _alloc(block, *, policy="error", overlap=1.0, shape=None, nodata=-200.0):
 def test_fully_valid_block_sums_exactly() -> None:
     got = _alloc([[1.0, 2.0], [3.0, 4.5]])
     assert got.value == 10.5
-    assert got.valid_pixels == 4
-    assert got.nodata_pixels == got.outside_pixels == 0
 
 
 def test_conserves_population_over_a_complete_partition_of_real_ghs_pop() -> None:
@@ -107,7 +105,6 @@ def test_partial_edge_block_outside_analysis_region_does_not_raise() -> None:
     got = _alloc([[1.0, 2.0]], shape=(2, 2), overlap=0.0)
     assert got.value is None
     assert got.valid_value == 3.0
-    assert got.outside_pixels == 2
 
 
 def test_partial_edge_block_with_nodata_outside_analysis_region_is_unknown() -> None:
@@ -128,7 +125,6 @@ def test_off_frame_buffer_cell_hanging_off_the_raster_is_unknown_too() -> None:
             valid_area=2.0,
             cell_raster=box(0, 0, 2, 2),
             raster_extent=box(0, 0, 2, 1),  # the raster ends halfway through the cell
-            pixel_area=1.0,
             analysis_overlap=overlap,
             record_ref="g_test_0_0",
             params=_params("zero"),
@@ -146,7 +142,6 @@ def test_wholly_uncovered_buffer_cell_is_unknown_not_dropped() -> None:
     the grid and the region, never of the raster's footprint or its NoData mask."""
     got = _alloc(np.empty((0, 0)), shape=(2, 2), overlap=0.0)
     assert got.value is None
-    assert got.outside_pixels == 4
 
 
 def test_extent_failure_message_names_the_coverage() -> None:
@@ -162,13 +157,11 @@ def test_zero_policy_preserves_the_valid_part_never_deletes_it() -> None:
     not be scored 0."""
     got = _alloc([[10.0, 20.0], [30.0, -200.0]], policy="zero")
     assert got.value == 60.0  # NOT 0.0
-    assert got.valid_pixels == 3 and got.nodata_pixels == 1
 
 
 def test_missing_policy_yields_unknown_not_zero() -> None:
     got = _alloc([[10.0, -200.0]], policy="missing")
     assert got.value is None
-    assert got.valid_pixels == 1 and got.nodata_pixels == 1
 
 
 def test_error_policy_raises_for_an_analysis_cell() -> None:
@@ -184,11 +177,11 @@ def test_all_nodata_analysis_cell_follows_policy() -> None:
 
 
 @pytest.mark.parametrize(
-    ("policy", "expected_value", "wants_diagnostic"),
-    [("zero", 0.0, False), ("missing", None, False), ("error", None, True)],
+    ("policy", "expected_value"),
+    [("zero", 0.0), ("missing", None), ("error", None)],
 )
 def test_all_nodata_buffer_cell_follows_the_policy_like_an_analysis_cell(
-    policy: str, expected_value: float | None, wants_diagnostic: bool
+    policy: str, expected_value: float | None
 ) -> None:
     """NoData is decided once. A buffer cell the raster covers but holds no valid pixel
     for is what the policy says NoData is: WorldPop's constrained rasters spell
@@ -198,15 +191,12 @@ def test_all_nodata_buffer_cell_follows_the_policy_like_an_analysis_cell(
     policy still never fails the run over a buffer cell."""
     got = _alloc([[-200.0, -200.0]], policy=policy, overlap=0.0)
     assert got.value == expected_value
-    assert got.nodata_pixels == 2
-    assert (got.diagnostic is not None) is wants_diagnostic
 
 
 def test_all_nodata_buffer_cell_hanging_off_the_raster_stays_unknown() -> None:
     """Part of it was never modelled, so zero would be a claim the data cannot make."""
     got = _alloc([[-200.0, -200.0]], policy="zero", overlap=0.0, shape=(2, 2))
     assert got.value is None
-    assert got.outside_pixels == 2
 
 
 def test_off_frame_all_nodata_buffer_cell_follows_the_policy_too() -> None:
@@ -221,7 +211,6 @@ def test_off_frame_all_nodata_buffer_cell_follows_the_policy_too() -> None:
             valid_area=0.0,
             cell_raster=box(0, 0, 2, 2),
             raster_extent=raster_extent,
-            pixel_area=1.0,
             analysis_overlap=0.0,
             record_ref="g_test_0_0",
             params=_params(policy),
@@ -230,31 +219,29 @@ def test_off_frame_all_nodata_buffer_cell_follows_the_policy_too() -> None:
     covered = box(-1, -1, 3, 3)
     assert resolve("zero", covered).value == 0.0
     assert resolve("missing", covered).value is None
-    strict = resolve("error", covered)
-    assert strict.value is None and strict.diagnostic is not None
+    assert resolve("error", covered).value is None
     assert resolve("zero", box(0, 0, 2, 1)).value is None  # hangs off the raster
 
 
 def test_nan_counts_as_nodata_even_without_a_sentinel() -> None:
     got = _alloc([[1.0, float("nan")]], policy="zero", nodata=None)
-    assert got.value == 1.0 and got.nodata_pixels == 1
+    assert got.value == 1.0
 
 
 # ---- buffer-only partial NoData: the ADR 0002 table -------------------
 
 
 @pytest.mark.parametrize(
-    ("policy", "expected_value", "wants_diagnostic"),
-    [("zero", 10.0, False), ("missing", None, False), ("error", None, True)],
+    ("policy", "expected_value"),
+    [("zero", 10.0), ("missing", None), ("error", None)],
 )
 def test_buffer_only_partial_nodata_follows_the_adr_table(
-    policy: str, expected_value: float | None, wants_diagnostic: bool
+    policy: str, expected_value: float | None
 ) -> None:
-    """A strict policy must NOT fail the run over a buffer-only cell — it records
-    unknown plus a diagnostic."""
+    """A strict policy must NOT fail the run over a buffer-only cell — it is
+    unknown."""
     got = _alloc([[10.0, -200.0]], policy=policy, overlap=0.0)
     assert got.value == expected_value
-    assert (got.diagnostic is not None) is wants_diagnostic
 
 
 # ---- integration with the congruence gate -----------------------------
@@ -278,5 +265,4 @@ def test_expected_shape_comes_from_the_congruence_block_size() -> None:
         analysis_overlap=1.0,
         record_ref=G1_MOLLWEIDE_100M.record_ref(0, 0),
     )
-    assert got.valid_pixels + got.nodata_pixels + got.outside_pixels == 25
     assert got.value is not None and got.value >= 0.0

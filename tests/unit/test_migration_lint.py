@@ -66,6 +66,8 @@ _KNOWN_DESTRUCTIVE = {
         "drop-table",
     ],
     "embedded/global/0005_drop_frozen_tables.sql": ["drop-table"],
+    "postgres/0027_drop_grid_pyramid.sql": ["drop-table"],
+    "postgres/0028_grid_layers.sql": ["delete-rows", "truncate"],
     "embedded/control_sqlite/0008_drop_workflow_events.sql": [
         "drop-column",
         "drop-table",
@@ -74,6 +76,8 @@ _KNOWN_DESTRUCTIVE = {
     "embedded/control_sqlite/0015_drop_control_plane_import.sql": ["drop-table"],
     "embedded/project/0013_drop_dataset_preset.sql": ["drop-table"],
     "embedded/project/0015_observation_provenance_side_table.sql": ["drop-column"],
+    "embedded/project/0019_drop_grid_pyramid.sql": ["drop-index", "drop-table"],
+    "embedded/project/0020_grid_layers.sql": ["delete-rows"],
 }
 
 

@@ -81,9 +81,6 @@ from ghsci.roi._geometry import (
     to_4326_densified_many,
 )
 from ghsci.storage.ids import FeatureId, FeatureTypeId
-from ghsci.storage.interfaces.feature import FeatureWrite
-from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
-from ghsci.storage.interfaces.observation import ObservationWrite
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
@@ -309,9 +306,9 @@ def emit_canonical_grid_columnar(
         # Never "close enough": a half-pixel-off source passes a global conservation
         # check while assigning every total to the wrong cell.
         congruence = grid.congruence(src.crs, src.transform)
-        from ghsci.spatial.geo import _transformer
+        from ghsci.spatial.geo import transformer
 
-        to_grid = _transformer("EPSG:4326", grid.crs).transform
+        to_grid = transformer("EPSG:4326", grid.crs).transform
         region_grid = sops.transform(
             to_grid,
             shapely.segmentize(
@@ -330,7 +327,6 @@ def emit_canonical_grid_columnar(
                 params,
                 feature_type_id=feature_type_id,
                 analysis_region_id=analysis_id,
-                stamp_value_attr=False,
                 details_json=details_out,
             )
 
@@ -550,62 +546,24 @@ def emit_canonical_grid_columnar(
             }
             for row, col, _cell in candidates
         ],
-        lineage_extras=[
-            {
-                "grid_method": "canonical",
-                "grid_id": grid_id,
-                "allocation_id": allocation_id,
-                "allocation": allocation_kind,
-                "block_shape": (
-                    [congruence.block_rows, congruence.block_cols]
-                    if congruence.ok
-                    else None
-                ),
-                "congruence_residual_m": [
-                    congruence.residual_x_m,
-                    congruence.residual_y_m,
-                ],
-                "congruence_reasons": list(congruence.reasons) or None,
-                "valid_pixels": allocation.valid_pixels,
-                "nodata_pixels": allocation.nodata_pixels,
-                "outside_pixels": allocation.outside_pixels,
-                **(
-                    {"diagnostic": allocation.diagnostic}
-                    if allocation.diagnostic
-                    else {}
-                ),
-            }
-            for allocation in allocations
-        ],
-        stamp_value_attr=False,
+        lineage={
+            "grid_id": grid_id,
+            "allocation_id": allocation_id,
+            "allocation": allocation_kind,
+            "block_shape": (
+                [congruence.block_rows, congruence.block_cols]
+                if congruence.ok
+                else None
+            ),
+            "congruence_residual_m": [
+                congruence.residual_x_m,
+                congruence.residual_y_m,
+            ],
+            "congruence_reasons": list(congruence.reasons) or None,
+        },
         details_json=details_out,
         population_shares=shares,
     )
-
-
-def emit_canonical_grid(
-    ctx: LoaderContext,
-    params: RasterGridLoaderParams,
-    region_polygon_4326: Any,
-    feature_type_id: FeatureTypeId,
-    region_id: FeatureId,
-    *,
-    analysis_region_polygon_4326: Any | None = None,
-    analysis_region_id: FeatureId | None = None,
-    details_out: dict[str, Any] | None = None,
-) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
-    """Compatibility row view over the single columnar implementation."""
-    rows = emit_canonical_grid_columnar(
-        ctx,
-        params,
-        region_polygon_4326,
-        feature_type_id,
-        region_id,
-        analysis_region_polygon_4326=analysis_region_polygon_4326,
-        analysis_region_id=analysis_region_id,
-        details_out=details_out,
-    ).materialize()
-    return list(rows.features), list(rows.observations), list(rows.relationships)
 
 
 def _allocate_aligned(
@@ -674,4 +632,4 @@ def _allocate_aligned(
     return allocations
 
 
-__all__ = ["emit_canonical_grid", "emit_canonical_grid_columnar"]
+__all__ = ["emit_canonical_grid_columnar"]

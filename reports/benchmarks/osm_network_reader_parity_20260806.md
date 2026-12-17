@@ -1,5 +1,7 @@
 # OSM network-reader parity and performance — Las Palmas
 
+> Historical record (2026-08-06). The benchmark it cites (`scripts/benchmark_network_readers.py`) now lives in git history only.
+
 Date: 2026-08-06
 
 ## Decision and implementation status

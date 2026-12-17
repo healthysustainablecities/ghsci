@@ -7,9 +7,10 @@ models per row just to read their attributes back out is ~70 % of stage-1
 emit cost and the dominant RSS term. This module is the columnar contract
 between those loaders and the runner/storage:
 
-- ``ColumnarFeatures`` / ``ColumnarObservations`` / ``ColumnarRelationships``
-  hold per-row values as parallel lists/arrays, with batch-uniform values
-  (feature type, source, run id, timestamps, units…) stored ONCE as scalars.
+- ``ColumnarFeatures`` / ``ColumnarRelationships`` hold per-row values as
+  parallel lists/arrays, with batch-uniform values (feature type, source, run id,
+  timestamps…) stored ONCE as scalars. The values of the squares are layers
+  (``GridLayerWrite``), so this form has no observations.
 - ``ColumnarCuratedBatch`` is what a loader's ``derive_columnar`` returns.
   ``materialize()`` produces the exact ``CuratedWriteBatch`` the stage-1
   row emit produced — same objects field-for-field — so ``derive()`` keeps
@@ -17,7 +18,7 @@ between those loaders and the runner/storage:
   between the two forms is definitional, not re-implemented.
 - ``apply_filters_columnar`` mirrors ``loaders.filters.apply_filters``
   (ThresholdFilter semantics) over the columnar form, cascading dropped
-  features to their observations/relationships exactly like the row version.
+  features to their relationships and grid layers.
 
 Scope note: this is deliberately NOT a general replacement for
 ``CuratedWriteBatch`` — only uniform single-feature-type batches use it,
@@ -26,26 +27,25 @@ which is precisely the metro-scale shape. Everything else keeps rows.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 import numpy as np
 
 from ghsci.loaders.filters import FeatureFilter, FilterIdentity
 from ghsci.loaders.types import CuratedWriteBatch
+from ghsci.spatial.lattice import Lattice
+from ghsci.storage.grid_layers import GridLayerWrite
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import (
     RelationshipKind,
     RelationshipWrite,
 )
 from ghsci.storage.interfaces.loader_manifest import RequiredArtifact
-from ghsci.storage.interfaces.observation import (
-    ObservationWrite,
-    QualityFlag,
-    ValueType,
-)
 
 
 @dataclass
@@ -93,51 +93,6 @@ class ColumnarFeatures:
 
 
 @dataclass
-class ColumnarObservations:
-    """One observation per index, attached to ``features[feature_idx[i]]``."""
-
-    feature_idx: np.ndarray
-    value_numeric: list[float | None]
-    quality_flag: list[QualityFlag]
-    lineage_json: list[dict[str, Any]]
-
-    attribute_key: str
-    unit: str
-    source_id: Any
-    ingestion_run_id: Any
-    valid_from: datetime
-    value_type: ValueType = "numeric"
-
-    def __post_init__(self) -> None:
-        # The float coercion ``ObservationWrite`` gives the row path: a rounded
-        # grid emits ``int`` counts beside ``0.0`` NoData cells, and psycopg
-        # refuses a mixed list.
-        self.value_numeric = [
-            None if v is None else float(v) for v in self.value_numeric
-        ]
-
-    def __len__(self) -> int:
-        return len(self.feature_idx)
-
-    def to_writes(self, features: ColumnarFeatures) -> list[ObservationWrite]:
-        return [
-            ObservationWrite(
-                feature_id=features.ids[int(self.feature_idx[i])],
-                source_id=self.source_id,
-                ingestion_run_id=self.ingestion_run_id,
-                attribute_key=self.attribute_key,
-                value_type=self.value_type,
-                value_numeric=self.value_numeric[i],
-                quality_flag=self.quality_flag[i],
-                unit=self.unit,
-                valid_from=self.valid_from,
-                lineage_json=self.lineage_json[i],
-            )
-            for i in range(len(self.feature_idx))
-        ]
-
-
-@dataclass
 class ColumnarRelationships:
     """``parent -> features[child_idx[i]]`` spatial-containment style edges.
 
@@ -174,8 +129,11 @@ class ColumnarCuratedBatch:
     """Columnar sibling of ``CuratedWriteBatch``; ``materialize()`` bridges."""
 
     features: ColumnarFeatures
-    observations: ColumnarObservations | None = None
     relationships: ColumnarRelationships | None = None
+    lattice: Lattice | None = None
+    """What the ``row`` and ``col`` of the squares count in."""
+    grid_layers: list[GridLayerWrite] = field(default_factory=list)
+    """The values on the squares, by the ids of ``features`` (ADR 0028)."""
     details_json: dict[str, Any] = field(default_factory=dict)
     materialize_applied_rows: bool = True
     """Return per-row storage objects after apply.
@@ -194,10 +152,6 @@ class ColumnarCuratedBatch:
         return len(self.features)
 
     @property
-    def n_observations(self) -> int:
-        return 0 if self.observations is None else len(self.observations)
-
-    @property
     def n_relationships(self) -> int:
         return 0 if self.relationships is None else len(self.relationships)
 
@@ -206,16 +160,13 @@ class ColumnarCuratedBatch:
         truth for both forms — parity is by construction)."""
         return CuratedWriteBatch(
             features=self.features.to_writes(),
-            observations=(
-                []
-                if self.observations is None
-                else self.observations.to_writes(self.features)
-            ),
             relationships=(
                 []
                 if self.relationships is None
                 else self.relationships.to_writes(self.features)
             ),
+            lattice=self.lattice,
+            grid_layers=self.grid_layers,
             details_json=self.details_json,
             required_artifacts=self.required_artifacts,
         )
@@ -223,35 +174,48 @@ class ColumnarCuratedBatch:
 
 def batch_counts(
     batch: CuratedWriteBatch | ColumnarCuratedBatch,
-) -> tuple[int, int, int]:
-    """(features, observations, relationships) for either batch form."""
+) -> tuple[int, int, int, int]:
+    """(features, observations, relationships, grid layers) for either batch form."""
     if isinstance(batch, ColumnarCuratedBatch):
-        return batch.n_features, batch.n_observations, batch.n_relationships
-    return len(batch.features), len(batch.observations), len(batch.relationships)
+        n_layers = len(batch.grid_layers)
+        return batch.n_features, 0, batch.n_relationships, n_layers
+    return (
+        len(batch.features),
+        len(batch.observations),
+        len(batch.relationships),
+        len(batch.grid_layers),
+    )
 
 
 def apply_filters_columnar(
     batch: ColumnarCuratedBatch, filters: list[FeatureFilter]
 ) -> ColumnarCuratedBatch:
     """Columnar mirror of ``loaders.filters.apply_filters``: drop features any
-    filter rejects, cascading their observations and relationships. Filter
-    predicates read only ``attributes_json`` (the ``FeatureFilter`` contract),
-    so a lightweight per-row shim carries the attrs dict to ``keep``."""
+    filter rejects, cascading their relationships and their values in the grid
+    layers. A filter reads a feature's attributes and, under its key, its value in
+    each layer."""
     if not filters:
         return batch
 
-    class _AttrShim:
+    class _Feature:
         __slots__ = ("attributes_json",)
 
         def __init__(self, attrs: dict[str, Any]) -> None:
             self.attributes_json = attrs
 
     f = batch.features
+    values: dict[Any, dict[str, float | None]] = {}
+    for layer in batch.grid_layers:
+        for fid, value in zip(layer.feature_ids, layer.values.tolist(), strict=True):
+            values.setdefault(fid, {})[layer.attribute_key] = (
+                None if math.isnan(value) else value
+            )
+    seen = (
+        _Feature({**attrs, **values.get(fid, {})})
+        for fid, attrs in zip(f.ids, f.attributes_json, strict=True)
+    )
     keep = np.fromiter(
-        (
-            all(flt.keep(_AttrShim(attrs)) for flt in filters)  # type: ignore[arg-type]
-            for attrs in f.attributes_json
-        ),
+        (all(flt.keep(feature) for flt in filters) for feature in seen),  # type: ignore[arg-type]
         dtype=np.bool_,
         count=len(f),
     )
@@ -275,26 +239,16 @@ def apply_filters_columnar(
         name=f.name,
     )
 
-    observations = batch.observations
-    if observations is not None:
-        o_keep = keep[observations.feature_idx]
-        observations = ColumnarObservations(
-            feature_idx=old_to_new[observations.feature_idx[o_keep]],
-            value_numeric=[
-                v for v, k in zip(observations.value_numeric, o_keep, strict=True) if k
-            ],
-            quality_flag=[
-                v for v, k in zip(observations.quality_flag, o_keep, strict=True) if k
-            ],
-            lineage_json=[
-                v for v, k in zip(observations.lineage_json, o_keep, strict=True) if k
-            ],
-            attribute_key=observations.attribute_key,
-            unit=observations.unit,
-            source_id=observations.source_id,
-            ingestion_run_id=observations.ingestion_run_id,
-            valid_from=observations.valid_from,
-            value_type=observations.value_type,
+    kept_ids = set(features.ids)
+    grid_layers = []
+    for layer in batch.grid_layers:
+        kept = [i for i, fid in enumerate(layer.feature_ids) if fid in kept_ids]
+        grid_layers.append(
+            replace(
+                layer,
+                feature_ids=[layer.feature_ids[i] for i in kept],
+                values=layer.values[kept],
+            )
         )
 
     relationships = batch.relationships
@@ -310,21 +264,17 @@ def apply_filters_columnar(
             valid_from=relationships.valid_from,
         )
 
-    return ColumnarCuratedBatch(
+    return replace(
+        batch,
         features=features,
-        observations=observations,
         relationships=relationships,
-        details_json=batch.details_json,
-        materialize_applied_rows=batch.materialize_applied_rows,
-        preapplied_filter_identities=batch.preapplied_filter_identities,
-        required_artifacts=batch.required_artifacts,
+        grid_layers=grid_layers,
     )
 
 
 __all__ = [
     "ColumnarCuratedBatch",
     "ColumnarFeatures",
-    "ColumnarObservations",
     "ColumnarRelationships",
     "apply_filters_columnar",
     "batch_counts",
@@ -333,7 +283,7 @@ __all__ = [
 
 @dataclass(slots=True)
 class LiteRow:
-    """Duck-typed applied row (feature/observation/relationship shapes share it;
+    """Duck-typed applied row (the feature and relationship shapes share it;
     unused fields stay ``None``).
 
     Lives beside ``ColumnarCuratedBatch`` because it is what applying one
@@ -356,12 +306,6 @@ class LiteRow:
     valid_to: Any = None
     is_current: bool = True
     created_at: Any = None
-    # observation extras
-    feature_id: Any = None
-    attribute_key: str | None = None
-    value_numeric: float | None = None
-    quality_flag: str | None = None
-    unit: str | None = None
     # relationship extras
     parent_feature_id: Any = None
     child_feature_id: Any = None
@@ -372,10 +316,11 @@ class LiteRow:
 def applied_feature_rows(
     features: ColumnarFeatures, applied_ids: list[str], now: datetime
 ) -> list[LiteRow]:
-    """The shared compatibility shape; adapters own reconciliation and writes."""
+    """The shared compatibility shape; adapters own reconciliation and writes. The
+    ids are UUIDs, as those of rows read back."""
     return [
         LiteRow(
-            id=applied_ids[i],
+            id=UUID(applied_ids[i]),
             feature_type_id=features.feature_type_id,
             type_slug=features.type_slug,
             source_id=features.source_id,
@@ -389,31 +334,3 @@ def applied_feature_rows(
         )
         for i in range(len(features))
     ]
-
-
-def applied_observation_rows(
-    observations: ColumnarObservations,
-    feature_ids: list[str],
-    new_ids: Sequence[str] | Mapping[int, str],
-    kept: dict[int, tuple[str, Any, Any, Any]],
-    now: datetime,
-) -> list[LiteRow]:
-    """Preserve stored temporal metadata on unchanged observations."""
-    rows = []
-    for i in range(len(observations)):
-        stored = kept.get(i)
-        rows.append(
-            LiteRow(
-                id=stored[0] if stored else new_ids[i],
-                feature_id=feature_ids[i],
-                source_id=observations.source_id,
-                ingestion_run_id=stored[1] if stored else observations.ingestion_run_id,
-                attribute_key=observations.attribute_key,
-                value_numeric=observations.value_numeric[i],
-                quality_flag=observations.quality_flag[i],
-                unit=observations.unit,
-                valid_from=stored[2] if stored else observations.valid_from,
-                created_at=stored[3] if stored else now,
-            )
-        )
-    return rows

@@ -94,7 +94,7 @@ Unlike the catalog sweep, certification:
 - runs the production `IndicatorWorker` path in a subprocess;
 - samples process-tree RSS externally, avoiding `tracemalloc` timing bias;
 - records existing task phase telemetry;
-- validates the SQL mean independently;
+- validates the mean independently;
 - snapshots canonical result rows so structure/flags are exact and floating
   values must match the declared `1e-12` tolerance; and
 - compares a candidate against explicit relative and absolute time/memory gates.

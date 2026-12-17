@@ -777,14 +777,12 @@ class Orchestrator:
         #   ``materialize_pmtiles`` makes an unchanged-generation rebuild a
         #   near-no-op, so indicator-only reruns don't pay tippecanoe again.
         #
-        # Split by what the layer CARRIES, not by cost. A geometry-only layer is
-        # independent of the indicator phase and overlaps it as before. A layer that
-        # bakes indicator values onto its features is not: the export reads
-        # ``is_current = TRUE`` results, which during the overlap are still the
-        # PREVIOUS run's. Baking under that overlap published tiles holding last
-        # run's numbers while ``/values`` served this run's — the client then
-        # classified new values and painted them onto old ones, silently wrong with
-        # no error and no blank. Baked layers therefore build after the join below.
+        # Split by what the artifact CARRIES, not by cost. The archives are
+        # geometry only, independent of the indicator phase, so they overlap it.
+        # Anything that carries indicator values (the results snapshot, the value
+        # rasters) is not: it reads ``is_current = TRUE`` results, which during the
+        # overlap are still the PREVIOUS run's. Value artifacts therefore follow
+        # the join below.
         publisher = RunArtifactPublisher(
             project_backend=self._project,
             artifact_root=self._artifact_root,
@@ -839,11 +837,17 @@ class Orchestrator:
 
         # Result sets are private build records until the complete manifest is
         # known. One transaction now moves every API/export/tile reader from
-        # the previous generation to this one; failure and cancellation leave
-        # the previous pointer untouched. A dispatch that ran no indicators (the
-        # workflow's data preparation) has no manifest: publishing its empty one
-        # hid every current result until the indicator phase replaced it.
-        if plan.indicator_task_ids and not indicators_failed and not cancelled:
+        # the previous generation to this one. A cancelled run leaves the previous
+        # pointer untouched, and so does one that failed in part, unless nothing of
+        # the current grid is served: then what succeeded is shown, since the phase
+        # counts as done and no later run would bring it back. A dispatch that ran no
+        # indicators (the workflow's data preparation) has nothing to publish.
+        published = (
+            bool(indicator_result_sets)
+            and not cancelled
+            and (not indicators_failed or self._serves_no_current_result())
+        )
+        if published:
             self._project.indicator_result.publish_generation(
                 generation_id=IndicatorResultGenerationId(run_id),
                 scenario_id=self._scenario_id,
@@ -856,9 +860,14 @@ class Orchestrator:
                 published_at=datetime.now(UTC),
             )
 
-        # Value-carrying artifacts (baked tiles, results snapshots) — the
-        # publisher owns the ordering rule (strictly after atomic publication).
+        # Value-carrying artifacts (results snapshots) — the publisher owns the
+        # ordering rule (strictly after atomic publication).
         publisher.finish(cancelled=cancelled)
+        # The map's value rasters: this run's results and, after data preparation,
+        # its population and composites. Unlike the archives above, every
+        # deployment draws from them, so no serving switch gates them.
+        if not cancelled:
+            self._publish_rasters()
         if indicators_failed:
             any_failed = True
 
@@ -869,10 +878,15 @@ class Orchestrator:
         # the full loader chain — an indicator-only run, or one whose optional
         # loader failed, touches no artifacts of that loader, so pruning on it
         # would read them as stale.
-        if not indicators_failed and not cancelled and indicator_result_sets:
+        if published:
             self._prune_superseded_results(
                 persist_intermediates=worker.persist_intermediates
             )
+        if not cancelled and self._artifact_root is not None:
+            from ghsci.orchestration.rasters import prune_grid_layers
+
+            # This run is the project's only writer, and its loaders are done.
+            prune_grid_layers(self._project, self._artifact_root)
         if not cancelled and plan.loader_classes and not failed_roles:
             self._prune_stale_project_artifacts(accessed_before=dispatch_started)
 
@@ -887,6 +901,37 @@ class Orchestrator:
                 return "failed"
             return "partial_success"
         return "succeeded"
+
+    def _serves_no_current_result(self) -> bool:
+        """Whether this run's scenario and travel mode serve no result, or results
+        published on another grid, a city's own included. A result whose file is
+        missing still counts as served: its file is made again in place."""
+        grid = self._project.grid_layers.grid()
+        served = self._project.indicator_result.current_generation(
+            network_mode=self._network_mode, scenario_id=self._scenario_id
+        )
+        return (
+            served is None
+            or not served.result_set_ids
+            or served.grid_digest != (None if grid is None else grid.grid_digest)
+        )
+
+    def _publish_rasters(self) -> None:
+        """Write the value rasters the map reads (``rasters.publish_rasters``), then
+        drop the superseded ones.
+
+        Best-effort like every serving artifact: a failure leaves the layer "not on
+        the map yet" and never touches the run status or canonical data. A failed
+        publication prunes nothing: its key set is unknown."""
+        if self._artifact_root is None:
+            return
+        from ghsci.orchestration.rasters import prune_rasters, publish_rasters
+
+        try:
+            keep = publish_rasters(self._project, self._artifact_root)
+            prune_rasters(self._artifact_root, keep)
+        except Exception:  # noqa: BLE001 - serving artifacts are fail-open
+            _log.exception("value raster publication failed; run unaffected")
 
     def _prune_superseded_results(self, *, persist_intermediates: bool) -> None:
         """Drop result history no reader can reach, now that this run published.
@@ -1340,8 +1385,7 @@ class Orchestrator:
                             task.indicator_result_set_id
                         )
                         if (
-                            resumed.status != "succeeded"
-                            or resumed.indicator_slug != slug
+                            resumed.indicator_slug != slug
                             or resumed.scenario_id != self._scenario_id
                             or resumed.network_mode != self._network_mode
                         ):
@@ -1349,20 +1393,27 @@ class Orchestrator:
                                 "completed indicator task references an incompatible "
                                 f"result set: {slug} ({resumed.id})"
                             )
-                        worker.adopt_completed_result(
-                            resumed,
-                            task_id=tid_by_slug[slug],
-                            parameters_json=self._params_by_slug.get(slug),
-                            methodology=self._methodology,
-                            unavailable_upstreams=set(
-                                self._disabled_slugs | failed_slugs
-                            ),
-                            upstream_result_sets=dict(succeeded),
-                        )
-                        succeeded[slug] = resumed.id
-                        terminal.add(slug)
-                        sorter.done(slug)
-                        continue
+                        # Without its values (its grid layer lost or damaged since)
+                        # the indicator is computed again below; its task stays the
+                        # succeeded one.
+                        if (
+                            resumed.status == "succeeded"
+                            and self._project.grid_layers.holds(resumed)
+                        ):
+                            worker.adopt_completed_result(
+                                resumed,
+                                task_id=tid_by_slug[slug],
+                                parameters_json=self._params_by_slug.get(slug),
+                                methodology=self._methodology,
+                                unavailable_upstreams=set(
+                                    self._disabled_slugs | failed_slugs
+                                ),
+                                upstream_result_sets=dict(succeeded),
+                            )
+                            succeeded[slug] = resumed.id
+                            terminal.add(slug)
+                            sorter.done(slug)
+                            continue
                     # The planned graph, not the live registry — the same
                     # source the sorter was built from. Asking the registry
                     # here could skip a slug whose edge does not exist in

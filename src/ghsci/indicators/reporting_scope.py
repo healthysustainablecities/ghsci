@@ -2,9 +2,9 @@
 
 Indicators may compute with buffered acquisition data to avoid boundary
 effects, but every public result surface is scoped to the unbuffered analysis
-region: the values API and the values baked into map tiles. They read this one
-function, so the legend and the colours under it cannot disagree about which
-cells have a value.
+region: the values API and the map's value rasters. They read this one function,
+so the legend and the colours under it cannot disagree about which cells have a
+value.
 """
 
 from __future__ import annotations

@@ -21,13 +21,14 @@ Shape, and the reasons for it:
   values-only rerun rewrites only values.
 * **Each file records what it was written from** (``identity`` in its
   manifest entry): a layer, its rows' input generations and its credits; the
-  results, the current result sets' ids (a set's rows never change once it
+  results, the current result sets' ids (a set's values never change once it
   succeeded, and the file names them). A file whose identity is unchanged is
   not written again — in this generation it is kept, and from another it is
   hard-linked (``_publish.durable_link``), so a data preparation that left a
   layer alone, or a report phase following the indicator run's own pass,
   exports nothing. ``observations.parquet`` has no identity (the store keeps
-  none across every attribute) and is rewritten each results pass.
+  none across every attribute) and is rewritten each results pass. The entry
+  of a file that had to leave a grid layer out names it (``missing_layers``).
 * **The long tables are long, not pivoted.** Attribute keys and indicator
   slugs are open-ended, so a wide file would need columns discovered at write
   time and would change shape between generations of the same project.
@@ -60,13 +61,15 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, get_args
 from uuid import uuid4
 
 from ghsci._hashing import sha256_file, tagged_digest
+from ghsci.domain import NetworkProfile
 from ghsci.loaders.builtins._custom_area_file import FILE_OVERLAPS_ATTRIBUTE
 from ghsci.spatial._publish import durable_link, durable_replace
 from ghsci.spatial.geoparquet import (
@@ -74,9 +77,14 @@ from ghsci.spatial.geoparquet import (
     PARQUET_COMPRESSION_LEVEL,
     PARQUET_ROW_GROUP_SIZE,
 )
-from ghsci.spatial.pmtiles import layer_inputs
+from ghsci.storage.errors import GridLayerUnavailable
+from ghsci.storage.ids import FeatureId, ScenarioId
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.file_asset import FileAssetRow
+from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
+
+if TYPE_CHECKING:
+    import pyarrow as pa
 
 _log = logging.getLogger("ghsci.spatial.snapshots")
 
@@ -96,11 +104,11 @@ SnapshotPhase = Literal["geometry", "results"]
 
 @dataclass(frozen=True)
 class SnapshotLayerSpec:
-    """A layer to write, and the observation and feature attributes to carry
+    """A layer to write, and the grid layer and feature attributes to carry
     inline on it."""
 
     type_slug: str
-    include_observation: str | None = None
+    include_grid_layer: str | None = None
     include_attributes: tuple[str, ...] = ()
 
 
@@ -109,7 +117,7 @@ class SnapshotLayerSpec:
 #: snapshot covers what the map covers.
 DEFAULT_SNAPSHOT_LAYERS: tuple[SnapshotLayerSpec, ...] = (
     SnapshotLayerSpec("region"),
-    SnapshotLayerSpec("grid_cell", include_observation="population_total"),
+    SnapshotLayerSpec("grid_cell", include_grid_layer="population_total"),
     SnapshotLayerSpec("sample_point"),
     # whether the file's areas overlap (``FILE_OVERLAPS_ATTRIBUTE``) decides how
     # the report draws them (filled, or outlines only)
@@ -210,6 +218,102 @@ def _write(
     }
 
 
+def _export_layer(
+    project_backend: ProjectBackend,
+    spec: SnapshotLayerSpec,
+    output: Path,
+    *,
+    values: Mapping[FeatureId, float | None] | None,
+    layer_metadata: Mapping[str, str] | None,
+) -> None:
+    """The layer's GeoParquet, with ``values`` as the column of its grid layer."""
+
+    def export(path: Path) -> None:
+        project_backend.feature.export_layer_geoparquet(
+            type_slug=spec.type_slug,
+            output_path=path,
+            include_attributes=spec.include_attributes,
+            file_metadata=layer_metadata,
+        )
+
+    if spec.include_grid_layer is None or values is None:
+        export(output)
+        return
+    from ghsci.storage.duckdb.geoparquet import add_value_column
+
+    plain = output.with_name(f"{output.name}.plain")
+    try:
+        export(plain)
+        add_value_column(
+            plain,
+            column=spec.include_grid_layer,
+            values=values,
+            output_path=output,
+            file_metadata=layer_metadata,
+        )
+    finally:
+        plain.unlink(missing_ok=True)
+
+
+def _grid_layer_values(
+    project_backend: ProjectBackend, key: str | None
+) -> dict[FeatureId, float | None] | None:
+    if key is None:
+        return None
+    try:
+        return project_backend.grid_layers.values(key)
+    except GridLayerUnavailable as exc:
+        _log.warning("left out of the snapshot: %s", exc)
+        return None
+
+
+def _export_rows_and_layers(
+    output: Path,
+    export_rows: Callable[..., None],
+    layers: Mapping[str, Callable[[], pa.Table]],
+) -> list[str]:
+    """The file ``export_rows`` writes, then each of ``layers`` as a row group. Returns
+    the names of those left out: missing, damaged, or not of the current grid."""
+    if not layers:
+        export_rows(output_path=output)
+        return []
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    missing: list[str] = []
+    # Parquet cannot be appended to: the rows are copied.
+    rows = output.with_name(f"{output.name}.rows")
+    try:
+        export_rows(output_path=rows)
+        with pq.ParquetFile(rows) as source:
+            # DuckDB declares a column without nulls NOT NULL; a layer may have some.
+            schema = pa.schema([f.with_nullable(True) for f in source.schema_arrow])
+            with pq.ParquetWriter(
+                output,
+                schema,
+                compression=PARQUET_COMPRESSION,
+                compression_level=PARQUET_COMPRESSION_LEVEL,
+            ) as writer:
+                for group in range(source.num_row_groups):
+                    writer.write_table(source.read_row_group(group).cast(schema))
+                for name, read in layers.items():
+                    try:
+                        table = read()
+                    except GridLayerUnavailable as exc:
+                        _log.warning("left out of the snapshot: %s", exc)
+                        missing.append(name)
+                        continue
+                    writer.write_table(table)
+    finally:
+        rows.unlink(missing_ok=True)
+    return missing
+
+
+def result_name(slug: str, network_mode: str | None) -> str:
+    """How ``missing_layers`` names a result of the grid."""
+    return f"{slug} ({network_mode})"
+
+
 def _scope_table(project_backend: ProjectBackend) -> Any:
     """The reporting scope as a table (``feature_id``, ``type_slug``), or None
     when the project has no explicit analysis region (then no scope is
@@ -232,24 +336,29 @@ def _scope_table(project_backend: ProjectBackend) -> Any:
     return pa.table({"feature_id": ids, "type_slug": grains})
 
 
-def _results_identity(project_backend: ProjectBackend) -> str:
-    """What ``indicator_results.parquet`` is written from: the current baseline
-    result sets of every travel mode (the file holds them all). A set's rows
-    never change once it succeeded, and the file carries its id, so the ids
-    are the file."""
-    from typing import get_args
-
-    from ghsci.domain import NetworkProfile
-
+def published_result_sets(
+    project_backend: ProjectBackend, scenario_id: ScenarioId | None = None
+) -> list[IndicatorResultSetRow]:
+    """The published result set of every slug, of the baseline or of a scenario, for
+    every travel mode and the mode-less ones (the adapters match the mode
+    ``IS NOT DISTINCT FROM``). The layer of one on the grid may be gone
+    (``GridLayers.readable``)."""
     sets = project_backend.indicator_result
-    ids = sorted(
-        str(result_set.id)
-        # mode-less sets too: the adapters match the mode IS NOT DISTINCT FROM
+    return [
+        result_set
         for mode in (*get_args(NetworkProfile), None)
         for result_set in sets.current_succeeded_sets_by_slug(
-            network_mode=mode
+            network_mode=mode, scenario_id=scenario_id
         ).values()
-    )
+    ]
+
+
+def _results_identity(result_sets: Iterable[IndicatorResultSetRow]) -> str:
+    """What ``indicator_results.parquet`` is written from: the current baseline
+    result sets of every travel mode (the file holds them all). A set's values
+    never change once it succeeded, and the file carries its id, so the ids
+    are the file."""
+    ids = sorted(str(result_set.id) for result_set in result_sets)
     return tagged_digest("snapshot_results", SNAPSHOT_SCHEMA_VERSION, ids)
 
 
@@ -361,51 +470,84 @@ def materialize_generation_snapshots(
             name = f"{spec.type_slug}.parquet"
             if not project_backend.feature.exists_current_feature_type(spec.type_slug):
                 continue
+            key = spec.include_grid_layer
             identity = tagged_digest(
                 "snapshot_layer",
                 SNAPSHOT_SCHEMA_VERSION,
                 spec.type_slug,
-                layer_inputs(project_backend, spec.type_slug, spec.include_observation),
+                project_backend.feature.digest_current_features(
+                    feature_type_slug=spec.type_slug
+                ),
                 dict(layer_metadata or {}),
                 # only when set: every other layer keeps its identity
                 *([list(spec.include_attributes)] if spec.include_attributes else []),
+                *([key, project_backend.grid_layers.digest(key)] if key else []),
             )
             if reuse(name, identity):
                 continue
+            values = _grid_layer_values(project_backend, key)
+            left_out = key is not None and values is None
             files[name] = _write(
                 generation_dir,
                 name,
-                lambda staged, spec=spec: (
-                    project_backend.feature.export_layer_geoparquet(
-                        type_slug=spec.type_slug,
-                        output_path=staged,
-                        include_observation=spec.include_observation,
-                        include_attributes=spec.include_attributes,
-                        file_metadata=layer_metadata,
-                    )
+                lambda staged, spec=spec, values=values: _export_layer(
+                    project_backend,
+                    spec,
+                    staged,
+                    values=values,
+                    layer_metadata=layer_metadata,
+                ),
+                # A file that lacks its column is never taken for the whole one.
+                None if left_out else identity,
+            )
+            if left_out:
+                files[name]["missing_layers"] = [key]
+    else:
+
+        def write_table(
+            name: str,
+            export_rows: Callable[..., None],
+            layers: Mapping[str, Callable[[], pa.Table]],
+            identity: str | None = None,
+        ) -> None:
+            missing: list[str] = []
+            entry = _write(
+                generation_dir,
+                name,
+                lambda staged: missing.extend(
+                    _export_rows_and_layers(staged, export_rows, layers)
                 ),
                 identity,
             )
-    else:
-        files[OBSERVATIONS_NAME] = _write(
-            generation_dir,
+            if missing:
+                entry["missing_layers"] = missing
+                # A file that lacks a layer is never taken for the whole one.
+                entry.pop("identity", None)
+            files[name] = entry
+
+        grid = project_backend.grid_layers
+        write_table(
             OBSERVATIONS_NAME,
-            lambda staged: (
-                project_backend.observation.export_current_observations_parquet(
-                    output_path=staged
-                )
-            ),
+            project_backend.observation.export_current_observations_parquet,
+            {key: partial(grid.table, key) for key in grid.keys()},
         )
-        identity = _results_identity(project_backend)
-        if not reuse(RESULTS_NAME, identity):
-            files[RESULTS_NAME] = _write(
-                generation_dir,
+        published = published_result_sets(project_backend)
+        whole = len(grid.readable(published)) == len(published)
+        identity = _results_identity(published)
+        if not (whole and reuse(RESULTS_NAME, identity)):
+            on_grid = sorted(
+                (s for s in published if s.grid_layer_digest is not None),
+                key=lambda s: (s.indicator_slug, s.network_mode or ""),
+            )
+            write_table(
                 RESULTS_NAME,
-                lambda staged: (
-                    project_backend.indicator_result.export_current_results_parquet(
-                        output_path=staged
+                project_backend.indicator_result.export_current_results_parquet,
+                {
+                    result_name(s.indicator_slug, s.network_mode): partial(
+                        project_backend.grid_layers.result_table, s
                     )
-                ),
+                    for s in on_grid
+                },
                 identity,
             )
         identity = _scope_identity(project_backend)
@@ -494,5 +636,7 @@ __all__ = [
     "SnapshotPhase",
     "materialize_generation_snapshots",
     "prune_old_generations",
+    "published_result_sets",
+    "result_name",
     "snapshots_root",
 ]
