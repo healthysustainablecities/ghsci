@@ -9,9 +9,9 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "pct_access_500m_convenience_score",
+        "slug": "grid_distance_convenience_m",
         "label": "Map grid",
-        "unit_label": "access score (0\u2013100)",
+        "unit_label": "metres to the nearest",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
@@ -33,9 +33,9 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "pct_access_500m_fresh_food_market_score",
+        "slug": "grid_distance_fresh_food_market_m",
         "label": "Map grid",
-        "unit_label": "access score (0\u2013100)",
+        "unit_label": "metres to the nearest",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
@@ -57,9 +57,9 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "pct_access_500m_large_public_green_space_score",
+        "slug": "grid_distance_large_public_green_space_m",
         "label": "Map grid",
-        "unit_label": "access score (0\u2013100)",
+        "unit_label": "metres to the nearest",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
@@ -81,9 +81,9 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "pct_access_500m_public_open_space_large_score",
+        "slug": "grid_distance_public_open_space_large_m",
         "label": "Map grid",
-        "unit_label": "access score (0\u2013100)",
+        "unit_label": "metres to the nearest",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
@@ -105,10 +105,10 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "pct_access_500m_pt_any_score",
+        "slug": "grid_distance_pt_any_m",
         "label": "Map grid",
-        "unit_label": "access score (0\u2013100)",
-        "basis_note": "Averaged across the sample points inside each map square."
+        "unit_label": "metres to the nearest",
+        "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
         "grain": "region",
@@ -129,9 +129,9 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "pct_access_500m_public_open_space_any_score",
+        "slug": "grid_distance_public_open_space_any_m",
         "label": "Map grid",
-        "unit_label": "access score (0\u2013100)",
+        "unit_label": "metres to the nearest",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
@@ -153,9 +153,9 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "pct_access_500m_pt_osm_any_score",
+        "slug": "grid_distance_pt_osm_any_m",
         "label": "Map grid",
-        "unit_label": "access score (0\u2013100)",
+        "unit_label": "metres to the nearest",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
@@ -177,9 +177,9 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "pct_access_500m_pt_gtfs_any_score",
+        "slug": "grid_distance_pt_gtfs_any_m",
         "label": "Map grid",
-        "unit_label": "access score (0\u2013100)",
+        "unit_label": "metres to the nearest",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
@@ -242,9 +242,9 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "pct_access_500m_pt_gtfs_freq_20_score",
+        "slug": "grid_distance_pt_gtfs_freq_20_m",
         "label": "Map grid",
-        "unit_label": "access score (0\u2013100)",
+        "unit_label": "metres to the nearest",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
@@ -266,9 +266,9 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "pct_access_500m_pt_gtfs_freq_30_score",
+        "slug": "grid_distance_pt_gtfs_freq_30_m",
         "label": "Map grid",
-        "unit_label": "access score (0\u2013100)",
+        "unit_label": "metres to the nearest",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
@@ -290,9 +290,9 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "pct_access_500m_bar_score",
+        "slug": "grid_distance_bar_m",
         "label": "Map grid",
-        "unit_label": "access score (0\u2013100)",
+        "unit_label": "metres to the nearest",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
@@ -314,9 +314,9 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "pct_access_500m_cafe_score",
+        "slug": "grid_distance_cafe_m",
         "label": "Map grid",
-        "unit_label": "access score (0\u2013100)",
+        "unit_label": "metres to the nearest",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
@@ -338,9 +338,9 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "pct_access_500m_fast_food_score",
+        "slug": "grid_distance_fast_food_m",
         "label": "Map grid",
-        "unit_label": "access score (0\u2013100)",
+        "unit_label": "metres to the nearest",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
@@ -362,9 +362,9 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "pct_access_500m_food_court_score",
+        "slug": "grid_distance_food_court_m",
         "label": "Map grid",
-        "unit_label": "access score (0\u2013100)",
+        "unit_label": "metres to the nearest",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
@@ -386,9 +386,9 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "pct_access_500m_pub_score",
+        "slug": "grid_distance_pub_m",
         "label": "Map grid",
-        "unit_label": "access score (0\u2013100)",
+        "unit_label": "metres to the nearest",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
@@ -410,9 +410,9 @@
     "grains": [
       {
         "grain": "grid_cell",
-        "slug": "pct_access_500m_restaurant_score",
+        "slug": "grid_distance_restaurant_m",
         "label": "Map grid",
-        "unit_label": "access score (0\u2013100)",
+        "unit_label": "metres to the nearest",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
@@ -427,7 +427,7 @@
   {
     "key": "local_nh_intersection_density_meets_threshold",
     "label": "Connected enough for walking",
-    "summary": "At least 100 street intersections per km\u00b2 nearby: enough to support walking for transport.",
+    "summary": "At least 100 street intersections per km² nearby: enough to support walking for transport.",
     "unit_label": "% of people",
     "topic": "walkability",
     "topic_label": "Walkability",
@@ -468,7 +468,7 @@
   {
     "key": "local_nh_population_density_meets_threshold",
     "label": "Dense enough for walking",
-    "summary": "At least 5,700 people per km\u00b2 nearby: dense enough to support walking for transport.",
+    "summary": "At least 5,700 people per km² nearby: dense enough to support walking for transport.",
     "unit_label": "% of people",
     "topic": "walkability",
     "topic_label": "Walkability",
@@ -492,7 +492,7 @@
   {
     "key": "z_local_nh_population_density",
     "label": "Neighbourhood population density relative to 25 cities",
-    "summary": "People per km\u00b2 nearby, against the average of 25 cities worldwide.",
+    "summary": "People per km² nearby, against the average of 25 cities worldwide.",
     "unit_label": "relative score",
     "topic": "walkability",
     "topic_label": "Walkability",
@@ -632,8 +632,8 @@
   {
     "key": "neighbourhood_population_density",
     "label": "Neighbourhood population density",
-    "summary": "People per km\u00b2 in the surrounding walkable neighbourhood.",
-    "unit_label": "people per km\u00b2",
+    "summary": "People per km² in the surrounding walkable neighbourhood.",
+    "unit_label": "people per km²",
     "topic": "density",
     "topic_label": "Density and street connectivity",
     "grains": [
@@ -641,14 +641,14 @@
         "grain": "grid_cell",
         "slug": "local_nh_population_density",
         "label": "Map grid",
-        "unit_label": "people per km\u00b2",
+        "unit_label": "people per km²",
         "basis_note": "Averaged across the sample points inside each map square."
       },
       {
         "grain": "region",
         "slug": "pop_nh_pop_density",
         "label": "Whole city",
-        "unit_label": "people per km\u00b2",
+        "unit_label": "people per km²",
         "basis_note": "Averaged across the whole city, weighted by where people live."
       }
     ]
@@ -657,7 +657,7 @@
     "key": "mean_nh_pop_density",
     "label": "Neighbourhood population density, simple average",
     "summary": "The plain average over the city's map squares, whether or not anyone lives there.",
-    "unit_label": "people per km\u00b2",
+    "unit_label": "people per km²",
     "topic": "density",
     "topic_label": "Density and street connectivity",
     "grains": [
@@ -665,7 +665,7 @@
         "grain": "region",
         "slug": "mean_nh_pop_density",
         "label": "Whole city",
-        "unit_label": "people per km\u00b2",
+        "unit_label": "people per km²",
         "basis_note": "Averaged across the map squares of the city, each counted once however many people live in it."
       }
     ]
@@ -673,8 +673,8 @@
   {
     "key": "neighbourhood_intersection_density",
     "label": "Neighbourhood street connectivity",
-    "summary": "Street intersections per km\u00b2 in the surrounding walkable neighbourhood.",
-    "unit_label": "intersections per km\u00b2",
+    "summary": "Street intersections per km² in the surrounding walkable neighbourhood.",
+    "unit_label": "intersections per km²",
     "topic": "density",
     "topic_label": "Density and street connectivity",
     "grains": [
@@ -682,14 +682,14 @@
         "grain": "grid_cell",
         "slug": "local_nh_intersection_density",
         "label": "Map grid",
-        "unit_label": "intersections per km\u00b2",
+        "unit_label": "intersections per km²",
         "basis_note": "Averaged across the sample points inside each map square."
       },
       {
         "grain": "region",
         "slug": "pop_nh_intersection_density",
         "label": "Whole city",
-        "unit_label": "intersections per km\u00b2",
+        "unit_label": "intersections per km²",
         "basis_note": "Averaged across the whole city, weighted by where people live."
       }
     ]
@@ -698,7 +698,7 @@
     "key": "mean_nh_intersection_density",
     "label": "Neighbourhood street connectivity, simple average",
     "summary": "The plain average over the city's map squares, whether or not anyone lives there.",
-    "unit_label": "intersections per km\u00b2",
+    "unit_label": "intersections per km²",
     "topic": "density",
     "topic_label": "Density and street connectivity",
     "grains": [
@@ -706,7 +706,7 @@
         "grain": "region",
         "slug": "mean_nh_intersection_density",
         "label": "Whole city",
-        "unit_label": "intersections per km\u00b2",
+        "unit_label": "intersections per km²",
         "basis_note": "Averaged across the map squares of the city, each counted once however many people live in it."
       }
     ]
@@ -714,8 +714,8 @@
   {
     "key": "population_density",
     "label": "Population density",
-    "summary": "People per km\u00b2 in each place itself, not its surroundings.",
-    "unit_label": "people per km\u00b2",
+    "summary": "People per km² in each place itself, not its surroundings.",
+    "unit_label": "people per km²",
     "topic": "density",
     "topic_label": "Density and street connectivity",
     "grains": [
@@ -723,14 +723,14 @@
         "grain": "grid_cell",
         "slug": "population_per_sqkm",
         "label": "Map grid",
-        "unit_label": "people per km\u00b2",
+        "unit_label": "people per km²",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
         "grain": "region",
         "slug": "pop_per_sqkm",
         "label": "Whole city",
-        "unit_label": "people per km\u00b2",
+        "unit_label": "people per km²",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       }
     ]
@@ -763,7 +763,7 @@
     "key": "region_area_sqkm",
     "label": "City area",
     "summary": "Area of the study-area polygon, including any water inside it.",
-    "unit_label": "km\u00b2",
+    "unit_label": "km²",
     "topic": "city_profile",
     "topic_label": "City profile",
     "grains": [
@@ -771,7 +771,7 @@
         "grain": "region",
         "slug": "region_area_sqkm",
         "label": "Whole city",
-        "unit_label": "km\u00b2",
+        "unit_label": "km²",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       }
     ]
@@ -803,8 +803,8 @@
   {
     "key": "intersections_per_sqkm",
     "label": "Street intersection density",
-    "summary": "Street intersections per km\u00b2 citywide.",
-    "unit_label": "intersections per km\u00b2",
+    "summary": "Street intersections per km² citywide.",
+    "unit_label": "intersections per km²",
     "topic": "city_profile",
     "topic_label": "City profile",
     "grains": [
@@ -812,14 +812,14 @@
         "grain": "grid_cell",
         "slug": "grid_intersections_per_sqkm",
         "label": "Map grid",
-        "unit_label": "intersections per km\u00b2",
+        "unit_label": "intersections per km²",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       },
       {
         "grain": "region",
         "slug": "intersections_per_sqkm",
         "label": "Whole city",
-        "unit_label": "intersections per km\u00b2",
+        "unit_label": "intersections per km²",
         "basis_note": "Measured directly for this area, not averaged from smaller ones."
       }
     ]
@@ -909,7 +909,7 @@
         "slug": "urban_heat_ndbi",
         "label": "Map grid",
         "unit_label": "NDBI (-1 to 1)",
-        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -933,7 +933,7 @@
         "slug": "urban_heat_child_dependency_ratio",
         "label": "Map grid",
         "unit_label": "children per 100",
-        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -957,7 +957,7 @@
         "slug": "urban_heat_exposure_index",
         "label": "Map grid",
         "unit_label": "score (0 to 100)",
-        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -981,7 +981,7 @@
         "slug": "urban_heat_sensitivity_index",
         "label": "Map grid",
         "unit_label": "score (0 to 100)",
-        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1005,7 +1005,7 @@
         "slug": "urban_heat_guhvi_class",
         "label": "Map grid",
         "unit_label": "class (1 to 5)",
-        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value."
       }
     ]
   },
@@ -1022,7 +1022,7 @@
         "slug": "urban_heat_local_climate_zone_ordered",
         "label": "Map grid",
         "unit_label": "rank (1 to 17)",
-        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1046,7 +1046,7 @@
         "slug": "urban_heat_infant_mortality_rate",
         "label": "Map grid",
         "unit_label": "deprivation (0 to 100)",
-        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1070,7 +1070,7 @@
         "slug": "urban_heat_ndvi",
         "label": "Map grid",
         "unit_label": "NDVI (-1 to 1)",
-        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1085,7 +1085,7 @@
     "key": "urban_heat_land_surface_temp_c",
     "label": "Land surface temperature",
     "summary": "How hot the ground gets in the hottest four months.",
-    "unit_label": "\u00b0C",
+    "unit_label": "°C",
     "topic": "urban_heat",
     "topic_label": "Urban heat",
     "grains": [
@@ -1093,14 +1093,14 @@
         "grain": "grid_cell",
         "slug": "urban_heat_land_surface_temp_c",
         "label": "Map grid",
-        "unit_label": "\u00b0C",
-        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
+        "unit_label": "°C",
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
         "slug": "pop_urban_heat_land_surface_temp_c",
         "label": "Whole city",
-        "unit_label": "\u00b0C",
+        "unit_label": "°C",
         "basis_note": "Averaged across the whole city, weighted by where people live."
       }
     ]
@@ -1118,7 +1118,7 @@
         "slug": "urban_heat_adaptive_capability_index",
         "label": "Map grid",
         "unit_label": "score (0 to 100)",
-        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1142,7 +1142,7 @@
         "slug": "urban_heat_subnational_hdi",
         "label": "Map grid",
         "unit_label": "deprivation (0 to 100)",
-        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1166,7 +1166,7 @@
         "slug": "pct_urban_heat_guhvi_class_5_most_vulnerable",
         "label": "Map grid",
         "unit_label": "most vulnerable (0 or 100)",
-        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1190,7 +1190,7 @@
         "slug": "pct_urban_heat_guhvi_measured",
         "label": "Map grid",
         "unit_label": "measured (0 or 100)",
-        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1205,7 +1205,7 @@
     "key": "urban_heat_population_density_per_sqkm",
     "label": "Population density around each square",
     "summary": "How many people live in and around an area.",
-    "unit_label": "people per km\u00b2",
+    "unit_label": "people per km²",
     "topic": "urban_heat",
     "topic_label": "Urban heat",
     "grains": [
@@ -1213,14 +1213,14 @@
         "grain": "grid_cell",
         "slug": "urban_heat_population_density_per_sqkm",
         "label": "Map grid",
-        "unit_label": "people per km\u00b2",
-        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
+        "unit_label": "people per km²",
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
         "slug": "pop_urban_heat_population_density_per_sqkm",
         "label": "Whole city",
-        "unit_label": "people per km\u00b2",
+        "unit_label": "people per km²",
         "basis_note": "Averaged across the whole city, weighted by where people live."
       }
     ]
@@ -1238,7 +1238,7 @@
         "slug": "urban_heat_land_surface_albedo",
         "label": "Map grid",
         "unit_label": "albedo (0 to 1)",
-        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1262,7 +1262,7 @@
         "slug": "urban_heat_guhvi",
         "label": "Map grid",
         "unit_label": "score (0 to 100)",
-        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value."
       },
       {
         "grain": "region",
@@ -1286,7 +1286,7 @@
         "slug": "urban_heat_vulnerable_pop_pct",
         "label": "Map grid",
         "unit_label": "% of people",
-        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km\u00b2, so neighbouring map squares can share a value."
+        "basis_note": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value."
       },
       {
         "grain": "region",

@@ -21,7 +21,7 @@ import shapely
 from pydantic import PositiveFloat, model_validator
 
 from ghsci._abort import raise_if_aborted
-from ghsci.indicators._metric_labels import Topic
+from ghsci.indicators._metric_labels import MetricLabel, Topic
 from ghsci.indicators.builtins._accessibility_config import (
     _CURATED_CRS,
     SAMPLE_POINT_KEYS,
@@ -731,8 +731,11 @@ def _distance_rows(
     stats: Mapping[str, int] | None = None,
 ) -> Iterable[IndicatorResultRow]:
     """One distance per representative origin — ``_score_rows`` without the score.
-    Beyond the horizon, or an origin the network could not accept, is no value:
-    never a zero, which would read as a destination at the door."""
+    No value where the network search reaches no destination within the horizon, or
+    for an origin the network could not accept: never a zero, which would read as a
+    destination at the door. A reached value can exceed the horizon by the origin's
+    connector and edge leg (the node search is bounded, the leg is added after) and
+    is not clipped, so a view at published params reproduces the stored score."""
     quality: QualityFlag = "low_coverage" if _entry_model_all_fallback(stats) else "ok"
     lineage = {
         "destination": dest.key,
@@ -858,6 +861,12 @@ def _build_distance(
     return (
         dict(
             slug=grid_distance_slug(dest.key),
+            publication=MetricLabel(
+                label=dest.access.label,
+                summary=dest.access.summary,
+                unit_label="% with access",
+                grid_unit_label="metres to the nearest",
+            ),
             name=f"Walking distance to the nearest {dest.access.phrase}",
             description=(
                 "Per-cell walking distance in metres from one representative "
@@ -865,9 +874,11 @@ def _build_distance(
                 "to the nearest destination, over the pedestrian network routed by "
                 "the project's methodology. The same search the grid access score "
                 "cuts at its threshold. Always the representative point, under "
-                "every methodology. No value beyond the search horizon "
-                "(accessibility_distance_m), where no destination exists, or where "
-                "the origin could not join the network — never a zero."
+                "every methodology. No value where the network search reaches no "
+                "destination within the horizon (accessibility_distance_m), where "
+                "no destination exists, or where the origin could not join the "
+                "network — never a zero. A reached value can exceed the horizon by "
+                "the origin's connector and edge leg."
             ),
             category=Topic.ACCESS,
             version="1",
@@ -960,6 +971,12 @@ def grid_access_pt_any(
 
 
 @indicator(
+    publication=MetricLabel(
+        label="Access to any public transport",
+        summary="Any public transport stop within a 500 m walk.",
+        unit_label="% with access",
+        grid_unit_label="metres to the nearest",
+    ),
     slug=grid_distance_slug("pt_any"),
     name="Walking distance to the nearest public transport stop (any source)",
     description=(

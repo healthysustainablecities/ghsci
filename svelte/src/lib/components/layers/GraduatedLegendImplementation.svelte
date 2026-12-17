@@ -110,6 +110,9 @@
 			</div>
 		</div>
 	{/if}
+	{#if scale.reversed}
+		<div class="text-muted-foreground text-2xs">{m.legend_reversed()}</div>
+	{/if}
 	<table
 		class={[
 			'w-full text-2xs tabular-nums transition-opacity',

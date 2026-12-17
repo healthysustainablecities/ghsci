@@ -30,6 +30,9 @@ import type { Classification } from './classification';
 interface FixedScale {
 	domain: readonly [number, number];
 	classification: Classification;
+	/** Low values are the strong end (a distance: shorter = nearer): the ramp runs
+	 *  the other way, so the strongest colour sits on the smallest values. */
+	reversed?: boolean;
 }
 
 /** Keyed by the `unit` token carried on every indicator result row (the machine token,
@@ -44,6 +47,10 @@ const FIXED_SCALES: Record<string, FixedScale> = {
 	// The vegetation index of a satellite layer. Its breaks fall on 0.2, the line the
 	// app itself draws for "green", and bare ground or water below 0 joins the lowest
 	// class: what matters on this map is how green, not how far below none.
+	// Walking distance to the nearest destination, in metres. 0–1500 m is the search
+	// horizon; five 300 m classes. Shorter takes the strongest colour, and the legend
+	// says so — never "good": a bar or a fast-food place is not better for being near.
+	m: { domain: [0, 1500], classification: { method: 'equal', classes: 5 }, reversed: true },
 	ndvi: { domain: [0, 1], classification: { method: 'equal', classes: 5 } }
 };
 

@@ -61,6 +61,16 @@ describe('fixed domain — one ruler per unit, not one per city', () => {
 		expect(score.classification).toEqual({ method: 'equal', classes: 5 });
 	});
 
+	it('m (walking distance) rules 0–1500 in five equal classes, strongest colour on the shortest', () => {
+		const metres = fixedScaleFor('m')!;
+		expect(metres.domain).toEqual([0, 1500]);
+		expect(metres.classification).toEqual({ method: 'equal', classes: 5 });
+		const ramp = ['a', 'b', 'c', 'd', 'e'];
+		const scale = choroplethScale([], metres.classification, ramp, metres.domain, false, true);
+		expect(scale.colors).toEqual(['e', 'd', 'c', 'b', 'a']);
+		expect(scale.reversed).toBe(true);
+	});
+
 	it('other units (and none) classify from their data, as before', () => {
 		expect(fixedScaleFor('people_per_km2')).toBeNull();
 		expect(fixedScaleFor(null)).toBeNull();

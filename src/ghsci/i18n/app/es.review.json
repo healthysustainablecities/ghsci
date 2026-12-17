@@ -175,6 +175,7 @@
 	"grain.grid_cell": "draft",
 	"grain.region": "draft",
 	"basis.per_person": "draft",
+	"basis.mixed_support": "draft",
 	"basis.per_cell": "draft",
 	"basis.per_square": "draft",
 	"basis.direct": "draft",

@@ -109,7 +109,14 @@ export function areaScale(
 	const fixed = fixedScaleFor(unit);
 	const classification = fixed?.classification ?? EQUAL_BANDS;
 	const values = rows.flatMap((row) => (row.value === null ? [] : [row.value]));
-	return choroplethScale(values, classification, ramp(classification.classes), fixed?.domain);
+	return choroplethScale(
+		values,
+		classification,
+		ramp(classification.classes),
+		fixed?.domain,
+		false,
+		fixed?.reversed
+	);
 }
 
 /** The areas and people in each class. The map's `step`: a value at a break is in

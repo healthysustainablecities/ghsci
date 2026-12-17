@@ -24,7 +24,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from ghsci.indicators._metric_labels import MetricLabel, Topic
+from ghsci.indicators._metric_labels import Topic
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.builtins.destinations import (
@@ -107,12 +107,6 @@ def _build(dest: Destination) -> tuple[dict[str, Any], KernelBody]:
     dependency_slug = distance_slug(dest.key)
     kwargs = dict(
         slug=score_slug(dest.key),
-        publication=MetricLabel(
-            label=access.label,
-            summary=access.summary,
-            unit_label="% with access",
-            grid_unit_label="access score (0–100)",
-        ),
         name=f"Sample-point access to {access.phrase}",
         description=(
             "Accessibility score computed from the upstream distance producer "

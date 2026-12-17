@@ -1265,7 +1265,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
       "materializations_json": {
         "kinds": []
       },
@@ -1273,7 +1273,7 @@
       "name": "Walking distance to the nearest bar",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -1298,7 +1298,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
       "materializations_json": {
         "kinds": []
       },
@@ -1306,7 +1306,7 @@
       "name": "Walking distance to the nearest cafe",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -1331,7 +1331,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
       "materializations_json": {
         "kinds": []
       },
@@ -1339,7 +1339,7 @@
       "name": "Walking distance to the nearest convenience store",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -1364,7 +1364,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
       "materializations_json": {
         "kinds": []
       },
@@ -1372,7 +1372,7 @@
       "name": "Walking distance to the nearest fast food outlet",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -1397,7 +1397,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
       "materializations_json": {
         "kinds": []
       },
@@ -1405,7 +1405,7 @@
       "name": "Walking distance to the nearest food court",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -1430,7 +1430,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
       "materializations_json": {
         "kinds": []
       },
@@ -1438,7 +1438,7 @@
       "name": "Walking distance to the nearest fresh food market",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -1463,7 +1463,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
       "materializations_json": {
         "kinds": []
       },
@@ -1471,7 +1471,7 @@
       "name": "Walking distance to the nearest large public green space (>=1 ha, NDVI >=0.2)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -1516,7 +1516,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
       "materializations_json": {
         "kinds": []
       },
@@ -1524,7 +1524,7 @@
       "name": "Walking distance to the nearest transit stop (GTFS)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -1549,7 +1549,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
       "materializations_json": {
         "kinds": []
       },
@@ -1557,7 +1557,7 @@
       "name": "Walking distance to the nearest transit stop (GTFS, headway <=20min)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -1582,7 +1582,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
       "materializations_json": {
         "kinds": []
       },
@@ -1590,7 +1590,7 @@
       "name": "Walking distance to the nearest transit stop (GTFS, headway <=30min)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -1615,7 +1615,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
       "materializations_json": {
         "kinds": []
       },
@@ -1623,7 +1623,7 @@
       "name": "Walking distance to the nearest public transport (OSM)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -1648,7 +1648,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
       "materializations_json": {
         "kinds": []
       },
@@ -1656,7 +1656,7 @@
       "name": "Walking distance to the nearest pub",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -1681,7 +1681,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
       "materializations_json": {
         "kinds": []
       },
@@ -1689,7 +1689,7 @@
       "name": "Walking distance to the nearest public open space (any size)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -1714,7 +1714,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
       "materializations_json": {
         "kinds": []
       },
@@ -1722,7 +1722,7 @@
       "name": "Walking distance to the nearest public open space (>=1.5 ha)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -1747,7 +1747,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
       "materializations_json": {
         "kinds": []
       },
@@ -1755,7 +1755,7 @@
       "name": "Walking distance to the nearest restaurant",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,

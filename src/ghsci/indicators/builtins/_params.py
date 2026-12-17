@@ -53,8 +53,9 @@ class AccessScoreParams(BaseModel):
 
 class GridDistanceParams(BaseModel):
     """The walking distance per grid cell (``grid_distance_<key>_m``): only the
-    search horizon. A cell beyond it has no value, never a zero, so the horizon is
-    the largest threshold a view of the distance can ask for. An override of the
+    search horizon. A cell whose network search reaches no destination within it has
+    no value, never a zero; a reached value can exceed it by the origin's connector
+    and edge leg. The horizon is the largest threshold a view can ask for. An override of the
     grid score's horizon is seeded here (``indicators.config``), so the score and
     the distance share one search."""
 

@@ -389,7 +389,14 @@ export function rasterScale(
 	if (values.length === 0) return null;
 	const fixed = fixedScaleFor(unit);
 	const cls = fixed?.classification ?? resolveClassification(slug, prefs);
-	return choroplethScale(values, cls, paletteRamp(prefs.palette, cls.classes), fixed?.domain);
+	return choroplethScale(
+		values,
+		cls,
+		paletteRamp(prefs.palette, cls.classes),
+		fixed?.domain,
+		false,
+		fixed?.reversed
+	);
 }
 
 /** What a raster layer paints: the scale of its TileJSON's `percentiles` once its

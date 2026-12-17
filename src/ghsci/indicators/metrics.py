@@ -256,18 +256,32 @@ def metric_publications(
     }
 
 
-def published_metrics() -> list[PublishedMetric]:
+def _mixed_support(methodology: object | None) -> bool:
+    """Whether the methodology scores the grid from something other than the
+    representative point, so a distance map and the city share differ in support."""
+    return methodology is not None and bool(
+        getattr(methodology, "grid_access_from_sample_points", False)
+        or getattr(methodology, "all_origin_grid", False)
+        or getattr(methodology, "max_snap_m", None) is not None
+    )
+
+
+def published_metrics(methodology: object | None = None) -> list[PublishedMetric]:
     """The portal projection: metric families narrowed to :data:`PORTAL_GRAINS` and
     dressed in editorial copy.
 
     A family needs both a portal grain and a publication declaration. Its
     computation and storage policy do not depend on whether it is published.
 
+    Under a ``methodology`` whose grid access is not the representative-point score,
+    the city figure of a metric mapped as a distance says the two supports differ.
+
     Families opt into publication with one metadata owner. Unpublished research
     definitions remain computable without breaking the catalog endpoint."""
     specs = {s.slug: s for s in indicator_registry.all_specs()}
     owners = _publication_owners()
     topic_rank = {topic.value: rank for rank, topic in enumerate(Topic)}
+    mixed = _mixed_support(methodology)
 
     published: list[PublishedMetric] = []
     for family in metric_families():
@@ -311,7 +325,14 @@ def published_metrics() -> list[PublishedMetric]:
                             if g.grain == "grid_cell"
                             else copy.unit_label
                         ),
-                        basis_note=BASIS_NOTES[_basis(specs[g.slug])],
+                        basis_note=BASIS_NOTES[
+                            "mixed_support"
+                            if mixed
+                            and g.grain == "region"
+                            and "grid_cell" in shown
+                            and specs[shown["grid_cell"].slug].unit == "m"
+                            else _basis(specs[g.slug])
+                        ],
                     )
                     for g in grains
                 ],
