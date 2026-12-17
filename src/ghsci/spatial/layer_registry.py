@@ -213,7 +213,12 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
 }
 
 
+#: Feature attributes a layer's vector tiles carry besides ``id`` and ``name``: what
+#: the map paints or filters on. The POIs are coloured and filtered by category.
+TILE_ATTRIBUTES: dict[str, tuple[str, ...]] = {"poi": ("category_id",)}
+
 __all__ = [
+    "TILE_ATTRIBUTES",
     "GEOJSON_MAX_FEATURES",
     "MAX_TILE_ZOOM",
     "LAYER_REGISTRY",

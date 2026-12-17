@@ -35,6 +35,7 @@ import pyarrow as pa
 from pyogrio.raw import write_arrow
 
 from ghsci.spatial.geoparquet import GEOMETRY_COLUMN, layer_file_metadata
+from ghsci.spatial.layer_registry import TILE_ATTRIBUTES
 from ghsci.storage.errors import NotFoundError, TileReadTimeout
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci_server.storage_postgres._connection import PostgresConnections
@@ -145,7 +146,11 @@ class PostgresTileReader:
             "         ST_Transform(f.geometry, 3857),"
             "          ST_TileEnvelope(%s, %s, %s), %s, %s, true) AS geom,"
             "       f.id::text AS id, f.name AS name"
-            " FROM feature f"
+            + "".join(
+                f", f.attributes_json ->> '{k}' AS {k}"
+                for k in TILE_ATTRIBUTES.get(type_slug, ())
+            )
+            + " FROM feature f"
             " WHERE f.project_id = %s AND f.is_current AND f.type_slug = %s"
             "  AND f.geometry && ST_Transform(ST_TileEnvelope(%s, %s, %s,"
             "      margin => %s), %s)"

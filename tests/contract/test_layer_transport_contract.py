@@ -636,3 +636,27 @@ def test_read_layer_tile_network(project_backend: Any, tmp_path: Path) -> None:
     assert len(tile) > 0
     empty = backend.feature.read_layer_tile(type_slug="network", z=12, x=0, y=0)
     assert empty is None
+
+
+@pytest.mark.contract
+def test_poi_tile_carries_category_id(project_backend: Any) -> None:
+    """The map colours and filters POIs by ``category_id``, so a vector tile must
+    carry it, as the GeoJSON path does (key and value are raw bytes in the MVT)."""
+    backend = project_backend
+    ftype = _register_type(backend, slug="poi")
+    source = _source(backend, slot="poi", role="custom")
+    run = ingestion_run(backend)
+    backend.feature.bulk_insert_features(
+        [
+            _write(
+                ftype_id=ftype, slug="poi", src_id=source, ref="p1", run_id=run
+            ).model_copy(update={"attributes_json": {"category_id": "bar_zzz"}})
+        ]
+    )
+    tile = backend.feature.read_layer_tile(type_slug="poi", z=0, x=0, y=0)
+    assert tile is not None
+    assert b"category_id" in tile and b"bar_zzz" in tile
+    # Other layers keep id + name only.
+    _seed(backend)
+    plain = backend.feature.read_layer_tile(type_slug="grid_cell", z=0, x=0, y=0)
+    assert plain is not None and b"category_id" not in plain
