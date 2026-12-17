@@ -72,6 +72,18 @@ def disabled_slugs(project_config: ProjectConfig) -> set[str]:
 # params accordingly.
 _STREET_NETWORK_SEED_FIELD = "intersection_count_tolerance_m"
 
+_HORIZON_FIELD = "accessibility_distance_m"
+
+
+def _shared_horizon_pairs() -> tuple[tuple[str, str], ...]:
+    from ghsci.indicators.builtins.destinations import (
+        ROUTED,
+        grid_access_slug,
+        grid_distance_slug,
+    )
+
+    return tuple((grid_access_slug(d.key), grid_distance_slug(d.key)) for d in ROUTED)
+
 
 def indicator_params_by_slug(
     project_config: ProjectConfig, slugs: list[str]
@@ -122,6 +134,20 @@ def indicator_params_by_slug(
         hit = {k: v for k, v in seed_values.items() if k in model.model_fields}
         if hit:
             seeds[slug] = hit
+
+    # A grid score and its walking distance share one search only at one horizon:
+    # the score's override reaches the distance, the distance's the score only when
+    # the score has none. Seeds, so an explicit override of the target still wins.
+    for score, distance in _shared_horizon_pairs():
+        score_horizon = overrides.get(score, {}).get(_HORIZON_FIELD)
+        distance_horizon = overrides.get(distance, {}).get(_HORIZON_FIELD)
+        source, target = (
+            (score_horizon, distance)
+            if score_horizon is not None
+            else (distance_horizon, score)
+        )
+        if source is not None and target in slug_set:
+            seeds.setdefault(target, {})[_HORIZON_FIELD] = source
 
     out: dict[str, dict[str, Any]] = {}
     for slug in sorted(set(seeds) | set(overrides)):

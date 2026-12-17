@@ -1260,6 +1260,521 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "grid_distance_bar_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Walking distance to the nearest bar",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          }
+        },
+        "title": "GridDistanceParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_distance_cafe_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Walking distance to the nearest cafe",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          }
+        },
+        "title": "GridDistanceParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_distance_convenience_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Walking distance to the nearest convenience store",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          }
+        },
+        "title": "GridDistanceParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_distance_fast_food_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Walking distance to the nearest fast food outlet",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          }
+        },
+        "title": "GridDistanceParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_distance_food_court_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Walking distance to the nearest food court",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          }
+        },
+        "title": "GridDistanceParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_distance_fresh_food_market_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Walking distance to the nearest fresh food market",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          }
+        },
+        "title": "GridDistanceParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_distance_large_public_green_space_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Walking distance to the nearest large public green space (>=1 ha, NDVI >=0.2)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          }
+        },
+        "title": "GridDistanceParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_distance_pt_any_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "composite",
+      "description": "Per-cell minimum of the OSM and GTFS public-transport walking distances (grid_distance_pt_osm_any_m, grid_distance_pt_gtfs_any_m). A source with no value counts as unreachable; no value only where neither has one. Projects without GTFS use OSM alone.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Walking distance to the nearest public transport stop (any source)",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_distance_pt_gtfs_any_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Walking distance to the nearest transit stop (GTFS)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          }
+        },
+        "title": "GridDistanceParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_distance_pt_gtfs_freq_20_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Walking distance to the nearest transit stop (GTFS, headway <=20min)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          }
+        },
+        "title": "GridDistanceParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_distance_pt_gtfs_freq_30_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Walking distance to the nearest transit stop (GTFS, headway <=30min)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          }
+        },
+        "title": "GridDistanceParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_distance_pt_osm_any_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Walking distance to the nearest public transport (OSM)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          }
+        },
+        "title": "GridDistanceParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_distance_pub_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Walking distance to the nearest pub",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          }
+        },
+        "title": "GridDistanceParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_distance_public_open_space_any_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Walking distance to the nearest public open space (any size)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          }
+        },
+        "title": "GridDistanceParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_distance_public_open_space_large_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Walking distance to the nearest public open space (>=1.5 ha)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          }
+        },
+        "title": "GridDistanceParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_distance_restaurant_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "access",
+      "computation_kind": "direct",
+      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value beyond the search horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Walking distance to the nearest restaurant",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell beyond it has no value, never a zero, so the horizon is\nthe largest threshold a view of the distance can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          }
+        },
+        "title": "GridDistanceParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "grid_green_cover_pct": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -5746,6 +6261,20 @@
         "weight": null
       }
     ],
+    "grid_distance_pt_any_m": [
+      {
+        "dependency_role": "gtfs",
+        "depends_on_slug": "grid_distance_pt_gtfs_any_m",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "osm",
+        "depends_on_slug": "grid_distance_pt_osm_any_m",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
     "grid_intersections_per_sqkm": [
       {
         "dependency_role": "area",
@@ -9738,6 +10267,794 @@
         "feature_type_slug": "grid_cell",
         "filters_json": {},
         "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_distance_bar_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_distance_cafe_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_distance_convenience_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_distance_fast_food_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_distance_food_court_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_distance_fresh_food_market_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_distance_large_public_green_space_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "open_space",
+        "filters_json": {},
+        "input_alias": "destination_flags",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "ndvi_green",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "open_space",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_distance_pt_any_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "grid_distance_pt_gtfs_any_m",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "gtfs",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": false
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "grid_distance_pt_osm_any_m",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "osm",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_distance_pt_gtfs_any_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "pt_stop",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_distance_pt_gtfs_freq_20_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "pt_stop",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_distance_pt_gtfs_freq_30_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "pt_stop",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_distance_pt_osm_any_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_distance_pub_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_distance_public_open_space_any_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "open_space",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_distance_public_open_space_large_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "open_space",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_distance_restaurant_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
         "input_kind": "feature",
         "metadata_json": {},
         "observation_attribute_key": null,

@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, field_validator
 
 
 class AccessScoreParams(BaseModel):
@@ -49,6 +49,18 @@ class AccessScoreParams(BaseModel):
         if not math.isfinite(v) or v <= 0:
             raise ValueError("slope must be positive and finite")
         return v
+
+
+class GridDistanceParams(BaseModel):
+    """The walking distance per grid cell (``grid_distance_<key>_m``): only the
+    search horizon. A cell beyond it has no value, never a zero, so the horizon is
+    the largest threshold a view of the distance can ask for. An override of the
+    grid score's horizon is seeded here (``indicators.config``), so the score and
+    the distance share one search."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    accessibility_distance_m: PositiveFloat = 1500.0
 
 
 class DailyLivingParams(BaseModel):
@@ -155,5 +167,6 @@ class WalkabilityParams(BaseModel):
 __all__ = [
     "AccessScoreParams",
     "DailyLivingParams",
+    "GridDistanceParams",
     "WalkabilityParams",
 ]

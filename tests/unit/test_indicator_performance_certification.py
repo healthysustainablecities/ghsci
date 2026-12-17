@@ -73,7 +73,8 @@ def test_rollup_catalog_is_classified_by_shared_execution_pattern() -> None:
     # ... + the green space destination's grid access and the grid green cover (2).
     # ... + the six food & drink categories' grid access (6).
     # ... + the 10 heat inputs and the 3 sub-indices, which read observations.
-    assert len(inventory["kernel.direct.grid_cell"]) == 35
+    # ... + the walking distance per grid cell of the 15 routed destinations (15).
+    assert len(inventory["kernel.direct.grid_cell"]) == 50
     assert "grid_sample_point_count" in inventory["relational_feature.count"]
 
 

@@ -6,8 +6,9 @@ apply. Every family reads this table:
 
 - ``access`` (every destination is routed over the pedestrian network):
   ``sp_distance_<key>_m`` (``accessibility``), ``sp_access_<key>_score``
-  (``access_scores``), ``pct_access_500m_<key>_score`` (``grid_accessibility``) and
-  the regional share ``pop_pct_access_500m_<key>_score`` (``_rollups``).
+  (``access_scores``), ``pct_access_500m_<key>_score`` and the walking distance per
+  cell ``grid_distance_<key>_m`` (``grid_accessibility``), and the regional share
+  ``pop_pct_access_500m_<key>_score`` (``_rollups``).
 
 So "access to pharmacy" is one row here (and, for a new POI
 category, its OSM rule in ``loaders/data/who_destinations.yaml``).
@@ -91,6 +92,10 @@ def score_slug(key: str) -> str:
 
 def grid_access_slug(key: str) -> str:
     return f"pct_access_500m_{key}_score"
+
+
+def grid_distance_slug(key: str) -> str:
+    return f"grid_distance_{key}_m"
 
 
 def access_share_slug(key: str) -> str:
@@ -240,5 +245,6 @@ __all__ = [
     "access_share_slug",
     "distance_slug",
     "grid_access_slug",
+    "grid_distance_slug",
     "score_slug",
 ]

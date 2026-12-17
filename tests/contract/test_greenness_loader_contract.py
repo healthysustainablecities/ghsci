@@ -346,6 +346,7 @@ def test_no_clear_pixel_leaves_no_greenness_anywhere(
 GREEN_INDICATORS = {
     "green_cover_pct",
     "green_index",
+    "grid_distance_large_public_green_space_m",
     "grid_green_cover_pct",
     "grid_green_index",
     "pct_access_500m_large_public_green_space_score",

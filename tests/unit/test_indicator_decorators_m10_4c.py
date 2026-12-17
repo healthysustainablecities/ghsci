@@ -144,9 +144,11 @@ def test_total_v1_indicator_count_after_accessibility_producers() -> None:
     covariates and 36 destination summaries too: 66 + 9 + 36 = 111; green space
     adds its access family (4) and green cover at grid and region (2): 117; urban heat
     adds its 16 grid indicators and 15 of them at the region: 148. The share of
-    people with a heat index adds its grid flag and its regional share: 150."""
+    people with a heat index adds its grid flag and its regional share: 150.
+    The walking distance per grid cell (``grid_distance_<key>_m``, the 15 routed
+    destinations and ``pt_any``) adds 16: 156."""
     slugs = _all_slugs()
-    assert len(slugs) == 140
+    assert len(slugs) == 156
 
 
 # ---- kernel-shape sanity (no worker plumbing) -----------------------
