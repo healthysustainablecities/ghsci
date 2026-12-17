@@ -159,6 +159,8 @@ class ProviderMetadata:
     #: OAuth2-only (GitHub): resolve identity through the REST API.
     user_url: str | None = None
     emails_url: str | None = None
+    #: Extra query parameters on the authorize URL.
+    extra_authorize_params: tuple[tuple[str, str], ...] = ()
 
 
 GOOGLE = ProviderMetadata(
@@ -168,6 +170,9 @@ GOOGLE = ProviderMetadata(
     scopes="openid email profile",
     issuer="https://accounts.google.com",
     jwks_url="https://www.googleapis.com/oauth2/v3/certs",
+    # Always show the account chooser: someone already signed into a personal
+    # Gmail would otherwise be signed in with it silently and refused.
+    extra_authorize_params=(("prompt", "select_account"),),
 )
 
 GITHUB = ProviderMetadata(
@@ -312,6 +317,7 @@ class OAuthService:
             "state": state,
             "code_challenge": create_s256_code_challenge(verifier),
             "code_challenge_method": "S256",
+            **dict(meta.extra_authorize_params),
         }
         if nonce is not None:
             params["nonce"] = nonce

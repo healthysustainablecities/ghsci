@@ -764,11 +764,19 @@ _OAUTH_RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 
 
-def _oauth_failure(runtime: AuthRuntime, slug: str) -> RedirectResponse:
+def _oauth_failure(
+    runtime: AuthRuntime, slug: str, provider: str | None = None
+) -> RedirectResponse:
     """Every OAuth failure is a redirect: the browser is mid-navigation, and a
-    JSON problem document would strand it on a blank page (§9.4)."""
+    JSON problem document would strand it on a blank page (§9.4).
 
-    response = RedirectResponse(f"/login?error={slug}", status_code=302)
+    ``provider`` lets the login page add provider-specific advice; only the
+    known names pass, and never anything user-specific such as an email."""
+
+    target = f"/login?error={slug}"
+    if provider in ("google", "github"):
+        target += f"&provider={provider}"
+    response = RedirectResponse(target, status_code=302)
     apply_cookie(response, clear_oauth_binding_cookie(runtime.settings))
     apply_cookie(response, clear_invite_flow_cookie(runtime.settings))
     return response
@@ -807,7 +815,7 @@ def oauth_start(
     # behalf (§4.6a).
     fetch_site = request.headers.get("sec-fetch-site")
     if fetch_site is not None and fetch_site.lower() not in ("same-origin", "none"):
-        return _oauth_failure(runtime, "cross_site_start")
+        return _oauth_failure(runtime, "cross_site_start", provider)
 
     now = utcnow()
     with translate_auth_errors():
@@ -832,7 +840,7 @@ def oauth_start(
                 now=now,
             )
         except OAuthFlowError as exc:
-            return _oauth_failure(runtime, exc.code)
+            return _oauth_failure(runtime, exc.code, provider)
 
     redirect = RedirectResponse(started.authorize_url, status_code=302)
     apply_cookie(
@@ -865,7 +873,7 @@ def oauth_callback(
     with translate_auth_errors():
         _count_public_auth_request(runtime, request, now)
     if not code or not state:
-        return _oauth_failure(runtime, "invalid_state")
+        return _oauth_failure(runtime, "invalid_state", provider)
 
     binding = request.cookies.get(OAUTH_BINDING_COOKIE)
     try:
@@ -891,6 +899,30 @@ def oauth_callback(
                     if result.invite_id is not None
                     else None
                 )
+                user_id_by_email = (
+                    existing.id
+                    if identity.email_normalized
+                    and (existing := repo.get_user_by_email(identity.email_normalized))
+                    is not None
+                    else None
+                )
+                # An approval: the pending invitation held for this verified
+                # address, used when no link applies (§4.7 rule 4). Only
+                # looked up for an address no account holds yet.
+                approval = (
+                    next(
+                        (
+                            i
+                            for i in repo.list_invites_for_email(
+                                identity.email_normalized
+                            )
+                            if i.accepted_at is None and i.revoked_at is None
+                        ),
+                        None,
+                    )
+                    if identity.email_normalized and user_id_by_email is None
+                    else None
+                )
                 context = LinkContext(
                     linked_user_id=(
                         account.user_id
@@ -902,18 +934,9 @@ def oauth_callback(
                         is not None
                         else None
                     ),
-                    user_id_by_email=(
-                        existing.id
-                        if identity.email_normalized
-                        and (
-                            existing := repo.get_user_by_email(
-                                identity.email_normalized
-                            )
-                        )
-                        is not None
-                        else None
-                    ),
+                    user_id_by_email=user_id_by_email,
                     invite=invite,
+                    approval=approval,
                     allowed_email_domains=tuple(runtime.settings.allowed_email_domains),
                 )
                 decision = decide(identity, context, now=now)
@@ -964,8 +987,12 @@ def oauth_callback(
                         # Refuses a flow begun with a token that has since been
                         # rotated. Not defensive: this path resolves the invite
                         # by id, so without it a resend mid-sign-in would still
-                        # let the superseded link through.
-                        flow_started_at=result.flow_started_at,
+                        # let the superseded link through. An approval was not
+                        # reached through a token: it was looked up by address
+                        # in this same transaction, so that is the binding.
+                        flow_started_at=(
+                            None if decision.via_approval else result.flow_started_at
+                        ),
                     ):
                         raise OAuthFlowError(
                             "invite_required",
@@ -1008,7 +1035,7 @@ def oauth_callback(
             provider=provider,
             reason=exc.code,
         )
-        return _oauth_failure(runtime, exc.code)
+        return _oauth_failure(runtime, exc.code, provider)
 
     audit(
         "auth.oauth.callback",
@@ -1016,6 +1043,11 @@ def oauth_callback(
         provider=provider,
         actor_id=str(user.id),
         reason=type(decision).__name__,
+        via=(
+            "approved_email"
+            if isinstance(decision, CreateFromInvite) and decision.via_approval
+            else None
+        ),
     )
     apply_cookie(redirect, clear_oauth_binding_cookie(runtime.settings))
     apply_cookie(redirect, clear_invite_flow_cookie(runtime.settings))
