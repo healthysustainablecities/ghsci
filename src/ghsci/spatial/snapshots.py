@@ -33,8 +33,9 @@ Shape, and the reasons for it:
   slugs are open-ended, so a wide file would need columns discovered at write
   time and would change shape between generations of the same project.
 * **The per-point results are one wide file.** ``sample_point_results.parquet``
-  holds ``feature_id`` and one ``double`` column per sample-grain slug of the
-  run, its file metadata naming each column's result set. Those values are
+  holds ``feature_id``, ``grid_id`` (the point's grid cell, its stored
+  containment edge: the cell ``grid_sample_point_count`` counts it in) and one
+  ``double`` column per sample-grain slug of the run, its file metadata naming each column's result set. Those values are
   compute intermediates, never stored as rows (``indicators._ephemeral``), so
   the run hands over what it holds (:func:`sample_point_results`) and this file
   is the only place they outlive it. Wide, unlike the long tables, because it is
@@ -449,13 +450,33 @@ def _link_from_another_generation(
     return None
 
 
-def _sample_point_results_identity(result_sets: Mapping[str, str]) -> str:
+def _sample_point_results_identity(result_sets: Mapping[str, str], cells: str) -> str:
     """What ``sample_point_results.parquet`` is written from: its sets' ids
-    (a set's values never change once it succeeded)."""
+    (a set's values never change once it succeeded) and ``cells``, the identity
+    of the containment edges its ``grid_id`` column is read from."""
     return tagged_digest(
         "snapshot_sample_point_results",
         SNAPSHOT_SCHEMA_VERSION,
         sorted(result_sets.items()),
+        cells,
+    )
+
+
+def _point_cells(project_backend: ProjectBackend) -> pa.Table:
+    """``feature_id`` and ``grid_id``: each sample point's grid cell, the stored
+    containment edge ``grid_sample_point_count`` counts it by."""
+    import pyarrow as pa
+
+    parents = project_backend.feature_relationship.current_parent_by_child(
+        relationship_kind="spatial_containment",
+        child_type_slug="sample_point",
+        parent_type_slug="grid_cell",
+    )
+    return pa.table(
+        {
+            "feature_id": pa.array([str(c) for c in parents], pa.string()),
+            "grid_id": pa.array([str(p) for p in parents.values()], pa.string()),
+        }
     )
 
 
@@ -477,6 +498,7 @@ def _copied_column(generation_dir: Path, slug: str, result_set_id: str) -> Any:
 
 
 def _write_sample_point_results(
+    project_backend: ProjectBackend,
     generation_dir: Path,
     files: dict[str, Any],
     reuse: Callable[[str, str], bool],
@@ -484,7 +506,12 @@ def _write_sample_point_results(
 ) -> None:
     import pyarrow.parquet as pq
 
-    identity = _sample_point_results_identity(results.result_sets)
+    identity = _sample_point_results_identity(
+        results.result_sets,
+        project_backend.feature_relationship.digest_current_relationship_lineage(
+            relationship_kind="spatial_containment", child_type_slug="sample_point"
+        ),
+    )
     if reuse(SAMPLE_POINT_RESULTS_NAME, identity):
         return
     table = results.held
@@ -501,7 +528,10 @@ def _write_sample_point_results(
             }
             return
         table = table.join(column, "feature_id", join_type="full outer")
-    table = table.select(["feature_id", *sorted(results.result_sets)])
+    table = table.join(
+        _point_cells(project_backend), "feature_id", join_type="left outer"
+    )
+    table = table.select(["feature_id", "grid_id", *sorted(results.result_sets)])
     table = table.sort_by("feature_id").replace_schema_metadata(
         dict(results.result_sets)
     )
@@ -689,7 +719,9 @@ def materialize_generation_snapshots(
                 identity,
             )
         if sample_points is not None and sample_points.result_sets:
-            _write_sample_point_results(generation_dir, files, reuse, sample_points)
+            _write_sample_point_results(
+                project_backend, generation_dir, files, reuse, sample_points
+            )
 
     manifest = {
         "snapshot_schema_version": SNAPSHOT_SCHEMA_VERSION,

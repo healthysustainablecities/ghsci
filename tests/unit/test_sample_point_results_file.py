@@ -190,8 +190,18 @@ def test_a_fresh_run_writes_one_row_per_point_and_one_column_per_slug(
     entry = project.entry()
     assert entry is not None and entry.get("identity")
     schema = pq.read_schema(project.directory / SAMPLE_POINT_RESULTS_NAME)
-    assert schema.names == ["feature_id", "spr_a", "spr_b"]
-    assert [str(f.type) for f in schema][1:] == ["double", "double"]
+    assert schema.names == ["feature_id", "grid_id", "spr_a", "spr_b"]
+    assert [str(f.type) for f in schema][1:] == ["string", "double", "double"]
+    # each point's grid cell: its stored containment edge
+    rows = pq.read_table(project.directory / SAMPLE_POINT_RESULTS_NAME).to_pylist()
+    parents = project.project.feature_relationship.current_parent_by_child(
+        relationship_kind="spatial_containment",
+        child_type_slug="sample_point",
+        parent_type_slug="grid_cell",
+    )
+    assert {r["feature_id"]: r["grid_id"] for r in rows} == {
+        str(c): str(p) for c, p in parents.items()
+    }
     ids = [str(point.id) for point in project.points]
     assert project.table() == {
         "spr_a": dict(zip(ids, [1.5, 2.5, 3.5, None], strict=True)),

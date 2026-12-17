@@ -21,10 +21,10 @@ from typing import Any
 from uuid import uuid4
 
 import geopandas as gpd
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pyogrio
 import pytest
-import shapely
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
@@ -41,7 +41,11 @@ from ghsci.settings import (
     DeploymentConfig,
     RegionFromWKT,
 )
-from ghsci.spatial.snapshots import MANIFEST_NAME, SAMPLE_POINT_RESULTS_NAME
+from ghsci.spatial.snapshots import (
+    MANIFEST_NAME,
+    RESULTS_NAME,
+    SAMPLE_POINT_RESULTS_NAME,
+)
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_osm_source, make_population_source, make_project_config
@@ -79,11 +83,13 @@ class City:
     snapshot_dir: Path
     stored: dict[str, dict[str, float]]
     """Region and grid slug -> {feature id -> value}, from the store."""
+    parents: dict[str, str]
+    """Sample point id -> its stored grid cell (containment edge)."""
 
 
 def _prepare_and_compute(
     backend: Any, plane: SqliteControlPlane, tmp: Path, methodology: str
-) -> tuple[ProjectId, Path, dict[str, dict[str, float]]]:
+) -> tuple[ProjectId, Path, dict[str, dict[str, float]], dict[str, str]]:
     pop, streets = tmp / "pop.tif", tmp / "city.osm.pbf"
     _write_population(pop)
     _write_streets(streets)
@@ -181,7 +187,17 @@ def _prepare_and_compute(
         }
         for slug in ("pop_pct_access_500m_convenience_score", "region_population")
     }
-    return project_id, artifacts / "snapshots" / generation.data_generation, stored
+    parents = project.feature_relationship.current_parent_by_child(
+        relationship_kind="spatial_containment",
+        child_type_slug="sample_point",
+        parent_type_slug="grid_cell",
+    )
+    return (
+        project_id,
+        artifacts / "snapshots" / generation.data_generation,
+        stored,
+        {str(child): str(parent) for child, parent in parents.items()},
+    )
 
 
 @pytest.fixture(scope="module", params=["legacy_v0", "legacy_v4_16"])
@@ -198,14 +214,16 @@ def city(
     plane = SqliteControlPlane(tmp / "control.sqlite")
     try:
         with isolate_loaders(), open_backend("duckdb", tmp / "backend") as backend:
-            project_id, snapshot_dir, stored = _prepare_and_compute(
+            project_id, snapshot_dir, stored, parents = _prepare_and_compute(
                 backend, plane, tmp, methodology
             )
             app = create_app(backend, control_plane=plane)
             app.state.deployment = DeploymentConfig.model_validate(
                 {"storage": {"data_dir": str(tmp / "data")}}
             )
-            yield City(methodology, TestClient(app), project_id, snapshot_dir, stored)
+            yield City(
+                methodology, TestClient(app), project_id, snapshot_dir, stored, parents
+            )
     finally:
         plane.close()
         monkeypatch.undo()
@@ -338,18 +356,57 @@ def test_a_project_with_no_published_analysis_is_409(city: City) -> None:
     assert "published" in response.json()["detail"]
 
 
-def test_each_sample_point_names_the_grid_cell_holding_it(city: City) -> None:
-    """``grid_id`` joins the two downloads: the cell the point lies in, a row of
-    the grid table whenever that table holds the cell."""
+def test_each_sample_point_names_its_stored_grid_cell(city: City) -> None:
+    """``grid_id`` is the point's stored containment parent, the cell
+    ``grid_sample_point_count`` counts it in, so it is a row of the grid table
+    under every methodology and the two downloads join."""
     points = _geoparquet(city, "indicators_sample_points")
-    grid = _geoparquet(city, "indicators_grid").set_index("grid_id")
-    assert points["grid_id"].notna().all()
-    tabled = points["grid_id"].isin(grid.index)
-    cells = grid.geometry.loc[points["grid_id"][tabled]].to_numpy()
-    assert shapely.intersects(cells, points.geometry[tabled].to_numpy()).all()
-    if city.methodology == "legacy_v0":
-        assert tabled.all()
+    grid = _geoparquet(city, "indicators_grid")
+    assert (points["grid_id"] == points["point_id"].map(city.parents)).all()
+    joined = points["grid_id"].isin(set(grid["grid_id"]))
+    if city.methodology == "legacy_v4_16":
+        # Legacy's 10 % rule (grid_cell_min_inside=0.1) computes nothing for a
+        # cell less than a tenth inside the region, so its grid table leaves the
+        # cell out while the points in it keep its id, as legacy's own two
+        # tables do. Exactly those, and no other, fail to join.
+        results = pq.read_table(city.snapshot_dir / RESULTS_NAME).to_pandas()
+        computed = set(
+            results.loc[
+                results["indicator_slug"] == "grid_sample_point_count", "feature_id"
+            ]
+        )
+        assert not points["grid_id"][~joined].isin(computed).any()
     else:
-        # legacy_v4_16 counts a few points in no cell they lie in (the stored
-        # point-in-cell rule), so their cell is not in the grid table
-        assert tabled.mean() > 0.99
+        assert joined.all()
+
+
+def _rewrite(path: Path, table: Any) -> Iterator[None]:
+    """``path`` holding ``table`` for the one pass of the loop, then restored."""
+    original = path.with_name(path.name + ".orig")
+    shutil.move(path, original)
+    pq.write_table(table, path)
+    try:
+        yield
+    finally:
+        shutil.move(original, path)
+
+
+def test_a_per_point_file_without_grid_cells_is_409(city: City) -> None:
+    path = city.snapshot_dir / SAMPLE_POINT_RESULTS_NAME
+    old = pq.read_table(path).drop_columns(["grid_id"])
+    for _ in _rewrite(path, old):
+        response = _get(city, "indicators_sample_points")
+        assert response.status_code == 409
+        assert "grid_id" in response.json()["detail"]
+
+
+def test_a_grid_without_its_sample_point_count_is_409(city: City) -> None:
+    path = city.snapshot_dir / RESULTS_NAME
+    table = pq.read_table(path)
+    kept = table.filter(
+        pc.not_equal(table["indicator_slug"], "grid_sample_point_count")
+    )
+    for _ in _rewrite(path, kept):
+        response = _get(city, "indicators_grid")
+        assert response.status_code == 409
+        assert "grid_sample_point_count" in response.json()["detail"]

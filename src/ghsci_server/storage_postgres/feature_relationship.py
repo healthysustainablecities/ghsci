@@ -357,6 +357,34 @@ class PostgresFeatureRelationshipRepository:
             ).fetchall()
         return {FeatureId(parent): int(count) for parent, count in rows}
 
+    def current_parent_by_child(
+        self,
+        *,
+        relationship_kind: RelationshipKind,
+        child_type_slug: str,
+        parent_type_slug: str,
+    ) -> dict[FeatureId, FeatureId]:
+        with self._connections.connection() as conn:
+            rows = conn.execute(
+                "SELECT r.child_feature_id, min(r.parent_feature_id::text)::uuid "
+                "FROM feature_relationship r "
+                "JOIN feature pf ON pf.project_id = r.project_id "
+                "AND pf.id = r.parent_feature_id AND pf.is_current "
+                "  AND pf.type_slug = %s "
+                "JOIN feature cf ON cf.project_id = r.project_id "
+                "AND cf.id = r.child_feature_id AND cf.is_current "
+                "  AND cf.type_slug = %s "
+                "WHERE r.project_id = %s AND r.is_current AND r.scenario_id IS NULL "
+                "AND r.relationship_kind = %s GROUP BY r.child_feature_id",
+                (
+                    parent_type_slug,
+                    child_type_slug,
+                    self._project_id,
+                    relationship_kind,
+                ),
+            ).fetchall()
+        return {FeatureId(child): FeatureId(parent) for child, parent in rows}
+
     # -- transitive reads --------------------------------------------
 
     def list_descendant_ids_of(

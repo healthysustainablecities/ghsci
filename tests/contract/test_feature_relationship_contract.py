@@ -95,6 +95,13 @@ def test_count_current_children_by_parent(project_backend: Any) -> None:
     )
     assert counts == {region: 3}
     assert empty_region not in counts
+    # the same edges, child to parent: what the count credits each child to
+    parents = project_backend.feature_relationship.current_parent_by_child(
+        relationship_kind="spatial_containment",
+        child_type_slug="grid_cell",
+        parent_type_slug="region",
+    )
+    assert parents == {cell_a: region, cell_b: region, cell_c: region}
 
 
 @pytest.mark.contract

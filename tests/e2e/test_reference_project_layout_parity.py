@@ -167,7 +167,7 @@ def _sample_point_results(con: Any, data: Path) -> list[tuple[Any, ...]]:
     metadata = {k.decode(): v.decode() for k, v in table.schema.metadata.items()}
     ids = table.column("feature_id").to_pylist()
     rows: list[tuple[Any, ...]] = []
-    for slug in table.column_names[1:]:
+    for slug in (c for c in table.column_names if c in metadata):
         mode, completed_at = sets[metadata[slug]]
         for feature_id, number in zip(ids, table.column(slug).to_pylist(), strict=True):
             rows.append(

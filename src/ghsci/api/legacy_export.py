@@ -104,8 +104,8 @@ LEGACY_DIFFERENCES: dict[str, str] = {
     ),
     "indicators_sample_points": (
         "No edge_ogc_fid column: GHSCI's street network has no such id. grid_id "
-        "is the grid cell the point lies in, as written in indicators_grid when "
-        "that table holds it."
+        "is the point's grid cell (its stored containment edge); as in legacy, a "
+        "cell under legacy_v4_16's 10 % rule has no indicators_grid row."
     ),
 }
 
@@ -128,7 +128,35 @@ def per_point_unavailable(snapshot: GenerationSnapshot) -> str | None:
     if entry is None:
         return "this analysis wrote no per-point results; run the analysis again"
     reason = entry.get("missing_reason")
-    return str(reason) if reason else None
+    if reason:
+        return str(reason)
+    import pyarrow.parquet as pq
+
+    names = pq.read_schema(snapshot.directory / SAMPLE_POINT_RESULTS_NAME).names
+    if "grid_id" not in names:
+        return (
+            "the per-point file predates its grid cell column (grid_id); "
+            "run the analysis again"
+        )
+    return None
+
+
+def missing_slugs(
+    snapshot: GenerationSnapshot, layer: str, network_mode: str
+) -> list[str]:
+    """What the table needs and the snapshot does not hold: the grid's
+    ``grid_sample_point_count``, which picks its cells (legacy writes only cells
+    holding a sample point). Without it the grid would come out empty."""
+    if layer != "indicators_grid":
+        return []
+    with snapshot.session() as con:
+        row = con.execute(
+            "SELECT count(*) FROM indicator_results "
+            "WHERE indicator_slug = 'grid_sample_point_count' "
+            "AND (network_mode = ? OR network_mode IS NULL)",
+            [network_mode],
+        ).fetchone()
+    return [] if row and row[0] else ["grid_sample_point_count"]
 
 
 def layer_result_set(
@@ -221,27 +249,14 @@ def _sample_point_sql(con: Any, *, round_distances: bool) -> str:
         column(name, slug)
         for name, slug in LEGACY_COLUMNS["indicators_sample_points"].items()
     )
-    # grid_id: the grid cell the point lies in, so the two downloads join: a
-    # cell of the grid table (in scope, holding a sample point) when one holds
-    # it, the lowest id on a shared edge; otherwise the cell it lies in, as
-    # legacy gives every point its cell even when the grid table leaves it out.
+    # grid_id: the point's stored grid cell (the per-point file's column), the
+    # one grid_sample_point_count counts it in, so it is a row of the grid table.
     # The analysis region: the region feature results are on, not the buffer.
-    tabled = _scoped(con, "grid_cell").replace("l.id", "c.id")
     return (
-        "WITH counted AS (SELECT feature_id FROM indicator_results "  # noqa: S608 - constant names
-        "WHERE indicator_slug = 'grid_sample_point_count' AND value_numeric > 0 "
-        "AND (network_mode = ? OR network_mode IS NULL)), "
-        "cells AS (SELECT CAST(l.id AS VARCHAR) AS point_id, coalesce("
-        "min(CAST(c.id AS VARCHAR)) FILTER (WHERE CAST(c.id AS VARCHAR) IN "
-        f"(SELECT feature_id FROM counted) AND {tabled}), "
-        "min(CAST(c.id AS VARCHAR))) AS grid_id "
-        "FROM sample_point l JOIN grid_cell c "
-        f"ON ST_Intersects(c.{GEOMETRY_COLUMN}, l.{GEOMETRY_COLUMN}) GROUP BY 1) "
-        "SELECT CAST(l.id AS VARCHAR) AS point_id, cells.grid_id, "
+        "SELECT CAST(l.id AS VARCHAR) AS point_id, r.grid_id, "  # noqa: S608 - constant names
         f"{picked}, l.{GEOMETRY_COLUMN} "
         "FROM sample_point l JOIN sample_point_results r "
         "ON r.feature_id = CAST(l.id AS VARCHAR) "
-        "LEFT JOIN cells ON cells.point_id = CAST(l.id AS VARCHAR) "
         f"WHERE ST_Intersects(l.{GEOMETRY_COLUMN}, (SELECT ST_Union_Agg(g.{GEOMETRY_COLUMN}) "
         "FROM region g WHERE CAST(g.id AS VARCHAR) IN "
         "(SELECT feature_id FROM indicator_results)))"
@@ -276,7 +291,7 @@ def write_legacy_layer(
     with snapshot.session() as con:
         if layer == "indicators_sample_points":
             sql = _sample_point_sql(con, round_distances=round_distances)
-            params: list[Any] = [network_mode]
+            params: list[Any] = []
         elif layer == "indicators_region":
             sql = _summary_sql(con, layer)
             country = Locale("en").territories.get(country_code or "")
@@ -311,6 +326,7 @@ __all__ = [
     "LEGACY_DIFFERENCES",
     "LegacyFormat",
     "layer_result_set",
+    "missing_slugs",
     "per_point_unavailable",
     "write_legacy_layer",
 ]

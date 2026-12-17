@@ -565,6 +565,7 @@ async def export_legacy_layer(
     from ghsci.api.legacy_export import (
         LEGACY_COLUMNS,
         layer_result_set,
+        missing_slugs,
         per_point_unavailable,
         write_legacy_layer,
     )
@@ -598,6 +599,13 @@ async def export_legacy_layer(
                 context={"project_id": str(project_id)},
             )
     mode = config.street_network.profile
+    missing = await run_in_threadpool(missing_slugs, snapshot, layer, mode)
+    if missing:
+        raise PreconditionFailedError(
+            f"the published snapshot lacks {', '.join(missing)}, which this table "
+            "needs; run the analysis",
+            context={"project_id": str(project_id), "indicator_slugs": missing},
+        )
     set_id = await run_in_threadpool(layer_result_set, snapshot, layer, mode)
     if set_id is None:
         raise PreconditionFailedError(
