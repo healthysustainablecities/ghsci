@@ -22,7 +22,9 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
 
 
 @pytest.mark.e2e
-def test_enums_endpoint_returns_static_vocabularies(client: TestClient) -> None:
+def test_enums_endpoint_returns_static_vocabularies_and_revalidates(
+    client: TestClient,
+) -> None:
     response = client.get("/api/v1/catalog/enums")
     assert response.status_code == 200
     body = response.json()
@@ -33,36 +35,34 @@ def test_enums_endpoint_returns_static_vocabularies(client: TestClient) -> None:
     assert len(body["countries"]) > 150
     assert any(crs["id"] == "EPSG:4326" for crs in body["crs"])
     assert response.headers["cache-control"] == ("public, max-age=300, must-revalidate")
-    assert response.headers["etag"].startswith('"')
+    etag = response.headers["etag"]
+    assert etag.startswith('"')
 
-
-@pytest.mark.e2e
-def test_etag_round_trip_returns_304(client: TestClient) -> None:
-    initial = client.get("/api/v1/catalog/enums")
-    etag = initial.headers["etag"]
     follow_up = client.get("/api/v1/catalog/enums", headers={"If-None-Match": etag})
     assert follow_up.status_code == 304
     assert follow_up.headers["etag"] == etag
 
 
 @pytest.mark.e2e
-def test_presets_endpoint_lists_bundled_entries(client: TestClient) -> None:
+def test_presets_endpoint_lists_bundled_entries_and_filters_by_loader(
+    client: TestClient,
+) -> None:
     response = client.get("/api/v1/catalog/presets")
     assert response.status_code == 200
     ids = {item["id"] for item in response.json()["items"]}
     assert {"ghs_pop_2023a", "osm_geofabrik_planet_latest"} <= ids
 
-
-@pytest.mark.e2e
-def test_presets_endpoint_filterable_by_loader(client: TestClient) -> None:
-    response = client.get(
+    filtered = client.get(
         "/api/v1/catalog/presets", params={"loader": "raster_grid_loader"}
     )
-    assert response.status_code == 200
-    ids = {item["id"] for item in response.json()["items"]}
+    assert filtered.status_code == 200
     # All three population presets ride RasterGridLoader (upload + the two
     # auto-fetch providers); the filter must return exactly these.
-    assert ids == {"ghs_pop_2023a", "worldpop_r2025a", "ghsl_ghs_pop_r2023a"}
+    assert {item["id"] for item in filtered.json()["items"]} == {
+        "ghs_pop_2023a",
+        "worldpop_r2025a",
+        "ghsl_ghs_pop_r2023a",
+    }
 
 
 @pytest.mark.e2e

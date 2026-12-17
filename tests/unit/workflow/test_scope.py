@@ -69,19 +69,32 @@ def _invalidated(key: str) -> PhaseState:
 # --- Freshness --------------------------------------------------------
 
 
-def test_a_phase_that_never_published_is_missing(registry: Any) -> None:
-    freshness = derive_freshness(registry, {})
-    assert freshness[DATA] == "missing"
+def test_freshness_before_anything_published(registry: Any) -> None:
+    """Blocked and missing both mean work is needed; only blocked says running
+    the phase alone will not do, so it outranks missing."""
+    assert derive_freshness(registry, {}) == {
+        DATA: "missing",
+        INDICATORS: "blocked",
+        REPORTS: "unavailable",
+    }
 
 
-def test_a_matching_fingerprint_is_current(registry: Any) -> None:
-    freshness = derive_freshness(registry, {DATA: _current(DATA)})
-    assert freshness[DATA] == "current"
-
-
-def test_a_changed_fingerprint_is_stale(registry: Any) -> None:
-    freshness = derive_freshness(registry, {DATA: _stale(DATA)})
-    assert freshness[DATA] == "stale"
+@pytest.mark.parametrize(
+    ("desired", "expected"),
+    [
+        ("fp", "current"),
+        ("changed", "stale"),
+        # An unanswerable question about freshness is not a yes.
+        (None, "stale"),
+    ],
+)
+def test_freshness_of_a_phase_with_no_prerequisite(
+    registry: Any, desired: str | None, expected: str
+) -> None:
+    state = PhaseState(
+        key=DATA, available=True, stored_fingerprint="fp", desired_fingerprint=desired
+    )
+    assert derive_freshness(registry, {DATA: state})[DATA] == expected
 
 
 def test_an_invalidated_phase_is_stale_even_when_the_fingerprint_matches(
@@ -98,51 +111,10 @@ def test_an_invalidated_phase_is_stale_even_when_the_fingerprint_matches(
     assert freshness[INDICATORS] == "stale"
 
 
-def test_an_uncomputable_fingerprint_is_stale_not_current(registry: Any) -> None:
-    """An unanswerable question about freshness is not a yes."""
-    freshness = derive_freshness(
-        registry,
-        {
-            DATA: PhaseState(
-                key=DATA,
-                available=True,
-                stored_fingerprint="fp",
-                desired_fingerprint=None,
-            )
-        },
-    )
-    assert freshness[DATA] == "stale"
-
-
 def test_a_phase_whose_prerequisite_is_not_current_is_blocked(registry: Any) -> None:
     freshness = derive_freshness(registry, {INDICATORS: _current(INDICATORS)})
     assert freshness[DATA] == "missing"
     assert freshness[INDICATORS] == "blocked", "blocked outranks its own currency"
-
-
-def test_blocked_outranks_missing(registry: Any) -> None:
-    """Both mean work is needed; only blocked says running it alone will not do."""
-    freshness = derive_freshness(registry, {})
-    assert freshness[INDICATORS] == "blocked"
-
-
-def test_an_unimplemented_phase_is_unavailable(registry: Any) -> None:
-    assert derive_freshness(registry, {})[REPORTS] == "unavailable"
-
-
-def test_an_unavailable_prerequisite_does_not_block_forever(registry: Any) -> None:
-    """Reports are unavailable, so nothing after them may be permanently stuck.
-
-    With a real fourth phase this is the difference between "not built yet" and
-    "the rest of the product is unreachable".
-    """
-    extended = build_default_registry(
-        data_preparation=_impl(), indicator_computation=_impl()
-    )
-    freshness = derive_freshness(
-        extended, {DATA: _current(DATA), INDICATORS: _current(INDICATORS)}
-    )
-    assert freshness[REPORTS] == "unavailable"
 
 
 # --- Prerequisite enforcement ----------------------------------------
@@ -166,150 +138,113 @@ def test_prerequisite_check_names_the_blocking_phase(registry: Any) -> None:
     assert error.recommended_start_phase == DATA
 
 
-def test_an_unavailable_prerequisite_is_not_a_blocker(registry: Any) -> None:
-    freshness = derive_freshness(
-        registry, {DATA: _current(DATA), INDICATORS: _current(INDICATORS)}
-    )
-    assert_prerequisites_current(registry, REPORTS, freshness)
+# --- Plans ------------------------------------------------------------
+
+_ALL_CURRENT = {DATA: _current(DATA), INDICATORS: _current(INDICATORS)}
 
 
-# --- scope = required -------------------------------------------------
-
-
-def test_required_runs_nothing_when_everything_is_current(registry: Any) -> None:
-    freshness = derive_freshness(
-        registry, {DATA: _current(DATA), INDICATORS: _current(INDICATORS)}
-    )
-    assert (
-        select_phases(
-            registry, scope="required", target_phase=INDICATORS, freshness=freshness
-        )
-        == ()
-    )
-
-
-def test_required_starts_at_the_earliest_phase_needing_work(registry: Any) -> None:
-    freshness = derive_freshness(
-        registry, {DATA: _current(DATA), INDICATORS: _stale(INDICATORS)}
-    )
-    assert select_phases(
-        registry, scope="required", target_phase=INDICATORS, freshness=freshness
-    ) == (INDICATORS,)
-
-
-def test_required_from_a_stale_data_phase_includes_indicators(registry: Any) -> None:
-    """Contiguous, not just the non-current ones.
-
-    Running data preparation invalidates indicators anyway, so a plan with a
-    gap would leave its own descendants stale the moment it finished.
-    """
-    freshness = derive_freshness(
-        registry, {DATA: _stale(DATA), INDICATORS: _current(INDICATORS)}
-    )
-    assert select_phases(
-        registry, scope="required", target_phase=INDICATORS, freshness=freshness
-    ) == (DATA, INDICATORS)
-
-
-def test_required_with_force_runs_everything_regardless(registry: Any) -> None:
-    freshness = derive_freshness(
-        registry, {DATA: _current(DATA), INDICATORS: _current(INDICATORS)}
-    )
-    assert select_phases(
-        registry,
-        scope="required",
-        target_phase=INDICATORS,
-        freshness=freshness,
-        recompute_policy="always",
-    ) == (DATA, INDICATORS)
-
-
-def test_required_never_selects_an_unavailable_phase(registry: Any) -> None:
-    freshness = derive_freshness(registry, {})
-    assert REPORTS not in select_phases(
-        registry, scope="required", target_phase=REPORTS, freshness=freshness
-    )
-
-
-def test_an_unavailable_target_falls_back_to_the_furthest_available_phase(
+@pytest.mark.parametrize(
+    ("states", "request_", "expected"),
+    [
+        (_ALL_CURRENT, {"scope": "required", "target_phase": INDICATORS}, ()),
+        (
+            {DATA: _current(DATA), INDICATORS: _stale(INDICATORS)},
+            {"scope": "required", "target_phase": INDICATORS},
+            (INDICATORS,),
+        ),
+        # Contiguous, not just the non-current ones: running data preparation
+        # invalidates indicators, so a gap would leave them stale.
+        (
+            {DATA: _stale(DATA), INDICATORS: _current(INDICATORS)},
+            {"scope": "required", "target_phase": INDICATORS},
+            (DATA, INDICATORS),
+        ),
+        (
+            _ALL_CURRENT,
+            {
+                "scope": "required",
+                "target_phase": INDICATORS,
+                "recompute_policy": "always",
+            },
+            (DATA, INDICATORS),
+        ),
+        # An unavailable target means as far as you can get, not an empty plan.
+        ({}, {"scope": "required", "target_phase": REPORTS}, (DATA, INDICATORS)),
+        (
+            {},
+            {
+                "scope": "phase_only",
+                "start_phase": INDICATORS,
+                "target_phase": INDICATORS,
+            },
+            (INDICATORS,),
+        ),
+        (
+            {},
+            {
+                "scope": "through_descendants",
+                "start_phase": DATA,
+                "target_phase": INDICATORS,
+            },
+            (DATA, INDICATORS),
+        ),
+        (
+            {},
+            {
+                "scope": "through_descendants",
+                "start_phase": INDICATORS,
+                "target_phase": INDICATORS,
+            },
+            (INDICATORS,),
+        ),
+        (
+            {},
+            {
+                "scope": "through_descendants",
+                "start_phase": DATA,
+                "target_phase": DATA,
+            },
+            (DATA,),
+        ),
+    ],
+    ids=[
+        "required_all_current",
+        "required_from_the_stale_phase",
+        "required_is_contiguous",
+        "required_forced",
+        "required_unavailable_target",
+        "phase_only",
+        "descendants",
+        "descendants_from_the_last",
+        "descendants_stop_at_the_target",
+    ],
+)
+def test_the_selected_plan(
     registry: Any,
+    states: dict[str, PhaseState],
+    request_: dict[str, Any],
+    expected: tuple[str, ...],
 ) -> None:
-    """Naming reports explicitly must not produce an empty plan."""
-    freshness = derive_freshness(registry, {})
-    assert select_phases(
-        registry, scope="required", target_phase=REPORTS, freshness=freshness
-    ) == (DATA, INDICATORS)
+    freshness = derive_freshness(registry, states)
+    assert select_phases(registry, freshness=freshness, **request_) == expected
 
 
-# --- scope = phase_only ----------------------------------------------
-
-
-def test_phase_only_selects_exactly_one_phase(registry: Any) -> None:
-    freshness = derive_freshness(registry, {})
-    assert select_phases(
-        registry,
-        scope="phase_only",
-        start_phase=INDICATORS,
-        target_phase=INDICATORS,
-        freshness=freshness,
-    ) == (INDICATORS,)
-
-
-def test_phase_only_requires_a_start_phase(registry: Any) -> None:
-    with pytest.raises(ValueError, match="phase_only requires"):
-        select_phases(
-            registry, scope="phase_only", target_phase=INDICATORS, freshness={}
-        )
+@pytest.mark.parametrize(
+    ("request_", "match"),
+    [
+        ({"scope": "phase_only", "target_phase": INDICATORS}, "phase_only requires"),
+        (
+            {"scope": "through_descendants", "target_phase": INDICATORS},
+            "through_descendants requires",
+        ),
+        ({"scope": "required", "target_phase": "nope"}, "unknown target phase"),
+    ],
+)
+def test_a_request_that_cannot_be_planned_is_rejected(
+    registry: Any, request_: dict[str, Any], match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        select_phases(registry, freshness={}, **request_)
 
 
 # --- scope = through_descendants -------------------------------------
-
-
-def test_through_descendants_runs_the_phase_and_what_follows(registry: Any) -> None:
-    freshness = derive_freshness(registry, {})
-    assert select_phases(
-        registry,
-        scope="through_descendants",
-        start_phase=DATA,
-        target_phase=INDICATORS,
-        freshness=freshness,
-    ) == (DATA, INDICATORS)
-
-
-def test_through_descendants_from_the_last_phase_is_just_that_phase(
-    registry: Any,
-) -> None:
-    freshness = derive_freshness(registry, {})
-    assert select_phases(
-        registry,
-        scope="through_descendants",
-        start_phase=INDICATORS,
-        target_phase=INDICATORS,
-        freshness=freshness,
-    ) == (INDICATORS,)
-
-
-def test_through_descendants_stops_at_the_target(registry: Any) -> None:
-    freshness = derive_freshness(registry, {})
-    assert select_phases(
-        registry,
-        scope="through_descendants",
-        start_phase=DATA,
-        target_phase=DATA,
-        freshness=freshness,
-    ) == (DATA,)
-
-
-def test_through_descendants_requires_a_start_phase(registry: Any) -> None:
-    with pytest.raises(ValueError, match="through_descendants requires"):
-        select_phases(
-            registry,
-            scope="through_descendants",
-            target_phase=INDICATORS,
-            freshness={},
-        )
-
-
-def test_an_unknown_target_is_rejected(registry: Any) -> None:
-    with pytest.raises(ValueError, match="unknown target phase"):
-        select_phases(registry, scope="required", target_phase="nope", freshness={})

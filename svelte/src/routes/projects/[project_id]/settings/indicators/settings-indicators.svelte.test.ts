@@ -73,16 +73,10 @@ beforeEach(() => {
 	projectStore.config = { ...projectStore.config, indicators: { overrides: {}, disabled: [] } };
 });
 
-test('groups configurable indicators by topic; one row per indicator', async () => {
-	wireGet(items());
-	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText('Access to destinations')).toBeInTheDocument();
-	await expect.element(screen.getByText('Market access')).toBeInTheDocument();
-});
-
 test('expanding a row reveals its parameter form; editing a number writes an override', async () => {
 	wireGet(items());
 	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText('Access to destinations')).toBeInTheDocument();
 	// The parameter form is hidden until the row is expanded.
 	expect(screen.getByText('accessibility_distance_m').query()).toBeNull();
 	await screen.getByRole('button', { name: /market access/i }).click();

@@ -109,38 +109,15 @@ def test_a_fresh_project_plans_both_phases(
 ) -> None:
     workflow, phases = _create(plane, registry, project)
 
-    assert [p.phase_key for p in phases] == [DATA, INDICATORS]
     assert workflow.status == "pending"
-
-
-def test_the_first_phase_is_pending_and_the_rest_blocked(
-    plane: SqliteControlPlane, registry: Any, project: str
-) -> None:
-    """The honest starting state, not a running commentary — the engine
-    promotes each in turn."""
-    _, phases = _create(plane, registry, project)
-
-    assert phases[0].status == "pending"
-    assert phases[1].status == "blocked"
-
-
-def test_positions_are_sparse(
-    plane: SqliteControlPlane, registry: Any, project: str
-) -> None:
-    """So a phase can be inserted between two others later without renumbering
-    a plan that is supposed to be immutable."""
-    _, phases = _create(plane, registry, project)
-
+    assert [(p.phase_key, p.status) for p in phases] == [
+        (DATA, "pending"),
+        (INDICATORS, "blocked"),  # the engine promotes each in turn
+    ]
+    # Sparse, so a phase can be inserted later without renumbering the plan.
     assert [p.position for p in phases] == [100, 200]
-
-
-def test_the_whole_definition_is_pinned_not_just_its_hash(
-    plane: SqliteControlPlane, registry: Any, project: str
-) -> None:
-    """A resumed workflow has to know which phases it planned; a hash can only
-    tell it whether the registry has drifted since."""
-    workflow, _ = _create(plane, registry, project)
-
+    # The whole definition is pinned, not just its hash: a resumed workflow has
+    # to know which phases it planned.
     assert workflow.workflow_definition_hash == registry.definition_hash()
     keys = [p["key"] for p in workflow.workflow_definition_json["phases"]]
     assert keys == [DATA, INDICATORS, REPORTS]
@@ -174,32 +151,6 @@ def test_force_plans_everything_even_when_current(
     assert [p.phase_key for p in phases] == [DATA, INDICATORS]
 
 
-def test_phase_only_plans_exactly_one_phase(
-    plane: SqliteControlPlane, registry: Any, project: str
-) -> None:
-    _, phases = _create(
-        plane,
-        registry,
-        project,
-        scope="phase_only",
-        start_phase=INDICATORS,
-        target_phase=INDICATORS,
-        states={DATA: _current(DATA), INDICATORS: _stale(INDICATORS)},
-    )
-
-    assert [p.phase_key for p in phases] == [INDICATORS]
-
-
-def test_an_unavailable_phase_is_never_planned(
-    plane: SqliteControlPlane, registry: Any, project: str
-) -> None:
-    """Reports stay visible in the timeline as unavailable, rather than being
-    planned and then skipped."""
-    _, phases = _create(plane, registry, project, target_phase=REPORTS)
-
-    assert REPORTS not in [p.phase_key for p in phases]
-
-
 # --- Refusals ---------------------------------------------------------
 
 
@@ -225,16 +176,6 @@ def test_an_explicit_start_with_a_stale_prerequisite_is_refused(
 
     assert caught.value.blocking_phase == DATA
     assert caught.value.recommended_start_phase == DATA
-
-
-def test_required_is_not_prerequisite_checked(
-    plane: SqliteControlPlane, registry: Any, project: str
-) -> None:
-    """It has no start phase to defend: it computes one, and by construction
-    that one is the earliest phase needing work."""
-    _, phases = _create(plane, registry, project, states={DATA: _stale(DATA)})
-
-    assert [p.phase_key for p in phases] == [DATA, INDICATORS]
 
 
 def test_a_second_active_workflow_is_refused(
@@ -299,8 +240,9 @@ def test_a_created_workflow_is_immediately_advanceable(
     assert stored.status == "running"
 
 
+@pytest.mark.parametrize("mode", ["check_for_updates", "force_redownload"])
 def test_source_update_mode_rides_the_row_but_never_the_plan(
-    plane: SqliteControlPlane, registry: Any, project: str
+    plane: SqliteControlPlane, registry: Any, project: str, mode: str
 ) -> None:
     """Source-update intent is execution-only: it reaches the executor via the
     durable row, while phase selection and the
@@ -311,29 +253,13 @@ def test_source_update_mode_rides_the_row_but_never_the_plan(
         plane,
         registry,
         project,
-        source_update_mode="check_for_updates",
+        source_update_mode=mode,
         states={DATA: _stale(DATA), INDICATORS: _stale(INDICATORS)},
     )
 
     stored = plane.workflow.get_workflow(workflow.id)
     assert stored is not None
-    assert stored.source_update_mode == "check_for_updates"
+    assert stored.source_update_mode == mode
     assert stored.recompute_policy == "if_changed", "source checks do not widen scope"
     baseline_keys = [p.phase_key for p in phases]
     assert baseline_keys == [DATA, INDICATORS]
-
-
-def test_force_redownload_is_stored_as_the_canonical_source_policy(
-    plane: SqliteControlPlane, registry: Any, project: str
-) -> None:
-    workflow, _ = _create(
-        plane,
-        registry,
-        project,
-        source_update_mode="force_redownload",
-        states={DATA: _stale(DATA), INDICATORS: _stale(INDICATORS)},
-    )
-
-    stored = plane.workflow.get_workflow(workflow.id)
-    assert stored is not None
-    assert stored.source_update_mode == "force_redownload"

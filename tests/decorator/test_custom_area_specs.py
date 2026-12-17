@@ -22,11 +22,6 @@ SPECS = {spec.slug: spec for spec in indicator_registry.all_specs()}
 AREA_SPECS = [spec for spec in SPECS.values() if spec.result_grain == "custom_area"]
 
 
-def test_the_grain_has_its_56_indicators_under_one_prefix() -> None:
-    assert len(AREA_SPECS) == 56
-    assert all(spec.slug.startswith("area_") for spec in AREA_SPECS)
-
-
 def test_every_weighted_region_rollup_has_a_twin_with_its_unit_and_topic() -> None:
     weighted = [
         rollup

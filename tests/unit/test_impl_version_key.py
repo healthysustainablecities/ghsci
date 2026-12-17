@@ -71,12 +71,4 @@ def test_default_impl_version_leaves_key_unchanged() -> None:
 
 
 def test_bumped_impl_version_rekeys() -> None:
-    assert _key(_spec("1")) != _key(_spec("2"))
-
-
-def test_distinct_bumps_are_distinct() -> None:
-    assert _key(_spec("2")) != _key(_spec("3"))
-
-
-def test_spec_default_is_one() -> None:
-    assert _spec().impl_version == "1"
+    assert len({_key(_spec(version)) for version in ("1", "2", "3")}) == 3

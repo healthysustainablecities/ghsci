@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from ghsci.api import usage_sweep
 from ghsci.api.errors import MaintenanceInProgressError
 from ghsci.api.usage_sweep import SweepState, run_sweep
 from ghsci.settings.deployment import DeploymentConfig
@@ -172,7 +173,7 @@ async def test_the_lease_is_taken_once_per_account_plus_once_for_the_write(
 
 @pytest.mark.asyncio
 async def test_a_transient_refusal_is_retried_and_the_sweep_completes(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A deletion or cache purge overlapping the sweep must not destroy it.
 
@@ -181,6 +182,7 @@ async def test_a_transient_refusal_is_retried_and_the_sweep_completes(
     touched — the very operation the per-account lease exists to unblock.
     """
 
+    monkeypatch.setattr(usage_sweep, "_LEASE_BACKOFF_S", 0.0)
     coordinator = FakeCoordinator(refuse_on={2})
     app, plane = _app(tmp_path, user_ids=["u1", "u2", "u3"], coordinator=coordinator)
 
@@ -192,12 +194,13 @@ async def test_a_transient_refusal_is_retried_and_the_sweep_completes(
 
 @pytest.mark.asyncio
 async def test_exhausted_retries_abort_and_leave_the_cache_untouched(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Skipping the account and writing anyway would be worse than doing nothing:
     `replace_all` drops rows absent from the new set, so a successful-LOOKING
     sweep would silently reset those accounts to "not measured"."""
 
+    monkeypatch.setattr(usage_sweep, "_LEASE_BACKOFF_S", 0.0)
     coordinator = FakeCoordinator(refuse_on=set(range(50)))
     app, plane = _app(tmp_path, user_ids=["u1", "u2"], coordinator=coordinator)
 

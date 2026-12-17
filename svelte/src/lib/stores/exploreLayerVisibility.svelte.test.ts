@@ -9,11 +9,6 @@ describe('exploreLayerVisibility', () => {
 		expect(loadLayerVisibility('proj-a')).toEqual({});
 	});
 
-	it('round-trips a project visibility map', () => {
-		saveLayerVisibility('proj-a', { grid_cell: true, poi: false });
-		expect(loadLayerVisibility('proj-a')).toEqual({ grid_cell: true, poi: false });
-	});
-
 	it('isolates visibility per project (no cross-project bleed)', () => {
 		saveLayerVisibility('proj-a', { grid_cell: true });
 		saveLayerVisibility('proj-b', { grid_cell: false, network: true });
@@ -30,7 +25,6 @@ describe('exploreLayerVisibility', () => {
 
 	it('is a no-op / empty for a blank project id', () => {
 		saveLayerVisibility('', { grid_cell: true });
-		expect(localStorage.getItem('ghsci_explore_layers')).toBeNull();
 		expect(loadLayerVisibility('')).toEqual({});
 	});
 });

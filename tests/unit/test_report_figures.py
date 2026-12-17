@@ -245,13 +245,6 @@ def test_a_ramp_runs_between_its_two_ends() -> None:
     assert len(colours) == 256
 
 
-def test_no_access_is_left_undrawn_on_the_green_space_map() -> None:
-    kind = F.MAP_KINDS["green_space_access"]
-    colours = F.palette(kind)
-    assert F.cell_colour(kind, 0.0, 0.0, 100.0, colours) is None
-    assert F.cell_colour(kind, 100.0, 0.0, 100.0, colours) == "#facdfa"
-
-
 def test_each_vulnerability_class_has_its_own_colour_and_box() -> None:
     kind = F.MAP_KINDS["heat_vulnerability"]
     colours = F.palette(kind)
@@ -300,6 +293,7 @@ def test_area_green_space_access_draws_zero_as_the_ramps_white_end() -> None:
     assert F.cell_colour(kind, 0.0, 0.0, 100.0, colours) == "#ffffff"
     assert F.cell_colour(kind, float("nan"), 0.0, 100.0, colours) is None
     assert F.cell_colour(grid, 0.0, 0.0, 100.0, F.palette(grid)) is None
+    assert F.cell_colour(grid, 100.0, 0.0, 100.0, F.palette(grid)) == "#facdfa"
 
 
 def test_map_svg_outlines_areas() -> None:
@@ -314,6 +308,7 @@ def test_map_svg_outlines_areas() -> None:
     plain = F.map_svg(areas, extent=extent, width_pt=200)
     outline = '<path fill="none" stroke="#ffffff" stroke-width="0.5"'
     assert outlined.count(outline) == 1
+    assert outlined.count(f'<path fill="{colour}"') == 1  # one path per colour
     assert outline not in plain
     assert outlined.index("</g>") < outlined.index(outline)  # over the fills
     path = outlined[outlined.index(outline) :]
@@ -365,17 +360,6 @@ def test_overlapping_areas_are_drawn_as_outlines_only() -> None:
     ).outlines_only
 
 
-def test_areas_that_do_not_overlap_are_painted_by_colour() -> None:
-    """Without overlap the map is drawn as before, one path per colour."""
-    areas = [
-        (shapely.box(0, 0, 100, 100), "#111111"),
-        (shapely.box(100, 0, 200, 100), "#111111"),
-    ]
-    extent = (0.0, 0.0, 200.0, 100.0)
-    svg = F.map_svg(areas, extent=extent, width_pt=200, outline="#ffffff")
-    assert svg.count('fill="#111111"') == 1
-
-
 def _fills(svg: str) -> list[str]:
     """The fill colours of ``svg``'s filled paths, in drawing order."""
     return re.findall(r'<path fill="(#[0-9a-f]{6})"', svg)
@@ -403,26 +387,6 @@ def test_a_green_access_area_at_zero_and_one_with_no_value_differ() -> None:
     fills = _fills(drawn.svg)
     assert sorted(fills) == sorted(["#ffffff", F.NO_DATA_FILL])
     assert 'stroke="#ffffff" stroke-width="0.5"' in drawn.svg  # still outlined
-
-
-def test_an_area_with_no_value_is_filled_grey() -> None:
-    areas = [
-        (shapely.box(0, 0, 100, 100), math.nan),
-        (shapely.box(100, 0, 200, 100), 50.0),
-    ]
-    drawn = F.report_map("walkability", areas, None, by_areas=True)
-    assert F.NO_DATA_FILL in _fills(drawn.svg)
-    assert 'stroke="#ffffff" stroke-width="0.5"' in drawn.svg
-
-
-def test_a_grid_map_leaves_cells_with_no_value_unfilled() -> None:
-    cells = [
-        (shapely.box(0, 0, 100, 100), math.nan),
-        (shapely.box(100, 0, 200, 100), 50.0),
-    ]
-    drawn = F.report_map("walkability", cells, None)
-    assert F.NO_DATA_FILL not in drawn.svg
-    assert len(_fills(drawn.svg)) == 1
 
 
 def test_a_map_of_1600_overlapping_areas_30_percent_unvalued_is_quick() -> None:

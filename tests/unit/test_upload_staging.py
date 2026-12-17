@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import geopandas as gpd
 import pytest
@@ -147,24 +148,13 @@ def test_staged_upload_without_uploads_dir_applies_no_file_rule(
 
 
 @pytest.mark.unit
-def test_staged_upload_with_uploads_dir_refuses_a_multi_file_dataset(
-    tmp_path: Path,
-) -> None:
-    deployment = _deployment(tmp_path)
-    shapefile = tmp_path / "uploads" / "areas.shp"
-    shapefile.write_bytes(b"")
-
-    with pytest.raises(RegionResolutionError, match="single-file vector formats"):
-        with staged_vector_upload(
-            str(shapefile), deployment=deployment, owner_id=None, field_label="x.path"
-        ):
-            pytest.fail("must not yield a multi-file dataset")
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("uploads", [False, True], ids=["in_place", "staged"])
-def test_staged_upload_always_refuses_a_multi_file_dataset(
-    tmp_path: Path, uploads: bool
+@pytest.mark.parametrize(
+    ("uploads", "rule"),
+    [(True, {}), (True, {"single_file": "always"}), (False, {"single_file": "always"})],
+    ids=["staged_by_default", "staged_always", "in_place_always"],
+)
+def test_staged_upload_refuses_a_multi_file_dataset(
+    tmp_path: Path, uploads: bool, rule: dict[str, Any]
 ) -> None:
     """``single_file="always"`` checks the file kind in both branches, as the
     custom-areas run does."""
@@ -179,6 +169,6 @@ def test_staged_upload_always_refuses_a_multi_file_dataset(
             deployment=deployment,
             owner_id=None,
             field_label="x.path",
-            single_file="always",
+            **rule,
         ):
             pytest.fail("must not yield a multi-file dataset")

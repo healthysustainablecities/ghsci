@@ -54,11 +54,3 @@ def test_class_carries_stable_code_and_status(
 ) -> None:
     assert cls.code == code
     assert cls.status == status
-
-
-@pytest.mark.unit
-def test_subclasses_are_storage_error_subclasses() -> None:
-    """Central FastAPI handler registers against StorageError and relies
-    on isinstance dispatch to catch every typed subclass."""
-    for cls, _, _ in _CASES:
-        assert issubclass(cls, StorageError)

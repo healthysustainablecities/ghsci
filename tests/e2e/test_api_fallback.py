@@ -14,7 +14,6 @@ FastAPI's internal route bookkeeping, which is not a public contract.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -27,8 +26,9 @@ from tests._support.workflow_plane import make_control_plane
 _SHELL = "<!doctype html><title>ghsci</title><p>shell</p>"
 
 
-@pytest.fixture
-def client(tmp_path: Path) -> Iterator[TestClient]:
+@pytest.fixture(scope="module")
+def client(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
+    tmp_path = tmp_path_factory.mktemp("spa")
     frontend = tmp_path / "frontend"
     (frontend / "_app").mkdir(parents=True)
     (frontend / "index.html").write_text(_SHELL)
@@ -43,10 +43,11 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
         )
 
 
-@pytest.fixture
-def headless_client(tmp_path: Path) -> Iterator[TestClient]:
+@pytest.fixture(scope="module")
+def headless_client(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
     """No frontend configured — the API-only deployment shape, and how every
     other test in the suite builds the app."""
+    tmp_path = tmp_path_factory.mktemp("headless")
     with duckdb_backend(tmp_path) as backend:
         yield TestClient(
             create_app(backend, control_plane=make_control_plane(tmp_path))
@@ -65,7 +66,7 @@ def test_root_serves_the_shell(client: TestClient) -> None:
 
 
 @pytest.mark.e2e
-@pytest.mark.parametrize("path", ["/explore", "/settings/population", "/a/b/c"])
+@pytest.mark.parametrize("path", ["/explore", "/a/b/c"])
 def test_deep_links_return_the_same_shell(client: TestClient, path: str) -> None:
     """Client-side routing: any non-file path is the SPA's to resolve.
 
@@ -109,6 +110,17 @@ def test_a_missing_asset_is_404_not_the_shell(client: TestClient) -> None:
     assert "shell" not in response.text
 
 
+@pytest.mark.e2e
+def test_app_level_dependencies_stay_empty(client: TestClient) -> None:
+    """The shell must load with no session, in every auth phase
+    (21_MULTI_USER.md §4.1). An app-wide dependency list is inherited by
+    ``app.frontend()``'s route group, so an auth dependency added at
+    ``FastAPI(dependencies=...)`` would gate ``GET /`` itself: ``/login`` becomes
+    unreachable and the only recovery is a redeploy. Cross-cutting dependencies
+    belong on the ``include_router`` calls."""
+    assert client.app.router.dependencies == []  # type: ignore[attr-defined]
+
+
 # --- the API is not shadowed -------------------------------------------------
 
 
@@ -133,7 +145,8 @@ def test_unmatched_api_paths_return_problem_json(
 ) -> None:
     """``*/*`` is the case that matters: it is what curl and requests send by
     default, and it satisfies FastAPI's navigation heuristic, so without the
-    guard these would all be HTML 200."""
+    guard these would all be HTML 200. The bare ``/api`` has a route of its own:
+    ``/api/{rest:path}`` does not match it."""
     response = client.get(path, headers={"Accept": accept})
     assert response.status_code == 404
     assert response.headers["content-type"].startswith("application/problem+json")
@@ -145,15 +158,6 @@ def test_unmatched_api_paths_return_problem_json(
 @pytest.mark.e2e
 def test_head_on_an_unmatched_api_path_is_404(client: TestClient) -> None:
     assert client.head("/api/v1/nonexistent").status_code == 404
-
-
-@pytest.mark.e2e
-def test_bare_api_needs_its_own_route(client: TestClient) -> None:
-    """``/api/{rest:path}`` does not match the bare prefix, so ``/api`` is
-    registered separately. Without it this is HTML 200."""
-    response = client.get("/api", headers={"Accept": "*/*"})
-    assert response.status_code == 404
-    assert response.headers["content-type"].startswith("application/problem+json")
 
 
 @pytest.mark.e2e

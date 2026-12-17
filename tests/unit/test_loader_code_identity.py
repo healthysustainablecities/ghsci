@@ -54,6 +54,7 @@ def test_loader_code_identity_covers_prep_code_and_nothing_else() -> None:
     reached = _files(_loaders()["sample_points"])
     assert {
         "ghsci/loaders/builtins/sample_point.py",
+        "ghsci/loaders/builtins/_upstreams.py",
         "ghsci/loaders/runner.py",
         "ghsci/roi/_geometry.py",
         # The storage code, chosen at run time: both adapters and the shared
@@ -130,14 +131,3 @@ def test_library_versions_move_loader_code_identity(
         assert _ingestion.loader_code_version(region) != before
     finally:
         _ingestion.loader_code_version.cache_clear()
-
-
-@pytest.mark.unit
-def test_from_a_package_import_a_submodule_reads_the_submodule_only() -> None:
-    importer = _SRC / "ghsci/loaders/builtins/raster_grid.py"
-    reached = {
-        p.relative_to(_SRC).as_posix()
-        for p in _code_identity._imported_ghsci_files(importer)  # noqa: SLF001
-    }
-    assert "ghsci/loaders/builtins/_upstreams.py" in reached
-    assert "ghsci/loaders/builtins/__init__.py" not in reached

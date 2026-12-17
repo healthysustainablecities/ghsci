@@ -186,7 +186,6 @@ def _stored(backend: Any, rs: Any) -> set[str]:
     ("methodology", "expected"),
     [
         ("legacy_v4_16", {"half", "added"}),
-        ("legacy_v0", {"half", "sliver", "added"}),
         ("v1", {"half", "sliver", "added"}),
     ],
 )

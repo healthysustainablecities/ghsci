@@ -316,15 +316,6 @@ def test_a_node_a_millimetre_below_an_edge_is_in_the_cell_below_by_the_exact_box
     )
 
 
-def test_a_cell_with_a_crs_but_no_box_is_not_a_box_either() -> None:
-    cells = [_cell(A, "EPSG:32628"), _cell(B, None)]
-    cells[1].attributes_json = {"cell_bounds_crs": "EPSG:32628"}
-    polygons = cell_polygons(
-        cells, grid_cells_crs="EPSG:4326", network_crs="EPSG:32628", exact_bounds=True
-    )
-    assert not bool(shapely.equals_exact(polygons[0], box(*A), 0.0))  # the footprints
-
-
 def test_a_fishnet_over_a_projected_raster_carries_no_bounds(tmp_path: Path) -> None:
     """Its rows and columns are the fishnet's, not the raster's pixels'."""
     src, region = _projected_raster_and_region(tmp_path)
@@ -351,7 +342,15 @@ def test_without_exact_bounds_or_in_another_crs_or_for_one_missing_cell_the_foot
     off = cell_polygons(
         plain, grid_cells_crs="EPSG:4326", network_crs="EPSG:32628", exact_bounds=False
     )
+    crs_only = _cell(B, None)
+    crs_only.attributes_json = {"cell_bounds_crs": "EPSG:32628"}
     for polygons in (
+        cell_polygons(
+            [_cell(A, "EPSG:32628"), crs_only],
+            grid_cells_crs="EPSG:4326",
+            network_crs="EPSG:32628",
+            exact_bounds=True,
+        ),
         cell_polygons(
             [_cell(A, "EPSG:32629"), _cell(B, "EPSG:32629")],
             grid_cells_crs="EPSG:4326",
@@ -377,17 +376,6 @@ def test_the_same_crs_by_another_name_counts_as_the_same() -> None:
         cells, grid_cells_crs="EPSG:4326", network_crs="epsg:32628", exact_bounds=True
     )
     assert shapely.equals_exact(polygons[0], box(*A), 0.0)
-
-
-def test_only_legacy_v4_16_places_nodes_by_the_exact_box() -> None:
-    assert {
-        v: resolve_methodology(v).cell_bounds
-        for v in ("legacy_v0", "v1", "legacy_v4_16")
-    } == {
-        "legacy_v0": "footprint",
-        "v1": "footprint",
-        "legacy_v4_16": "lattice",
-    }
 
 
 def test_the_density_producer_places_nodes_by_the_box_only_under_the_methodology_that_asks(

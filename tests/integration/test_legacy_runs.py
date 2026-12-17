@@ -83,6 +83,11 @@ def test_run_layers_runs_the_chain_through_the_runner(
     assert not any(run.reused.values())
     assert network == {"monthly": 1, "landsat": 1, "sentinel2": 1, "read": 2}
 
+    before = dict(network)
+    again = legacy_runs.run_layers("lp", "legacy_open", tmp_path)
+    assert all(again.reused.values()), again.reused
+    assert network == before
+
 
 @pytest.fixture
 def heat_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -154,11 +159,3 @@ def test_run_heat_runs_the_whole_chain(tmp_path: Path, network: dict[str, int]) 
     assert run.results["urban_heat"].params["method"] == "legacy_open"
     legacy = legacy_runs.legacy_cells(run, folder)
     assert np.isfinite(legacy.index.cells["guhvi"]).any()
-
-
-def test_second_run_reuses_everything(tmp_path: Path, network: dict[str, int]) -> None:
-    legacy_runs.run_layers("lp", "legacy_open", tmp_path)
-    before = dict(network)
-    again = legacy_runs.run_layers("lp", "legacy_open", tmp_path)
-    assert all(again.reused.values()), again.reused
-    assert network == before

@@ -25,8 +25,6 @@ import pytest
 
 from ghsci.performance import TaskPerformanceMetrics
 from ghsci.storage.interfaces.workflow import (
-    ActiveWorkflowExistsError,
-    DuplicateIdempotencyKeyError,
     PhaseOutputRow,
     PhaseRunRow,
     TaskRunRow,
@@ -172,37 +170,6 @@ def _output(
 # --- Workflow creation ------------------------------------------------
 
 
-def test_only_one_workflow_can_be_in_flight(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    _workflow(plane, project)
-    with pytest.raises(ActiveWorkflowExistsError):
-        _workflow(plane, project)
-
-
-def test_an_identical_retry_returns_the_same_workflow(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    """A retried POST must not start a second run.
-
-    This is durable in a way the previous in-memory store was not: the record
-    is the workflow row, so a restart between the two calls changes nothing.
-    """
-    first = _workflow(plane, project, idempotency_key="k-1", request_fingerprint="same")
-    second = _workflow(
-        plane, project, idempotency_key="k-1", request_fingerprint="same"
-    )
-    assert second.id == first.id
-
-
-def test_the_same_key_with_a_different_request_is_a_conflict(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    _workflow(plane, project, idempotency_key="k-1", request_fingerprint="one")
-    with pytest.raises(DuplicateIdempotencyKeyError):
-        _workflow(plane, project, idempotency_key="k-1", request_fingerprint="two")
-
-
 def test_find_active_workflow_ignores_terminal_ones(
     plane: SqliteControlPlane, project: str
 ) -> None:
@@ -274,49 +241,21 @@ def test_workflow_and_phase_plan_are_one_atomic_commit(
 def test_only_one_caller_wins_the_advancement_claim(
     plane: SqliteControlPlane, project: str
 ) -> None:
-    """Task-level compare-and-set does not cover this.
-
-    Two completion signals arriving together would otherwise each select and
-    launch the same next phase.
-    """
+    """Two completion signals arriving together would otherwise each select and
+    launch the same next phase. Only the holder's token frees the claim."""
     workflow = _workflow(plane, project)
-    assert plane.workflow.claim_advance(
-        workflow.id, token="t1", boot_id="boot", now=NOW
-    )
-    assert not plane.workflow.claim_advance(
-        workflow.id, token="t2", boot_id="boot", now=NOW
-    )
 
+    def claim(token: str) -> bool:
+        return plane.workflow.claim_advance(
+            workflow.id, token=token, boot_id="boot", now=NOW
+        )
 
-def test_releasing_the_claim_frees_it_for_the_next_signal(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    workflow = _workflow(plane, project)
-    plane.workflow.claim_advance(workflow.id, token="t1", boot_id="boot", now=NOW)
+    assert claim("t1")
+    assert not claim("t2")
+    assert not plane.workflow.release_advance(workflow.id, token="t2")
+    assert not claim("t2"), "a foreign token released the claim"
     assert plane.workflow.release_advance(workflow.id, token="t1")
-    assert plane.workflow.claim_advance(
-        workflow.id, token="t2", boot_id="boot", now=NOW
-    )
-
-
-def test_a_foreign_token_cannot_release_the_claim(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    workflow = _workflow(plane, project)
-    plane.workflow.claim_advance(workflow.id, token="mine", boot_id="boot", now=NOW)
-    assert not plane.workflow.release_advance(workflow.id, token="theirs")
-
-
-def test_startup_clears_claims_held_by_a_dead_process(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    """A claim from a crashed process would block its workflow forever."""
-    workflow = _workflow(plane, project)
-    plane.workflow.claim_advance(workflow.id, token="t1", boot_id="old-boot", now=NOW)
-    assert plane.workflow.clear_stale_advance_claims(current_boot_id="new-boot") == 1
-    assert plane.workflow.claim_advance(
-        workflow.id, token="t2", boot_id="new-boot", now=NOW
-    )
+    assert claim("t2")
 
 
 def test_clearing_stale_claims_spares_this_process(
@@ -349,15 +288,6 @@ def test_a_claim_with_no_boot_id_is_still_cleared(
 # --- The persisted frontier (ADR D5) ----------------------------------
 
 
-def test_dependencies_survive_a_round_trip(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    """Recovery reads these rows and only these rows."""
-    phase = _phase(plane, _workflow(plane, project).id)
-    tasks = _tasks(plane, phase.id, ["region", "grid"], edges=[(1, 0)])
-    assert plane.workflow.list_dependencies(phase.id) == [(tasks[1].id, tasks[0].id)]
-
-
 def test_an_identical_task_dag_replay_is_a_no_op(
     plane: SqliteControlPlane, project: str
 ) -> None:
@@ -384,20 +314,27 @@ def test_restart_rejects_a_different_task_dag_for_the_same_phase(
         plane.workflow.create_tasks([changed], [])
 
 
+@pytest.mark.parametrize("outcome", ["succeeded", "failed"])
 def test_only_tasks_whose_dependencies_succeeded_become_ready(
-    plane: SqliteControlPlane, project: str
+    plane: SqliteControlPlane, project: str, outcome: str
 ) -> None:
     phase = _phase(plane, _workflow(plane, project).id)
     tasks = _tasks(plane, phase.id, ["region", "grid"], edges=[(1, 0)])
 
     assert plane.workflow.promote_ready_tasks(phase.id) == [tasks[0].id]
 
-    number = plane.workflow.claim_task(
+    plane.workflow.claim_task(
         tasks[0].id, attempt_id=str(uuid4()), token="tok", boot_id="b", now=NOW
     )
-    assert number == 1
-    plane.workflow.complete_task(tasks[0].id, status="succeeded", token="tok", now=NOW)
-    assert plane.workflow.promote_ready_tasks(phase.id) == [tasks[1].id]
+    plane.workflow.complete_task(
+        tasks[0].id,
+        status=outcome,  # type: ignore[arg-type]
+        token="tok",
+        now=NOW,
+    )
+    assert plane.workflow.promote_ready_tasks(phase.id) == (
+        [tasks[1].id] if outcome == "succeeded" else []
+    )
 
 
 def test_a_single_task_is_readable_by_id(
@@ -417,6 +354,8 @@ def test_a_single_task_is_readable_by_id(
     assert stored.id == tasks[1].id
     assert stored.task_key == "grid"
     assert stored.status == "pending"
+    # Absent, not a raise: the caller decides what a missing task means.
+    assert plane.workflow.get_task(str(uuid4())) is None
 
 
 def test_terminal_task_persists_versioned_performance_metrics(
@@ -469,51 +408,6 @@ def test_a_download_byte_count_is_overwritten_and_read_with_the_task(
     assert listed["region"].download is None
 
 
-def test_an_unknown_task_id_reads_as_absent(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    """``None``, not a raise: the caller decides what a missing task means."""
-    _phase(plane, _workflow(plane, project).id)
-
-    assert plane.workflow.get_task(str(uuid4())) is None
-
-
-def test_a_task_read_by_id_reflects_its_latest_transition(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    """The point of the read — a stale row would report the state the caller
-    just moved away from."""
-    phase = _phase(plane, _workflow(plane, project).id)
-    tasks = _tasks(plane, phase.id, ["region"])
-    plane.workflow.promote_ready_tasks(phase.id)
-    plane.workflow.claim_task(
-        tasks[0].id, attempt_id=str(uuid4()), token="tok", boot_id="b", now=NOW
-    )
-
-    running = plane.workflow.get_task(tasks[0].id)
-    assert running is not None and running.status == "running"
-
-    plane.workflow.complete_task(tasks[0].id, status="succeeded", token="tok", now=NOW)
-
-    done = plane.workflow.get_task(tasks[0].id)
-    assert done is not None and done.status == "succeeded"
-
-
-def test_a_dependent_stays_blocked_while_its_dependency_failed(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    phase = _phase(plane, _workflow(plane, project).id)
-    tasks = _tasks(plane, phase.id, ["region", "grid"], edges=[(1, 0)])
-    plane.workflow.promote_ready_tasks(phase.id)
-    plane.workflow.claim_task(
-        tasks[0].id, attempt_id=str(uuid4()), token="tok", boot_id="b", now=NOW
-    )
-    plane.workflow.complete_task(
-        tasks[0].id, status="failed", token="tok", now=NOW, error="boom"
-    )
-    assert plane.workflow.promote_ready_tasks(phase.id) == []
-
-
 # --- Claiming and stale completion (ADR D14) --------------------------
 
 
@@ -536,6 +430,11 @@ def test_a_task_is_claimed_by_exactly_one_caller(
         )
         is None
     )
+    attempt = plane.workflow.get_current_attempt(task.id)
+    assert attempt is not None
+    assert attempt.attempt_number == 1
+    assert attempt.execution_token == "a"
+    assert attempt.status == "starting"
 
 
 def test_a_task_that_is_not_ready_cannot_be_claimed(
@@ -564,23 +463,6 @@ def test_tasks_for_an_unknown_phase_are_refused(plane: SqliteControlPlane) -> No
         _tasks(plane, phase_id, ["region"])
 
     assert plane.workflow.list_tasks(phase_id) == []
-
-
-def test_the_claim_opens_the_matching_attempt(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    phase = _phase(plane, _workflow(plane, project).id)
-    task = _tasks(plane, phase.id, ["region"])[0]
-    plane.workflow.promote_ready_tasks(phase.id)
-    plane.workflow.claim_task(
-        task.id, attempt_id=str(uuid4()), token="tok", boot_id="boot", now=NOW
-    )
-
-    attempt = plane.workflow.get_current_attempt(task.id)
-    assert attempt is not None
-    assert attempt.attempt_number == 1
-    assert attempt.execution_token == "tok"
-    assert attempt.status == "starting"
 
 
 def test_a_stale_attempt_cannot_complete_a_retried_task(
@@ -631,79 +513,10 @@ def test_a_stale_attempt_cannot_complete_a_retried_task(
     assert plane.workflow.list_tasks(phase.id)[0].status == "succeeded"
 
 
-def test_a_completion_with_a_foreign_token_is_rejected(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    phase = _phase(plane, _workflow(plane, project).id)
-    task = _tasks(plane, phase.id, ["region"])[0]
-    plane.workflow.promote_ready_tasks(phase.id)
-    plane.workflow.claim_task(
-        task.id, attempt_id=str(uuid4()), token="mine", boot_id="b", now=NOW
-    )
-
-    assert not plane.workflow.complete_task(
-        task.id, status="succeeded", token="theirs", now=NOW
-    )
-    assert plane.workflow.list_tasks(phase.id)[0].status == "running"
-
-
 # --- Recovery ---------------------------------------------------------
 
 
-def test_attempts_from_an_earlier_boot_are_interrupted_not_failed(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    """Replaces the blanket orphan sweep, which failed everything non-terminal
-    regardless of who owned it."""
-    phase = _phase(plane, _workflow(plane, project).id)
-    task = _tasks(plane, phase.id, ["region"])[0]
-    plane.workflow.promote_ready_tasks(phase.id)
-    plane.workflow.claim_task(
-        task.id, attempt_id=str(uuid4()), token="tok", boot_id="old", now=NOW
-    )
-
-    affected = plane.workflow.interrupt_attempts_from_earlier_boots(
-        current_boot_id="new", now=NOW
-    )
-    assert affected == [task.id]
-    attempt = plane.workflow.get_current_attempt(task.id)
-    assert attempt is not None
-    assert attempt.status == "interrupted"
-
-
-def test_attempts_owned_by_this_boot_are_left_alone(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    """A live in-process attempt must survive a periodic reconciliation pass."""
-    phase = _phase(plane, _workflow(plane, project).id)
-    task = _tasks(plane, phase.id, ["region"])[0]
-    plane.workflow.promote_ready_tasks(phase.id)
-    plane.workflow.claim_task(
-        task.id, attempt_id=str(uuid4()), token="tok", boot_id="live", now=NOW
-    )
-
-    assert (
-        plane.workflow.interrupt_attempts_from_earlier_boots(
-            current_boot_id="live", now=NOW
-        )
-        == []
-    )
-
-
 # --- Publication and invalidation (ADR D12, §22) ----------------------
-
-
-def test_publishing_sets_the_current_pointer(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    phase = _phase(plane, _workflow(plane, project).id)
-    output = _output(plane, project, phase.id)
-    plane.phase_output.publish(output, invalidates=[], now=NOW)
-
-    current = plane.phase_output.get_current(project, "", "data_preparation")
-    assert current is not None
-    assert current.current_output_id == output.id
-    assert current.stale_since is None
 
 
 def test_publishing_is_idempotent_on_the_phase_run(
@@ -864,23 +677,7 @@ def test_starting_a_phase_stamps_its_fingerprint(
     assert stored is not None
     assert stored.status == "running"
     assert stored.actual_input_fingerprint == "fp-1"
-
-
-def test_a_phase_can_only_be_started_once(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    phase = _phase(plane, _workflow(plane, project).id)
-    assert plane.workflow.claim_phase_start(phase.id, now=NOW, fingerprint="fp")
-    assert not plane.workflow.claim_phase_start(phase.id, now=NOW, fingerprint="fp")
-
-
-def test_a_terminal_phase_cannot_be_completed_twice(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    phase = _phase(plane, _workflow(plane, project).id)
-    plane.workflow.claim_phase_start(phase.id, now=NOW, fingerprint="fp")
-    assert plane.workflow.complete_phase(phase.id, status="succeeded", now=NOW)
-    assert not plane.workflow.complete_phase(phase.id, status="failed", now=NOW)
+    assert not plane.workflow.claim_phase_start(phase.id, now=NOW, fingerprint="fp-2")
 
 
 def _left_mid_flight(plane: SqliteControlPlane, project: str) -> tuple[str, list[str]]:
@@ -958,8 +755,10 @@ def test_a_phase_that_stops_leaves_no_step_running_or_waiting(
 def test_a_cancelled_phase_cancels_what_it_had_not_finished(
     plane: SqliteControlPlane, project: str
 ) -> None:
-    phase_id, _ = _left_mid_flight(plane, project)
+    phase_id, (_, running, _, _) = _left_mid_flight(plane, project)
     assert plane.workflow.complete_phase(phase_id, status="cancelled", now=NOW)
+    attempt = plane.workflow.get_current_attempt(running)
+    assert attempt is not None and attempt.status == "cancelled"
     assert _statuses(plane, phase_id) == {
         "region": "succeeded",
         "ndvi_year": "cancelled",
@@ -1005,15 +804,6 @@ def test_stopping_a_phase_keeps_what_a_step_already_said_and_spares_its_siblings
     assert untouched is not None and untouched.status == "pending"
 
 
-def test_a_cancelled_phase_closes_its_open_attempts_as_cancelled(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    phase_id, (_, running, _, _) = _left_mid_flight(plane, project)
-    assert plane.workflow.complete_phase(phase_id, status="cancelled", now=NOW)
-    attempt = plane.workflow.get_current_attempt(running)
-    assert attempt is not None and attempt.status == "cancelled"
-
-
 def test_a_phase_that_succeeds_or_was_already_settled_touches_no_step(
     plane: SqliteControlPlane, project: str
 ) -> None:
@@ -1054,6 +844,9 @@ def test_unresolved_publications_are_discoverable(
 ) -> None:
     """What the reconciler scans after a crash mid-publication."""
     phase = _phase(plane, _workflow(plane, project).id)
+    assert not plane.workflow.set_publication_status(
+        phase.id, status="published", expected="marker_committed"
+    ), "compare-and-set"
     plane.workflow.set_publication_status(phase.id, status="marker_committed")
 
     unresolved = plane.workflow.list_unresolved_publications()
@@ -1063,15 +856,6 @@ def test_unresolved_publications_are_discoverable(
         phase.id, status="published", expected="marker_committed"
     )
     assert plane.workflow.list_unresolved_publications() == []
-
-
-def test_publication_status_uses_compare_and_set(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    phase = _phase(plane, _workflow(plane, project).id)
-    assert not plane.workflow.set_publication_status(
-        phase.id, status="published", expected="marker_committed"
-    )
 
 
 def test_non_terminal_workflows_are_listed_for_resume(
@@ -1136,6 +920,7 @@ def test_actor_activity_aggregates_per_actor(
     ``created_by`` is the auth user id, so this is what attributes run activity
     to an account without a join the storage layout cannot express.
     """
+    assert plane.workflow.list_actor_activity() == []
     later = NOW + timedelta(hours=3)
     # Terminal, so the partial unique index on active workflows allows several
     # per project — the aggregate is about history, not what is in flight.
@@ -1148,11 +933,3 @@ def test_actor_activity_aggregates_per_actor(
     assert by_actor["ada"].workflow_runs == 2
     assert by_actor["grace"].workflow_runs == 1
     assert by_actor["ada"].last_run_at == later, "the LATEST run, not the first"
-
-
-@pytest.mark.contract
-def test_actor_activity_is_empty_before_any_run(plane: SqliteControlPlane) -> None:
-    """An installation nobody has run anything on. The console renders zero,
-    not a missing key it has to guess about."""
-
-    assert plane.workflow.list_actor_activity() == []

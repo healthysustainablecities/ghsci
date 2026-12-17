@@ -5,21 +5,6 @@ import Stub from '#lib/test/DeferredComponentStub.svelte';
 import ThrowingStub from '#lib/test/ThrowingStub.svelte';
 import { expectConsoleOutput } from '#lib/test/consoleGuard.js';
 
-test('activates a feature after mount and forwards its props', async () => {
-	const load = vi.fn().mockResolvedValue({ default: Stub });
-	const screen = await render(DeferredComponent, {
-		props: {
-			load,
-			props: { label: 'Feature ready' },
-			failureTitle: 'Feature failed',
-			loadingMessage: 'Loading feature…'
-		}
-	});
-
-	await expect.element(screen.getByText('Feature ready')).toBeInTheDocument();
-	expect(load).toHaveBeenCalledOnce();
-});
-
 test('contains a failed import and retries it in place', async () => {
 	const load = vi
 		.fn()

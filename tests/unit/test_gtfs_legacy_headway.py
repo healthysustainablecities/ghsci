@@ -86,53 +86,25 @@ def test_the_bundled_las_palmas_feed_through_the_loader_gets_what_legacys_functi
     case = CASES["las_palmas_2023_feed"]
     assert case["expected"]
 
-    def run(**extra: Any) -> dict[str, float | None]:
-        params = GtfsLoaderParams(
-            feature_type_id=str(uuid4()),
-            feed_paths=[str(BUNDLED)],
-            representative_date="20230405",
-            date_range=tuple(case["date_range"]),  # type: ignore[arg-type]
-            time_window={"start": case["window"][0], "end": case["window"][1]},  # type: ignore[arg-type]
-            **extra,
-        )
-        records = GtfsLoader()._compute_one_feed(  # noqa: SLF001
-            feed_path=BUNDLED, params=params, region_polygon=sg.box(-16, 27, -15, 29)
-        )
-        return {r.raw_stop_id: r.headway_min for r in records}
-
-    legacy = run(headway_model="legacy")
+    params = GtfsLoaderParams(
+        feature_type_id=str(uuid4()),
+        feed_paths=[str(BUNDLED)],
+        representative_date="20230405",
+        date_range=tuple(case["date_range"]),  # type: ignore[arg-type]
+        time_window={"start": case["window"][0], "end": case["window"][1]},  # type: ignore[arg-type]
+        headway_model="legacy",
+    )
+    records = GtfsLoader()._compute_one_feed(  # noqa: SLF001
+        feed_path=BUNDLED, params=params, region_polygon=sg.box(-16, 27, -15, 29)
+    )
+    legacy = {r.raw_stop_id: r.headway_min for r in records}
     assert sorted(legacy) == sorted(case["expected"])
     assert all(legacy[s] == h for s, h in case["expected"].items())
-    # ghsci's own model, on the same feed, is a different number for most stops
-    own = run()
-    assert sum(own.get(s) != h for s, h in case["expected"].items()) > 100
 
 
 # ---------------------------------------------------------------------------
-# The rules, one at a time (the golden cases above hold the numbers)
+# Pooled directions (every other rule is one of the golden cases above)
 # ---------------------------------------------------------------------------
-
-
-def test_the_window_includes_its_start_and_not_its_end_and_a_lone_departure_is_the_whole_window() -> (
-    None
-):
-    got = _stats(CASES["window_end_excluded_and_single_departure"])
-    assert (
-        got["S1"] == 240.0
-    )  # 07:00, 09:00, 12:00 count, 19:00:00 does not: round(720 / 3)
-    assert got["S2"] == 720.0  # one departure: the whole window
-    assert got["S3"] == 720.0  # 06:59:59 is before the window, 18:59:59 inside it
-
-
-def test_a_day_s_headway_is_a_whole_number_of_minutes_rounded_half_to_even() -> None:
-    assert _stats(CASES["half_to_even_35"])["E1"] == 18.0  # 35 / 2 = 17.5 -> 18
-    assert _stats(CASES["half_to_even_25"])["E1"] == 12.0  # 25 / 2 = 12.5 -> 12
-
-
-def test_times_are_compared_as_text() -> None:
-    """``'7:30:00'`` sorts after ``'19:00:00'`` and ``'24:30:00'`` does too: neither is in the
-    window, so only the two zero-padded times count."""
-    assert _stats(CASES["times_compared_as_text"])["T1"] == 360.0
 
 
 def test_a_trip_with_no_direction_is_a_direction_of_its_own_and_directions_can_be_pooled() -> (
@@ -150,33 +122,6 @@ def test_a_trip_with_no_direction_is_a_direction_of_its_own_and_directions_can_b
     # (-1 is not 0): min(round(720/2), round(720/4)) = 180; pooled: round(720 / 6) = 120.
     assert split["D4"] == 180.0
     assert pooled["D4"] == 120.0
-
-
-def test_the_headway_is_the_lowest_of_the_modes_and_a_route_type_without_a_mode_is_not_counted() -> (
-    None
-):
-    case = CASES["modes_taken_apart"]
-    got = _stats(case)
-    assert got["M1"] == 120.0  # tram: six departures -> 120 (the bus has three -> 240)
-    assert got["M2"] == 720.0  # the bus alone
-    assert "M3" not in got  # route_type 715 is no mode
-
-
-def test_a_frequency_entry_replaces_the_count_of_its_trips_stops() -> None:
-    got = _stats(CASES["frequencies_replace_counts"])
-    # 600 s over 3 h of the window, 1800 s over 9 h and 3600 s over 40 minutes, a weight of 0.7
-    # (the hours inside the window, to one decimal): (3 * 600 + 9 * 1800 + 0.7 * 3600) / 12.7 s,
-    # on both stops of the trip, whatever the count of another trip's departures there
-    expected = (3 * 600 + 9 * 1800 + 0.7 * 3600) / 12.7 / 60
-    assert got["F1"] == pytest.approx(expected, rel=1e-12)
-    assert got["F2"] == pytest.approx(expected, rel=1e-12)
-    assert got["F3"] == 15.0  # 900 s over 07:00-07:59, a weight of 1.0
-    assert got["F4"] == 15.0
-    # F5: a frequency trip each way, 600 s and 1800 s: the lower direction (10), not their pool (20)
-    assert got["F5"] == 10.0
-    # F6: a frequency trip at 7200 s and twelve count-based departures (60): the frequency
-    # entry replaces the count even where the count is the shorter headway
-    assert got["F6"] == 120.0
 
 
 # ---------------------------------------------------------------------------

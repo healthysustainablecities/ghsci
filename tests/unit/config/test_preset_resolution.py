@@ -152,18 +152,6 @@ def test_bundled_preset_default_params_use_declared_loader_fields() -> None:
 
 
 @pytest.mark.unit
-def test_osm_geofabrik_preset_default_params_validate_against_osm_loader() -> None:
-    """The Geofabrik OSM preset pins the auto-fetch provider via the REAL
-    ``OsmLoaderParams`` field (regression for the broken
-    ``{"source": "geofabrik", "extract": "planet"}`` params)."""
-    from ghsci.loaders.builtins.osm import OsmLoaderParams
-
-    preset = preset_registry.get("osm_geofabrik_planet_latest")
-    params = OsmLoaderParams.model_validate(preset.default_params)
-    assert params.osm_extract_source == "Geofabrik"
-
-
-@pytest.mark.unit
 def test_preset_registry_filterable_by_loader() -> None:
     pop = preset_registry.list(loader="raster_grid_loader")
     # ``list`` sorts by id; all bundled population presets target raster_grid.

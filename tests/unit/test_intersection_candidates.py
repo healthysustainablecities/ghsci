@@ -30,7 +30,6 @@ from ghsci.indicators.builtins.accessibility import (
     _density_kernel,
     _density_per_sample,
     _intersection_points,
-    _intersection_rule,
 )
 from ghsci.indicators.builtins.city_profile import IntersectionCountParams
 from ghsci.indicators.builtins.city_profile import (
@@ -191,14 +190,6 @@ def test_the_density_memo_key_names_the_rule_only_when_it_is_not_the_default() -
 # ---------------------------------------------------------------------------
 # Only the methodology that asks gets the recount
 # ---------------------------------------------------------------------------
-
-
-def test_only_legacy_v4_16_asks_for_the_recount() -> None:
-    assert [
-        (v, _intersection_rule(SimpleNamespace(methodology=resolve_methodology(v))))
-        for v in ("legacy_v0", "v1", "legacy_v4_16")
-    ] == [("legacy_v0", STORED), ("v1", STORED), ("legacy_v4_16", RECOUNTED)]
-    assert _intersection_rule(None) == STORED  # a kernel run without a context
 
 
 def test_the_density_kernel_hands_the_methodologys_rule_to_the_density_pass(

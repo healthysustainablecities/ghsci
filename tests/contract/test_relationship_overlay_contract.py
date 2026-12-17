@@ -156,16 +156,6 @@ def _edges(
 
 
 @pytest.mark.contract
-def test_baseline_passthrough_with_empty_scenario(project_backend: Any) -> None:
-    [a, b, _, _], _, _, run = _seed_features(project_backend)
-    project_backend.feature_relationship.bulk_upsert_current_relationships(
-        [_containment(a, b, run)]
-    )
-    sid = _scenario(project_backend)
-    assert _edges(project_backend, sid) == {(a, b)}
-
-
-@pytest.mark.contract
 def test_relationship_add_appears_in_scenario(project_backend: Any) -> None:
     [a, b, c, _], _, _, run = _seed_features(project_backend)
     project_backend.feature_relationship.bulk_upsert_current_relationships(
@@ -175,6 +165,17 @@ def test_relationship_add_appears_in_scenario(project_backend: Any) -> None:
     _add_rel(project_backend, sid, parent=a, child=c)
 
     assert _edges(project_backend, sid) == {(a, b), (a, c)}
+
+    # Same edges through the child-type filter.
+    typed = project_backend.feature_relationship.list_relationships_by_kind(
+        relationship_kind="spatial_containment",
+        child_type_slug="region",
+        scenario_id=sid,
+    )
+    assert {(r.parent_feature_id, r.child_feature_id) for r in typed} == {
+        (a, b),
+        (a, c),
+    }
 
     # Baseline unchanged.
     assert _edges(project_backend) == {(a, b)}
@@ -268,27 +269,3 @@ def test_proximity_add_under_scenario(project_backend: Any) -> None:
     )
 
     assert _edges(project_backend, sid, "network_proximity") == {(a, b), (a, c)}
-
-
-# ---- list_relationships_by_kind --------------------------------------
-
-
-@pytest.mark.contract
-def test_list_relationships_by_kind_under_scenario(project_backend: Any) -> None:
-    [a, b, c, _], _, _, run = _seed_features(project_backend)
-    project_backend.feature_relationship.bulk_upsert_current_relationships(
-        [_containment(a, b, run)]
-    )
-    sid = _scenario(project_backend)
-    _add_rel(project_backend, sid, parent=a, child=c)
-
-    rel = project_backend.feature_relationship
-    rows = rel.list_relationships_by_kind(
-        relationship_kind="spatial_containment",
-        child_type_slug="region",
-        scenario_id=sid,
-    )
-    assert {(r.parent_feature_id, r.child_feature_id) for r in rows} == {
-        (a, b),
-        (a, c),
-    }

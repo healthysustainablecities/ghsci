@@ -101,20 +101,3 @@ test('a configured uploaded file re-shows its filename after reload', async () =
 	// And it offers a Replace action (FileUploadField's uploaded state).
 	await expect.element(screen.getByRole('button', { name: /replace/i })).toBeInTheDocument();
 });
-
-test('a fresh upload persists the filename into metadata.short_name', async () => {
-	const screen = await mount();
-	await expect.poll(() => osm()).not.toBeNull();
-	await screen.getByRole('combobox', { name: /source/i }).selectOptions('upload');
-
-	// Simulate the dropzone reporting a successful upload by driving the store
-	// the way onUploaded would (the upload network call itself is covered by the
-	// backend e2e test).
-	projectStore.config.sources.osm = {
-		loader: 'osm_loader',
-		preset: null,
-		params: { source_path: '/uploads/x.pbf' },
-		metadata: { ...osm()!.metadata, short_name: 'my-extract.osm.pbf' }
-	};
-	expect(osm()?.metadata?.short_name).toBe('my-extract.osm.pbf');
-});

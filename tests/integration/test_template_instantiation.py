@@ -93,6 +93,22 @@ def _instantiate(
     )
 
 
+def _start_deletion(
+    control: SqliteControlPlane, project_id: object
+) -> ProjectDeletionOperation:
+    now = datetime.now(UTC)
+    return control.project_deletion.start_deletion(
+        ProjectDeletionOperation(
+            id=str(uuid.uuid4()),
+            project_id=str(project_id),
+            idempotency_key="delete-alice-template-copy",
+            requested_by=_ALICE,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+
+
 @pytest.mark.integration
 def test_instantiation_creates_an_owned_project_with_its_record(
     service: TemplateInstantiationService, control: SqliteControlPlane
@@ -107,56 +123,29 @@ def test_instantiation_creates_an_owned_project_with_its_record(
     assert found.record.id == record.id
     assert found.origin.template_id == _TEMPLATE.id
     assert found.origin.template_hash == _TEMPLATE.config_hash
-
-
-@pytest.mark.integration
-def test_the_draft_codename_matches_the_row(
-    service: TemplateInstantiationService, control: SqliteControlPlane
-) -> None:
-    """A row and draft that disagree make the project permanently unrunnable —
-    apply compares them and refuses, naming a codename the user never chose."""
-
-    record = _instantiate(service)
+    # A row and draft that disagree make the project permanently unrunnable:
+    # apply compares them and refuses.
     draft = control.project_config.get_draft(record.id)
-
     assert draft is not None
-    assert draft["codename"] == record.codename
-    assert draft["name"] == record.name
+    assert (draft["codename"], draft["name"]) == (record.codename, record.name)
 
 
 @pytest.mark.integration
 def test_replaying_the_key_returns_the_same_project(
     service: TemplateInstantiationService, control: SqliteControlPlane
 ) -> None:
-    first = _instantiate(service)
-    second = _instantiate(service)
+    """The idempotency lookup runs BEFORE the one-per-owner check: reversed, a
+    client retrying a lost response would be refused by its own first attempt."""
+    first = _instantiate(service, name="My Las Palmas")
 
-    assert first.id == second.id
-    assert len(control.project_config.list_projects()) == 1
-
-
-@pytest.mark.integration
-def test_reusing_a_key_for_different_work_is_refused(
-    service: TemplateInstantiationService,
-) -> None:
-    """Handing back the original project would tell the caller their NEW
-    request succeeded when nothing of the sort happened."""
-
-    _instantiate(service)
-
+    assert _instantiate(service, name="My Las Palmas").id == first.id
+    # A cosmetic name difference is still a replay.
+    assert _instantiate(service, name="  My   Las  Palmas ").id == first.id
+    assert normalize_project_name("  My   Las  Palmas ") == "My Las Palmas"
+    # Different work under the same key must not be told it succeeded.
     with pytest.raises(IdempotencyKeyConflictError):
         _instantiate(service, name="Something else")
-
-
-@pytest.mark.integration
-def test_a_cosmetic_name_difference_is_still_a_replay(
-    service: TemplateInstantiationService,
-) -> None:
-    first = _instantiate(service, name="My Las Palmas")
-    second = _instantiate(service, name="  My   Las  Palmas ")
-
-    assert first.id == second.id
-    assert normalize_project_name("  My   Las  Palmas ") == "My Las Palmas"
+    assert len(control.project_config.list_projects()) == 1
 
 
 @pytest.mark.integration
@@ -187,24 +176,6 @@ def test_two_users_instantiating_one_template_both_get_clean_codenames(
 
 
 @pytest.mark.integration
-def test_a_second_copy_is_refused_rather_than_suffixed(
-    service: TemplateInstantiationService,
-) -> None:
-    """This REPLACES "a different key means they want two projects".
-
-    That reading was defensible in the abstract — templates instantiate without
-    limit — but the two projects it produced were indistinguishable: identical
-    name, identical config, created seconds apart, and a codename differing only
-    by a `_2` the user never sees. A project list showing both cannot tell the
-    user which is which, so the second copy is not a feature, it is a duplicate.
-    """
-
-    _instantiate(service, key="key-alice-0001")
-    with pytest.raises(TemplateAlreadyInstantiatedError):
-        _instantiate(service, key="key-alice-0002", name="Second go")
-
-
-@pytest.mark.integration
 def test_one_project_per_template_per_owner(
     service: TemplateInstantiationService,
 ) -> None:
@@ -225,19 +196,6 @@ def test_one_project_per_template_per_owner(
 
 
 @pytest.mark.integration
-def test_a_replay_still_resolves_after_the_one_per_owner_rule(
-    service: TemplateInstantiationService,
-) -> None:
-    """Order matters: the duplicate check runs AFTER the idempotency lookup.
-    Reversed, a client retrying a request whose response was lost would be
-    refused by the very project its own first attempt created."""
-
-    first = _instantiate(service, key="key-alice-0001")
-    again = _instantiate(service, key="key-alice-0001")
-    assert again.id == first.id
-
-
-@pytest.mark.integration
 def test_instantiating_while_the_previous_copy_is_being_deleted_creates_a_fresh_one(
     service: TemplateInstantiationService, control: SqliteControlPlane
 ) -> None:
@@ -246,17 +204,7 @@ def test_instantiating_while_the_previous_copy_is_being_deleted_creates_a_fresh_
     the new copy takes the next free one."""
 
     record = _instantiate(service)
-    now = datetime.now(UTC)
-    control.project_deletion.start_deletion(
-        ProjectDeletionOperation(
-            id=str(uuid.uuid4()),
-            project_id=str(record.id),
-            idempotency_key="delete-alice-template-copy",
-            requested_by=_ALICE,
-            created_at=now,
-            updated_at=now,
-        )
-    )
+    _start_deletion(control, record.id)
 
     fresh = _instantiate(service, key="key-alice-0002")
 
@@ -276,17 +224,7 @@ def test_replaying_the_key_of_a_copy_being_deleted_is_a_conflict(
     key: it is refused as a conflict, not a 500 from the unique index."""
 
     record = _instantiate(service)
-    now = datetime.now(UTC)
-    control.project_deletion.start_deletion(
-        ProjectDeletionOperation(
-            id=str(uuid.uuid4()),
-            project_id=str(record.id),
-            idempotency_key="delete-alice-template-copy",
-            requested_by=_ALICE,
-            created_at=now,
-            updated_at=now,
-        )
-    )
+    _start_deletion(control, record.id)
 
     with pytest.raises(ProjectInUseError) as refused:
         _instantiate(service)
@@ -303,17 +241,7 @@ def test_replaying_a_key_with_a_different_request_while_its_copy_is_deleted_is_a
     the key's project is in: the fingerprint is compared first."""
 
     record = _instantiate(service)
-    now = datetime.now(UTC)
-    control.project_deletion.start_deletion(
-        ProjectDeletionOperation(
-            id=str(uuid.uuid4()),
-            project_id=str(record.id),
-            idempotency_key="delete-alice-template-copy",
-            requested_by=_ALICE,
-            created_at=now,
-            updated_at=now,
-        )
-    )
+    _start_deletion(control, record.id)
 
     with pytest.raises(IdempotencyKeyConflictError):
         _instantiate(service, name="Another Name")
@@ -336,17 +264,7 @@ def test_factory_reset_purges_the_control_plane_and_allows_a_fresh_copy(
     """
 
     previous = _instantiate(service)
-    now = datetime.now(UTC)
-    operation = control.project_deletion.start_deletion(
-        ProjectDeletionOperation(
-            id=str(uuid.uuid4()),
-            project_id=str(previous.id),
-            idempotency_key="delete-before-reset",
-            requested_by=_ALICE,
-            created_at=now,
-            updated_at=now,
-        )
-    )
+    operation = _start_deletion(control, previous.id)
     app = create_app(backend, control_plane=control)
     app.state.deployment = deployment
 

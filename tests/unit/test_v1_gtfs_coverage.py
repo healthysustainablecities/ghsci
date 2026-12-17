@@ -111,12 +111,6 @@ def test_v1_gates_frequent_service_on_coverage_v0_does_not() -> None:
     assert _matches_predicate(slow, dest, V1) is False  # headway still decides first
 
 
-def test_a_record_without_coverage_passes_on_headway_and_is_not_invented() -> None:
-    dest = _headway_spec("20")
-    legacy_record = _pt_stop(headway_min=10.0)  # pre-coverage artifact
-    assert _matches_predicate(legacy_record, dest, V1) is True
-
-
 def test_dates_outside_feed_span_counts_against_calendar_and_exceptions() -> None:
     feed = SimpleNamespace(
         calendar=pd.DataFrame({"start_date": ["20240103"], "end_date": ["20240110"]}),

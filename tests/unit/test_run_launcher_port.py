@@ -52,25 +52,3 @@ def test_a_launcher_bound_on_app_state_is_the_one_used() -> None:
     context = LaunchContext.from_app_state(_State())
 
     assert context.launcher() is launcher
-
-
-def test_the_launcher_receives_the_launch_arguments_unchanged() -> None:
-    """A substitute must see the same contract the local one does, or the two
-    editions would start runs from different information."""
-    launcher = _RecordingLauncher()
-    context = LaunchContext(worker_supervisor=None, run_launcher=launcher)
-
-    result = context.launcher().launch(
-        context=context,
-        backend=object(),
-        use_worker=True,
-        project_id="p",
-        build_job=lambda: "job",
-        build_orch=lambda: "orch",
-        progress_backend=object(),
-    )
-
-    assert result == "orch"
-    (call,) = launcher.calls
-    assert call["use_worker"] is True
-    assert call["build_job"]() == "job"

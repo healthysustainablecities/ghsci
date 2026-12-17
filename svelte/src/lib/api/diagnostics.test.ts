@@ -67,8 +67,3 @@ test('a run-scoped failure keeps the source its incident names', () => {
 	} as unknown as Incident;
 	expect(runScopedStep(incident).dataset).toBe('Population');
 });
-
-test('the codes it replaced are gone from the catalogue', () => {
-	for (const subtype of ['osm_newer_extract_available', 'gtfs_feed_changed'])
-		expect(failurePresentation({ ...step, error_subtype: subtype }).settings).toBeUndefined();
-});

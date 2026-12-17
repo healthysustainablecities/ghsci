@@ -58,6 +58,10 @@ def test_the_extended_table_reads_by_hundreds() -> None:
         0,
     ]
     assert [base_route_type(t) for t in (1000, 1200, 1300, 1400)] == [4, 4, 6, 7]
+    # Google's table: 300 suburban railway, 400-404 urban railway (metro,
+    # underground), 405 monorail, 500 metro, 600 underground.
+    assert [base_route_type(t) for t in (300, 400, 402, 403, 404)] == [2, 1, 1, 1, 1]
+    assert [base_route_type(t) for t in (405, 500, 600)] == [12, 1, 1]
     assert base_route_type(1100) is None  # air: no mode of ours
     assert base_route_type(1700) is None
 

@@ -108,18 +108,7 @@ def _stamp(archive: Path) -> str:
     return sorted(p.name.rsplit(".", 1)[1] for p in archive.glob("auth.sqlite.*"))[-1]
 
 
-def test_backup_covers_both_databases(
-    deployment: DeploymentConfig, archive: Path
-) -> None:
-    _seed(deployment, "a@x.it")
-
-    written = backup(deployment, directory=archive, keep=3, now=NOW)
-
-    names = {p.name.split(".", 1)[0] for p in written}
-    assert names == {"auth", "global"}, [p.name for p in written]
-
-
-def test_the_archive_is_not_world_readable(
+def test_backup_covers_both_databases_and_is_not_world_readable(
     deployment: DeploymentConfig, archive: Path
 ) -> None:
     """A backup contains every password hash and session fingerprint in the
@@ -129,14 +118,19 @@ def test_the_archive_is_not_world_readable(
 
     written = backup(deployment, directory=archive, keep=3, now=NOW)
 
+    names = {p.name.split(".", 1)[0] for p in written}
+    assert names == {"auth", "global"}, [p.name for p in written]
     assert archive.stat().st_mode & 0o077 == 0
     for path in written:
         assert path.stat().st_mode & 0o077 == 0
 
 
-def test_restore_brings_back_a_deleted_user(
+def test_restore_brings_back_a_deleted_user_and_ends_every_session(
     deployment: DeploymentConfig, archive: Path
 ) -> None:
+    """The generation bump is what makes a restore safe rather than merely
+    successful: a cookie minted after the backup was taken must stop working."""
+
     _seed(deployment, "a@x.it")
     backup(deployment, directory=archive, keep=3, now=NOW)
 
@@ -160,24 +154,11 @@ def test_restore_brings_back_a_deleted_user(
     finally:
         store.close()
     assert _emails(deployment) == set()
-
-    restore(deployment, directory=archive, stamp=_stamp(archive))
-
-    assert _emails(deployment) == {"a@x.it"}
-
-
-def test_restore_bumps_the_session_generation(
-    deployment: DeploymentConfig, archive: Path
-) -> None:
-    """The property that makes a restore safe rather than merely successful:
-    a cookie minted after the backup was taken must stop working."""
-
-    _seed(deployment, "a@x.it")
-    backup(deployment, directory=archive, keep=3, now=NOW)
     before = _generation(deployment)
 
     restore(deployment, directory=archive, stamp=_stamp(archive))
 
+    assert _emails(deployment) == {"a@x.it"}
     assert _generation(deployment) > before
 
 

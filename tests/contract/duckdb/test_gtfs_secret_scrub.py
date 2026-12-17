@@ -1,8 +1,8 @@
-"""Migration ``project/0016``: the Transitland key leaves stored loader params.
+"""Migration ``project/0017``: the Transitland key leaves stored loader params.
 
 The key reached ``catalog.ingestion_run.parameters_json`` through the GTFS
 loader's params. The migration removes it from every row that has it and
-leaves everything else as it was. The Postgres expression (``0019``) is pinned
+leaves everything else as it was. The Postgres expression (``0020``) is pinned
 on the same rows by ``tests/integration/test_postgres_gtfs_secret_scrub.py``.
 """
 

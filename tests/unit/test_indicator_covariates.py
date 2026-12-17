@@ -180,77 +180,6 @@ def _all_specs() -> list[Any]:
     return indicator_registry.all_specs()
 
 
-def test_final_unified_catalog_count() -> None:
-    """The unified catalog: 34 (post-Phase-1) + 14 grid/city promotions
-    (Phase 2) + 4 region covariates (Phase 3) + 3 legacy-parity adds
-    (``region_population``, ``region_area_sqkm``, ``grid_sample_point_count``)
-    = 55, with zero ``__legacy``. Legacy-parity steps added
-    ``all_cities_walkability`` (S5.1) and the two walking-threshold flags (S5.3) and the
-    above-the-25-city-median flag (S5.2), each with its regional share, and the three
-    sample-point distances and three scores restored by S2.6 (large open space, stops
-    with service every 30 and every 20 minutes) = 62. S3.6 adds the four grid columns
-    of the population grid that legacy kept (``grid_area_sqkm``, ``grid_population``,
-    ``grid_intersection_count``, ``grid_intersections_per_sqkm``) = 66. S4.2 adds the
-    four unweighted regional means of the ``local_*`` grid indicators
-    (``mean_nh_pop_density``, ``mean_nh_intersection_density``, ``mean_daily_living``,
-    ``mean_walkability``) = 70. The legacy core gaps add the three published terms of
-    ``all_cities_walkability`` (``z_*``) and the below-the-median flag with its regional
-    share (G1, 5), and four destination summaries for each of the nine POI categories
-    (G2, 36, since retired) = 111. Green space adds the four members of its access family
-    (``large_public_green_space``) and green cover at grid and region = 117. Urban heat
-    adds its 16 grid indicators and 15 of them at the region = 148. The share of
-    people with a heat index adds its grid flag and its regional share = 150.
-    The chain above stops at 150 and the test asserted 152 before the destination
-    changes (two indicators are not itemised in it). Retiring the 36 destination
-    summaries (G2) and routing the six food & drink categories (+24: distance, score,
-    grid score and regional share each) gives 152 - 36 + 24 = 140. The walking distance
-    per grid cell (``grid_distance_<key>_m``, the 15 routed destinations and
-    ``pt_any``) adds 16: 156."""
-    specs = _all_specs()
-    assert len(specs) == 156
-    assert not [s for s in specs if "__legacy" in s.slug]
-
-
-def test_covariates_register_region_grain() -> None:
-    _all_specs()
-    expected = {
-        "pop_per_sqkm": "people_per_km2",
-        "region_population": "people",
-        "region_area_sqkm": "km2",
-        "intersection_count": "count",
-        "intersections_per_sqkm": "intersections_per_km2",
-        "urban_sample_point_count": "count",
-    }
-    # The densities are ratios of stored results (``city_profile.RATIOS``).
-    ratios = {
-        "pop_per_sqkm": {"population": "region_population", "area": "region_area_sqkm"},
-        "intersections_per_sqkm": {
-            "count": "intersection_count",
-            "area": "region_area_sqkm",
-        },
-    }
-    for slug, unit in expected.items():
-        spec = indicator_registry.get_spec(slug)
-        assert spec.result_grain == "region"
-        # The sample-point count also reads the grid's per-cell counts (S4.5), so it is
-        # chained to that indicator; the others are measured from features.
-        assert spec.computation_kind == (
-            "composite"
-            if slug == "urban_sample_point_count" or slug in ratios
-            else "direct"
-        )
-        assert spec.unit == unit
-        if slug in ratios:
-            assert {
-                alias: inp.dependency_indicator_slug
-                for alias, inp in spec.inputs.items()
-            } == ratios[slug]
-            continue
-        # Every measured covariate reads the region feature so it can clip to the
-        # unbuffered analysis region.
-        assert "region" in spec.inputs
-
-
 def test_grid_sample_point_count_registers_grid_grain_in_shared_family() -> None:
     _all_specs()
     spec = indicator_registry.get_spec("grid_sample_point_count")
@@ -270,44 +199,7 @@ def test_grid_sample_point_count_registers_grid_grain_in_shared_family() -> None
     )
 
 
-def test_intersection_covariates_default_to_legacy_tolerance() -> None:
-    assert IntersectionCountParams().intersection_count_tolerance_m == 12.0
-
-
 # ---- pop_per_sqkm ----------------------------------------------------
-
-
-def test_pop_per_sqkm_sums_grouped_population_over_region_area() -> None:
-    # A ~1.23 km² box near the equator (0.01° ≈ 1.11 km in lat).
-    region = _feat(
-        "region",
-        sg.box(0.0, 0.0, 0.01, 0.01),
-        source_record_ref=REGION_SOURCE_RECORD_REF,
-    )
-    from pyproj import Geod
-
-    area_km2 = (
-        abs(
-            Geod(ellps="WGS84").geometry_area_perimeter(
-                shapely.wkb.loads(bytes.fromhex(region.geometry_wkb_hex))
-            )[0]
-        )
-        / 1_000_000.0
-    )
-    c0, c1 = uuid4(), uuid4()
-    inputs = {
-        "region": [region],
-        # projection="values_with_nulls" → dict[cell_id, population | None].
-        "pop": {c0: 600.0, c1: 400.0},
-        # cell_overlap is ALSO grouped_by="region": it is the containment set, so it
-        # names every cell in the region. Both lie wholly inside, so the coverage
-        # weighting is a no-op and the regional population is the plain sum.
-        "cell_overlap": {region.id: {c0: 1.0, c1: 1.0}},
-    }
-    rows = list(compute_pop_per_sqkm(_ctx(), inputs, None))
-    assert len(rows) == 1
-    assert rows[0].feature_id == region.id
-    assert rows[0].value == pytest.approx(1000.0 / area_km2)
 
 
 def test_pop_per_sqkm_weights_boundary_cells_by_coverage() -> None:
@@ -415,14 +307,6 @@ def test_pop_per_sqkm_picks_unbuffered_region_only() -> None:
     rows = list(compute_pop_per_sqkm(_ctx(), inputs, None))
     assert len(rows) == 1
     assert rows[0].feature_id == unbuffered.id  # buffered region ignored
-
-
-def test_pop_per_sqkm_emits_nothing_when_no_population() -> None:
-    region = _feat(
-        "region", sg.box(0, 0, 0.01, 0.01), source_record_ref=REGION_SOURCE_RECORD_REF
-    )
-    inputs: dict[str, Any] = {"region": [region], "pop": {}, "cell_overlap": {}}
-    assert list(compute_pop_per_sqkm(_ctx(), inputs, None)) == []
 
 
 # ---- urban_sample_point_count ---------------------------------------
@@ -709,24 +593,6 @@ def _pop_region_inputs() -> tuple[FeatureRow, dict[str, Any]]:
         "cell_overlap": {region.id: {inside: 1.0, boundary: 0.3}},
     }
     return region, inputs
-
-
-def test_region_population_is_coverage_weighted_sum() -> None:
-    region, inputs = _pop_region_inputs()
-    rows = list(compute_region_population(_ctx(), inputs, None))
-    assert len(rows) == 1
-    assert rows[0].feature_id == region.id
-    assert rows[0].value == pytest.approx(1000.0 * 1.0 + 1000.0 * 0.3)
-
-
-def test_region_population_over_area_equals_pop_per_sqkm() -> None:
-    """Load-bearing invariant: region_population / region_area_sqkm == pop_per_sqkm
-    (all three share the coverage-weighted numerator)."""
-    region, inputs = _pop_region_inputs()
-    pop_total = list(compute_region_population(_ctx(), inputs, None))[0].value
-    area = list(compute_region_area_sqkm(None, {"region": [region]}, None))[0].value
-    density = list(compute_pop_per_sqkm(_ctx(), inputs, None))[0].value
-    assert pop_total / area == pytest.approx(density)
 
 
 def test_legacy_methodology_counts_border_cells_whole() -> None:

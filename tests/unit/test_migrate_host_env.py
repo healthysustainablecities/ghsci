@@ -29,7 +29,8 @@ def test_exact_retired_defaults_are_upgraded_atomically(tmp_path: Path) -> None:
     )
     env.chmod(0o640)
 
-    changed = _module().migrate_host_env(env)
+    module = _module()
+    changed = module.migrate_host_env(env)
 
     assert changed == [
         "GHSCI_EXECUTOR__WORKER_MEMORY_LIMIT_BYTES",
@@ -42,6 +43,10 @@ def test_exact_retired_defaults_are_upgraded_atomically(tmp_path: Path) -> None:
     )
     assert stat.S_IMODE(env.stat().st_mode) == 0o640
 
+    first = env.read_bytes()
+    assert module.migrate_host_env(env) == [], "a second run changes nothing"
+    assert env.read_bytes() == first
+
 
 def test_operator_values_and_absent_settings_are_untouched(tmp_path: Path) -> None:
     env = tmp_path / ".env"
@@ -53,17 +58,6 @@ def test_operator_values_and_absent_settings_are_untouched(tmp_path: Path) -> No
 
     assert _module().migrate_host_env(env) == []
     assert env.read_text() == original
-
-
-def test_migration_is_idempotent(tmp_path: Path) -> None:
-    env = tmp_path / ".env"
-    env.write_text("GHSCI_EXECUTOR__WORKER_MEMORY_LIMIT_BYTES=12884901888\n")
-    module = _module()
-
-    assert module.migrate_host_env(env)
-    first = env.read_bytes()
-    assert module.migrate_host_env(env) == []
-    assert env.read_bytes() == first
 
 
 def test_missing_env_is_a_noop(tmp_path: Path) -> None:

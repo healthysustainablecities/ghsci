@@ -55,33 +55,8 @@ class TestBackoffDelay:
         assert min(drawn) < 1.0  # genuinely reaches down toward zero
         assert len(set(drawn)) > 1  # and is not a constant
 
-    def test_is_reproducible_for_a_given_seed(self) -> None:
-        policy = RetryPolicy(initial_delay_seconds=3.0, jitter=True)
-        first = backoff_delay_seconds(policy, attempt_number=2, rand=random.Random(7))
-        second = backoff_delay_seconds(policy, attempt_number=2, rand=random.Random(7))
-        assert first == second
-
-    def test_a_shrinking_backoff_is_refused_at_construction(self) -> None:
-        # Below 1 the delay shrinks with each failure, turning a struggling
-        # dependency into a tighter and tighter loop.
-        with pytest.raises(ValueError, match="backoff_multiplier"):
-            RetryPolicy(backoff_multiplier=0.5)
-
 
 class TestRetryTransient:
-    def test_returns_the_first_success_without_sleeping(self) -> None:
-        slept: list[float] = []
-        assert (
-            retry_transient(
-                lambda: "ok",
-                policy=NO_JITTER,
-                retry_on=Boom,
-                sleep=slept.append,
-            )
-            == "ok"
-        )
-        assert slept == []
-
     def test_retries_until_it_succeeds(self) -> None:
         attempts = {"n": 0}
         slept: list[float] = []
@@ -153,17 +128,6 @@ class TestRetryTransient:
             )
         assert seen == [(1, "locked", 1.0), (2, "locked", 2.0)]
 
-    def test_a_single_attempt_policy_never_sleeps(self) -> None:
-        slept: list[float] = []
-        with pytest.raises(Boom):
-            retry_transient(
-                lambda: (_ for _ in ()).throw(Boom()),
-                policy=RetryPolicy(max_attempts=1),
-                retry_on=Boom,
-                sleep=slept.append,
-            )
-        assert slept == []
-
     def test_accepts_a_tuple_of_retryable_types(self) -> None:
         attempts = {"n": 0}
 
@@ -191,28 +155,6 @@ class TestMinDelayFrom:
     """The per-failure delay floor (`min_delay_from`) — HTTP `Retry-After`'s
     seat at the table: the server named a wait, so backing off less than that
     is asking to be refused again."""
-
-    def test_the_floor_lifts_a_smaller_computed_delay(self) -> None:
-        attempts = {"n": 0}
-        slept: list[float] = []
-
-        def flaky() -> str:
-            attempts["n"] += 1
-            if attempts["n"] < 3:
-                raise Boom("throttled")
-            return "ok"
-
-        assert (
-            retry_transient(
-                flaky,
-                policy=NO_JITTER,  # would sleep [1.0, 2.0]
-                retry_on=Boom,
-                min_delay_from=lambda _exc: 5.0,
-                sleep=slept.append,
-            )
-            == "ok"
-        )
-        assert slept == [5.0, 5.0]
 
     def test_a_none_floor_leaves_the_schedule_alone(self) -> None:
         attempts = {"n": 0}

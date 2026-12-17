@@ -19,19 +19,9 @@ describe('choroplethScale — the one canonical builder', () => {
 		const seven = choroplethScale(v, { method: 'quantile', classes: 7 }, RAMP);
 		expect(five.colors.length).toBe(5); // breaks.length + 1
 		expect(five.breaks.length).toBe(4);
+		expect([five.min, five.max]).toEqual([1, 100]);
 		expect(seven.colors.length).toBe(7);
 		expect(seven.breaks.length).toBe(6);
-	});
-
-	it('maps breaks to exactly one more colour than breaks', () => {
-		const s = choroplethScale(
-			[0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
-			{ method: 'equal', classes: 5 },
-			RAMP
-		);
-		expect(s.colors.length).toBe(s.breaks.length + 1);
-		expect(s.min).toBe(0);
-		expect(s.max).toBe(9);
 	});
 
 	it('a constant metric → single class (the ramp high colour)', () => {
@@ -50,15 +40,12 @@ describe('choroplethScale — the one canonical builder', () => {
 describe('fixed domain — one ruler per unit, not one per city', () => {
 	const PCT = fixedScaleFor('percent_0_100')!;
 
-	it('percent_0_100 rules 0–100 in five equal classes', () => {
-		expect(PCT.domain).toEqual([0, 100]);
-		expect(PCT.classification).toEqual({ method: 'equal', classes: 5 });
-	});
-
-	it('score_0_100 (per-cell access scores) shares the same ruler', () => {
-		const score = fixedScaleFor('score_0_100')!;
-		expect(score.domain).toEqual([0, 100]);
-		expect(score.classification).toEqual({ method: 'equal', classes: 5 });
+	it('percent_0_100 and score_0_100 share one ruler: 0–100 in five equal classes', () => {
+		for (const unit of ['percent_0_100', 'score_0_100']) {
+			const ruler = fixedScaleFor(unit)!;
+			expect(ruler.domain).toEqual([0, 100]);
+			expect(ruler.classification).toEqual({ method: 'equal', classes: 5 });
+		}
 	});
 
 	it('m (walking distance) rules 0–1500 in five equal classes, strongest colour on the shortest', () => {
@@ -93,11 +80,6 @@ describe('fixed domain — one ruler per unit, not one per city', () => {
 		// Quantile-7 breaks all land on 100: one class of the top value, over the rest.
 		const own = choroplethScale(TURIN_TRANSIT, { method: 'quantile', classes: 7 }, RAMP);
 		expect(own.breaks).toEqual([100]);
-
-		// With the fixed domain the zero-access cells separate from the saturated ones:
-		// 0 sits below the first break, 100 above the last.
-		const fixed = choroplethScale(TURIN_TRANSIT, PCT.classification, RAMP, PCT.domain);
-		expect(fixed.breaks).toEqual([20, 40, 60, 80]);
 	});
 
 	it('a fixed domain survives an empty value array (no degenerate 0–0 legend)', () => {

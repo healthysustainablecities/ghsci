@@ -171,19 +171,7 @@ def test_a_task_abandoned_by_a_dead_process_is_requeued_not_failed(
     assert report.requeued_tasks == 1
     assert report.failed_tasks == 0
     assert _status(plane, phase.id, task.id) == "ready"
-
-
-def test_the_interrupted_attempt_is_recorded_as_interrupted(
-    plane: SqliteControlPlane, reconciler: WorkflowReconciler, project: str
-) -> None:
-    """Not 'failed'. The distinction is what the retry decision reads."""
-    _, _, task = _running_phase_with_task(plane, project)
-    plane.workflow.claim_task(
-        task.id, attempt_id=str(uuid4()), token="t", boot_id=DEAD_BOOT, now=NOW
-    )
-
-    reconciler.on_startup()
-
+    # Not 'failed': the distinction is what the retry decision reads.
     attempt = plane.workflow.get_current_attempt(task.id)
     assert attempt is not None
     assert attempt.status == "interrupted"
@@ -321,12 +309,12 @@ def test_the_periodic_sweep_promotes_due_retries(
     engine: WorkflowExecutionEngine,
     project: str,
 ) -> None:
-    later = NOW + timedelta(seconds=10)
+    clock = [NOW]
     reconciler = WorkflowReconciler(
         workflows=plane.workflow,
         engine=engine,
         boot_id=THIS_BOOT,
-        now=lambda: later,
+        now=lambda: clock[0],
     )
     _, phase, task = _running_phase_with_task(plane, project)
     plane.workflow.claim_task(
@@ -340,6 +328,9 @@ def test_the_periodic_sweep_promotes_due_retries(
         next_attempt_at=NOW + timedelta(seconds=2),
     )
 
+    assert reconciler.periodically().promoted_retries == 0, "not due yet"
+    assert _status(plane, phase.id, task.id) == "waiting_retry"
+    clock[0] += timedelta(seconds=10)
     report = reconciler.periodically()
 
     assert report.promoted_retries == 1
@@ -364,25 +355,6 @@ def test_the_periodic_sweep_never_interrupts_a_live_attempt(
 
     assert report.interrupted_tasks == 0
     assert _status(plane, phase.id, task.id) == "running"
-
-
-def test_a_retry_that_is_not_yet_due_stays_waiting(
-    plane: SqliteControlPlane, reconciler: WorkflowReconciler, project: str
-) -> None:
-    _, phase, task = _running_phase_with_task(plane, project)
-    plane.workflow.claim_task(
-        task.id, attempt_id=str(uuid4()), token="t", boot_id=THIS_BOOT, now=NOW
-    )
-    plane.workflow.complete_task(
-        task.id,
-        status="waiting_retry",
-        token="t",
-        now=NOW,
-        next_attempt_at=NOW + timedelta(minutes=5),
-    )
-
-    assert reconciler.periodically().promoted_retries == 0
-    assert _status(plane, phase.id, task.id) == "waiting_retry"
 
 
 def test_a_clean_startup_reports_nothing(

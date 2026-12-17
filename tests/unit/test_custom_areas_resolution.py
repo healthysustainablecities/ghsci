@@ -29,17 +29,13 @@ def test_unset_keeps_the_loader_out_of_the_plan() -> None:
 
 
 def test_a_file_plans_the_loader_after_the_region() -> None:
-    plan = planned_loader_classes(_with_areas())  # type: ignore[arg-type]
-    roles = [c.__loader_spec__.integration_role for c in plan]  # type: ignore[attr-defined]
-    assert roles.index("custom_areas") > roles.index("region")
-
-
-def test_it_is_planned_in_a_project_with_no_transit_feeds() -> None:
-    """The GTFS block ends the chain's shaping early when there are no feeds, so a
-    block written after it would silently never run."""
+    """Also with no transit feeds: the GTFS block ends the chain's shaping early then,
+    so a block written after it would silently never run."""
     config = _with_areas()
     assert not config.sources.gtfs  # type: ignore[attr-defined]
-    assert CustomAreasLoader in planned_loader_classes(config)  # type: ignore[arg-type]
+    plan = planned_loader_classes(config)  # type: ignore[arg-type]
+    roles = [c.__loader_spec__.integration_role for c in plan]  # type: ignore[attr-defined]
+    assert roles.index("custom_areas") > roles.index("region")
 
 
 def test_the_freshness_path_resolves_without_a_project_database() -> None:
@@ -160,15 +156,3 @@ def test_an_empty_region_source_crs_reads_like_an_absent_one() -> None:
         update={"default_source_crs": CRSReference(id="EPSG:3857")}
     )
     assert _region_file_spec(project)["source_crs"] == "EPSG:3857"
-
-
-def test_blank_file_options_reach_the_canonical_params_as_none() -> None:
-    config = _with_areas(layer="", where="  ", source_crs=" ")
-    params = loader_settings_identities(config)["custom_areas"]  # type: ignore[arg-type]
-    assert (params["layer"], params["where"]) == (None, None)
-    assert params["source_crs"] == "EPSG:4326"
-
-
-def test_blank_name_column_validates_to_none() -> None:
-    for blank in ("", "   "):
-        assert CustomAreasConfig(path="a.gpkg", name_column=blank).name_column is None

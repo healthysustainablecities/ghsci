@@ -29,7 +29,6 @@ from ghsci.cache.maintenance import (
     enforce_shared_cache_budget,
     prune_stale_project_artifacts,
 )
-from ghsci.cache.sources import source_catalog_for
 from ghsci.domain import SourceUpdateMode
 from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.loaders.builtins import osm as osm_module
@@ -39,12 +38,13 @@ from ghsci.loaders.builtins.osm import (
     OsmLoader,
     OsmUpstreamValidator,
 )
+from ghsci.loaders.builtins.osm import _resolve_auto_extract as _REAL_RESOLVE
 from ghsci.loaders.builtins.osm_assets import (
     PREPARED_OSM_METADATA_KEY,
     PreparedOsmAsset,
 )
 from ghsci.loaders.builtins.region import RegionLoader
-from ghsci.loaders.pins import SourcePinUnavailable, pinned_sources_for
+from ghsci.loaders.pins import SourcePinUnavailable
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from ghsci.storage.sqlite._serde import to_timestamp_text
 from ghsci.storage.sqlite.backend import SqliteControlPlane
@@ -162,7 +162,11 @@ def pinned_project(
     plane = SqliteControlPlane(catalog_path)
     with duckdb_backend(tmp_path / "db") as db:
 
-        def new_project(codename: str) -> dict[str, Any]:
+        def new_project(
+            codename: str,
+            aoi: tuple[float, float, float, float] = _AOI,
+            osm_params: dict[str, Any] | None = None,
+        ) -> dict[str, Any]:
             """A project registered with the region and OSM sources, sharing
             the cache and the control plane with every other one."""
             project_id = ProjectId(uuid4())
@@ -225,15 +229,16 @@ def pinned_project(
                     sources=sources,
                     params_by_role={
                         "region": {
-                            "bounds": {"bbox": _AOI},
+                            "bounds": {"bbox": aoi},
                             "feature_type_id": str(region_ftype.id),
                         },
-                        "osm": {"aoi_bbox": _AOI},
+                        "osm": {"aoi_bbox": aoi, **(osm_params or {})},
                     },
                 )
 
             return {
                 "run": run,
+                "backend": backend,
                 "project_id": project_id,
                 "artifact_root": artifact_root,
             }
@@ -320,30 +325,6 @@ def test_a_pinned_project_reruns_from_its_clip_after_the_extract_is_evicted(
     assert pin is not None and pin.content_sha256 == monday_sha256
 
 
-def test_with_nothing_of_the_pinned_extract_left_the_pin_is_unavailable(
-    pinned_project: dict[str, Any],
-) -> None:
-    project, provider = pinned_project, pinned_project["provider"]
-    project["run"]()
-    _evict_the_extract(project)
-    # Past the project's retention too: its clip and parse are gone as well.
-    prune_stale_project_artifacts(
-        project["artifact_root"],
-        project["plane"].cache_catalog,
-        accessed_before=datetime.now(UTC) + timedelta(hours=1),
-    )
-    provider.publish(b"Tuesday's extract")
-
-    with pytest.raises(SourcePinUnavailable) as caught:
-        project["run"]()
-
-    assert caught.value.error_code == "source_pin_unavailable"
-    assert caught.value.dataset == "OpenStreetMap extract"
-    assert provider.md5 in str(caught.value)
-    # Tuesday's bytes never land under Monday's key.
-    assert list(project["cache_dir"].rglob("*.osm.pbf")) == []
-
-
 def test_a_pin_the_backfill_could_not_fill_reruns_from_its_clip(
     pinned_project: dict[str, Any],
 ) -> None:
@@ -417,55 +398,6 @@ def test_another_projects_update_does_not_move_this_project(
     assert pin is not None and pin.content_sha256 == project["monday_sha256"]
 
 
-def test_prefetch_downloads_the_pinned_extract_not_the_newer_one(
-    pinned_project: dict[str, Any], tmp_path: Path
-) -> None:
-    project, provider = pinned_project, pinned_project["provider"]
-    project["run"]()
-    tuesday = tmp_path / "tuesday" / "monaco-latest.osm.pbf"
-    _write_tuesday(tuesday)
-    provider.publish(tuesday.read_bytes())
-    project["new_project"]("other")["run"]("check_for_updates")
-    downloads = provider.downloads
-    params = {"aoi_bbox": _AOI}
-    catalog = source_catalog_for(str(project["catalog_path"].resolve()))
-
-    pinned = pinned_sources_for(
-        catalog=catalog,
-        project_id=str(project["project_id"]),
-        loader_role="osm",
-        selectors=OsmLoader.source_selector(params),
-        mode="use_available",
-    )
-    landed: list[Any] = []
-    real_land = osm_module._land_osm_extract
-
-    def recording_land(resolved: Any, **kwargs: Any) -> Any:
-        landed.append(resolved)
-        return real_land(resolved, **kwargs)
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(osm_module, "_land_osm_extract", recording_land)
-        OsmLoader.prefetch_source(
-            params,
-            {},
-            cache_dir=project["cache_dir"],
-            cache_catalog_path=project["catalog_path"],
-            cache_enabled=True,
-            pinned=pinned,
-        )
-
-    # Monday's extract, still cached: landed as a hit, nothing downloaded.
-    assert [r.identity_sha256 for r in landed] == [pinned[""].identity_sha256]
-    assert (
-        landed[0].validator_value
-        == hashlib.md5(  # noqa: S324
-            (tmp_path / "monday" / "monaco-latest.osm.pbf").read_bytes()
-        ).hexdigest()
-    )
-    assert provider.downloads == downloads
-
-
 def test_the_orchestrators_download_step_hands_prefetch_the_pin(
     pinned_project: dict[str, Any], tmp_path: Path
 ) -> None:
@@ -529,7 +461,10 @@ def test_the_orchestrators_download_step_hands_prefetch_the_pin(
 
     assert outcome == "succeeded"
     assert pin is not None
+    # Monday's extract, still cached: landed as a hit, nothing downloaded.
     assert [r.identity_sha256 for r in landed] == [pin.identity_sha256]
+    monday = (tmp_path / "monday" / "monaco-latest.osm.pbf").read_bytes()
+    assert landed[0].validator_value == hashlib.md5(monday).hexdigest()  # noqa: S324
     assert provider.downloads == downloads
 
 
@@ -575,6 +510,9 @@ def test_after_clear_downloads_osm_reruns_from_its_clip_or_fails_closed(
     with pytest.raises(SourcePinUnavailable) as caught:
         project["run"]()
     assert caught.value.error_code == "source_pin_unavailable"
+    assert caught.value.dataset == "OpenStreetMap extract"
+    assert provider.md5 in str(caught.value)
+    # Tuesday's bytes never land under Monday's key.
     assert list(project["cache_dir"].rglob("*.osm.pbf")) == []
 
 
@@ -604,3 +542,185 @@ def test_a_new_project_after_clear_downloads_resolves_its_extract_afresh(
     # Monday's project still reads its clip.
     again = project["run"]()["osm"]
     assert again.raw_asset.content_sha256 == project["monday_sha256"]
+
+
+# --- Reuse of a recent cached extract by a nearby project -------------------
+#
+# A second project whose AOI resolves to the same extract (Chivasso, then a
+# town next to it: both Geofabrik nord-ovest) used to download the whole region
+# again, because Geofabrik republishes it daily and the cache key carries the
+# MD5. Within ``reuse_cached_extract_max_age_days`` it now reads the snapshot
+# already on disk. These tests drive the REAL ``_resolve_auto_extract`` (only
+# osmfinder's index and the provider are faked), so the coverage gates and the
+# reuse rule run exactly as in production.
+
+_NEARBY_AOI = (7.405, 43.705, 7.455, 43.765)  # differs from _AOI, same extract
+
+
+@pytest.fixture
+def real_resolver(
+    pinned_project: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> dict[str, Any]:
+    from types import SimpleNamespace
+
+    import osmfinder
+    import shapely.geometry
+
+    monkeypatch.setattr(osm_module, "_resolve_auto_extract", _REAL_RESOLVE)
+    extract = SimpleNamespace(
+        id="Geofabrik_monaco",
+        url=_URL,
+        geometry=shapely.geometry.box(7.0, 43.0, 8.0, 44.0),
+    )
+    monkeypatch.setattr(
+        osmfinder,
+        "find_extracts_by_geometry",
+        lambda *_a, **_k: SimpleNamespace(extracts=[extract]),
+    )
+    return pinned_project
+
+
+def _pin(project: dict[str, Any], other: dict[str, Any]) -> Any:
+    return project["plane"].cache_catalog.get_project_source(
+        str(other["project_id"]), "osm"
+    )
+
+
+def _publish_tuesday(project: dict[str, Any], tmp_path: Path) -> str:
+    tuesday = tmp_path / "tuesday" / "monaco-latest.osm.pbf"
+    _write_tuesday(tuesday)
+    project["provider"].publish(tuesday.read_bytes())
+    return hashlib.sha256(tuesday.read_bytes()).hexdigest()
+
+
+def _age_cached_extracts(project: dict[str, Any], days: float) -> None:
+    con = project["plane"]._con  # noqa: SLF001 - backdate the download
+    when = to_timestamp_text(datetime.now(UTC) - timedelta(days=days))
+    with atomic(con):
+        con.execute(
+            "UPDATE cache_artifact_generations SET created_at = ? "
+            "WHERE generation_id IN (SELECT active_generation_id FROM "
+            "cache_artifacts WHERE artifact_kind = 'osm_source_pbf')",
+            (when,),
+        )
+
+
+def test_a_nearby_project_reuses_a_recent_cached_extract(
+    real_resolver: dict[str, Any], tmp_path: Path
+) -> None:
+    project, provider = real_resolver, real_resolver["provider"]
+    project["run"]()
+    assert provider.downloads == 1
+    _publish_tuesday(project, tmp_path)
+    _age_cached_extracts(project, days=14)
+
+    nearby = project["new_project"]("nearby", aoi=_NEARBY_AOI)
+    result = nearby["run"]()["osm"]
+
+    assert provider.downloads == 1
+    assert result.raw_asset.content_sha256 == project["monday_sha256"]
+    first_pin, nearby_pin = _pin(project, project), _pin(project, nearby)
+    assert nearby_pin.identity_sha256 == first_pin.identity_sha256
+    assert nearby_pin.content_sha256 == project["monday_sha256"]
+    # Its clip is cut to its own AOI, not the first project's.
+    clip = PreparedOsmAsset.model_validate(
+        result.standardized_asset.metadata_json[PREPARED_OSM_METADATA_KEY]
+    )
+    assert tuple(clip.requested_bounds) == _NEARBY_AOI
+    # A rerun stays on the same snapshot with no network; so does prefetch.
+    again = nearby["run"]()["osm"]
+    assert again.ingestion_run_id == result.ingestion_run_id
+    OsmLoader.prefetch_source(
+        {"aoi_bbox": _NEARBY_AOI},
+        {},
+        cache_dir=project["cache_dir"],
+        cache_catalog_path=project["catalog_path"],
+        cache_enabled=True,
+        pinned={},
+    )
+    assert provider.downloads == 1
+    # The project can still see that a newer snapshot exists.
+    assert OsmLoader.source_changed(
+        nearby_pin,
+        cache_catalog_path=project["catalog_path"],
+        cache_enabled=True,
+    )
+
+
+def test_a_cached_extract_older_than_the_limit_is_not_reused(
+    real_resolver: dict[str, Any], tmp_path: Path
+) -> None:
+    project, provider = real_resolver, real_resolver["provider"]
+    project["run"]()
+    tuesday_sha256 = _publish_tuesday(project, tmp_path)
+    _age_cached_extracts(project, days=16)
+
+    nearby = project["new_project"]("nearby", aoi=_NEARBY_AOI)
+    result = nearby["run"]()["osm"]
+
+    assert provider.downloads == 2
+    assert result.raw_asset.content_sha256 == tuesday_sha256
+    assert _pin(project, nearby).content_sha256 == tuesday_sha256
+
+
+@pytest.mark.parametrize(
+    ("osm_params", "mode"),
+    [
+        ({"reuse_cached_extract_max_age_days": 0}, "use_available"),
+        ({"reuse_cached_extract_max_age_days": 3}, "use_available"),
+        ({}, "check_for_updates"),
+        ({}, "force_redownload"),
+    ],
+)
+def test_reuse_is_off_when_disabled_too_young_or_updating(
+    real_resolver: dict[str, Any],
+    tmp_path: Path,
+    osm_params: dict[str, Any],
+    mode: SourceUpdateMode,
+) -> None:
+    project, provider = real_resolver, real_resolver["provider"]
+    project["run"]()
+    tuesday_sha256 = _publish_tuesday(project, tmp_path)
+    _age_cached_extracts(project, days=5)
+
+    nearby = project["new_project"]("nearby", aoi=_NEARBY_AOI, osm_params=osm_params)
+    result = nearby["run"](mode)["osm"]
+
+    assert provider.downloads == 2
+    assert result.raw_asset.content_sha256 == tuesday_sha256
+
+
+def test_an_unpinned_cached_extract_is_not_reused(
+    real_resolver: dict[str, Any], tmp_path: Path
+) -> None:
+    """Only bytes a pin keeps are reused: an unpinned download can be evicted
+    before the fetch, when the provider no longer serves that snapshot."""
+    project, provider = real_resolver, real_resolver["provider"]
+    project["run"]()
+    project["plane"].cache_catalog.drop_project_source(
+        str(project["project_id"]), "osm", ""
+    )
+    assert project["plane"].cache_catalog.list_retained_artifacts() == []
+    tuesday_sha256 = _publish_tuesday(project, tmp_path)
+
+    nearby = project["new_project"]("nearby", aoi=_NEARBY_AOI)
+    result = nearby["run"]()["osm"]
+
+    assert provider.downloads == 2
+    assert result.raw_asset.content_sha256 == tuesday_sha256
+
+
+def test_a_damaged_cached_extract_is_not_reused(
+    real_resolver: dict[str, Any], tmp_path: Path
+) -> None:
+    project, provider = real_resolver, real_resolver["provider"]
+    project["run"]()
+    for pbf in project["cache_dir"].rglob("monaco-latest.osm.pbf"):
+        pbf.write_bytes(b"damaged")
+    tuesday_sha256 = _publish_tuesday(project, tmp_path)
+
+    nearby = project["new_project"]("nearby", aoi=_NEARBY_AOI)
+    result = nearby["run"]()["osm"]
+
+    assert provider.downloads == 2
+    assert result.raw_asset.content_sha256 == tuesday_sha256

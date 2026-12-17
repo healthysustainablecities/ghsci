@@ -265,6 +265,9 @@ def test_columnar_changed_reapply_replaces_only_changed_identity(
         reapply=True,
         change_first=True,
     )
+    # The per-batch dependent retirement is scoped to the features the batch itself
+    # retired: the full-sweep audit must find NOTHING left to retire.
+    assert extra["audit_orphans"] == (0, 0)
     ids_after = {row.source_record_ref: str(row.id) for row in rows}
     changed_ref = extra["changed_ref"]
 
@@ -417,23 +420,6 @@ def test_columnar_relationship_cycle_check_pairs_each_edge(
         )
 
         backend.apply_curated_write_batch(chain)
-
-
-def test_scoped_sweeps_leave_zero_orphans(backend_kind: str, tmp_path: Path) -> None:
-    """The per-batch dependent retirement is scoped to the features the batch
-    itself retired (cost follows the batch, not project history). The
-    invariant that keeps that safe: after a changed re-apply — branch-3
-    retirement plus orphan retirement both exercised — the full-sweep audit
-    finds NOTHING left to retire, on both engines."""
-    _, _, extra = _run(
-        backend_kind,
-        tmp_path,
-        "zeroorphan",
-        columnar=True,
-        reapply=True,
-        change_first=True,
-    )
-    assert extra["audit_orphans"] == (0, 0)
 
 
 def test_copy_and_unnest_write_paths_agree(backend_kind: str, tmp_path: Path) -> None:

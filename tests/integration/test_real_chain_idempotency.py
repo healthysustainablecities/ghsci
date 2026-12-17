@@ -110,24 +110,24 @@ def _run_variation(
 
 
 @pytest.mark.integration
-def test_changed_loader_params_create_distinct_ingestion_runs(
+def test_changed_bytes_or_params_create_distinct_ingestion_runs(
     backends: tuple[Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
-    """Regression (Codex M6 adversarial review): the deterministic
-    idempotency key must include validated loader params / source bytes
-    so a second apply with a byte-distinct raster (or a different bbox)
-    creates fresh ingestion_run rows instead of silently reusing the
-    prior succeeded ones (which would leave lineage rows claiming the
-    new run used old logical inputs)."""
+    """Regressions (Codex M6 adversarial review, and #3): the deterministic
+    idempotency key must include validated loader params and the SHA-256 of
+    the source's current bytes, so a second apply after the raster is
+    REWRITTEN at the same path (or with a different bbox) creates fresh
+    ingestion_run rows instead of silently reusing the prior succeeded ones
+    (which would leave lineage rows claiming the new run used old inputs)."""
     project_backend, project_id = backends
     seeded = seed_real_chain_backend(project_backend)
 
-    # Both rasters cover 0.4 deg: the 3rd apply widens the region to that, and a region
+    # The raster covers 0.4 deg: the 3rd apply widens the region to that, and a region
     # past the raster is refused (the grid would be a short count). Same bytes, so the
     # only thing that changes there is the upstream region.
     big = {"shape": (4, 4), "origin": (0.0, 0.4), "pixel": 0.1}
-    raster_a = write_population_raster(tmp_path / "pop_a.tif", base=100.0, **big)
-    raster_b = write_population_raster(tmp_path / "pop_b.tif", base=9999.0, **big)
+    raster = write_population_raster(tmp_path / "pop.tif", base=100.0, **big)
+    original = raster.read_bytes()
     bbox = (0.0, 0.0, 0.2, 0.2)
 
     a = _run_variation(
@@ -135,22 +135,23 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
         project_id,
         seeded,
         plane=plane,
-        raster_path=raster_a,
+        raster_path=raster,
         bbox=bbox,
         scratch_dir=tmp_path / "scratch_a",
     )
     assert a.status == "succeeded"
     a_ids = _ingestion_ids(plane, a.id)
 
-    # 2nd apply: byte-distinct raster at a different path → raster_grid
-    # loader's idempotency key (params + source bytes) must differ → a
-    # fresh ingestion_run. region params are unchanged.
+    # 2nd apply: the same path with other bytes → raster_grid's
+    # source_fingerprint, and so its idempotency key, must differ → a fresh
+    # ingestion_run. region params are unchanged.
+    write_population_raster(raster, base=9999.0, **big)
     b = _run_variation(
         project_backend,
         project_id,
         seeded,
         plane=plane,
-        raster_path=raster_b,
+        raster_path=raster,
         bbox=bbox,
         scratch_dir=tmp_path / "scratch_b",
     )
@@ -160,7 +161,8 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
     pop_a = next(v for k, v in a_ids.items() if "raster_grid" in k)
     pop_b = next(v for k, v in b_ids.items() if "raster_grid" in k)
     assert pop_a != pop_b, (
-        "raster_grid loader reused prior ingestion_run despite changed raster"
+        "raster_grid loader reused prior ingestion_run despite changed raster "
+        "bytes at the same source_path"
     )
 
     # region params unchanged across a and b → same ingestion_run reused.
@@ -170,16 +172,17 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
         "region loader created a fresh ingestion_run despite unchanged params"
     )
 
-    # 3rd apply: change bbox → region loader's params change → fresh
+    # 3rd apply: the first bytes again, change bbox → region loader's params change → fresh
     # ingestion_run for region. Upstream change must propagate, so
     # raster_grid's key (which folds the upstream ingestion_run_id) also
     # changes.
+    raster.write_bytes(original)
     c = _run_variation(
         project_backend,
         project_id,
         seeded,
         plane=plane,
-        raster_path=raster_a,
+        raster_path=raster,
         bbox=(0.0, 0.0, 0.4, 0.4),
         scratch_dir=tmp_path / "scratch_c",
     )
@@ -198,130 +201,17 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
 
 
 @pytest.mark.integration
-def test_changed_bytes_at_same_path_create_distinct_ingestion_runs(
-    backends: tuple[Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
-) -> None:
-    """Regression (Codex M6 review #3): if the file at ``source_path``
-    is REWRITTEN between applies (same path, different bytes), the
-    RasterGridLoader's ``source_fingerprint`` must extend the
-    idempotency key with the SHA-256 of the file's current contents.
-    Without that, the second apply collides on the prior key, reuses
-    the succeeded ingestion_run, and writes canonical rows under stale
-    lineage."""
-    project_backend, project_id = backends
-    seeded = seed_real_chain_backend(project_backend)
-
-    raster = tmp_path / "pop.tif"
-    write_population_raster(raster, base=100.0)
-    bbox = (0.0, 0.0, 0.2, 0.2)
-
-    a = _run_variation(
-        project_backend,
-        project_id,
-        seeded,
-        plane=plane,
-        raster_path=raster,
-        bbox=bbox,
-        scratch_dir=tmp_path / "scratch_a",
-    )
-    assert a.status == "succeeded"
-    a_ids = _ingestion_ids(plane, a.id)
-
-    # Rewrite the SAME path with byte-distinct contents.
-    write_population_raster(raster, base=9999.0)
-    b = _run_variation(
-        project_backend,
-        project_id,
-        seeded,
-        plane=plane,
-        raster_path=raster,
-        bbox=bbox,
-        scratch_dir=tmp_path / "scratch_b",
-    )
-    assert b.status == "succeeded"
-    b_ids = _ingestion_ids(plane, b.id)
-
-    pop_a = next(v for k, v in a_ids.items() if "raster_grid" in k)
-    pop_b = next(v for k, v in b_ids.items() if "raster_grid" in k)
-    assert pop_a != pop_b, (
-        "RasterGridLoader reused prior ingestion_run despite changed raster "
-        "bytes at the same source_path — source_fingerprint not in the "
-        "idempotency key"
-    )
-
-
-@pytest.mark.integration
-def test_re_apply_preserves_feature_ids_for_scenario_stability(
-    backends: tuple[Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
-) -> None:
-    """Regression (Codex M6 review #28): re-applying the same config
-    used to generate fresh ``feature_id`` values for every cell,
-    breaking scenarios that reference baseline features by
-    ``target_feature_id``. The fix: loaders that pre-allocate ids use
-    ``uuid5`` over the identity tuple so the SAME logical row keeps the
-    SAME id across applies, and ``bulk_insert_features`` no-ops when an
-    existing current row already matches."""
-    project_backend, project_id = backends
-    seeded = seed_real_chain_backend(project_backend)
-
-    raster = write_population_raster(tmp_path / "pop.tif", base=1.0)
-    bbox = (0.0, 0.0, 0.2, 0.2)
-
-    a = _run_variation(
-        project_backend,
-        project_id,
-        seeded,
-        plane=plane,
-        raster_path=raster,
-        bbox=bbox,
-        scratch_dir=tmp_path / "scratch_a",
-    )
-    assert a.status == "succeeded"
-    cells_a = project_backend.feature.list_current_features(
-        feature_type_slug="grid_cell"
-    )
-    ids_a = {c.id for c in cells_a}
-    assert len(ids_a) == 4
-
-    b = _run_variation(
-        project_backend,
-        project_id,
-        seeded,
-        plane=plane,
-        raster_path=raster,
-        bbox=bbox,
-        scratch_dir=tmp_path / "scratch_b",
-    )
-    assert b.status == "succeeded"
-    ids_b = {
-        c.id
-        for c in project_backend.feature.list_current_features(
-            feature_type_slug="grid_cell"
-        )
-    }
-
-    assert ids_b == ids_a, (
-        "re-apply changed grid_cell feature ids — scenarios pointing at "
-        f"baseline features would break.\nbefore={ids_a}\nafter={ids_b}"
-    )
-
-
-@pytest.mark.integration
 def test_re_apply_reaches_same_end_state_and_reuses_ingestion_runs(
     backends: tuple[Any, ProjectId], plane: SqliteControlPlane, tmp_path: Path
 ) -> None:
-    """Drill (was ``test_re_apply_after_cancellation_reaches_same_end_state``):
-    re-applying the same config reaches the same terminal succeeded end
-    state — same region + grid cells — and the loaders' deterministic
-    idempotency keys reuse the prior succeeded ingestion_run rows.
+    """Re-applying the same config reaches the same succeeded end state, and the
+    loaders' deterministic idempotency keys reuse the prior ingestion_run rows.
 
-    SIMPLIFICATION (mandatory-OSM conversion): the original drove a
-    mid-run cancellation through the HTTP layer + event bus before
-    re-applying. Faithfully reproducing cancellation through the direct
-    Orchestrator is brittle, so this preserves the *end-state* intent —
-    re-run identical inputs, assert same end state (1 region + 4 cells,
-    succeeded) and reused ingestion runs — without simulating the cancel
-    step. The orphaned-run reconciliation path is covered separately by
+    The same cells, by id: a re-apply used to generate a fresh ``feature_id``
+    for every cell, breaking scenarios that reference baseline features by
+    ``target_feature_id`` (Codex M6 review #28). Loaders now use ``uuid5`` over
+    the identity tuple, and ``bulk_insert_features`` no-ops when a current row
+    already matches. Orphaned-run reconciliation is in
     ``tests/e2e/test_resume_drill.py``."""
     project_backend, project_id = backends
     seeded = seed_real_chain_backend(project_backend)
@@ -346,7 +236,8 @@ def test_re_apply_reaches_same_end_state_and_reuses_ingestion_runs(
     cells_first = project_backend.feature.list_current_features(
         feature_type_slug="grid_cell"
     )
-    assert len(cells_first) == 4
+    ids_first = {cell.id for cell in cells_first}
+    assert len(ids_first) == 4
     first_ids = _ingestion_ids(plane, first.id)
 
     # Re-apply identical inputs → same terminal state, deterministic
@@ -365,11 +256,15 @@ def test_re_apply_reaches_same_end_state_and_reuses_ingestion_runs(
         len(project_backend.feature.list_current_features(feature_type_slug="region"))
         == 1
     )
-    assert (
-        len(
-            project_backend.feature.list_current_features(feature_type_slug="grid_cell")
+    ids_second = {
+        cell.id
+        for cell in project_backend.feature.list_current_features(
+            feature_type_slug="grid_cell"
         )
-        == 4
+    }
+    assert ids_second == ids_first, (
+        "re-apply changed grid_cell feature ids — scenarios pointing at "
+        f"baseline features would break.\nbefore={ids_first}\nafter={ids_second}"
     )
     second_ids = _ingestion_ids(plane, second.id)
 

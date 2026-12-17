@@ -14,6 +14,8 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+import shapely
+import shapely.wkb
 
 from ghsci.loaders.builtins.poi import PoiLoader, PoiLoaderParams
 from ghsci.loaders.result import LoaderRunResult
@@ -194,15 +196,9 @@ def _make_osm_upstream(parquet_path: Path) -> LoaderRunResult:
     )
 
 
-@pytest.mark.contract
-def test_poi_loader_derives_categorized_features_from_synthetic_parquet(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    backend, project_id = project_backend
-
-    parquet_path = tmp_path / "osm.parquet"
-    _make_synthetic_osm_parquet(parquet_path)
-
+def _derive(
+    backend: Any, project_id: ProjectId, parquet_path: Path, tmp_path: Path
+) -> CuratedWriteBatch:
     region_upstream = _make_region_upstream(backend)
     osm_upstream = _make_osm_upstream(parquet_path)
 
@@ -223,7 +219,19 @@ def test_poi_loader_derives_categorized_features_from_synthetic_parquet(
         started_at=datetime.now(UTC),
     )
 
-    batch = PoiLoader().derive(ctx, {"region": region_upstream, "osm": osm_upstream})
+    return PoiLoader().derive(ctx, {"region": region_upstream, "osm": osm_upstream})
+
+
+@pytest.mark.contract
+def test_poi_loader_derives_categorized_points_and_round_trips(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    backend, project_id = project_backend
+
+    parquet_path = tmp_path / "osm.parquet"
+    _make_synthetic_osm_parquet(parquet_path)
+
+    batch = _derive(backend, project_id, parquet_path, tmp_path)
 
     # Expected POIs (after dedup):
     # - 1 cafe (node/1)
@@ -231,6 +239,7 @@ def test_poi_loader_derives_categorized_features_from_synthetic_parquet(
     # - 1 pt_any (node/4 — bus stop)
     # - 1 pub (node/6)
     # = 4 POI features. residential road is unmatched.
+    assert len(batch.features) == 4
     by_category = {f.attributes_json["category_id"]: f for f in batch.features}
     assert set(by_category.keys()) == {
         "cafe",
@@ -252,108 +261,24 @@ def test_poi_loader_derives_categorized_features_from_synthetic_parquet(
     assert cafe.attributes_json["quality_flags"]["has_name"] is True
     assert cafe.attributes_json["quality_flags"]["has_address"] is False
 
+    # The POI feature_type is geometry_family=point (codex slice-3 review #1,
+    # HIGH): polygon ways (the supermarket) are normalized to a point too.
+    for feat in batch.features:
+        geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+        assert isinstance(geom, shapely.Point), (
+            f"{feat.attributes_json['category_id']} emitted as {geom.geom_type}; "
+            "PoiLoader must normalize via ST_PointOnSurface."
+        )
 
-@pytest.mark.contract
-def test_poi_loader_round_trips_through_backend(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    """The CuratedWriteBatch from PoiLoader.derive flows through
-    backend.apply_curated_write_batch and lands in curated.feature
-    queryable via list_current_features."""
-    backend, project_id = project_backend
-
-    parquet_path = tmp_path / "osm.parquet"
-    _make_synthetic_osm_parquet(parquet_path)
-
-    region_upstream = _make_region_upstream(backend)
-    osm_upstream = _make_osm_upstream(parquet_path)
-    poi_ftype, poi_source = _seed_poi_feature_type_and_source(backend)
-
-    ctx = LoaderContext(
-        project_id=project_id,
-        source_id=poi_source.id,
-        ingestion_run_id=ingestion_run(backend),
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        scenario_id=None,
-        raw_dir=tmp_path / "raw",
-        standardized_dir=tmp_path / "std",
-        work_dir=tmp_path / "work",
-        params=PoiLoaderParams(
-            feature_type_id=str(poi_ftype.id),
-        ).model_dump(),
-        started_at=datetime.now(UTC),
-    )
-
-    batch = PoiLoader().derive(ctx, {"region": region_upstream, "osm": osm_upstream})
     applied = backend.apply_curated_write_batch(batch)
     assert len(applied["features"]) == 4
-
     rows = backend.feature.list_current_features(feature_type_slug="poi")
-    assert len(rows) == 4
-    assert {r.attributes_json["category_id"] for r in rows} == {
+    assert sorted(r.attributes_json["category_id"] for r in rows) == [
         "cafe",
         "fresh_food_market",
         "pt_any",
         "pub",
-    }
-
-
-@pytest.mark.contract
-def test_poi_loader_emits_point_wkb_even_for_polygon_sources(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    """Codex slice-3 review #1 (HIGH): the POI feature_type is
-    geometry_family=point, so polygon ways/relations matching a
-    category MUST be normalized to a point. Every emitted feature's
-    geometry_wkb_hex decodes to a shapely Point — no Polygon /
-    MultiPolygon allowed through, regardless of OSM element type."""
-    import shapely.geometry as sg
-    import shapely.wkb as swkb
-
-    backend, project_id = project_backend
-    parquet_path = tmp_path / "osm.parquet"
-    _make_synthetic_osm_parquet(parquet_path)
-
-    region_upstream = _make_region_upstream(backend)
-    osm_upstream = _make_osm_upstream(parquet_path)
-    poi_ftype, poi_source = _seed_poi_feature_type_and_source(backend)
-    ctx = LoaderContext(
-        project_id=project_id,
-        source_id=poi_source.id,
-        ingestion_run_id=ingestion_run(backend),
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        scenario_id=None,
-        raw_dir=tmp_path / "raw",
-        standardized_dir=tmp_path / "std",
-        work_dir=tmp_path / "work",
-        params=PoiLoaderParams(feature_type_id=str(poi_ftype.id)).model_dump(),
-        started_at=datetime.now(UTC),
-    )
-    batch = PoiLoader().derive(ctx, {"region": region_upstream, "osm": osm_upstream})
-
-    # The fresh_food_market POI is sourced from a POLYGON way (way/3)
-    # — verify it lands as a Point.
-    fresh_food = next(
-        f
-        for f in batch.features
-        if f.attributes_json["category_id"] == "fresh_food_market"
-    )
-    assert fresh_food.attributes_json["osm_element_type"] == "way"
-    geom = swkb.loads(bytes.fromhex(fresh_food.geometry_wkb_hex))
-    assert isinstance(geom, sg.Point), (
-        f"polygon source way/3 emitted as {type(geom).__name__}, not Point — "
-        "PoiLoader must normalize via ST_PointOnSurface for the point "
-        "feature_type contract."
-    )
-
-    # Every POI in the batch is a Point — uniform contract, no
-    # downstream consumer needs to branch on geometry kind.
-    for feat in batch.features:
-        g = swkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
-        assert isinstance(g, sg.Point), (
-            f"category={feat.attributes_json['category_id']} emitted as "
-            f"{type(g).__name__}; expected Point for the POI feature_type."
-        )
+    ]
 
 
 @pytest.mark.contract
@@ -391,22 +316,7 @@ def test_poi_loader_keeps_boundary_crossing_polygon_with_centroid_outside(
         )
         con.execute(f"COPY osm_features TO '{parquet_path}' (FORMAT 'parquet')")
 
-    region_upstream = _make_region_upstream(backend)
-    osm_upstream = _make_osm_upstream(parquet_path)
-    poi_ftype, poi_source = _seed_poi_feature_type_and_source(backend)
-    ctx = LoaderContext(
-        project_id=project_id,
-        source_id=poi_source.id,
-        ingestion_run_id=ingestion_run(backend),
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        scenario_id=None,
-        raw_dir=tmp_path / "raw",
-        standardized_dir=tmp_path / "std",
-        work_dir=tmp_path / "work",
-        params=PoiLoaderParams(feature_type_id=str(poi_ftype.id)).model_dump(),
-        started_at=datetime.now(UTC),
-    )
-    batch = PoiLoader().derive(ctx, {"region": region_upstream, "osm": osm_upstream})
+    batch = _derive(backend, project_id, parquet_path, tmp_path)
 
     cats = [f.attributes_json["category_id"] for f in batch.features]
     assert cats == ["fresh_food_market"], (
@@ -421,11 +331,9 @@ def test_poi_loader_keeps_boundary_crossing_polygon_with_centroid_outside(
     # centre (~12.514 lon) — OUTSIDE the AOI east edge (12.51).
     # The clipped variant ST_PointOnSurface(ST_Intersection(geom,
     # aoi)) guarantees the point is inside.
-    import shapely.wkb as swkb
-
-    aoi_geom = swkb.loads(bytes.fromhex(_AOI_WKB_HEX))
+    aoi_geom = shapely.wkb.loads(bytes.fromhex(_AOI_WKB_HEX))
     [poi] = batch.features
-    point = swkb.loads(bytes.fromhex(poi.geometry_wkb_hex))
+    point = shapely.wkb.loads(bytes.fromhex(poi.geometry_wkb_hex))
     assert aoi_geom.intersects(point), (
         f"emitted POI point at {point.wkt} falls OUTSIDE the AOI. "
         "PoiLoader must compute the representative point from "

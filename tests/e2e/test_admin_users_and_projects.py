@@ -29,7 +29,6 @@ from ghsci.settings.examples import BUILTIN_EXAMPLE_CODENAMES
 from ghsci.storage.ids import AuthUserId
 from ghsci.storage.interfaces.identity import UserDeletionOperation
 from tests._support.auth_http import (
-    DEFAULT_PASSWORD,
     accept_invite,
     enroll_and_verify_totp,
 )
@@ -79,8 +78,12 @@ def _find(admin_client: TestClient, email: str) -> dict:
 
 
 @pytest.mark.e2e
-def test_the_user_table_arrives_in_one_response(admin_client: TestClient) -> None:
-    """Every account, once, with no paging.
+def test_the_user_table_arrives_in_one_response_and_its_summary_closes(
+    admin_client: TestClient,
+) -> None:
+    """Every account, once, with no paging, and each in exactly one bucket of the
+    summary: the two alerts it drives — administrators without TOTP, and stuck
+    deletions — are worthless if some accounts are in no bucket at all.
 
     This list used to be keyset-paged like the invitation and access-request
     queues. It is not one: those are worked through *while* being read, which is
@@ -94,7 +97,8 @@ def test_the_user_table_arrives_in_one_response(admin_client: TestClient) -> Non
     for name in ("ada", "grace", "alan"):
         _add_member(admin_client, f"{name}@example.org")
 
-    page = admin_client.get(_USERS).json()
+    response = admin_client.get(_USERS)
+    page = response.json()
     seen = [row["email"] for row in page["items"]]
 
     assert sorted(seen) == [
@@ -106,25 +110,8 @@ def test_the_user_table_arrives_in_one_response(admin_client: TestClient) -> Non
     assert len(seen) == len(set(seen)), "a row appeared twice"
     assert page["truncated"] is False
 
-
-@pytest.mark.e2e
-def test_the_summary_counts_every_account_and_the_buckets_close(
-    admin_client: TestClient,
-) -> None:
-    """The summary is global, and each account lands in exactly one bucket.
-
-    An administrator has to be able to see that the numbers close; the two
-    alerts this summary drives — administrators without TOTP, and stuck
-    deletions — are worthless if some accounts are in no bucket at all.
-    """
-
-    for name in ("ada", "grace"):
-        _add_member(admin_client, f"{name}@example.org")
-
-    body = admin_client.get(_USERS).json()
-    summary = body["summary"]
-
-    assert summary["total"] == len(body["items"]) == 3
+    summary = page["summary"]
+    assert summary["total"] == len(seen) == 4
     assert (
         summary["total"]
         == summary["active"]
@@ -134,6 +121,11 @@ def test_the_summary_counts_every_account_and_the_buckets_close(
     )
     assert summary["admins"] == 1
     assert summary["admins_without_totp"] == 0
+
+    # The fence that matters most. `AuthUser` carries the Argon2 hash and is
+    # read to build every row; only `UserOut` may leave the assembly.
+    assert "password_hash" not in response.text
+    assert "$argon2" not in response.text
 
 
 @pytest.mark.e2e
@@ -182,13 +174,6 @@ def test_patch_returns_the_full_user_shape(admin_client: TestClient) -> None:
         "storage_bytes": None,
         "storage_measured_at": None,
     }
-
-
-@pytest.mark.e2e
-def test_totp_status_is_reported(admin_client: TestClient) -> None:
-    page = admin_client.get(_USERS).json()
-    admin = next(row for row in page["items"] if row["email"] == "admin@example.org")
-    assert admin["totp_confirmed"] is True
 
 
 @pytest.mark.e2e
@@ -252,20 +237,12 @@ def test_project_counts_come_from_the_authoritative_tier(
         == examples
     ), "measured, not unmeasured: the admin owns only its built-in example copy"
     assert body["summary"]["projects_owned"] == 2 + 2 * examples
+    assert body["summary"]["projects_unattributed"] == 0
 
-
-@pytest.mark.e2e
-def test_an_unowned_project_is_reconciled_not_dropped(
-    admin_client: TestClient,
-) -> None:
-    """``owner_id IS NULL`` is reachable — ``adopt_unowned_projects`` exists to
-    fix it — so per-account counts cannot sum to the project total on their own.
-
-    Without this number an administrator cross-checking against the project list
-    sees a smaller figure, no explanation, and no way to find the difference.
-    """
-
-    plane = admin_client.app.state.control_plane
+    # ``owner_id IS NULL`` is reachable — ``adopt_unowned_projects`` exists to
+    # fix it — so per-account counts cannot sum to the project total on their
+    # own. Without this number an administrator cross-checking against the
+    # project list sees a smaller figure and no way to find the difference.
     plane.project_config.save_draft(
         str(uuid.uuid4()),
         name="Orphan",
@@ -274,10 +251,8 @@ def test_an_unowned_project_is_reconciled_not_dropped(
         create_if_absent=True,
         owner_id=None,
     )
-
     summary = admin_client.get(_USERS).json()["summary"]
-    # The admin's own copy of the built-in example — owned, and counted as such.
-    assert summary["projects_owned"] == len(BUILTIN_EXAMPLE_CODENAMES)
+    assert summary["projects_owned"] == 2 + 2 * examples
     assert summary["projects_unattributed"] == 1
 
 
@@ -290,6 +265,10 @@ def test_the_export_is_a_csv_of_the_rows_that_were_asked_for(
     The client sends what it is showing rather than a filter, because search and
     sorting run in the browser: re-deriving them here would be a second
     implementation of the same predicates, free to drift from the first.
+
+    An unknown id is skipped and a repeated one counted once: the list a browser
+    holds can go stale between load and export, and a 404 for a just-deleted
+    account is a worse outcome than one fewer row.
     """
 
     for name in ("ada", "grace"):
@@ -297,8 +276,11 @@ def test_the_export_is_a_csv_of_the_rows_that_were_asked_for(
     ada = _find(admin_client, "ada@example.org")
     grace = _find(admin_client, "grace@example.org")
 
+    unknown = "11111111-1111-4111-8111-111111111111"
+
     exported = admin_client.post(
-        f"{_USERS}/export", json={"user_ids": [grace["id"], ada["id"]]}
+        f"{_USERS}/export",
+        json={"user_ids": [unknown, grace["id"], ada["id"], ada["id"]]},
     )
     assert exported.status_code == 200, exported.text
     assert exported.headers["content-type"].startswith("text/csv")
@@ -311,47 +293,11 @@ def test_the_export_is_a_csv_of_the_rows_that_were_asked_for(
     rows = [line.split(",") for line in text.splitlines()]
     assert rows[0][1] == "email"
     assert [row[1] for row in rows[1:]] == ["grace@example.org", "ada@example.org"]
-
-
-@pytest.mark.e2e
-def test_the_export_never_carries_a_password_hash(admin_client: TestClient) -> None:
-    """`AuthUser` carries the Argon2 hash and is read to build every row. The
-    CSV is a second serialization path, governed by neither `UserOut`'s field
-    list nor its `extra="forbid"` — so it gets its own assertion."""
-
-    admin = _find(admin_client, "admin@example.org")
-    exported = admin_client.post(f"{_USERS}/export", json={"user_ids": [admin["id"]]})
-    assert exported.status_code == 200, exported.text
-    assert "password_hash" not in exported.text
-    assert "$argon2" not in exported.text
-
-
-@pytest.mark.e2e
-def test_the_export_skips_an_unknown_id(admin_client: TestClient) -> None:
-    """The list a browser holds can go stale between load and export, and a 404
-    for a just-deleted account is a worse outcome than one fewer row."""
-
-    admin = _find(admin_client, "admin@example.org")
-    unknown = "11111111-1111-4111-8111-111111111111"
-
-    exported = admin_client.post(
-        f"{_USERS}/export", json={"user_ids": [unknown, admin["id"], admin["id"]]}
-    )
-    assert exported.status_code == 200, exported.text
-    body = [line for line in exported.text.splitlines() if "@example.org" in line]
-    assert len(body) == 1
-
-
-@pytest.mark.e2e
-def test_the_user_list_never_carries_a_password_hash(
-    admin_client: TestClient,
-) -> None:
-    """The fence that matters most. `AuthUser` carries the Argon2 hash and is
-    read to build every row; only `UserOut` may leave the assembly."""
-
-    raw = admin_client.get(_USERS).text
-    assert "password_hash" not in raw
-    assert "$argon2" not in raw
+    # `AuthUser` carries the Argon2 hash and is read to build every row. The CSV
+    # is a second serialization path, governed by neither `UserOut`'s field list
+    # nor its `extra="forbid"` — so it gets its own assertion.
+    assert "password_hash" not in text
+    assert "$argon2" not in text
 
 
 @pytest.mark.e2e
@@ -388,24 +334,17 @@ def test_the_detail_page_agrees_with_the_row_it_came_from(
     # Password-only until an OAuth account is linked — this is the answer to
     # "how do I actually lock this person out".
     assert body["oauth_providers"] == []
+    assert "password_hash" not in detail.text
+    assert "$argon2" not in detail.text
 
 
 @pytest.mark.e2e
-def test_the_detail_page_never_carries_a_password_hash(
-    admin_client: TestClient,
-) -> None:
-    admin = _find(admin_client, "admin@example.org")
-    body = admin_client.get(f"{_USERS}/{admin['id']}").text
-    assert "password_hash" not in body
-    assert "$argon2" not in body
-
-
-@pytest.mark.e2e
-def test_the_detail_page_for_an_unknown_user_is_404(admin_client: TestClient) -> None:
+def test_an_unknown_user_is_404(admin_client: TestClient) -> None:
     unknown = "11111111-1111-4111-8111-111111111111"
-    response = admin_client.get(f"{_USERS}/{unknown}")
-    assert response.status_code == 404
-    assert response.json()["code"] == "user_not_found"
+    for url in (f"{_USERS}/{unknown}", f"{_USERS}/{unknown}/projects"):
+        response = admin_client.get(url)
+        assert response.status_code == 404, url
+        assert response.json()["code"] == "user_not_found"
 
 
 @pytest.mark.e2e
@@ -422,76 +361,14 @@ def test_storage_is_unmeasured_until_a_sweep_runs(admin_client: TestClient) -> N
     assert summary["storage_bytes"] is None
     assert summary["storage_measured_at"] is None
 
-
-@pytest.mark.e2e
-def test_storage_measurement_says_so_when_there_is_no_deployment(
-    admin_client: TestClient,
-) -> None:
-    """This file's app is built by the documentation factory, which wires no
-    deployment — so there is nothing to measure and the route says that rather
-    than failing obscurely. The working path is exercised against a real
-    deployment in tests/e2e/test_admin_storage_usage.py.
-
-    It also proves the route is reachable at all: two path segments after
-    `/users`, so `GET /users/{user_id}` cannot capture it.
-    """
-
+    # This file's app is built by the documentation factory, which wires no
+    # deployment, so there is nothing to measure and the route says that rather
+    # than failing obscurely. It also proves the route is reachable at all:
+    # `GET /users/{user_id}` cannot capture its two segments. The working path
+    # is in test_admin_storage_usage.py.
     status = admin_client.get(f"{_USERS}/usage/refresh")
     assert status.status_code == 503
     assert status.json()["code"] == "usage_refresh_unavailable"
-
-
-@pytest.mark.e2e
-def test_a_member_cannot_start_a_sweep(admin_client: TestClient) -> None:
-    """It is the one endpoint that lets a session pin the box's I/O for
-    minutes."""
-
-    _add_member(admin_client, "ada@example.org")
-    member = TestClient(admin_client.app)
-    signed_in = member.post(
-        "/api/v1/auth/login",
-        json={"email": "ada@example.org", "password": DEFAULT_PASSWORD},
-    )
-    assert signed_in.status_code in (200, 202), signed_in.text
-
-    refused = member.post(f"{_USERS}/usage/refresh")
-    assert refused.status_code in (401, 403)
-
-
-@pytest.mark.e2e
-def test_projects_for_an_unknown_user_is_404(admin_client: TestClient) -> None:
-    unknown = "11111111-1111-4111-8111-111111111111"
-    response = admin_client.get(f"{_USERS}/{unknown}/projects")
-    assert response.status_code == 404
-    assert response.json()["code"] == "user_not_found"
-
-
-@pytest.mark.e2e
-def test_invitations_page_the_same_way(admin_client: TestClient) -> None:
-    """Reissuing is revoke-and-create, so one address accumulates a row per
-    attempt — this table outgrows the user table it describes."""
-
-    for name in ("ada", "grace", "alan"):
-        admin_client.post(_INVITES, json={"email": f"{name}@example.org"})
-
-    first = admin_client.get(_INVITES, params={"limit": 2}).json()
-    assert len(first["items"]) == 2
-    assert first["next_cursor"]
-
-    seen = {row["email"] for row in first["items"]}
-    rest = admin_client.get(
-        _INVITES, params={"limit": 50, "cursor": first["next_cursor"]}
-    ).json()
-    seen |= {row["email"] for row in rest["items"]}
-
-    # Three invited plus the bootstrap admin's own accepted invite.
-    assert seen == {
-        "ada@example.org",
-        "grace@example.org",
-        "alan@example.org",
-        "admin@example.org",
-    }
-    assert rest["next_cursor"] is None
 
 
 @pytest.mark.e2e

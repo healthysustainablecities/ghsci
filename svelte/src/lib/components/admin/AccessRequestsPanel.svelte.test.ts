@@ -101,6 +101,12 @@ test('the link lands in the shared panel, addressed to the person who asked', as
 			purpose: 'invite'
 		}
 	]);
+
+	// In its own tab: a webmail handler would otherwise navigate this one, and
+	// the list is memory-only, so every issued link on screen would be lost.
+	await expect
+		.element(screen.getByRole('link', { name: 'Open prepared email' }))
+		.toHaveAttribute('target', '_blank');
 });
 
 test('a rejected relay does not report success', async () => {
@@ -139,23 +145,6 @@ test('the token is masked until it is revealed', async () => {
 
 	await screen.getByRole('button', { name: 'Reveal the token' }).click();
 	await expect.element(screen.getByText(/token=fromqueue/)).toBeInTheDocument();
-});
-
-test('the prepared email opens in its own tab, not over this list', async () => {
-	// A `mailto:` usually hands off to an external client, but with a webmail
-	// handler registered — or none — the browser navigates the current tab. This
-	// list is memory-only, so that navigation would discard every issued link on
-	// screen, and none of them can be shown again.
-	const screen = await render(AccessRequestsPanel);
-	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
-
-	await screen.getByRole('button', { name: 'Invite', exact: true }).click();
-	// `rel="noopener"` is not asserted, and not set: `target="_blank"` has
-	// implied it in every browser since 2021, and a `mailto:` opens no document
-	// to hold an opener in the first place.
-	await expect
-		.element(screen.getByRole('link', { name: 'Open prepared email' }))
-		.toHaveAttribute('target', '_blank');
 });
 
 test('Copy works while the token is still masked', async () => {

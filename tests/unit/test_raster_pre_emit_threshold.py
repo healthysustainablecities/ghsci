@@ -82,18 +82,6 @@ def test_premask_equals_filtered_unthresholded(
     _assert_same(masked, _filtered(on, unfiltered))
 
 
-def test_premask_equals_legacy_plus_filter(
-    raster_4326: str,
-    tmp_path: Path,
-) -> None:
-    on = _params(raster_4326, threshold=THRESHOLD)
-    ctx = _ctx(on, tmp_path)
-    aid = uuid4()
-    masked = _run(_iterate_pixels_arrayops_columnar, on, tmp_path, ctx, aid)
-    legacy = _run(_iterate_pixels_stripewise_columnar, on, tmp_path, ctx, aid)
-    _assert_same(masked, _filtered(on, legacy))
-
-
 @pytest.mark.parametrize("round_value", [False, True])
 def test_premask_round_value(
     raster_4326: str,

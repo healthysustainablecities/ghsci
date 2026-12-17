@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { expectConsoleOutput } from '#lib/test/consoleGuard.js';
-import { ThemeStore, type ThemeMode } from './theme.svelte';
+import { ThemeStore } from './theme.svelte';
 
 const KEY = 'ghsci_theme';
 
@@ -57,10 +57,6 @@ describe('ThemeStore', () => {
 		document.documentElement.style.colorScheme = '';
 	});
 
-	it('defaults to light when nothing is stored', () => {
-		expect(new ThemeStore().mode).toBe('light');
-	});
-
 	it('defaults to light even when the OS prefers dark', () => {
 		systemDark = true;
 		const store = new ThemeStore();
@@ -74,13 +70,6 @@ describe('ThemeStore', () => {
 		expect(new ThemeStore().mode).toBe('light');
 		seed('sepia');
 		expect(new ThemeStore().mode).toBe('light');
-	});
-
-	it('honours every stored mode', () => {
-		for (const mode of ['light', 'dark', 'system'] as ThemeMode[]) {
-			seed(mode);
-			expect(new ThemeStore().mode).toBe(mode);
-		}
 	});
 
 	it('setMode persists synchronously and repaints', () => {

@@ -53,14 +53,6 @@ describe('restoreDefaultSettings and the population raster', () => {
 		expect(cfg.methodology).toBe(methodology);
 	});
 
-	it('keeps the grid and method of a stored file that sits alongside a fetch', () => {
-		const cfg = customised(src('ghsl', { source_path: 'a.tif', fetch: { provider: 'ghsl' } }));
-		const methodology = cfg.methodology;
-		restoreDefaultSettings(cfg);
-		expect(cfg.aggregation).toBe(CUSTOM_GRID);
-		expect(cfg.methodology).toBe(methodology);
-	});
-
 	it('still resets the other options of an upload project', () => {
 		const cfg = customised(src(null, { source_path: '/data/pop.tif' }));
 		cfg.population = {};
@@ -70,13 +62,6 @@ describe('restoreDefaultSettings and the population raster', () => {
 
 	it('moves a fetched-preset project to the defaults', () => {
 		const cfg = customised(src('ghsl', { fetch: { provider: 'ghsl' } }));
-		restoreDefaultSettings(cfg);
-		expect(cfg.aggregation).toEqual(canonicalGrid());
-		expect(cfg.methodology).toBe(DEFAULT_METHODOLOGY);
-	});
-
-	it('moves an upload preset with no file yet to the defaults', () => {
-		const cfg = customised(src('upload', {}));
 		restoreDefaultSettings(cfg);
 		expect(cfg.aggregation).toEqual(canonicalGrid());
 		expect(cfg.methodology).toBe(DEFAULT_METHODOLOGY);

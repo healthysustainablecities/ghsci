@@ -95,6 +95,7 @@ def test_the_registered_factory_receives_the_workflow_and_phase(
     """The factory needs both: the phase says what to run, the workflow says
     which project and against which pinned configuration."""
     seen: dict[str, Any] = {}
+    asked: list[str] = []
 
     def factory(**kwargs: Any) -> tuple[Any, Any]:
         seen.update(kwargs)
@@ -104,7 +105,11 @@ def test_the_registered_factory_receives_the_workflow_and_phase(
     import ghsci.workflow.launchers as launchers
 
     monkeypatch.setattr(launchers, "resolve_paths", lambda *a, **k: "paths")
-    monkeypatch.setattr(launchers, "should_use_worker", lambda *a, **k: False)
+    monkeypatch.setattr(
+        launchers,
+        "should_use_worker",
+        lambda deployment, *, run_kind: asked.append(run_kind) or False,
+    )
     monkeypatch.setattr(run_launcher, "launch_run", lambda **kwargs: None)
 
     request = _request()
@@ -119,6 +124,8 @@ def test_the_registered_factory_receives_the_workflow_and_phase(
     assert seen["workflow"] is request.workflow
     assert seen["phase"] is request.phase
     assert seen["paths"] == "paths"
+    # Subprocess or in-process is decided from the phase key.
+    assert asked == [DATA]
 
 
 def test_the_launcher_delegates_to_the_shared_launch_run(
@@ -185,32 +192,3 @@ def test_launch_binds_resolved_owner_not_request_actor(
         launch(_request())
         assert current_principal() == actor
     assert observed == [owner]
-
-
-def test_the_worker_decision_comes_from_the_phase_key(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Data preparation is crash-isolated in a subprocess; indicator
-    computation runs in-process on the shared connection."""
-    asked: list[str] = []
-
-    import ghsci.launch.run_launcher as run_launcher
-    import ghsci.workflow.launchers as launchers
-
-    monkeypatch.setattr(launchers, "resolve_paths", lambda *a, **k: "paths")
-    monkeypatch.setattr(
-        launchers,
-        "should_use_worker",
-        lambda deployment, *, run_kind: asked.append(run_kind) or False,
-    )
-    monkeypatch.setattr(run_launcher, "launch_run", lambda **kwargs: None)
-
-    launch = make_launcher(
-        progress_for=lambda *_: None,
-        context=LaunchContext(worker_supervisor=None),
-        backend=object(),
-        thunks_for={DATA: lambda **k: (lambda: None, lambda: None)},
-    )
-    launch(_request())
-
-    assert asked == [DATA]

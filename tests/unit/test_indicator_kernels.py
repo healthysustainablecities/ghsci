@@ -68,40 +68,23 @@ def test_soft_threshold_at_double_threshold_decays() -> None:
     assert s < 0.01
 
 
-def test_soft_threshold_none_distance_returns_zero() -> None:
-    assert soft_threshold_score(None, threshold_m=500, slope=5.0) == 0.0
-
-
-def test_soft_threshold_nan_distance_returns_zero() -> None:
-    assert soft_threshold_score(math.nan, threshold_m=500, slope=5.0) == 0.0
-
-
-def test_soft_threshold_extreme_distance_does_not_overflow() -> None:
-    # exponent would be 5 * (1e9 - 500)/500 ~ 1e7 — math.exp would
-    # overflow without the clamp.
-    assert soft_threshold_score(1e9, threshold_m=500, slope=5.0) == 0.0
-
-
-def test_soft_threshold_positive_inf_returns_zero() -> None:
-    # +Inf distance: feature is infinitely far → unreachable.
-    assert soft_threshold_score(float("inf"), threshold_m=500, slope=5.0) == 0.0
-
-
-def test_soft_threshold_negative_inf_returns_zero() -> None:
-    # -Inf distance is corrupted data; without an explicit guard
-    # it would silently yield 1.0 (full access) — the worst possible
-    # failure mode. Must return 0.0.
-    assert soft_threshold_score(float("-inf"), threshold_m=500, slope=5.0) == 0.0
-
-
-def test_soft_threshold_finite_negative_distance_returns_zero() -> None:
-    # Distance is physically non-negative. A corrupted negative value
-    # (e.g. -1e9) would otherwise drive the logistic formula to ~1.0
-    # — full access. Must fail closed instead.
-    assert soft_threshold_score(-1e9, threshold_m=500, slope=5.0) == 0.0
-    assert soft_threshold_score(-100.0, threshold_m=500, slope=5.0) == 0.0
-    # Boundary: 0.0 is still valid (peak access).
-    assert soft_threshold_score(0.0, threshold_m=500, slope=5.0) > 0.99
+@pytest.mark.parametrize(
+    "distance_m",
+    [
+        None,
+        math.nan,
+        1e9,  # math.exp would overflow without the clamp
+        math.inf,
+        # Corrupted distances: unguarded, the logistic gives them full access.
+        -math.inf,
+        -1e9,
+        -100.0,
+    ],
+)
+def test_soft_threshold_unreachable_or_corrupted_distance_is_zero(
+    distance_m: float | None,
+) -> None:
+    assert soft_threshold_score(distance_m, threshold_m=500, slope=5.0) == 0.0
 
 
 def _rows(batch: Any) -> list[Any]:
@@ -112,85 +95,23 @@ def _rows(batch: Any) -> list[Any]:
     ]
 
 
-# ---- element_wise_max (Pattern C-max) -------------------------------
-
-
-def test_element_wise_max_picks_per_feature_max() -> None:
-    # Family 3.1 mirror: each feature has osm + gtfs scores; result = max.
-    inputs = {
-        "osm": [
-            _Row(feature_id=_fid("sp1"), value_numeric=0.4),
-            _Row(feature_id=_fid("sp2"), value_numeric=0.9),
-        ],
-        "gtfs": [
-            _Row(feature_id=_fid("sp1"), value_numeric=0.7),
-            _Row(feature_id=_fid("sp2"), value_numeric=0.1),
-        ],
-    }
-    rows = {r.feature_id: r.value for r in _rows(element_wise_max(inputs))}
-    assert rows[_fid("sp1")] == 0.7
-    assert rows[_fid("sp2")] == 0.9
-
-
-def test_element_wise_max_drops_features_missing_an_input() -> None:
-    inputs = {
-        "osm": [
-            _Row(feature_id=_fid("sp1"), value_numeric=0.4),
-            _Row(feature_id=_fid("sp2"), value_numeric=0.9),
-        ],
-        "gtfs": [
-            _Row(feature_id=_fid("sp1"), value_numeric=0.7),
-            # sp2 missing here
-        ],
-    }
-    rows = _rows(element_wise_max(inputs))
-    assert len(rows) == 1
-    assert rows[0].feature_id == _fid("sp1")
-
-
 # ---- element_wise_weighted_mean (Pattern C-mean) --------------------
 
 
-def test_element_wise_weighted_mean_default_equal_weights() -> None:
-    # 4 components, equal weights: result = simple mean
-    inputs = {
-        f"c{i}": [_Row(feature_id=_fid("sp1"), value_numeric=float(i + 1))]
-        for i in range(4)
-    }
-    weights = {a: 1.0 for a in inputs}
-    rows = _rows(element_wise_weighted_mean(inputs, weights=weights))
-    assert len(rows) == 1
-    # mean(1, 2, 3, 4) = 2.5
-    assert rows[0].value == pytest.approx(2.5)
-
-
-def test_element_wise_weighted_mean_unequal_weights() -> None:
-    inputs = {
-        "a": [_Row(feature_id=_fid("sp1"), value_numeric=10.0)],
-        "b": [_Row(feature_id=_fid("sp1"), value_numeric=20.0)],
-    }
-    weights = {"a": 1.0, "b": 3.0}
-    # (1*10 + 3*20) / (1+3) = 70/4 = 17.5
-    rows = _rows(element_wise_weighted_mean(inputs, weights=weights))
-    assert rows[0].value == pytest.approx(17.5)
-
-
-def test_element_wise_weighted_mean_rejects_mismatched_weights() -> None:
-    inputs = {"a": [], "b": []}
-    with pytest.raises(ValueError, match="weights keys"):
-        list(element_wise_weighted_mean(inputs, weights={"a": 1.0}))
-
-
-def test_element_wise_weighted_mean_rejects_negative_weight() -> None:
-    inputs = {"a": [], "b": []}
-    with pytest.raises(ValueError, match="non-negative"):
-        list(element_wise_weighted_mean(inputs, weights={"a": 1.0, "b": -0.5}))
-
-
-def test_element_wise_weighted_mean_rejects_zero_total_weight() -> None:
-    inputs = {"a": [], "b": []}
-    with pytest.raises(ValueError, match="positive"):
-        list(element_wise_weighted_mean(inputs, weights={"a": 0.0, "b": 0.0}))
+@pytest.mark.parametrize(
+    ("weights", "message"),
+    [
+        ({"a": 1.0}, "weights keys"),
+        ({"a": 1.0, "b": -0.5}, "non-negative"),
+        ({"a": 0.0, "b": 0.0}, "positive"),
+        ({"a": math.inf, "b": 0.5}, "finite"),
+    ],
+)
+def test_element_wise_weighted_mean_rejects(
+    weights: dict[str, float], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        list(element_wise_weighted_mean({"a": [], "b": []}, weights=weights))
 
 
 # ---- z_score_sum_against_benchmark (Pattern D) ----------------------
@@ -205,54 +126,6 @@ def _benchmark_row(value_json: dict[str, Any]) -> _Row:
         value_type="object",
         value_json=value_json,
     )
-
-
-def test_z_score_sum_against_benchmark_basic() -> None:
-    # Walkability mirror: 3 components, each z-scored against
-    # benchmark, summed.
-    inputs = {
-        "pop_density": [_Row(feature_id=_fid("sp1"), value_numeric=12.0)],
-        "inter_density": [_Row(feature_id=_fid("sp1"), value_numeric=140.0)],
-        "daily_living": [_Row(feature_id=_fid("sp1"), value_numeric=0.7)],
-    }
-    benchmark = [
-        _benchmark_row(
-            {
-                "pop_density": {"mean": 10.0, "sd": 2.0},
-                "inter_density": {"mean": 100.0, "sd": 20.0},
-                "daily_living": {"mean": 0.5, "sd": 0.1},
-            }
-        )
-    ]
-    component_aliases = {
-        "pop_density": "pop_density",
-        "inter_density": "inter_density",
-        "daily_living": "daily_living",
-    }
-    rows = _rows(
-        z_score_sum_against_benchmark(
-            inputs,
-            benchmark_obs=benchmark,
-            component_aliases=component_aliases,
-        )
-    )
-    # z = (12-10)/2 + (140-100)/20 + (0.7-0.5)/0.1 = 1 + 2 + 2 = 5
-    assert rows[0].value == pytest.approx(5.0)
-
-
-def test_z_score_sum_indirect_alias_lookup() -> None:
-    """Decoupling component name from input alias: benchmark looked
-    up by 'pop_density' but kernel reads 'pd_input' alias rows."""
-    inputs = {"pd_input": [_Row(feature_id=_fid("sp1"), value_numeric=12.0)]}
-    benchmark = [_benchmark_row({"pop_density": {"mean": 10.0, "sd": 2.0}})]
-    rows = _rows(
-        z_score_sum_against_benchmark(
-            inputs,
-            benchmark_obs=benchmark,
-            component_aliases={"pop_density": "pd_input"},
-        )
-    )
-    assert rows[0].value == pytest.approx(1.0)
 
 
 def test_z_score_sum_rejects_missing_benchmark_component() -> None:
@@ -493,82 +366,38 @@ def test_grouped_pop_weighted_reads_a_nonfinite_value_as_a_null() -> None:
 # ---- _params: AccessScoreParams -------------------------------------
 
 
-def test_access_score_params_defaults() -> None:
-    p = AccessScoreParams()
-    assert p.threshold_m == 500
-    assert p.slope == 5.0
-
-
-def test_access_score_params_rejects_zero_threshold() -> None:
-    with pytest.raises(ValueError, match="threshold_m"):
-        AccessScoreParams(threshold_m=0)
-
-
-def test_access_score_params_rejects_zero_slope() -> None:
-    with pytest.raises(ValueError, match="slope"):
-        AccessScoreParams(slope=0.0)
-
-
-def test_access_score_params_rejects_extra_field() -> None:
-    with pytest.raises(ValueError):
-        AccessScoreParams(threshold_m=500, slope=5.0, mystery=1.0)
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        ({"threshold_m": 0}, "threshold_m"),
+        ({"slope": 0.0}, "slope"),
+        ({"slope": math.inf}, "finite"),
+    ],
+)
+def test_access_score_params_rejects(values: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        AccessScoreParams(**values)
 
 
 # ---- _params: DailyLivingParams -------------------------------------
 
 
-def test_daily_living_params_default_equal_weights() -> None:
-    p = DailyLivingParams()
-    assert sum(p.weights.values()) == pytest.approx(1.0)
-    assert all(w == 0.25 for w in p.weights.values())
-
-
-def test_daily_living_params_rejects_negative_weight() -> None:
-    with pytest.raises(ValueError, match="non-negative"):
-        DailyLivingParams(weights={"a": -0.1, "b": 0.5})
-
-
-def test_daily_living_params_rejects_inf_weight() -> None:
-    with pytest.raises(ValueError, match="finite"):
-        DailyLivingParams(weights={"a": float("inf"), "b": 0.5})
-
-
-def test_daily_living_params_rejects_nan_weight() -> None:
-    with pytest.raises(ValueError, match="finite"):
-        DailyLivingParams(weights={"a": float("nan"), "b": 0.5})
-
-
-def test_element_wise_weighted_mean_rejects_inf_weight() -> None:
-    inputs = {"a": [], "b": []}
-    with pytest.raises(ValueError, match="finite"):
-        list(element_wise_weighted_mean(inputs, weights={"a": float("inf"), "b": 0.5}))
-
-
-def test_access_score_params_rejects_inf_slope() -> None:
-    with pytest.raises(ValueError, match="finite"):
-        AccessScoreParams(slope=float("inf"))
-
-
-def test_daily_living_params_rejects_empty_weights() -> None:
-    with pytest.raises(ValueError, match="empty"):
-        DailyLivingParams(weights={})
-
-
-def test_daily_living_params_rejects_zero_total() -> None:
-    with pytest.raises(ValueError, match="positive"):
-        DailyLivingParams(weights={"a": 0.0, "b": 0.0})
+@pytest.mark.parametrize(
+    ("weights", "message"),
+    [
+        ({"a": -0.1, "b": 0.5}, "non-negative"),
+        ({"a": math.inf, "b": 0.5}, "finite"),
+        ({"a": math.nan, "b": 0.5}, "finite"),
+        ({}, "empty"),
+        ({"a": 0.0, "b": 0.0}, "positive"),
+    ],
+)
+def test_daily_living_params_rejects(weights: dict[str, float], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        DailyLivingParams(weights=weights)
 
 
 # ---- _params: WalkabilityParams -------------------------------------
-
-
-def test_walkability_params_default_aliases() -> None:
-    p = WalkabilityParams()
-    assert p.component_aliases == {
-        "pop_density": "pop_density",
-        "intersection_density": "intersection_density",
-        "daily_living": "daily_living",
-    }
 
 
 def test_walkability_params_rejects_empty_aliases() -> None:

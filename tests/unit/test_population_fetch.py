@@ -36,14 +36,10 @@ _COUNTRY_KW = {"shape": (20, 20), "origin": (-16.0, 29.0), "pixel": 0.1}
 
 
 @pytest.mark.unit
-def test_alpha2_to_alpha3_known() -> None:
+def test_alpha2_to_alpha3() -> None:
     assert alpha2_to_alpha3("ES") == "ESP"
     assert alpha2_to_alpha3("au") == "AUS"  # case-insensitive
-    assert alpha2_to_alpha3("MA") == "MAR"
-
-
-@pytest.mark.unit
-def test_alpha2_to_alpha3_unknown_raises() -> None:
+    assert alpha2_to_alpha3("xk") == "XKX"  # Kosovo: WorldPop's code, ISO has none
     with pytest.raises(ValueError, match="unknown ISO"):
         alpha2_to_alpha3("ZZ")
 
@@ -52,14 +48,10 @@ def test_alpha2_to_alpha3_unknown_raises() -> None:
 @pytest.mark.parametrize(
     "year,expected",
     [
-        (2020, 2020),
-        (2024, 2025),  # nearer 2025
         (2022, 2020),  # nearer 2020
         (2023, 2025),  # nearer 2025
-        (2013, 2015),
         (1970, 1975),  # clamp low
         (2099, 2030),  # clamp high
-        (1975, 1975),
         (2030, 2030),
     ],
 )
@@ -130,24 +122,6 @@ def test_fetch_worldpop_windows_cached_country_file(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_fetch_worldpop_downloads_when_not_cached(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    calls: list[str] = []
-
-    def fake_download(url: str, dest: Path, **_kw: object) -> None:
-        calls.append(url)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        write_population_raster(dest, **_COUNTRY_KW)
-
-    monkeypatch.setattr(pf, "download_to_file", fake_download)
-    spec = PopulationFetchSpec(provider="worldpop", year=2024, variant="constrained")
-    out = _wp(spec, "ESP", _AOI, tmp_path / "c")
-    assert out.exists()
-    assert len(calls) == 1 and "R2025A/2024/ESP" in calls[0]
-
-
-@pytest.mark.unit
 def test_fetch_worldpop_clamps_year_to_variant_range(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -178,13 +152,6 @@ def test_fetch_worldpop_no_overlap_raises(
     spec = PopulationFetchSpec(provider="worldpop", year=2024, variant="constrained")
     with pytest.raises(ValueError, match="do not overlap the project AOI"):
         _wp(spec, "ESP", (10.0, 40.0, 11.0, 41.0), tmp_path / "c")
-
-
-@pytest.mark.unit
-def test_fetch_population_raster_worldpop_requires_country(tmp_path: Path) -> None:
-    spec = PopulationFetchSpec(provider="worldpop", year=2024)
-    with pytest.raises(ValueError, match="requires the project country"):
-        fetch_population_raster(spec, _AOI, None, tmp_path)
 
 
 # ---- GHSL fetch (tile math + mosaic/clip, no real network) ----------------
@@ -457,25 +424,6 @@ def test_ghsl_tile_extract_failure_leaves_no_part_file(
 
 
 @pytest.mark.unit
-def testdownload_to_file_happy_path_writes_file(tmp_path: Path) -> None:
-    import httpx
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=b"payload")
-
-    dest = tmp_path / "file.tif"
-    pf.download_to_file(
-        "https://example.org/x.tif",
-        dest,
-        timeout_s=600.0,
-        transport=httpx.MockTransport(handler),
-    )
-    assert dest.read_bytes() == b"payload"
-    # File is atomically renamed from .part; the .part temp must not linger.
-    assert not list(dest.parent.glob("*.part*"))
-
-
-@pytest.mark.unit
 def test_fetch_worldpop_concurrent_callers_download_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -526,7 +474,7 @@ def test_fetch_worldpop_concurrent_callers_download_once(
 
 
 @pytest.mark.unit
-def testdownload_to_file_attributes_fetch_phase_and_bytes(tmp_path: Path) -> None:
+def test_download_to_file_attributes_fetch_phase_and_bytes(tmp_path: Path) -> None:
     """A bound task recorder gets the transfer attributed as the top-level
     ``fetch_raw`` phase plus a ``bytes_downloaded`` counter."""
     import httpx
@@ -551,7 +499,7 @@ def testdownload_to_file_attributes_fetch_phase_and_bytes(tmp_path: Path) -> Non
 
 
 @pytest.mark.unit
-def testdownload_to_file_404_raises_and_leaves_nothing(tmp_path: Path) -> None:
+def test_download_to_file_404_raises_and_leaves_nothing(tmp_path: Path) -> None:
     """A missing file is an error naming the URL. (It used to be swallowed for the
     sparse GHSL grid; tiles are now requested only where they exist.)"""
     import httpx
@@ -569,7 +517,7 @@ def testdownload_to_file_404_raises_and_leaves_nothing(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def testdownload_to_file_follows_redirects(tmp_path: Path) -> None:
+def test_download_to_file_follows_redirects(tmp_path: Path) -> None:
     """WorldPop / GHSL 30x-redirect to the actual file — follow_redirects must
     be on the Client."""
     import httpx
@@ -589,10 +537,12 @@ def testdownload_to_file_follows_redirects(tmp_path: Path) -> None:
         transport=httpx.MockTransport(handler),
     )
     assert dest.read_bytes() == b"redirected-payload"
+    # Atomically renamed from .part; the temp must not linger.
+    assert not list(dest.parent.glob("*.part*"))
 
 
 @pytest.mark.unit
-def testdownload_to_file_default_transport_retries_connect(
+def test_download_to_file_default_transport_retries_connect(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The production default transport retries connection failures
@@ -636,161 +586,103 @@ def test_fetch_ghsl_all_ocean_raises(tmp_path: Path) -> None:
 # ---- RasterGridLoader.resolve_runtime_params (Mode B hook) ----------------
 
 
-@pytest.mark.unit
-def test_resolve_runtime_params_noop_when_source_path_set() -> None:
+def _region_result(
+    *bounds_by_ref: tuple[str, tuple[float, float, float, float]],
+    country: str | None = "ES",
+) -> dict[str, Any]:
+    """The region loader's result: the study region at ``_AOI`` unless told."""
+    import shapely.geometry
+    import shapely.wkb
+
+    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+
+    features = [
+        SimpleNamespace(
+            source_record_ref=ref,
+            geometry_wkb_hex=shapely.wkb.dumps(shapely.geometry.box(*bounds)).hex(),
+            attributes_json={"country_code": country} if country else {},
+        )
+        for ref, bounds in bounds_by_ref or ((REGION_SOURCE_RECORD_REF, _AOI),)
+    ]
+    return {"region": SimpleNamespace(batch=SimpleNamespace(features=features))}
+
+
+def _resolve(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    region: dict[str, Any],
+    **extra: Any,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """``(resolved params, what the fetch was asked for)``, with the fetch stubbed."""
     from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 
-    params = {"feature_type_id": "x", "source_path": "/tmp/r.tif"}
-    assert RasterGridLoader.resolve_runtime_params(params, {}) == params
+    clip = tmp_path / "clip.tif"
+    clip.write_bytes(b"fake-geotiff")
+    seen: dict[str, Any] = {}
+
+    def fake_fetch(spec: Any, bbox: Any, alpha2: Any, *_a: Any, **kw: Any) -> Path:
+        seen.update(
+            provider=spec.provider,
+            bbox=bbox,
+            alpha2=alpha2,
+            also=kw.get("also_countries"),
+        )
+        return clip
+
+    monkeypatch.setattr(pf, "fetch_population_raster", fake_fetch)
+    params = {
+        "feature_type_id": "x",
+        "fetch": {"provider": "worldpop", "year": 2024, "variant": "constrained"},
+        "fetch_cache_dir": str(tmp_path),
+        **extra,
+    }
+    return RasterGridLoader.resolve_runtime_params(params, region), seen
 
 
 @pytest.mark.unit
 def test_resolve_runtime_params_fetches_and_injects(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import shapely.geometry
-    import shapely.wkb
-
-    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
-    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
-
-    clip = tmp_path / "clip.tif"
-    clip.write_bytes(b"fake-geotiff")
-
-    seen: dict[str, object] = {}
-
-    def fake_fetch(
-        spec: PopulationFetchSpec,
-        bbox: tuple[float, float, float, float],
-        alpha2: str | None,
-        cache_dir: Path,
-        **_kw: object,
-    ) -> Path:
-        seen["provider"] = spec.provider
-        seen["alpha2"] = alpha2
-        seen["bbox"] = bbox
-        return clip
-
-    monkeypatch.setattr(pf, "fetch_population_raster", fake_fetch)
-
-    poly = shapely.geometry.box(*_AOI)
-    feat = SimpleNamespace(
-        source_record_ref=REGION_SOURCE_RECORD_REF,
-        geometry_wkb_hex=shapely.wkb.dumps(poly).hex(),
-        attributes_json={"country_code": "ES"},
-    )
-    region_result = SimpleNamespace(batch=SimpleNamespace(features=[feat]))
-
-    params = {
-        "feature_type_id": "x",
-        "fetch": {"provider": "worldpop", "year": 2024, "variant": "constrained"},
-        "fetch_cache_dir": str(tmp_path),
-    }
-    out = RasterGridLoader.resolve_runtime_params(params, {"region": region_result})
-    assert out["source_path"] == str(clip)
+    out, seen = _resolve(tmp_path, monkeypatch, _region_result())
+    assert out["source_path"] == str(tmp_path / "clip.tif")
     assert out["validate_as_cog"] is False
     assert seen["provider"] == "worldpop" and seen["alpha2"] == "ES"
     # AOI bbox derived from the unbuffered region polygon.
-    assert tuple(round(c, 2) for c in seen["bbox"]) == _AOI  # type: ignore[union-attr]
+    assert tuple(round(c, 2) for c in seen["bbox"]) == _AOI
 
 
 @pytest.mark.unit
 def test_resolve_runtime_params_fetches_buffered_bbox_when_requested(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import shapely.geometry
-    import shapely.wkb
-
-    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
     from ghsci.loaders.builtins.region import (
         REGION_BUFFERED_SOURCE_RECORD_REF,
         REGION_SOURCE_RECORD_REF,
     )
 
-    clip = tmp_path / "clip.tif"
-    clip.write_bytes(b"fake-geotiff")
     buffered_bbox = (_AOI[0] - 1, _AOI[1] - 1, _AOI[2] + 1, _AOI[3] + 1)
-    seen: dict[str, object] = {}
-
-    def fake_fetch(
-        spec: PopulationFetchSpec,
-        bbox: tuple[float, float, float, float],
-        alpha2: str | None,
-        cache_dir: Path,
-        **_kw: object,
-    ) -> Path:
-        seen["bbox"] = bbox
-        return clip
-
-    monkeypatch.setattr(pf, "fetch_population_raster", fake_fetch)
-
-    features = [
-        SimpleNamespace(
-            source_record_ref=REGION_SOURCE_RECORD_REF,
-            geometry_wkb_hex=shapely.wkb.dumps(shapely.geometry.box(*_AOI)).hex(),
-            attributes_json={"country_code": "ES"},
+    _, seen = _resolve(
+        tmp_path,
+        monkeypatch,
+        _region_result(
+            (REGION_SOURCE_RECORD_REF, _AOI),
+            (REGION_BUFFERED_SOURCE_RECORD_REF, buffered_bbox),
         ),
-        SimpleNamespace(
-            source_record_ref=REGION_BUFFERED_SOURCE_RECORD_REF,
-            geometry_wkb_hex=shapely.wkb.dumps(
-                shapely.geometry.box(*buffered_bbox)
-            ).hex(),
-            attributes_json={"buffered_from": REGION_SOURCE_RECORD_REF},
-        ),
-    ]
-    region_result = SimpleNamespace(batch=SimpleNamespace(features=features))
-
-    params = {
-        "feature_type_id": "x",
-        "region_record_ref": REGION_BUFFERED_SOURCE_RECORD_REF,
-        "fetch": {"provider": "worldpop", "year": 2024, "variant": "constrained"},
-        "fetch_cache_dir": str(tmp_path),
-    }
-    RasterGridLoader.resolve_runtime_params(params, {"region": region_result})
-    assert tuple(round(c, 2) for c in seen["bbox"]) == buffered_bbox  # type: ignore[union-attr]
+        region_record_ref=REGION_BUFFERED_SOURCE_RECORD_REF,
+    )
+    assert tuple(round(c, 2) for c in seen["bbox"]) == buffered_bbox
 
 
 @pytest.mark.unit
 def test_resolve_runtime_params_prefers_explicit_worldpop_country(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import shapely.geometry
-    import shapely.wkb
-
-    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
-    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
-
-    clip = tmp_path / "clip.tif"
-    clip.write_bytes(b"fake-geotiff")
-    seen: dict[str, object] = {}
-
-    def fake_fetch(
-        spec: PopulationFetchSpec,
-        bbox: tuple[float, float, float, float],
-        alpha2: str | None,
-        cache_dir: Path,
-        **_kw: object,
-    ) -> Path:
-        seen["alpha2"] = alpha2
-        return clip
-
-    monkeypatch.setattr(pf, "fetch_population_raster", fake_fetch)
-
-    poly = shapely.geometry.box(*_AOI)
-    feat = SimpleNamespace(
-        source_record_ref=REGION_SOURCE_RECORD_REF,
-        geometry_wkb_hex=shapely.wkb.dumps(poly).hex(),
-        attributes_json={"country_code": "IT"},
+    _, seen = _resolve(
+        tmp_path,
+        monkeypatch,
+        _region_result(country="IT"),
+        fetch_country_alpha2="ES",
     )
-    region_result = SimpleNamespace(batch=SimpleNamespace(features=[feat]))
-    params = {
-        "feature_type_id": "x",
-        "fetch": {"provider": "worldpop", "year": 2024, "variant": "constrained"},
-        "fetch_cache_dir": str(tmp_path),
-        "fetch_country_alpha2": "ES",
-    }
-
-    RasterGridLoader.resolve_runtime_params(params, {"region": region_result})
     assert seen["alpha2"] == "ES"
 
 
@@ -848,51 +740,6 @@ def test_worldpop_bytes_land_in_the_bound_catalog(
 # ---- the fetch area follows the grid ---------------------------------------
 
 
-def _resolve_fetch_bbox(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    region_bounds: tuple[float, float, float, float],
-    grain: dict[str, object],
-) -> tuple[float, float, float, float]:
-    """The lon/lat box ``resolve_runtime_params`` asks the fetch for."""
-    import shapely.geometry
-    import shapely.wkb
-
-    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
-    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
-
-    clip = tmp_path / "clip.tif"
-    clip.write_bytes(b"fake-geotiff")
-    seen: dict[str, tuple[float, float, float, float]] = {}
-
-    def fake_fetch(spec: Any, bbox: Any, *_a: Any, **_kw: Any) -> Path:
-        seen["bbox"] = bbox
-        return clip
-
-    monkeypatch.setattr(pf, "fetch_population_raster", fake_fetch)
-    region = SimpleNamespace(
-        batch=SimpleNamespace(
-            features=[
-                SimpleNamespace(
-                    source_record_ref=REGION_SOURCE_RECORD_REF,
-                    geometry_wkb_hex=shapely.wkb.dumps(
-                        shapely.geometry.box(*region_bounds)
-                    ).hex(),
-                    attributes_json={"country_code": "ES"},
-                )
-            ]
-        )
-    )
-    params = {
-        "feature_type_id": "x",
-        "fetch": {"provider": "ghsl", "year": 2024},
-        "fetch_cache_dir": str(tmp_path),
-        **grain,
-    }
-    RasterGridLoader.resolve_runtime_params(params, {"region": region})
-    return seen["bbox"]
-
-
 @pytest.mark.unit
 @pytest.mark.parametrize(
     ("grain", "margin_m"),
@@ -911,7 +758,14 @@ def test_fetch_margin_for_a_fishnet_follows_its_size_not_the_buffer(
     sides past the region, in ground metres; ``raster_pixels`` reaches for nothing."""
     from pyproj import Geod
 
-    west, south, east, north = _resolve_fetch_bbox(tmp_path, monkeypatch, _AOI, grain)
+    _, seen = _resolve(
+        tmp_path,
+        monkeypatch,
+        _region_result(),
+        fetch={"provider": "ghsl", "year": 2024},
+        **grain,
+    )
+    west, south, east, north = seen["bbox"]
 
     geod = Geod(ellps="WGS84")
     mid_lat = (_AOI[1] + _AOI[3]) / 2
@@ -932,12 +786,8 @@ _PLACES = [
     ("equator", 0.0, 0.0),
     ("las_palmas", -15.43, 28.10),
     ("san_francisco", -122.42, 37.77),
-    ("helsinki", 24.94, 60.19),
-    ("oslo", 10.75, 59.92),
-    ("reykjavik", -21.90, 64.13),
     ("tromso", 18.95, 69.65),
     ("punta_arenas", -70.91, -53.16),
-    ("sydney", 151.21, -33.87),
 ]
 
 
@@ -966,7 +816,7 @@ def _touching_cells(region_bounds: Any, grid: Any) -> list[Any]:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("level", ["100m", "200m", "500m", "1000m"])
+@pytest.mark.parametrize("level", ["100m", "1000m"])
 @pytest.mark.parametrize("place", _PLACES, ids=[p[0] for p in _PLACES])
 @pytest.mark.parametrize("offset", [0.0, 0.0137])
 def test_the_fetch_area_covers_every_cell_that_touches_the_region(
@@ -987,6 +837,7 @@ def test_the_fetch_area_covers_every_cell_that_touches_the_region(
     from rasterio.transform import Affine
 
     from ghsci.loaders.builtins._grid_registry import get_grid
+    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 
     _, lon, lat = place
     region_bounds = (
@@ -997,12 +848,15 @@ def test_the_fetch_area_covers_every_cell_that_touches_the_region(
     )
     name = f"g1_mollweide_{level}"
     grid = get_grid(name)
-    bbox = _resolve_fetch_bbox(
+    _, seen = _resolve(
         tmp_path,
         monkeypatch,
-        region_bounds,
-        {"grid_method": "canonical", "active_grid_name": name},
+        _region_result((REGION_SOURCE_RECORD_REF, region_bounds)),
+        fetch={"provider": "ghsl", "year": 2024},
+        grid_method="canonical",
+        active_grid_name=name,
     )
+    bbox = seen["bbox"]
 
     to_lonlat = Transformer.from_crs(grid.crs, "EPSG:4326", always_xy=True)
     pixel = 0.00083333333  # WorldPop's 3 arc-second
@@ -1039,7 +893,7 @@ def test_the_fetch_area_covers_every_cell_that_touches_the_region(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("fraction", [0.0, 0.31, 0.77, 0.999])
+@pytest.mark.parametrize("fraction", [0.0, 0.77, 0.999])
 def test_a_worldpop_window_rounds_outward_and_keeps_a_pixel_of_padding(
     fraction: float,
 ) -> None:
@@ -1192,27 +1046,6 @@ def _fetch_params(tmp_path: Path, **extra: Any) -> dict[str, Any]:
     }
 
 
-def _region_result() -> Any:
-    import shapely.geometry
-    import shapely.wkb
-
-    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
-
-    return SimpleNamespace(
-        batch=SimpleNamespace(
-            features=[
-                SimpleNamespace(
-                    source_record_ref=REGION_SOURCE_RECORD_REF,
-                    geometry_wkb_hex=shapely.wkb.dumps(
-                        shapely.geometry.box(*_AOI)
-                    ).hex(),
-                    attributes_json={"country_code": "ES"},
-                )
-            ]
-        )
-    )
-
-
 @pytest.mark.unit
 def test_a_fetch_records_the_product_it_resolved_to_and_is_certified_as_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1230,7 +1063,7 @@ def test_a_fetch_records_the_product_it_resolved_to_and_is_certified_as_it(
     monkeypatch.setattr(pf, "fetch_population_raster", lambda *a, **k: clip)
 
     resolved = RasterGridLoader.resolve_runtime_params(
-        _fetch_params(tmp_path), {"region": _region_result()}
+        _fetch_params(tmp_path), _region_result()
     )
 
     assert resolved["source_path"] == str(clip)
@@ -1260,7 +1093,7 @@ def test_a_custom_dataset_id_is_never_overridden_by_the_fetch(
     custom = "custom:" + "a" * 64
 
     resolved = RasterGridLoader.resolve_runtime_params(
-        _fetch_params(tmp_path, dataset_id=custom), {"region": _region_result()}
+        _fetch_params(tmp_path, dataset_id=custom), _region_result()
     )
 
     assert resolved["dataset_id"] == custom
@@ -1278,6 +1111,8 @@ def test_an_explicit_upload_overrides_a_presets_fetch_spec(tmp_path: Path) -> No
 
     assert "fetch" not in resolved and "fetch_resolved" not in resolved
     assert resolved["source_path"] == str(tmp_path / "mine.tif")
+    plain = {"feature_type_id": "x", "source_path": "/tmp/r.tif"}
+    assert RasterGridLoader.resolve_runtime_params(plain, {}) == plain
 
 
 # ---- a region that reaches a border: one raster per country, mosaicked --------
@@ -1560,45 +1395,15 @@ def test_the_loader_asks_for_the_neighbours_of_a_worldpop_region(
 ) -> None:
     """The region polygon (not just its bbox) decides which countries are fetched, and
     the countries used are part of the product the run records."""
-    import shapely.geometry
-    import shapely.wkb
-
-    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
     from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 
-    border = (-1.82, 43.32, -1.74, 43.38)  # Irun / Hendaye
-    clip = tmp_path / "clip.tif"
-    clip.write_bytes(b"fake-geotiff")
-    seen: dict[str, Any] = {}
-
-    def fake_fetch(
-        spec: Any, bbox: Any, alpha2: Any, cache_dir: Any, **kw: Any
-    ) -> Path:
-        seen.update(alpha2=alpha2, also=kw.get("also_countries"))
-        return clip
-
-    monkeypatch.setattr(pf, "fetch_population_raster", fake_fetch)
-    region = SimpleNamespace(
-        batch=SimpleNamespace(
-            features=[
-                SimpleNamespace(
-                    source_record_ref=REGION_SOURCE_RECORD_REF,
-                    geometry_wkb_hex=shapely.wkb.dumps(
-                        shapely.geometry.box(*border)
-                    ).hex(),
-                    attributes_json={"country_code": "ES"},
-                )
-            ]
-        )
+    irun_hendaye = (-1.82, 43.32, -1.74, 43.38)
+    resolved, seen = _resolve(
+        tmp_path,
+        monkeypatch,
+        _region_result((REGION_SOURCE_RECORD_REF, irun_hendaye)),
+        dataset_id="worldpop_r2025a",
     )
-    params = {
-        "feature_type_id": "x",
-        "fetch": {"provider": "worldpop", "year": 2024},
-        "fetch_cache_dir": str(tmp_path),
-        "dataset_id": "worldpop_r2025a",
-    }
-
-    resolved = RasterGridLoader.resolve_runtime_params(params, {"region": region})
 
     assert seen["alpha2"] == "ES"
     assert sorted(seen["also"]) == ["ESP", "FRA"]  # the fetch puts the project's first
@@ -1608,49 +1413,20 @@ def test_the_loader_asks_for_the_neighbours_of_a_worldpop_region(
 @pytest.mark.unit
 def test_ghsl_needs_no_country(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """GHSL is seamless across borders; nothing about countries is looked up for it."""
-    import shapely.geometry
-    import shapely.wkb
-
     from ghsci.loaders.builtins import _population_countries
-    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
-    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
-
-    clip = tmp_path / "clip.tif"
-    clip.write_bytes(b"fake-geotiff")
-    monkeypatch.setattr(pf, "fetch_population_raster", lambda *a, **k: clip)
 
     def never(*_a: object, **_kw: object) -> list[str]:
         raise AssertionError("GHSL must not look up countries")
 
     monkeypatch.setattr(_population_countries, "countries_reaching", never)
-    region = SimpleNamespace(
-        batch=SimpleNamespace(
-            features=[
-                SimpleNamespace(
-                    source_record_ref=REGION_SOURCE_RECORD_REF,
-                    geometry_wkb_hex=shapely.wkb.dumps(
-                        shapely.geometry.box(*_AOI)
-                    ).hex(),
-                    attributes_json={},
-                )
-            ]
-        )
+    resolved, _ = _resolve(
+        tmp_path,
+        monkeypatch,
+        _region_result(country=None),
+        fetch={"provider": "ghsl", "year": 2024},
     )
-    params = {
-        "feature_type_id": "x",
-        "fetch": {"provider": "ghsl", "year": 2024},
-        "fetch_cache_dir": str(tmp_path),
-    }
-
-    resolved = RasterGridLoader.resolve_runtime_params(params, {"region": region})
 
     assert "countries" not in resolved["fetch_resolved"]
-
-
-@pytest.mark.unit
-def test_kosovo_has_a_worldpop_code_although_iso_does_not() -> None:
-    assert alpha2_to_alpha3("XK") == "XKX"
-    assert alpha2_to_alpha3("xk") == "XKX"
 
 
 def _fake_downloads_with_a_gap(

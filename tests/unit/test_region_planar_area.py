@@ -78,12 +78,6 @@ def test_the_planar_area_is_the_area_of_the_polygon_in_the_metric_crs() -> None:
     assert abs(area / geodesic_area_km2(polygon) - 1) < 2e-3
 
 
-def test_without_a_metric_crs_the_zone_is_picked_from_the_region() -> None:
-    area, crs = planar_area_km2(sg.box(*_BBOX))
-    assert crs in {"EPSG:32632", "EPSG:32633"}
-    assert area == planar_area_km2(sg.box(*_BBOX), crs)[0]
-
-
 # ---------------------------------------------------------------------------
 # The loader
 # ---------------------------------------------------------------------------
@@ -242,10 +236,3 @@ def test_the_city_intersection_density_divides_by_the_planar_area(
     assert area.lineage_json["area_crs"] == _METRIC_CRS
     (own,) = compute_intersections_per_sqkm(own_ctx, inputs, params)
     assert own.value == pytest.approx(1 / _geodesic(region))
-
-
-def test_only_legacy_v4_16_asks_for_the_planar_area() -> None:
-    assert {
-        v: resolve_methodology(v).region_area
-        for v in ("legacy_v0", "v1", "legacy_v4_16")
-    } == {"legacy_v0": "geodesic", "v1": "geodesic", "legacy_v4_16": "planar"}

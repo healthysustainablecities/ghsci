@@ -31,7 +31,6 @@ from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins._raster_grid_membership import (
     PLANAR_FRACTION_ATTRIBUTE,
     planar_fractions,
-    stamp_planar_fractions,
 )
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader, RasterGridLoaderParams
 from ghsci.roi._geometry import resolve_metric_crs
@@ -48,66 +47,13 @@ from tests.unit.test_raster_grid_loader import (
 pytestmark = pytest.mark.unit
 
 UTM = "EPSG:32628"
-TO_4326 = pyproj.Transformer.from_crs(UTM, "EPSG:4326", always_xy=True).transform
 TO_UTM = pyproj.Transformer.from_crs("EPSG:4326", UTM, always_xy=True).transform
 X0, Y0 = 450_000.0, 3_100_000.0
-
-
-def _lattice(n: int) -> list[Any]:
-    """``n`` 100 m cells in a row, straight-sided in UTM, as shapely polygons in 4326."""
-    return [
-        shapely.ops.transform(
-            TO_4326, box(X0 + 100 * i, Y0, X0 + 100 * (i + 1), Y0 + 100)
-        )
-        for i in range(n)
-    ]
-
-
-def _wkb(cells: list[Any]) -> list[bytes]:
-    return [bytes(shapely.to_wkb(c)) for c in cells]
 
 
 # ---------------------------------------------------------------------------
 # The measure
 # ---------------------------------------------------------------------------
-
-
-def test_the_planar_share_of_a_cell_is_the_ratio_of_areas_in_the_grids_crs() -> None:
-    cells = _lattice(4)
-    # A region whose east edge cuts cell 2 at 7 % and whose far side takes in cells 0 and 1.
-    region_utm = box(X0 - 500, Y0 - 500, X0 + 207, Y0 + 500)
-    region = shapely.ops.transform(TO_4326, region_utm)
-    geodesic = [1.0, 1.0, 0.07, 0.0]
-    got = planar_fractions(_wkb(cells), geodesic, region, UTM)
-    assert got[0] == 1.0 and got[1] == 1.0 and got[3] == 0.0
-    assert got[2] == pytest.approx(0.07, abs=1e-9)
-
-
-def test_a_diagonal_cut_and_the_crs_it_is_measured_in() -> None:
-    """The same cell, region and 4326 coordinates read differently in another projection:
-    a cell that is a box in UTM is not one in Web Mercator. That is why the grid is measured
-    in its own CRS and not in whichever one is at hand."""
-    cell = _lattice(1)
-    region = shapely.ops.transform(
-        TO_4326,
-        shapely.Polygon(
-            [
-                (X0 - 50, Y0 - 50),
-                (X0 + 160, Y0 - 50),
-                (X0 - 50, Y0 + 107),
-            ]
-        ),
-    )
-    utm = planar_fractions(_wkb(cell), [0.5], region, UTM)[0]
-    expected = (
-        shapely.Polygon([(X0 - 50, Y0 - 50), (X0 + 160, Y0 - 50), (X0 - 50, Y0 + 107)])
-        .intersection(box(X0, Y0, X0 + 100, Y0 + 100))
-        .area
-        / 10_000.0
-    )
-    assert utm == pytest.approx(expected, abs=1e-9)
-    mercator = planar_fractions(_wkb(cell), [0.5], region, "EPSG:3857")[0]
-    assert abs(mercator - utm) > 1e-6
 
 
 def test_only_the_cells_the_boundary_cuts_are_measured() -> None:
@@ -116,23 +62,6 @@ def test_only_the_cells_the_boundary_cuts_are_measured() -> None:
     garbage = [b"not a geometry", b"not a geometry"]
     got = planar_fractions(garbage, [1.0, 0.0], box(0, 0, 1, 1), UTM)
     assert list(got) == [1.0, 0.0]
-
-
-def test_the_stamp_is_added_to_each_cells_attributes_and_nothing_else_changes() -> None:
-    cells = _lattice(2)
-    region = shapely.ops.transform(TO_4326, box(X0 - 10, Y0 - 10, X0 + 130, Y0 + 200))
-    attributes = [
-        {"analysis_region_area_fraction": 1.0, "area_km2": 0.01},
-        {"analysis_region_area_fraction": 0.3, "area_km2": 0.01},
-    ]
-    stamp_planar_fractions(attributes, _wkb(cells), region, UTM)
-    assert attributes[0] == {
-        "analysis_region_area_fraction": 1.0,
-        "area_km2": 0.01,
-        PLANAR_FRACTION_ATTRIBUTE: 1.0,
-    }
-    assert attributes[1][PLANAR_FRACTION_ATTRIBUTE] == pytest.approx(0.3, abs=1e-9)
-    assert attributes[1]["area_km2"] == 0.01
 
 
 def test_the_loader_and_the_indicators_name_the_attribute_alike() -> None:

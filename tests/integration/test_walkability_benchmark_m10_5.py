@@ -22,7 +22,6 @@ from ghsci.indicators import indicator_registry
 from ghsci.indicators.builtins.walkability_benchmark import (
     BenchmarkValidationError,
     bootstrap_walkability_benchmark,
-    load_bundled_benchmark,
 )
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -61,23 +60,6 @@ def project_backend(
             project_id,
             snapshot_id,
         )
-
-
-# ---- 1. YAML structure ---------------------------------------------
-
-
-def test_bundled_yaml_carries_three_components_with_mean_and_sd() -> None:
-    components, precision = load_bundled_benchmark()
-    assert set(components) == {"pop_density", "intersection_density", "daily_living"}
-    for stats in components.values():
-        assert "mean" in stats and "sd" in stats
-        assert isinstance(stats["mean"], float)
-        assert isinstance(stats["sd"], float)
-        assert stats["sd"] > 0  # required by the kernel
-    # Bundled values are sourced from the legacy GHSCI v0 25-city
-    # reference (indicators.yml:186-189); marked 'exact' so downstream
-    # consumers can distinguish them from caller overrides.
-    assert precision == "exact"
 
 
 # ---- 2. Bootstrap idempotence + observations land ------------------
@@ -146,56 +128,44 @@ def test_bootstrap_accepts_overrides(
     assert obs[0].value_json["pop_density"]["mean"] == 1.0
     assert obs[0].value_json["intersection_density"]["sd"] == 1.0
     assert obs[0].value_json["daily_living"]["mean"] == 3.0
-
-
-# ---- 3. Benchmark observations match the contract walkability_index reads
-
-
-def test_bootstrap_writes_observation_walkability_kernel_consumes(
-    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
-) -> None:
-    """Family-3.3 walkability declares
-    ``ObservationInput(attribute_key="walkability_z_reference",
-    feature_type_slug="benchmark")``. The worker resolves this via
-    exact-match ``list_current_observations``; the bootstrap writes
-    a single composite observation whose ``value_json`` carries the
-    component statistics. This test verifies the bootstrap+kernel
-    contract round-trips: the resolved row has the schema
-    ``z_score_sum_against_benchmark`` consumes."""
-    backend, _, _ = project_backend
-    bootstrap_walkability_benchmark(backend)
-
-    rows = backend.observation.list_current_observations(
-        attribute_key="walkability_z_reference",
-        feature_type_slug="benchmark",
-        scenario_id=None,
-    )
-    assert len(rows) == 1
-    bench = rows[0].value_json
-    assert isinstance(bench, dict)
-    for component in ("pop_density", "intersection_density", "daily_living"):
-        stats = bench[component]
-        assert isinstance(stats, dict)
-        assert isinstance(stats["mean"], int | float)
-        assert isinstance(stats["sd"], int | float)
-        assert stats["sd"] > 0
+    [source] = [
+        s
+        for s in backend.source_catalog.list()
+        if s.integration_role == "reference_benchmark"
+    ]
+    assert source.upstream_version == "v1-override"
 
 
 # ---- 4. Entry-time validation (codex round-1 finding) --------------
 
 
-def test_bootstrap_rejects_missing_component(
+_VALID = {
+    "pop_density": {"mean": 1.0, "sd": 1.0},
+    "intersection_density": {"mean": 1.0, "sd": 1.0},
+    "daily_living": {"mean": 1.0, "sd": 1.0},
+}
+
+
+@pytest.mark.parametrize(
+    ("components", "message"),
+    [
+        ({k: v for k, v in _VALID.items() if k != "pop_density"}, "missing.*pop_dens"),
+        ({**_VALID, "spurious": {"mean": 1.0, "sd": 1.0}}, "extra.*spurious"),
+        ({**_VALID, "pop_density": {"mean": 1.0}}, "missing stats.*sd"),
+        ({**_VALID, "pop_density": {"mean": 1.0, "sd": 0.0}}, "sd.*must be > 0"),
+        ({**_VALID, "pop_density": {"mean": float("nan"), "sd": 1.0}}, "not finite"),
+        ({**_VALID, "pop_density": {"mean": 1.0, "sd": float("inf")}}, "not finite"),
+    ],
+    ids=["missing", "extra", "missing-stats", "zero-sd", "nan", "inf"],
+)
+def test_bootstrap_rejects_bad_components(
     project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+    components: dict[str, dict[str, float]],
+    message: str,
 ) -> None:
     backend, _, _ = project_backend
-    with pytest.raises(BenchmarkValidationError, match="missing.*pop_density"):
-        bootstrap_walkability_benchmark(
-            backend,
-            components={
-                "intersection_density": {"mean": 1.0, "sd": 1.0},
-                "daily_living": {"mean": 1.0, "sd": 1.0},
-            },
-        )
+    with pytest.raises(BenchmarkValidationError, match=message):
+        bootstrap_walkability_benchmark(backend, components=components)
     # No rows leaked into the project.
     assert (
         backend.feature.list_current_features(
@@ -203,82 +173,6 @@ def test_bootstrap_rejects_missing_component(
         )
         == []
     )
-
-
-def test_bootstrap_rejects_extra_component(
-    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
-) -> None:
-    backend, _, _ = project_backend
-    with pytest.raises(BenchmarkValidationError, match="extra.*spurious"):
-        bootstrap_walkability_benchmark(
-            backend,
-            components={
-                "pop_density": {"mean": 1.0, "sd": 1.0},
-                "intersection_density": {"mean": 1.0, "sd": 1.0},
-                "daily_living": {"mean": 1.0, "sd": 1.0},
-                "spurious": {"mean": 1.0, "sd": 1.0},
-            },
-        )
-
-
-def test_bootstrap_rejects_missing_stats(
-    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
-) -> None:
-    backend, _, _ = project_backend
-    with pytest.raises(BenchmarkValidationError, match="missing stats.*sd"):
-        bootstrap_walkability_benchmark(
-            backend,
-            components={
-                "pop_density": {"mean": 1.0},  # missing sd
-                "intersection_density": {"mean": 1.0, "sd": 1.0},
-                "daily_living": {"mean": 1.0, "sd": 1.0},
-            },
-        )
-
-
-def test_bootstrap_rejects_zero_sd(
-    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
-) -> None:
-    backend, _, _ = project_backend
-    with pytest.raises(BenchmarkValidationError, match="sd.*must be > 0"):
-        bootstrap_walkability_benchmark(
-            backend,
-            components={
-                "pop_density": {"mean": 1.0, "sd": 0.0},
-                "intersection_density": {"mean": 1.0, "sd": 1.0},
-                "daily_living": {"mean": 1.0, "sd": 1.0},
-            },
-        )
-
-
-def test_bootstrap_rejects_nan_value(
-    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
-) -> None:
-    backend, _, _ = project_backend
-    with pytest.raises(BenchmarkValidationError, match="not finite"):
-        bootstrap_walkability_benchmark(
-            backend,
-            components={
-                "pop_density": {"mean": float("nan"), "sd": 1.0},
-                "intersection_density": {"mean": 1.0, "sd": 1.0},
-                "daily_living": {"mean": 1.0, "sd": 1.0},
-            },
-        )
-
-
-def test_bootstrap_rejects_inf_value(
-    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
-) -> None:
-    backend, _, _ = project_backend
-    with pytest.raises(BenchmarkValidationError, match="not finite"):
-        bootstrap_walkability_benchmark(
-            backend,
-            components={
-                "pop_density": {"mean": 1.0, "sd": float("inf")},
-                "intersection_density": {"mean": 1.0, "sd": 1.0},
-                "daily_living": {"mean": 1.0, "sd": 1.0},
-            },
-        )
 
 
 # ---- 5. Precision marker flows into upstream_version --------------
@@ -299,47 +193,6 @@ def test_bundled_bootstrap_stamps_exact_upstream_version(
         if s.integration_role == "reference_benchmark"
     ]
     assert len(sources) == 1
-    assert sources[0].upstream_version == "v1-exact"
-
-
-def test_caller_override_records_override_precision(
-    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
-) -> None:
-    backend, _, _ = project_backend
-    bootstrap_walkability_benchmark(
-        backend,
-        components={
-            "pop_density": {"mean": 1.0, "sd": 1.0},
-            "intersection_density": {"mean": 1.0, "sd": 1.0},
-            "daily_living": {"mean": 1.0, "sd": 1.0},
-        },
-    )
-    sources = [
-        s
-        for s in backend.source_catalog.list()
-        if s.integration_role == "reference_benchmark"
-    ]
-    assert sources[0].upstream_version == "v1-override"
-
-
-def test_explicit_precision_flag_propagates(
-    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
-) -> None:
-    backend, _, _ = project_backend
-    bootstrap_walkability_benchmark(
-        backend,
-        components={
-            "pop_density": {"mean": 1.0, "sd": 1.0},
-            "intersection_density": {"mean": 1.0, "sd": 1.0},
-            "daily_living": {"mean": 1.0, "sd": 1.0},
-        },
-        precision="exact",
-    )
-    sources = [
-        s
-        for s in backend.source_catalog.list()
-        if s.integration_role == "reference_benchmark"
-    ]
     assert sources[0].upstream_version == "v1-exact"
 
 

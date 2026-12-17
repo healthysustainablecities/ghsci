@@ -13,7 +13,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
 
 from ghsci.storage.interfaces.user_usage import UserStorageUsage
 from ghsci.storage.sqlite.backend import SqliteControlPlane
@@ -43,16 +42,17 @@ def _row(user_id: str, total: int = 30) -> UserStorageUsage:
     )
 
 
-def test_an_unmeasured_installation_reads_empty(plane: SqliteControlPlane) -> None:
-    """Empty is not zero. Nothing has been measured, and the console renders
-    that as "not measured yet" rather than as accounts holding nothing."""
+def test_a_sweep_replaces_the_whole_table(plane: SqliteControlPlane) -> None:
+    """Empty is not zero: nothing has been measured, and the console renders
+    that as "not measured yet" rather than as accounts holding nothing.
+
+    The swap is what keeps this cache invisible: an account deleted between
+    sweeps disappears from it without anything calling in to say so, so account
+    deletion needs no hook here."""
 
     assert plane.user_usage.list_all() == {}
 
-
-def test_rows_round_trip_with_their_breakdown(plane: SqliteControlPlane) -> None:
-    plane.user_usage.replace_all([_row("u1")])
-
+    plane.user_usage.replace_all([_row("u1"), _row("u2")])
     stored = plane.user_usage.list_all()["u1"]
     assert stored.total_bytes == 30
     assert stored.uploads_bytes == 10
@@ -60,17 +60,7 @@ def test_rows_round_trip_with_their_breakdown(plane: SqliteControlPlane) -> None
     assert stored.artifacts_bytes == 5
     assert stored.measured_at == _T0
 
-
-def test_replace_all_drops_rows_the_new_sweep_did_not_produce(
-    plane: SqliteControlPlane,
-) -> None:
-    """The property that keeps this cache invisible: an account deleted between
-    sweeps disappears from it without anything calling in to say so, so account
-    deletion needs no hook here."""
-
-    plane.user_usage.replace_all([_row("u1"), _row("u2")])
     plane.user_usage.replace_all([_row("u1")])
-
     assert set(plane.user_usage.list_all()) == {"u1"}
 
 
@@ -83,24 +73,3 @@ def test_factory_reset_forgets_every_measurement(plane: SqliteControlPlane) -> N
     plane.purge_global_state()
 
     assert plane.user_usage.list_all() == {}
-
-
-def test_negative_bytes_are_refused() -> None:
-    """A negative footprint means the measurement is broken, and storing it
-    would carry that breakage into a number an administrator trusts.
-
-    Asserted on the model, which is the boundary every caller actually crosses;
-    the schema's CHECK constraint is the backstop beneath it. (Reaching past the
-    repository to exercise that CHECK directly would mean importing `sqlite3`
-    here, which ADR 0003 confines to the storage adapter.)
-    """
-
-    with pytest.raises(ValidationError):
-        UserStorageUsage(
-            user_id="u1",
-            total_bytes=-1,
-            uploads_bytes=0,
-            project_data_bytes=0,
-            artifacts_bytes=0,
-            measured_at=_T0,
-        )

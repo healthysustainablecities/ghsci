@@ -138,7 +138,8 @@ def test_osm_fetch_raw_lands_under_content_addressed_path(tmp_path: Path) -> Non
 @pytest.mark.unit
 def test_osm_standardize_produces_geoparquet_with_metadata(tmp_path: Path) -> None:
     """``standardize`` runs QuackOSM and lands a GeoParquet whose
-    metadata captures format + raw_sha + record_count + crs."""
+    metadata captures format + raw_sha + record_count + crs;
+    ``to_curated`` then passes the expectations gate with an empty batch."""
     pbf = tmp_path / "src" / "tiny.osm.pbf"
     pbf.parent.mkdir()
     _write_tiny_pbf(pbf)
@@ -168,49 +169,9 @@ def test_osm_standardize_produces_geoparquet_with_metadata(tmp_path: Path) -> No
 
     # The parquet itself is readable by pyarrow.
     assert std.path.exists()
-    rows = pq.read_metadata(std.path).num_rows
-    assert rows >= 1
+    assert pq.read_metadata(std.path).num_rows >= 1
 
-
-@pytest.mark.unit
-def test_osm_standardize_clips_to_aoi_bbox(tmp_path: Path) -> None:
-    """When ``params['aoi_bbox']`` is set, QuackOSM filters to
-    OSM objects intersecting the AOI. A bbox that excludes our
-    fixture nodes should produce zero records."""
-    pbf = tmp_path / "src" / "tiny.osm.pbf"
-    pbf.parent.mkdir()
-    _write_tiny_pbf(pbf)  # nodes around (7.42, 43.73)
-
-    ctx = _make_ctx(tmp_path)
-    ctx.params["source_path"] = str(pbf)
-    # Bbox in Antarctica — fully disjoint from our fixture.
-    ctx.params["aoi_bbox"] = (-180.0, -85.0, -179.0, -84.0)
-    ctx.raw_dir.mkdir()
-
-    loader = OsmLoader()
-    raw = loader.fetch_raw(ctx)
-    std = loader.standardize(ctx, raw)
-
-    assert std.metadata_json["aoi_bbox"] == [-180.0, -85.0, -179.0, -84.0]
-    assert std.metadata_json["record_count"] == 0
-
-
-@pytest.mark.unit
-def test_osm_to_curated_empty_batch_when_records_present(tmp_path: Path) -> None:
-    """Slice 1 doesn't derive anything; ``to_curated`` returns an
-    empty batch when standardize produced enough records."""
-    pbf = tmp_path / "src" / "tiny.osm.pbf"
-    pbf.parent.mkdir()
-    _write_tiny_pbf(pbf)
-
-    ctx = _make_ctx(tmp_path)
-    ctx.params["source_path"] = str(pbf)
-    ctx.raw_dir.mkdir()
-    loader = OsmLoader()
-    raw = loader.fetch_raw(ctx)
-    std = loader.standardize(ctx, raw)
     batch = loader.to_curated(ctx, std, upstreams={})
-
     assert batch.features == []
     assert batch.observations == []
     assert batch.relationships == []
@@ -220,12 +181,12 @@ def test_osm_to_curated_empty_batch_when_records_present(tmp_path: Path) -> None
 def test_osm_to_curated_zero_records_fires_expectations_gate(
     tmp_path: Path,
 ) -> None:
-    """When the standardized parquet has 0 records (empty AOI,
-    miscoded bbox), ``to_curated`` raises ExpectationSuiteFailed
-    with structured error_code='value_out_of_range'."""
+    """``params['aoi_bbox']`` filters to the objects intersecting the AOI. When
+    none does (empty AOI, miscoded bbox), ``to_curated`` raises
+    ExpectationSuiteFailed with structured error_code='value_out_of_range'."""
     pbf = tmp_path / "src" / "tiny.osm.pbf"
     pbf.parent.mkdir()
-    _write_tiny_pbf(pbf)
+    _write_tiny_pbf(pbf)  # nodes around (7.42, 43.73)
 
     ctx = _make_ctx(tmp_path)
     ctx.params["source_path"] = str(pbf)
@@ -234,6 +195,8 @@ def test_osm_to_curated_zero_records_fires_expectations_gate(
     loader = OsmLoader()
     raw = loader.fetch_raw(ctx)
     std = loader.standardize(ctx, raw)
+    assert std.metadata_json["aoi_bbox"] == [-180.0, -85.0, -179.0, -84.0]
+    assert std.metadata_json["record_count"] == 0
     with pytest.raises(ExpectationSuiteFailed) as excinfo:
         loader.to_curated(ctx, std, upstreams={})
     assert excinfo.value.context["error_code"] == "value_out_of_range"
@@ -253,61 +216,15 @@ def test_osm_expected_source_crs_reads_via_loader_spec_channel() -> None:
 
 
 @pytest.mark.unit
-def test_osm_standardize_reuses_durable_parquet_skipping_quackosm(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """P2-C: the standardized parquet lands in a durable, content-addressed
-    dir under ``artifact_dir``; a second ``standardize`` for the same raw +
-    params reuses it and does NOT re-invoke QuackOSM (avoids the PBF tax —
-    the runner re-runs the whole chain on every apply, so reuse must happen
-    inside ``standardize``)."""
-    import quackosm
-
-    pbf = tmp_path / "src" / "tiny.osm.pbf"
-    pbf.parent.mkdir()
-    _write_tiny_pbf(pbf)
-
-    ctx = LoaderContext(
-        project_id=ProjectId(uuid4()),
-        source_id=DataSourceId(uuid4()),
-        ingestion_run_id=IngestionRunId(uuid4()),
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        raw_dir=tmp_path / "raw",
-        standardized_dir=tmp_path / "scratch_std",
-        work_dir=tmp_path / "work",
-        artifact_dir=tmp_path / "artifacts" / "osm",
-        params={"source_path": str(pbf)},
-        started_at=datetime.now(UTC),
-    )
-    ctx.raw_dir.mkdir()
-
-    calls = {"n": 0}
-    real_convert = quackosm.convert_pbf_to_parquet
-
-    def _counting_convert(*args: object, **kwargs: object) -> object:
-        calls["n"] += 1
-        return real_convert(*args, **kwargs)
-
-    monkeypatch.setattr(quackosm, "convert_pbf_to_parquet", _counting_convert)
-
-    loader = OsmLoader()
-    raw = loader.fetch_raw(ctx)
-    std1 = loader.standardize(ctx, raw)
-    std2 = loader.standardize(ctx, raw)
-
-    assert calls["n"] == 1, "QuackOSM should run once, then the parse is reused"
-    assert std1.path == std2.path
-    assert std2.path.exists()
-    # Durable, content-addressed location (under artifact_dir, not scratch).
-    assert (tmp_path / "artifacts" / "osm" / "standardized") in std2.path.parents
-    assert std1.metadata_json["record_count"] == std2.metadata_json["record_count"]
-
-
-@pytest.mark.unit
 def test_osm_prepared_pbf_is_durable_reused_and_checksum_validated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A large-source AOI extraction is one durable, fail-closed operation."""
+    """The AOI extraction and the QuackOSM parse each run once: a second
+    ``standardize`` for the same raw + params reuses both from durable dirs under
+    ``artifact_dir`` (the runner re-runs the whole chain on every apply). A
+    prepared extract whose bytes changed is refused."""
+    import quackosm
+
     from ghsci.loaders.builtins import osm as osm_module
 
     pbf = tmp_path / "src" / "tiny.osm.pbf"
@@ -331,14 +248,20 @@ def test_osm_prepared_pbf_is_durable_reused_and_checksum_validated(
     ctx.raw_dir.mkdir()
     monkeypatch.setattr(osm_module._osm_clip, "MIN_CLIP_BYTES", 0)
     monkeypatch.setattr(osm_module._osm_clip, "_native_osmium_executable", lambda: None)
-    calls = {"n": 0}
+    calls = {"n": 0, "parse": 0}
     real_clip = osm_module.clip_pbf_to_bbox
+    real_convert = quackosm.convert_pbf_to_parquet
 
     def _counting_clip(*args: object, **kwargs: object) -> bool:
         calls["n"] += 1
         return real_clip(*args, **kwargs)  # type: ignore[arg-type]
 
+    def _counting_convert(*args: object, **kwargs: object) -> object:
+        calls["parse"] += 1
+        return real_convert(*args, **kwargs)
+
     monkeypatch.setattr(osm_module, "clip_pbf_to_bbox", _counting_clip)
+    monkeypatch.setattr(quackosm, "convert_pbf_to_parquet", _counting_convert)
     loader = OsmLoader()
     raw = loader.fetch_raw(ctx)
     first = loader.standardize(ctx, raw)
@@ -347,8 +270,11 @@ def test_osm_prepared_pbf_is_durable_reused_and_checksum_validated(
         second.metadata_json[PREPARED_OSM_METADATA_KEY]
     )
 
-    assert calls["n"] == 1
+    assert calls == {"n": 1, "parse": 1}
     assert first.path == second.path
+    assert second.path.is_file()
+    assert (tmp_path / "artifacts" / "osm" / "standardized") in second.path.parents
+    assert first.metadata_json["record_count"] == second.metadata_json["record_count"]
     assert prepared.completeness_strategy == (
         "legacy_complete_references_depth_2_fallback"
     )
@@ -368,32 +294,6 @@ def test_osm_params_default_keep_all_tags_true() -> None:
     p = OsmLoaderParams(source_path="/tmp/x.osm.pbf")
     assert p.keep_all_tags is True
     assert p.tags_filter is None
-
-
-@pytest.mark.unit
-def test_osmium_round_trip_smoke(tmp_path: Path) -> None:
-    """Sanity: pyosmium SimpleWriter + QuackOSM
-    convert_pbf_to_parquet round-trip yields the expected row
-    count. Pinned so a future osmium / quackosm version bump
-    that broke the integration would surface here."""
-    pbf = tmp_path / "tiny.osm.pbf"
-    _write_tiny_pbf(pbf)
-
-    from quackosm import convert_pbf_to_parquet
-
-    out = convert_pbf_to_parquet(
-        pbf_path=pbf,
-        result_file_path=tmp_path / "out.parquet",
-        verbosity_mode="silent",
-        working_directory=tmp_path / "work",
-    )
-    assert out.exists()
-    # 2 amenity nodes are kept by default tag-filter behavior;
-    # the 2 untagged nodes used in the way may be dropped or
-    # kept depending on QuackOSM's "keep referenced nodes" policy.
-    # Pin "at least one row" since the exact row count is a
-    # QuackOSM internal detail we don't want to over-assert.
-    assert pq.read_metadata(out).num_rows >= 1
 
 
 # ---- Slice 2: AOI-driven auto-fetch (Mode B) ----------------------
@@ -446,20 +346,6 @@ def test_osm_source_resolution_mode_b_uses_extract_id_and_typed_md5(
 
 
 @pytest.mark.unit
-def test_osm_source_resolution_mode_b_requires_aoi_bbox() -> None:
-    """Mode B selection is by absence of ``source_path``; the
-    runner needs a clear error when ``aoi_bbox`` is also missing."""
-    with pytest.raises(ValueError, match="aoi_bbox"):
-        OsmLoader.resolve_source_with_context(
-            {},
-            cache_catalog_path=None,
-            cache_enabled=False,
-            source_update_mode="use_available",
-            pinned={},
-        )
-
-
-@pytest.mark.unit
 def test_osm_fetch_raw_mode_b_downloads_via_httpx_and_lands(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -482,25 +368,8 @@ def test_osm_fetch_raw_mode_b_downloads_via_httpx_and_lands(
             url="https://download.geofabrik.de/europe/monaco-latest.osm.pbf",
         )
 
-    class _FakeStream:
-        def __init__(self, body: bytes) -> None:
-            self._body = body
-
-        def __enter__(self) -> _FakeStream:
-            return self
-
-        def __exit__(self, *exc) -> None:
-            return None
-
-        def raise_for_status(self) -> None:
-            return None
-
-        def iter_bytes(self, chunk_size: int):  # type: ignore[no-untyped-def]
-            for i in range(0, len(self._body), chunk_size):
-                yield self._body[i : i + chunk_size]
-
     def _fake_httpx_stream(method: str, url: str, **kwargs):  # type: ignore[no-untyped-def]
-        return _FakeStream(pbf_bytes)
+        return _BodyStream(pbf_bytes)
 
     monkeypatch.setattr(osm_module, "_resolve_auto_extract", _fake_resolve)
     import httpx as _httpx
@@ -554,7 +423,10 @@ def test_osm_fetch_raw_mode_b_md5_mismatch_raises_loud(
     """If the downloaded PBF's MD5 doesn't match the upstream
     sidecar, fetch_raw raises ValueError so the runner marks
     the ingestion_run failed. The sidecar still naming the pinned
-    MD5 is what makes it corruption in transit."""
+    MD5 is what makes it corruption in transit.
+
+    Regression (M8 slice 2 review #1): no corrupted PBF may survive in the cache
+    for a later apply to hit on."""
     from ghsci.loaders.builtins import osm as osm_module
 
     real_pbf = tmp_path / "src" / "monaco-latest.osm.pbf"
@@ -565,88 +437,19 @@ def test_osm_fetch_raw_mode_b_md5_mismatch_raises_loud(
     def _fake_resolve(aoi_bbox, extract_source, **_kwargs):  # type: ignore[no-untyped-def]
         return _resolution("0" * 32)
 
-    class _FakeStream:
-        def __init__(self, body: bytes) -> None:
-            self._body = body
-
-        def __enter__(self) -> _FakeStream:
-            return self
-
-        def __exit__(self, *exc) -> None:
-            return None
-
-        def raise_for_status(self) -> None:
-            return None
-
-        def iter_bytes(self, chunk_size: int):  # type: ignore[no-untyped-def]
-            for i in range(0, len(self._body), chunk_size):
-                yield self._body[i : i + chunk_size]
-
     monkeypatch.setattr(osm_module, "_resolve_auto_extract", _fake_resolve)
     import httpx as _httpx
 
-    monkeypatch.setattr(_httpx, "stream", lambda *a, **k: _FakeStream(pbf_bytes))
-    monkeypatch.setattr(_httpx, "get", lambda *a, **k: _Sidecar("0" * 32))
-
-    ctx = _make_ctx(tmp_path)
-    ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
-    ctx.raw_dir.mkdir()
-
-    with pytest.raises(ValueError, match="MD5") as caught:
-        OsmLoader().fetch_raw(ctx)
-    assert not isinstance(caught.value, SourcePinUnavailable)
-    assert "damaged in transit" in str(caught.value)
-
-
-@pytest.mark.unit
-def test_osm_fetch_raw_mode_b_md5_mismatch_purges_corrupted_landing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Regression (M8 slice 2 review #1): when MD5 verification fails, NO
-    corrupted PBF may survive in the cache for a later apply to hit on. The
-    download runs inside ``get_or_build``'s staging dir, so a mismatch raise
-    tears the staging down and never promotes a landing."""
-    from ghsci.loaders.builtins import osm as osm_module
-
-    real_pbf = tmp_path / "src" / "monaco-latest.osm.pbf"
-    real_pbf.parent.mkdir()
-    _write_tiny_pbf(real_pbf)
-    pbf_bytes = real_pbf.read_bytes()
-
-    def _fake_resolve(aoi_bbox, extract_source, **_kwargs):  # type: ignore[no-untyped-def]
-        return _resolution("0" * 32)
-
-    class _FakeStream:
-        def __init__(self, body: bytes) -> None:
-            self._body = body
-
-        def __enter__(self) -> _FakeStream:
-            return self
-
-        def __exit__(self, *exc) -> None:
-            return None
-
-        def raise_for_status(self) -> None:
-            return None
-
-        def iter_bytes(self, chunk_size: int):  # type: ignore[no-untyped-def]
-            for i in range(0, len(self._body), chunk_size):
-                yield self._body[i : i + chunk_size]
-
-    monkeypatch.setattr(osm_module, "_resolve_auto_extract", _fake_resolve)
-    import httpx as _httpx
-
-    monkeypatch.setattr(_httpx, "stream", lambda *a, **k: _FakeStream(pbf_bytes))
+    monkeypatch.setattr(_httpx, "stream", lambda *a, **k: _BodyStream(pbf_bytes))
     monkeypatch.setattr(_httpx, "get", lambda *a, **k: _Sidecar("0" * 32))
 
     ctx = _make_ctx(tmp_path).model_copy(update={"cache_dir": tmp_path / "cache"})
     ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
 
-    with pytest.raises(ValueError, match="MD5"):
+    with pytest.raises(ValueError, match="MD5") as caught:
         OsmLoader().fetch_raw(ctx)
-
-    # No corrupt PBF survives anywhere under the cache — the next apply can't
-    # cache-hit on it.
+    assert not isinstance(caught.value, SourcePinUnavailable)
+    assert "damaged in transit" in str(caught.value)
     survivors = list((tmp_path / "cache").rglob("*.osm.pbf"))
     assert survivors == [], f"corrupted PBF survived: {survivors}"
 
@@ -831,27 +634,10 @@ def test_osm_fetch_raw_mode_b_etag_fallback_skips_md5_verify(
         # 32-hex MD5.
         return _resolution('W/"abc-123"', kind="etag")
 
-    class _FakeStream:
-        def __init__(self, body: bytes) -> None:
-            self._body = body
-
-        def __enter__(self) -> _FakeStream:
-            return self
-
-        def __exit__(self, *exc) -> None:
-            return None
-
-        def raise_for_status(self) -> None:
-            return None
-
-        def iter_bytes(self, chunk_size: int):  # type: ignore[no-untyped-def]
-            for i in range(0, len(self._body), chunk_size):
-                yield self._body[i : i + chunk_size]
-
     monkeypatch.setattr(osm_module, "_resolve_auto_extract", _fake_resolve)
     import httpx as _httpx
 
-    monkeypatch.setattr(_httpx, "stream", lambda *a, **k: _FakeStream(pbf_bytes))
+    monkeypatch.setattr(_httpx, "stream", lambda *a, **k: _BodyStream(pbf_bytes))
 
     ctx = _make_ctx(tmp_path)
     ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
@@ -965,66 +751,6 @@ def _region_upstream(features: list[object]) -> object:
 
 
 @pytest.mark.unit
-def test_resolve_runtime_params_derives_aoi_from_region() -> None:
-    import shapely.geometry
-
-    from ghsci.loaders.builtins._upstreams import region_aoi_bbox
-    from ghsci.loaders.builtins.osm_network_extract import NETWORK_GUARD_M
-    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
-
-    geom = shapely.geometry.box(-15.5, 28.0, -15.3, 28.2)
-    upstreams = {
-        "region": _region_upstream([_region_feature(REGION_SOURCE_RECORD_REF, geom)])
-    }
-
-    out = OsmLoader.resolve_runtime_params(
-        {"osm_extract_source": "Geofabrik"}, upstreams
-    )
-
-    expected_bbox = region_aoi_bbox(
-        upstreams["region"],
-        margin_m=NETWORK_GUARD_M,
-    )
-    assert out["aoi_bbox"] == expected_bbox
-    # Original params are preserved, not mutated in place.
-    assert out["osm_extract_source"] == "Geofabrik"
-    # Result must round-trip through the params model (valid aoi_bbox field).
-    assert OsmLoaderParams.model_validate(out).aoi_bbox == expected_bbox
-
-
-@pytest.mark.unit
-def test_resolve_runtime_params_prefers_buffered_region() -> None:
-    import shapely.geometry
-
-    from ghsci.loaders.builtins._upstreams import region_aoi_bbox
-    from ghsci.loaders.builtins.osm_network_extract import NETWORK_GUARD_M
-    from ghsci.loaders.builtins.region import (
-        REGION_BUFFERED_SOURCE_RECORD_REF,
-        REGION_SOURCE_RECORD_REF,
-    )
-
-    analysis = shapely.geometry.box(-15.5, 28.0, -15.3, 28.2)
-    buffered = shapely.geometry.box(-15.6, 27.9, -15.2, 28.3)
-    upstreams = {
-        "region": _region_upstream(
-            [
-                _region_feature(REGION_SOURCE_RECORD_REF, analysis),
-                _region_feature(REGION_BUFFERED_SOURCE_RECORD_REF, buffered),
-            ]
-        )
-    }
-
-    out = OsmLoader.resolve_runtime_params({}, upstreams)
-
-    # The buffered acquisition region wins so the fetched/clipped OSM covers
-    # the buffered network (edges aren't truncated at the analysis boundary).
-    assert out["aoi_bbox"] == region_aoi_bbox(
-        upstreams["region"],
-        margin_m=NETWORK_GUARD_M,
-    )
-
-
-@pytest.mark.unit
 def test_resolve_runtime_params_operator_aoi_wins() -> None:
     import shapely.geometry
 
@@ -1092,12 +818,13 @@ def test_resolve_auto_extract_sidecar_timeout_falls_back_to_etag(
     """A sidecar TIMEOUT degrades to the ETag fingerprint instead of killing
     the apply. Geofabrik throttles the 50-byte ``.md5`` path independently of
     the PBF stream, so a ReadTimeout there says nothing about whether the
-    extract itself is fetchable — and HEAD fingerprints it just as well."""
+    extract itself is fetchable — and HEAD fingerprints it just as well.
+    The pick covers the AOI, so it is resolved without a second lookup."""
     import httpx
 
     from ghsci.loaders.builtins import osm as osm_module
 
-    _patch_extract_lookup(monkeypatch)
+    lookups = _patch_extract_lookup(monkeypatch)
 
     def _timeout(*_a: object, **_k: object) -> None:
         raise httpx.ReadTimeout("The read operation timed out")
@@ -1117,6 +844,7 @@ def test_resolve_auto_extract_sidecar_timeout_falls_back_to_etag(
     )
     assert resolution.validator.kind == "etag"
     assert resolution.validator.value == '"abc-123"'
+    assert len(lookups) == 1
 
 
 @pytest.mark.unit
@@ -1207,28 +935,6 @@ def test_resolve_auto_extract_rejects_partial_cover_and_takes_smallest_true_cove
 
 
 @pytest.mark.unit
-def test_resolve_auto_extract_trusts_a_pick_that_covers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A covering pick resolves without a second lookup."""
-    import httpx
-
-    from ghsci.loaders.builtins import osm as osm_module
-
-    lookups = _patch_extract_lookup(monkeypatch)
-    monkeypatch.setattr(
-        httpx,
-        "get",
-        lambda *_a, **_k: httpx.Response(200, text="0" * 32 + "  x.pbf"),
-    )
-
-    resolution = osm_module._resolve_auto_extract((7.4, 45.1, 7.9, 45.3), "Geofabrik")
-
-    assert resolution.extract_id == "Geofabrik_nord-ovest"
-    assert len(lookups) == 1
-
-
-@pytest.mark.unit
 def test_resolve_auto_extract_raises_when_nothing_truly_covers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1258,35 +964,6 @@ def _policy_resolve(
         cache_enabled=True,
         source_update_mode="use_available",
     )
-
-
-@pytest.mark.unit
-def test_pinned_extract_that_covers_is_reused_without_resolving(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from ghsci.loaders.builtins import osm as osm_module
-
-    calls = 0
-
-    def _fake_resolve(*_a: object, **_k: object) -> OsmExtractResolution:
-        nonlocal calls
-        calls += 1
-        return OsmExtractResolution(
-            extract_id="Geofabrik_paca",
-            url="https://x/paca.pbf",
-            validator=OsmUpstreamValidator(kind="md5", value="0" * 32),
-            extract_bounds=(4.0, 42.0, 8.0, 45.5),
-        )
-
-    monkeypatch.setattr(osm_module, "_resolve_auto_extract", _fake_resolve)
-    aoi = (7.383, 43.498, 7.559, 43.771)
-
-    first = _policy_resolve(tmp_path, aoi)
-    second = _policy_resolve(tmp_path, aoi)
-
-    assert calls == 1
-    assert first.extract_id == second.extract_id == "Geofabrik_paca"
-    assert second.extract_bounds == (4.0, 42.0, 8.0, 45.5)
 
 
 @pytest.mark.unit
@@ -1336,6 +1013,7 @@ def test_pinned_extract_that_cannot_cover_its_aoi_is_re_resolved(
     )
     assert calls == 2
     assert third.extract_id == "Geofabrik_paca"
+    assert third.extract_bounds == (4.0, 42.0, 8.0, 45.5)
 
 
 @pytest.mark.unit

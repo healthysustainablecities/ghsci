@@ -60,25 +60,6 @@ def test_the_stage_sequence_deletes_everything_and_verifies_clean(
         assert backend.delete_project_records_if_present(pid) is (
             backend_kind == "postgres"
         )
-    with backend.exclusive_project_files(pid):
-        backend.remove_project_storage_if_present(pid)
-    backend.remove_project_directory_if_present(pid)
-
-    assert backend.verify_project_absent(pid) == []
-    assert not artifacts.exists()
-    assert not backend.project_lifecycle.project_dir(pid).exists()
-
-
-def test_replaying_every_stage_after_completion_is_idempotent(
-    backend: Any, backend_kind: str
-) -> None:
-    fixture = open_project(backend)
-    pid = fixture.project_id
-
-    with backend.exclusive_project_files(pid):
-        assert backend.delete_project_records_if_present(pid) is (
-            backend_kind == "postgres"
-        )
         # A crash-replay of the same stage: already-gone rows are success.
         assert backend.delete_project_records_if_present(pid) is False
     with backend.exclusive_project_files(pid):
@@ -86,13 +67,7 @@ def test_replaying_every_stage_after_completion_is_idempotent(
         backend.remove_project_storage_if_present(pid)
     backend.remove_project_directory_if_present(pid)
     backend.remove_project_directory_if_present(pid)
+
     assert backend.verify_project_absent(pid) == []
-
-
-def test_verify_names_surviving_runs(backend: Any, backend_kind: str) -> None:
-    """`verify_project_absent` reports row remainders specifically, so the
-    deletion ledger can record what a failed stage left behind."""
-    fixture = open_project(backend)
-    pid = fixture.project_id
-    remainder = backend.verify_project_absent(pid)
-    assert ("projects row" in remainder) is (backend_kind == "postgres")
+    assert not artifacts.exists()
+    assert not backend.project_lifecycle.project_dir(pid).exists()

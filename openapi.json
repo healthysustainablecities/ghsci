@@ -1109,6 +1109,63 @@
         }
       }
     },
+    "/api/v1/admin/invites/approvals": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Approve Invites",
+        "description": "Approve a list of addresses: one member invitation each, no mail (\u00a74.5).\n\nThe colleague signs in with Google or GitHub under the address and the\ncallback redeems the invitation by verified email; the raw token is\ndiscarded, and Resend mints a link for anyone who needs one. A live\ninvitation is never touched \u2014 extending a member one would need a rotation\nthat kills a link already sent, and an admin or recovery one must not be\ndowngraded. One outcome per distinct address, in the order sent.",
+        "operationId": "approve_invites",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalsCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalsResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/invites/{invite_id}/resend": {
       "post": {
         "tags": [
@@ -8292,6 +8349,89 @@
           "overall_status"
         ],
         "title": "AnalysisState"
+      },
+      "ApprovalOutcome": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "approved",
+              "already_member",
+              "already_approved",
+              "conflicting_invitation",
+              "domain_not_allowed",
+              "invalid",
+              "rate_limited"
+            ],
+            "title": "Outcome"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email",
+          "outcome"
+        ],
+        "title": "ApprovalOutcome"
+      },
+      "ApprovalsCreate": {
+        "properties": {
+          "emails": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Emails"
+          },
+          "expires_in_days": {
+            "type": "integer",
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Expires In Days",
+            "default": 30
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "emails"
+        ],
+        "title": "ApprovalsCreate"
+      },
+      "ApprovalsResult": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalOutcome"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "ApprovalsResult"
       },
       "AreaFile": {
         "properties": {

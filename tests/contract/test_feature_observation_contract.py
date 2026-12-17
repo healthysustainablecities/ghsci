@@ -148,18 +148,6 @@ def _obs_write(
 
 
 @pytest.mark.contract
-def test_bulk_insert_features_returns_current_rows(project_backend: Any) -> None:
-    ftype, src, run = _seed(project_backend)
-    rows = project_backend.feature.bulk_insert_features(
-        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
-    )
-    assert len(rows) == 1
-    assert rows[0].is_current is True
-    assert rows[0].valid_to is None
-    assert rows[0].geometry_wkb_hex.startswith(("0103", "0106"))
-
-
-@pytest.mark.contract
 def test_list_current_feature_ids_matches_wide_read(project_backend: Any) -> None:
     """The narrow projection must preserve the exact current identity set."""
     ftype, src, run = _seed(project_backend)
@@ -388,22 +376,6 @@ def test_bulk_insert_features_same_run_batches_coexist(project_backend: Any) -> 
 
 
 @pytest.mark.contract
-def test_distinct_record_refs_are_separate_features(
-    project_backend: Any,
-) -> None:
-    ftype, src, run = _seed(project_backend)
-    rows = project_backend.feature.bulk_insert_features(
-        [
-            _feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref="a"),
-            _feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref="b"),
-        ]
-    )
-    listed = project_backend.feature.list_current_features()
-    assert len(listed) == 2
-    assert {r.source_record_ref for r in rows} == {"a", "b"}
-
-
-@pytest.mark.contract
 def test_get_unknown_feature_raises(project_backend: Any) -> None:
     with pytest.raises(NotFoundError):
         project_backend.feature.get(FeatureId(uuid4()))
@@ -412,9 +384,12 @@ def test_get_unknown_feature_raises(project_backend: Any) -> None:
 @pytest.mark.contract
 def test_list_current_features_filters_by_type(project_backend: Any) -> None:
     ftype, src, run = _seed(project_backend)
-    project_backend.feature.bulk_insert_features(
+    [row] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
     )
+    assert row.is_current is True
+    assert row.valid_to is None
+    assert row.geometry_wkb_hex.startswith(("0103", "0106"))
     matched = project_backend.feature.list_current_features(
         feature_type_slug="grid_cell"
     )
@@ -505,22 +480,6 @@ def test_scenario_baseline_passthrough(project_backend: Any) -> None:
 
 
 @pytest.mark.contract
-def test_bulk_upsert_observations_returns_current_rows(
-    project_backend: Any,
-) -> None:
-    ftype, src, run = _seed(project_backend)
-    [feat] = project_backend.feature.bulk_insert_features(
-        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
-    )
-    [obs] = written_rows(
-        project_backend.observation,
-        [_obs_write(feature_id=feat.id, src_id=src, run_id=run)],
-    )
-    assert obs.is_current is True
-    assert obs.value_numeric == 100.0
-
-
-@pytest.mark.contract
 def test_bulk_upsert_observations_retires_prior_current(
     project_backend: Any,
 ) -> None:
@@ -536,6 +495,8 @@ def test_bulk_upsert_observations_retires_prior_current(
         project_backend.observation,
         [_obs_write(feature_id=feat.id, src_id=src, run_id=run, value_numeric=2.0)],
     )
+    assert first.is_current is True
+    assert first.value_numeric == 1.0
     assert first.id != second.id
 
     listed = project_backend.observation.list_current_observations(
@@ -543,55 +504,6 @@ def test_bulk_upsert_observations_retires_prior_current(
     )
     assert {r.id for r in listed} == {second.id}
     assert listed[0].value_numeric == 2.0
-
-
-@pytest.mark.contract
-def test_distinct_attributes_independent_currents(project_backend: Any) -> None:
-    ftype, src, run = _seed(project_backend)
-    [feat] = project_backend.feature.bulk_insert_features(
-        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
-    )
-    project_backend.observation.write_current_observations(
-        [
-            _obs_write(
-                feature_id=feat.id,
-                src_id=src,
-                run_id=run,
-                attribute_key="population_total",
-                value_numeric=100,
-            ),
-            _obs_write(
-                feature_id=feat.id,
-                src_id=src,
-                run_id=run,
-                attribute_key="density",
-                value_numeric=42,
-            ),
-        ]
-    )
-    listed = project_backend.observation.list_current_observations(
-        feature_type_slug="grid_cell"
-    )
-    keys = {r.attribute_key for r in listed}
-    assert keys == {"population_total", "density"}
-
-
-@pytest.mark.contract
-def test_list_current_observations_by_attribute_and_type(
-    project_backend: Any,
-) -> None:
-    ftype, src, run = _seed(project_backend)
-    [feat] = project_backend.feature.bulk_insert_features(
-        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
-    )
-    project_backend.observation.write_current_observations(
-        [_obs_write(feature_id=feat.id, src_id=src, run_id=run)]
-    )
-    rows = project_backend.observation.list_current_observations(
-        attribute_key="population_total",
-        feature_type_slug="grid_cell",
-    )
-    assert {r.feature_id for r in rows} == {feat.id}
 
 
 @pytest.mark.contract

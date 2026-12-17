@@ -107,14 +107,11 @@ def test_the_about_page_follows_legacys_twelve(pdfs: dict[str, bytes]) -> None:
     assert len(without.pages) == 12
 
 
-def test_the_same_view_gives_the_same_bytes(pdfs: dict[str, bytes]) -> None:
-    assert render(las_palmas_context(), "en") == pdfs["en"]
-
-
-def test_a_render_is_fast() -> None:
+def test_the_same_view_gives_the_same_bytes_quickly(pdfs: dict[str, bytes]) -> None:
     started = time.perf_counter()
-    render(las_palmas_context(), "es")
+    again = render(las_palmas_context(), "en")
     assert time.perf_counter() - started < 5.0
+    assert again == pdfs["en"]
 
 
 def test_report_files_stay_inside_the_compile_root() -> None:

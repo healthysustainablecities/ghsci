@@ -176,30 +176,6 @@ def _seed(backend: Any) -> None:
 
 
 @pytest.mark.contract
-def test_count_current_features_by_type_parity(project_backend: Any) -> None:
-    backend = project_backend
-    _seed(backend)
-    counts = {
-        row.type_slug: row.count
-        for row in backend.feature.count_current_features_by_type()
-    }
-    assert counts == {"region": 1, "grid_cell": 2}
-
-
-@pytest.mark.contract
-def test_list_current_features_geojson(project_backend: Any) -> None:
-    backend = project_backend
-    _seed(backend)
-    rows = backend.feature.list_current_features_geojson(feature_type_slug="grid_cell")
-    assert len(rows) == 2
-    assert all(r.type_slug == "grid_cell" for r in rows)
-    assert all(r.geometry["type"] == "Polygon" for r in rows)
-    # The geometry round-trips back to the unit square.
-    coords = rows[0].geometry["coordinates"][0]
-    assert [0.0, 0.0] in [list(c) for c in coords]
-
-
-@pytest.mark.contract
 def test_scenario_geojson_matches_the_baseline_geometries(
     project_backend: Any,
 ) -> None:
@@ -235,6 +211,10 @@ def test_scenario_geojson_matches_the_baseline_geometries(
     # read interchangeably.
     assert [r.geometry for r in overlaid] == [r.geometry for r in baseline]
     assert all(r.geometry["type"] == "Polygon" for r in overlaid)
+    assert all(r.type_slug == "grid_cell" for r in baseline)
+    # The geometry round-trips back to the unit square.
+    coords = baseline[0].geometry["coordinates"][0]
+    assert [0.0, 0.0] in [list(c) for c in coords]
 
 
 @pytest.mark.contract

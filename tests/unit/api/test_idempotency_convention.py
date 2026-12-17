@@ -26,7 +26,12 @@ def test_uuid_grammar_accepts_v4_and_v7_only() -> None:
 
     for bad in (
         "",
+        "   ",
+        "1",
+        "retry",
         "not-a-uuid",
+        "018f0c1f7b2c7c5e8aaa1d2c3a4b5c6d",  # no hyphens: not the canonical form
+        "zzzzzzzz-7b2c-7c5e-8aaa-1d2c3a4b5c6d",  # right shape, not hex
         # v1: derived from time+MAC — inputs a caller may well repeat.
         "8c important-nope",
         "2c5ea4c0-4067-11e9-8bad-9b1deb4d3b7d",
@@ -48,8 +53,14 @@ def test_derived_grammar_requires_presence_and_visible_ascii() -> None:
 
 
 def test_every_idempotent_surface_takes_the_header_not_a_body_field() -> None:
+    """Every surface takes the header, and documents the 422 for a key reused
+    with a different request (draft-ietf-httpapi-idempotency-key-header §2.7:
+    well-formed but cannot be processed, so not the 409 the draft keeps for a
+    request still in flight)."""
     from ghsci.api.docs_app import build_documentation_app
+    from ghsci.api.errors import IdempotencyKeyConflictError
 
+    assert IdempotencyKeyConflictError.http_status == 422
     spec = build_documentation_app().openapi()
     surfaces = {
         "/api/v1/projects/{project_id}/workflow-runs": "post",
@@ -58,6 +69,7 @@ def test_every_idempotent_surface_takes_the_header_not_a_body_field() -> None:
     }
     for path, method in surfaces.items():
         operation = spec["paths"][path][method]
+        assert "422" in operation["responses"], path
         header_names = {
             p["name"]
             for p in operation.get("parameters", [])
@@ -78,20 +90,3 @@ def test_every_idempotent_surface_takes_the_header_not_a_body_field() -> None:
         assert "idempotency_key" not in properties, (
             f"{path} reintroduced a body-field idempotency dialect"
         )
-
-
-def test_reusing_a_key_for_a_different_request_is_a_422() -> None:
-    """draft-ietf-httpapi-idempotency-key-header §2.7: the request is
-    well-formed but cannot be processed, so 422, not 409 (which the draft keeps
-    for a request still in flight). Every surface documents it."""
-    from ghsci.api.docs_app import build_documentation_app
-    from ghsci.api.errors import IdempotencyKeyConflictError
-
-    assert IdempotencyKeyConflictError.http_status == 422
-    spec = build_documentation_app().openapi()
-    for path, method in (
-        ("/api/v1/projects/{project_id}/workflow-runs", "post"),
-        ("/api/v1/templates/{template_id}/instantiate", "post"),
-        ("/api/v1/admin/projects/{project_id}/transfer", "post"),
-    ):
-        assert "422" in spec["paths"][path][method]["responses"], path

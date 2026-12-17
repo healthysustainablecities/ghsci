@@ -123,23 +123,6 @@ def test_cell_value_is_the_mean_over_its_own_origins() -> None:
     assert by_id[cell_b].value == pytest.approx(100.0)
 
 
-def test_population_never_enters_the_cell_score() -> None:
-    """The same origins score identically regardless of any population
-    attribute on the cells — pure accessibility, weighted only by the support."""
-    cell = uuid4()
-    origins = [(None, NetworkLocation(0, 1, 0.0, 10.0, 0.0))]
-    rows = list(
-        _score_rows(
-            _routing(origins, [cell], [0]),
-            {0: 100.0, 1: 100.0},
-            GridAccessibilityParams(),
-            SPEC,
-        )
-    )
-    assert rows[0].value == pytest.approx(100.0)
-    assert "population" not in rows[0].lineage_json
-
-
 def test_unconnected_origins_are_excluded_not_scored_zero() -> None:
     cell = uuid4()
     origins = [

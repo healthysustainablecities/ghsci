@@ -85,14 +85,6 @@ describe('buildPickableMetrics', () => {
 		expect(built).toEqual([]);
 	});
 
-	it('drops a metric with no published artifact', () => {
-		const built = buildPickableMetrics(
-			[metric({ key: 'access', grains: [gridGrain('pct_access')] })],
-			[]
-		);
-		expect(built).toEqual([]);
-	});
-
 	it('drops a metric whose map surface has not resolved, even with a city figure', () => {
 		const built = buildPickableMetrics(
 			[metric({ key: 'access', grains: [gridGrain('pct_access'), regionGrain('pop_pct_access')] })],

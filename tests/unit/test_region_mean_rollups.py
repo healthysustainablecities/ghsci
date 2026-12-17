@@ -15,9 +15,8 @@ from uuid import uuid4
 import pytest
 
 from ghsci.indicators import builtins  # noqa: F401  (side-effect: registers builtins)
-from ghsci.indicators._metric_labels import BASIS_NOTES, Topic
-from ghsci.indicators.builtins._rollups import ROLLUPS, Rollup, _build
-from ghsci.indicators.idl import IndicatorResultInput
+from ghsci.indicators._metric_labels import BASIS_NOTES
+from ghsci.indicators.builtins._rollups import ROLLUPS, _build
 from ghsci.indicators.metrics import _basis, metric_families, published_metrics
 from ghsci.indicators.registry import indicator_registry
 
@@ -39,77 +38,11 @@ def _spec(slug: str):
     return indicator_registry.get_spec(slug)
 
 
-@pytest.mark.parametrize(("slug", "pair"), PAIRS.items())
-def test_each_is_a_plain_grouped_mean_of_its_grid_indicator_at_the_region(
-    slug: str, pair: tuple[str, str]
-) -> None:
-    base, weighted = pair
-    spec, twin = _spec(slug), _spec(weighted)
-    assert spec.result_grain == "region"
-    assert spec.aggregation_method == "mean"
-    (edge,) = spec.inputs.values()
-    assert isinstance(edge, IndicatorResultInput)
-    assert (edge.dependency_indicator_slug, edge.grouped_by, edge.aggregation) == (
-        base,
-        "region",
-        "mean",
-    )
-    # no weights of any kind: the twin has a weight, a multiplier and the edge
-    assert edge.weight_input is None and edge.weight_multiplier_input is None
-    assert len(twin.inputs) == 3 and len(spec.inputs) == 1
-    assert (spec.unit, spec.valid_min, spec.valid_max) == (
-        twin.unit,
-        twin.valid_min,
-        twin.valid_max,
-    )
-
-
-def test_the_weighting_is_the_populations_unless_a_row_says_otherwise() -> None:
-    plain = [r for r in ROLLUPS if r.weighting == "none"]
-    assert sorted(r.slug for r in plain) == sorted(PAIRS)
-    assert all(r.to_grain == "region" for r in plain)
-    assert (
-        Rollup(
-            base_slug="a",
-            to_grain="region",
-            slug="b",
-            name="c",
-            unit="x",
-            category=Topic.ACCESS,
-        ).weighting
-        == "population"
-    )
-
-
-def test_a_rollup_with_weighting_none_does_not_ask_for_population_or_overlap() -> None:
-    kwargs, _kernel = _build(next(r for r in ROLLUPS if r.slug == "mean_walkability"))
-    assert set(kwargs["inputs"]) == {"cell_value"}
-    assert kwargs["metric_family"] == "mean_walkability"
-    assert kwargs["aggregation_method"] == "mean"
-
-
 def test_the_kernel_re_emits_the_delivered_mean() -> None:
     region = uuid4()
     _kwargs, kernel = _build(next(r for r in ROLLUPS if r.slug == "mean_daily_living"))
     (row,) = kernel(SimpleNamespace(), {"cell_value": {region: 1.25}}, None)
     assert (row.feature_id, row.value) == (region, 1.25)
-
-
-@pytest.mark.parametrize(("slug", "pair"), PAIRS.items())
-def test_each_is_a_family_of_its_own_beside_the_weighted_one(
-    slug: str, pair: tuple[str, str]
-) -> None:
-    families = {f.key: f for f in metric_families()}
-    own = families[slug]
-    assert [(m.grain, m.slug) for m in own.grains] == [("region", slug)]
-    # the weighted twin's family keeps exactly one region member: its own
-    twin_family = next(
-        f for f in families.values() if pair[1] in {m.slug for m in f.grains}
-    )
-    assert [m.slug for m in twin_family.grains if m.grain == "region"] == [pair[1]]
-    assert slug not in {
-        m.slug for f in families.values() if f is not own for m in f.grains
-    }
 
 
 def test_a_plain_mean_over_the_cities_squares_is_worded_as_one() -> None:

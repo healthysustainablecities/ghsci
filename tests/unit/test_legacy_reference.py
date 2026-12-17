@@ -3,6 +3,8 @@ on the committed reference files of Las Palmas: no network."""
 
 from __future__ import annotations
 
+import dataclasses
+import functools
 from pathlib import Path
 
 import geopandas as gpd
@@ -17,12 +19,13 @@ from ghsci.testing import legacy_reference as lr
 pytestmark = pytest.mark.unit
 
 
-def _legacy_as_index(code: str, drop_first: int = 0) -> tuple[Points, Index]:
+@functools.lru_cache
+def _legacy_as_index(code: str) -> tuple[Points, Index]:
     """Legacy's own cells of ``code`` as the replica's result would hold them: every
-    layer on the cells of ``guhvi_guhvi``, less its first ``drop_first`` cells."""
+    layer on the cells of ``guhvi_guhvi``. Shared between tests: change a copy."""
     crs = lr.reference_cities()[code].crs
     path = lr.reference_dir() / f"{code}_R-A.gpkg"
-    base = gpd.read_file(path, layer="guhvi_guhvi").to_crs(crs).iloc[drop_first:]
+    base = gpd.read_file(path, layer="guhvi_guhvi").to_crs(crs)
     centres = base.geometry.centroid
     keys = lr.cell_keys(centres.x, centres.y)
 
@@ -81,8 +84,10 @@ def test_a_run_without_an_index_compares_its_inputs_and_says_so() -> None:
     """Without GRDI the app writes no index and no class: the inputs are still
     compared, the index and the classes are not applicable."""
     cells, index = _legacy_as_index("lp")
-    for key in ("aci", "guhvi", "guhvi_class"):
-        index.cells[key] = np.full_like(index.cells[key], np.nan)
+    none = {
+        k: np.full_like(index.cells[k], np.nan) for k in ("aci", "guhvi", "guhvi_class")
+    }
+    index = dataclasses.replace(index, cells=index.cells | none)
     outcomes = lr.compare_heat("lp", cells, index)
     assert outcomes["lst_raw"]["decision"] == "PASS"
     for key in ("guhvi", "guhvi_class", "class5_membership"):
@@ -90,7 +95,13 @@ def test_a_run_without_an_index_compares_its_inputs_and_says_so() -> None:
 
 
 def test_unmatched_cells_are_counted_not_dropped() -> None:
-    cells, index = _legacy_as_index("lp", drop_first=1)
+    cells, index = _legacy_as_index("lp")
+    cells = dataclasses.replace(cells, x=cells.x[1:], y=cells.y[1:])
+    index = dataclasses.replace(
+        index,
+        cells={k: v[1:] for k, v in index.cells.items()},
+        scores={k: v[1:] for k, v in index.scores.items()},
+    )
     assert lr.compare_heat("lp", cells, index)["guhvi"]["unmatched_legacy"] == 1
 
 
@@ -177,9 +188,3 @@ def test_parity_is_relative_above_one() -> None:
 def test_parity_reads_a_sub_index() -> None:
     theirs = lr.legacy_cells("lp", "guhvi_hei", {"equal_weighted_average": "hei"})
     assert lr.parity("lp", theirs[["key", "hei"]], "hei")["off"] == 0
-
-
-def test_reference_dir_exists() -> None:
-    from ghsci.testing import legacy_reference as moved
-
-    assert moved._SOURCE_DIR.is_dir()  # noqa: SLF001

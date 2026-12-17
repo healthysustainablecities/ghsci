@@ -9,6 +9,7 @@ no storage needed.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -51,15 +52,12 @@ def test_validate_kind_containment_without_metric_ok() -> None:
 
 
 @pytest.mark.unit
-def test_validate_kind_containment_with_metric_rejected() -> None:
+@pytest.mark.parametrize("extra", [{"metric": "euclidean"}, {"distance_m": 10.0}])
+def test_validate_kind_containment_with_metric_or_distance_rejected(
+    extra: dict[str, Any],
+) -> None:
     with pytest.raises(PreconditionFailedError, match="no metric/distance"):
-        validate_kind(_write(kind="spatial_containment", metric="euclidean"))
-
-
-@pytest.mark.unit
-def test_validate_kind_containment_with_distance_rejected() -> None:
-    with pytest.raises(PreconditionFailedError, match="no metric/distance"):
-        validate_kind(_write(kind="spatial_containment", distance_m=10.0))
+        validate_kind(_write(kind="spatial_containment", **extra))
 
 
 @pytest.mark.unit

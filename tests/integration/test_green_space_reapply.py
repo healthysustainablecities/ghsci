@@ -340,7 +340,10 @@ def test_an_outage_keeps_the_values_and_costs_the_next_run_nothing(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, project_backend, _, _ = backends
+    """The layer fails, green is skipped and never runs without it: so "no layer"
+    cannot be read as "no scene", which would retire every green observation. Both
+    are optional, so the run is partial, not failed."""
+    _, project_backend, _, plane = backends
     search = s2.fake_search(s2.scenes(tmp_path), [])
     monkeypatch.setattr(httpx, "post", search)
     _apply(backends, park_loader, tmp_path, _CONFIG, "good")
@@ -350,6 +353,12 @@ def test_an_outage_keeps_the_values_and_costs_the_next_run_nothing(
 
     monkeypatch.setattr(httpx, "post", _unreachable)
     _apply(backends, park_loader, tmp_path, _CONFIG, "outage", expect="partial_success")
+    outcomes = _task_outcomes(plane)
+    assert outcomes["ndvi_year"][0] == "failed"
+    assert outcomes["greenness"] == ("skipped", "upstream task failed: ['ndvi_year']")
+    assert {outcomes[role][0] for role in ("region", "raster_grid", "open_space")} == {
+        "succeeded"
+    }
     assert applies == []
     assert _current_rows(project_backend) == rows
     assert _generations(project_backend) == generations
@@ -475,33 +484,6 @@ def test_a_year_that_finds_nothing_leaves_no_green_observation(
     assert len(applies) == 2 and applies[1].observations
     assert len(_current_rows(project_backend)["green"]) == len(built["green"])
     assert planned() == {"green_cover_pct", "grid_green_cover_pct"}
-
-
-@pytest.mark.integration
-def test_an_outage_skips_green_and_does_not_retire_it(
-    backends: tuple[Any, Any, ProjectId, SqliteControlPlane],
-    park_loader: type,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The layer fails, green is skipped and never runs without it: so "no layer"
-    cannot be read as "no scene", which would retire every green observation. Both
-    are optional, so the run is partial, not failed."""
-    _, project_backend, _, plane = backends
-    monkeypatch.setattr(httpx, "post", s2.fake_search(s2.scenes(tmp_path), []))
-    _apply(backends, park_loader, tmp_path, _CONFIG, "good")
-    rows = _current_rows(project_backend)
-
-    monkeypatch.setattr(httpx, "post", _unreachable)
-    _apply(backends, park_loader, tmp_path, _CONFIG, "outage", expect="partial_success")
-
-    outcomes = _task_outcomes(plane)
-    assert outcomes["ndvi_year"][0] == "failed"
-    assert outcomes["greenness"] == ("skipped", "upstream task failed: ['ndvi_year']")
-    assert {outcomes[role][0] for role in ("region", "raster_grid", "open_space")} == {
-        "succeeded"
-    }
-    assert _current_rows(project_backend) == rows
 
 
 @pytest.mark.integration

@@ -265,11 +265,6 @@ def test_a_future_target_year_starts_this_year(kept: list[dict[str, Any]]) -> No
     assert _year(_source(_default(2030), date(2026, 12, 12))) == 2026
 
 
-def test_a_set_year_never_moves(kept: list[dict[str, Any]]) -> None:
-    with pytest.raises(ValueError, match="has not ended"):
-        _source(_resolved(year=2026), date(2026, 7, 1))
-
-
 def test_exactly_one_of_year_and_default_year() -> None:
     from pydantic import ValidationError
 

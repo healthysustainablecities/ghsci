@@ -55,20 +55,13 @@ beforeEach(() => {
 	projectStore.config = { ...projectStore.config, name: 'P1', codename: 'p1' };
 });
 
-test('a change of the route project id opens that project', async () => {
-	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p1');
-	setUrl('/projects/p2');
-	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p2');
-	expect(projectStore.id).toBe('p2');
-});
-
 test('switching back to a project already visited still opens it', async () => {
 	// The in-flight flag must be CLEARED on settle. Kept as "have I ever requested
 	// this id" it wedges, which is how the old bidirectional sync went deaf.
 	const screen = await render(Harness, { client: new QueryClient() });
 	setUrl('/projects/p2');
 	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p2');
+	expect(projectStore.id).toBe('p2');
 	setUrl('/projects/p1');
 	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p1');
 	setUrl('/projects/p2');

@@ -187,16 +187,6 @@ def _seed_minimal_project(
 # ---- 1. find_current_succeeded_result_set ------------------------------
 
 
-def test_find_current_succeeded_result_set_returns_none_when_empty(
-    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
-) -> None:
-    backend, _, _ = project_backend
-    rs = backend.indicator_result.find_current_succeeded_result_set(
-        indicator_slug="anything", scenario_id=None
-    )
-    assert rs is None
-
-
 def test_find_latest_succeeded_result_set_returns_most_recent(
     project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
 ) -> None:

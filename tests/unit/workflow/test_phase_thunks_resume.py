@@ -53,7 +53,13 @@ def test_stored_slugs_come_back_in_catalog_order() -> None:
 
     ordered = catalog_execution_order()
     picked = [ordered[2], ordered[0]]  # deliberately out of order
-    args = _stored_indicator_args(_config(), [_task(s) for s in reversed(picked)])
+    args = _stored_indicator_args(
+        _config(),
+        [
+            _task("osm.region.derive", kind="loader_step"),  # must not leak in
+            *[_task(s) for s in picked],
+        ],
+    )
 
     assert args.indicator_slugs == [s for s in ordered if s in set(picked)]
     assert args.network_mode == _config().street_network.profile
@@ -66,17 +72,6 @@ def test_a_stored_slug_this_build_lacks_is_drift_not_a_merge() -> None:
         _stored_indicator_args(_config(), [_task("ghost_indicator")])
 
 
-def test_loader_rows_do_not_leak_into_the_indicator_plan() -> None:
-    from ghsci.indicators.planner import catalog_execution_order
-
-    slug = catalog_execution_order()[0]
-    args = _stored_indicator_args(
-        _config(),
-        [_task("osm.region.derive", kind="loader_step"), _task(slug)],
-    )
-    assert args.indicator_slugs == [slug]
-
-
 def test_a_terminally_failed_required_task_fails_the_relaunch_fast() -> None:
     with pytest.raises(PhaseAlreadyFailedError, match="region"):
         _assert_resumable(
@@ -87,20 +82,13 @@ def test_a_terminally_failed_required_task_fails_the_relaunch_fast() -> None:
         )
 
 
-def test_failed_optional_tasks_do_not_block_a_relaunch() -> None:
+def test_optional_failures_and_retryable_states_do_not_block_a_relaunch() -> None:
     _assert_resumable(
         [
             _task("region", kind="loader_step", status="succeeded"),
-            _task("walkability", status="failed", required=False),
-        ]
-    )
-
-
-def test_retryable_states_do_not_block_a_relaunch() -> None:
-    _assert_resumable(
-        [
-            _task("region", kind="loader_step", status="ready"),
+            _task("osm", kind="loader_step", status="ready"),
             _task("grid", kind="loader_step", status="waiting_retry"),
+            _task("walkability", status="failed", required=False),
         ]
     )
 

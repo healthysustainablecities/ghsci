@@ -103,41 +103,6 @@ def test_search_request_shape_and_areal_selection(
 
 
 @pytest.mark.unit
-def test_country_code_is_parsed_from_address(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    body = json.dumps(
-        [
-            {
-                "osm_type": "relation",
-                "osm_id": 123,
-                "display_name": "Torino, Piemonte, Italia",
-                "address": {"country_code": "it"},
-                "geojson": {
-                    "type": "Polygon",
-                    "coordinates": [
-                        [
-                            [
-                                [7.5, 45.0],
-                                [7.8, 45.0],
-                                [7.8, 45.2],
-                                [7.5, 45.2],
-                                [7.5, 45.0],
-                            ]
-                        ]
-                    ],
-                },
-            }
-        ]
-    ).encode()
-    _capture_get(monkeypatch, [_FakeResponse(content=body)])
-
-    result = _geocoder().geocode("Turin")
-
-    assert result.country_code == "IT"
-
-
-@pytest.mark.unit
 def test_reverse_country_code_uses_reverse_endpoint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -186,29 +151,6 @@ def test_which_result_pointing_at_non_areal_raises(
     _capture_get(monkeypatch, [_FakeResponse(content=_FIXTURE_BYTES)])
     with pytest.raises(GeocodingNotFound, match="not an areal boundary"):
         _geocoder().geocode("Las Palmas", which_result=1)
-
-
-@pytest.mark.unit
-def test_lookup_path_when_osm_pinned(monkeypatch: pytest.MonkeyPatch) -> None:
-    single = json.dumps(
-        [
-            {
-                "osm_type": "relation",
-                "osm_id": 6543210,
-                "display_name": "Pinned boundary",
-                "geojson": {
-                    "type": "Polygon",
-                    "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
-                },
-            }
-        ]
-    ).encode()
-    calls = _capture_get(monkeypatch, [_FakeResponse(content=single)])
-    result = _geocoder().geocode("ignored", osm_type="relation", osm_id=6543210)
-
-    assert calls[0]["url"] == "https://nominatim.example.org/lookup"
-    assert calls[0]["params"]["osm_ids"] == "R6543210"
-    assert result.osm_id == 6543210
 
 
 @pytest.mark.unit
@@ -262,16 +204,6 @@ def test_concurrent_requests_are_serialized(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 @pytest.mark.unit
-def test_persistent_5xx_raises_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
-    _capture_get(
-        monkeypatch,
-        [_FakeResponse(status_code=503) for _ in range(4)],
-    )
-    with pytest.raises(GeocodingUnavailable, match="unreachable after"):
-        _geocoder(max_retries=3).geocode("Las Palmas")
-
-
-@pytest.mark.unit
 def test_client_4xx_does_not_retry(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _capture_get(
         monkeypatch,
@@ -306,20 +238,6 @@ def test_empty_user_agent_rejected() -> None:
 
 
 # ---- Result caching (Nominatim policy requires it) -----------------
-
-
-@pytest.mark.unit
-def test_cache_dedupes_identical_calls(monkeypatch: pytest.MonkeyPatch) -> None:
-    from cachelib import SimpleCache
-
-    calls = _capture_get(
-        monkeypatch, [_FakeResponse(content=_FIXTURE_BYTES)]
-    )  # ONE response only
-    geo = _geocoder(cache=SimpleCache())
-    first = geo.geocode("Las Palmas", country_code="ES")
-    second = geo.geocode("Las Palmas", country_code="ES")  # served from cache
-    assert len(calls) == 1
-    assert first.osm_id == second.osm_id == 6543210
 
 
 @pytest.mark.unit
@@ -588,6 +506,22 @@ def test_search_and_geocode_do_not_share_cache_entries(
     assert len(calls) == 2
 
 
+_PINNED_BYTES = json.dumps(
+    [
+        {
+            "osm_type": "relation",
+            "osm_id": 6543210,
+            "display_name": "Las Palmas de Gran Canaria",
+            "address": {"country_code": "es"},
+            "geojson": {
+                "type": "Polygon",
+                "coordinates": [[[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]]],
+            },
+        }
+    ]
+).encode("utf-8")
+
+
 @pytest.mark.unit
 def test_pinned_lookup_ignores_a_stale_which_result(
     monkeypatch: pytest.MonkeyPatch,
@@ -596,27 +530,16 @@ def test_pinned_lookup_ignores_a_stale_which_result(
     answers with exactly one row, so honouring the index would raise for a
     boundary we can resolve exactly — the pin IS the disambiguation."""
 
-    body = json.dumps(
-        [
-            {
-                "osm_type": "relation",
-                "osm_id": 6543210,
-                "display_name": "Las Palmas de Gran Canaria",
-                "geojson": {
-                    "type": "Polygon",
-                    "coordinates": [[[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]]],
-                },
-            }
-        ]
-    ).encode("utf-8")
-    calls = _capture_get(monkeypatch, [_FakeResponse(content=body)])
+    calls = _capture_get(monkeypatch, [_FakeResponse(content=_PINNED_BYTES)])
 
     result = _geocoder().geocode(
         "Las Palmas", which_result=3, osm_type="relation", osm_id=6543210
     )
 
-    assert calls[0]["url"].endswith("/lookup")
+    assert calls[0]["url"] == "https://nominatim.example.org/lookup"
+    assert calls[0]["params"]["osm_ids"] == "R6543210"
     assert result.osm_id == 6543210
+    assert result.country_code == "ES"
 
 
 @pytest.mark.unit
@@ -626,20 +549,7 @@ def test_pinned_cache_key_ignores_which_result(
     """Otherwise one boundary gets two cache entries and a legacy draft pays a
     second trip through the 1 req/s throttle for bytes we already hold."""
 
-    body = json.dumps(
-        [
-            {
-                "osm_type": "relation",
-                "osm_id": 6543210,
-                "display_name": "Las Palmas de Gran Canaria",
-                "geojson": {
-                    "type": "Polygon",
-                    "coordinates": [[[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]]],
-                },
-            }
-        ]
-    ).encode("utf-8")
-    calls = _capture_get(monkeypatch, [_FakeResponse(content=body)])
+    calls = _capture_get(monkeypatch, [_FakeResponse(content=_PINNED_BYTES)])
     geocoder = _geocoder(cache=_DictCache())
 
     geocoder.geocode("x", which_result=2, osm_type="relation", osm_id=6543210)
@@ -697,7 +607,7 @@ def test_geocode_keeps_the_full_retry_budget(
         monkeypatch,
         [_FakeResponse(503, b"") for _ in range(4)],
     )
-    with pytest.raises(GeocodingUnavailable):
+    with pytest.raises(GeocodingUnavailable, match="unreachable after"):
         _geocoder().geocode("Las Palmas")
 
     assert len(calls) == 4

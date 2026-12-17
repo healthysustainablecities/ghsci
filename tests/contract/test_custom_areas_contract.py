@@ -224,36 +224,27 @@ def test_the_weighted_figures_average_back_to_the_citys(
 
 
 @pytest.mark.contract
-def test_an_area_figure_is_written_under_the_area(
+def test_an_area_over_the_city_gets_its_figures_from_cells_and_rowless_samples(
     city: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
     backend, project_id = city
     [area] = _seed_areas(backend, [box(*_bounds(backend))])
+    access = "area_local_daily_living"
     sets = _run(
-        _worker(backend, project_id, tmp_path), "area_sqkm", "area_grid_cell_count"
+        _worker(backend, project_id, tmp_path),
+        "area_sqkm",
+        "area_grid_cell_count",
+        access,
     )
 
     assert set(_values(backend, sets["area_sqkm"])) == {area.id}
     assert _values(backend, sets["area_grid_cell_count"])[area.id] == len(
         backend.feature.list_current_feature_ids(feature_type_slug="grid_cell")
     )
-
-
-@pytest.mark.contract
-def test_means_of_rowless_sample_results_reach_the_area(
-    city: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    backend, project_id = city
-    [area] = _seed_areas(backend, [box(*_bounds(backend))])
-    sets = _run(
-        _worker(backend, project_id, tmp_path),
-        "area_local_daily_living",
-    )
     assert (
         backend.indicator_result.list_results(sets["sp_daily_living_score"].id) == []
     ), "the sample-point base keeps no rows, which is the point of this test"
-    means = _values(backend, sets["area_local_daily_living"])
-    assert 0 < means[area.id] <= 100
+    assert 0 < _values(backend, sets[access])[area.id] <= 100
 
 
 @pytest.mark.contract

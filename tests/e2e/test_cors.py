@@ -97,7 +97,7 @@ def test_preflight_returns_expected_headers_when_origin_allowed(
 
 
 @pytest.mark.e2e
-def test_actual_request_exposes_etag_and_request_id(
+def test_actual_request_exposes_the_headers_the_client_reads(
     cross_origin_client: TestClient,
 ) -> None:
     response = cross_origin_client.get(
@@ -106,8 +106,16 @@ def test_actual_request_exposes_etag_and_request_id(
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == "https://example.com"
     exposed = response.headers["access-control-expose-headers"].lower()
-    for header in ("etag", "x-request-id", "idempotent-replayed"):
-        assert header in exposed
+    for header in (
+        "etag",
+        "x-request-id",
+        "idempotent-replayed",
+        "link",
+        "ratelimit",
+        "ratelimit-policy",
+        "retry-after",
+    ):
+        assert header in [h.strip() for h in exposed.split(",")]
 
 
 @pytest.mark.e2e
@@ -126,15 +134,3 @@ def test_preflight_allows_patch(cross_origin_client: TestClient) -> None:
         m.strip() for m in response.headers["access-control-allow-methods"].split(",")
     ]
     assert "PATCH" in allowed
-
-
-@pytest.mark.e2e
-def test_actual_request_exposes_the_paging_and_rate_limit_fields(
-    cross_origin_client: TestClient,
-) -> None:
-    response = cross_origin_client.get(
-        "/api/v1/catalog/enums", headers={"Origin": "https://example.com"}
-    )
-    exposed = response.headers["access-control-expose-headers"].lower()
-    for header in ("link", "ratelimit", "ratelimit-policy", "retry-after"):
-        assert header in [h.strip() for h in exposed.split(",")]

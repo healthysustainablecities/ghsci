@@ -77,9 +77,11 @@ def test_packaged_who_destinations_yaml_loads_cleanly() -> None:
 
 
 @pytest.mark.unit
-def test_layer2_overlay_replaces_base_category_by_id(tmp_path: Path) -> None:
+def test_layer2_overlay_replaces_a_category_by_id_and_adds_new_ones(
+    tmp_path: Path,
+) -> None:
     """Operator overlay with the same category id REPLACES the base
-    entry — mirrors OpenPOIService overlay semantics."""
+    entry — mirrors OpenPOIService overlay semantics; a new id is added."""
     overlay = {
         "schema_version": "1.0",
         "categories": [
@@ -89,42 +91,26 @@ def test_layer2_overlay_replaces_base_category_by_id(tmp_path: Path) -> None:
                 "rule": {"type": "tag_eq", "key": "amenity", "value": "biergarten"},
                 "dedup_distance_m": 50.0,
                 "prefer": "polygon",
-            }
-        ],
-    }
-    overlay_path = tmp_path / "overlay.yaml"
-    overlay_path.write_text(yaml.safe_dump(overlay))
-
-    cats = _load_destinations(
-        base_path=PACKAGED_YAML,
-        overlay_path=overlay_path,
-        preset_registry=None,
-    )
-    cafe = next(c for c in cats if c.id == "cafe")
-    assert cafe.label == "Cafe (operator override)"
-    assert cafe.dedup_distance_m == 50.0
-    assert cafe.prefer == "polygon"
-
-
-@pytest.mark.unit
-def test_layer2_overlay_can_add_new_category(tmp_path: Path) -> None:
-    overlay = {
-        "schema_version": "1.0",
-        "categories": [
+            },
             {
                 "id": "library",
                 "label": "Library",
                 "rule": {"type": "tag_eq", "key": "amenity", "value": "library"},
-            }
+            },
         ],
     }
     overlay_path = tmp_path / "overlay.yaml"
     overlay_path.write_text(yaml.safe_dump(overlay))
+
     cats = _load_destinations(
         base_path=PACKAGED_YAML,
         overlay_path=overlay_path,
         preset_registry=None,
     )
+    [cafe] = [c for c in cats if c.id == "cafe"]
+    assert cafe.label == "Cafe (operator override)"
+    assert cafe.dedup_distance_m == 50.0
+    assert cafe.prefer == "polygon"
     assert any(c.id == "library" for c in cats)
 
 

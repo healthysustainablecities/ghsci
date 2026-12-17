@@ -48,7 +48,7 @@ async function pickDestination(screen: Awaited<ReturnType<typeof render>>, userI
 	return select;
 }
 
-test('a transfer is confirmed before it happens, naming project and destination', async () => {
+test('a transfer is confirmed before it happens, then sent once with a key stable per pair', async () => {
 	// The regression: a single click moved a project between accounts, while the
 	// delete action further down the same page makes you type an email address.
 	// The recent-MFA wrapper is not a substitute — it only prompts once the window
@@ -66,21 +66,12 @@ test('a transfer is confirmed before it happens, naming project and destination'
 	// the move rather than asking "are you sure?".
 	expect(mocks.post).not.toHaveBeenCalled();
 	await expect.element(screen.getByText(/“Turin” moves to bob@example.org/)).toBeInTheDocument();
-});
 
-test('confirming sends the transfer, with an idempotency key stable per pair', async () => {
-	// Stable key: a retry after a timeout resumes the same durable operation
-	// rather than starting a second copy of the same upload files.
-	const screen = await render(UserProjects, { props: { userId: 'u-ada' } });
-	await expect.element(screen.getByText('Turin', { exact: true })).toBeInTheDocument();
-
-	await pickDestination(screen, 'u-bob');
-
-	await screen.getByRole('button', { name: 'Transfer' }).click();
 	await screen.getByRole('button', { name: 'Transfer', exact: true }).last().click();
-
 	await expect.poll(() => mocks.post.mock.calls.length).toBe(1);
 	expect(mocks.post.mock.calls[0][1].body).toEqual({ dst_owner_id: 'u-bob' });
+	// Stable key: a retry after a timeout resumes the same durable operation
+	// rather than starting a second copy of the same upload files.
 	expect(mocks.post.mock.calls[0][1].params.header).toEqual({
 		'Idempotency-Key': 'admin-transfer:p1:u-bob'
 	});

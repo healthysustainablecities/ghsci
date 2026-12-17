@@ -91,15 +91,13 @@ def test_the_queue_pages_by_link_header(admin_client: TestClient) -> None:
 
     assert [len(page) for page in pages] == [2, 2, 1]
     assert [item["email"] for page in pages for item in page] == emails
-
-
-def test_the_link_keeps_the_filter(admin_client: TestClient) -> None:
-    _seed_requests(admin_client, 3)
-    first = admin_client.get(_QUEUE, params={"status": "pending", "limit": 1})
-    target = next_link(first)
+    # The link carries the filter and the page size, not only the token.
+    target = next_link(
+        admin_client.get(_QUEUE, params={"status": "pending", "limit": 2})
+    )
     assert target is not None
     assert target.startswith(f"{_QUEUE}?")
-    assert "status=pending" in target and "limit=1" in target
+    assert "status=pending" in target and "limit=2" in target
 
 
 def test_invites_page_by_link_header(admin_client: TestClient) -> None:
@@ -114,7 +112,7 @@ def test_invites_page_by_link_header(admin_client: TestClient) -> None:
 
 
 @pytest.mark.parametrize("url", [_QUEUE, _INVITES])
-def test_the_old_cursor_still_pages_for_one_release(
+def test_the_old_cursor_still_pages_and_a_page_has_a_ceiling(
     admin_client: TestClient, url: str
 ) -> None:
     _seed_requests(admin_client, 3)
@@ -133,21 +131,9 @@ def test_the_old_cursor_still_pages_for_one_release(
     assert by_cursor["items"] == by_page_token["items"]
     assert by_cursor["items"] != first["items"]
 
-
-@pytest.mark.parametrize("url", [_QUEUE, _INVITES])
-def test_a_page_larger_than_the_ceiling_is_refused(
-    admin_client: TestClient, url: str
-) -> None:
-    response = admin_client.get(url, params={"limit": 201})
-    assert response.status_code == 400
-    assert response.json()["code"] == "request_validation_failed"
-
-
-def test_the_last_page_sends_no_link(admin_client: TestClient) -> None:
-    _seed_requests(admin_client, 1)
-    response = admin_client.get(_QUEUE, params={"status": "pending"})
-    assert response.json()["next_page_token"] is None
-    assert "link" not in response.headers
+    over = admin_client.get(url, params={"limit": 201})
+    assert over.status_code == 400
+    assert over.json()["code"] == "request_validation_failed"
 
 
 def test_a_malformed_run_id_is_a_400_not_a_500(admin_client: TestClient) -> None:

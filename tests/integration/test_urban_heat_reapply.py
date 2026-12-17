@@ -162,16 +162,6 @@ def _layer(project_backend: Any, slug: str) -> dict[str, Any]:
     return {"id": str(feature_id)} | json.loads(attributes)
 
 
-def _observation_ids(project_backend: Any) -> list[str]:
-    """The ids of every current observation: a rewritten one has a new id."""
-    return sorted(
-        str(row[0])
-        for row in project_backend._con.execute(
-            "SELECT id FROM curated.observation WHERE is_current = TRUE"
-        ).fetchall()
-    )
-
-
 def _count_applies(project_backend: Any, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     applies: list[Any] = []
     apply = project_backend.apply_curated_write_batch

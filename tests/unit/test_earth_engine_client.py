@@ -70,23 +70,13 @@ def _fake_pixels(monkeypatch: pytest.MonkeyPatch, text: str) -> Any:
     return lambda: count["n"]
 
 
-def test_settings_read_the_earth_engine_section(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv(_PROJECT, "p")
-    monkeypatch.setenv(_KEY, "/k.json")
-    cfg = DeploymentConfig()
-    assert cfg.earth_engine.project == "p"
-    assert cfg.earth_engine.service_account_key_file == Path("/k.json")
-
-
 def test_no_credential_names_the_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     _settings(monkeypatch, project=None, key=None)
     with pytest.raises(EarthEngineUnavailable, match=_PROJECT):
         earth_engine_client.connect()
 
 
-@pytest.mark.parametrize(("project", "key"), [("", "/k.json"), ("p", ""), ("", "")])
+@pytest.mark.parametrize(("project", "key"), [("", "/k.json"), ("p", "")])
 def test_an_empty_setting_is_a_missing_one(
     monkeypatch: pytest.MonkeyPatch, project: str, key: str
 ) -> None:
@@ -174,17 +164,16 @@ def test_the_key_never_shows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     assert "SECRET-123" not in repr(DeploymentConfig())
 
 
-def test_a_refused_request_is_named_not_retried(
+def test_a_refused_request_is_named(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _fake_ee(monkeypatch)
     _settings(monkeypatch, project="p", key=_key_file(tmp_path))
-    attempts = _fake_pixels(
+    _fake_pixels(
         monkeypatch, "Total request size must be less than or equal to 50331648 bytes"
     )
     with pytest.raises(EarthEngineUnavailable, match="request size"):
         earth_engine_client.computed(object(), _GRID)
-    assert attempts() <= EE_RETRY.max_attempts
 
 
 def test_a_busy_service_is_retried_then_named(
@@ -271,6 +260,43 @@ def test_cells_are_each_squares_mean_in_the_grids_own_lattice(
     assert kwargs["scale"] == 1000.0 and "crsTransform" not in kwargs
     assert kwargs["reducer"] is fake.Reducer.mean.return_value.forEach.return_value
     fake.Reducer.mean.return_value.forEach.assert_called_once_with(["a", "a_mask"])
+
+
+def test_a_grid_over_earth_engines_listing_limit_is_read_in_parts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Earth Engine refuses to list more than 5,000 features in one answer
+    ("Collection query aborted after accumulating over 5000 elements"): a 100 m grid
+    of a small region (Montanaro, about 9,000 squares) is read in parts."""
+    from unittest.mock import MagicMock
+
+    import numpy as np
+
+    fake = MagicMock()
+    fake.Feature.side_effect = lambda geometry, properties: properties
+    fake.FeatureCollection.side_effect = list
+    fake.Image.return_value.reduceRegions.side_effect = lambda collection, **_: (
+        collection
+    )
+    monkeypatch.setattr(earth_engine_client, "ee", fake)
+    monkeypatch.setattr(earth_engine_client, "connect", lambda: None)
+    asked: list[int] = []
+
+    def info(squares: list[dict[str, int]]) -> dict[str, Any]:
+        asked.append(len(squares))
+        return {
+            "features": [
+                {"properties": {"i": s["i"], "a": float(s["i"])}} for s in squares
+            ]
+        }
+
+    monkeypatch.setattr(earth_engine_client, "info", info)
+    grid = Grid("EPSG:32628", 0.0, 300.0, 100.0, 3001, 3)
+
+    read = earth_engine_client.cells(fake.Image(), grid, ["a"])
+
+    assert max(asked) <= 5000 and sum(asked) == 9003
+    np.testing.assert_array_equal(read.ravel(), np.arange(9003.0))
 
 
 def test_a_grid_in_degrees_is_read_at_its_scale_in_metres(

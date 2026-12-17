@@ -17,8 +17,12 @@ The rules, in order:
 3. **Same verified email ⇒ same account.** Safe *only* because of rule 2 —
    without it, a provider that let an attacker assert an unverified address
    would hand them the matching account.
-4. **Signup is invite-only.** No account and no matching live invite ⇒
-   refuse. Never auto-create.
+4. **Signup is invite-only.** No account ⇒ a live invite for the verified
+   email is required: either the one the flow carries (a link) or an
+   *approval* — a live member ``invite`` the administrator pre-created for
+   that address. No usable invite either way ⇒ refuse. An approval (the
+   by-email match) never creates an admin; admin and account-recovery
+   invitations still need their link.
 5. **The account's email is always the invite's email** (§4.6). A provider
    identity whose verified email differs from the invite's cannot redeem it —
    this is what stops "accept someone else's invitation with my own Google
@@ -60,6 +64,9 @@ class LinkContext:
     user_id_by_email: AuthUserId | None
     #: A live (unaccepted, unrevoked, unexpired) invite carried by the flow.
     invite: AuthInvite | None
+    #: The live member invitation held for the verified email, if any (looked
+    #: up by address, not carried by the flow). Used when no link applies.
+    approval: AuthInvite | None = None
     #: Empty ⇒ no restriction.
     allowed_email_domains: tuple[str, ...] = ()
 
@@ -88,6 +95,8 @@ class CreateFromInvite:
 
     invite_id: AuthInviteId
     email_normalized: str
+    #: True when redeemed by address match, not via a link the user followed.
+    via_approval: bool = False
 
 
 @dataclass(frozen=True)
@@ -128,6 +137,17 @@ def _invite_is_live(invite: AuthInvite, now: datetime) -> bool:
     )
 
 
+def _approval_is_usable(approval: AuthInvite, email: str, now: datetime) -> bool:
+    # Only ever a plain member invitation: an approval must not mint an admin
+    # or redeem an account-recovery invite by address alone.
+    return (
+        _invite_is_live(approval, now)
+        and approval.purpose == "invite"
+        and approval.role == "member"
+        and approval.email_normalized == email
+    )
+
+
 def decide(
     identity: ProviderIdentity, context: LinkContext, *, now: datetime
 ) -> Decision:
@@ -160,16 +180,30 @@ def decide(
 
     # 4/5. No account: invite-only, and the invite's address is binding.
     invite = context.invite
-    if invite is None or not _invite_is_live(invite, now):
+    if (
+        invite is not None
+        and _invite_is_live(invite, now)
+        and invite.email_normalized == email
+    ):
+        return CreateFromInvite(invite.id, email)
+    approval = context.approval
+    if approval is not None and _approval_is_usable(approval, email, now):
+        return CreateFromInvite(approval.id, email, via_approval=True)
+    if invite is None:
+        return Refuse(
+            "not_approved",
+            "The account you chose isn't approved for this portal. Sign in "
+            "again and pick the account with the email address your "
+            "invitation was sent to.",
+        )
+    if not _invite_is_live(invite, now):
         return Refuse(
             "invite_required",
             "There is no account for this address. Ask an administrator for "
             "an invitation.",
         )
-    if invite.email_normalized != email:
-        return Refuse(
-            "invite_email_mismatch",
-            f"This invitation is for {invite.email_normalized}. Sign in with "
-            "that account, or accept the invitation with a password.",
-        )
-    return CreateFromInvite(invite.id, email)
+    return Refuse(
+        "invite_email_mismatch",
+        f"This invitation is for {invite.email_normalized}. Sign in with "
+        "that account, or accept the invitation with a password.",
+    )

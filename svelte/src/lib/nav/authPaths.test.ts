@@ -3,12 +3,27 @@ import { describe, expect, test } from 'vitest';
 import { isAuthPath } from './authPaths';
 
 describe('auth routes', () => {
-	test('sign-in and invite render outside the shell', () => {
-		expect(isAuthPath('/login')).toBe(true);
-		expect(isAuthPath('/invite')).toBe(true);
-		expect(isAuthPath('/invite/abc')).toBe(true);
-		expect(isAuthPath('/admin')).toBe(false);
-		expect(isAuthPath('/')).toBe(false);
+	// The 401 redirect also consults this. Its guard was once
+	// `startsWith('/login')`, so a 401 while on /invite threw the user to the
+	// sign-in form mid-signup, and a new invite link reproduced it exactly.
+	test.each(['/login', '/login/', '/invite', '/invite/abc', '/accessibility'])(
+		'%s is outside the shell',
+		(path) => {
+			expect(isAuthPath(path)).toBe(true);
+		}
+	);
+
+	// The last three guard against a prefix match letting a real route escape the gate.
+	test.each([
+		'/',
+		'/admin',
+		'/projects/db01b6a3',
+		'/settings/population',
+		'/loginsomething',
+		'/logins-report',
+		'/invitations'
+	])('%s is an app route', (path) => {
+		expect(isAuthPath(path)).toBe(false);
 	});
 
 	test('the privacy notice is readable signed out', () => {

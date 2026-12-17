@@ -4,7 +4,6 @@ const get = vi.fn();
 vi.mock('#lib/api/client.js', () => ({ api: { GET: get } }));
 
 const { authStore } = await import('./auth.svelte');
-const { isAuthPath } = await import('#lib/nav/authPaths.js');
 
 describe('authStore.hydrate', () => {
 	beforeEach(() => get.mockReset());
@@ -78,20 +77,5 @@ describe('authStore.hydrate', () => {
 		await inflight;
 		expect(authStore.user).toBeNull();
 		expect(authStore.phase).toBe('anonymous');
-	});
-});
-
-describe('isAuthPath', () => {
-	it('matches the routes that render outside the app shell', () => {
-		expect(isAuthPath('/login')).toBe(true);
-		expect(isAuthPath('/invite')).toBe(true);
-		expect(isAuthPath('/login/')).toBe(true);
-	});
-
-	it('does not match app routes', () => {
-		expect(isAuthPath('/')).toBe(false);
-		expect(isAuthPath('/projects/abc')).toBe(false);
-		// Guard against a prefix-match bug letting a real route escape the gate.
-		expect(isAuthPath('/loginsomething')).toBe(false);
 	});
 });

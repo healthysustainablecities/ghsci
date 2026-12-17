@@ -86,17 +86,6 @@ def test_incomplete_when_the_draft_could_not_be_applied(
     assert _data_state(workflow_client, pid) == "incomplete"
 
 
-def test_current_when_the_built_config_still_matches_the_draft(
-    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
-) -> None:
-    pid = str(uuid4())
-    seed_draft(workflow_client, pid, workflow_config(tmp_path))
-
-    assert run_workflow(workflow_client, pid, **_DATA_PREP)["status"] == "succeeded"
-
-    assert _data_state(workflow_client, pid) == "current"
-
-
 def test_stale_when_the_draft_diverges_from_what_was_built(
     workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
 ) -> None:
@@ -146,7 +135,7 @@ def test_failed_when_the_current_config_could_not_be_built(
     assert _data_state(workflow_client, pid) == "failed"
 
 
-def test_a_failed_indicator_phase_does_not_disturb_the_map_verdict(
+def test_an_indicator_phase_does_not_disturb_the_map_verdict(
     workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
 ) -> None:
     """``data_state`` reports INGEST freshness only.
@@ -154,13 +143,15 @@ def test_a_failed_indicator_phase_does_not_disturb_the_map_verdict(
     A later indicator phase failing says nothing about whether the map layers
     are current — they were built by the ingest and still match the draft.
     Letting an indicator failure flip Explore to "failed" is the bug this
-    guards.
+    guards. The phase runs IN PROCESS so the map stays readable meanwhile: a 409
+    here would blank Explore for the whole compute.
     """
     pid = str(uuid4())
     seed_draft(workflow_client, pid, workflow_config(tmp_path))
     assert run_workflow(workflow_client, pid, **_DATA_PREP)["status"] == "succeeded"
 
     start_workflow(workflow_client, pid, **_INDICATORS)
+    assert _data_state(workflow_client, pid) == "current"  # 200 mid-compute
     _settle(workflow_client, pid)
 
     assert _data_state(workflow_client, pid) == "current"
@@ -239,23 +230,3 @@ def test_a_cached_manifest_of_the_wrong_shape_is_rebuilt_not_served(
     assert all("choropleth" not in layer for layer in rebuilt["layers"]), (
         "the malformed cache row was served instead of being rebuilt"
     )
-
-
-def test_the_manifest_is_still_served_while_indicators_compute(
-    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
-) -> None:
-    """An indicator phase runs IN PROCESS precisely so the map stays readable.
-
-    A 409 here would blank Explore for the whole compute, which is the failure
-    the in-process choice exists to avoid.
-    """
-    pid = str(uuid4())
-    seed_draft(workflow_client, pid, workflow_config(tmp_path))
-    assert run_workflow(workflow_client, pid, **_DATA_PREP)["status"] == "succeeded"
-
-    start_workflow(workflow_client, pid, **_INDICATORS)
-    response = workflow_client.get(f"/api/v1/projects/{pid}/layers")
-
-    assert response.status_code == 200, response.text
-    assert response.json()["data_state"] == "current"
-    _settle(workflow_client, pid)

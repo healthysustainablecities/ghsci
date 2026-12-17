@@ -209,13 +209,25 @@ def _result_rows(
 
 
 @pytest.mark.contract
-def test_aggregate_by_parent_mean(project_backend: Any) -> None:
-    """Per-parent arithmetic mean across child rows. p0 = mean(0.2, 0.4),
-    p1 = mean(0.6, 0.8)."""
+@pytest.mark.parametrize(
+    ("values", "means"),
+    [
+        ([0.2, 0.4, 0.6, 0.8], [0.3, 0.7]),
+        # Null children are skipped; the mean is over the rest.
+        ([None, 0.5, 0.6, 0.8], [0.5, 0.7]),
+        # The SQL pushdown must mirror grouped_mean: NaN and Inf are skipped too.
+        ([float("nan"), 0.5, float("inf"), 0.8], [0.5, 0.8]),
+    ],
+    ids=["plain", "null", "nonfinite"],
+)
+def test_aggregate_by_parent_mean(
+    project_backend: Any, values: list[float | None], means: list[float]
+) -> None:
+    """Per-parent arithmetic mean over each parent's two children."""
     pb = project_backend
     rs, parents, child_ids = _seed_containment(pb)
     pb.indicator_result.write_indicator_results(
-        rs.id, _result_rows(rs.id, child_ids, [0.2, 0.4, 0.6, 0.8])
+        rs.id, _result_rows(rs.id, child_ids, values)
     )
     pb.indicator_result.complete_result_set(
         rs.id, status="succeeded", completed_at=_NOW
@@ -224,48 +236,10 @@ def test_aggregate_by_parent_mean(project_backend: Any) -> None:
     result = pb.indicator_result.aggregate_by_parent(
         rs.id, parent_type_slug="grid_cell", agg="mean"
     )
-    assert {
-        str(p.id): pytest.approx(v) for p, v in zip(parents, [0.3, 0.7], strict=False)
-    } == {str(k): pytest.approx(v) for k, v in result.items()}
-
-
-@pytest.mark.contract
-def test_aggregate_by_parent_skips_null_values(project_backend: Any) -> None:
-    """Null/NaN children are skipped; mean computed over the remainder."""
-    pb = project_backend
-    rs, parents, child_ids = _seed_containment(pb)
-    # parent 0: one None one value; parent 1: both values
-    pb.indicator_result.write_indicator_results(
-        rs.id, _result_rows(rs.id, child_ids, [None, 0.5, 0.6, 0.8])
-    )
-    pb.indicator_result.complete_result_set(
-        rs.id, status="succeeded", completed_at=_NOW
-    )
-
-    result = pb.indicator_result.aggregate_by_parent(
-        rs.id, parent_type_slug="grid_cell", agg="mean"
-    )
-    assert result[parents[0].id] == pytest.approx(0.5)
-    assert result[parents[1].id] == pytest.approx(0.7)
-
-
-@pytest.mark.contract
-def test_aggregate_by_parent_skips_nonfinite_values(project_backend: Any) -> None:
-    """SQL pushdown must mirror grouped_mean: NaN/Inf values are skipped."""
-    pb = project_backend
-    rs, parents, child_ids = _seed_containment(pb)
-    pb.indicator_result.write_indicator_results(
-        rs.id, _result_rows(rs.id, child_ids, [float("nan"), 0.5, float("inf"), 0.8])
-    )
-    pb.indicator_result.complete_result_set(
-        rs.id, status="succeeded", completed_at=_NOW
-    )
-
-    result = pb.indicator_result.aggregate_by_parent(
-        rs.id, parent_type_slug="grid_cell", agg="mean"
-    )
-    assert result[parents[0].id] == pytest.approx(0.5)
-    assert result[parents[1].id] == pytest.approx(0.8)
+    assert result == {
+        parent.id: pytest.approx(mean)
+        for parent, mean in zip(parents, means, strict=True)
+    }
 
 
 @pytest.mark.contract

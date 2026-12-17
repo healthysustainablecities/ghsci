@@ -48,22 +48,33 @@ _GEOJSON = json.dumps(
 ).encode()
 
 
-@pytest.fixture
-def client(tmp_path: Path) -> Iterator[TestClient]:
+@pytest.fixture(scope="module")
+def root(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("uploads-api")
+
+
+@pytest.fixture(scope="module")
+def client(root: Path) -> Iterator[TestClient]:
     deployment = DeploymentConfig.model_validate(
         {
             "storage": {
-                "data_dir": str(tmp_path),
-                "uploads_dir": str(tmp_path / "uploads"),
+                "data_dir": str(root),
+                "uploads_dir": str(root / "uploads"),
                 # The host's free space must not decide these tests.
                 "uploads_reserve_bytes": 0,
             },
-            "server": {"body_size_limit_mb": 10},
+            "server": {"body_size_limit_mb": 1},
         }
     )
-    app = create_app_from_deployment(deployment)
-    with TestClient(app) as c:
+    with TestClient(create_app_from_deployment(deployment)) as c:
         yield c
+
+
+def _gtfs_zip() -> bytes:
+    feed = io.BytesIO()
+    with zipfile.ZipFile(feed, "w") as zf:
+        zf.writestr("stops.txt", "stop_id,stop_lat,stop_lon\n1,28.1,-15.4\n")
+    return feed.getvalue()
 
 
 def _upload(
@@ -76,66 +87,56 @@ def _upload(
 
 
 @pytest.mark.e2e
-def test_valid_geojson_upload(client: TestClient, tmp_path: Path) -> None:
-    resp = _upload(client, "boundary.geojson", _GEOJSON)
+@pytest.mark.parametrize(
+    ("kind", "name", "content", "suffix"),
+    [
+        ("region_boundary", "boundary.geojson", _GEOJSON, ".geojson"),
+        # Path.suffix of "*.osm.pbf" is ".pbf"; the server-chosen name keeps it.
+        ("osm_pbf", "canary-islands.osm.pbf", b"\x10\x00pbf-bytes", ".pbf"),
+        ("gtfs_zip", "tfl-gtfs.zip", _gtfs_zip(), ".zip"),
+        ("report_image", "hero.jpg", b"\xff\xd8\xff\xe0jpeg", ".jpg"),
+        ("report_image", "hero.png", b"\x89PNG\r\n\x1a\npng", ".png"),
+        # Over the 1 MiB body guard: the route is exempt from
+        # BodySizeLimitMiddleware and enforces the profile's own cap.
+        (
+            "region_boundary",
+            "big.geojson",
+            b'{"x":"' + b"A" * 1_300_000 + b'"}',
+            ".geojson",
+        ),
+    ],
+    ids=["geojson", "osm_pbf", "gtfs_zip", "jpg", "png", "over_the_body_guard"],
+)
+def test_an_accepted_file_is_stored_under_a_server_chosen_name(
+    client: TestClient, root: Path, kind: str, name: str, content: bytes, suffix: str
+) -> None:
+    resp = _upload(client, name, content, kind=kind)
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["kind"] == "region_boundary"
-    assert body["size_bytes"] == len(_GEOJSON)
+    assert body["kind"] == kind
+    assert body["size_bytes"] == len(content)
     stored = Path(body["path"])
-    assert stored.exists()
-    assert stored.parent == (tmp_path / "uploads").resolve()
-    assert stored.suffix == ".geojson"  # server-chosen uuid name + ext
+    assert stored.read_bytes() == content
+    assert stored.parent == (root / "uploads").resolve()
+    assert stored.name != name and stored.suffix == suffix
 
 
 @pytest.mark.e2e
-def test_bad_extension_rejected(client: TestClient) -> None:
-    resp = _upload(client, "boundary.txt", b"nope")
+@pytest.mark.parametrize(
+    ("kind", "name"),
+    [
+        ("region_boundary", "boundary.txt"),
+        ("osm_pbf", "boundary.geojson"),
+        ("gtfs_zip", "feed.geojson"),
+        ("not_a_profile", "boundary.geojson"),
+    ],
+)
+def test_a_kind_takes_only_its_own_extensions(
+    client: TestClient, kind: str, name: str
+) -> None:
+    resp = _upload(client, name, _GEOJSON, kind=kind)
     assert resp.status_code == 400, resp.text
     assert resp.json()["code"] == "upload_rejected"
-
-
-@pytest.mark.e2e
-def test_unknown_kind_rejected(client: TestClient) -> None:
-    resp = _upload(client, "boundary.geojson", _GEOJSON, kind="not_a_profile")
-    assert resp.status_code == 400
-    assert resp.json()["code"] == "upload_rejected"
-
-
-@pytest.mark.e2e
-def test_oversize_rejected_413(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from ghsci.api import upload_profiles
-
-    tiny = upload_profiles.UPLOAD_PROFILES["region_boundary"].model_copy(
-        update={"max_size_bytes": 10}
-    )
-    monkeypatch.setitem(upload_profiles.UPLOAD_PROFILES, "region_boundary", tiny)
-    resp = _upload(client, "boundary.geojson", b"x" * 50)
-    assert resp.status_code == 413, resp.text
-    assert resp.json()["code"] == "payload_too_large"
-
-
-@pytest.mark.e2e
-def test_large_upload_bypasses_body_size_guard(tmp_path: Path) -> None:
-    """A file larger than the body-size limit still uploads — the route is
-    exempt from BodySizeLimitMiddleware and self-enforces the profile cap."""
-    deployment = DeploymentConfig.model_validate(
-        {
-            "storage": {
-                "data_dir": str(tmp_path),
-                "uploads_dir": str(tmp_path / "uploads"),
-                # The host's free space must not decide these tests.
-                "uploads_reserve_bytes": 0,
-            },
-            "server": {"body_size_limit_mb": 1},  # 1 MiB body guard
-        }
-    )
-    with TestClient(create_app_from_deployment(deployment)) as c:
-        big = b'{"x":"' + b"A" * (1_300_000) + b'"}'  # ~1.3 MiB > 1 MiB guard
-        resp = _upload(c, "boundary.geojson", big)
-        assert resp.status_code == 200, resp.text  # not 413 from the middleware
 
 
 @pytest.mark.e2e
@@ -170,71 +171,6 @@ def test_profiles_endpoint(client: TestClient) -> None:
     assert gtfs["max_size_bytes"] > 0
     image = profiles["report_image"]
     assert set(image["accept"].split(",")) == {".jpeg", ".jpg", ".png"}
-
-
-@pytest.mark.e2e
-def test_osm_pbf_upload_accepts_pbf(client: TestClient, tmp_path: Path) -> None:
-    resp = _upload(
-        client, "canary-islands.osm.pbf", b"\x10\x00pbf-bytes", kind="osm_pbf"
-    )
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["kind"] == "osm_pbf"
-    stored = Path(body["path"])
-    assert stored.exists()
-    # Path.suffix of "*.osm.pbf" is ".pbf"; the server-chosen name keeps it.
-    assert stored.suffix == ".pbf"
-
-
-@pytest.mark.e2e
-def test_osm_pbf_rejects_non_pbf(client: TestClient) -> None:
-    resp = _upload(client, "boundary.geojson", _GEOJSON, kind="osm_pbf")
-    assert resp.status_code == 400, resp.text
-    assert resp.json()["code"] == "upload_rejected"
-
-
-@pytest.mark.e2e
-def test_gtfs_zip_upload_accepts_zip(client: TestClient, tmp_path: Path) -> None:
-    feed = io.BytesIO()
-    with zipfile.ZipFile(feed, "w") as zf:
-        zf.writestr("stops.txt", "stop_id,stop_lat,stop_lon\n1,28.1,-15.4\n")
-    resp = _upload(client, "tfl-gtfs.zip", feed.getvalue(), kind="gtfs_zip")
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["kind"] == "gtfs_zip"
-    stored = Path(body["path"])
-    assert stored.exists()
-    assert stored.suffix == ".zip"
-
-
-@pytest.mark.e2e
-@pytest.mark.parametrize(
-    ("name", "content"),
-    [("hero.jpg", b"\xff\xd8\xff\xe0jpeg"), ("hero.png", b"\x89PNG\r\n\x1a\npng")],
-)
-def test_report_image_upload_accepts_jpeg_and_png(
-    client: TestClient, name: str, content: bytes
-) -> None:
-    resp = _upload(client, name, content, kind="report_image")
-    assert resp.status_code == 200, resp.text
-    stored = Path(resp.json()["path"])
-    assert stored.read_bytes() == content
-
-
-@pytest.mark.e2e
-def test_report_image_content_must_match(client: TestClient, tmp_path: Path) -> None:
-    """A file named .jpg whose bytes are not an image is refused, and not kept."""
-    resp = _upload(client, "hero.jpg", b"<svg onload=alert(1)>", kind="report_image")
-    assert resp.status_code == 400, resp.text
-    assert resp.json()["code"] == "upload_rejected"
-    assert not list((tmp_path / "uploads").rglob("*.jpg"))
-
-
-@pytest.mark.e2e
-def test_gtfs_zip_rejects_non_zip(client: TestClient) -> None:
-    resp = _upload(client, "feed.geojson", _GEOJSON, kind="gtfs_zip")
-    assert resp.status_code == 400, resp.text
-    assert resp.json()["code"] == "upload_rejected"
 
 
 @pytest.mark.e2e

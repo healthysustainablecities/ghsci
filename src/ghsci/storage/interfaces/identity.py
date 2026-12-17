@@ -904,6 +904,19 @@ class IdentityRepository(Protocol):
         """Access requests made from ``email_normalized``, newest first."""
         ...
 
+    def handle_access_request(
+        self,
+        request_id: str,
+        *,
+        status: AccessRequestStatus,
+        handled_by: AuthUserId | None,
+        at: datetime,
+        invite_id: AuthInviteId | None = None,
+    ) -> bool:
+        """Move a PENDING request to a terminal state. False if it was not
+        pending (two administrators acting at once: the loser is told)."""
+        ...
+
     def count_unused_recovery_codes(self, user_id: AuthUserId) -> int:
         """How many recovery codes remain. A count: the hashes stay here."""
         ...

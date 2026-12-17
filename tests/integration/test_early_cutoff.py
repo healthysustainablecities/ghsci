@@ -377,10 +377,12 @@ def test_an_upstream_recomputed_to_other_values_recomputes_its_consumers(
 
 
 @pytest.mark.usefixtures("keyed_by")
-def test_a_consumer_whose_own_code_changed_recomputes(
+def test_a_consumer_whose_own_parameters_or_code_changed_recomputes(
     project: _Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project.run()
+    counters = project.run(params_by_slug={_DOUBLED: {"label": "b"}})
+    assert _reused(counters) == set(_CHAIN) - {_DOUBLED}
 
     _edit_code(monkeypatch, _CONSUMERS, "consumer-edit")
     assert _reused(project.run()) == _PRODUCERS
@@ -388,13 +390,6 @@ def test_a_consumer_whose_own_code_changed_recomputes(
     # And when its upstream recomputed to identical values in the same deploy.
     _edit_code(monkeypatch, _PRODUCERS | _CONSUMERS, "both")
     assert _reused(project.run()) == set()
-
-
-@pytest.mark.usefixtures("keyed_by")
-def test_a_consumer_whose_parameters_changed_recomputes(project: _Project) -> None:
-    project.run()
-    counters = project.run(params_by_slug={_DOUBLED: {"label": "b"}})
-    assert _reused(counters) == set(_CHAIN) - {_DOUBLED}
 
 
 @pytest.mark.usefixtures("keyed_by")
@@ -604,9 +599,12 @@ def _reword_docstrings(text: str) -> str:
 
 
 @pytest.mark.usefixtures("fresh_code_identity")
-def test_a_docstring_only_deploy_reuses_every_loader_and_indicator(
+def test_a_deploy_recomputes_for_a_code_edit_but_not_for_a_docstring(
     real_chain: _RealChain, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A docstring-only deploy reuses every loader and the indicator. A code edit
+    to the shared storage module runs them all again, and the indicator stores
+    the same values."""
     first = real_chain.run("first")
     assert first[_INDICATOR].get("reused_result_set") is None
 
@@ -619,16 +617,7 @@ def test_a_docstring_only_deploy_reuses_every_loader_and_indicator(
     )
     assert after[_INDICATOR].get("reused_result_set") == 1
 
-
-@pytest.mark.usefixtures("fresh_code_identity")
-def test_a_code_edit_to_shared_storage_code_recomputes_to_the_same_values(
-    real_chain: _RealChain, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The negative of the docstring deploy, and the parity check: every loader
-    and the indicator run again, and the indicator stores the same values."""
-    real_chain.run("first")
     before = real_chain.indicator_set()
-
     _serve_edited(monkeypatch, lambda text: text + "\n_PROBE = 1\n")
     after = real_chain.run("edited")
 
@@ -638,28 +627,6 @@ def test_a_code_edit_to_shared_storage_code_recomputes_to_the_same_values(
     recomputed = real_chain.indicator_set()
     assert recomputed.id != before.id
     assert _digest(recomputed) == _digest(before)
-
-
-@pytest.mark.usefixtures("fresh_code_identity")
-def test_data_preparation_recomputed_to_the_same_rows_leaves_indicators_reused(
-    real_chain: _RealChain, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The upstream phase recomputes: every loader gets a new identity and runs
-    its whole data path. It writes the rows already stored, which the canonical
-    writes keep as they are, so the indicator is not invalidated."""
-    real_chain.run("first")
-
-    monkeypatch.setattr(
-        _ingestion, "loader_code_version", lambda cls: f"{cls.__name__}-edited"
-    )
-    after = real_chain.run("loaders")
-
-    loaders = _loaders(after)
-    assert loaders
-    for counters in loaders.values():
-        assert not counters.get("reused_ingestion"), counters
-        assert counters.get("features", 0) > 0, counters
-    assert after[_INDICATOR].get("reused_result_set") == 1
 
 
 @pytest.mark.usefixtures("fresh_code_identity")
@@ -687,4 +654,18 @@ def test_an_upstream_loader_recomputed_to_the_same_rows_leaves_its_consumers_reu
     grid = next(c for ref, c in loaders.items() if ".raster_grid." in ref)
     assert not region.get("reused_ingestion"), region
     assert grid.get("reused_ingestion") == 1, grid
+    assert after[_INDICATOR].get("reused_result_set") == 1
+
+    # Now every loader gets a new identity and runs its whole data path. It writes
+    # the rows already stored, which the canonical writes keep as they are, so the
+    # indicator is still not invalidated.
+    monkeypatch.setattr(
+        _ingestion, "loader_code_version", lambda cls: f"{cls.__name__}-edited"
+    )
+    after = real_chain.run("loaders")
+    loaders = _loaders(after)
+    assert loaders
+    for counters in loaders.values():
+        assert not counters.get("reused_ingestion"), counters
+        assert counters.get("features", 0) > 0, counters
     assert after[_INDICATOR].get("reused_result_set") == 1

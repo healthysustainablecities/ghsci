@@ -14,38 +14,30 @@ from ghsci.api.pagination import (
 
 @pytest.mark.unit
 def test_round_trip_preserves_payload() -> None:
-    payload = {"created_at": "2026-05-03T12:00:00Z", "id": "abc"}
+    payload = {"created_at": "2026-05-03T12:00:00Z", "city": "São Paulo"}
     token = encode_cursor(payload)
     assert token.startswith("v1.")
     assert decode_cursor(token) == payload
 
 
 @pytest.mark.unit
-def test_payload_with_unicode_round_trips() -> None:
-    payload = {"name": "Müller", "city": "São Paulo"}
-    assert decode_cursor(encode_cursor(payload)) == payload
-
-
-@pytest.mark.unit
-def test_malformed_cursor_rejected() -> None:
+@pytest.mark.parametrize(
+    "token",
+    [
+        "garbage-no-dot",
+        # The pre-codec admin format: bare base64url JSON, no version prefix.
+        "WyIyMDI2LTA4LTMxVDEyOjMwOjE1KzAwOjAwIiwgInJvdy00MiJd",
+        "v1.not_base64!!!",
+        "v1.WzEsMl0",  # base64url("[1,2]"): not an object
+    ],
+)
+def test_malformed_cursor_rejected(token: str) -> None:
     with pytest.raises(InvalidCursorError):
-        decode_cursor("garbage-no-dot")
+        decode_cursor(token)
 
 
 @pytest.mark.unit
-def test_old_version_byte_rejected_with_recovery_code() -> None:
+@pytest.mark.parametrize("token", ["v0.eyJ4Ijp9", "v9.e30"])
+def test_another_version_is_distinguishable_from_garbage(token: str) -> None:
     with pytest.raises(UnsupportedCursorVersionError):
-        decode_cursor("v0.eyJ4Ijp9")
-
-
-@pytest.mark.unit
-def test_non_base64_payload_rejected() -> None:
-    with pytest.raises(InvalidCursorError):
-        decode_cursor("v1.not_base64!!!")
-
-
-@pytest.mark.unit
-def test_non_object_payload_rejected() -> None:
-    # base64url("[1,2]") = "WzEsMl0"
-    with pytest.raises(InvalidCursorError):
-        decode_cursor("v1.WzEsMl0")
+        decode_cursor(token)

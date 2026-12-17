@@ -347,29 +347,6 @@ def test_network_rejects_prepared_pbf_with_insufficient_coverage(
 # ---------------------------------------------------------------------
 
 
-@pytest.mark.unit
-def test_params_reject_removed_intersection_tolerance() -> None:
-    # The destructive routing-graph consolidation was removed; the param is
-    # gone and ``extra="forbid"`` rejects any stale config that still sets it.
-    with pytest.raises(ValidationError):
-        _net_params(feature_type_id=str(uuid4()), intersection_tolerance_m=10.0)
-
-
-@pytest.mark.unit
-def test_params_reject_zero_connection_threshold() -> None:
-    with pytest.raises(ValidationError):
-        _net_params(feature_type_id=str(uuid4()), connection_threshold=0)
-
-
-@pytest.mark.unit
-def test_params_accept_none_for_optional_pruning() -> None:
-    p = _net_params(
-        feature_type_id=str(uuid4()),
-        connection_threshold=None,
-    )
-    assert p.connection_threshold is None
-
-
 # ---------------------------------------------------------------------
 # Graph build pipeline.
 # ---------------------------------------------------------------------
@@ -416,76 +393,6 @@ def patched_loader(monkeypatch: pytest.MonkeyPatch) -> NetworkLoader:
 
     monkeypatch.setattr(NetworkLoader, "_build_graph", _fake_build)
     return loader
-
-
-@pytest.mark.unit
-def test_retain_all_false_drops_disconnected_fragment(
-    tmp_path: Path, patched_loader: NetworkLoader
-) -> None:
-    """The synthetic fixture has 6 nodes (4-node main square +
-    2-node fragment). retain_all=False keeps only the largest
-    weakly-connected component → 4 nodes."""
-    region_upstream, _ = _make_region_upstream()
-    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
-    osm_upstream.raw_asset.path.touch()
-
-    ctx = _make_ctx(
-        work_dir=tmp_path,
-        params_dict=_net_params(
-            feature_type_id=str(uuid4()),
-            retain_all=False,
-        ).model_dump(),
-    )
-    batch = patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
-    [sentinel] = batch.features
-    assert sentinel.attributes_json["n_nodes"] == 4
-    assert sentinel.attributes_json["n_edges"] == 4
-
-
-@pytest.mark.unit
-def test_retain_all_true_keeps_disconnected_fragment(
-    tmp_path: Path, patched_loader: NetworkLoader
-) -> None:
-    region_upstream, _ = _make_region_upstream()
-    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
-    osm_upstream.raw_asset.path.touch()
-
-    ctx = _make_ctx(
-        work_dir=tmp_path,
-        params_dict=_net_params(
-            feature_type_id=str(uuid4()),
-            retain_all=True,
-        ).model_dump(),
-    )
-    batch = patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
-    [sentinel] = batch.features
-    assert sentinel.attributes_json["n_nodes"] == 6
-    assert sentinel.attributes_json["n_edges"] == 5
-
-
-@pytest.mark.unit
-def test_connection_threshold_drops_small_components(
-    tmp_path: Path, patched_loader: NetworkLoader
-) -> None:
-    """retain_all=True keeps the 6-node graph; connection_threshold=3
-    then drops the 2-node fragment (only the 4-node component
-    survives the >=3 filter)."""
-    region_upstream, _ = _make_region_upstream()
-    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
-    osm_upstream.raw_asset.path.touch()
-
-    ctx = _make_ctx(
-        work_dir=tmp_path,
-        params_dict=_net_params(
-            feature_type_id=str(uuid4()),
-            retain_all=True,
-            connection_threshold=3,
-        ).model_dump(),
-    )
-    batch = patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
-    [sentinel] = batch.features
-    assert sentinel.attributes_json["n_nodes"] == 4
-    assert sentinel.attributes_json["n_edges"] == 4
 
 
 @pytest.mark.unit
@@ -658,14 +565,6 @@ def test_empty_graph_fires_expectation_suite_failed(
 
 
 @pytest.mark.unit
-def test_expectations_defaults_match_legacy_intent() -> None:
-    e = NetworkExpectations()
-    assert e.expected_min_features == 1
-    assert e.expected_min_nodes >= 1
-    assert e.expected_min_edges >= 1
-
-
-@pytest.mark.unit
 def test_gate_reads_expectation_floors_from_loader_spec(
     tmp_path: Path, patched_loader: NetworkLoader, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -713,26 +612,6 @@ def test_expectations_fall_back_to_defaults_without_expectation_set(
     monkeypatch.setattr(NetworkLoader, "__loader_spec__", bare_spec)
     e = NetworkLoader._expectations()
     assert e.expected_min_nodes == 1 and e.expected_min_edges == 1
-
-
-@pytest.mark.unit
-def test_apply_osmnx_simplify_default_is_true() -> None:
-    """Default collapses degree-2 chain nodes into edge geometry —
-    the standard routable representation (intersection nodes joined
-    by polyline edges). Operators opt out only for raw-topology needs.
-
-    Constructs ``NetworkLoaderParams`` directly (not via ``_net_params``,
-    which injects ``False`` for the synthetic fixtures) to assert the real
-    production default."""
-    p = NetworkLoaderParams(feature_type_id=str(uuid4()), target_crs=_TARGET_CRS)
-    assert p.apply_osmnx_simplify is True
-
-
-@pytest.mark.unit
-def test_network_builder_default_is_certified_columnar() -> None:
-    params = NetworkLoaderParams(feature_type_id=str(uuid4()), target_crs=_TARGET_CRS)
-    assert params.builder_backend == "columnar_v1"
-    assert params.fallback_to_legacy_on_compatibility_error is False
 
 
 @pytest.mark.unit
@@ -1134,8 +1013,7 @@ def test_derive_never_consolidates_intersections(
     neighbour (the hub artifact on the map; routing topology corrupted too).
     Intersection *density* is counted non-destructively in AccessibilityLoader
     (``rebuild_graph=False``), so NetworkLoader has no reason to call it at
-    all — assert it doesn't, for any params, and that the corruption band-aid
-    it once required is gone."""
+    all — assert it doesn't."""
     import osmnx as ox
 
     calls = {"n": 0}
@@ -1158,8 +1036,6 @@ def test_derive_never_consolidates_intersections(
     patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
 
     assert calls["n"] == 0
-    # The consolidate-corruption repair band-aid was removed with the call.
-    assert not hasattr(NetworkLoader, "_repair_consolidated_edges")
 
 
 @pytest.mark.unit

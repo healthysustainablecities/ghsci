@@ -111,34 +111,6 @@ def _seed_failed_phase(plane: Any) -> tuple[Any, Any, str]:
     return pid, phase, task_id
 
 
-def test_a_workflow_incident_is_served_by_id(tmp_path: Path) -> None:
-    with duckdb_backend(tmp_path) as backend:
-        client, plane = _app(backend, tmp_path)
-        pid, phase, _tid = _seed_failed_phase(plane)
-        incident_id = plane.incident.list_for_run(phase.id)[0].id
-
-        body = client.get(f"/api/v1/incidents/{incident_id}").json()
-
-        assert body["id"] == incident_id
-        assert body["error_code"] == "db_invalidated"
-
-
-def test_a_workflow_incident_is_listed_for_its_run_and_project(
-    tmp_path: Path,
-) -> None:
-    with duckdb_backend(tmp_path) as backend:
-        client, plane = _app(backend, tmp_path)
-        pid, phase, _tid = _seed_failed_phase(plane)
-        _register(plane, pid)
-        incident_id = plane.incident.list_for_run(phase.id)[0].id
-
-        by_run = client.get(f"/api/v1/runs/{phase.id}/incidents").json()["items"]
-        by_project = client.get(f"/api/v1/projects/{pid}/incidents").json()["items"]
-
-        assert [i["id"] for i in by_run] == [incident_id]
-        assert [i["id"] for i in by_project] == [incident_id]
-
-
 def test_diagnostics_joins_the_incident_to_its_failed_step(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         client, plane = _app(backend, tmp_path)

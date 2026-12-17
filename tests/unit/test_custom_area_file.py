@@ -44,27 +44,17 @@ def _check(path: str, **kw: Any) -> Any:
 def test_names_from_column_and_numbered(tmp_path: Path) -> None:
     path = _write(
         tmp_path / "a.geojson",
-        [box(0, 0, 0.1, 0.1), box(0.2, 0.2, 0.3, 0.3)],
-        barrio=["Vegueta", None],
+        [box(0.2 * i, 0.2 * i, 0.2 * i + 0.1, 0.2 * i + 0.1) for i in range(5)],
+        barrio=["Vegueta", None, "", "   ", " Triana "],
     )
     assert [a.name for a in _check(path, name_column="barrio").areas] == [
         "Vegueta",
         "Area 2",
+        "Area 3",
+        "Area 4",
+        " Triana ",
     ]
-    assert [a.name for a in _check(path).areas] == ["Area 1", "Area 2"]
-
-
-def test_blank_and_whitespace_names_are_numbered(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path / "a.geojson",
-        [box(0, 0, 0.1, 0.1), box(0.2, 0.2, 0.3, 0.3), box(0.4, 0.4, 0.5, 0.5)],
-        barrio=["", "   ", " Vegueta "],
-    )
-    assert [a.name for a in _check(path, name_column="barrio").areas] == [
-        "Area 1",
-        "Area 2",
-        " Vegueta ",
-    ]
+    assert [a.name for a in _check(path).areas] == [f"Area {n}" for n in range(1, 6)]
 
 
 def test_integer_codes_with_a_null_print_as_integers(tmp_path: Path) -> None:
@@ -80,15 +70,6 @@ def test_integer_codes_with_a_null_print_as_integers(tmp_path: Path) -> None:
     ]
 
 
-def test_a_real_float_name_keeps_its_decimals(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path / "a.geojson",
-        [box(0, 0, 0.1, 0.1), box(0.2, 0.2, 0.3, 0.3)],
-        score=[1.5, 2.0],
-    )
-    assert [a.name for a in _check(path, name_column="score").areas] == ["1.5", "2"]
-
-
 def test_a_whole_numpy_float_prints_as_an_integer() -> None:
     from ghsci.loaders.builtins._custom_area_file import _area_name
 
@@ -96,20 +77,6 @@ def test_a_whole_numpy_float_prints_as_an_integer() -> None:
     assert _area_name(np.float64(28079.0), 0) == "28079"
     assert _area_name(np.float32(1.5), 0) == "1.5"
     assert _area_name(True, 0) == "True"
-
-
-def test_skipped_rows_have_reasons(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path / "a.geojson",
-        [box(0, 0, 0.1, 0.1), Point(0.5, 0.5), box(5, 5, 6, 6)],
-    )
-    checked = _check(path)
-    assert [a.row for a in checked.areas] == [0]
-    assert {(s.row, s.reason) for s in checked.skipped} == {
-        (1, "no_polygon"),
-        (2, "outside_region"),
-    }
-    assert checked.columns == []
 
 
 def test_clip_and_analysed_share(tmp_path: Path) -> None:
@@ -133,12 +100,17 @@ def test_overlapping_areas_by_width_and_identity() -> None:
 
 
 def test_several_layers_need_a_layer(tmp_path: Path) -> None:
+    """Only the layers with shapes are counted and named."""
     path = tmp_path / "a.gpkg"
     frame = gpd.GeoDataFrame(geometry=[box(0, 0, 0.1, 0.1)], crs="EPSG:4326")
     frame.to_file(path, layer="barrios")
     frame.to_file(path, layer="distritos", mode="a")
-    with pytest.raises(ValueError, match="barrios, distritos.*choose the layer"):
+    _write_table(path, "layer_styles")
+    with pytest.raises(
+        ValueError, match="2 layers.*barrios, distritos.*choose the layer"
+    ) as refused:
         _check(str(path))
+    assert "layer_styles" not in str(refused.value)
     assert len(_check(str(path), layer="distritos").areas) == 1
 
 
@@ -172,19 +144,6 @@ def test_unknown_name_column_and_empty_files(tmp_path: Path) -> None:
     far = _write(tmp_path / "f.geojson", [box(5, 5, 6, 6)])
     with pytest.raises(ValueError, match="No area touches"):
         _check(far)
-
-
-def test_messages_are_full_sentences_and_lower_first_reads_on_after_a_prefix(
-    tmp_path: Path,
-) -> None:
-    from ghsci.loaders.builtins._custom_area_file import lower_first
-
-    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], barrio=["V"])
-    with pytest.raises(ValueError) as refused:
-        _check(path, name_column="nombre")
-    assert str(refused.value).startswith("The file has no column")
-    assert lower_first(str(refused.value)).startswith("the file has no column")
-    assert lower_first("") == ""
 
 
 def test_unknown_layer_names_the_ones_there_are(tmp_path: Path) -> None:
@@ -222,15 +181,6 @@ def test_an_invalid_where_is_worded_for_custom_areas(tmp_path: Path) -> None:
     assert message.startswith("The where filter 'kind.str.len() > 1' cannot be used (")
     assert "or clear the filter" in message
     assert "ROI" not in message and "custom areas:" not in message
-
-
-def test_an_invalid_where_is_refused_before_the_file_is_opened(
-    tmp_path: Path,
-) -> None:
-    """The filter is checked before anything reads the file: a missing file with an
-    invalid filter is refused for the filter, not as unreadable."""
-    with pytest.raises(ValueError, match="The where filter 'a\\.b == 1' cannot be"):
-        _check(str(tmp_path / "missing.gpkg"), where="a.b == 1")
 
 
 def test_where_comparing_unlike_types_is_worded_for_custom_areas(
@@ -288,12 +238,6 @@ def test_a_geojson_in_metres_without_a_crs_member_asks_to_fix_the_file(
     message = str(refused.value)
     assert "Advanced" not in message and "EPSG:4326" in message
     assert "ROI" not in message and "polygon from" not in message
-
-
-def test_a_crsless_shapefile_still_points_to_advanced(tmp_path: Path) -> None:
-    path = _write(tmp_path / "a.shp", [box(500000, 500000, 600000, 600000)], crs=None)
-    with pytest.raises(ValueError, match="under Advanced"):
-        _check(path)
 
 
 def test_a_file_with_no_layers_is_refused(
@@ -359,18 +303,6 @@ def test_where_hint_example_is_valid_where(locale: str, lead: str) -> None:
     validate_where_expression(example)
 
 
-@pytest.mark.parametrize("where", ["kind", "pop"])
-def test_where_that_is_not_a_condition_is_worded_for_custom_areas(
-    tmp_path: Path, where: str
-) -> None:
-    path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], kind=["a"], pop=[10])
-    with pytest.raises(ValueError, match="not a true/false condition") as refused:
-        _check(path, where=where)
-    message = str(refused.value)
-    assert "ROI" not in message and f"'{where}'" in message
-    assert ("such as `pop == 1`" if where == "pop" else "kind == 'district'") in message
-
-
 @pytest.mark.parametrize("where", ["kind is None", "kind is not None"])
 def test_where_with_is_is_worded_for_custom_areas(tmp_path: Path, where: str) -> None:
     path = _write(tmp_path / "a.geojson", [box(0, 0, 1, 1)], kind=["a"])
@@ -421,18 +353,6 @@ def test_a_layer_styles_table_beside_the_areas_does_not_count_as_a_layer(
     ).to_file(path, layer="barrios", driver="GPKG")
     checked = _check(str(path), name_column="barrio")
     assert [a.name for a in checked.areas] == ["Vegueta"]
-
-
-def test_several_layers_names_only_the_layers_with_shapes(tmp_path: Path) -> None:
-    path = tmp_path / "a.gpkg"
-    for name in ("barrios", "distritos"):
-        gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:4326").to_file(
-            path, layer=name, driver="GPKG"
-        )
-    _write_table(path, "layer_styles")
-    with pytest.raises(ValueError, match="2 layers") as refused:
-        _check(str(path))
-    assert "layer_styles" not in str(refused.value)
 
 
 def test_choosing_a_layer_with_no_shapes_is_worded(tmp_path: Path) -> None:

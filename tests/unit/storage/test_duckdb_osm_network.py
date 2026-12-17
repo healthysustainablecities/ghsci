@@ -48,24 +48,25 @@ def _spec(*, bidirectional: bool = True) -> OsmNetworkReadSpec:
 
 
 @pytest.mark.unit
-def test_profile_predicate_rejects_unsafe_tag_keys() -> None:
-    spec = OsmNetworkReadSpec(
-        required_tags=("highway']; DROP TABLE raw_osm; --",),
-        exclusions=(),
-        bidirectional=True,
-    )
-    with pytest.raises(OsmPbfNetworkReadError) as exc:
-        _profile_predicate(spec)
-    assert exc.value.error_code == "osm_network_profile_invalid"
-
-
-@pytest.mark.unit
-def test_profile_predicate_rejects_invalid_regex() -> None:
-    spec = OsmNetworkReadSpec(
-        required_tags=("highway",),
-        exclusions=(OsmTagExclusion(key="access", pattern="["),),
-        bidirectional=True,
-    )
+@pytest.mark.parametrize(
+    "spec",
+    [
+        OsmNetworkReadSpec(
+            required_tags=("highway']; DROP TABLE raw_osm; --",),
+            exclusions=(),
+            bidirectional=True,
+        ),
+        OsmNetworkReadSpec(
+            required_tags=("highway",),
+            exclusions=(OsmTagExclusion(key="access", pattern="["),),
+            bidirectional=True,
+        ),
+    ],
+    ids=["unsafe tag key", "invalid regex"],
+)
+def test_profile_predicate_rejects_an_unsafe_or_invalid_profile(
+    spec: OsmNetworkReadSpec,
+) -> None:
     with pytest.raises(OsmPbfNetworkReadError) as exc:
         _profile_predicate(spec)
     assert exc.value.error_code == "osm_network_profile_invalid"

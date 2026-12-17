@@ -79,6 +79,8 @@ _EXECUTION_ONLY_PARAMS = frozenset(
         # the same bytes, which are in ``source_content_sha256``, however fast.
         "fetch_timeout_seconds",
         "sidecar_timeout_seconds",
+        # Which snapshot is reused is in the extract's identity, not this limit.
+        "reuse_cached_extract_max_age_days",
     }
 )
 

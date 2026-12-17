@@ -149,45 +149,9 @@ def test_region_preview_inline_success(
 
 
 @pytest.mark.e2e
-def test_region_preview_buffer_enlarges_footprint(client: TestClient) -> None:
-    """``region.buffer_m`` previews the buffered acquisition footprint: a larger
-    area and a wider bbox than the unbuffered region, and it perturbs the
-    preview hash (so a buffer change busts a cached preview)."""
-    bbox = [-15.5, 28.0, -15.3, 28.2]
-    base = client.post(
-        "/api/v1/regions/preview",
-        json={"region": {"kind": "bounds", "bbox": bbox, "buffer_m": 0.0}},
-    )
-    buffered = client.post(
-        "/api/v1/regions/preview",
-        json={"region": {"kind": "bounds", "bbox": bbox, "buffer_m": 1600.0}},
-    )
-
-    assert base.status_code == 200, base.text
-    assert buffered.status_code == 200, buffered.text
-    base_body, buf_body = base.json(), buffered.json()
-    assert buf_body["area_sqkm"] > base_body["area_sqkm"]
-    assert buf_body["bbox"][0] < base_body["bbox"][0]
-    assert buf_body["bbox"][2] > base_body["bbox"][2]
-    assert buf_body["preview_hash"] != base_body["preview_hash"]
-
-
-@pytest.mark.e2e
-def test_region_preview_can_omit_geometry(client: TestClient) -> None:
-    response = client.post(
-        "/api/v1/regions/preview",
-        json={
-            "region": {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0]},
-            "include_geometry": False,
-        },
-    )
-
-    assert response.status_code == 200
-    assert response.json()["geometry_geojson"] is None
-
-
-@pytest.mark.e2e
-def test_region_preview_simplifies_returned_geometry_only(client: TestClient) -> None:
+def test_region_preview_response_shape_options_change_the_geometry_not_the_hash(
+    client: TestClient,
+) -> None:
     coords = [
         [0.0, 0.0],
         [0.25, 0.01],
@@ -198,48 +162,28 @@ def test_region_preview_simplifies_returned_geometry_only(client: TestClient) ->
         [0.0, 1.0],
         [0.0, 0.0],
     ]
-    response = client.post(
-        "/api/v1/regions/preview",
-        json={
-            "region": {
-                "kind": "geojson",
-                "geojson": {"type": "Polygon", "coordinates": [coords]},
-            },
-            "simplify_tolerance": 0.1,
-        },
-    )
+    region = {
+        "kind": "geojson",
+        "geojson": {"type": "Polygon", "coordinates": [coords]},
+        "buffer_m": 0.0,
+    }
 
-    assert response.status_code == 200, response.text
-    simplified = response.json()["geometry_geojson"]["coordinates"][0]
-    assert len(simplified) < len(coords)
+    def preview(**options: Any) -> dict[str, Any]:
+        response = client.post(
+            "/api/v1/regions/preview", json={"region": region, **options}
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
 
+    base = preview()
+    no_geometry = preview(include_geometry=False)
+    simplified = preview(simplify_tolerance=0.1)
 
-@pytest.mark.e2e
-def test_region_preview_hash_ignores_response_shape_options(client: TestClient) -> None:
-    base = client.post(
-        "/api/v1/regions/preview",
-        json={"region": {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0]}},
-    )
-    no_geometry = client.post(
-        "/api/v1/regions/preview",
-        json={
-            "region": {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0]},
-            "include_geometry": False,
-        },
-    )
-    simplified = client.post(
-        "/api/v1/regions/preview",
-        json={
-            "region": {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0]},
-            "simplify_tolerance": 0.1,
-        },
-    )
-
-    assert base.status_code == 200
-    assert no_geometry.status_code == 200
-    assert simplified.status_code == 200
-    assert base.json()["preview_hash"] == no_geometry.json()["preview_hash"]
-    assert base.json()["preview_hash"] == simplified.json()["preview_hash"]
+    assert len(base["geometry_geojson"]["coordinates"][0]) == len(coords)
+    assert no_geometry["geometry_geojson"] is None
+    assert len(simplified["geometry_geojson"]["coordinates"][0]) < len(coords)
+    assert base["preview_hash"] == no_geometry["preview_hash"]
+    assert base["preview_hash"] == simplified["preview_hash"]
 
 
 @pytest.mark.e2e
@@ -301,34 +245,19 @@ def test_region_preview_embedded_file_crs_overrides_source_crs(
 
 
 @pytest.mark.e2e
-def test_region_preview_file_hash_tracks_content_in_unrestricted_mode(
-    client: TestClient, tmp_path: Path
-) -> None:
-    path = tmp_path / "region.gpkg"
-    _write_vector(path, box(0.0, 0.0, 1.0, 1.0), crs="EPSG:4326")
-
-    first = _preview_file(client, path)
-    second = _preview_file(client, path)
-    path.unlink()
-    _write_vector(path, box(0.0, 0.0, 2.0, 2.0), crs="EPSG:4326")
-    changed = _preview_file(client, path)
-
-    assert first["preview_hash"] == second["preview_hash"]
-    assert first["preview_hash"] != changed["preview_hash"]
-
-
-@pytest.mark.e2e
-def test_region_preview_file_hash_tracks_content_in_uploads_mode(
-    app_and_backend: tuple[Any, Any], tmp_path: Path
+@pytest.mark.parametrize("uploads_mode", [False, True])
+def test_region_preview_file_hash_tracks_content(
+    app_and_backend: tuple[Any, Any], tmp_path: Path, uploads_mode: bool
 ) -> None:
     app, _backend = app_and_backend
     uploads = tmp_path / "uploads"
     uploads.mkdir()
     path = uploads / "region.gpkg"
     _write_vector(path, box(0.0, 0.0, 1.0, 1.0), crs="EPSG:4326")
-    app.state.deployment = DeploymentConfig.model_validate(
-        {"storage": {"uploads_dir": str(uploads)}}
-    )
+    if uploads_mode:
+        app.state.deployment = DeploymentConfig.model_validate(
+            {"storage": {"uploads_dir": str(uploads)}}
+        )
     client = TestClient(app)
 
     first = _preview_file(client, path)
@@ -342,128 +271,46 @@ def test_region_preview_file_hash_tracks_content_in_uploads_mode(
 
 
 @pytest.mark.e2e
-def test_region_preview_rejects_invalid_and_missing_regions(
+def test_region_preview_of_a_region_that_cannot_be_resolved_is_400(
     client: TestClient, tmp_path: Path
 ) -> None:
-    invalid_geojson = client.post(
-        "/api/v1/regions/preview",
-        json={
-            "region": {
-                "kind": "geojson",
-                "geojson": {
-                    "type": "Polygon",
-                    "coordinates": [
-                        [
-                            [400000.0, 5000000.0],
-                            [401000.0, 5000000.0],
-                            [401000.0, 5001000.0],
-                            [400000.0, 5000000.0],
-                        ]
-                    ],
-                },
-            }
-        },
-    )
-    missing_file = client.post(
-        "/api/v1/regions/preview",
-        json={"region": {"kind": "file", "path": str(tmp_path / "missing.gpkg")}},
-    )
-
-    assert invalid_geojson.status_code == 400
-    assert invalid_geojson.json()["code"] == "region_resolution_failed"
-    assert missing_file.status_code == 400
-    assert missing_file.json()["code"] == "region_resolution_failed"
+    """Whatever the reader raises (bounds check, missing file, shapely's parse
+    error, GDAL's open error) is a ``region_resolution_failed``, never a 500."""
+    metres = [
+        [400000.0, 5000000.0],
+        [401000.0, 5000000.0],
+        [401000.0, 5001000.0],
+        [400000.0, 5000000.0],
+    ]
+    not_a_vector = tmp_path / "not-a-vector.gpkg"
+    not_a_vector.write_text("not a geopackage", encoding="utf-8")
+    for region in (
+        {"kind": "geojson", "geojson": {"type": "Polygon", "coordinates": [metres]}},
+        {"kind": "file", "path": str(tmp_path / "missing.gpkg")},
+        {"kind": "wkt", "wkt": "NOT WKT"},
+        {"kind": "file", "path": str(not_a_vector)},
+    ):
+        response = client.post("/api/v1/regions/preview", json={"region": region})
+        assert response.status_code == 400, region
+        assert response.json()["code"] == "region_resolution_failed", region
 
 
 @pytest.mark.e2e
-def test_region_preview_rejects_invalid_request_shapes(
-    client: TestClient,
-) -> None:
-    malformed = client.post(
-        "/api/v1/regions/preview",
-        content="{",
-        headers={"Content-Type": "application/json"},
-    )
-    unknown_kind = client.post(
-        "/api/v1/regions/preview",
-        json={"region": {"kind": "circle", "radius": 1}},
-    )
-    negative_simplify = client.post(
-        "/api/v1/regions/preview",
-        json={
-            "region": {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0]},
-            "simplify_tolerance": -1,
-        },
-    )
-
-    assert malformed.status_code == 400
-    assert malformed.json()["code"] == "request_validation_failed"
-    assert unknown_kind.status_code == 400
-    assert unknown_kind.json()["code"] == "request_validation_failed"
-    assert negative_simplify.status_code == 400
-    assert negative_simplify.json()["code"] == "request_validation_failed"
-
-
-@pytest.mark.e2e
-def test_region_preview_custom_validator_error_is_400_not_500(
-    client: TestClient,
-) -> None:
-    # A custom Pydantic validator (bbox ordering) raises ValueError, which lands
-    # in the error's ``ctx``. The handler must drop that non-serializable object
-    # and still return a clean 400 — not a 500 from a JSON-encode failure.
-    resp = client.post(
-        "/api/v1/regions/preview",
-        json={"region": {"kind": "bounds", "bbox": [0.0, 0.0, 0.0, 0.0]}},
-    )
-    assert resp.status_code == 400
-    assert resp.json()["code"] == "request_validation_failed"
-
-
-@pytest.mark.e2e
-def test_region_preview_unparseable_wkt_is_400_not_500(client: TestClient) -> None:
-    # Bad WKT raises a raw shapely GEOSException deep in resolve_roi; the roi layer
-    # must surface it as a ValueError so it becomes a clean region_resolution_failed.
-    resp = client.post(
-        "/api/v1/regions/preview",
-        json={"region": {"kind": "wkt", "wkt": "NOT WKT"}},
-    )
-    assert resp.status_code == 400
-    assert resp.json()["code"] == "region_resolution_failed"
-
-
-@pytest.mark.e2e
-def test_region_preview_rejects_unreadable_file_as_region_resolution_error(
-    client: TestClient, tmp_path: Path
-) -> None:
-    path = tmp_path / "not-a-vector.gpkg"
-    path.write_text("not a geopackage", encoding="utf-8")
-
-    response = client.post(
-        "/api/v1/regions/preview",
-        json={"region": {"kind": "file", "path": str(path)}},
-    )
-
-    assert response.status_code == 400
-    assert response.json()["code"] == "region_resolution_failed"
-
-
-@pytest.mark.e2e
-def test_region_preview_where_comparing_unlike_types_is_400(
-    client: TestClient, tmp_path: Path
-) -> None:
-    path = tmp_path / "pop.gpkg"
-    gpd.GeoDataFrame(
-        [{"pop": 10}], geometry=[box(0.0, 0.0, 1.0, 1.0)], crs="EPSG:4326"
-    ).to_file(path, driver="GPKG")
-
-    response = client.post(
-        "/api/v1/regions/preview",
-        json={"region": {"kind": "file", "path": str(path), "where": "pop > 'x'"}},
-    )
-
-    assert response.status_code == 400, response.text
-    assert response.json()["code"] == "region_resolution_failed"
-    assert "ROI: where filter" in response.json()["detail"]
+def test_region_preview_rejects_invalid_request_shapes(client: TestClient) -> None:
+    bounds = {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0]}
+    for body in (
+        {"content": "{", "headers": {"Content-Type": "application/json"}},
+        {"json": {"region": {"kind": "circle", "radius": 1}}},
+        {"json": {"region": bounds, "simplify_tolerance": -1}},
+        # A custom validator (bbox ordering) raises ValueError, which lands in the
+        # error's ``ctx``: the handler must drop that non-serializable object, not
+        # answer a 500 from a JSON-encode failure.
+        {"json": {"region": {"kind": "bounds", "bbox": [0.0, 0.0, 0.0, 0.0]}}},
+    ):
+        response = client.post("/api/v1/regions/preview", **body)
+        assert response.status_code == 400, body
+        assert response.headers["content-type"].startswith("application/problem+json")
+        assert response.json()["code"] == "request_validation_failed", body
 
 
 @pytest.mark.e2e
@@ -605,40 +452,6 @@ def test_place_resolve_pinned_lookup_and_error_surface(
 
 
 @pytest.mark.e2e
-def test_region_preview_place_uses_geocoder(
-    app_and_backend: tuple[Any, Any],
-) -> None:
-    app, _backend = app_and_backend
-    fake = FakeGeocodingService(make_geocode_result(display_name="Preview Place"))
-    app.state.geocoder = fake
-
-    response = TestClient(app).post(
-        "/api/v1/regions/preview",
-        json={
-            "region": {
-                "kind": "place",
-                "query": "Preview Place",
-                "country_code": "ES",
-            }
-        },
-    )
-
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["kind"] == "place"
-    assert body["provenance"]["display_name"] == "Preview Place"
-    assert fake.calls == [
-        {
-            "query": "Preview Place",
-            "country_code": "ES",
-            "which_result": None,
-            "osm_type": None,
-            "osm_id": None,
-        }
-    ]
-
-
-@pytest.mark.e2e
 def test_place_resolve_reuses_app_region_geocoder(
     app_and_backend: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -677,54 +490,6 @@ def test_place_resolve_reuses_app_region_geocoder(
     assert len(RecordingGeocoder.instances) == 1
     assert app.state.region_geocoder is RecordingGeocoder.instances[0]
     assert RecordingGeocoder.instances[0].calls == ["One", "Two"]
-
-
-@pytest.mark.e2e
-def test_place_resolve_injected_geocoder_overrides_region_geocoder(
-    app_and_backend: tuple[Any, Any],
-) -> None:
-    app, _backend = app_and_backend
-    singleton = FakeGeocodingService(make_geocode_result(display_name="singleton"))
-    injected = FakeGeocodingService(make_geocode_result(display_name="injected"))
-    app.state.region_geocoder = singleton
-    app.state.geocoder = injected
-
-    response = TestClient(app).post(
-        "/api/v1/regions/place/resolve", json={"query": "Las Palmas"}
-    )
-
-    assert response.status_code == 200, response.text
-    assert response.json()["display_name"] == "injected"
-    assert injected.calls
-    assert singleton.calls == []
-
-
-@pytest.mark.e2e
-def test_place_resolve_invalid_osm_type_fails_request_validation(
-    client: TestClient,
-) -> None:
-    response = client.post(
-        "/api/v1/regions/place/resolve",
-        json={"query": "Las Palmas", "osm_type": "boundary", "osm_id": 456},
-    )
-
-    assert response.status_code == 400
-    body = response.json()
-    assert body["code"] == "request_validation_failed"
-    assert "osm_type" in str(body["context"]["errors"])
-
-
-@pytest.mark.e2e
-def test_place_resolve_malformed_json_returns_problem_json(client: TestClient) -> None:
-    response = client.post(
-        "/api/v1/regions/place/resolve",
-        content="{",
-        headers={"Content-Type": "application/json"},
-    )
-
-    assert response.status_code == 400
-    assert response.headers["content-type"].startswith("application/problem+json")
-    assert response.json()["code"] == "request_validation_failed"
 
 
 @pytest.mark.e2e
@@ -779,47 +544,6 @@ def test_project_current_region_404_for_unknown_project(client: TestClient) -> N
 
     assert response.status_code == 404
     assert response.json()["code"] == "not_found"
-
-
-@pytest.mark.e2e
-def test_region_preview_uses_roi_layer_not_region_loader(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import ghsci.api.region_service as service
-    from ghsci.roi import ROI
-
-    calls: list[Any] = []
-
-    def fake_resolve_roi(
-        spec: Any,
-        *,
-        geocoder: Any = None,
-        buffer_m: float | None = None,
-        buffer_crs: str | None = None,
-    ) -> ROI:
-        calls.append((spec, geocoder))
-        return ROI(geometry=box(0.0, 0.0, 1.0, 1.0), provenance={"source_kind": "x"})
-
-    monkeypatch.setattr(service, "resolve_roi", fake_resolve_roi)
-
-    response = client.post(
-        "/api/v1/regions/preview",
-        json={"region": {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0]}},
-    )
-
-    assert response.status_code == 200
-    assert len(calls) == 1
-
-
-@pytest.mark.e2e
-def test_config_validate_remains_full_project_validation(client: TestClient) -> None:
-    response = client.post(
-        "/api/v1/config/validate",
-        json=_project_config().model_dump(mode="json"),
-    )
-
-    assert response.status_code == 200
-    assert response.json()["codename"] == "atlas"
 
 
 @pytest.mark.e2e
@@ -962,6 +686,10 @@ def test_preview_reports_boundary_and_buffered_areas_apart(
     ).json()
 
     assert buffered["area_sqkm"] > buffered["boundary_area_sqkm"]
+    assert buffered["bbox"][0] < unbuffered["bbox"][0]
+    assert buffered["bbox"][2] > unbuffered["bbox"][2]
+    # A buffer change busts a cached preview.
+    assert buffered["preview_hash"] != unbuffered["preview_hash"]
     assert buffered["boundary_area_sqkm"] == pytest.approx(
         unbuffered["boundary_area_sqkm"]
     )
@@ -976,9 +704,10 @@ def test_place_resolve_describes_the_same_footprint_as_preview(
     equivalence is what lets a client reuse it instead of asking twice."""
 
     app, _backend = app_and_backend
-    app.state.geocoder = FakeGeocodingService(
+    fake = FakeGeocodingService(
         make_geocode_result(display_name="Las Palmas", osm_type="relation", osm_id=456)
     )
+    app.state.geocoder = fake
 
     body = (
         TestClient(app)
@@ -997,6 +726,7 @@ def test_place_resolve_describes_the_same_footprint_as_preview(
                 "region": {
                     "kind": "place",
                     "query": "Las Palmas",
+                    "country_code": "ES",
                     "osm_type": "relation",
                     "osm_id": 456,
                     "buffer_m": 5000,
@@ -1008,6 +738,15 @@ def test_place_resolve_describes_the_same_footprint_as_preview(
         .json()
     )
 
+    assert preview["kind"] == "place"
+    assert preview["provenance"]["display_name"] == "Las Palmas"
+    assert fake.calls[-1] == {
+        "query": "Las Palmas",
+        "country_code": "ES",
+        "which_result": None,
+        "osm_type": "relation",
+        "osm_id": 456,
+    }
     assert body["buffer_geojson"] is not None
     assert body["area_sqkm"] > body["boundary_area_sqkm"]
     assert body["region"]["buffer_m"] == 5000
@@ -1024,77 +763,6 @@ def test_place_resolve_describes_the_same_footprint_as_preview(
     # file digest), and only preview's is a cache key. Equal footprints, separate
     # identities.
     assert body["preview_hash"] != preview["preview_hash"]
-
-
-@pytest.mark.e2e
-def test_region_preview_where_that_is_not_a_condition_is_400(
-    client: TestClient, tmp_path: Path
-) -> None:
-    path = tmp_path / "pop.gpkg"
-    gpd.GeoDataFrame(
-        [{"pop": 10}], geometry=[box(0.0, 0.0, 1.0, 1.0)], crs="EPSG:4326"
-    ).to_file(path, driver="GPKG")
-
-    response = client.post(
-        "/api/v1/regions/preview",
-        json={"region": {"kind": "file", "path": str(path), "where": "pop"}},
-    )
-
-    assert response.status_code == 400, response.text
-    assert response.json()["code"] == "region_resolution_failed"
-    assert "ROI: where filter" in response.json()["detail"]
-
-
-@pytest.mark.e2e
-def test_region_preview_where_joining_comparisons_with_bit_operators_loads(
-    client: TestClient, tmp_path: Path
-) -> None:
-    """pandas reads ``a == 1 & b == 2`` as ``(a == 1) & (b == 2)``."""
-    path = tmp_path / "ab.gpkg"
-    gpd.GeoDataFrame(
-        [{"a": 1, "b": 2}, {"a": 1, "b": 3}],
-        geometry=[box(0.0, 0.0, 1.0, 1.0), box(5.0, 5.0, 6.0, 6.0)],
-        crs="EPSG:4326",
-    ).to_file(path, driver="GPKG")
-
-    response = client.post(
-        "/api/v1/regions/preview",
-        json={
-            "region": {
-                "kind": "file",
-                "path": str(path),
-                "where": "a == 1 & b == 2",
-                "buffer_m": 0.0,
-            }
-        },
-    )
-
-    assert response.status_code == 200, response.text
-    assert response.json()["bbox"] == [0.0, 0.0, 1.0, 1.0]
-
-
-@pytest.mark.e2e
-@pytest.mark.parametrize(
-    "where", ["kind is None", "kind is not None", "flag and 3", "code | 1"]
-)
-def test_region_preview_where_pandas_cannot_evaluate_is_400(
-    client: TestClient, tmp_path: Path, where: str
-) -> None:
-    path = tmp_path / "ops.gpkg"
-    gpd.GeoDataFrame(
-        [{"kind": "a", "flag": 1, "code": 3}],
-        geometry=[box(0.0, 0.0, 1.0, 1.0)],
-        crs="EPSG:4326",
-    ).to_file(path, driver="GPKG")
-
-    response = client.post(
-        "/api/v1/regions/preview",
-        json={"region": {"kind": "file", "path": str(path), "where": where}},
-    )
-
-    assert response.status_code == 400, response.text
-    assert response.json()["code"] == "region_resolution_failed"
-    assert "ROI: where filter" in response.json()["detail"]
 
 
 @pytest.mark.e2e

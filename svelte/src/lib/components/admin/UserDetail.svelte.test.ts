@@ -76,14 +76,6 @@ beforeEach(() => {
 		.mockResolvedValue({ data: { operation_id: 'op-1', status: 'frozen' }, error: undefined });
 });
 
-test('the usage figures are the ones the row showed', async () => {
-	const screen = await render(UserDetail, { props: { userId: 'u-ada' } });
-	await expect.element(screen.getByText('Projects owned')).toBeInTheDocument();
-
-	expect(stat(screen, 'Projects owned')).toBe('2');
-	expect(stat(screen, 'Workflow runs')).toBe('7');
-});
-
 test('unavailable project counts render as unknown, never as zero', async () => {
 	mocks.detail = {
 		user: user({ usage: { projects_owned: null, workflow_runs: 7, last_run_at: null } }),
@@ -127,11 +119,14 @@ test('the storage breakdown says what the total is made of', async () => {
 	expect(stat(screen, 'Artifacts')).toBe('0 B');
 });
 
-test('an unmeasured account says so rather than showing zero bytes', async () => {
+test('the usage figures are the ones the row showed, and unmeasured storage is not zero', async () => {
+	const screen = await render(UserDetail, { props: { userId: 'u-ada' } });
+	await expect.element(screen.getByText('Projects owned')).toBeInTheDocument();
+	expect(stat(screen, 'Projects owned')).toBe('2');
+	expect(stat(screen, 'Workflow runs')).toBe('7');
+
 	// No sweep has run. `0 B` would read as "this account holds nothing", which
 	// is the one conclusion the absence of a measurement cannot support.
-	const screen = await render(UserDetail, { props: { userId: 'u-ada' } });
-
 	await expect.element(screen.getByText(/Not measured/)).toBeInTheDocument();
 	expect(stat(screen, 'Storage')).toBe('—');
 });

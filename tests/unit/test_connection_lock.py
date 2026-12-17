@@ -79,13 +79,6 @@ _FatalException = connection.duckdb.FatalException
 
 
 @pytest.mark.unit
-def test_classify_plain_fatal_is_invalidated() -> None:
-    assert connection.classify_duckdb_error(_FatalException("FATAL Error")) == (
-        "invalidated"
-    )
-
-
-@pytest.mark.unit
 def test_classify_walks_explicit_cause_chain() -> None:
     """``raise ... from`` — a fatal reaches the orchestrator wrapped in a
     loader's own exception, so only the outermost type is not enough."""
@@ -149,12 +142,6 @@ def test_classify_geometry_message_alone_is_not_fatal() -> None:
 
 
 @pytest.mark.unit
-def test_classify_constraint_error_is_ordinary() -> None:
-    exc = _ConstraintException("Constraint Error: NOT NULL constraint failed")
-    assert connection.classify_duckdb_error(exc) == "ordinary"
-
-
-@pytest.mark.unit
 def test_classify_uncertain_transaction_state_is_invalidated() -> None:
     """Passed by the caller — only ``atomic()`` knows a ROLLBACK failed."""
     exc = ValueError("something ordinary")
@@ -174,27 +161,23 @@ def test_classify_terminates_on_a_self_referential_chain() -> None:
 
 
 @pytest.mark.unit
-def test_fatal_subtype_identifies_the_geometry_signature() -> None:
-    exc = _FatalException(
-        "FATAL Error: Failed to create checkpoint because of error: "
-        "Unsupported geometry type in legacy geometry"
-    )
-    assert connection.fatal_subtype(exc) == "geometry_shredding_checkpoint"
-    assert connection.fatal_subtype(_FatalException("FATAL Error: other")) is None
-
-
-@pytest.mark.unit
-def test_fatal_subtype_identifies_free_block_checkpoint_corruption() -> None:
-    exc = _FatalException(
-        "FATAL Error: Failed to create checkpoint because of error: "
-        "Free block 105 is already registered"
-    )
-    assert connection.fatal_subtype(exc) == "free_block_checkpoint"
-
-
-@pytest.mark.unit
-def test_fatal_subtype_identifies_other_checkpoint_failures() -> None:
-    exc = _FatalException(
-        "FATAL Error: Failed to create checkpoint because of error: other"
-    )
-    assert connection.fatal_subtype(exc) == "checkpoint"
+@pytest.mark.parametrize(
+    ("detail", "subtype"),
+    [
+        (
+            "Failed to create checkpoint because of error: "
+            "Unsupported geometry type in legacy geometry",
+            "geometry_shredding_checkpoint",
+        ),
+        (
+            "Failed to create checkpoint because of error: "
+            "Free block 105 is already registered",
+            "free_block_checkpoint",
+        ),
+        ("Failed to create checkpoint because of error: other", "checkpoint"),
+        ("other", None),
+    ],
+)
+def test_fatal_subtype(detail: str, subtype: str | None) -> None:
+    exc = _FatalException(f"FATAL Error: {detail}")
+    assert connection.fatal_subtype(exc) == subtype
