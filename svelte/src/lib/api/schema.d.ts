@@ -2156,6 +2156,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/exports/legacy/{layer}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Legacy Layer
+         * @description One of legacy GHSCI's three output tables, ``indicators_region``,
+         *     ``indicators_grid`` or ``indicators_sample_points``, with legacy's column
+         *     names (``legacy_export.LEGACY_COLUMNS``), as GeoParquet or GeoPackage, from
+         *     the current published generation, under any methodology. The file names the
+         *     methodology and the software its results were computed with, as ``/export``
+         *     does: GeoParquet key-value metadata, the GeoPackage layer's description.
+         *
+         *     - 404 ``not_found`` for an unknown project or layer.
+         *     - 409 ``precondition_failed`` when the project has no published snapshot,
+         *       or (sample points) the snapshot has no per-point results: the reason is
+         *       the problem's ``detail``.
+         */
+        get: operations["export_legacy_layer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/assets": {
         parameters: {
             query?: never;
@@ -9143,6 +9173,40 @@ export interface operations {
                 content: {
                     "text/csv": string;
                     "application/geo+json": Record<string, never>;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    export_legacy_layer: {
+        parameters: {
+            query?: {
+                format?: "geoparquet" | "gpkg";
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                layer: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.apache.parquet": string;
+                    "application/geopackage+sqlite3": string;
                 };
             };
             400: components["responses"]["BadRequest"];

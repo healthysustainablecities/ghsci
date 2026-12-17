@@ -59,6 +59,16 @@
 		return note && workspace.runActive ? { ...note, action: null } : note;
 	});
 
+	const legacyTables = $derived([
+		['indicators_region', msg.download_legacy_region()],
+		['indicators_grid', msg.download_legacy_grid()],
+		['indicators_sample_points', msg.download_legacy_points()]
+	]);
+	const legacyFormats = [
+		['geoparquet', 'GeoParquet'],
+		['gpkg', 'GeoPackage']
+	];
+
 	function toggle(set: SvelteSet<string>, key: string, on: boolean): void {
 		if (on) set.add(key);
 		else set.delete(key);
@@ -170,6 +180,31 @@
 					</li>
 				{/each}
 			</ul>
+		</section>
+	{/if}
+
+	{#if workspace.metrics.length}
+		<!-- Legacy GHSCI's three output tables, each a plain link per format. -->
+		<section class="space-y-1">
+			{@render heading(msg.download_legacy())}
+			<ul>
+				{#each legacyTables as [layer, table] (layer)}
+					<li class="flex items-center gap-3 rounded-md px-1.5 py-1 text-sm">
+						<span class="min-w-0 flex-1 truncate">{table}</span>
+						{#each legacyFormats as [fmt, name] (fmt)}
+							<a
+								href={`/api/v1/projects/${workspace.projectId}/exports/legacy/${layer}?format=${fmt}`}
+								download
+								aria-label={msg.download_legacy_label({ table, format: name })}
+								class="hover:bg-accent text-muted-foreground hover:text-foreground shrink-0 rounded px-1.5 py-0.5 text-xs"
+							>
+								{name}
+							</a>
+						{/each}
+					</li>
+				{/each}
+			</ul>
+			<p class="text-muted-foreground px-1 text-2xs">{msg.download_legacy_note()}</p>
 		</section>
 	{/if}
 

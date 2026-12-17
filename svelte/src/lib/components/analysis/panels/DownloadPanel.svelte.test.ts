@@ -158,3 +158,23 @@ test('a run that leaves the report out keeps the note but offers no update', asy
 		.element(screen.getByRole('button', { name: 'Update report' }))
 		.not.toBeInTheDocument();
 });
+
+test("legacy GHSCI's three tables, each as GeoParquet or GeoPackage", async () => {
+	const screen = await render(DownloadPanel, { workspace });
+	const link = screen.getByRole('link', { name: 'Download Sample points as GeoPackage' });
+	await expect
+		.element(link)
+		.toHaveAttribute(
+			'href',
+			'/api/v1/projects/p1/exports/legacy/indicators_sample_points?format=gpkg'
+		);
+	await expect
+		.element(screen.getByRole('link', { name: 'Download Grid cells as GeoParquet' }))
+		.toHaveAttribute(
+			'href',
+			'/api/v1/projects/p1/exports/legacy/indicators_grid?format=geoparquet'
+		);
+	await expect
+		.element(screen.getByRole('link', { name: 'Download City as GeoPackage' }))
+		.toBeVisible();
+});

@@ -50,6 +50,7 @@ _PROJECTS_READ: Final[tuple[str, ...]] = (
     f"{_PROJECT}/city-summary",
     f"{_PROJECT}/curated-integrity",
     f"{_PROJECT}/draft",
+    f"{_PROJECT}/exports/legacy/{{layer}}",
     f"{_PROJECT}/incidents",
     f"{_PROJECT}/indicator-results/{{result_set_id}}/export",
     f"{_PROJECT}/indicator-results/{{result_set_id}}/values",

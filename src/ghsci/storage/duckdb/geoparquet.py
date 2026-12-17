@@ -1,4 +1,4 @@
-"""The one GeoParquet writer.
+"""The one GeoParquet writer, and the GeoPackage one for downloads.
 
 Every GeoParquet file GHSCI publishes, the layer files of a generation snapshot,
 is one DuckDB ``COPY`` built here, whichever edition produced the rows. The
@@ -82,6 +82,34 @@ def write_geoparquet(
     con.execute(sql, [*params, *metadata.values()])
 
 
+def write_geopackage(
+    con: Any,
+    *,
+    select_sql: str,
+    params: Sequence[Any] = (),
+    output_path: Path,
+    layer_name: str,
+    description: str | None = None,
+) -> None:
+    """Write the rows of ``select_sql`` to ``output_path`` as one GeoPackage
+    layer, for a download (a snapshot file is never one).
+
+    ``select_sql`` yields a ``geometry`` column in longitude/latitude, on a
+    ``spatial_session`` (``geometry_always_xy``, so GDAL keeps that order).
+    ``description`` goes to the layer's ``gpkg_contents.description``."""
+    options = (
+        f", LAYER_CREATION_OPTIONS ({quote_literal('DESCRIPTION=' + description)})"
+        if description
+        else ""
+    )
+    con.execute(
+        f"COPY ({select_sql}) TO {quote_literal(str(output_path))} "  # noqa: S608 - the caller's query, constants
+        f"(FORMAT GDAL, DRIVER 'GPKG', SRS 'EPSG:4326', "
+        f"LAYER_NAME {quote_literal(layer_name)}{options})",
+        list(params),
+    )
+
+
 def write_arrow_geoparquet(
     rows: Any,
     *,
@@ -159,5 +187,6 @@ __all__ = [
     "PARQUET_COPY_OPTIONS",
     "add_value_column",
     "write_arrow_geoparquet",
+    "write_geopackage",
     "write_geoparquet",
 ]

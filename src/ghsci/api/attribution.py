@@ -17,7 +17,7 @@ from uuid import UUID
 from fastapi import Request
 
 from ghsci.api.dependencies import get_control_plane
-from ghsci.api.map_generation import _published_snapshot
+from ghsci.api.map_generation import published_snapshot
 from ghsci.catalog.attribution import Credit, read_credits
 from ghsci.settings import ProjectConfig
 from ghsci.settings.draft import project_config_from_stored_json
@@ -28,7 +28,7 @@ def published_generation(
 ) -> tuple[str, ProjectConfig] | None:
     """The current data generation and the settings it was computed with, or
     None before one is published."""
-    found = _published_snapshot(get_control_plane(request), project_id)
+    found = published_snapshot(get_control_plane(request), project_id)
     if found is None:
         return None
     published, snapshot = found

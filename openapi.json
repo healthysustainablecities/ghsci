@@ -5794,6 +5794,104 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/exports/legacy/{layer}": {
+      "get": {
+        "tags": [
+          "indicator-results"
+        ],
+        "summary": "Export Legacy Layer",
+        "description": "One of legacy GHSCI's three output tables, ``indicators_region``,\n``indicators_grid`` or ``indicators_sample_points``, with legacy's column\nnames (``legacy_export.LEGACY_COLUMNS``), as GeoParquet or GeoPackage, from\nthe current published generation, under any methodology. The file names the\nmethodology and the software its results were computed with, as ``/export``\ndoes: GeoParquet key-value metadata, the GeoPackage layer's description.\n\n- 404 ``not_found`` for an unknown project or layer.\n- 409 ``precondition_failed`` when the project has no published snapshot,\n  or (sample points) the snapshot has no per-point results: the reason is\n  the problem's ``detail``.",
+        "operationId": "export_legacy_layer",
+        "security": [
+          {
+            "APIKeyCookie": []
+          },
+          {
+            "PersonalAccessToken": [
+              "projects:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Layer"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "geoparquet",
+                "gpkg"
+              ],
+              "type": "string",
+              "default": "geoparquet",
+              "title": "Format"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/vnd.apache.parquet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/geopackage+sqlite3": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/assets": {
       "get": {
         "tags": [
