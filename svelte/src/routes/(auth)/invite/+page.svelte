@@ -154,6 +154,6 @@
 		</form>
 		<!-- The probe above set the one-time invite-flow cookie; OAuth start
 			 consumes it, so the provider link carries no invite token (§4.5). -->
-		<ProviderButtons />
+		<ProviderButtons divider={{ label: 'or continue with', above: true }} />
 	{/if}
 </div>

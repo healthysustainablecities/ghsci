@@ -51,7 +51,13 @@
 	// invitee landed on a login page they could not use, with no explanation.
 	// Derived rather than assigned in `onMount`, so a second failed attempt in
 	// the same session replaces the message instead of leaving the first one.
-	const oauthError = $derived(oauthFailureMessage(page.url.searchParams.get('error')));
+	const failedProvider = $derived.by(() => {
+		const p = page.url.searchParams.get('provider');
+		return p === 'google' || p === 'github' ? p : null;
+	});
+	const oauthError = $derived(
+		oauthFailureMessage(page.url.searchParams.get('error'), failedProvider)
+	);
 
 	/** Entering the TOTP step: try to enroll. 200 = this admin has no
 	 *  authenticator yet, so show the secret + recovery codes; 409 = already
@@ -161,11 +167,21 @@
 			<InlineMessage variant="error" title={error} />
 		{:else if oauthError}
 			<InlineMessage variant="error" title={oauthError} />
+			{#if failedProvider}
+				<!-- A link, like the buttons: see ProviderButtons. No email in the URL. -->
+				<a
+					class="text-sm underline"
+					href={`/api/v1/auth/oauth/${failedProvider}/start?next=${encodeURIComponent(nextTarget())}`}
+				>
+					{m.login_try_again()}
+				</a>
+			{/if}
 		{/if}
 
 		{#if step === 'password' && panel === 'request-access'}
 			<RequestAccessForm />
 		{:else if step === 'password'}
+			<ProviderButtons next={nextTarget()} divider={{ label: 'or' }} />
 			<form class="space-y-4" onsubmit={submitPassword}>
 				<div class="space-y-2">
 					<Label for="email">Email</Label>
@@ -183,7 +199,6 @@
 				</div>
 				<Button type="submit" class="w-full" disabled={busy}>Sign in</Button>
 			</form>
-			<ProviderButtons next={nextTarget()} />
 		{:else}
 			{#if enrollSecret}
 				<!-- First sign-in for this administrator: the authenticator secret and
