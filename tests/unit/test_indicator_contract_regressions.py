@@ -321,29 +321,12 @@ def test_scientific_resources_are_package_relative(resource):
         numeric_spec(scientific_resources=(resource,))
 
 
-def test_portal_visibility_does_not_decide_storage(monkeypatch):
-    monkeypatch.delenv("GHSCI_PERSIST_SAMPLE_GRAIN", raising=False)
+def test_portal_visibility_does_not_decide_storage():
     # A new non-portal boolean indicator is persisted, not rejected at runtime.
     assert not is_ephemeral_spec(numeric_spec(result_grain="poi", value_type="boolean"))
     assert is_ephemeral_spec(numeric_spec(result_storage="intermediate"))
     with pytest.raises(ValueError, match="numeric/integer"):
         numeric_spec(value_type="boolean", result_storage="intermediate")
-
-
-def test_worker_freezes_operator_storage_override(tmp_path, monkeypatch):
-    monkeypatch.setenv("GHSCI_PERSIST_SAMPLE_GRAIN", "true")
-    worker = IndicatorWorker(
-        project_backend=object(),
-        project_id=ProjectId(uuid4()),
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        registry=IndicatorRegistry(),
-        scratch_dir=tmp_path,
-    )
-    monkeypatch.setenv("GHSCI_PERSIST_SAMPLE_GRAIN", "false")
-    assert not is_ephemeral_spec(
-        numeric_spec(result_storage="intermediate"),
-        persist_intermediates=worker.persist_intermediates,
-    )
 
 
 def test_intermediate_scenario_validation_uses_effective_feature_ids(tmp_path):
@@ -459,23 +442,3 @@ def test_phase_feature_validation_shares_proofs_but_checks_unknown_ids(tmp_path)
         worker._validate_intermediate_features(
             numeric_spec(), {FeatureId(uuid4()): 1}, scenario_id=None
         )
-
-
-@pytest.mark.parametrize("persist", [False, True])
-def test_retention_uses_phase_policy_not_a_changed_environment(monkeypatch, persist):
-    from ghsci.orchestration import Orchestrator
-
-    monkeypatch.setenv("GHSCI_PERSIST_SAMPLE_GRAIN", "false" if persist else "true")
-    calls = []
-
-    def prune(**kwargs):
-        calls.append(kwargs)
-        return SimpleNamespace(superseded_sets_deleted=0, ephemeral_rows_deleted=0)
-
-    owner = SimpleNamespace(
-        _project=SimpleNamespace(
-            indicator_result=SimpleNamespace(prune_result_history=prune)
-        )
-    )
-    Orchestrator._prune_superseded_results(owner, persist_intermediates=persist)
-    assert bool(calls[0]["ephemeral_slugs_to_grain"]) is not persist

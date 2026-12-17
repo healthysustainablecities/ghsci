@@ -30,17 +30,11 @@ from ghsci.indicators.idl import (
     IndicatorResultRow,
     ObservationInput,
 )
-from ghsci.orchestration import Orchestrator
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
-from ghsci.storage.sqlite.backend import SqliteControlPlane
-from ghsci.testing import make_project_config
-from tests._support.backends import CONTRACT_BACKENDS, open_backend
-from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.indicator_results import stored_values
-from tests._support.progress import plane_progress
 from tests.integration.test_indicator_worker_m10_4a import (
     _now,
     _seed_minimal_project,
@@ -78,7 +72,7 @@ def project_backend(
         yield backend.open_project_backend(project_id), project_id, snapshot_id
 
 
-def _register_chain() -> None:
+def _register_chain(storage: str = "intermediate") -> None:
     """A sample-grain producer and the two shapes a grid rollup reads it in."""
     indicator_registry.clear()
 
@@ -87,7 +81,7 @@ def _register_chain() -> None:
         name="sample point metric",
         computation_kind="direct",
         result_grain="sample_point",
-        result_storage="intermediate",
+        result_storage=storage,
         value_type="numeric",
         unit="x",
         valid_min=0.0,
@@ -162,7 +156,9 @@ def _register_chain() -> None:
                 )
 
 
-def _seed(backend: Any) -> tuple[list[Any], list[Any], Any]:
+def _seed(
+    backend: Any, storage: str = "intermediate"
+) -> tuple[list[Any], list[Any], Any]:
     _grid_type, _sp_type, grids, sps, src_id, run_id = _seed_minimal_project(backend)
     backend.observation.write_current_observations(
         [
@@ -178,7 +174,7 @@ def _seed(backend: Any) -> tuple[list[Any], list[Any], Any]:
             for i in range(4)
         ]
     )
-    _register_chain()
+    _register_chain(storage)
     backend.indicator_catalog.sync(indicator_registry.to_manifest())
     return grids, sps, run_id
 
@@ -213,7 +209,6 @@ def test_invalid_feature_outputs_never_complete_successfully(
     from ghsci.indicators import IndicatorResultBatch, IndicatorWorkerError
     from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 
-    monkeypatch.delenv("GHSCI_PERSIST_SAMPLE_GRAIN", raising=False)
     backend, project_id, snapshot_id = project_backend
     _, points, _ = _seed(backend)
     spec = indicator_registry.get_spec(_SP_SLUG).model_copy(
@@ -262,76 +257,12 @@ def test_sample_grain_result_set_succeeds_while_writing_no_rows(
     assert rs.lineage_json["ephemeral_row_count"] == 4
 
 
-def test_the_override_puts_the_intermediate_back_on_disk(
-    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The research escape hatch: per-sample-point values, on disk, on request."""
-    backend, project_id, snap_id = project_backend
-    _seed(backend)
-    monkeypatch.setenv("GHSCI_PERSIST_SAMPLE_GRAIN", "1")
-
-    rs = _worker(backend, project_id, snap_id).run_indicator(_SP_SLUG)
-
-    assert sorted(_values(backend, rs).values()) == sorted(_METRIC_VALUES)
-    assert EPHEMERAL_LINEAGE_KEY not in rs.lineage_json
-
-
-@pytest.mark.parametrize("backend_kind", CONTRACT_BACKENDS)
-def test_the_override_rows_survive_the_post_publish_prune(
-    backend_kind: str,
-    plane: SqliteControlPlane,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A full run keeps what the override wrote.
-
-    The worker-only test above stops before publication. A real run then
-    prunes result history, and that prune purges compute-intermediate rows by
-    default — it emptied every sample-grain set of the legacy-parity runs,
-    which were made with the override on.
-    """
-    monkeypatch.setenv("GHSCI_PERSIST_SAMPLE_GRAIN", "1")
-    with open_backend(backend_kind, tmp_path) as global_backend:
-        project_id = ProjectId(uuid4())
-        backend = global_backend.open_project_backend(project_id)
-        config = make_project_config()
-        global_backend.project_anchor.ensure(
-            seed_project(plane.project_config, project_id, config)
-        )
-        snapshot = plane.project_config.create_snapshot(
-            project_id, config, source="api", code_version="test"
-        )
-        _seed(backend)
-
-        final = Orchestrator(
-            global_backend=plane_progress(plane, project_id, "indicator_computation"),
-            project_backend=backend,
-            project_id=project_id,
-            config_snapshot_id=snapshot.id,
-            scratch_dir=tmp_path / "scratch",
-            code_version="test",
-            loader_classes=[],
-            indicator_slugs=[_SP_SLUG],
-            sources={},
-        ).run()
-
-        assert final.status == "succeeded"
-        rs = backend.indicator_result.find_current_succeeded_result_set(
-            indicator_slug=_SP_SLUG, scenario_id=None
-        )
-        assert rs is not None
-        assert sorted(_values(backend, rs).values()) == sorted(_METRIC_VALUES)
-        assert EPHEMERAL_LINEAGE_KEY not in rs.lineage_json
-
-
 # ---- the claim: same numbers ------------------------------------------
 
 
 @pytest.mark.parametrize("rollup_slug", [_ROLLUP_SLUG, _ROLLUP_ROWS_SLUG])
 def test_grid_values_are_identical_persisted_or_ephemeral(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     rollup_slug: str,
 ) -> None:
     """The whole point of the change, stated as an equality.
@@ -343,12 +274,11 @@ def test_grid_values_are_identical_persisted_or_ephemeral(
     precisely the drift this test exists to catch.
     """
     outputs: list[dict[str, float | None]] = []
-    for persist in (True, False):
-        monkeypatch.setenv("GHSCI_PERSIST_SAMPLE_GRAIN", "1" if persist else "0")
+    for storage in ("persisted", "intermediate"):
         project_id = ProjectId(uuid4())
-        with duckdb_backend(tmp_path / f"persist_{persist}") as db:
+        with duckdb_backend(tmp_path / storage) as db:
             backend = db.open_project_backend(project_id)
-            grids, _sps, _run = _seed(backend)
+            grids, _sps, _run = _seed(backend, storage)
             worker = _worker(backend, project_id, ConfigSnapshotId(uuid4()))
             worker.run_indicator(_SP_SLUG)
             rs = worker.run_indicator(rollup_slug)
@@ -474,47 +404,6 @@ def test_concurrent_consumers_recompute_a_reused_intermediate_once(
 
     assert calls == 1
     assert results == [{"a": 1.0}, {"a": 1.0}]
-
-
-def test_turning_persistence_back_on_does_not_strand_existing_intermediates(
-    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A project whose intermediates were written rowless keeps working when the
-    override is switched on later.
-
-    The stored result_set is still rowless — its identity is fixed — so its
-    consumers still need the rebuild hook even though this run would now choose
-    to persist. Keying the hook on the spec instead of on the stored set left
-    them raising until someone forced a re-run.
-    """
-    backend, project_id, snap_id = project_backend
-    grids, sps, run_id = _seed(backend)
-    _worker(backend, project_id, snap_id).run_indicator(_SP_SLUG)
-
-    monkeypatch.setenv("GHSCI_PERSIST_SAMPLE_GRAIN", "1")
-    backend.feature_relationship.bulk_upsert_current_relationships(
-        [
-            RelationshipWrite(
-                parent_feature_id=grids[1].id,
-                child_feature_id=sps[1].id,
-                relationship_kind="spatial_containment",
-                derived_from_ingestion_run_id=run_id,
-                valid_from=_now(),
-            )
-        ]
-    )
-
-    worker = _worker(backend, project_id, snap_id)
-    worker.run_indicator(_SP_SLUG)
-    rs = worker.run_indicator(_ROLLUP_SLUG)
-
-    by_cell = _values(backend, rs)
-    assert by_cell[grids[0].id] == _METRIC_VALUES[0]
-    assert (
-        by_cell[grids[1].id]
-        == (_METRIC_VALUES[1] + _METRIC_VALUES[2] + _METRIC_VALUES[3]) / 3
-    )
 
 
 def test_values_route_refuses_to_serve_an_intermediate() -> None:

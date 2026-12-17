@@ -32,6 +32,16 @@ Shape, and the reasons for it:
 * **The long tables are long, not pivoted.** Attribute keys and indicator
   slugs are open-ended, so a wide file would need columns discovered at write
   time and would change shape between generations of the same project.
+* **The per-point results are one wide file.** ``sample_point_results.parquet``
+  holds ``feature_id`` and one ``double`` column per sample-grain slug of the
+  run, its file metadata naming each column's result set. Those values are
+  compute intermediates, never stored as rows (``indicators._ephemeral``), so
+  the run hands over what it holds (:func:`sample_point_results`) and this file
+  is the only place they outlive it. Wide, unlike the long tables, because it is
+  one run's and joins the ``sample_point`` layer by ``feature_id``. A column the
+  run did not compute (its set was reused) is copied from the file that holds
+  that set; if none does, the file is not written and its entry says why
+  (``missing_reason``).
 * **``network`` is referenced, not copied.** Its geometry already lives in an
   immutable, content-addressed GeoParquet artifact; duplicating it per
   generation would multiply the largest file in the project for nothing.
@@ -96,10 +106,49 @@ MANIFEST_NAME = "manifest.json"
 OBSERVATIONS_NAME = "observations.parquet"
 RESULTS_NAME = "indicator_results.parquet"
 SCOPE_NAME = "scope.parquet"
+SAMPLE_POINT_RESULTS_NAME = "sample_point_results.parquet"
 #: The grains ``scope.parquet`` lists.
 SCOPE_GRAINS = ("region", "grid_cell")
 
 SnapshotPhase = Literal["geometry", "results"]
+
+
+@dataclass(frozen=True)
+class SamplePointResults:
+    """A run's sample-grain results for ``sample_point_results.parquet``.
+
+    ``result_sets`` is slug → result-set id for every sample-grain set the run
+    published; ``held`` is ``feature_id`` plus a column for each of those whose
+    values the run holds. The rest were reused and are copied from a file."""
+
+    result_sets: Mapping[str, str]
+    held: pa.Table
+
+
+def sample_point_results(
+    result_sets: Mapping[str, Any],
+    held: Mapping[str, Mapping[Any, float | None]],
+) -> SamplePointResults:
+    """``result_sets`` (slug → id) and the values the run holds (id → values)
+    as columns, before the run lets the values go."""
+    import pyarrow as pa
+
+    ids = {slug: str(set_id) for slug, set_id in result_sets.items()}
+    columns = {slug: held[i] for slug, i in sorted(ids.items()) if i in held}
+    features = list(dict.fromkeys(f for values in columns.values() for f in values))
+    arrays: dict[str, Any] = {
+        "feature_id": pa.array([str(f) for f in features], pa.string())
+    }
+    for slug, values in columns.items():
+        # Sibling producers key the same feature objects in the same order, so
+        # the list compare is an identity check; otherwise align by key.
+        arrays[slug] = pa.array(
+            list(values.values())
+            if list(values) == features
+            else [values.get(f) for f in features],
+            pa.float64(),
+        )
+    return SamplePointResults(result_sets=ids, held=pa.table(arrays))
 
 
 @dataclass(frozen=True)
@@ -400,6 +449,76 @@ def _link_from_another_generation(
     return None
 
 
+def _sample_point_results_identity(result_sets: Mapping[str, str]) -> str:
+    """What ``sample_point_results.parquet`` is written from: its sets' ids
+    (a set's values never change once it succeeded)."""
+    return tagged_digest(
+        "snapshot_sample_point_results",
+        SNAPSHOT_SCHEMA_VERSION,
+        sorted(result_sets.items()),
+    )
+
+
+def _copied_column(generation_dir: Path, slug: str, result_set_id: str) -> Any:
+    """``feature_id`` and ``slug``'s column from a generation's per-point file
+    that holds it for ``result_set_id`` (this generation first), or None."""
+    import pyarrow.parquet as pq
+
+    others = sorted(p for p in generation_dir.parent.iterdir() if p != generation_dir)
+    for directory in (generation_dir, *others):
+        path = directory / SAMPLE_POINT_RESULTS_NAME
+        try:
+            metadata = pq.read_schema(path).metadata or {}
+        except (OSError, ValueError):
+            continue
+        if metadata.get(slug.encode()) == result_set_id.encode():
+            return pq.read_table(path, columns=["feature_id", slug])
+    return None
+
+
+def _write_sample_point_results(
+    generation_dir: Path,
+    files: dict[str, Any],
+    reuse: Callable[[str, str], bool],
+    results: SamplePointResults,
+) -> None:
+    import pyarrow.parquet as pq
+
+    identity = _sample_point_results_identity(results.result_sets)
+    if reuse(SAMPLE_POINT_RESULTS_NAME, identity):
+        return
+    table = results.held
+    for slug in sorted(set(results.result_sets) - set(table.column_names)):
+        column = _copied_column(generation_dir, slug, results.result_sets[slug])
+        if column is None:
+            (generation_dir / SAMPLE_POINT_RESULTS_NAME).unlink(missing_ok=True)
+            files[SAMPLE_POINT_RESULTS_NAME] = {
+                "missing_reason": (
+                    f"{slug} was reused from an earlier run and no per-point "
+                    "file holds its values; the next run that computes it "
+                    "writes the file"
+                )
+            }
+            return
+        table = table.join(column, "feature_id", join_type="full outer")
+    table = table.select(["feature_id", *sorted(results.result_sets)])
+    table = table.sort_by("feature_id").replace_schema_metadata(
+        dict(results.result_sets)
+    )
+    files[SAMPLE_POINT_RESULTS_NAME] = _write(
+        generation_dir,
+        SAMPLE_POINT_RESULTS_NAME,
+        lambda staged: pq.write_table(
+            table,
+            staged,
+            compression=PARQUET_COMPRESSION,
+            compression_level=PARQUET_COMPRESSION_LEVEL,
+            row_group_size=PARQUET_ROW_GROUP_SIZE,
+        ),
+        identity,
+    )
+
+
 def _network_reference(project_backend: ProjectBackend) -> dict[str, Any] | None:
     """The network sentinel's artifact pointers, or None if it has none."""
     features = project_backend.feature.list_current_features(
@@ -424,12 +543,14 @@ def materialize_generation_snapshots(
     layers: tuple[SnapshotLayerSpec, ...] = DEFAULT_SNAPSHOT_LAYERS,
     retention: int = 2,
     layer_metadata: Mapping[str, str] | None = None,
+    sample_points: SamplePointResults | None = None,
 ) -> list[FileAssetRow]:
     """Write one phase of a generation's snapshot; publish the manifest.
 
     ``phase="geometry"`` writes the per-layer files, each with
     ``layer_metadata`` beside its ``geo`` key. ``phase="results"`` writes the
-    long tables and the reporting scope. Either skips a file whose identity is
+    long tables, the reporting scope and, given ``sample_points``, the
+    per-point results file. Either skips a file whose identity is
     unchanged (the module docstring), linking it from another generation when
     that is where it is.
 
@@ -567,6 +688,8 @@ def materialize_generation_snapshots(
                 ),
                 identity,
             )
+        if sample_points is not None and sample_points.result_sets:
+            _write_sample_point_results(generation_dir, files, reuse, sample_points)
 
     manifest = {
         "snapshot_schema_version": SNAPSHOT_SCHEMA_VERSION,
@@ -629,6 +752,8 @@ __all__ = [
     "MANIFEST_NAME",
     "OBSERVATIONS_NAME",
     "RESULTS_NAME",
+    "SAMPLE_POINT_RESULTS_NAME",
+    "SamplePointResults",
     "SCOPE_GRAINS",
     "SCOPE_NAME",
     "SNAPSHOT_SCHEMA_VERSION",
@@ -638,5 +763,6 @@ __all__ = [
     "prune_old_generations",
     "published_result_sets",
     "result_name",
+    "sample_point_results",
     "snapshots_root",
 ]

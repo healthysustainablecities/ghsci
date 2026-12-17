@@ -6,8 +6,9 @@ value may move for it, under any methodology. Here the bundled reference project
 (every input pinned; green space and urban heat, which read public services, find
 nothing here and download nothing) is prepared and computed with the searches in the graph's own numbering, which is how they ran before the layout,
 then its indicators are computed again on the layout, in the same project so the
-features are the same rows. Every value of every indicator, sample points
-included, must have the same bits, the same flag and the same lineage.
+features are the same rows. Every value of every indicator must have the same
+bits, the same flag and the same lineage; a sample point's, read from the
+snapshot's per-point file, the same bits.
 
 The network built for the project names itself by a digest that is part of every
 cache's identity; it must also be the one the row-by-row digest gives.
@@ -143,6 +144,39 @@ def _grid_results(con: Any, data: Path) -> list[tuple[Any, ...]]:
     return rows
 
 
+def _sample_point_results(con: Any, data: Path) -> list[tuple[Any, ...]]:
+    """The per-point values, read from the generation snapshot's file, as rows
+    of the same shape (the time is their result set's)."""
+    import pyarrow.parquet as pq
+
+    (file,) = data.rglob("snapshots/*/sample_point_results.parquet")
+    refs = dict(
+        con.execute(
+            "SELECT CAST(id AS VARCHAR), source_record_ref FROM curated.feature "
+            "WHERE type_slug = 'sample_point' AND is_current"
+        ).fetchall()
+    )
+    sets = {
+        set_id: (mode, completed_at)
+        for set_id, mode, completed_at in con.execute(
+            "SELECT CAST(id AS VARCHAR), network_mode, completed_at "
+            "FROM curated.indicator_result_set"
+        ).fetchall()
+    }
+    table = pq.read_table(file)
+    metadata = {k.decode(): v.decode() for k, v in table.schema.metadata.items()}
+    ids = table.column("feature_id").to_pylist()
+    rows: list[tuple[Any, ...]] = []
+    for slug in table.column_names[1:]:
+        mode, completed_at = sets[metadata[slug]]
+        for feature_id, number in zip(ids, table.column(slug).to_pylist(), strict=True):
+            rows.append(
+                (slug, mode, "sample_point", refs[feature_id], completed_at, "numeric")
+                + (number, None, None, None, None, None, None)
+            )
+    return rows
+
+
 def _results(data: Path) -> tuple[dict[tuple[Any, ...], tuple[Any, ...]], Any]:
     """Every current value, keyed by (indicator, mode, feature type, record ref),
     as raw bits; and the network sentinel's attributes."""
@@ -165,6 +199,7 @@ def _results(data: Path) -> tuple[dict[tuple[Any, ...], tuple[Any, ...]], Any]:
             """
         ).fetchall()
         rows += _grid_results(con, data)
+        rows += _sample_point_results(con, data)
         (network,) = con.execute(
             "SELECT CAST(attributes_json AS TEXT) FROM curated.feature "
             "WHERE type_slug = 'network'"
@@ -191,7 +226,6 @@ def _results(data: Path) -> tuple[dict[tuple[Any, ...], tuple[Any, ...]], Any]:
 def test_every_value_is_the_same_on_the_routing_layout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, methodology: str
 ) -> None:
-    monkeypatch.setenv("GHSCI_PERSIST_SAMPLE_GRAIN", "1")  # sample points too
     config = las_palmas_2025_reference_template(codename="lp-layout-parity")
     body = config.model_copy(
         update={

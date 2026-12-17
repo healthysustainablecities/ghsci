@@ -33,12 +33,16 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ghsci.principal import acting_as, current_principal
+
+if TYPE_CHECKING:
+    from ghsci.indicators._ephemeral import RunScopedEphemeralResults
+    from ghsci.spatial.snapshots import SamplePointResults
 
 _log = logging.getLogger("ghsci.orchestration")
 
@@ -168,7 +172,40 @@ class RunArtifactPublisher:
         self._tiles_thread = None
         self._snapshot_thread = None
 
-    def finish(self, *, cancelled: bool) -> None:
+    def sample_point_results(
+        self, result_sets: Mapping[str, Any], ephemeral: RunScopedEphemeralResults
+    ) -> SamplePointResults | None:
+        """This run's sample-grain results for the snapshot's per-point file, or
+        None when no snapshot is written (no generation: no file).
+
+        Called before the run lets go of the values it holds; reads only those,
+        never forcing a reused set's recompute. Fail-open like every serving
+        artifact."""
+        if not self._config.snapshots_enabled or self._generation is None:
+            return None
+        from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
+        from ghsci.spatial.snapshots import sample_point_results
+
+        try:
+            grains = ephemeral_slugs_to_grain()
+            return sample_point_results(
+                {
+                    slug: set_id
+                    for slug, set_id in result_sets.items()
+                    if grains.get(slug) == "sample_point"
+                },
+                ephemeral.held_values(),
+            )
+        except Exception:  # noqa: BLE001 - serving artifacts are fail-open
+            _log.exception("per-point results not captured; run unaffected")
+            return None
+
+    def finish(
+        self,
+        *,
+        cancelled: bool,
+        sample_points: SamplePointResults | None = None,
+    ) -> None:
         """Build the value-carrying artifacts, results now committed.
 
         Skipped on cancel: a cancelled run has nothing to publish.
@@ -177,7 +214,11 @@ class RunArtifactPublisher:
         if cancelled or self._generation is None or artifact_root is None:
             return
         if self._config.snapshots_enabled:
-            self._join(self._start_snapshot(self._generation, artifact_root, "results"))
+            self._join(
+                self._start_snapshot(
+                    self._generation, artifact_root, "results", sample_points
+                )
+            )
 
     # -- internals ------------------------------------------------------
 
@@ -253,6 +294,7 @@ class RunArtifactPublisher:
         data_generation: str,
         artifact_root: Path,
         phase: str,
+        sample_points: SamplePointResults | None = None,
     ) -> threading.Thread:
         """Run one snapshot phase on a background thread.
 
@@ -284,6 +326,7 @@ class RunArtifactPublisher:
                     phase=phase,  # type: ignore[arg-type]
                     retention=self._config.snapshot_retention,
                     layer_metadata=metadata,
+                    sample_points=sample_points,
                 )
             except Exception:
                 _log.exception(

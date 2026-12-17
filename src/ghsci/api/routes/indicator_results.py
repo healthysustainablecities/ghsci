@@ -86,8 +86,8 @@ def _reject_compute_intermediate(rs: Any) -> None:
     raise NotFoundError(
         f"result_set {rs.id} ({rs.indicator_slug}) is a {grain} compute "
         "intermediate: it was computed and consumed in memory, and holds no "
-        "per-feature values to serve. Set GHSCI_PERSIST_SAMPLE_GRAIN=1 and "
-        "re-run to keep them."
+        "per-feature values to serve. Its run wrote them to the generation "
+        "snapshot's sample_point_results.parquet."
     )
 
 

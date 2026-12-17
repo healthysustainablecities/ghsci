@@ -6,13 +6,14 @@ worker also validates feature identities before completion. A missing value stor
 fails closed. Reused historical rowless sets install lazy reconstruction hooks,
 so downstream consumers recompute only when they actually need the values.
 
-This is storage policy, not a scientific-methodology switch. The research
-persistence override is frozen by the worker for its whole phase.
+This is storage policy, not a scientific-methodology switch. The run writes
+the sample-grain values it holds to the generation snapshot's per-point file
+(``spatial.snapshots.SAMPLE_POINT_RESULTS_NAME``); that file, not the database,
+is where they can be read after the run.
 """
 
 from __future__ import annotations
 
-import os
 import threading
 from collections.abc import Callable
 from typing import Any
@@ -30,35 +31,13 @@ nothing", which are otherwise the same empty row set. The literal lives on the
 storage interface (single source of truth) because the retention prune stamps
 it too."""
 
-_OVERRIDE_ENV = "GHSCI_PERSIST_SAMPLE_GRAIN"
-
-
-def persist_sample_grain_override() -> bool:
-    """True when the operator asked for compute intermediates on disk anyway.
-
-    Research use (auditing a per-point distance distribution, comparing against
-    the legacy tool's sample-point CSV) legitimately wants the rows. An env
-    var rather than a config field: it changes nothing about the project's
-    identity or its results, only how much of the working set is kept.
-
-    The worker reads this once at construction for its entire phase. It is
-    deliberately NOT part of any fingerprint. A set already written rowless
-    stays rowless, and its consumers still get the rebuild hook (see the
-    duplicate-guard branch in ``worker.py``).
-    """
-    return os.environ.get(_OVERRIDE_ENV, "").strip().lower() in {"1", "true", "yes"}
-
 
 def ephemeral_slugs_to_grain() -> dict[str, str]:
     """slug → grain for every explicitly declared compute intermediate.
 
-    The retention prune's input (``prune_result_history``). Computed from the
-    definition directly — deliberately NOT via :func:`is_ephemeral_spec` —
-    because the ``GHSCI_PERSIST_SAMPLE_GRAIN`` research override changes what
-    new runs *write* and must not change what an explicit reclaim *removes*.
-    The automatic post-publish prune is the one caller that honours the
-    override: while it is on, that prune passes an empty map instead
-    (``Orchestrator._prune_superseded_results``).
+    The retention prune's input (``prune_result_history``), and how the run
+    picks the sample-grain sets it writes to the generation snapshot's
+    per-point file (``spatial.snapshots``).
     """
     from ghsci.indicators import indicator_registry
 
@@ -69,20 +48,9 @@ def ephemeral_slugs_to_grain() -> dict[str, str]:
     }
 
 
-def is_ephemeral_spec(
-    spec: IndicatorSpec, *, persist_intermediates: bool | None = None
-) -> bool:
-    """Explicit computation storage policy, independent of portal visibility.
-
-    Workers pass their phase's frozen override; standalone callers may use the
-    current operator setting. History pruning deliberately ignores the override.
-    """
-    override = (
-        persist_sample_grain_override()
-        if persist_intermediates is None
-        else persist_intermediates
-    )
-    return spec.result_storage == "intermediate" and not override
+def is_ephemeral_spec(spec: IndicatorSpec) -> bool:
+    """Explicit computation storage policy, independent of portal visibility."""
+    return spec.result_storage == "intermediate"
 
 
 class EphemeralValuesUnavailableError(RuntimeError):
@@ -138,6 +106,13 @@ class RunScopedEphemeralResults:
             key = str(result_set_id)
             return key in self._values or key in self._thunks
 
+    def held_values(self) -> dict[str, dict[Any, float | None]]:
+        """The values this run holds, by result-set id. Never forces a thunk:
+        a reused set's values are rebuilt only for a consumer that needs them
+        (the per-point file copies its column from the file that holds it)."""
+        with self._guard:
+            return dict(self._values)
+
     def values_for(self, result_set_id: Any, *, slug: str) -> dict[Any, float | None]:
         """The intermediate's values, recomputing them if that is what it takes.
 
@@ -156,8 +131,7 @@ class RunScopedEphemeralResults:
                     f"indicator {slug!r} has a rowless (compute-intermediate) "
                     f"result_set {key} whose values are not available in this "
                     "run and cannot be recomputed here. Re-run the indicator "
-                    "phase so the producer runs alongside its consumer, or set "
-                    f"{_OVERRIDE_ENV}=1 to persist sample-grain results."
+                    "phase so the producer runs alongside its consumer."
                 )
             flight = self._flights.setdefault(key, threading.Lock())
         # The thunk runs OUTSIDE ``_guard``: it re-enters the resolver, which
@@ -197,5 +171,4 @@ __all__ = [
     "ephemeral_slugs_to_grain",
     "RunScopedEphemeralResults",
     "is_ephemeral_spec",
-    "persist_sample_grain_override",
 ]

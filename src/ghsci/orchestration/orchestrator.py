@@ -821,11 +821,18 @@ class Orchestrator:
             software=self._software_versions(),
         )
 
+        sample_points = None
         try:
             indicator_result_sets, indicators_failed, cancelled = (
                 self._dispatch_indicators(run_id, plan, worker)
             )
             self._lineage_result_sets = dict(indicator_result_sets)
+            # The per-point values leave the run here, before the store below
+            # lets them go; the snapshot's results pass writes them.
+            if not cancelled and self._scenario_id is None:
+                sample_points = publisher.sample_point_results(
+                    indicator_result_sets, ephemeral_results
+                )
         finally:
             # Release the phase's shared payloads promptly; the run must not
             # report terminal status while the tile build still writes
@@ -862,7 +869,10 @@ class Orchestrator:
 
         # Value-carrying artifacts (results snapshots) — the publisher owns the
         # ordering rule (strictly after atomic publication).
-        publisher.finish(cancelled=cancelled)
+        publisher.finish(
+            cancelled=cancelled, sample_points=sample_points if published else None
+        )
+        sample_points = None
         # The map's value rasters: this run's results and, after data preparation,
         # its population and composites. Unlike the archives above, every
         # deployment draws from them, so no serving switch gates them.
@@ -879,9 +889,7 @@ class Orchestrator:
         # loader failed, touches no artifacts of that loader, so pruning on it
         # would read them as stale.
         if published:
-            self._prune_superseded_results(
-                persist_intermediates=worker.persist_intermediates
-            )
+            self._prune_superseded_results()
         if not cancelled and self._artifact_root is not None:
             from ghsci.orchestration.rasters import prune_grid_layers
 
@@ -933,7 +941,7 @@ class Orchestrator:
         except Exception:  # noqa: BLE001 - serving artifacts are fail-open
             _log.exception("value raster publication failed; run unaffected")
 
-    def _prune_superseded_results(self, *, persist_intermediates: bool) -> None:
+    def _prune_superseded_results(self) -> None:
         """Drop result history no reader can reach, now that this run published.
 
         The publish a moment ago is the exact event that makes older sets dead
@@ -944,18 +952,12 @@ class Orchestrator:
         DuckDB file does not shrink on delete; it stops growing instead —
         freed blocks are reused by the next run, and the explicit reclaim
         endpoint remains the way to hand bytes back to the filesystem.
-
-        Under ``GHSCI_PERSIST_SAMPLE_GRAIN`` the compute-intermediate rows this
-        run kept on purpose stay: only superseded history goes. The explicit
-        reclaim still purges them.
         """
         from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
 
         try:
             report = self._project.indicator_result.prune_result_history(
-                ephemeral_slugs_to_grain=(
-                    {} if persist_intermediates else ephemeral_slugs_to_grain()
-                ),
+                ephemeral_slugs_to_grain=ephemeral_slugs_to_grain(),
                 dry_run=False,
             )
         except Exception:  # noqa: BLE001 - retention is fail-open
