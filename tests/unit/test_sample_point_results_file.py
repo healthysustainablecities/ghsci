@@ -27,6 +27,7 @@ from ghsci.orchestration import Orchestrator
 from ghsci.orchestration.publication import ServingArtifactConfig
 from ghsci.spatial.snapshots import (
     MANIFEST_NAME,
+    RESULTS_NAME,
     SAMPLE_POINT_RESULTS_NAME,
     snapshots_root,
 )
@@ -98,6 +99,7 @@ class _Project:
     def __init__(self, backend: Any, plane: SqliteControlPlane, tmp: Path) -> None:
         self.tmp = tmp
         self.plane = plane
+        self.generation = _GENERATION
         self.project_id = ProjectId(uuid4())
         config = make_project_config()
         backend.project_anchor.ensure(
@@ -149,14 +151,14 @@ class _Project:
             serving=ServingArtifactConfig(
                 pmtiles_enabled=True,
                 snapshots_enabled=True,
-                data_generation=_GENERATION,
+                data_generation=self.generation,
             ),
         ).run()
         return str(final.status)
 
     @property
     def directory(self) -> Path:
-        return snapshots_root(self.tmp / "artifacts") / _GENERATION
+        return snapshots_root(self.tmp / "artifacts") / self.generation
 
     def entry(self) -> Any:
         manifest = json.loads((self.directory / MANIFEST_NAME).read_text())
@@ -249,6 +251,44 @@ def test_a_partly_reused_run_copies_the_reused_column(project: _Project) -> None
         "spr_a": dict(zip(ids, [1.5, 2.5, 3.5, None], strict=True)),
         "spr_b": dict(zip(ids, [11.0, 21.0, 31.0, 41.0], strict=True)),
     }
+
+
+def test_a_reused_column_is_copied_from_an_earlier_generation(
+    project: _Project,
+) -> None:
+    project.run()
+    earlier = project.directory
+    first = project.result_sets()
+    project.generation = "33333333-3333-3333-3333-333333333333"
+    project.observe("metric_b", [11.0, 21.0, 31.0, 41.0])
+    calls.clear()
+
+    assert project.run() == "succeeded"
+
+    assert calls == Counter({"spr_b": 1}), "spr_a must be reused, not recomputed"
+    assert project.directory != earlier
+    assert (earlier / SAMPLE_POINT_RESULTS_NAME).exists()
+    assert project.result_sets()["spr_a"] == first["spr_a"]
+    ids = [str(point.id) for point in project.points]
+    assert project.table()["spr_a"] == dict(
+        zip(ids, [1.5, 2.5, 3.5, None], strict=True)
+    )
+
+
+def test_a_per_point_write_failure_keeps_the_rest_of_the_snapshot(
+    project: _Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _boom(_backend: Any) -> Any:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("ghsci.spatial.snapshots._point_cells", _boom)
+
+    assert project.run() == "succeeded"
+
+    manifest = json.loads((project.directory / MANIFEST_NAME).read_text())
+    assert RESULTS_NAME in manifest["files"]
+    assert "OSError" in project.entry()["missing_reason"]
+    assert not (project.directory / SAMPLE_POINT_RESULTS_NAME).exists()
 
 
 def test_a_reused_column_no_file_holds_is_reported_missing(project: _Project) -> None:

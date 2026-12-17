@@ -719,9 +719,21 @@ def materialize_generation_snapshots(
                 identity,
             )
         if sample_points is not None and sample_points.result_sets:
-            _write_sample_point_results(
-                project_backend, generation_dir, files, reuse, sample_points
-            )
+            # Fail open: the per-point file is an extra; losing it must not
+            # lose the results and scope files the report and downloads read.
+            try:
+                _write_sample_point_results(
+                    project_backend, generation_dir, files, reuse, sample_points
+                )
+            except Exception as exc:
+                _log.exception("per-point results file not written")
+                (generation_dir / SAMPLE_POINT_RESULTS_NAME).unlink(missing_ok=True)
+                files[SAMPLE_POINT_RESULTS_NAME] = {
+                    "missing_reason": (
+                        f"the per-point results could not be written "
+                        f"({type(exc).__name__}); run the analysis again"
+                    )
+                }
 
     manifest = {
         "snapshot_schema_version": SNAPSHOT_SCHEMA_VERSION,
