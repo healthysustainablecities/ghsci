@@ -388,7 +388,7 @@
 	"download_legacy": "Legacy GHSCI tables",
 	"download_legacy_grid": "Grid cells",
 	"download_legacy_label": "Download {table} as {format}",
-	"download_legacy_note": "Legacy GHSCI's column names and figures. GeoParquet is smaller; GeoPackage opens in any GIS.",
+	"download_legacy_note": "Legacy GHSCI's column names and figures. Left out, as GHSCI holds none: the city's continent and urban-centre covariates, and the sample points' edge_ogc_fid. The grid keeps legacy's cells holding a sample point, but, except under legacy_v4_16, weights a border cell's people by its share inside the city, where legacy kept a cell whole at 10 % overlap. GeoParquet is smaller; GeoPackage opens in any GIS.",
 	"download_legacy_points": "Sample points",
 	"download_legacy_region": "City",
 	"download_make_report": "Make the report",

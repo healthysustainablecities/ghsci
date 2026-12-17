@@ -89,6 +89,26 @@ LEGACY_COLUMNS: dict[str, dict[str, str]] = {
     },
 }
 
+#: What each table leaves out or does differently from legacy's, and why:
+#: stamped on the file (``differences``), and said in the Download panel.
+LEGACY_DIFFERENCES: dict[str, str] = {
+    "indicators_region": (
+        "No Continent column and no urban-centre (GHS UCDB) covariates: GHSCI "
+        "holds neither."
+    ),
+    "indicators_grid": (
+        "The cells of the analysis region holding at least one sample point, as "
+        "legacy. Except under legacy_v4_16, a border cell's people are weighted "
+        "by its share inside the region, where legacy kept a cell whole at 10 % "
+        "overlap and dropped it below."
+    ),
+    "indicators_sample_points": (
+        "No edge_ogc_fid column: GHSCI's street network has no such id. grid_id "
+        "is the grid cell the point lies in, as written in indicators_grid when "
+        "that table holds it."
+    ),
+}
+
 #: each layer's id column, its name in legacy
 _ID = {
     "indicators_region": None,
@@ -157,16 +177,24 @@ def _summary_sql(con: Any, layer: str) -> str:
     )
     picked = ", ".join(f"w.{_quoted(name)}" for name in columns)
     identity = (
-        "CAST(l.id AS VARCHAR) AS grid_id, " if layer == "indicators_grid" else ""
+        "CAST(l.id AS VARCHAR) AS grid_id, "
+        if layer == "indicators_grid"
+        else 'CAST(? AS VARCHAR) AS "Country", '
+        'CAST(? AS VARCHAR) AS "ISO 3166-1 alpha-2", '
     )
-    join = "LEFT JOIN" if layer == "indicators_grid" else "JOIN"
+    # legacy's grid inner-joins the sample-point count (_12_aggregation
+    # calc_grid_pct_sp_indicators): every cell it writes holds a sample point
+    counted = (
+        ' AND w."urban_sample_point_count" > 0' if layer == "indicators_grid" else ""
+    )
     return (
         f"WITH w AS (SELECT feature_id, {pivot} FROM indicator_results "  # noqa: S608 - constant names
         f"WHERE indicator_slug IN ({slugs}) "
         "AND (network_mode = ? OR network_mode IS NULL) GROUP BY feature_id) "
         f"SELECT {identity}CAST(? AS VARCHAR) AS study_region, {picked}, "
-        f"l.{GEOMETRY_COLUMN} FROM {grain} l {join} w "
+        f"l.{GEOMETRY_COLUMN} FROM {grain} l JOIN w "
         f"ON w.feature_id = CAST(l.id AS VARCHAR) WHERE {_scoped(con, grain)}"
+        f"{counted}"
     )
 
 
@@ -193,11 +221,27 @@ def _sample_point_sql(con: Any, *, round_distances: bool) -> str:
         column(name, slug)
         for name, slug in LEGACY_COLUMNS["indicators_sample_points"].items()
     )
-    # the analysis region: the region feature results are on, not the buffer
+    # grid_id: the grid cell the point lies in, so the two downloads join: a
+    # cell of the grid table (in scope, holding a sample point) when one holds
+    # it, the lowest id on a shared edge; otherwise the cell it lies in, as
+    # legacy gives every point its cell even when the grid table leaves it out.
+    # The analysis region: the region feature results are on, not the buffer.
+    tabled = _scoped(con, "grid_cell").replace("l.id", "c.id")
     return (
-        f"SELECT CAST(l.id AS VARCHAR) AS point_id, {picked}, l.{GEOMETRY_COLUMN} "  # noqa: S608 - constant names
+        "WITH counted AS (SELECT feature_id FROM indicator_results "  # noqa: S608 - constant names
+        "WHERE indicator_slug = 'grid_sample_point_count' AND value_numeric > 0 "
+        "AND (network_mode = ? OR network_mode IS NULL)), "
+        "cells AS (SELECT CAST(l.id AS VARCHAR) AS point_id, coalesce("
+        "min(CAST(c.id AS VARCHAR)) FILTER (WHERE CAST(c.id AS VARCHAR) IN "
+        f"(SELECT feature_id FROM counted) AND {tabled}), "
+        "min(CAST(c.id AS VARCHAR))) AS grid_id "
+        "FROM sample_point l JOIN grid_cell c "
+        f"ON ST_Intersects(c.{GEOMETRY_COLUMN}, l.{GEOMETRY_COLUMN}) GROUP BY 1) "
+        "SELECT CAST(l.id AS VARCHAR) AS point_id, cells.grid_id, "
+        f"{picked}, l.{GEOMETRY_COLUMN} "
         "FROM sample_point l JOIN sample_point_results r "
         "ON r.feature_id = CAST(l.id AS VARCHAR) "
+        "LEFT JOIN cells ON cells.point_id = CAST(l.id AS VARCHAR) "
         f"WHERE ST_Intersects(l.{GEOMETRY_COLUMN}, (SELECT ST_Union_Agg(g.{GEOMETRY_COLUMN}) "
         "FROM region g WHERE CAST(g.id AS VARCHAR) IN "
         "(SELECT feature_id FROM indicator_results)))"
@@ -211,6 +255,7 @@ def write_legacy_layer(
     fmt: LegacyFormat,
     output_path: Path,
     study_region: str,
+    country_code: str | None,
     network_mode: str,
     round_distances: bool,
     metadata: Mapping[str, Any],
@@ -220,16 +265,26 @@ def write_legacy_layer(
     ``metadata`` (lowercase keys) is stamped on the file: as GeoParquet
     key-value pairs (JSON values), as the GeoPackage layer's description (one
     JSON object). ``round_distances``: the ``legacy_v4_16`` shape of the
-    distances (whole metres, float, as legacy writes them)."""
+    distances (whole metres, float, as legacy writes them). ``country_code``
+    (ISO 3166-1 alpha-2) fills the region's country columns, the name in
+    English (CLDR); null without one. The table's :data:`LEGACY_DIFFERENCES`
+    entry is stamped as ``differences``."""
+    from babel import Locale
+
     from ghsci.storage.duckdb.geoparquet import write_geopackage, write_geoparquet
 
     with snapshot.session() as con:
         if layer == "indicators_sample_points":
             sql = _sample_point_sql(con, round_distances=round_distances)
-            params: list[Any] = []
+            params: list[Any] = [network_mode]
+        elif layer == "indicators_region":
+            sql = _summary_sql(con, layer)
+            country = Locale("en").territories.get(country_code or "")
+            params = [network_mode, country, country_code, study_region]
         else:
             sql = _summary_sql(con, layer)
             params = [network_mode, study_region]
+        metadata = {**metadata, "differences": LEGACY_DIFFERENCES[layer]}
         if fmt == "gpkg":
             write_geopackage(
                 con,
@@ -253,6 +308,7 @@ def write_legacy_layer(
 
 __all__ = [
     "LEGACY_COLUMNS",
+    "LEGACY_DIFFERENCES",
     "LegacyFormat",
     "layer_result_set",
     "per_point_unavailable",

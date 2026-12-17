@@ -629,6 +629,7 @@ async def export_legacy_layer(
             fmt=fmt,
             output_path=path,
             study_region=project.name,
+            country_code=config.country.code if config.country else None,
             network_mode=mode,
             round_distances=identity["methodology"].get("version") == "legacy_v4_16",
             metadata=identity,

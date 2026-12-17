@@ -349,7 +349,7 @@
 	"download_legacy": "Tablas de GHSCI anterior",
 	"download_legacy_grid": "Celdas de la cuadrícula",
 	"download_legacy_label": "Descargar {table} en {format}",
-	"download_legacy_note": "Los nombres de columna y las cifras de GHSCI anterior. GeoParquet ocupa menos; GeoPackage se abre en cualquier SIG.",
+	"download_legacy_note": "Los nombres de columna y las cifras de GHSCI anterior. Faltan, porque GHSCI no los tiene: el continente y las covariables del centro urbano de la ciudad, y el edge_ogc_fid de los puntos de muestreo. La cuadrícula conserva las celdas con algún punto de muestreo, como GHSCI anterior, pero, salvo con legacy_v4_16, pondera la población de una celda del borde por su parte dentro de la ciudad, donde GHSCI anterior la contaba entera a partir del 10 % de solapamiento. GeoParquet ocupa menos; GeoPackage se abre en cualquier SIG.",
 	"download_legacy_points": "Puntos de muestreo",
 	"download_legacy_region": "Ciudad",
 	"download_make_report": "Generar el informe",

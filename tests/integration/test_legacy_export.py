@@ -24,17 +24,23 @@ import geopandas as gpd
 import pyarrow.parquet as pq
 import pyogrio
 import pytest
+import shapely
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
-from ghsci.api.legacy_export import LEGACY_COLUMNS
+from ghsci.api.legacy_export import LEGACY_COLUMNS, LEGACY_DIFFERENCES
 from ghsci.api.map_generation import resolve_current_map_generation
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.config import indicator_params_by_slug
 from ghsci.orchestration import Orchestrator, resolve_apply_args
 from ghsci.orchestration.publication import ServingArtifactConfig
 from ghsci.orchestration.resolver.apply_provisioning import provision_apply
-from ghsci.settings import CRSReference, DeploymentConfig, RegionFromWKT
+from ghsci.settings import (
+    CountryReference,
+    CRSReference,
+    DeploymentConfig,
+    RegionFromWKT,
+)
 from ghsci.spatial.snapshots import MANIFEST_NAME, SAMPLE_POINT_RESULTS_NAME
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.sqlite.backend import SqliteControlPlane
@@ -92,6 +98,7 @@ def _prepare_and_compute(
         ),
         osm=make_osm_source(params={"source_path": str(streets)}),
         methodology=methodology,
+        country=CountryReference(code="ES"),
     )
     backend.project_anchor.ensure(
         seed_project(plane.project_config, project_id, config)
@@ -221,9 +228,9 @@ def _geoparquet(city: City, layer: str) -> gpd.GeoDataFrame:
 def test_each_table_has_legacys_columns_in_lon_lat(city: City, layer: str) -> None:
     frame = _geoparquet(city, layer)
     leading = {
-        "indicators_region": ["study_region"],
+        "indicators_region": ["Country", "ISO 3166-1 alpha-2", "study_region"],
         "indicators_grid": ["grid_id", "study_region"],
-        "indicators_sample_points": ["point_id"],
+        "indicators_sample_points": ["point_id", "grid_id"],
     }[layer]
     assert list(frame.columns) == [*leading, *LEGACY_COLUMNS[layer], "geometry"]
     assert frame.crs == "OGC:CRS84"
@@ -236,6 +243,7 @@ def test_each_table_has_legacys_columns_in_lon_lat(city: City, layer: str) -> No
     methodology = json.loads(metadata[b"methodology"])
     assert methodology["version"] == city.methodology
     assert json.loads(metadata[b"code_version"]) == "test"
+    assert json.loads(metadata[b"differences"]) == LEGACY_DIFFERENCES[layer]
 
 
 def test_the_region_and_grid_hold_the_stored_figures(city: City) -> None:
@@ -244,8 +252,12 @@ def test_the_region_and_grid_hold_the_stored_figures(city: City) -> None:
     [stored_people] = city.stored["region_population"].values()
     assert region["pop_pct_access_500m_convenience_score"] == stored_access
     assert region["Population estimate"] == stored_people
+    assert region["ISO 3166-1 alpha-2"] == "ES"
+    assert region["Country"] == "Spain"
     grid = _geoparquet(city, "indicators_grid")
     assert grid["grid_id"].is_unique
+    # legacy writes only cells holding a sample point
+    assert (grid["urban_sample_point_count"] > 0).all()
     assert grid["pct_access_500m_convenience_score"].notna().any()
     # the cells' people add up to the region's, as legacy's pop_est does
     assert grid["pop_est"].sum() > 0
@@ -324,3 +336,20 @@ def test_a_project_with_no_published_analysis_is_409(city: City) -> None:
     )
     assert response.status_code == 409
     assert "published" in response.json()["detail"]
+
+
+def test_each_sample_point_names_the_grid_cell_holding_it(city: City) -> None:
+    """``grid_id`` joins the two downloads: the cell the point lies in, a row of
+    the grid table whenever that table holds the cell."""
+    points = _geoparquet(city, "indicators_sample_points")
+    grid = _geoparquet(city, "indicators_grid").set_index("grid_id")
+    assert points["grid_id"].notna().all()
+    tabled = points["grid_id"].isin(grid.index)
+    cells = grid.geometry.loc[points["grid_id"][tabled]].to_numpy()
+    assert shapely.intersects(cells, points.geometry[tabled].to_numpy()).all()
+    if city.methodology == "legacy_v0":
+        assert tabled.all()
+    else:
+        # legacy_v4_16 counts a few points in no cell they lie in (the stored
+        # point-in-cell rule), so their cell is not in the grid table
+        assert tabled.mean() > 0.99
