@@ -42,6 +42,7 @@ from ghsci.indicators._metric_labels import (
 )
 from ghsci.indicators.decorator import IndicatorDefinitionError, IndicatorSpec
 from ghsci.indicators.idl import IndicatorResultInput
+from ghsci.indicators.methodology import MethodologyPolicy
 from ghsci.indicators.registry import IndicatorRegistry, indicator_registry
 
 # Finest → coarsest. ``sample_point`` ⊂ ``grid_cell`` ⊂ ``region``.
@@ -256,17 +257,22 @@ def metric_publications(
     }
 
 
-def _mixed_support(methodology: object | None) -> bool:
+def mixed_support(methodology: MethodologyPolicy | None) -> bool:
     """Whether the methodology scores the grid from something other than the
-    representative point, so a distance map and the city share differ in support."""
-    return methodology is not None and bool(
-        getattr(methodology, "grid_access_from_sample_points", False)
-        or getattr(methodology, "all_origin_grid", False)
-        or getattr(methodology, "max_snap_m", None) is not None
+    representative point, so a distance map and the city share differ in support.
+
+    The one rule: the card's basis note says so, and the access views
+    (``access_views.views_available``) are off, exactly when this holds."""
+    return methodology is not None and (
+        methodology.grid_access_from_sample_points
+        or methodology.all_origin_grid
+        or methodology.max_snap_m is not None
     )
 
 
-def published_metrics(methodology: object | None = None) -> list[PublishedMetric]:
+def published_metrics(
+    methodology: MethodologyPolicy | None = None,
+) -> list[PublishedMetric]:
     """The portal projection: metric families narrowed to :data:`PORTAL_GRAINS` and
     dressed in editorial copy.
 
@@ -281,7 +287,7 @@ def published_metrics(methodology: object | None = None) -> list[PublishedMetric
     specs = {s.slug: s for s in indicator_registry.all_specs()}
     owners = _publication_owners()
     topic_rank = {topic.value: rank for rank, topic in enumerate(Topic)}
-    mixed = _mixed_support(methodology)
+    mixed = mixed_support(methodology)
 
     published: list[PublishedMetric] = []
     for family in metric_families():
@@ -381,5 +387,6 @@ __all__ = [
     "indicator_progress",
     "metric_families",
     "metric_publications",
+    "mixed_support",
     "published_metrics",
 ]

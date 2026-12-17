@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 
 from ghsci.indicators import builtins  # noqa: F401  (registers builtins)
@@ -14,6 +12,7 @@ from ghsci.indicators.builtins.destinations import (
     grid_access_slug,
     grid_distance_slug,
 )
+from ghsci.indicators.methodology import resolve_methodology
 from ghsci.indicators.metrics import published_metrics
 
 KEYS = [d.key for d in ROUTED if d.published] + ["pt_any"]
@@ -43,9 +42,7 @@ def test_map_is_distance_and_city_is_share(key: str) -> None:
 
 @pytest.mark.unit
 def test_mixed_support_is_stated_on_the_city_figure() -> None:
-    grains = _grains(
-        "bar", methodology=SimpleNamespace(grid_access_from_sample_points=True)
-    )
+    grains = _grains("bar", methodology=resolve_methodology("legacy_v4_16"))
     assert grains["region"].basis_note == BASIS_NOTES["mixed_support"]
     assert grains["grid_cell"].basis_note != BASIS_NOTES["mixed_support"]
     assert _grains("bar")["region"].basis_note != BASIS_NOTES["mixed_support"]

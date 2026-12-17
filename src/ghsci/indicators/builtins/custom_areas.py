@@ -196,29 +196,40 @@ def _lineage(ctx: Any, *, kept_null_weights: bool) -> dict[str, Any]:
     return lineage
 
 
-def _read_cell_shares(
-    ctx: Any, inputs: dict[str, Any], *, basis: Literal["people", "area"] = "people"
-) -> dict[Any, dict[Any, Any]]:
+def area_cell_shares(
+    areas: Sequence[Any],
+    cells: Sequence[Any],
+    crs: str | None,
+    *,
+    basis: Literal["people", "area", "planar"],
+    exact_bounds: bool = False,
+) -> dict[Any, dict[Any, float]]:
     """``{area id: {cell id: share of the cell inside the area}}``, ``share > 0`` only,
     in id order, so a set of cells gives the same sums however its rows arrived.
 
-    Under ``population_border_cells == "share"`` an area's shares are the ones the
-    loader stored on it for ``basis`` (ADR 0021), kept for the cells in ``inputs``.
-    An area without them is refused. Every area under ``"whole"`` gets the planar share
-    in the network's metric CRS. Capped at 1, as legacy caps it: a cell inside the area
-    can come out a rounding error above, and the weight rules refuse that."""
-
-    def planar() -> dict[Any, dict[Any, Any]]:
-        crs = network_crs(inputs)
-        areas, cells = inputs["areas"], inputs["cells"]
-        if crs is None or not areas or not cells:
-            return {}
-        polygons = _area_polygons(inputs, crs)
+    ``people`` and ``area`` are the shares the loader stored on each area (ADR 0021),
+    kept for ``cells``; an area without them is refused. ``planar`` is the share of the
+    cell's area in ``crs`` (the network's metric CRS; ``exact_bounds``: the lattice
+    boxes of :func:`cell_polygons`). Capped at 1, as legacy caps it: a cell inside the
+    area can come out a rounding error above, and the weight rules refuse that."""
+    found: dict[Any, dict[Any, float]] = {}
+    if basis != "planar":
+        by_text = {str(cell.id): cell.id for cell in cells}
+        found = {
+            area.id: {
+                by_text[key]: min(1.0, share)
+                for key, share in sorted(_stored_shares(area, basis).items())
+                if key in by_text and share > 0
+            }
+            for area in areas
+        }
+    elif crs is not None and areas and cells:
+        polygons = _area_polygons({"areas": areas}, crs)
         footprints = cell_polygons(
-            cells,
+            list(cells),
             grid_cells_crs=_CURATED_CRS,
             network_crs=crs,
-            exact_bounds=lattice_cell_bounds(ctx),
+            exact_bounds=exact_bounds,
         )
         area_at, cell_at = STRtree(footprints).query(polygons, predicate="intersects")
         touching = footprints[cell_at]
@@ -232,33 +243,30 @@ def _read_cell_shares(
             for a, c, share in zip(area_at, cell_at, shares, strict=True)
             if share > 0
         )
-        found: dict[Any, dict[Any, Any]] = {}
         for _, _, a, c, share in pairs:
             found.setdefault(areas[a].id, {})[cells[c].id] = share
-        return found
+    return dict(sorted(found.items(), key=lambda item: str(item[0])))
 
-    def compute() -> dict[Any, dict[Any, Any]]:
-        if rule == "whole":
-            found = planar()
-        else:
-            by_text = {str(cell.id): cell.id for cell in inputs["cells"]}
-            found = {
-                area.id: {
-                    by_text[key]: min(1.0, share)
-                    for key, share in sorted(_stored_shares(area, basis).items())
-                    if key in by_text and share > 0
-                }
-                for area in inputs["areas"]
-            }
-        return dict(sorted(found.items(), key=lambda item: str(item[0])))
 
+def _read_cell_shares(
+    ctx: Any, inputs: dict[str, Any], *, basis: Literal["people", "area"] = "people"
+) -> dict[Any, dict[Any, Any]]:
+    """:func:`area_cell_shares` of the run's areas and cells, once per phase: the
+    stored ``basis`` shares under ``population_border_cells == "share"``, the planar
+    share in the network's CRS under ``"whole"`` (legacy's ``area_weighted``)."""
     rule = methodology_field(ctx, "population_border_cells", "share")
     return cast(
         dict[Any, dict[Any, Any]],
         _once(
             ctx,
             f"custom_area_cells:{rule}" + ("" if rule == "whole" else f":{basis}"),
-            compute,
+            lambda: area_cell_shares(
+                inputs["areas"],
+                inputs["cells"],
+                network_crs(inputs) if rule == "whole" else None,
+                basis="planar" if rule == "whole" else basis,
+                exact_bounds=lattice_cell_bounds(ctx),
+            ),
         ),
     )
 
@@ -891,6 +899,7 @@ __all__ = [
     "AREA_POPULATION_SLUG",
     "AREA_TWINS",
     "AreaTotals",
+    "area_cell_shares",
     "area_slug",
     "area_totals",
     "compute_area_grid_cell_count",
