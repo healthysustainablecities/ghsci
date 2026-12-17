@@ -46,6 +46,7 @@ grid_cell.parquet          id, name, population_total, geometry
 sample_point.parquet       id, name, geometry
 observations.parquet       feature_id, attribute_key, value_*, unit, quality_flag
 indicator_results.parquet  feature_id, indicator_slug, network_mode, result_set_id, value_numeric
+sample_point_results.parquet  feature_id, grid_id, one double column per sample-grain slug
 manifest.json              schema version, generation, per-file sha256/size/identity, network pointers
 ```
 
@@ -81,6 +82,22 @@ pass writes the layer once it is back. Any other error fails the pass.
 rows first, then each result's layer in a row group of its own. `missing_layers`
 names one that cannot be read as `slug (travel mode)`. The report phase fails if
 the report needs it.
+
+**`sample_point_results.parquet` holds the per-point values, wide.** Sample-grain
+results are never stored as rows (`indicators/_ephemeral.py`): the indicator run
+hands over the values it holds, and this file is the only place they outlive the
+run. One `double` column per sample-grain slug, beside `feature_id`; the file's
+key-value metadata maps each column to its result set. `grid_id` is each point's
+grid cell, its stored `spatial_containment` edge (the one `grid_sample_point_count`
+counts it by), so the legacy sample-point download joins the grid download. Its
+identity is the result-set ids and the digest of those edges. Geometry is not repeated: join `sample_point.parquet` by `feature_id`. A
+column the run reused rather than computed is copied from the file holding that
+result set (this generation's first), so the file never forces a recompute; if no
+file holds it, the file is not written and its manifest entry carries
+`missing_reason` instead. Written by the indicator run's results pass only (a
+scenario or cancelled run writes none), so a later pass without it leaves the
+entry as it is. Wide, unlike the two tables below, because it is one run's and
+its columns are the run's sample-grain slugs.
 
 **The long tables are long, not pivoted**, because attribute keys and indicator
 slugs are open-ended. A wide file would need columns discovered at write time

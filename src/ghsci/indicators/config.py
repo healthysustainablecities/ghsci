@@ -72,6 +72,18 @@ def disabled_slugs(project_config: ProjectConfig) -> set[str]:
 # params accordingly.
 _STREET_NETWORK_SEED_FIELD = "intersection_count_tolerance_m"
 
+_HORIZON_FIELD = "accessibility_distance_m"
+
+
+def _shared_horizon_pairs() -> tuple[tuple[str, str], ...]:
+    from ghsci.indicators.builtins.destinations import (
+        ROUTED,
+        grid_access_slug,
+        grid_distance_slug,
+    )
+
+    return tuple((grid_access_slug(d.key), grid_distance_slug(d.key)) for d in ROUTED)
+
 
 def indicator_params_by_slug(
     project_config: ProjectConfig, slugs: list[str]
@@ -122,6 +134,29 @@ def indicator_params_by_slug(
         hit = {k: v for k, v in seed_values.items() if k in model.model_fields}
         if hit:
             seeds[slug] = hit
+
+    # A grid score and its walking distance share one search, so one horizon:
+    # either's override reaches the other; two different overrides are refused.
+    for score, distance in _shared_horizon_pairs():
+        score_horizon = overrides.get(score, {}).get(_HORIZON_FIELD)
+        distance_horizon = overrides.get(distance, {}).get(_HORIZON_FIELD)
+        if (
+            score_horizon is not None
+            and distance_horizon is not None
+            and score_horizon != distance_horizon
+        ):
+            raise UnresolvableConfigError(
+                f"indicators.overrides sets {_HORIZON_FIELD} to {score_horizon} on "
+                f"{score!r} and to {distance_horizon} on {distance!r}; they share "
+                "one search, so set one horizon (or the same value on both)."
+            )
+        source, target = (
+            (score_horizon, distance)
+            if score_horizon is not None
+            else (distance_horizon, score)
+        )
+        if source is not None and target in slug_set:
+            seeds.setdefault(target, {})[_HORIZON_FIELD] = source
 
     out: dict[str, dict[str, Any]] = {}
     for slug in sorted(set(seeds) | set(overrides)):

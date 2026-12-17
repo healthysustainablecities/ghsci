@@ -28,6 +28,7 @@ from ghsci.spatial.snapshots import (
     MANIFEST_NAME,
     OBSERVATIONS_NAME,
     RESULTS_NAME,
+    SAMPLE_POINT_RESULTS_NAME,
     SCOPE_NAME,
     SNAPSHOT_SCHEMA_VERSION,
     snapshots_root,
@@ -59,14 +60,20 @@ class GenerationSnapshot:
 
     @property
     def layers(self) -> tuple[str, ...]:
-        """Layer slugs this snapshot carries, excluding the long tables and
-        the reporting scope."""
+        """Layer slugs this snapshot carries, excluding the long tables, the
+        reporting scope and the per-point results."""
         return tuple(
             sorted(
                 name.removesuffix(".parquet")
                 for name in self.manifest.get("files", {})
                 if name.endswith(".parquet")
-                and name not in (OBSERVATIONS_NAME, RESULTS_NAME, SCOPE_NAME)
+                and name
+                not in (
+                    OBSERVATIONS_NAME,
+                    RESULTS_NAME,
+                    SCOPE_NAME,
+                    SAMPLE_POINT_RESULTS_NAME,
+                )
             )
         )
 
@@ -92,7 +99,9 @@ class GenerationSnapshot:
         without a conversion step.
         """
         with spatial_session() as con:
-            for name in self.manifest.get("files", {}):
+            for name, entry in self.manifest.get("files", {}).items():
+                if isinstance(entry, dict) and "missing_reason" in entry:
+                    continue  # listed to say why it is not there
                 path = self.directory / name
                 if not path.is_file():
                     # The manifest lists what the build published. A file

@@ -5,13 +5,15 @@
 	// served by the export endpoints as attachments, so plain same-origin links do
 	// the work and nothing is buffered here.
 	import { untrack } from 'svelte';
-	import { SvelteSet } from 'svelte/reactivity';
+	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { Download, FileText } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 	import { formatNumber, languageName } from '#lib/utils.js';
+	import { apiFetch } from '#lib/api/client.js';
+	import { apiProblemFromResponse } from '#lib/api/submit.js';
 	import * as msg from '#lib/paraglide/messages.js';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
@@ -58,6 +60,47 @@
 		// The server refuses a second run while one is active.
 		return note && workspace.runActive ? { ...note, action: null } : note;
 	});
+
+	const legacyTables = $derived([
+		['indicators_region', msg.download_legacy_region()],
+		['indicators_grid', msg.download_legacy_grid()],
+		['indicators_sample_points', msg.download_legacy_points()]
+	]);
+	const legacyFormats = [
+		['geoparquet', 'GeoParquet'],
+		['gpkg', 'GeoPackage']
+	];
+
+	// Why a legacy table was refused (409: run the analysis again), per table.
+	const legacyErrors = new SvelteMap<string, string>();
+
+	// Fetched, not a plain link: a refusal's reason must reach the reader, and a
+	// browser drops a failed attachment silently.
+	async function downloadLegacy(event: MouseEvent, layer: string): Promise<void> {
+		event.preventDefault();
+		const href = (event.currentTarget as HTMLAnchorElement).href;
+		legacyErrors.delete(layer);
+		let response: Response;
+		try {
+			response = await apiFetch(href);
+		} catch {
+			legacyErrors.set(layer, msg.download_legacy_failed());
+			return;
+		}
+		if (!response.ok) {
+			const problem = await apiProblemFromResponse(response, msg.download_legacy_failed());
+			legacyErrors.set(layer, problem.message);
+			return;
+		}
+		const disposition = response.headers.get('content-disposition') ?? '';
+		const url = URL.createObjectURL(await response.blob());
+		const anchor = document.createElement('a');
+		anchor.href = url;
+		// The server names the file (ASCII, so always the quoted form).
+		anchor.download = /filename="([^"]+)"/.exec(disposition)?.[1] ?? layer;
+		anchor.click();
+		URL.revokeObjectURL(url);
+	}
 
 	function toggle(set: SvelteSet<string>, key: string, on: boolean): void {
 		if (on) set.add(key);
@@ -170,6 +213,36 @@
 					</li>
 				{/each}
 			</ul>
+		</section>
+	{/if}
+
+	{#if workspace.metrics.length}
+		<!-- Legacy GHSCI's three output tables, one link per format; a refusal's
+			 reason shows under its table. -->
+		<section class="space-y-1">
+			{@render heading(msg.download_legacy())}
+			<ul>
+				{#each legacyTables as [layer, table] (layer)}
+					<li class="flex items-center gap-3 rounded-md px-1.5 py-1 text-sm">
+						<span class="min-w-0 flex-1 truncate">{table}</span>
+						{#each legacyFormats as [fmt, name] (fmt)}
+							<a
+								href={`/api/v1/projects/${workspace.projectId}/exports/legacy/${layer}?format=${fmt}`}
+								download
+								onclick={(event) => downloadLegacy(event, layer)}
+								aria-label={msg.download_legacy_label({ table, format: name })}
+								class="hover:bg-accent text-muted-foreground hover:text-foreground shrink-0 rounded px-1.5 py-0.5 text-xs"
+							>
+								{name}
+							</a>
+						{/each}
+					</li>
+					{#if legacyErrors.get(layer)}
+						<li class="text-destructive px-1.5 text-2xs" role="alert">{legacyErrors.get(layer)}</li>
+					{/if}
+				{/each}
+			</ul>
+			<p class="text-muted-foreground px-1 text-2xs">{msg.download_legacy_note()}</p>
 		</section>
 	{/if}
 

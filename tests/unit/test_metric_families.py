@@ -25,6 +25,8 @@ def test_access_family_spans_three_grains_finest_to_coarsest() -> None:
     fam = _by_key()["sp_access_fresh_food_market_score"]
     assert [(m.grain, m.slug) for m in fam.grains] == [
         ("sample_point", "sp_access_fresh_food_market_score"),
+        # The walking distance the grid score cuts, tagged into the family.
+        ("grid_cell", "grid_distance_fresh_food_market_m"),
         ("grid_cell", "pct_access_500m_fresh_food_market_score"),
         ("region", "pop_pct_access_500m_fresh_food_market_score"),
     ]

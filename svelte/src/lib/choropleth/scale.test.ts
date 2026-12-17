@@ -48,6 +48,18 @@ describe('fixed domain — one ruler per unit, not one per city', () => {
 		}
 	});
 
+	it('m (walking distance) rules 0–1500 in five equal classes, strongest colour on the shortest', () => {
+		const metres = fixedScaleFor('m')!;
+		expect(metres.domain).toEqual([0, 1500]);
+		expect(metres.classification).toEqual({ method: 'equal', classes: 6 });
+		const ramp = ['a', 'b', 'c', 'd', 'e', 'f'];
+		const scale = choroplethScale([], metres.classification, ramp, metres.domain, false, true);
+		expect(scale.colors).toEqual(['f', 'e', 'd', 'c', 'b', 'a']);
+		// 500 m, the threshold the city share is measured at, sits on a class break.
+		expect(scale.breaks).toEqual([250, 500, 750, 1000, 1250]);
+		expect(scale.reversed).toBe(true);
+	});
+
 	it('other units (and none) classify from their data, as before', () => {
 		expect(fixedScaleFor('people_per_km2')).toBeNull();
 		expect(fixedScaleFor(null)).toBeNull();
@@ -123,7 +135,7 @@ describe('isCount', () => {
 
 describe('emptyBelowFor', () => {
 	it('hides the cells of a count that hold nothing, and of the density map', () => {
-		expect(emptyBelowFor({ slug: 'grid_dest_count_bar', unit: 'count' })).toBe(1);
+		expect(emptyBelowFor({ slug: 'grid_intersection_count', unit: 'count' })).toBe(1);
 		expect(emptyBelowFor({ slug: 'population_per_sqkm', unit: 'people_per_km2' })).toBe(1);
 	});
 

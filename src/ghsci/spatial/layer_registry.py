@@ -143,7 +143,9 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         color="#e15759",
         z_index=60,
         transport_hint="geojson",
-        cluster=True,
+        # Not clustered: a cluster carries no category_id, and a layer filter does
+        # not take hidden points out of a cluster's count.
+        cluster=False,
         default_visible=True,
     ),
     # Heavy layer (~20k LINESTRING edges at Las Palmas) → MVT. Edges live in the
@@ -211,7 +213,12 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
 }
 
 
+#: Feature attributes a layer's vector tiles carry besides ``id`` and ``name``: what
+#: the map paints or filters on. The POIs are coloured and filtered by category.
+TILE_ATTRIBUTES: dict[str, tuple[str, ...]] = {"poi": ("category_id",)}
+
 __all__ = [
+    "TILE_ATTRIBUTES",
     "GEOJSON_MAX_FEATURES",
     "MAX_TILE_ZOOM",
     "LAYER_REGISTRY",

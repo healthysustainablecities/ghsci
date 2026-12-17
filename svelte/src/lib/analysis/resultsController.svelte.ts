@@ -158,7 +158,8 @@ export function createAnalysisResultsController(
 			classification,
 			paletteRamp(prefsStore.prefs.palette, classification.classes),
 			fixed?.domain,
-			isCount(unit)
+			isCount(unit),
+			fixed?.reversed
 		);
 	}
 	const paintOf = ({ item, summary }: ResultFrame): PaintFrame => ({

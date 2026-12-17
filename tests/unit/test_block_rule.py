@@ -32,6 +32,5 @@ def test_every_grid_count_of_the_catalog_shows_its_busiest_cell() -> None:
         if spec.result_grain == "grid_cell"
         and block_rule(spec.unit, spec.aggregation_method) == "peak"
     }
-    assert "grid_dest_count_food_court" in counts
     assert "grid_intersection_count" in counts
     assert "grid_population" not in counts

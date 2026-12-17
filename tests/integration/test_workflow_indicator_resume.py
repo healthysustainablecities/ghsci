@@ -31,7 +31,6 @@ def test_indicator_resume_adopts_a_completed_result_without_a_new_attempt(
     """A grid result whose file is lost since (``lost``) is computed again, still
     without a new attempt of its task."""
     intermediate = case == "intermediate"
-    monkeypatch.delenv("GHSCI_PERSIST_SAMPLE_GRAIN", raising=False)
     monkeypatch.setattr(
         indicator_registry, "_kernels", dict(indicator_registry._kernels)
     )

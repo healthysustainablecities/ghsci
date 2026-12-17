@@ -5312,6 +5312,24 @@
               "format": "uuid",
               "title": "Project Id"
             }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language.",
+              "title": "Lang"
+            },
+            "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language."
           }
         ],
         "responses": {
@@ -5838,6 +5856,287 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/exports/legacy/{layer}": {
+      "get": {
+        "tags": [
+          "indicator-results"
+        ],
+        "summary": "Export Legacy Layer",
+        "description": "One of legacy GHSCI's three output tables, ``indicators_region``,\n``indicators_grid`` or ``indicators_sample_points``, with legacy's column\nnames (``legacy_export.LEGACY_COLUMNS``), as GeoParquet or GeoPackage, from\nthe current published generation, under any methodology. The file names the\nmethodology and the software its results were computed with, as ``/export``\ndoes: GeoParquet key-value metadata, the GeoPackage layer's description.\n\n- 404 ``not_found`` for an unknown project or layer.\n- 409 ``precondition_failed`` when the project has no published snapshot,\n  or (sample points) the snapshot has no per-point results: the reason is\n  the problem's ``detail``.",
+        "operationId": "export_legacy_layer",
+        "security": [
+          {
+            "APIKeyCookie": []
+          },
+          {
+            "PersonalAccessToken": [
+              "projects:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Layer"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "geoparquet",
+                "gpkg"
+              ],
+              "type": "string",
+              "default": "geoparquet",
+              "title": "Format"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/vnd.apache.parquet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/geopackage+sqlite3": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/access/{key}/view": {
+      "get": {
+        "tags": [
+          "access"
+        ],
+        "summary": "Get Access View",
+        "description": "The access to ``key`` (a destination: ``bar``, ``pt_any``, ...) per region or\nper custom area of one file, under the threshold, scoring and statistic asked\nfor: the share of people within reach, or the population-weighted median\nwalking distance. A parameter left out is the published method's, read from the\npublished result sets. ``exploratory`` is false only for the published view,\nwhose figures are the stored ones.\n\nUnder a methodology that scores the grid from more than the representative\npoint (``legacy_v4_16``, ``v1``) views cannot be read: ``views_available`` is\nfalse, ``reason`` says why, and ``groups`` hold the published figures.\n\n- 400 ``request_validation_failed`` for a threshold under 50 m or a bad unit.\n- 404 ``not_found`` for an unknown project, destination or area file.\n- 409 ``precondition_failed`` before the analysis has published ``key``'s access.\n- 422 for a threshold beyond the search horizon (named in the detail).",
+        "operationId": "get_access_view",
+        "security": [
+          {
+            "APIKeyCookie": []
+          },
+          {
+            "PersonalAccessToken": [
+              "projects:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "unit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(region|area:.+)$",
+              "description": "``region``, or ``area:<file_id>`` for the custom areas of one file (its source id).",
+              "default": "region",
+              "title": "Unit"
+            },
+            "description": "``region``, or ``area:<file_id>`` for the custom areas of one file (its source id)."
+          },
+          {
+            "name": "threshold_m",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Threshold M"
+            }
+          },
+          {
+            "name": "scoring",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "binary",
+                    "soft_threshold"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scoring"
+            }
+          },
+          {
+            "name": "slope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Slope"
+            }
+          },
+          {
+            "name": "statistic",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "share_within",
+                    "median_distance"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Statistic"
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language.",
+              "title": "Lang"
+            },
+            "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessViewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -7563,6 +7862,156 @@
         "title": "AccessRequestPatch",
         "description": "PATCH, not DELETE. Dismissing is a decision worth keeping: it is what\nstops the same address cycling back through the queue unexplained, and it\nis what an administrator looks at when the person emails to ask."
       },
+      "AccessView": {
+        "properties": {
+          "threshold_m": {
+            "type": "integer",
+            "minimum": 50.0,
+            "title": "Threshold M"
+          },
+          "scoring": {
+            "type": "string",
+            "enum": [
+              "binary",
+              "soft_threshold"
+            ],
+            "title": "Scoring"
+          },
+          "slope": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slope"
+          },
+          "statistic": {
+            "type": "string",
+            "enum": [
+              "share_within",
+              "median_distance"
+            ],
+            "title": "Statistic"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "threshold_m",
+          "scoring",
+          "statistic"
+        ],
+        "title": "AccessView",
+        "description": "One reading of the walking distance: threshold, scoring and statistic."
+      },
+      "AccessViewGroup": {
+        "properties": {
+          "feature_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Feature Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "feature_id",
+          "name",
+          "value"
+        ],
+        "title": "AccessViewGroup"
+      },
+      "AccessViewResponse": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "published": {
+            "$ref": "#/components/schemas/AccessView"
+          },
+          "exploratory": {
+            "type": "boolean",
+            "title": "Exploratory"
+          },
+          "views_available": {
+            "type": "boolean",
+            "title": "Views Available"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "horizon_m": {
+            "type": "number",
+            "title": "Horizon M"
+          },
+          "area_files": {
+            "items": {
+              "$ref": "#/components/schemas/AreaFile"
+            },
+            "type": "array",
+            "title": "Area Files"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/AccessViewGroup"
+            },
+            "type": "array",
+            "title": "Groups"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "unit",
+          "published",
+          "exploratory",
+          "views_available",
+          "reason",
+          "horizon_m",
+          "area_files",
+          "groups"
+        ],
+        "title": "AccessViewResponse"
+      },
       "AccountDeleteBody": {
         "properties": {
           "confirm_email": {
@@ -7983,6 +8432,32 @@
           "items"
         ],
         "title": "ApprovalsResult"
+      },
+      "AreaFile": {
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "title": "Source Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_id",
+          "name"
+        ],
+        "title": "AreaFile"
       },
       "AreaIndicator": {
         "properties": {
@@ -9027,6 +9502,17 @@
                 "type": "null"
               }
             ]
+          },
+          "basis_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis Note"
           }
         },
         "type": "object",
@@ -12033,6 +12519,20 @@
               }
             ],
             "title": "Value Unit"
+          },
+          "categories": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PoiCategory"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Categories"
           }
         },
         "additionalProperties": false,
@@ -12873,6 +13373,25 @@
         "additionalProperties": false,
         "type": "object",
         "title": "PlaceSearchResponse"
+      },
+      "PoiCategory": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "PoiCategory"
       },
       "PreferencesRequest": {
         "properties": {

@@ -220,7 +220,12 @@ def english() -> dict[str, str]:
         GRAIN_LABELS,
         Topic,
     )
+    from ghsci.indicators.access_views import (
+        VIEWS_UNAVAILABLE_KEY,
+        VIEWS_UNAVAILABLE_REASON,
+    )
     from ghsci.indicators.metrics import metric_publications
+    from ghsci.loaders.builtins.poi import builtin_category_labels
     from ghsci.settings.project_config import ProjectConfig
     from ghsci.spatial.layer_registry import LAYER_REGISTRY
 
@@ -236,6 +241,9 @@ def english() -> dict[str, str]:
     words.update({f"basis.{key}": note for key, note in BASIS_NOTES.items()})
     words.update(
         {f"layer.{slug}": style.name for slug, style in LAYER_REGISTRY.items()}
+    )
+    words.update(
+        {f"poi_category.{i}": label for i, label in builtin_category_labels().items()}
     )
     # The errors a reader is shown in their language; the rest stay English.
     for error in (
@@ -267,6 +275,7 @@ def english() -> dict[str, str]:
         if error.problem_detail is not None:
             words[error.detail_key()] = error.problem_detail
     words["region.grid_cell_warning"] = GRID_CELL_WARNING
+    words[VIEWS_UNAVAILABLE_KEY] = VIEWS_UNAVAILABLE_REASON
     for key, _, text in _form_fields(ProjectConfig.model_json_schema()):
         words[key] = text
     return words
@@ -322,13 +331,30 @@ def localized_metrics(
 def localized_layer_names(
     layers: list[dict[str, Any]], locale: str
 ) -> list[dict[str, Any]]:
-    """Manifest layer entries with their ``name`` in ``locale``."""
+    """Manifest layer entries with their ``name``, and the labels of the packaged
+    POI categories, in ``locale``. An operator's category keeps its own label,
+    also when it replaces a packaged one under the same id."""
     if locale == BASE_LOCALE:
         return layers
+    from ghsci.loaders.builtins.poi import builtin_category_labels
+
+    builtin = builtin_category_labels()
+
+    def category(entry: dict[str, Any]) -> dict[str, Any]:
+        if builtin.get(entry["id"]) != entry["label"]:
+            return entry
+        key = f"poi_category.{entry['id']}"
+        return {**entry, "label": translate(locale, key, entry["label"])}
+
     return [
         {
             **layer,
             "name": translate(locale, f"layer.{layer['type_slug']}", layer["name"]),
+            **(
+                {"categories": [category(c) for c in layer["categories"]]}
+                if layer.get("categories")
+                else {}
+            ),
         }
         for layer in layers
     ]

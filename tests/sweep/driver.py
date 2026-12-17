@@ -356,8 +356,8 @@ def _fill_values(client: httpx.Client, pid: str, summary: IndicatorSummary) -> N
     if payload is None:
         # A compute intermediate answers 404 by design: it kept no rows (see
         # ``indicators/_ephemeral``). The rule is *imported*, not restated, so
-        # promoting a grain to the portal cannot leave a stale copy here. Under
-        # GHSCI_PERSIST_SAMPLE_GRAIN=1 the rows exist and this never runs.
+        # promoting a grain to the portal cannot leave a stale copy here. The
+        # values are in the generation snapshot's sample_point_results.parquet.
         if summary.result_grain not in PORTAL_GRAINS:
             summary.intermediate = True
             return

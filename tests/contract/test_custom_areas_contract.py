@@ -229,7 +229,7 @@ def test_an_area_over_the_city_gets_its_figures_from_cells_and_rowless_samples(
 ) -> None:
     backend, project_id = city
     [area] = _seed_areas(backend, [box(*_bounds(backend))])
-    access = "area_pct_access_500m_convenience_score"
+    access = "area_local_daily_living"
     sets = _run(
         _worker(backend, project_id, tmp_path),
         "area_sqkm",
@@ -242,8 +242,7 @@ def test_an_area_over_the_city_gets_its_figures_from_cells_and_rowless_samples(
         backend.feature.list_current_feature_ids(feature_type_slug="grid_cell")
     )
     assert (
-        backend.indicator_result.list_results(sets["sp_access_convenience_score"].id)
-        == []
+        backend.indicator_result.list_results(sets["sp_daily_living_score"].id) == []
     ), "the sample-point base keeps no rows, which is the point of this test"
     assert 0 < _values(backend, sets[access])[area.id] <= 100
 
@@ -253,15 +252,15 @@ def test_a_file_added_after_a_run_rebuilds_the_rowless_values_it_needs(
     city: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
     backend, project_id = city
-    _run(_worker(backend, project_id, tmp_path), "sp_access_convenience_score")
+    _run(_worker(backend, project_id, tmp_path), "sp_daily_living_score")
 
     [area] = _seed_areas(backend, [box(*_bounds(backend))])
     # A new run: the producer's set is reused rowless, and only this consumer wants it.
     sets = _run(
         _worker(backend, project_id, tmp_path),
-        "area_pct_access_500m_convenience_score",
+        "area_local_daily_living",
     )
-    means = _values(backend, sets["area_pct_access_500m_convenience_score"])
+    means = _values(backend, sets["area_local_daily_living"])
     assert 0 < means[area.id] <= 100
 
 

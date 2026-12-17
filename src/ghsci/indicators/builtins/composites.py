@@ -60,12 +60,6 @@ from ghsci.indicators.idl import (
 
 
 @indicator(
-    publication=MetricLabel(
-        label="Access to any public transport",
-        summary="Any public transport stop within a 500 m walk.",
-        unit_label="% with access",
-        grid_unit_label="access score (0–100)",
-    ),
     slug=score_slug("pt_any"),
     name="Sample-point access to public transport (any source)",
     description=(

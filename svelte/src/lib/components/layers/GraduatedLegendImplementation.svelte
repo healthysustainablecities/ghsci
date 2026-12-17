@@ -30,7 +30,8 @@
 		visible = true,
 		onToggleVisible,
 		countLabel = null,
-		reference = null
+		reference = null,
+		threshold = null
 	}: {
 		scale: ChoroplethScale;
 		/** Each class's cells and people; null until counted, or if they cannot be. */
@@ -46,9 +47,24 @@
 		countLabel?: string | null;
 		/** A figure to read the classes against, such as the whole city's. */
 		reference?: string | null;
+		/** Metres of a threshold paint: the map shows two colour runs, so the legend lists those two. */
+		threshold?: number | null;
 	} = $props();
 
-	const rows = $derived(legendClasses(scale, classes));
+	// Two colours at T are what the map paints (`thresholdStops`): the two end colours.
+	const stripColors = $derived(
+		threshold == null ? scale.colors : [scale.colors[0], scale.colors.at(-1)!]
+	);
+	const rows = $derived(
+		threshold == null
+			? legendClasses(scale, classes)
+			: stripColors.map((color, i) => ({
+					color,
+					text: (i === 0 ? m.legend_threshold_within : m.legend_threshold_beyond)({
+						distance: formatNumber(threshold)
+					})
+				}))
+	);
 	// Tailwind's `sm`, the width the analysis page stops being a phone at.
 	let expanded = $state(window.matchMedia('(min-width: 40rem)').matches);
 
@@ -102,12 +118,18 @@
 	{#if !expanded}
 		<div class={['space-y-1 transition-opacity', !visible && 'opacity-40']} aria-hidden="true">
 			<div class="flex h-2 overflow-hidden rounded-sm border">
-				<PaletteSwatches colors={scale.colors} layout="flex" />
+				<PaletteSwatches colors={stripColors} layout="flex" />
 			</div>
 			<div class="text-muted-foreground flex justify-between text-2xs tabular-nums">
 				<span>{compact(scale.min)}</span>
 				<span>{compact(scale.max)}</span>
 			</div>
+		</div>
+	{/if}
+	{#if scale.reversed}
+		<div class="text-muted-foreground text-2xs">{m.legend_reversed()}</div>
+		<div class="text-muted-foreground text-2xs">
+			{m.legend_unreached({ distance: formatNumber(scale.max) })}
 		</div>
 	{/if}
 	<table
@@ -130,8 +152,8 @@
 		</thead>
 		<tbody>
 			{#each rows as row, index (index)}
-				{@const low = formatHeadline(row.low)}
-				{@const high = formatHeadline(row.high)}
+				{@const low = 'low' in row ? formatHeadline(row.low) : ''}
+				{@const high = 'high' in row ? formatHeadline(row.high) : ''}
 				<tr>
 					<th scope="row" class="py-px text-left font-normal">
 						<span class="flex items-center gap-1.5">
@@ -140,7 +162,9 @@
 								style:background-color={row.color}
 								aria-hidden="true"
 							></span>
-							{#if low === high}
+							{#if 'text' in row}
+								{row.text}
+							{:else if low === high}
 								{low}
 							{:else}
 								<span aria-hidden="true">{low}–{high}</span>
@@ -148,8 +172,10 @@
 							{/if}
 						</span>
 					</th>
-					<td class="py-px text-right">{row.cells === null ? '' : compact(row.cells)}</td>
-					<td class="py-px pl-2 text-right">{shareText(row.share)}</td>
+					<td class="py-px text-right">
+						{'cells' in row && row.cells !== null ? compact(row.cells) : ''}
+					</td>
+					<td class="py-px pl-2 text-right">{'share' in row ? shareText(row.share) : ''}</td>
 				</tr>
 			{/each}
 		</tbody>

@@ -141,15 +141,29 @@ def test_distance_producers_and_cell_area_are_the_only_things_dropped() -> None:
     )
     assert dropped == [
         "grid_area_sqkm",
+        # One card per idea: computed, not listed (the four simple averages and the
+        # two stop-source access cards).
+        "mean_daily_living",
+        "mean_nh_intersection_density",
+        "mean_nh_pop_density",
+        "mean_walkability",
+        "sp_access_pt_gtfs_any_score",
+        "sp_access_pt_osm_any_score",
+        "sp_distance_bar_m",
+        "sp_distance_cafe_m",
         "sp_distance_convenience_m",
+        "sp_distance_fast_food_m",
+        "sp_distance_food_court_m",
         "sp_distance_fresh_food_market_m",
         "sp_distance_large_public_green_space_m",
         "sp_distance_pt_gtfs_any_m",
         "sp_distance_pt_gtfs_freq_20_m",
         "sp_distance_pt_gtfs_freq_30_m",
         "sp_distance_pt_osm_any_m",
+        "sp_distance_pub_m",
         "sp_distance_public_open_space_any_m",
         "sp_distance_public_open_space_large_m",
+        "sp_distance_restaurant_m",
     ]
 
 

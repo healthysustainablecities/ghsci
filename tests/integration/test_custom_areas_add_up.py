@@ -32,7 +32,7 @@ sample points and the rest come from the real chain; ``GreennessLoader`` and
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -77,6 +77,7 @@ from ghsci.orchestration import Orchestrator, resolve_apply_args
 from ghsci.orchestration.resolver.apply_provisioning import provision_apply
 from ghsci.settings import CRSReference, RegionFromWKT, StreetNetworkConfig
 from ghsci.settings.custom_areas import CustomAreasConfig
+from ghsci.settings.indicators import IndicatorSettings
 from ghsci.spatial.geo import reproject_many
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
@@ -153,8 +154,6 @@ ACCESS = "pop_pct_access_500m_convenience_score"
 SLUGS = (
     "region_population",
     "area_population",
-    f"dest_count_{CATEGORY}",
-    f"area_dest_count_{CATEGORY}",
     "intersection_count",
     "area_intersection_count",
     ACCESS,
@@ -171,8 +170,6 @@ class City:
     area_population: dict[Any, float]
     region_access: float
     area_access: dict[Any, float]
-    region_dest_count: float
-    area_dest_count: dict[Any, float]
     whole_cell_population: float
     """Σ people over every grid cell that touches the region, from the geometry."""
     share_bases: set[str | None]
@@ -277,12 +274,12 @@ def _write_streets(path: Path) -> None:
             writer.add_way(Way(id=street, nodes=nodes, tags={"highway": "residential"}))
 
 
-def _write_areas(path: Path) -> None:
+def _write_areas(path: Path, areas: Sequence[Polygon] = tuple(TILES)) -> None:
     """A GeoPackage: its WKB keeps every coordinate's bits, where GeoJSON's 15
     significant digits move a shared vertex off the point placed on it."""
     gpd.GeoDataFrame(
-        {"name": [f"Tile {k}" for k in range(len(TILES))]},
-        geometry=TILES,
+        {"name": [f"Tile {k}" for k in range(len(areas))]},
+        geometry=list(areas),
         crs="EPSG:4326",
     ).to_file(path, driver="GPKG")
 
@@ -308,9 +305,10 @@ def _destinations(cells: list[Any]) -> list[tuple[float, float]]:
     return SHARED_POINTS + [(float(x), float(y)) for x, y, *_ in corners] + scattered
 
 
-def _shops_loader() -> type:
-    """Convenience stores at exact coordinates, in place of ``PoiLoader``. Registered
-    on call, so only inside ``isolate_loaders``."""
+def _shops_loader(categories: Sequence[str] = (CATEGORY,)) -> type:
+    """Shops at exact coordinates, in place of ``PoiLoader``, of ``categories`` in
+    turn (convenience stores only, by default). Registered on call, so only inside
+    ``isolate_loaders``."""
 
     @source_loader(
         provider="derived",
@@ -340,7 +338,9 @@ def _shops_loader() -> type:
                             shapely.Point(x, y), hex=True
                         ).upper(),
                         source_record_ref=f"shop:{index}",
-                        attributes_json={"category_id": CATEGORY},
+                        attributes_json={
+                            "category_id": categories[index % len(categories)]
+                        },
                         valid_from=datetime.now(UTC),
                     )
                     for index, (x, y) in enumerate(_destinations(cells))
@@ -348,6 +348,43 @@ def _shops_loader() -> type:
             )
 
     return Shops
+
+
+def _stops_loader(stops: Sequence[tuple[float, float]]) -> type:
+    """Timetabled stops at exact coordinates, in place of ``GtfsLoader`` (no feed to
+    read). Registered on call, so only inside ``isolate_loaders``."""
+
+    @source_loader(
+        provider="derived",
+        integration_role="gtfs",
+        upstream_loaders=["region"],
+        transformation_steps=["derive"],
+        standardized_contract="gtfs_v1",
+        produces_feature_types=["pt_stop"],
+    )
+    class Stops:
+        def derive(
+            self, ctx: LoaderContext, upstreams: dict[str, Any]
+        ) -> CuratedWriteBatch:
+            return CuratedWriteBatch(
+                features=[
+                    FeatureWrite(
+                        feature_type_id=ctx.params["feature_type_id"],
+                        type_slug="pt_stop",
+                        source_id=ctx.source_id,
+                        ingestion_run_id=ctx.ingestion_run_id,
+                        geometry_wkb_hex=shapely.to_wkb(
+                            shapely.Point(x, y), hex=True
+                        ).upper(),
+                        source_record_ref=f"stop:{index}",
+                        attributes_json={"headway_min": 10.0},
+                        valid_from=datetime.now(UTC),
+                    )
+                    for index, (x, y) in enumerate(stops)
+                ]
+            )
+
+    return Stops
 
 
 def _closure(*slugs: str) -> list[str]:
@@ -366,11 +403,28 @@ def _closure(*slugs: str) -> list[str]:
     return [slug for slug in catalog_execution_order() if slug in needed]
 
 
-def _compute(backend: Any, tmp: Path, methodology: str) -> City:
-    pop, streets, areas = tmp / "pop.tif", tmp / "city.osm.pbf", tmp / "areas.gpkg"
+def run_city(
+    backend: Any,
+    tmp: Path,
+    methodology: str,
+    *,
+    slugs: Sequence[str] = SLUGS,
+    areas: Sequence[Polygon] = tuple(TILES),
+    categories: Sequence[str] = (CATEGORY,),
+    indicator_overrides: dict[str, dict[str, Any]] | None = None,
+    stops: Sequence[tuple[float, float]] = (),
+) -> tuple[Any, dict[str, Any], str]:
+    """Run the tiled city's chain for ``slugs`` and what they read: the project
+    backend, its current result sets by slug and the network mode. ``stops``: GTFS
+    stops at those coordinates (none by default)."""
+    pop, streets, areas_path = (
+        tmp / "pop.tif",
+        tmp / "city.osm.pbf",
+        tmp / "areas.gpkg",
+    )
     _write_population(pop)
     _write_streets(streets)
-    _write_areas(areas)
+    _write_areas(areas_path, areas)
     project_id = ProjectId(uuid4())
     config = make_project_config(
         codename=f"tiled-{str(project_id)[-12:]}",
@@ -380,7 +434,8 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
             params={"source_path": str(pop), "validate_as_cog": False}
         ),
         osm=make_osm_source(params={"source_path": str(streets)}),
-        custom_areas=CustomAreasConfig(path=str(areas)),
+        custom_areas=CustomAreasConfig(path=str(areas_path)),
+        indicators=IndicatorSettings(overrides=indicator_overrides or {}),
         methodology=methodology,
         street_network=StreetNetworkConfig(intersection_count_tolerance_m=None),
     )
@@ -396,7 +451,7 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
     with project.unit_of_work():
         provision_apply(config, project)
     resolved = resolve_apply_args(config, project)
-    shops_loader = _shops_loader()
+    shops_loader = _shops_loader(categories)
     online = {
         "ndvi_year",
         "greenness",
@@ -416,8 +471,17 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
         if role not in online
     }
     params["poi"] = {"feature_type_id": params["poi"]["feature_type_id"]}
-    slugs = _closure(*SLUGS)
-    overrides = indicator_params_by_slug(config, slugs)
+    sources = {
+        role: source for role, source in resolved.sources.items() if role not in online
+    }
+    if stops:
+        loaders.append(_stops_loader(stops))
+        params["gtfs"] = {
+            "feature_type_id": str(project.feature_type.get_by_slug("pt_stop").id)
+        }
+        sources["gtfs"] = sources["poi"]
+    run_slugs = _closure(*slugs)
+    overrides = indicator_params_by_slug(config, run_slugs)
     try:
         run = Orchestrator(
             global_backend=plane_progress(plane, project_id),
@@ -428,13 +492,9 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
             artifact_dir=tmp / "artifacts",
             code_version="test",
             loader_classes=loaders,
-            indicator_slugs=slugs,
+            indicator_slugs=run_slugs,
             params_by_slug=overrides,
-            sources={
-                role: source
-                for role, source in resolved.sources.items()
-                if role not in online
-            },
+            sources=sources,
             params_by_role=params,
             network_mode=resolved.network_mode,
             methodology=methodology,
@@ -446,6 +506,11 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
     current = project.indicator_result.current_succeeded_sets_by_slug(
         network_mode=resolved.network_mode
     )
+    return project, current, resolved.network_mode
+
+
+def _compute(backend: Any, tmp: Path, methodology: str) -> City:
+    project, current, _ = run_city(backend, tmp, methodology)
 
     def values(slug: str) -> dict[Any, float]:
         return dict(project.indicator_result.list_values_for_set(current[slug].id))
@@ -500,8 +565,6 @@ def _compute(backend: Any, tmp: Path, methodology: str) -> City:
         area_population=values("area_population"),
         region_access=one(ACCESS),
         area_access=values(f"area_{ACCESS}"),
-        region_dest_count=one(f"dest_count_{CATEGORY}"),
-        area_dest_count=values(f"area_dest_count_{CATEGORY}"),
         whole_cell_population=math.fsum(
             people[cell.id] for cell, hit in zip(cells, touching, strict=True) if hit
         ),
@@ -609,16 +672,6 @@ def test_the_regions_access_is_the_areas_people_weighted_mean(
         people.values()
     )
     assert _relative_gap(mean, figures.region_access) <= REL_TOL
-
-
-def test_the_areas_destinations_add_up_to_the_regions_exactly(
-    city: tuple[str, City],
-) -> None:
-    """Under every methodology: a destination on an edge shared by areas counts in
-    one of them (ADR 0021)."""
-    _, figures = city
-    assert figures.region_dest_count > len(SHARED_POINTS)
-    assert sum(figures.area_dest_count.values()) == figures.region_dest_count
 
 
 def test_the_areas_intersections_add_up_to_the_regions_exactly(

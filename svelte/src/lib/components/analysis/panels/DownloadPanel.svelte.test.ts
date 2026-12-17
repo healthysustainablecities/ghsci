@@ -158,3 +158,70 @@ test('a run that leaves the report out keeps the note but offers no update', asy
 		.element(screen.getByRole('button', { name: 'Update report' }))
 		.not.toBeInTheDocument();
 });
+
+test("legacy GHSCI's three tables, each as GeoParquet or GeoPackage", async () => {
+	const screen = await render(DownloadPanel, { workspace });
+	const link = screen.getByRole('link', { name: 'Download Sample points as GeoPackage' });
+	await expect
+		.element(link)
+		.toHaveAttribute(
+			'href',
+			'/api/v1/projects/p1/exports/legacy/indicators_sample_points?format=gpkg'
+		);
+	await expect
+		.element(screen.getByRole('link', { name: 'Download Grid cells as GeoParquet' }))
+		.toHaveAttribute(
+			'href',
+			'/api/v1/projects/p1/exports/legacy/indicators_grid?format=geoparquet'
+		);
+	await expect
+		.element(screen.getByRole('link', { name: 'Download City as GeoPackage' }))
+		.toBeVisible();
+});
+
+test('a refused legacy table shows the reason next to it', async () => {
+	vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+		new Response(
+			JSON.stringify({
+				status: 409,
+				title: 'Precondition failed',
+				detail: 'no per-point results: run the analysis again'
+			}),
+			{ status: 409, headers: { 'content-type': 'application/problem+json' } }
+		)
+	);
+	const screen = await render(DownloadPanel, { workspace });
+
+	await screen.getByRole('link', { name: 'Download Sample points as GeoPackage' }).click();
+
+	await expect
+		.element(screen.getByRole('alert'))
+		.toHaveTextContent('no per-point results: run the analysis again');
+	vi.restoreAllMocks();
+});
+
+test("a legacy table is saved under the server's file name", async () => {
+	vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+		new Response(new Blob(['x']), {
+			status: 200,
+			headers: { 'content-disposition': 'attachment; filename="indicators_grid.gpkg"' }
+		})
+	);
+	const saved: string[] = [];
+	vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+		this: HTMLAnchorElement
+	) {
+		if (this.href.startsWith('blob:')) saved.push(this.download);
+	});
+	const screen = await render(DownloadPanel, { workspace });
+
+	await screen.getByRole('link', { name: 'Download Grid cells as GeoPackage' }).click();
+
+	await vi.waitFor(() => expect(saved).toEqual(['indicators_grid.gpkg']));
+	expect(fetch).toHaveBeenCalledWith(
+		expect.stringContaining('/api/v1/projects/p1/exports/legacy/indicators_grid?format=gpkg'),
+		expect.anything()
+	);
+	await expect.element(screen.getByRole('alert')).not.toBeInTheDocument();
+	vi.restoreAllMocks();
+});

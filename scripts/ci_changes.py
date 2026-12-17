@@ -9,7 +9,8 @@ runs:
             app and prose.
 - frontend  the two frontend jobs: svelte/, the API contract its types are
             generated from, and the files outside svelte/ it reads (the build's
-            language list, the fixtures its unit tests import).
+            language list, the fixtures its unit tests import, the built-in
+            POI category list the map's colours are pinned to).
 - pipeline  the tests marked ``pipeline`` (pyproject.toml): the package's
             computation, not its delivery layer, the server edition, the shared
             test support, what installs it, and any test file carrying the mark.
@@ -27,7 +28,13 @@ _GATE = (".github/workflows/ci.yml", "scripts/ci_changes.py")
 
 _NOT_BACKEND = ("svelte/", "docs/")
 
-_FRONTEND = ("svelte/", "openapi.json", "src/ghsci/i18n/", "tests/fixtures/")
+_FRONTEND = (
+    "svelte/",
+    "openapi.json",
+    "src/ghsci/i18n/",
+    "src/ghsci/loaders/data/who_destinations.yaml",
+    "tests/fixtures/",
+)
 
 _PIPELINE = (
     "src/ghsci/",

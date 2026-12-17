@@ -197,9 +197,6 @@ def test_indicator_pipeline(
         sampled_peak_rss_bytes=max(samples),
         incremental_peak_rss_bytes=max(samples) - rss_start,
         memory_sample_interval_ms=10,
-        sample_grain_persistence_override=os.environ.get(
-            "GHSCI_PERSIST_SAMPLE_GRAIN", "0"
-        ),
         logical_result_counts=logical_counts,
         tasks={
             slug: task.performance_json.model_dump(mode="json")

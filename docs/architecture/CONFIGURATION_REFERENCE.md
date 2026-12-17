@@ -928,6 +928,14 @@ validation error rather than a silently ignored one.
 | `threshold_m` | `int` | `500` | The access threshold. |
 | `slope` | `float` | `5.0` | Steepness of the logistic decay; `soft_threshold` only. |
 
+### `GridDistanceParams` — 16 slugs (`grid_distance_*_m`)
+
+`src/ghsci/indicators/builtins/_params.py`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `accessibility_distance_m` | `float > 0` | `1500.0` | The search horizon of the walking distance per grid square. A square whose search reaches no destination within it has no value, never a zero. Shared with the destination's grid access score (`pct_access_500m_*_score`), whose search it reads: an override on either is seeded into the other, and two different overrides are refused. It is also the largest threshold an access view can ask for. |
+
 ### `IntersectionCountParams` — 2 slugs (`intersection_count`, `grid_intersection_count`)
 
 `src/ghsci/indicators/builtins/city_profile.py`. The two intersection densities

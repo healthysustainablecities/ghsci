@@ -95,7 +95,6 @@ from ghsci.indicators.builtins._spatial_ops import (
 )
 from ghsci.indicators.builtins.destinations import (
     ROUTED,
-    Access,
     Destination,
     distance_slug,
 )
@@ -916,10 +915,13 @@ def nearest_destination_field(
     destinations and run the search itself: on London, four of the five
     categories were routed twice, open-space entry points generated twice.
 
-    ``destination_rows`` is keyed by identity: the resolver shares one frozen
-    input object per feature type across the phase, as ``routing_prep`` relies
-    on too. The methodology enters by version, like the other shared routing
-    artifacts, because one run has exactly one."""
+    ``destination_rows`` is keyed by the identity of its ROWS: the resolver shares
+    one frozen input object per feature type across the phase, as ``routing_prep``
+    relies on too, but every producer filters it into a fresh list
+    (``destination_rows``), whose own ``id`` is a new one per call — keyed on it,
+    two producers alive at once each ran the search. The methodology enters by
+    version, like the other shared routing artifacts, because one run has exactly
+    one."""
 
     def compute() -> DestinationField:
         stats: dict[str, int] = {}
@@ -950,7 +952,7 @@ def nearest_destination_field(
         return compute()
     key = (
         network_key,
-        id(destination_rows),
+        tuple(map(id, destination_rows)),
         destination,
         float(max_distance_m),
         getattr(policy, "version", None),
@@ -996,7 +998,7 @@ def _build_distance(dest: Destination) -> tuple[dict[str, Any], KernelBody]:
 
     kwargs = dict(
         slug=distance_slug(dest.key),
-        name=f"Distance to nearest {cast(Access, dest.access).phrase}",
+        name=f"Distance to nearest {dest.access.phrase}",
         description=(
             f"Per-sample-point network distance (m) to the nearest "
             f"{dest.criterion or dest.type_slug!r} destination, via bounded "

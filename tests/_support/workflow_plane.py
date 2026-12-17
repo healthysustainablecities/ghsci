@@ -192,6 +192,7 @@ def publish_data_preparation(
     *,
     workflow_status: str = "succeeded",
     config_snapshot_id: str | None = None,
+    generation: int = 1,
 ) -> str:
     """A data-preparation output published for ``project_id`` (current in
     ``project_phase_state``), under a workflow left in ``workflow_status`` that
@@ -246,7 +247,7 @@ def publish_data_preparation(
             scenario_key="",
             phase_key="data_preparation",
             phase_version=1,
-            generation=1,
+            generation=generation,
             phase_run_id=phase.id,
             input_fingerprint="fp",
             created_at=NOW,

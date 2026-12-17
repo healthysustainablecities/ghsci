@@ -467,7 +467,7 @@ def _tile_cache_key(
     be minted from a version that has been validated, or an arbitrary ``?v=``
     would mint an arbitrary key and churn the cache at will.
     """
-    identity = f"mvt-v2:{project_id}:{generation.version}:{type_slug}:{z}:{x}:{y}"
+    identity = f"mvt-v3:{project_id}:{generation.version}:{type_slug}:{z}:{x}:{y}"
     return hashlib.sha256(identity.encode()).hexdigest()
 
 

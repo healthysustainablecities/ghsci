@@ -54,6 +54,13 @@ _log = logging.getLogger("ghsci.api.layers")
 DEFAULT_FEATURE_CAP = 50_000
 
 
+class PoiCategory(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    label: str
+
+
 class LayerManifestEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -95,6 +102,10 @@ class LayerManifestEntry(BaseModel):
     value raster the layer shows, present only once its file is written. It names
     the file, so the answer can be kept for good (ADR 0027)."""
     value_unit: ValueUnit | None = None
+    categories: list[PoiCategory] | None = None
+    """For the ``poi`` layer: the distinct categories of THIS project's POI features
+    (an operator may supply their own category file), sorted by label. Drives the
+    layer's colour-by-category and show/hide checklist. No counts, by design."""
 
 
 class LastRun(BaseModel):
@@ -388,6 +399,19 @@ def resolve_transport(style: LayerStyle, count: int) -> TransportHint:
     return style.transport_hint
 
 
+def _poi_categories(project_backend: ProjectBackend) -> list[PoiCategory]:
+    found = {
+        (str(a["category_id"]), str(a.get("category_label") or a["category_id"]))
+        for row in project_backend.feature.list_current_features(
+            feature_type_slug="poi"
+        )
+        if (a := row.attributes_json).get("category_id")
+    }
+    return [
+        PoiCategory(id=i, label=n) for i, n in sorted(found, key=lambda t: (t[1], t[0]))
+    ]
+
+
 def build_layers_manifest(
     project_backend: ProjectBackend,
     *,
@@ -507,6 +531,7 @@ def build_layers_manifest(
                     else None
                 ),
                 value_unit=style.value_unit,
+                categories=_poi_categories(project_backend) if slug == "poi" else None,
             )
         )
     layers.sort(key=lambda entry: entry.z_index)

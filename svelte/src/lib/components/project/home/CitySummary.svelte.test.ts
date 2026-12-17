@@ -38,21 +38,13 @@ const CATALOG = [
 		'% with access'
 	),
 	metric(
-		'Access to public transport (mapped stops)',
-		'Access to destinations',
-		'pop_pct_access_500m_pt_osm_any_score',
-		'% with access'
-	),
-	metric(
 		'Daily living amenities nearby',
 		'Access to destinations',
 		'pop_daily',
 		'amenities nearby (0 to 3)'
 	),
 	metric('Dense enough for walking', 'Walkability', 'pop_dense', '% of people'),
-	metric('Walkability, simple average', 'Walkability', 'mean_walkability', 'relative score'),
 	metric('Population density', 'Density and street connectivity', 'pop_per_sqkm', 'people per km²'),
-	metric('Restaurants', 'Destinations', 'dest_count_restaurant', 'restaurants'),
 	metric('City area', 'City profile', 'region_area_sqkm', 'km²'),
 	metric('City population', 'City profile', 'region_population', 'people')
 ];
@@ -64,12 +56,9 @@ const TRANSIT = { p25: 63.15, p50: 86.45, p75: 91.4 };
 const FIGURES = [
 	{ slug: 'pop_conv', value: 64.89, reference: CONV },
 	{ slug: 'pop_pct_access_500m_pt_any_score', value: 77.12, reference: TRANSIT },
-	{ slug: 'pop_pct_access_500m_pt_osm_any_score', value: 77.12 },
 	{ slug: 'pop_daily', value: 2.07 },
 	{ slug: 'pop_dense', value: 65.16 },
-	{ slug: 'mean_walkability', value: -1.09 },
 	{ slug: 'pop_per_sqkm', value: 737 },
-	{ slug: 'dest_count_restaurant', value: 412 },
 	{ slug: 'region_area_sqkm', value: 260.65 },
 	{ slug: 'region_population', value: 192_013 }
 ];
@@ -85,9 +74,7 @@ test('the boxes follow the catalog, with public transport split out right after 
 		'Access to a convenience store',
 		'Daily living amenities nearby'
 	]);
-	// "Any" already counts the mapped stops; the card states the city's own facts;
-	// the unweighted twin of a per-person figure and the destination counts stay in
-	// Analysis.
+	// The card states the city's own facts;
 	expect(sections[1].tiles.map((tile) => tile.label)).toEqual(['Access to any public transport']);
 	expect(sections[2].tiles.map((tile) => tile.label)).toEqual(['Dense enough for walking']);
 	expect(citySections(CATALOG, [])).toEqual([]);
@@ -195,4 +182,14 @@ test('during the rest of a run the previous results show, marked as being update
 		.element(screen.getByRole('list', { name: 'Access to destinations' }).getByText('64.9%'))
 		.toBeVisible();
 	expect(document.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0);
+});
+
+test("a figure's own basis note, set by the project's methodology, wins over the catalog's", () => {
+	const mixed = 'The map and the city share use different points.';
+	const [access] = citySections(CATALOG, [
+		{ ...FIGURES[0], basis_note: mixed },
+		...FIGURES.slice(1)
+	]);
+	expect(access.tiles[0].basis).toBe(mixed);
+	expect(access.tiles[1].basis).toBe(BASIS);
 });

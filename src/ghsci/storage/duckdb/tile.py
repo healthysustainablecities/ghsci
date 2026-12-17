@@ -24,6 +24,7 @@ from typing import Any
 
 import duckdb
 
+from ghsci.spatial.layer_registry import TILE_ATTRIBUTES
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
 from ghsci.storage.duckdb._shared import quote_literal
 from ghsci.storage.duckdb.connection import _load_spatial
@@ -208,6 +209,7 @@ class DuckdbTileReader:
         # region, measured in production while archives were missing.
         from ghsci.spatial.pmtiles import MAX_DYNAMIC_TILE_FEATURES
 
+        extra = TILE_ATTRIBUTES.get(type_slug, ())
         sql = (
             "WITH tile AS (SELECT ST_TileEnvelope(?, ?, ?) AS g3857), "
             "bounds AS (SELECT ST_Extent(g3857) AS b FROM tile), "
@@ -216,8 +218,12 @@ class DuckdbTileReader:
             "           ST_Transform(f.geometry, ?, 'EPSG:3857',"
             "                        always_xy := true),"
             "           (SELECT b FROM bounds), ?, ?, true) AS mvtgeom,"
-            "         f.id::VARCHAR AS id, f.name AS name "
-            "  FROM curated.feature f "
+            "         f.id::VARCHAR AS id, f.name AS name"
+            + "".join(
+                f", json_extract_string(f.attributes_json, '$.{k}') AS {k}"
+                for k in extra
+            )
+            + "  FROM curated.feature f "
             "  WHERE f.is_current = TRUE AND f.type_slug = ? "
             "    AND ST_Intersects("
             "          f.geometry,"
@@ -228,7 +234,9 @@ class DuckdbTileReader:
             # of the region and call it a map.
             f"  ORDER BY hash(f.id) LIMIT {MAX_DYNAMIC_TILE_FEATURES}"
             ") "
-            "SELECT ST_AsMVT({geom: mvtgeom, id: id, name: name}, ?, ?, 'geom') "
+            "SELECT ST_AsMVT({geom: mvtgeom, id: id, name: name"
+            + "".join(f", {k}: {k}" for k in extra)
+            + "}, ?, ?, 'geom') "
             "AS tile, COUNT(*) AS nfeat FROM src WHERE mvtgeom IS NOT NULL"
         )
         params: list[Any] = [

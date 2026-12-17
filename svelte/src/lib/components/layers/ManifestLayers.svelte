@@ -11,13 +11,20 @@
 	import GeoJsonLayer from './GeoJsonLayer.svelte';
 	import MvtLayer from './MvtLayer.svelte';
 	import RasterInputLayer from './RasterInputLayer.svelte';
+	import { poiFilter } from './poiCategories';
 	import { topSurface, UNDER_VECTORS } from './surfaces';
 	import AoiLayer from '#lib/components/map/AoiLayer.svelte';
 	import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
 	import type { LayerManifestEntry } from '#lib/api/layers.js';
 	import type { SvelteMap } from 'svelte/reactivity';
 
-	type VisibleLayer = LayerManifestEntry & { visible: boolean; shownAt?: number };
+	type VisibleLayer = LayerManifestEntry & {
+		visible: boolean;
+		shownAt?: number;
+		hiddenCategories?: string[];
+	};
+	const hiddenFilter = (layer: VisibleLayer) =>
+		poiFilter(new Set(layer.hiddenCategories)) ?? undefined;
 
 	let {
 		projectId,
@@ -65,9 +72,9 @@
 			/>
 		{:else if layer.transport === 'geojson'}
 			<!-- Its URL, `geojson_url`, already names the generation. -->
-			<GeoJsonLayer {projectId} {layer} />
+			<GeoJsonLayer {projectId} {layer} filter={hiddenFilter(layer)} />
 		{:else if layer.transport === 'mvt'}
-			<MvtLayer {layer} {version} />
+			<MvtLayer {layer} {version} filter={hiddenFilter(layer)} />
 		{:else if layer.transport === 'raster' && layer.raster_url}
 			<!-- No `raster_url` until its file is written: nothing to draw yet. -->
 			<RasterInputLayer {layer} url={layer.raster_url} beforeId={UNDER_VECTORS} {hover} />

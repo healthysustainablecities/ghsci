@@ -37,7 +37,6 @@ from ghsci.indicators._ephemeral import (
     EPHEMERAL_LINEAGE_KEY,
     RunScopedEphemeralResults,
     is_ephemeral_spec,
-    persist_sample_grain_override,
 )
 from ghsci.indicators._input_fingerprint import (
     compute_input_fingerprint,
@@ -200,7 +199,6 @@ class IndicatorWorker:
         self._artifact_cache = (
             artifact_cache if artifact_cache is not None else RunScopedArtifactCache()
         )
-        self._persist_intermediates = persist_sample_grain_override()
         # Compute intermediates (sample-grain results) live here for the run
         # instead of on disk; the resolver reads the same store when a consumer
         # asks for one. Owned by the worker rather than the orchestrator
@@ -213,11 +211,6 @@ class IndicatorWorker:
             input_cache=input_cache,
             ephemeral_results=self._ephemeral,
         )
-
-    @property
-    def persist_intermediates(self) -> bool:
-        """Phase-frozen research override, shared with post-publication retention."""
-        return self._persist_intermediates
 
     def adopt_completed_result(
         self,
@@ -232,8 +225,8 @@ class IndicatorWorker:
         """Restore lazy values for a reused or resumed rowless result.
 
         No task transitions or result writes: the stored identity stays fixed.
-        Check the stored marker, not today's persistence override, because
-        enabling persistence does not give historical rowless sets any rows.
+        Check the stored marker, not the spec: the stored set's storage is
+        fixed by the run that wrote it.
         """
         if EPHEMERAL_LINEAGE_KEY not in (result.lineage_json or {}):
             return
@@ -368,9 +361,7 @@ class IndicatorWorker:
                 scenario_id=scenario_id,
                 network_mode=network_mode,
             )
-        ephemeral = is_ephemeral_spec(
-            spec, persist_intermediates=self._persist_intermediates
-        )
+        ephemeral = is_ephemeral_spec(spec)
         if existing is not None:
             stands = self._backend.grid_layers.holds(existing)
             if existing.status == "succeeded" and stands:

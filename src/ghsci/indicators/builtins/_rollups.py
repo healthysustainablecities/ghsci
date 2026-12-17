@@ -20,7 +20,7 @@ one, and so a metric family of its own).
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -34,7 +34,6 @@ from ghsci.indicators.builtins._kernels import aggregated_mean_passthrough
 from ghsci.indicators.builtins.composites import REFERENCE_FLAGS
 from ghsci.indicators.builtins.destinations import (
     ROUTED,
-    Access,
     access_share_slug,
     grid_access_slug,
 )
@@ -216,7 +215,7 @@ def _access_rollups() -> list[Rollup]:
     complete grid result is authored by ``grid_accessibility``; only the
     scientifically separate population-weighted regional view is a rollup.
     """
-    phrases = [(d.key, cast(Access, d.access).phrase) for d in ROUTED]
+    phrases = [(d.key, d.access.phrase) for d in ROUTED]
     return [
         Rollup(
             base_slug=grid_access_slug(key),
@@ -325,11 +324,6 @@ _OTHER: tuple[Rollup, ...] = (
     # ghsci slugs are unique across grains, so they are named like the weighted
     # figures (``pop_*``) with ``mean_`` for ``pop_``.
     Rollup(
-        publication=MetricLabel(
-            label="Neighbourhood population density, simple average",
-            summary="The plain average over the city's map squares, whether or not anyone lives there.",
-            unit_label="people per km²",
-        ),
         base_slug="local_nh_population_density",
         to_grain="region",
         slug="mean_nh_pop_density",
@@ -339,11 +333,6 @@ _OTHER: tuple[Rollup, ...] = (
         weighting="none",
     ),
     Rollup(
-        publication=MetricLabel(
-            label="Neighbourhood street connectivity, simple average",
-            summary="The plain average over the city's map squares, whether or not anyone lives there.",
-            unit_label="intersections per km²",
-        ),
         base_slug="local_nh_intersection_density",
         to_grain="region",
         slug="mean_nh_intersection_density",
@@ -353,11 +342,6 @@ _OTHER: tuple[Rollup, ...] = (
         weighting="none",
     ),
     Rollup(
-        publication=MetricLabel(
-            label="Daily living amenities nearby, simple average",
-            summary="The plain average over the city's map squares, whether or not anyone lives there.",
-            unit_label="amenities nearby (0 to 3)",
-        ),
         base_slug="local_daily_living",
         to_grain="region",
         slug="mean_daily_living",
@@ -368,11 +352,6 @@ _OTHER: tuple[Rollup, ...] = (
         weighting="none",
     ),
     Rollup(
-        publication=MetricLabel(
-            label="Walkability, simple average",
-            summary="The plain average over the city's map squares, whether or not anyone lives there.",
-            unit_label="relative score",
-        ),
         base_slug="local_walkability",
         to_grain="region",
         slug="mean_walkability",

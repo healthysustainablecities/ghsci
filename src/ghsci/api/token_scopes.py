@@ -42,6 +42,7 @@ _PROJECT = "/api/v1/projects/{project_id}"
 _PROJECTS_READ: Final[tuple[str, ...]] = (
     "/api/v1/projects",
     "/api/v1/projects/cards",
+    f"{_PROJECT}/access/{{key}}/view",
     f"{_PROJECT}/analysis/state",
     f"{_PROJECT}/area-summary",
     f"{_PROJECT}/assets",
@@ -50,6 +51,7 @@ _PROJECTS_READ: Final[tuple[str, ...]] = (
     f"{_PROJECT}/city-summary",
     f"{_PROJECT}/curated-integrity",
     f"{_PROJECT}/draft",
+    f"{_PROJECT}/exports/legacy/{{layer}}",
     f"{_PROJECT}/incidents",
     f"{_PROJECT}/indicator-results/{{result_set_id}}/export",
     f"{_PROJECT}/indicator-results/{{result_set_id}}/values",

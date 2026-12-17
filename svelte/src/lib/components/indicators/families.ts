@@ -1,16 +1,7 @@
 // One vocabulary groups the indicators everywhere: an indicator's catalog `category`
 // is its topic (backend `Topic`), and the server's `/catalog/enums` `topics` give each
 // topic's heading, in the reader's language, and its order. Only the icons live here.
-import {
-	Bus,
-	LayoutGrid,
-	MapPin,
-	Footprints,
-	Boxes,
-	Building2,
-	Store,
-	Trees
-} from '@lucide/svelte';
+import { Bus, LayoutGrid, MapPin, Footprints, Boxes, Building2, Trees } from '@lucide/svelte';
 import type { Component } from 'svelte';
 import * as m from '#lib/paraglide/messages.js';
 
@@ -40,7 +31,6 @@ const TOPIC_ICONS: Record<string, Component> = {
 	access: MapPin,
 	walkability: Footprints,
 	density: LayoutGrid,
-	destinations: Store,
 	city_profile: Building2,
 	green_space: Trees,
 	// Not a catalog topic: the Overview splits public transport out of `access`

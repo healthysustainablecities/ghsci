@@ -21,8 +21,7 @@ The catalog is organised one home per concept:
                                (``REFERENCE_FLAGS``)
 - ``city_profile``           — area, population, point counts (``PointCount``) and
                                ratios (``Ratio``) at grid and region grain: the
-                               legacy grid columns and city covariates, and the
-                               destination counts and densities
+                               legacy grid columns and city covariates
 - ``urban_heat``             — the heat vulnerability index, from ``UrbanHeatLoader``
 - ``green_space``            — green cover of grid cells and the region, from the
                                greenness loader's NDVI

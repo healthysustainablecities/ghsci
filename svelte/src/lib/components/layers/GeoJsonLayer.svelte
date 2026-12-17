@@ -12,7 +12,7 @@
 	// (the route's ETag, and the versioned URL's immutable `Cache-Control`) like any
 	// API call; a refusal reaches BaseMap as the source's error, which sends a 401
 	// to sign in.
-	import type { GeoJSONSource as MaplibreGeoJSONSource } from 'maplibre-gl';
+	import type { FilterSpecification, GeoJSONSource as MaplibreGeoJSONSource } from 'maplibre-gl';
 	import { browser } from '$app/env';
 	import { GeoJSONSource, FillLayer, LineLayer, CircleLayer } from 'svelte-maplibre-gl';
 	import { layersManifestQuery, type LayerManifestEntry } from '#lib/api/layers.js';
@@ -21,7 +21,11 @@
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
 
-	let { projectId, layer }: { projectId: string; layer: LayerManifestEntry } = $props();
+	let {
+		projectId,
+		layer,
+		filter
+	}: { projectId: string; layer: LayerManifestEntry; filter?: FilterSpecification } = $props();
 
 	// Skip the fetch while a SUBPROCESS holds the project DB — the geojson endpoint
 	// 409s for all of data preparation, so asking is guaranteed noise. Same reasoning
@@ -81,7 +85,7 @@
 		{:else if layer.render_as === 'line'}
 			<LineLayer id={`${layer.type_slug}:line`} paint={paint.line} />
 		{:else}
-			<CircleLayer id={`${layer.type_slug}:circle`} paint={paint.circle} />
+			<CircleLayer id={`${layer.type_slug}:circle`} paint={paint.circle} {filter} />
 		{/if}
 	</GeoJSONSource>
 {/if}

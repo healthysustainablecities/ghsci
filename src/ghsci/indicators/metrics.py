@@ -42,6 +42,7 @@ from ghsci.indicators._metric_labels import (
 )
 from ghsci.indicators.decorator import IndicatorDefinitionError, IndicatorSpec
 from ghsci.indicators.idl import IndicatorResultInput
+from ghsci.indicators.methodology import MethodologyPolicy
 from ghsci.indicators.registry import IndicatorRegistry, indicator_registry
 
 # Finest → coarsest. ``sample_point`` ⊂ ``grid_cell`` ⊂ ``region``.
@@ -256,18 +257,37 @@ def metric_publications(
     }
 
 
-def published_metrics() -> list[PublishedMetric]:
+def mixed_support(methodology: MethodologyPolicy | None) -> bool:
+    """Whether the methodology scores the grid from something other than the
+    representative point, so a distance map and the city share differ in support.
+
+    The one rule: the card's basis note says so, and the access views
+    (``access_views.views_available``) are off, exactly when this holds."""
+    return methodology is not None and (
+        methodology.grid_access_from_sample_points
+        or methodology.all_origin_grid
+        or methodology.max_snap_m is not None
+    )
+
+
+def published_metrics(
+    methodology: MethodologyPolicy | None = None,
+) -> list[PublishedMetric]:
     """The portal projection: metric families narrowed to :data:`PORTAL_GRAINS` and
     dressed in editorial copy.
 
     A family needs both a portal grain and a publication declaration. Its
     computation and storage policy do not depend on whether it is published.
 
+    Under a ``methodology`` whose grid access is not the representative-point score,
+    the city figure of a metric mapped as a distance says the two supports differ.
+
     Families opt into publication with one metadata owner. Unpublished research
     definitions remain computable without breaking the catalog endpoint."""
     specs = {s.slug: s for s in indicator_registry.all_specs()}
     owners = _publication_owners()
     topic_rank = {topic.value: rank for rank, topic in enumerate(Topic)}
+    mixed = mixed_support(methodology)
 
     published: list[PublishedMetric] = []
     for family in metric_families():
@@ -277,14 +297,17 @@ def published_metrics() -> list[PublishedMetric]:
         # One member a grain. A family can hold a second reading at a grain that only
         # its coarser members are formed from (a heat input on the index's squares,
         # beside its map on the cell's own pixels): the portal shows the one that
-        # declares the copy.
+        # declares the copy, else the one a coarser member is formed from (the access
+        # score the city share rolls up, not the walking distance beside it).
+        parents = {_aggregate_parent(specs[g.slug]) for g in family.grains}
         shown: dict[str, MetricGrainMember] = {}
-        for member in family.grains:
-            if member.grain in PORTAL_GRAINS and (
-                member.grain not in shown or member.slug == owner.slug
-            ):
-                shown[member.grain] = member
-        grains = list(shown.values())
+        for member in sorted(
+            family.grains,
+            key=lambda g: (g.slug != owner.slug, g.slug not in parents),
+        ):
+            if member.grain in PORTAL_GRAINS:
+                shown.setdefault(member.grain, member)
+        grains = sorted(shown.values(), key=lambda g: _GRAIN_ORDER[g.grain])
         if not grains:
             continue
         copy = cast(MetricLabel, owner.publication)
@@ -308,7 +331,14 @@ def published_metrics() -> list[PublishedMetric]:
                             if g.grain == "grid_cell"
                             else copy.unit_label
                         ),
-                        basis_note=BASIS_NOTES[_basis(specs[g.slug])],
+                        basis_note=BASIS_NOTES[
+                            "mixed_support"
+                            if mixed
+                            and g.grain == "region"
+                            and "grid_cell" in shown
+                            and specs[shown["grid_cell"].slug].unit == "m"
+                            else _basis(specs[g.slug])
+                        ],
                     )
                     for g in grains
                 ],
@@ -357,5 +387,6 @@ __all__ = [
     "indicator_progress",
     "metric_families",
     "metric_publications",
+    "mixed_support",
     "published_metrics",
 ]

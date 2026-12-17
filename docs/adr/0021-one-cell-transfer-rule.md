@@ -21,7 +21,7 @@ by several rules today, chosen measure by measure:
 | `region_population`, regional `pop_*` under `legacy_v4_16` (the default) | every cell that touches the region, with all its people |
 | the same under `legacy_v0` / `v1` | the share of the cell's people inside the region, measured on the source pixels (`population_shares`) |
 | `area_population`, `area_pop_*` | the planar share of the cell's *area* inside the area, network CRS |
-| `grid_dest_count_*` | `intersects` per cell: a point on a shared edge counts in both cells |
+| `grid_dest_count_*` (retired 2026-12) | `intersects` per cell: a point on a shared edge counts in both cells |
 | `intersection_count` under legacy | sum of whole touching cells' counts |
 | heat population density | the cell's centroid picks the 1 km square |
 
@@ -98,7 +98,7 @@ population-weighted centroid (ONS best-fit, LODES).
    reason for the width: two neighbours digitised a few metres apart along a
    shared edge leave a strip that thin however long the edge, so they still tile; a
    nested area is as wide as itself, whatever its size beside the file, so it overlaps.
-   Sample-point averages (`area_pct_access_500m_*`, `area_local_*`) are the exception: a
+   Sample-point averages (`area_local_*`) are the exception: a
    mean is not a count, so `_points_in_areas` keeps a sample point on a shared edge in
    every area that `covers` it, in any file, and `area_sample_point_count` is that same
    set.

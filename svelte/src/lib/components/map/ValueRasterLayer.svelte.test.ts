@@ -3,12 +3,14 @@ import { SvelteMap } from 'svelte/reactivity';
 import { render } from 'vitest-browser-svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
+const mapContext = vi.hoisted(() => ({ map: null as unknown }));
+
 vi.mock('svelte-maplibre-gl', async () => {
 	const stub = (await import('#lib/test/MapLayerStub.svelte')).default;
 	return {
 		RasterDEMTileSource: stub,
 		ColorReliefLayer: stub,
-		getMapContext: () => ({ map: null })
+		getMapContext: () => mapContext
 	};
 });
 
@@ -18,6 +20,7 @@ import {
 	classRunStops,
 	codeOf,
 	type RasterTileJson,
+	thresholdStops,
 	tilePixel,
 	valueOf
 } from '#lib/map/valueRaster.js';
@@ -76,7 +79,10 @@ beforeEach(() => {
 		});
 	});
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+	vi.restoreAllMocks();
+	mapContext.map = null;
+});
 
 // A `$state` object: the harness spreads it onto the layer, so a test changes the
 // layer's props by assigning to it.
@@ -200,4 +206,30 @@ test('a hidden layer takes no hover', async () => {
 	await vi.waitFor(() => expect(relief()).not.toBeNull());
 	expect(propsOf(relief()).layout).toEqual({ visibility: 'none' });
 	expect(hover.size).toBe(0);
+});
+
+test('a threshold paints two runs only from the exact zoom, with no tile request', async () => {
+	let zoom = 9;
+	const listeners: (() => void)[] = [];
+	mapContext.map = {
+		getZoom: () => zoom,
+		on: (_event: string, listener: () => void) => listeners.push(listener),
+		off: () => {},
+		getSource: () => undefined,
+		once: () => {}
+	};
+	const applied: boolean[] = [];
+	mount({ threshold: 40, onThresholdApplied: (a: boolean) => applied.push(a) });
+	await vi.waitFor(() => expect(relief()).not.toBeNull());
+	const colour = () => propsOf(relief()).paint['color-relief-color'];
+	expect(colour()).toEqual(classRunStops(scale, tileJson('a')));
+	expect(applied.at(-1)).toBe(false);
+	const before = requests.length;
+	zoom = 10;
+	listeners.forEach((listener) => listener());
+	await vi.waitFor(() =>
+		expect(colour()).toEqual(thresholdStops(40, tileJson('a'), ['#111111', '#333333']))
+	);
+	expect(applied.at(-1)).toBe(true);
+	expect(requests.length).toBe(before);
 });

@@ -22,14 +22,13 @@ to X" is a registry row, not a declaration here.
 from __future__ import annotations
 
 import math
-from typing import Any, cast
+from typing import Any
 
-from ghsci.indicators._metric_labels import MetricLabel, Topic
+from ghsci.indicators._metric_labels import Topic
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.builtins.destinations import (
     ROUTED,
-    Access,
     Destination,
     distance_slug,
     score_slug,
@@ -104,16 +103,10 @@ def _build(dest: Destination) -> tuple[dict[str, Any], KernelBody]:
     """The ``indicator(...)`` kwargs + shared kernel body for one routed
     destination. The per-slug importable-attribute install is handled by
     ``register_from_table``."""
-    access = cast(Access, dest.access)
+    access = dest.access
     dependency_slug = distance_slug(dest.key)
     kwargs = dict(
         slug=score_slug(dest.key),
-        publication=MetricLabel(
-            label=access.label,
-            summary=access.summary,
-            unit_label="% with access",
-            grid_unit_label="access score (0–100)",
-        ),
         name=f"Sample-point access to {access.phrase}",
         description=(
             "Accessibility score computed from the upstream distance producer "

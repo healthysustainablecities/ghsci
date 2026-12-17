@@ -17,12 +17,18 @@ import bisect
 import csv
 import io
 import math
+import shutil
+import tempfile
 from operator import itemgetter
+from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict
+from starlette.background import BackgroundTask
+from starlette.responses import FileResponse
 
 from ghsci.api.attribution import credit_links, published_credits
 from ghsci.api.dependencies import get_control_plane, get_db_gate
@@ -30,7 +36,7 @@ from ghsci.api.downloads import file_response, geojson_file
 from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
 from ghsci.api.layers_service import choropleth_values
 from ghsci.api.maintenance_service import clear_indicator_results
-from ghsci.api.map_generation import resolve_current_map_generation
+from ghsci.api.map_generation import published_snapshot, resolve_current_map_generation
 from ghsci.api.openapi import content, problem_responses
 from ghsci.api.pagination import (
     InvalidCursorError,
@@ -48,6 +54,7 @@ from ghsci.distributions import class_totals, painted, percentile_sample
 from ghsci.indicators.methodology import recorded_methodology
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.spatial.layer_registry import LAYER_REGISTRY
+from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.grid_layers import result_set_values
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId, ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
@@ -78,7 +85,6 @@ def _reject_compute_intermediate(rs: Any) -> None:
     a guard for direct API use, not a path the UI takes.
     """
     from ghsci.indicators._ephemeral import EPHEMERAL_LINEAGE_KEY
-    from ghsci.storage.errors import NotFoundError
 
     grain = (rs.lineage_json or {}).get(EPHEMERAL_LINEAGE_KEY)
     if grain is None:
@@ -86,8 +92,8 @@ def _reject_compute_intermediate(rs: Any) -> None:
     raise NotFoundError(
         f"result_set {rs.id} ({rs.indicator_slug}) is a {grain} compute "
         "intermediate: it was computed and consumed in memory, and holds no "
-        "per-feature values to serve. Set GHSCI_PERSIST_SAMPLE_GRAIN=1 and "
-        "re-run to keep them."
+        "per-feature values to serve. Its run wrote them to the generation "
+        "snapshot's sample_point_results.parquet."
     )
 
 
@@ -517,6 +523,134 @@ async def export_indicator_result(
         return geojson_file(collection, f"{stem}.geojson")
 
     return await get_db_gate(request).run(_export, label="indicator-results:export")
+
+
+_LEGACY_MEDIA = {
+    "geoparquet": ("application/vnd.apache.parquet", "parquet"),
+    "gpkg": ("application/geopackage+sqlite3", "gpkg"),
+}
+
+
+@router.get(
+    "/{project_id}/exports/legacy/{layer}",
+    status_code=status.HTTP_200_OK,
+    response_class=FileResponse,
+    responses={
+        200: content(*(media for media, _ in _LEGACY_MEDIA.values()), binary=True),
+        **problem_responses(409),
+    },
+)
+async def export_legacy_layer(
+    project_id: UUID,
+    layer: str,
+    request: Request,
+    fmt: Annotated[Literal["geoparquet", "gpkg"], Query(alias="format")] = "geoparquet",
+) -> Response:
+    """One of legacy GHSCI's three output tables, ``indicators_region``,
+    ``indicators_grid`` or ``indicators_sample_points``, with legacy's column
+    names (``legacy_export.LEGACY_COLUMNS``), as GeoParquet or GeoPackage, from
+    the current published generation, under any methodology. The file names the
+    methodology and the software its results were computed with, as ``/export``
+    does: GeoParquet key-value metadata, the GeoPackage layer's description.
+
+    - 404 ``not_found`` for an unknown project or layer.
+    - 409 ``precondition_failed`` when the project has no published snapshot,
+      or (sample points) the snapshot has no per-point results: the reason is
+      the problem's ``detail``.
+    """
+    from ghsci.analytics.snapshots import (
+        SnapshotNotFoundError,
+        open_generation_snapshot,
+    )
+    from ghsci.api.legacy_export import (
+        LEGACY_COLUMNS,
+        layer_result_set,
+        missing_slugs,
+        per_point_unavailable,
+        write_legacy_layer,
+    )
+    from ghsci.launch.run_launcher import resolve_paths
+    from ghsci.settings.draft import project_config_from_stored_json
+
+    ensure_project_readable(request, project_id)
+    pid = ProjectId(project_id)
+    plane = get_control_plane(request)
+    project = plane.project_config.get_project(pid)  # 404
+    if layer not in LEGACY_COLUMNS:
+        raise NotFoundError("unknown legacy layer", context={"layer": layer})
+    published = published_snapshot(plane, pid)
+    try:
+        if published is None:
+            raise SnapshotNotFoundError("the project has no published analysis yet")
+        snapshot = open_generation_snapshot(
+            resolve_paths(request, pid).artifact_root, published[0].output.phase_run_id
+        )
+    except SnapshotNotFoundError as exc:
+        raise PreconditionFailedError(
+            f"no published snapshot to export: {exc}",
+            context={"project_id": str(project_id)},
+        ) from exc
+    config = project_config_from_stored_json(published[1].config_json)
+    if layer == "indicators_sample_points":
+        reason = per_point_unavailable(snapshot)
+        if reason is not None:
+            raise PreconditionFailedError(
+                f"no per-point results: {reason}",
+                context={"project_id": str(project_id)},
+            )
+    mode = config.street_network.profile
+    missing = await run_in_threadpool(missing_slugs, snapshot, layer, mode)
+    if missing:
+        raise PreconditionFailedError(
+            f"the published snapshot lacks {', '.join(missing)}, which this table "
+            "needs; run the analysis",
+            context={"project_id": str(project_id), "indicator_slugs": missing},
+        )
+    set_id = await run_in_threadpool(layer_result_set, snapshot, layer, mode)
+    if set_id is None:
+        raise PreconditionFailedError(
+            "the published snapshot holds none of this table's results; "
+            "run the analysis",
+            context={"project_id": str(project_id)},
+        )
+
+    def _identity() -> dict[str, Any]:
+        project_backend = open_project_backend_or_404(request, project_id)
+        rs = project_backend.indicator_result.get_result_set(
+            IndicatorResultSetId(UUID(set_id))
+        )
+        identity = _result_set_identity(rs)
+        return {
+            key: identity[key] for key in ("methodology", "code_version", "software")
+        }
+
+    identity = await get_db_gate(request).run(_identity, label="exports:legacy")
+    media_type, suffix = _LEGACY_MEDIA[fmt]
+    # a temporary directory per download, removed once the file is sent
+    directory = Path(tempfile.mkdtemp(prefix="ghsci-legacy-"))
+    path = directory / f"{layer}.{suffix}"
+    try:
+        await run_in_threadpool(
+            write_legacy_layer,
+            snapshot,
+            layer,
+            fmt=fmt,
+            output_path=path,
+            study_region=project.name,
+            country_code=config.country.code if config.country else None,
+            network_mode=mode,
+            round_distances=identity["methodology"].get("version") == "legacy_v4_16",
+            metadata=identity,
+        )
+    except BaseException:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
+    return FileResponse(
+        path,
+        media_type=media_type,
+        filename=f"{layer}.{suffix}",
+        background=BackgroundTask(shutil.rmtree, directory, ignore_errors=True),
+    )
 
 
 def _result_set_identity(rs: Any) -> dict[str, Any]:

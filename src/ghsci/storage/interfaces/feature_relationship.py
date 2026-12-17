@@ -171,6 +171,20 @@ class FeatureRelationshipRepository(Protocol):
         """
         ...
 
+    def current_parent_by_child(
+        self,
+        *,
+        relationship_kind: RelationshipKind,
+        child_type_slug: str,
+        parent_type_slug: str,
+    ) -> dict[FeatureId, FeatureId]:
+        """Each current ``child_type_slug`` feature's current baseline parent of
+        ``parent_type_slug`` (the lowest id if it has several), as bare ids.
+        Children without one are absent. Same predicate as
+        ``count_current_children_by_parent``, so a child mapped here is the one
+        that count credits to its parent."""
+        ...
+
     def list_relationships_by_kind(
         self,
         *,

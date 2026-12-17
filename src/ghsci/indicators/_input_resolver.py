@@ -290,6 +290,23 @@ def _keeps_null_weights(policy: MethodologyPolicy | None) -> bool:
     return policy is not None and policy.regional_mean_missing_cells == "count_weight"
 
 
+@dataclass(frozen=True)
+class PopulationWeighting:
+    """The members, people, shares and null rule of one population-weighted mean
+    (``InputResolver.population_weighting``), in the form
+    ``grouped_population_weighted_mean`` takes them."""
+
+    members: dict[Any, list[Any]]
+    weights: dict[Any, float | None]
+    multipliers: dict[Any, float | None] | None
+    """``None`` when no share applies (``population_border_cells="whole"``)."""
+    multiplier_key: str | None
+    keep_null_weights: bool
+    relationships: list[Any]
+    weight_key: str
+    weight_type: str
+
+
 class InputResolver:
     """Resolve declared inputs through repository ports. Stateless across calls
     except for the optional run-scoped read cache; the worker owns one per run.
@@ -1150,23 +1167,23 @@ class InputResolver:
             )
         return multiplier.attribute_key
 
-    def _weighted_mean(
+    def population_weighting(
         self,
-        values: Mapping[Any, float | None],
-        *,
         spec: IndicatorSpec,
         alias: str,
-        input_obj: IndicatorResultInput,
-        upstream_rs: Any,
+        *,
         child_type_slug: str,
         scenario_id: ScenarioId | None,
         policy: MethodologyPolicy | None,
-    ) -> _ResolvedInput:
-        """``{parent: population-weighted mean}`` of an upstream's ``values``, on the
-        baseline and under a scenario alike. The edges, the people and the fractions
-        are read once per run (``_cached``), whatever the number of averages."""
-        from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
+    ) -> PopulationWeighting:
+        """What the population-weighted mean of ``spec``'s input ``alias`` weighs by:
+        its members (containment edges), people, shares (none when the methodology
+        counts a border cell whole) and null rule. Read once per run (``_cached``).
 
+        The one reading of these rules, for the published rollups and the access views
+        alike, so a view at the published parameters is the stored figure."""
+        input_obj = spec.inputs[alias]
+        assert isinstance(input_obj, IndicatorResultInput)
         weight_key, weight_type = self._weight_source(spec, alias, input_obj)
         multiplier_key = self._multiplier_source(spec, alias, input_obj, policy=policy)
         parent_type_slug = input_obj.grouped_by
@@ -1182,27 +1199,63 @@ class InputResolver:
             parent_type_slug=parent_type_slug,
             scenario_id=scenario_id,
         )
-        members = self._cached(
-            ("members", child_type_slug, parent_type_slug, str(scenario_id)),
-            lambda: _members(relationships),
+        return PopulationWeighting(
+            members=self._cached(
+                ("members", child_type_slug, parent_type_slug, str(scenario_id)),
+                lambda: _members(relationships),
+            ),
+            weights=self._observed_values(
+                weight_key, weight_type, scenario_id, include_nulls=True
+            ),
+            multipliers=(
+                None
+                if multiplier_key is None
+                else self._feature_attribute_values(
+                    weight_type, multiplier_key, scenario_id
+                )
+            ),
+            multiplier_key=multiplier_key,
+            keep_null_weights=_keeps_null_weights(policy),
+            relationships=relationships,
+            weight_key=weight_key,
+            weight_type=weight_type,
         )
-        weights = self._observed_values(
-            weight_key, weight_type, scenario_id, include_nulls=True
+
+    def _weighted_mean(
+        self,
+        values: Mapping[Any, float | None],
+        *,
+        spec: IndicatorSpec,
+        alias: str,
+        input_obj: IndicatorResultInput,
+        upstream_rs: Any,
+        child_type_slug: str,
+        scenario_id: ScenarioId | None,
+        policy: MethodologyPolicy | None,
+    ) -> _ResolvedInput:
+        """``{parent: population-weighted mean}`` of an upstream's ``values``, on the
+        baseline and under a scenario alike."""
+        from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
+
+        weighting = self.population_weighting(
+            spec,
+            alias,
+            child_type_slug=child_type_slug,
+            scenario_id=scenario_id,
+            policy=policy,
         )
-        multipliers: dict[Any, float | None] | None = (
-            None
-            if multiplier_key is None
-            else self._feature_attribute_values(
-                weight_type, multiplier_key, scenario_id
-            )
-        )
+        weight_key, multiplier_key = weighting.weight_key, weighting.multiplier_key
+        weight_type, relationships = weighting.weight_type, weighting.relationships
+        weights, multipliers = weighting.weights, weighting.multipliers
+        parent_type_slug = input_obj.grouped_by
+        assert parent_type_slug is not None
         data = grouped_population_weighted_mean(
-            members,
+            weighting.members,
             values,
             weights,
             multipliers,
             multiplier_attribute_key=multiplier_key or "",
-            keep_null_weights=_keeps_null_weights(policy),
+            keep_null_weights=weighting.keep_null_weights,
         )
         if scenario_id is not None:
             return _ResolvedInput(
@@ -1507,4 +1560,9 @@ class InputResolver:
         )
 
 
-__all__ = ["InputResolver", "_ResolvedInput", "consumed_weight_aliases"]
+__all__ = [
+    "InputResolver",
+    "PopulationWeighting",
+    "_ResolvedInput",
+    "consumed_weight_aliases",
+]

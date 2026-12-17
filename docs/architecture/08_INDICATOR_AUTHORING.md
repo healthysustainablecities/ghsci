@@ -44,9 +44,10 @@ remain integration-test responsibilities.
   `"intermediate"` explicitly for numeric/integer values consumed inside the phase.
   Intermediates have durable result-set lineage but no stored value rows; consumers
   reconstruct historical rowless sets on demand. Portal visibility never decides
-  storage. `GHSCI_PERSIST_SAMPLE_GRAIN` is the retained research override; a worker
-  freezes it at construction for the phase. Enabling it does not backfill historical
-  rowless sets.
+  storage. A run writes the sample-grain values it holds to its generation
+  snapshot's `sample_point_results.parquet` (one `double` column per slug, joined to
+  the `sample_point` layer by `feature_id`); there is no switch that stores them as
+  rows.
 - `scientific_resources=("package:relative/path.yaml",)` declares bundled reference
   data read by the formula. Resource **bytes** enter both reuse identities; missing
   resources fail closed. No absolute or parent-relative paths are accepted. Normal

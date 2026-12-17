@@ -296,8 +296,9 @@ the driver.
 so each component contributes one term, and a term can move for exactly three
 reasons — the component's weighted mean moved, the sample-point mean it is
 measured against moved, or the spread it is divided by moved. `mu` and `sigma`
-live at sample-point grain, so this needed a run with
-`GHSCI_PERSIST_SAMPLE_GRAIN=1`. The reconstruction was checked against the
+live at sample-point grain, so this needed a run that kept the sample-point
+values (then a research switch that stored them as rows; since 2026-12-17 every
+run writes them to the snapshot's `sample_point_results.parquet`). The reconstruction was checked against the
 stored figure before anything was read into it: **+0.6260 against a stored
 0.626 (v0), +0.8198 against 0.8198 (v1)** — exact in both arms.
 

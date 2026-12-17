@@ -27,13 +27,10 @@ export type CitySection = { topic: string; label: string; tiles: CityTile[] };
 const CARD_FACTS = ['region_population', 'region_area_sqkm', 'pop_per_sqkm', 'intersection_count'];
 
 /** Topics with no box of their own on the Overview. */
-const OVERVIEW_SKIPS = ['city_profile', 'destinations'];
+const OVERVIEW_SKIPS = ['city_profile'];
 
-/** Public transport leaves `access` for a box of its own. Its mapped-stops share
- *  stays in Analysis: "any public transport" already counts mapped stops, and
- *  without a timetable feed the two are the same number. */
+/** Public transport leaves `access` for a box of its own. */
 const isTransit = (slug: string) => slug.includes('_pt_');
-const isMappedStopsOnly = (slug: string) => slug.includes('_pt_osm_');
 
 /** The catalog spells every share's unit with a leading '%' ("% with access",
  *  "% of people"); counts, densities and scores never do. */
@@ -49,7 +46,7 @@ function tile(metric: PublishedMetric, figure: CityFigure): CityTile {
 		value: figure.value,
 		unit: grain.unit_label,
 		grainLabel: grain.label,
-		basis: grain.basis_note,
+		basis: figure.basis_note ?? grain.basis_note,
 		share: isShare(grain.unit_label),
 		reference: figure.reference
 	};
@@ -77,10 +74,7 @@ export function cityFacts(
 }
 
 /** The result boxes, in catalog order with public transport after access.
- *  Left out: City profile (the card states it), the card's facts, the unweighted
- *  `mean_*` twins of the per-person figures, the mapped-stops share, and the
- *  destination figures (an inventory per category: Analysis maps the counts,
- *  Compare lists every whole-city figure). */
+ *  Left out: City profile (the card states it) and the card's facts. */
 export function citySections(
 	metrics: readonly PublishedMetric[],
 	figures: readonly CityFigure[]
@@ -88,7 +82,6 @@ export function citySections(
 	const sections = new Map<string, CitySection>();
 	for (const { topic, topicLabel, tile } of tiles(metrics, figures)) {
 		if (OVERVIEW_SKIPS.includes(topic) || CARD_FACTS.includes(tile.slug)) continue;
-		if (tile.slug.startsWith('mean_') || isMappedStopsOnly(tile.slug)) continue;
 		const transit = topic === 'access' && isTransit(tile.slug);
 		const key = transit ? 'public_transport' : topic;
 		if (transit && !sections.has('access')) {

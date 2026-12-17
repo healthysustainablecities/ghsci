@@ -167,8 +167,9 @@ class IndicatorSummary(BaseModel):
     ``error``, because "the endpoint refused, as designed" and "the endpoint
     failed" are the same 404 to the driver and opposite facts to a reader — and
     an invariant that treats the first as a failure would go red on every case
-    forever. Set ``GHSCI_PERSIST_SAMPLE_GRAIN=1`` to collect them anyway, which
-    is how a sweep proves bit-identity across the intermediate chain itself."""
+    forever. Their values are in the generation snapshot's
+    ``sample_point_results.parquet``, which is where bit-identity across the
+    intermediate chain is checked (``tests/e2e/test_reference_project_layout_parity``)."""
     error: str | None = None
 
 

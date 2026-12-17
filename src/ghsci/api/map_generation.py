@@ -79,7 +79,7 @@ class MapGeneration:
         )
 
 
-def _published_snapshot(
+def published_snapshot(
     plane: SqliteControlPlane, project_id: Any
 ) -> tuple[CurrentPublication, ConfigSnapshot] | None:
     """The current data-preparation publication and the snapshot its workflow
@@ -108,7 +108,7 @@ def resolve_current_map_generation(
     The phase run id IS the artifact directory key (``tiles/<phase_run_id>/``)
     on the workflow path. Never opens (or waits on) the per-project database.
     """
-    found = _published_snapshot(plane, project_id)
+    found = published_snapshot(plane, project_id)
     if found is None:
         return None
     published, snapshot = found
@@ -139,5 +139,6 @@ def generation_was_built(
 __all__ = [
     "MapGeneration",
     "generation_was_built",
+    "published_snapshot",
     "resolve_current_map_generation",
 ]

@@ -17,7 +17,7 @@ import pytest
 from ghsci.indicators import builtins  # noqa: F401  (side-effect: registers builtins)
 from ghsci.indicators._metric_labels import BASIS_NOTES
 from ghsci.indicators.builtins._rollups import ROLLUPS, _build
-from ghsci.indicators.metrics import _basis, published_metrics
+from ghsci.indicators.metrics import _basis, metric_families, published_metrics
 from ghsci.indicators.registry import indicator_registry
 
 pytestmark = pytest.mark.unit
@@ -55,20 +55,14 @@ def test_a_plain_mean_over_the_cities_squares_is_worded_as_one() -> None:
         "per_square",
         "per_cell",
         "per_km_square",
+        "mixed_support",
         "direct",
     }
 
 
-def test_they_are_published_with_their_own_copy_and_a_whole_city_figure_only() -> None:
-    published = {m.key: m for m in published_metrics()}
+def test_they_are_their_own_families_and_have_no_card() -> None:
+    published = {m.key for m in published_metrics()}
+    families = {f.key for f in metric_families()}
     for slug in PAIRS:
-        metric = published[slug]
-        assert [g.grain for g in metric.grains] == ["region"]
-        assert metric.grains[0].basis_note == BASIS_NOTES["per_square"]
-        # the weighted metric's label must tell the two apart in the picker
-        twin = next(
-            m
-            for m in published.values()
-            if PAIRS[slug][1] in {g.slug for g in m.grains}
-        )
-        assert metric.label != twin.label
+        assert slug in families
+        assert slug not in published

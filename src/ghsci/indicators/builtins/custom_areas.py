@@ -15,12 +15,12 @@ Four families, each a different formula under its own slug (all registered here)
 - ``area_pop_*``: the region's population-weighted rollups, ``Σ(v·P·share)/Σ(P·share)``
   through ``grouped_population_weighted_mean``, so every rule of ``_weights`` holds. A
   cell's people split across its areas; its value does not.
-- ``area_pct_access_500m_*`` and ``area_local_*``: the plain mean of the sample points
-  inside the area, legacy's ``point`` source. The access means are percentages.
+- ``area_local_*``: the plain mean of the sample points inside the area, legacy's
+  ``point`` source.
 - ``z_*``: the three walkability z-scores, the same weighted mean (``_Z_COMPONENTS``).
 - ``area_sqkm``, ``area_population``, ``area_grid_cell_count``,
-  ``area_sample_point_count``, ``area_intersection_count``, ``area_green_cover_pct``,
-  the nine destination counts (``_DEST_COUNTS``) and two ratios
+  ``area_sample_point_count``, ``area_intersection_count``, ``area_green_cover_pct``
+  and two ratios
   (``area_pop_per_sqkm``, ``area_intersections_per_sqkm``): the area's basics.
 
 Under ``population_border_cells == "share"`` the people share is the one the loader
@@ -30,7 +30,7 @@ quantities read ``cell_area_shares``). An area with none stored is an error. Und
 legacy's ``area_weighted``: legacy apportions an area's border cells even where it
 counts the region's whole.
 
-Destinations and intersections are counted by the file, under every methodology (ADR
+Intersections are counted by the file, under every methodology (ADR
 0021, ``_area_point_counts``). In a file whose areas do not overlap each point counts
 once, a point on an edge two areas share in one of them, drawn by a fixed-seed hash of
 its coordinates (``owned_counts``), so tiling areas add up to the region. In a file
@@ -43,7 +43,7 @@ edge in both areas.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, NamedTuple, cast
 
@@ -62,7 +62,6 @@ from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
 from ghsci.indicators.builtins._rollups import ROLLUPS, Rollup
 from ghsci.indicators.builtins._spatial_ops import (
     cell_polygons,
-    lattice_cell_bounds,
     methodology_field,
     network_crs,
     owned_counts,
@@ -72,22 +71,12 @@ from ghsci.indicators.builtins._spatial_ops import (
 )
 from ghsci.indicators.builtins.accessibility import _intersection_rule
 from ghsci.indicators.builtins.city_profile import (
-    _DESTINATION_POINTS,
     IntersectionCountParams,
     Ratio,
     _build_ratio,
-    _destination_points,
     _network_intersection_points,
 )
 from ghsci.indicators.builtins.composites import _Z_COMPONENTS, _ZComponent
-from ghsci.indicators.builtins.destinations import (
-    COUNTED,
-    ROUTED,
-    Access,
-    count_slug,
-    grid_access_slug,
-    score_slug,
-)
 from ghsci.indicators.builtins.green_space import _percent
 from ghsci.indicators.custom_area_terms import AreasShortfall
 from ghsci.indicators.decorator import indicator
@@ -99,7 +88,7 @@ from ghsci.indicators.idl import (
     IndicatorResultRow,
     ObservationInput,
 )
-from ghsci.indicators.methodology import resolve_methodology
+from ghsci.indicators.methodology import MethodologyPolicy, resolve_methodology
 from ghsci.loaders.builtins._custom_area_file import FILE_OVERLAPS_ATTRIBUTE
 from ghsci.loaders.builtins._custom_area_shares import (
     CELL_AREA_SHARES_ATTRIBUTE,
@@ -206,29 +195,40 @@ def _lineage(ctx: Any, *, kept_null_weights: bool) -> dict[str, Any]:
     return lineage
 
 
-def _read_cell_shares(
-    ctx: Any, inputs: dict[str, Any], *, basis: Literal["people", "area"] = "people"
-) -> dict[Any, dict[Any, Any]]:
+def area_cell_shares(
+    areas: Sequence[Any],
+    cells: Sequence[Any],
+    crs: str | None,
+    *,
+    basis: Literal["people", "area", "planar"],
+    exact_bounds: bool = False,
+) -> dict[Any, dict[Any, float]]:
     """``{area id: {cell id: share of the cell inside the area}}``, ``share > 0`` only,
     in id order, so a set of cells gives the same sums however its rows arrived.
 
-    Under ``population_border_cells == "share"`` an area's shares are the ones the
-    loader stored on it for ``basis`` (ADR 0021), kept for the cells in ``inputs``.
-    An area without them is refused. Every area under ``"whole"`` gets the planar share
-    in the network's metric CRS. Capped at 1, as legacy caps it: a cell inside the area
-    can come out a rounding error above, and the weight rules refuse that."""
-
-    def planar() -> dict[Any, dict[Any, Any]]:
-        crs = network_crs(inputs)
-        areas, cells = inputs["areas"], inputs["cells"]
-        if crs is None or not areas or not cells:
-            return {}
-        polygons = _area_polygons(inputs, crs)
+    ``people`` and ``area`` are the shares the loader stored on each area (ADR 0021),
+    kept for ``cells``; an area without them is refused. ``planar`` is the share of the
+    cell's area in ``crs`` (the network's metric CRS; ``exact_bounds``: the lattice
+    boxes of :func:`cell_polygons`). Capped at 1, as legacy caps it: a cell inside the
+    area can come out a rounding error above, and the weight rules refuse that."""
+    found: dict[Any, dict[Any, float]] = {}
+    if basis != "planar":
+        by_text = {str(cell.id): cell.id for cell in cells}
+        found = {
+            area.id: {
+                by_text[key]: min(1.0, share)
+                for key, share in sorted(_stored_shares(area, basis).items())
+                if key in by_text and share > 0
+            }
+            for area in areas
+        }
+    elif crs is not None and areas and cells:
+        polygons = _area_polygons({"areas": areas}, crs)
         footprints = cell_polygons(
-            cells,
+            list(cells),
             grid_cells_crs=_CURATED_CRS,
             network_crs=crs,
-            exact_bounds=lattice_cell_bounds(ctx),
+            exact_bounds=exact_bounds,
         )
         area_at, cell_at = STRtree(footprints).query(polygons, predicate="intersects")
         touching = footprints[cell_at]
@@ -242,33 +242,107 @@ def _read_cell_shares(
             for a, c, share in zip(area_at, cell_at, shares, strict=True)
             if share > 0
         )
-        found: dict[Any, dict[Any, Any]] = {}
         for _, _, a, c, share in pairs:
             found.setdefault(areas[a].id, {})[cells[c].id] = share
-        return found
+    return dict(sorted(found.items(), key=lambda item: str(item[0])))
 
-    def compute() -> dict[Any, dict[Any, Any]]:
-        if rule == "whole":
-            found = planar()
-        else:
-            by_text = {str(cell.id): cell.id for cell in inputs["cells"]}
-            found = {
-                area.id: {
-                    by_text[key]: min(1.0, share)
-                    for key, share in sorted(_stored_shares(area, basis).items())
-                    if key in by_text and share > 0
-                }
-                for area in inputs["areas"]
-            }
-        return dict(sorted(found.items(), key=lambda item: str(item[0])))
 
-    rule = methodology_field(ctx, "population_border_cells", "share")
+@dataclass(frozen=True)
+class AreaWeightingRules:
+    """How a methodology has the areas weigh their cells: the one reading of
+    ``population_border_cells``, ``cell_bounds`` and ``regional_mean_missing_cells``
+    for the area kernels and the access views alike."""
+
+    planar: bool
+    """``population_border_cells == "whole"``: the planar share of each cell's area in
+    the network's CRS (legacy's ``area_weighted``), not the loader's stored shares."""
+    exact_bounds: bool
+    """``cell_bounds == "lattice"``: each cell's own lattice box (:func:`cell_polygons`)."""
+    keep_null_weights: bool
+    """``regional_mean_missing_cells == "count_weight"``: a cell without a value keeps
+    its people in the denominator."""
+
+    def cell_shares(
+        self,
+        areas: Sequence[Any],
+        cells: Sequence[Any],
+        network: Sequence[Any],
+        *,
+        basis: Literal["people", "area"] = "people",
+    ) -> dict[Any, dict[Any, float]]:
+        """:func:`area_cell_shares` of ``areas`` over ``cells`` by these rules;
+        ``network`` holds the network sentinel the planar share is measured in."""
+        return area_cell_shares(
+            areas,
+            cells,
+            network_crs({"network": network}) if self.planar else None,
+            basis="planar" if self.planar else basis,
+            exact_bounds=self.exact_bounds,
+        )
+
+
+def area_weighting_rules(methodology: MethodologyPolicy | None) -> AreaWeightingRules:
+    """The rules of ``methodology``; a rule it does not set (a kernel called without
+    one) is the GHSCI method's."""
+
+    def rule(field: str, default: str) -> Any:
+        # As ``methodology_field``: a kernel's test may hand a partial stand-in.
+        return getattr(methodology, field, default)
+
+    return AreaWeightingRules(
+        planar=rule("population_border_cells", "share") == "whole",
+        exact_bounds=rule("cell_bounds", "footprint") == "lattice",
+        keep_null_weights=rule("regional_mean_missing_cells", "leave_out")
+        == "count_weight",
+    )
+
+
+def area_weighted_means(
+    shares: Mapping[Any, Mapping[Any, float]],
+    values: Mapping[Any, float | None],
+    people: Mapping[Any, float | None],
+    *,
+    keep_null_weights: bool,
+    aggregate: Callable[..., Mapping[Any, Any]] = grouped_population_weighted_mean,
+) -> dict[Any, Any]:
+    """Each area's population-weighted ``aggregate`` of ``values``, weighted by its
+    cells' ``people`` times its own share of them. One group per call, because a cell's
+    share differs between its areas and the kernel takes one multiplier per child."""
+    found: dict[Any, Any] = {}
+    for area_id, area_shares in shares.items():
+        found.update(
+            aggregate(
+                {area_id: list(area_shares)},
+                values,
+                people,
+                area_shares,
+                multiplier_attribute_key=_SHARE,
+                keep_null_weights=keep_null_weights,
+            )
+        )
+    return found
+
+
+def _rules(ctx: Any) -> AreaWeightingRules:
+    return area_weighting_rules(getattr(ctx, "methodology", None))
+
+
+def _read_cell_shares(
+    ctx: Any, inputs: dict[str, Any], *, basis: Literal["people", "area"] = "people"
+) -> dict[Any, dict[Any, Any]]:
+    """:meth:`AreaWeightingRules.cell_shares` of the run's areas and cells, once per
+    phase."""
+    rules = _rules(ctx)
     return cast(
         dict[Any, dict[Any, Any]],
         _once(
             ctx,
-            f"custom_area_cells:{rule}" + ("" if rule == "whole" else f":{basis}"),
-            compute,
+            "custom_area_cells:whole"
+            if rules.planar
+            else f"custom_area_cells:share:{basis}",
+            lambda: rules.cell_shares(
+                inputs["areas"], inputs["cells"], inputs.get("network", ()), basis=basis
+            ),
         ),
     )
 
@@ -300,35 +374,23 @@ def _weighted_mean(
     ctx: IndicatorContext, inputs: dict[str, Any], params: Any
 ) -> Iterable[IndicatorResultRow]:
     """The region's rule for cells without a value (``regional_mean_missing_cells``)."""
-    return _weighted(
-        ctx,
-        inputs,
-        keep_null_weights=(
-            methodology_field(ctx, "regional_mean_missing_cells", "leave_out")
-            == "count_weight"
-        ),
-    )
+    return _weighted(ctx, inputs, keep_null_weights=_rules(ctx).keep_null_weights)
 
 
 def _weighted(
     ctx: IndicatorContext, inputs: dict[str, Any], *, keep_null_weights: bool
 ) -> Iterable[IndicatorResultRow]:
-    """One group per call, because a cell's share differs between its areas and the
-    shared kernel takes one multiplier per child."""
     lineage = _lineage(ctx, kept_null_weights=keep_null_weights)
-    for area_id, shares in _read_cell_shares(ctx, inputs, basis="people").items():
-        means = grouped_population_weighted_mean(
-            {area_id: list(shares)},
-            inputs["value"],
-            inputs["people"],
-            shares,
-            multiplier_attribute_key=_SHARE,
-            keep_null_weights=keep_null_weights,
+    means = area_weighted_means(
+        _read_cell_shares(ctx, inputs, basis="people"),
+        inputs["value"],
+        inputs["people"],
+        keep_null_weights=keep_null_weights,
+    )
+    for feature_id, value in means.items():
+        yield IndicatorResultRow(
+            feature_id=feature_id, value=value, lineage_json=dict(lineage)
         )
-        for feature_id, value in means.items():
-            yield IndicatorResultRow(
-                feature_id=feature_id, value=value, lineage_json=dict(lineage)
-            )
 
 
 #: The region's population-weighted rollups. The unweighted ``mean_*`` have no twin:
@@ -604,25 +666,7 @@ def _build_point_mean(row: _PointMean) -> tuple[dict[str, Any], KernelBody]:
     ), _point_mean_kernel(row.scale)
 
 
-_ACCESS_PHRASES = [
-    *((dest.key, cast(Access, dest.access).phrase) for dest in ROUTED),
-    ("pt_any", "public transport (any source)"),
-]
-
 _POINT_MEANS: tuple[_PointMean, ...] = (
-    *(
-        _PointMean(
-            base_slug=score_slug(key),
-            slug=area_slug(grid_access_slug(key)),
-            name=f"Sample points with access to {phrase}, per custom area",
-            category=Topic.ACCESS,
-            unit="percent_0_100",
-            valid_min=0.0,
-            valid_max=100.0,
-            scale=100.0,
-        )
-        for key, phrase in _ACCESS_PHRASES
-    ),
     *(
         _PointMean(
             base_slug=rollup.base_slug,
@@ -638,68 +682,6 @@ _POINT_MEANS: tuple[_PointMean, ...] = (
         if rollup.to_grain == "grid_cell"
     ),
 )
-
-
-class _DestCount(NamedTuple):
-    slug: str
-    name: str
-    region_slug: str
-    criterion: str
-
-
-_DEST_COUNTS: tuple[_DestCount, ...] = tuple(
-    _DestCount(
-        slug=area_slug(count_slug(dest.key)),
-        name=f"Destination count per custom area: {str(dest.count_noun).lower()}",
-        region_slug=count_slug(dest.key),
-        criterion=dest.criterion,
-    )
-    for dest in COUNTED
-)
-"""One row per counted destination, over the list the grid and region counts use."""
-
-
-def _dest_count_kernel(criterion: str) -> KernelBody:
-    def kernel(
-        ctx: IndicatorContext, inputs: dict[str, Any], params: Any
-    ) -> Iterable[IndicatorResultRow]:
-        crs = network_crs(inputs)
-        areas = inputs["areas"]
-        if crs is None or not areas:
-            return
-        points = _destination_points(inputs["destinations"], criterion, crs)
-        counts = _area_point_counts(inputs, points, crs)
-        for area, count in zip(areas, counts.tolist(), strict=True):
-            yield IndicatorResultRow(feature_id=area.id, value=count)
-
-    return kernel
-
-
-def _build_dest_count(row: _DestCount) -> tuple[dict[str, Any], KernelBody]:
-    return dict(
-        slug=row.slug,
-        name=row.name,
-        description=(
-            f"Number of {row.criterion!r} destinations in each custom area: each "
-            "point once; a point on an edge two areas share in one of them, by a "
-            "seeded draw — in a file whose areas overlap, in every area that touches "
-            "it."
-        ),
-        category=Topic.DESTINATIONS,
-        output_of=row.region_slug,
-        version="1",
-        computation_kind="direct",
-        result_grain="custom_area",
-        value_type="numeric",
-        unit="count",
-        valid_min=0.0,
-        aggregation_method="sum",
-        inputs={
-            "areas": _AREAS,
-            "network": _NETWORK,
-            "destinations": _DESTINATION_POINTS,
-        },
-    ), _dest_count_kernel(row.criterion)
 
 
 _AREA_RATIOS: tuple[Ratio, ...] = (
@@ -971,7 +953,6 @@ _REGISTERED = (
     *register_from_table(_Z_COMPONENTS, _build_z_weighted, module=__name__),
     *register_from_table(_POINT_MEANS, _build_point_mean, module=__name__),
     *register_from_table(_AREA_RATIOS, _build_ratio, module=__name__),
-    *register_from_table(_DEST_COUNTS, _build_dest_count, module=__name__),
 )
 
 
@@ -982,8 +963,12 @@ __all__ = [
     "AREA_POPULATION_SLUG",
     "AREA_TWINS",
     "AreaTotals",
+    "AreaWeightingRules",
+    "area_cell_shares",
     "area_slug",
     "area_totals",
+    "area_weighted_means",
+    "area_weighting_rules",
     "compute_area_grid_cell_count",
     "compute_area_intersection_count",
     "compute_area_population",

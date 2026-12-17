@@ -18,6 +18,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.indicator_service import IndicatorListItem
+from ghsci.api.vocabulary import localized_metrics
+from ghsci.i18n import BASE_LOCALE
 from ghsci.indicators.builtins.walkability_benchmark import load_25city_reference
 from ghsci.storage.ids import FeatureId
 
@@ -38,6 +40,11 @@ class CityFigure(BaseModel):
     slug: str
     value: float
     reference: CityReference | None = None
+    basis_note: str | None = None
+    """How the figure was formed, under the project's methodology: the catalog's
+    region note, which under a mixed-support methodology says the map and the
+    share use different points (``metrics.mixed_support``). None for a figure the
+    catalog does not publish."""
 
 
 class CitySummaryResponse(BaseModel):
@@ -102,11 +109,27 @@ def city_figures(
     values_for: Callable[[UUID], dict[FeatureId, float | None]],
     scope: set[FeatureId] | None,
     methodology: str | None = None,
+    locale: str = BASE_LOCALE,
 ) -> CitySummaryResponse:
     """The computed numeric region results, each at the region in ``scope``
-    (the analysis region; ``None`` = no scope recorded, every region counts).
-    A result with no finite value there is left out."""
+    (the analysis region; ``None`` = no scope recorded, every region counts),
+    with its basis note under ``methodology``, in ``locale``. A result with no
+    finite value there is left out."""
+    from ghsci.indicators.methodology import resolve_methodology
+    from ghsci.indicators.metrics import published_metrics
+
     access = load_25city_reference().access
+    notes = {
+        grain.slug: grain.basis_note
+        for metric in localized_metrics(
+            published_metrics(
+                resolve_methodology(methodology) if methodology else None
+            ),
+            locale,
+        )
+        for grain in metric.grains
+        if grain.grain == "region"
+    }
     figures: list[CityFigure] = []
     computed: list[datetime] = []
     for item in items:
@@ -128,6 +151,7 @@ def city_figures(
                     if reference
                     else None
                 ),
+                basis_note=notes.get(item.slug),
             )
         )
         if item.completed_at is not None:
