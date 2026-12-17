@@ -46,7 +46,7 @@ function tile(metric: PublishedMetric, figure: CityFigure): CityTile {
 		value: figure.value,
 		unit: grain.unit_label,
 		grainLabel: grain.label,
-		basis: grain.basis_note,
+		basis: figure.basis_note ?? grain.basis_note,
 		share: isShare(grain.unit_label),
 		reference: figure.reference
 	};

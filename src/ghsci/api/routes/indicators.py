@@ -32,6 +32,8 @@ from ghsci.api.project_db import (
     open_project_backend_or_404,
     project_db_locked,
 )
+from ghsci.api.vocabulary import LocaleDep
+from ghsci.i18n import BASE_LOCALE
 from ghsci.indicators.methodology import result_set_methodology
 from ghsci.indicators.metrics import published_metrics
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
@@ -83,6 +85,7 @@ async def get_city_summary(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
     request: Request,
+    locale: LocaleDep,
 ) -> CitySummaryResponse:
     """The city's whole-city figures: every published region result at the
     analysis region, with the 25-city reference the report draws it against
@@ -96,7 +99,7 @@ async def get_city_summary(
     def _build() -> CitySummaryResponse:
         backend = open_project_backend_or_404(request, project_id)
         scope = reporting_scope_feature_ids(backend, "region")
-        return _city_summary(request, repo, project_id, backend, scope)
+        return _city_summary(request, repo, project_id, backend, scope, locale)
 
     return await get_db_gate(request).run(_build, label="indicators:city-summary")
 
@@ -220,6 +223,7 @@ def _city_summary(
     project_id: UUID,
     backend: ProjectBackend,
     scope: set[FeatureId] | None,
+    locale: str = BASE_LOCALE,
 ) -> CitySummaryResponse:
     listing = _listing(request, repo, project_id, backend)
     return city_figures(
@@ -229,6 +233,7 @@ def _city_summary(
         ),
         scope,
         listing.methodology,
+        locale,
     )
 
 

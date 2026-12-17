@@ -210,6 +210,7 @@
 	"error.upload_quota_exceeded.detail": "tus archivos subidos ocupan {used_bytes} de los {quota_bytes} bytes permitidos; un administrador puede ampliar el límite",
 	"error.upload_storage_full.title": "No hay espacio para este archivo",
 	"error.upload_storage_full.detail": "el servidor se está quedando sin espacio en disco; un administrador tiene que liberar espacio",
+	"access.views_unavailable": "El método de este proyecto puntúa cada celda del mapa con más que su único punto representativo, así que la distancia a pie no puede releerse con otro umbral.",
 	"region.grid_cell_warning": "Con celdas de {size} m, esta región tendría unas {cells} celdas. El límite es {limit}, así que la ejecución se rechazaría. Elige celdas más grandes o una región más pequeña.",
 	"schema.OpenSpaceConfig.threshold.title": "Superficie pública mínima",
 	"schema.OpenSpaceConfig.threshold.description": "Deja fuera los espacios abiertos con menos superficie pública que este valor, en hectáreas.",

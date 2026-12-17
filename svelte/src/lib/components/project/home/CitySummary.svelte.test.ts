@@ -183,3 +183,13 @@ test('during the rest of a run the previous results show, marked as being update
 		.toBeVisible();
 	expect(document.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0);
 });
+
+test("a figure's own basis note, set by the project's methodology, wins over the catalog's", () => {
+	const mixed = 'The map and the city share use different points.';
+	const [access] = citySections(CATALOG, [
+		{ ...FIGURES[0], basis_note: mixed },
+		...FIGURES.slice(1)
+	]);
+	expect(access.tiles[0].basis).toBe(mixed);
+	expect(access.tiles[1].basis).toBe(BASIS);
+});

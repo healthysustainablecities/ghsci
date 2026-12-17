@@ -210,6 +210,7 @@
 	"error.upload_quota_exceeded.detail": "draft",
 	"error.upload_storage_full.title": "draft",
 	"error.upload_storage_full.detail": "draft",
+	"access.views_unavailable": "draft",
 	"region.grid_cell_warning": "draft",
 	"schema.OpenSpaceConfig.threshold.title": "draft",
 	"schema.OpenSpaceConfig.threshold.description": "draft",

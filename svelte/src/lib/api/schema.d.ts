@@ -2186,6 +2186,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/access/{key}/view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Access View
+         * @description The access to ``key`` (a destination: ``bar``, ``pt_any``, ...) per region or
+         *     per custom area of one file, under the threshold, scoring and statistic asked
+         *     for: the share of people within reach, or the population-weighted median
+         *     walking distance. A parameter left out is the published method's, read from the
+         *     published result sets. ``exploratory`` is false only for the published view,
+         *     whose figures are the stored ones.
+         *
+         *     Under a methodology that scores the grid from more than the representative
+         *     point (``legacy_v4_16``, ``v1``) views cannot be read: ``views_available`` is
+         *     false, ``reason`` says why, and ``groups`` hold the published figures.
+         *
+         *     - 400 ``request_validation_failed`` for a threshold under 50 m or a bad unit.
+         *     - 404 ``not_found`` for an unknown project, destination or area file.
+         *     - 409 ``precondition_failed`` before the analysis has published ``key``'s access.
+         *     - 422 for a threshold beyond the search horizon (named in the detail).
+         */
+        get: operations["get_access_view"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/assets": {
         parameters: {
             query?: never;
@@ -2736,6 +2770,54 @@ export interface components {
             status: "dismissed";
         };
         /**
+         * AccessView
+         * @description One reading of the walking distance: threshold, scoring and statistic.
+         */
+        AccessView: {
+            /** Threshold M */
+            threshold_m: number;
+            /**
+             * Scoring
+             * @enum {string}
+             */
+            scoring: "binary" | "soft_threshold";
+            /** Slope */
+            slope?: number | null;
+            /**
+             * Statistic
+             * @enum {string}
+             */
+            statistic: "share_within" | "median_distance";
+        };
+        /** AccessViewGroup */
+        AccessViewGroup: {
+            /**
+             * Feature Id
+             * Format: uuid
+             */
+            feature_id: string;
+            /** Name */
+            name: string | null;
+            /** Value */
+            value: number | null;
+        };
+        /** AccessViewResponse */
+        AccessViewResponse: {
+            /** Key */
+            key: string;
+            /** Unit */
+            unit: string;
+            published: components["schemas"]["AccessView"];
+            /** Exploratory */
+            exploratory: boolean;
+            /** Views Available */
+            views_available: boolean;
+            /** Reason */
+            reason: string | null;
+            /** Groups */
+            groups: components["schemas"]["AccessViewGroup"][];
+        };
+        /**
          * AccountDeleteBody
          * @description Typed confirmation — the account's own address, because this has no
          *     undo — and the current password, for an account that has one.
@@ -3218,6 +3300,8 @@ export interface components {
             /** Value */
             value: number;
             reference?: components["schemas"]["CityReference"] | null;
+            /** Basis Note */
+            basis_note?: string | null;
         };
         /**
          * CityReference
@@ -8995,7 +9079,10 @@ export interface operations {
     };
     get_city_summary: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
+                lang?: string | null;
+            };
             header?: never;
             path: {
                 project_id: string;
@@ -9214,6 +9301,47 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    get_access_view: {
+        parameters: {
+            query?: {
+                /** @description ``region``, or ``area:<file_id>`` for the custom areas of one file (its source id). */
+                unit?: string;
+                threshold_m?: number | null;
+                scoring?: ("binary" | "soft_threshold") | null;
+                slope?: number | null;
+                statistic?: ("share_within" | "median_distance") | null;
+                /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
+                lang?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessViewResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableContent"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];

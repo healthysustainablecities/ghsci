@@ -29,10 +29,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from itertools import accumulate
-from typing import Any, Literal, Self
+from typing import Any, Literal, NamedTuple, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ghsci.indicators._input_cache import RunScopedInputCache
 from ghsci.indicators._input_resolver import InputResolver
 from ghsci.indicators._result_writer import snap_to_bounds
 from ghsci.indicators._weights import validated_multiplier, validated_population_weight
@@ -66,11 +67,24 @@ from ghsci.storage.ids import FeatureId
 from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
 from ghsci.storage.scenario_overlay import grid_values
 
+VIEWS_UNAVAILABLE_KEY = "access.views_unavailable"
+"""The reason's key in the API's catalogues (``src/ghsci/i18n/app``)."""
 VIEWS_UNAVAILABLE_REASON = (
     "This project's method scores each map square from more than its one "
     "representative point, so the walking distance cannot be re-read at another "
     "threshold."
 )
+
+
+class _Square(NamedTuple):
+    """A square by its id alone: all the stored shares need of it."""
+
+    id: FeatureId
+
+
+class BeyondHorizonError(ValueError):
+    """A view's threshold past the search horizon: no distance there is known."""
+
 
 _PT_SOURCES = ("pt_osm_any", "pt_gtfs_any")
 """The two sources ``pt_any`` is the better of, in the kernel's alias order; the
@@ -177,7 +191,7 @@ def aggregate_view(
     signature this shares past ``view`` and ``horizon``), or the population-weighted
     median distance (``None`` beyond ``horizon``)."""
     if view.threshold_m > horizon:
-        raise ValueError(
+        raise BeyondHorizonError(
             f"threshold_m {view.threshold_m} is beyond the search horizon {horizon:g} m"
         )
     if view.statistic == "median_distance":
@@ -283,13 +297,17 @@ def _published(
     return sets[slug]
 
 
-def _policy(result_set: IndicatorResultSetRow) -> MethodologyPolicy:
+def methodology_of(result_set: IndicatorResultSetRow) -> MethodologyPolicy:
     """The methodology ``result_set`` was computed under, from its
-    ``parameters_json["methodology"]`` (absent for the default), refused when views
-    do not apply to it."""
-    policy = resolve_methodology(
+    ``parameters_json["methodology"]`` (absent for the default)."""
+    return resolve_methodology(
         result_set.parameters_json.get("methodology", DEFAULT_METHODOLOGY)
     )
+
+
+def _policy(result_set: IndicatorResultSetRow) -> MethodologyPolicy:
+    """``methodology_of(result_set)``, refused when views do not apply to it."""
+    policy = methodology_of(result_set)
     available, reason = views_available(policy)
     if not available:
         raise PreconditionFailedError(reason or VIEWS_UNAVAILABLE_REASON)
@@ -365,9 +383,11 @@ def region_view(
     *,
     network_mode: str | None,
     published: bool = False,
+    input_cache: RunScopedInputCache | None = None,
 ) -> dict[FeatureId, float | None]:
     """``view`` of ``key`` per region, weighted as ``pop_pct_access_500m_<key>_score``
-    (``published``: see ``cell_values``)."""
+    (``published``: see ``cell_values``). ``input_cache`` keeps the canonical reads
+    (members, people, shares) for the next view while the data stays the same."""
     sets = _current(project_backend, network_mode)
     slug = access_share_slug(key)
     policy = _policy(_published(sets, slug))
@@ -379,7 +399,9 @@ def region_view(
         if isinstance(given, IndicatorResultInput)
         and given.aggregation == "weighted_mean"
     )
-    weighting = InputResolver(project_backend, indicator_registry).population_weighting(
+    weighting = InputResolver(
+        project_backend, indicator_registry, input_cache=input_cache
+    ).population_weighting(
         spec, alias, child_type_slug="grid_cell", scenario_id=None, policy=policy
     )
     return _as_stored(
@@ -406,29 +428,41 @@ def area_view(
     *,
     network_mode: str | None,
     published: bool = False,
+    input_cache: RunScopedInputCache | None = None,
 ) -> dict[FeatureId, float | None]:
     """``view`` of ``key`` per custom area of the file ``area_file_id`` (the areas'
     source id), each area by its own cell shares, weighted as
-    ``area_pop_pct_access_500m_<key>_score`` (``published``: see ``cell_values``)."""
+    ``area_pop_pct_access_500m_<key>_score`` (``published``: see ``cell_values``;
+    ``input_cache``: see ``region_view``, here the areas' cell shares)."""
     sets = _current(project_backend, network_mode)
     slug = area_slug(access_share_slug(key))
     rules = area_weighting_rules(_policy(_published(sets, slug)))
     features = project_backend.feature
-    areas = [
-        area
-        for area in features.list_current_features(feature_type_slug="custom_area")
-        if str(area.source_id) == area_file_id
-    ]
-    if not areas:
-        raise NotFoundError(f"no custom-area file {area_file_id!r}")
-    sources, nearest, horizon = _measure(project_backend, sets, key)
-    shares = rules.cell_shares(
-        areas,
-        features.list_current_spatial_features(feature_type_slug="grid_cell"),
-        features.list_current_spatial_features(feature_type_slug="network")
-        if rules.planar
-        else (),
+
+    def read_shares() -> dict[Any, dict[Any, float]]:
+        areas = [
+            area
+            for area in features.list_current_features(feature_type_slug="custom_area")
+            if str(area.source_id) == area_file_id
+        ]
+        if not areas:
+            raise NotFoundError(f"no custom-area file {area_file_id!r}")
+        if not rules.planar:  # the stored shares, kept for the current squares
+            ids = features.list_current_feature_ids(feature_type_slug="grid_cell")
+            return rules.cell_shares(areas, [_Square(i) for i in ids], ())
+        return rules.cell_shares(
+            areas,
+            features.list_current_spatial_features(feature_type_slug="grid_cell"),
+            features.list_current_spatial_features(feature_type_slug="network"),
+        )
+
+    memo_key = ("access_view_area_shares", area_file_id, rules)
+    shares = (
+        read_shares()
+        if input_cache is None
+        else input_cache.get_or_load(memo_key, read_shares)
     )
+    sources, nearest, horizon = _measure(project_backend, sets, key)
     return _as_stored(
         view,
         slug,
@@ -443,12 +477,15 @@ def area_view(
 
 
 __all__ = [
+    "VIEWS_UNAVAILABLE_KEY",
     "VIEWS_UNAVAILABLE_REASON",
     "AccessView",
+    "BeyondHorizonError",
     "Source",
     "aggregate_view",
     "area_view",
     "cell_values",
+    "methodology_of",
     "published_view",
     "region_view",
     "views_available",

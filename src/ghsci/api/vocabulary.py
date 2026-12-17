@@ -220,6 +220,10 @@ def english() -> dict[str, str]:
         GRAIN_LABELS,
         Topic,
     )
+    from ghsci.indicators.access_views import (
+        VIEWS_UNAVAILABLE_KEY,
+        VIEWS_UNAVAILABLE_REASON,
+    )
     from ghsci.indicators.metrics import metric_publications
     from ghsci.settings.project_config import ProjectConfig
     from ghsci.spatial.layer_registry import LAYER_REGISTRY
@@ -267,6 +271,7 @@ def english() -> dict[str, str]:
         if error.problem_detail is not None:
             words[error.detail_key()] = error.problem_detail
     words["region.grid_cell_warning"] = GRID_CELL_WARNING
+    words[VIEWS_UNAVAILABLE_KEY] = VIEWS_UNAVAILABLE_REASON
     for key, _, text in _form_fields(ProjectConfig.model_json_schema()):
         words[key] = text
     return words
