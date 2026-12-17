@@ -209,18 +209,20 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
     for spec in indicator_registry.all_specs():
         for strategy in _strategies(spec).values():
             counts[strategy] = counts.get(strategy, 0) + 1
-    # Direct grid accessibility replaces nine relational mean rollups. Eight
-    # destination families each read network + grid + region + destination +
+    # Direct grid accessibility replaces nine relational mean rollups. Each of the
+    # 15 routed destinations reads network + grid + region + destination +
     # the optional sample-point support (methodology v1's all-origins
     # aggregation); pt_any reads the two already-pushed-down result maps.
     # Weight and coverage multiplier aliases are consumed by aggregation and
     # not resolved alone.
     #
-    # Every ``sample_points`` alias (16: eight grid families, the distance and
-    # density producers, the urban count) is a ``projection="points"``
+    # Every ``sample_points`` alias (the routed destinations' grid and distance
+    # producers, the density producers, the urban count) is a ``projection="points"``
     # PUSHDOWN — columns, not rows — so it left the spatial count for its own.
     # Retiring the 45 destination count indicators and routing the six food & drink
-    # categories net-moves the counts below; the counts' own inputs are gone.
+    # categories (restaurants, cafes, food courts, fast food, pubs, bars) net-moves
+    # the counts below; each routed category adds the lines marked (food & drink),
+    # and the retired counts' own inputs are gone.
     assert counts == {
         # +2: the regional walking-threshold shares (S5.3); +1: the regional
         # above-the-25-city-median share (S5.2).
@@ -234,6 +236,7 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # -4 (ADR 0028): the regional means of grid results, which are no rows either.
         "rollup_pushdown": 5,
         "rollup_values": 4,
+        # +6 (food & drink): the regional share of each routed category.
         "rollup_weighted": 40,
         # +3 (S3.6): the cells ``grid_area_sqkm`` and the two ``grid_intersection_*``
         # indicators read for their area, bounds and footprint.
@@ -258,10 +261,13 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # public transport of any source).
         # +45 (grid distance): the grid, region and destinations of the 15
         # ``grid_distance_<key>_m``.
+        # +54 (food & drink): 9 per category, the areas, cells, network, grid, region
+        # and destination inputs of its new indicators, net of the retired counts' own.
         "feature_spatial_pushdown": 262,
         # +2 (LPUGS): the sample points of the green space distance and grid producers.
         # +15 (custom areas): the sample points of the 14 means and the point count.
         # -16 (district access share): the points of the 16 ``area_pct_access_500m_*``.
+        # +18 (food & drink): 3 per category, the sample points of its producers.
         "feature_points_pushdown": 38,
         # +2 (S3.6): the network sentinel the two ``grid_intersection_*`` indicators
         # read, flat like the regional intersection indicators'.
@@ -269,15 +275,15 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # ``grid_intersections_per_sqkm`` and both of ``intersections_per_sqkm``.
         # +2 (LPUGS): the network sentinel of the green space distance and grid producers.
         # +15 (grid distance): the network sentinel of the 15 ``grid_distance_<key>_m``.
+        # +12 (food & drink): 2 per category, the network sentinel of its producers.
         "feature_rows_flat": 54,
         # +3: ``all_cities_walkability`` reads its three grid components as
         # pushed-down value maps; +2: the two walking-threshold flags read theirs;
         # +1: the above-median flag reads ``all_cities_walkability``.
         # +1 (S4.5): the city sample-point count reads the grid's per-cell counts.
         # +3 (G1): each ``z_*`` term reads its grid component; +1: the below-median
-        # flag reads ``all_cities_walkability``. +36 (G2): each category's two
-        # densities read their count (or per-km² figure) and the city's area (or
-        # population). +8 (ratios): ``population_per_sqkm``, ``pop_per_sqkm``,
+        # flag reads ``all_cities_walkability``. (The 36 G2 destination densities
+        # are retired with the counts.) +8 (ratios): ``population_per_sqkm``, ``pop_per_sqkm``,
         # ``grid_intersections_per_sqkm`` and ``intersections_per_sqkm`` each read
         # their numerator's and denominator's stored results.
         # +1 (LPUGS): the green space access score reads its distance.
@@ -293,6 +299,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # -16 (district access share): each ``area_pct_access_500m_*`` read its score.
         # +2 (grid distance): ``grid_distance_pt_any_m`` reads the OSM and GTFS
         # stop distances, nulls included.
+        # +18 (food & drink): 3 per category, its stored results read as value maps
+        # (the sample-point score's distance, the area share's score).
         "result_values_pushdown": 101,
         # +2 (S4.4): the same indicators' containment set (the cells touching the region).
         # -2 (ratios): ``pop_per_sqkm`` and ``intersections_per_sqkm`` read the stored
@@ -329,6 +337,7 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # read one legacy result each (3) instead of their scored inputs (12); the
         # index and the class read one each (+2).
         # +1 (grid distance): the green flag of ``grid_distance_large_public_green_space_m``.
+        # +6 (food & drink): the people of each category's area share.
         "observation_values_pushdown": 72,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,

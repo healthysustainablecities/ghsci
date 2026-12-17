@@ -805,8 +805,9 @@ class Orchestrator:
         # Compute intermediates (sample-grain results) are held here for the
         # phase instead of written to disk. Constructed alongside the other
         # run-scoped caches so it is released on the same `finally` — it is the
-        # largest of the three, and the tile build that follows must not hold a
-        # city's worth of per-sample-point values.
+        # largest of the three. The per-point results pass below copies its
+        # table into a compact arrow table that is held until that pass writes
+        # the snapshot file; the tile build that follows holds only that copy.
         ephemeral_results = RunScopedEphemeralResults()
         worker = IndicatorWorker(
             project_backend=self._project,

@@ -15,12 +15,12 @@ Four families, each a different formula under its own slug (all registered here)
 - ``area_pop_*``: the region's population-weighted rollups, ``Σ(v·P·share)/Σ(P·share)``
   through ``grouped_population_weighted_mean``, so every rule of ``_weights`` holds. A
   cell's people split across its areas; its value does not.
-- ``area_pct_access_500m_*`` and ``area_local_*``: the plain mean of the sample points
-  inside the area, legacy's ``point`` source. The access means are percentages.
+- ``area_local_*``: the plain mean of the sample points inside the area, legacy's
+  ``point`` source.
 - ``z_*``: the three walkability z-scores, the same weighted mean (``_Z_COMPONENTS``).
 - ``area_sqkm``, ``area_population``, ``area_grid_cell_count``,
-  ``area_sample_point_count``, ``area_intersection_count``, ``area_green_cover_pct``,
-  the nine destination counts (``_DEST_COUNTS``) and two ratios
+  ``area_sample_point_count``, ``area_intersection_count``, ``area_green_cover_pct``
+  and two ratios
   (``area_pop_per_sqkm``, ``area_intersections_per_sqkm``): the area's basics.
 
 Under ``population_border_cells == "share"`` the people share is the one the loader
@@ -30,7 +30,7 @@ quantities read ``cell_area_shares``). An area with none stored is an error. Und
 legacy's ``area_weighted``: legacy apportions an area's border cells even where it
 counts the region's whole.
 
-Destinations and intersections are counted by the file, under every methodology (ADR
+Intersections are counted by the file, under every methodology (ADR
 0021, ``_area_point_counts``). In a file whose areas do not overlap each point counts
 once, a point on an edge two areas share in one of them, drawn by a fixed-seed hash of
 its coordinates (``owned_counts``), so tiling areas add up to the region. In a file

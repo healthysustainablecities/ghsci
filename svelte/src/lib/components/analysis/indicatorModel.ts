@@ -18,8 +18,8 @@ type MetricSurface = {
 	/** Reader-facing grain name from the catalog ("Map grid", "Whole city"). */
 	grainLabel: string;
 	/** What this grain's number is, in words. Grain-specific: the access
-	 *  families read "% with access" at region grain but "access score
-	 *  (0–100)" at grid grain — one phrase cannot describe both. */
+	 *  families read "% with access" at region grain but "walking
+	 *  distance (m)" at grid grain — one phrase cannot describe both. */
 	unitLabel: string;
 	/** How this figure was formed, in words. */
 	basisNote: string;

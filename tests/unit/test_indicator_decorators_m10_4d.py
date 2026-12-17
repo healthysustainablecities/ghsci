@@ -108,12 +108,16 @@ def test_total_v1_indicator_count_after_4d() -> None:
     regional share join them (G1). The city profile (the grid cell's area and
     population with the density, the region covariates and the destination summaries)
     now registers from one module, ``city_profile``, so the reload covers its nine
-    covariates and 36 destination summaries too: 66 + 9 + 36 = 111; green space
+    covariates and 36 destination summaries (since retired) too: 66 + 9 + 36 = 111; green space
     adds its access family (4) and green cover at grid and region (2): 117; urban heat
     adds its 16 grid indicators and 15 of them at the region: 148. The share of
     people with a heat index adds its grid flag and its regional share: 150.
-    The walking distance per grid cell (``grid_distance_<key>_m``, the 15 routed
-    destinations and ``pt_any``) adds 16: 156."""
+    The chain above stops at 150 and the test asserted 152 before the destination
+    changes (two indicators are not itemised in it). Retiring the 36 destination
+    summaries (G2) and routing the six food & drink categories (+24: distance, score,
+    grid score and regional share each) gives 152 - 36 + 24 = 140. The walking distance
+    per grid cell (``grid_distance_<key>_m``, the 15 routed destinations and
+    ``pt_any``) adds 16: 156."""
     assert len(_all_specs()) == 156
 
 

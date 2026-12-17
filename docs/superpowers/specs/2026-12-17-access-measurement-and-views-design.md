@@ -140,7 +140,7 @@ lives (legacy only used them for a report map and a LaTeX table,
   the run it writes them once to `sample_point_results.parquet` in the generation
   snapshot (`spatial/snapshots.py`), beside the snapshot's existing `sample_point`
   geometry layer and long tables. No database rows (the `GHSCI_PERSIST_SAMPLE_GRAIN`
-  row path stays a research switch only), no recompute.
+  row path is deleted, decision 3), no recompute.
   - **Format: Parquet, wide** (revised after review): `feature_id` + one column per
     sample-grain slug, file metadata mapping each column to its result set; zstd 3,
     100 k-row groups. Wide because it is per run (the snapshot's long-table rule

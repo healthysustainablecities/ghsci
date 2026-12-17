@@ -196,12 +196,16 @@ def test_final_unified_catalog_count() -> None:
     ``mean_walkability``) = 70. The legacy core gaps add the three published terms of
     ``all_cities_walkability`` (``z_*``) and the below-the-median flag with its regional
     share (G1, 5), and four destination summaries for each of the nine POI categories
-    (G2, 36) = 111. Green space adds the four members of its access family
+    (G2, 36, since retired) = 111. Green space adds the four members of its access family
     (``large_public_green_space``) and green cover at grid and region = 117. Urban heat
     adds its 16 grid indicators and 15 of them at the region = 148. The share of
     people with a heat index adds its grid flag and its regional share = 150.
-    The walking distance per grid cell (``grid_distance_<key>_m``, the 15 routed
-    destinations and ``pt_any``) adds 16: 156."""
+    The chain above stops at 150 and the test asserted 152 before the destination
+    changes (two indicators are not itemised in it). Retiring the 36 destination
+    summaries (G2) and routing the six food & drink categories (+24: distance, score,
+    grid score and regional share each) gives 152 - 36 + 24 = 140. The walking distance
+    per grid cell (``grid_distance_<key>_m``, the 15 routed destinations and
+    ``pt_any``) adds 16: 156."""
     specs = _all_specs()
     assert len(specs) == 156
     assert not [s for s in specs if "__legacy" in s.slug]
