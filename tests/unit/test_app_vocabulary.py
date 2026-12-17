@@ -257,3 +257,31 @@ def test_the_schema_s_form_words_follow_the_reader(
     assert (
         schema["$defs"]["OpenSpaceConfig"]["properties"]["threshold"] == english_field
     )
+
+
+def test_packaged_poi_categories_follow_the_reader_an_operator_s_keep_theirs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _translating(monkeypatch, es={"poi_category.restaurant": "Restaurante"})
+    layers = [
+        {
+            "type_slug": "poi",
+            "name": "Points of interest",
+            "categories": [
+                {"id": "restaurant", "label": "Restaurant"},
+                # an operator overlay replacing a packaged id with its own label
+                {"id": "pub", "label": "Taverna"},
+                {"id": "kiosk", "label": "Kiosk"},
+            ],
+        }
+    ]
+
+    [poi] = vocabulary.localized_layer_names(layers, "es")
+
+    assert [c["label"] for c in poi["categories"]] == [
+        "Restaurante",
+        "Taverna",
+        "Kiosk",
+    ]
+    assert "poi_category.restaurant" in vocabulary.english()
+    assert vocabulary.localized_layer_names(layers, BASE_LOCALE) is layers

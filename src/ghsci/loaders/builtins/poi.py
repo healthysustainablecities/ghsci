@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterable
+from functools import cache
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
@@ -263,6 +264,16 @@ def _load_destinations(
         else:
             resolved.append(cat)
     return resolved
+
+
+@cache
+def builtin_category_labels() -> dict[str, str]:
+    """``{id: English label}`` of the packaged categories: the words the API
+    translates (``poi_category.<id>``). An operator's own category is not here."""
+    config = _DestinationsConfig.model_validate(
+        yaml.safe_load(_DEFAULT_WHO_YAML.read_text(encoding="utf-8"))
+    )
+    return {category.id: category.label for category in config.categories}
 
 
 def _contains_select_preset(expr: Any) -> bool:
