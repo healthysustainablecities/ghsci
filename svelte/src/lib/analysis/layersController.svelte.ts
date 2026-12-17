@@ -5,8 +5,10 @@ import type { VisibleLayer } from '#lib/analysis/workspace.js';
 import { aoiBounds } from '#lib/components/map/aoi.js';
 import { regionPreviewable } from '#lib/region/previewable.js';
 import {
+	loadHiddenCategories,
 	loadLayerVisibility,
 	loadTopSurface,
+	saveHiddenCategories,
 	saveLayerVisibility,
 	saveTopSurface
 } from '#lib/stores/exploreLayerVisibility.js';
@@ -19,12 +21,14 @@ type PreparedLayers = ProjectWorkspaceManifest['prepared_layers'];
 export function seedAnalysisLayers(
 	entries: NonNullable<PreparedLayers['items']>,
 	saved: Record<string, boolean>,
-	top: string | null = null
+	top: string | null = null,
+	hidden: Record<string, string[]> = {}
 ): VisibleLayer[] {
 	return entries.map((layer) => ({
 		...layer,
 		visible: saved[layer.type_slug] ?? layer.type_slug === 'region',
-		...(layer.type_slug === top ? { shownAt: nextShown() } : {})
+		...(layer.type_slug === top ? { shownAt: nextShown() } : {}),
+		...(layer.categories ? { hiddenCategories: hidden[layer.type_slug] ?? [] } : {})
 	}));
 }
 
@@ -86,7 +90,7 @@ export function createAnalysisLayersController(
 		if (!entries.length || key === seededKey) return;
 		seededKey = key;
 		const saved = loadLayerVisibility(id);
-		layers = seedAnalysisLayers(entries, saved, loadTopSurface(id));
+		layers = seedAnalysisLayers(entries, saved, loadTopSurface(id), loadHiddenCategories(id));
 	});
 
 	$effect(() => {
@@ -97,6 +101,14 @@ export function createAnalysisLayersController(
 				Object.fromEntries(layers.map((layer) => [layer.type_slug, layer.visible]))
 			);
 			saveTopSurface(id, topSurface(layers));
+			saveHiddenCategories(
+				id,
+				Object.fromEntries(
+					layers
+						.filter((layer) => layer.hiddenCategories)
+						.map((layer) => [layer.type_slug, [...layer.hiddenCategories!]])
+				)
+			);
 		}
 	});
 

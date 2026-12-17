@@ -704,6 +704,7 @@
 	"map_layer_sample_point": "Puntos de muestreo",
 	"map_loading": "Cargando el mapa…",
 	"map_not_yet": "Aún no está en el mapa · aparecerá tras la próxima actualización",
+	"map_poi_categories": "Categorías",
 	"map_read_nothing": "No hay nada que leer en el centro del mapa.",
 	"map_read_unavailable": "No se ha podido cargar el valor de este lugar. Inténtalo de nuevo.",
 	"map_reset_all": "Restablecer todo",

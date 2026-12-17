@@ -23,6 +23,8 @@ export type VisibleLayer = LayerManifestEntry & {
 	visible: boolean;
 	/** When it was last switched on in this visit (`layers/surfaces.ts`). */
 	shownAt?: number;
+	/** Category ids unticked in the layer's checklist (the POIs). */
+	hiddenCategories?: string[];
 };
 
 export type AnalysisWorkspace = {

@@ -8,6 +8,7 @@
 // (src/ghsci/spatial/layer_registry.py). Keep them in sync if a layer's registry color
 // changes (the registry changes only on release). Sizes/opacities are a frontend
 // display concern and live only here.
+import { poiColorExpression } from './poiCategories';
 import { circlePaint, fillPaint, linePaint } from './paint';
 import { paletteRamp } from './palettes';
 import {
@@ -452,7 +453,11 @@ export function layerPaint(layer: LayerManifestEntry, prefs: MapPrefs, theme: Pa
 	return {
 		fill: fillPaint(style, prefs.zoomScaling, theme),
 		line: linePaint(style, prefs.zoomScaling, theme),
-		circle: circlePaint(style, prefs.zoomScaling, theme)
+		circle: {
+			...circlePaint(style, prefs.zoomScaling, theme),
+			// A layer with categories (the POIs) is coloured by category, not one colour.
+			...(layer.categories?.length ? { 'circle-color': poiColorExpression(layer.categories) } : {})
+		}
 	};
 }
 

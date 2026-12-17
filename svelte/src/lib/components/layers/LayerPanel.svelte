@@ -22,8 +22,13 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { formatNumber } from '#lib/utils.js';
+	import { poiCategoryColor } from './poiCategories';
 
-	type VisibleLayer = LayerManifestEntry & { visible: boolean; shownAt?: number };
+	type VisibleLayer = LayerManifestEntry & {
+		visible: boolean;
+		shownAt?: number;
+		hiddenCategories?: string[];
+	};
 
 	// `floating` is gone: the Explore route that floated this over its own map is
 	// now an 18-line redirect, so the docked rail is the only caller. The dark
@@ -65,6 +70,13 @@
 			items: layers.filter((l) => l.theme === theme)
 		})).filter((g) => g.items.length > 0)
 	);
+
+	function toggleCategory(layer: VisibleLayer, id: string, on: boolean) {
+		const hidden = new Set(layer.hiddenCategories);
+		if (on) hidden.delete(id);
+		else hidden.add(id);
+		layer.hiddenCategories = [...hidden];
+	}
 
 	/** What hides a surface that is on, in words; '' when it shows or is a line. */
 	function coverNote(layer: VisibleLayer): string {
@@ -119,7 +131,7 @@
 						</span>
 						<!-- A raster is one picture: its count of features would say 1. -->
 						<span class="text-muted-foreground shrink-0 font-mono text-xs tabular-nums">
-							{raster ? '' : formatNumber(layer.count)}
+							{raster || layer.categories ? '' : formatNumber(layer.count)}
 						</span>
 						<!-- Always rendered, only revealed on hover/focus: reserving the slot is what
 							 keeps the count column from moving, and keeping it focusable is what keeps
@@ -134,6 +146,31 @@
 							class="opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
 						/>
 					</div>
+					{#if layer.visible && layer.categories?.length}
+						<!-- The categories this project's POIs fall in: untick one to hide it.
+							 Swatch = the colour the map paints it; no counts. -->
+						<ul
+							class="mt-1 ml-7 space-y-1"
+							aria-label={m.map_poi_categories()}
+							data-testid={`layer-categories-${layer.type_slug}`}
+						>
+							{#each layer.categories as category (category.id)}
+								<li class="flex items-center gap-2 text-xs">
+									<Checkbox
+										checked={!layer.hiddenCategories?.includes(category.id)}
+										onCheckedChange={(on) => toggleCategory(layer, category.id, !!on)}
+										aria-label={`Show ${category.label}`}
+									/>
+									<span
+										class="size-2.5 shrink-0 rounded-full"
+										style:background-color={poiCategoryColor(layer.categories, category.id)}
+										aria-hidden="true"
+									></span>
+									<span class="min-w-0 truncate">{category.label}</span>
+								</li>
+							{/each}
+						</ul>
+					{/if}
 					{#if cover}
 						<p
 							class="text-muted-foreground mt-0.5 ml-7 text-xs"

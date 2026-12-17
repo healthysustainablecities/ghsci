@@ -4308,6 +4308,8 @@ export interface components {
             raster_url?: string | null;
             /** Value Unit */
             value_unit?: ("ndvi" | "celsius" | "index") | null;
+            /** Categories */
+            categories?: components["schemas"]["PoiCategory"][] | null;
         };
         /** LayersManifestResponse */
         LayersManifestResponse: {
@@ -4589,6 +4591,13 @@ export interface components {
              * @default 0
              */
             filtered_out: number;
+        };
+        /** PoiCategory */
+        PoiCategory: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
         };
         /** PreferencesRequest */
         PreferencesRequest: {

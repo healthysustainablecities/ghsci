@@ -51,3 +51,18 @@ export function saveLayerVisibility(projectId: string, map: Record<string, boole
 	blob[projectId] = map;
 	writeJson(KEY, blob);
 }
+
+// Which categories of a categorised layer (the POIs) are unticked, per project and
+// layer. A second key, like the top surface, so the visibility blobs stay as they are.
+const HIDDEN_KEY = 'ghsci_explore_hidden_categories_v1';
+
+export function loadHiddenCategories(projectId: string): Record<string, string[]> {
+	return readJson<Record<string, Record<string, string[]>>>(HIDDEN_KEY, {})[projectId] ?? {};
+}
+
+export function saveHiddenCategories(projectId: string, hidden: Record<string, string[]>): void {
+	if (!projectId) return;
+	const blob = readJson<Record<string, Record<string, string[]>>>(HIDDEN_KEY, {});
+	blob[projectId] = hidden;
+	writeJson(HIDDEN_KEY, blob);
+}
