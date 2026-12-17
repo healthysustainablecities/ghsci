@@ -4,11 +4,13 @@ The measurement is stored (``grid_distance_<key>_m``, the walking distance from 
 cell's representative street point); a view reads it at the reader's threshold and
 aggregates it to the city or to a custom-area file on request, never stored as an
 indicator. It calls the functions the published figures are made by: ``score_array``
-scores each cell as ``pct_access_500m_<key>_score`` does, and the city and area means
-are ``grouped_population_weighted_mean`` over the resolver's members, people, shares
-and null rule (``InputResolver.population_weighting``) and the custom-area shares
-(``area_cell_shares``). So a view at the published parameters, read from the published
-result set's ``parameters_json``, is the stored figure, under any override.
+scores each cell as ``pct_access_500m_<key>_score`` does (``element_wise_max`` takes
+the better source of ``pt_any``, as its kernel does), the city mean is
+``grouped_population_weighted_mean`` over the resolver's members, people, shares and
+null rule (``InputResolver.population_weighting``), and the area means are the area
+kernel's own (``area_weighting_rules``, ``area_weighted_means``). So the published view,
+its parameters read from the published result sets' ``parameters_json``, is the stored
+figure, under any override.
 
 A cell no destination is in reach of has no distance and a published score of 0: the
 share counts its people as without access. The median of a group whose middle person
@@ -24,18 +26,27 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from functools import partial
 from itertools import accumulate
 from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ghsci.indicators._input_resolver import InputResolver
+from ghsci.indicators._result_writer import snap_to_bounds
 from ghsci.indicators._weights import validated_multiplier, validated_population_weight
-from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
+from ghsci.indicators.builtins._kernels import (
+    element_wise_max,
+    grouped_population_weighted_mean,
+)
 from ghsci.indicators.builtins._params import AccessScoreParams
-from ghsci.indicators.builtins._spatial_ops import network_crs
 from ghsci.indicators.builtins.access_scores import score_array
-from ghsci.indicators.builtins.custom_areas import area_cell_shares, area_slug
+from ghsci.indicators.builtins.custom_areas import (
+    area_slug,
+    area_weighted_means,
+    area_weighting_rules,
+)
 from ghsci.indicators.builtins.destinations import (
     access_share_slug,
     grid_access_slug,
@@ -61,9 +72,9 @@ VIEWS_UNAVAILABLE_REASON = (
     "threshold."
 )
 
-_AREA_SHARE = "custom_area_cell_share"
-"""What the area share is called in a refused weight's message, as the area kernel
-calls it."""
+_PT_SOURCES = ("pt_osm_any", "pt_gtfs_any")
+"""The two sources ``pt_any`` is the better of, in the kernel's alias order; the
+first, OpenStreetMap's, is always present."""
 
 
 class AccessView(BaseModel):
@@ -77,6 +88,10 @@ class AccessView(BaseModel):
     slope: float | None = None
     """The sigmoid's steepness: required by ``soft_threshold``, unused by ``binary``."""
     statistic: Literal["share_within", "median_distance"]
+    published: bool = False
+    """The published method: each source scored at its own stored parameters. Differs
+    from the parameters above only for ``pt_any`` whose GTFS score has its own
+    (they are OpenStreetMap's); every other key has one source."""
 
     @model_validator(mode="after")
     def _soft_needs_a_slope(self) -> Self:
@@ -93,6 +108,16 @@ class AccessView(BaseModel):
         )
 
 
+@dataclass(frozen=True)
+class Source:
+    """One destination's walking distance per cell, as published."""
+
+    distances: Mapping[FeatureId, float | None]
+    params: AccessScoreParams
+    """Its grid score's stored scoring parameters."""
+    horizon: float
+
+
 def views_available(methodology: MethodologyPolicy) -> tuple[bool, str | None]:
     """Whether views can be read under ``methodology``, and why not. The same rule
     as the card's mixed-support note (``metrics.mixed_support``)."""
@@ -101,21 +126,54 @@ def views_available(methodology: MethodologyPolicy) -> tuple[bool, str | None]:
     return True, None
 
 
-def aggregate_view(
+def cell_values(
     view: AccessView,
-    distances: Mapping[FeatureId, float | None],
+    sources: Sequence[Source],
+    nearest: Mapping[FeatureId, float | None],
+) -> dict[FeatureId, float | None]:
+    """Each cell's value under ``view``: its score 0-100 for ``share_within``, the
+    better of ``sources`` as ``grid_access_pt_any`` takes it (each at its own
+    published parameters, or all at the view's, where the better score is the
+    nearest one's); its ``nearest`` distance for ``median_distance``."""
+    if view.statistic == "median_distance":
+        return dict(nearest)
+    scored: dict[str, Any] = {}
+    for position, source in enumerate(sources):
+        if not source.distances:  # absent, as the kernel leaves it out
+            continue
+        params = source.params if view.published else view.score_params()
+        d = list(source.distances.values())  # None -> NaN -> 0
+        scores = 100.0 * score_array(_array(d), params)
+        scored[str(position)] = dict(
+            zip(source.distances, scores.tolist(), strict=True)
+        )
+    if len(scored) <= 1:
+        return dict(next(iter(scored.values()), {}))
+    best = element_wise_max(scored)
+    return dict(zip(best.feature_ids, best.values, strict=True))
+
+
+def _array(values: Sequence[float | None]) -> Any:
+    import numpy as np
+
+    return np.array(values, dtype=np.float64)
+
+
+def aggregate_view(
     members: Mapping[FeatureId, Sequence[FeatureId]],
+    values: Mapping[FeatureId, float | None],
     weights: Mapping[FeatureId, float | None],
     multipliers: Mapping[FeatureId, float | None] | None,
     *,
-    multiplier_key: str,
-    keep_null_weights: bool,
+    view: AccessView,
     horizon: float,
+    multiplier_attribute_key: str,
+    keep_null_weights: bool,
 ) -> dict[FeatureId, float | None]:
-    """Each group's ``view`` of its cells' ``distances``: the population-weighted
-    share within the threshold (0-100, as the published score), or the
-    population-weighted median distance (``None`` beyond ``horizon``). A cell
-    ``distances`` does not name takes no part; one it names ``None`` is out of reach."""
+    """Each group's ``view`` of its cells' ``values`` (``cell_values``): the
+    population-weighted mean share (``grouped_population_weighted_mean``, whose
+    signature this shares past ``view`` and ``horizon``), or the population-weighted
+    median distance (``None`` beyond ``horizon``)."""
     if view.threshold_m > horizon:
         raise ValueError(
             f"threshold_m {view.threshold_m} is beyond the search horizon {horizon:g} m"
@@ -123,23 +181,19 @@ def aggregate_view(
     if view.statistic == "median_distance":
         return _weighted_medians(
             members,
-            distances,
+            values,
             weights,
             multipliers,
-            multiplier_key=multiplier_key,
+            multiplier_key=multiplier_attribute_key,
             horizon=horizon,
         )
-    import numpy as np
-
-    d = np.array(list(distances.values()), dtype=np.float64)  # None -> NaN -> 0
-    scores = 100.0 * score_array(d, view.score_params())
     return dict(
         grouped_population_weighted_mean(
             members,
-            dict(zip(distances, scores.tolist(), strict=True)),
+            values,
             weights,
             multipliers,
-            multiplier_attribute_key=multiplier_key,
+            multiplier_attribute_key=multiplier_attribute_key,
             keep_null_weights=keep_null_weights,
         )
     )
@@ -191,6 +245,21 @@ def _weighted_medians(
     return medians
 
 
+def _as_stored(
+    view: AccessView, slug: str, figures: Mapping[FeatureId, float | None]
+) -> dict[FeatureId, float | None]:
+    """``figures`` as the result writer stores ``slug``'s: a share overshooting its
+    declared bound by float noise (all 100 → 100.00000000000001) snapped onto it
+    (``snap_to_bounds``). A median is a distance, not that figure: left alone."""
+    if view.statistic != "share_within" or not figures:
+        return dict(figures)
+    spec = indicator_registry.get_spec(slug)
+    snapped = snap_to_bounds(
+        _array(list(figures.values())), spec.valid_min, spec.valid_max
+    )
+    return dict(zip(figures, snapped.tolist(), strict=True))
+
+
 def _current(
     backend: Any, network_mode: str | None
 ) -> dict[str, IndicatorResultSetRow]:
@@ -210,15 +279,10 @@ def _published(
     return sets[slug]
 
 
-def _source_key(key: str) -> str:
-    """The destination whose grid score and search ``key``'s parameters are:
-    ``pt_any`` is the better of two sources, OpenStreetMap's always present."""
-    return "pt_osm_any" if key == "pt_any" else key
-
-
 def _policy(result_set: IndicatorResultSetRow) -> MethodologyPolicy:
-    """The methodology ``result_set`` was computed under (``effective_params_json``
-    names any but the default), refused when views do not apply to it."""
+    """The methodology ``result_set`` was computed under, from its
+    ``parameters_json["methodology"]`` (absent for the default), refused when views
+    do not apply to it."""
     policy = resolve_methodology(
         result_set.parameters_json.get("methodology", DEFAULT_METHODOLOGY)
     )
@@ -228,24 +292,58 @@ def _policy(result_set: IndicatorResultSetRow) -> MethodologyPolicy:
     return policy
 
 
-def _distances(
-    backend: Any, sets: Mapping[str, IndicatorResultSetRow], key: str
-) -> tuple[dict[FeatureId, float | None], float]:
-    """Each cell's walking distance (``None`` out of reach) and the search horizon."""
-    distance_set = _published(sets, grid_distance_slug(key))
-    horizon = _published(sets, grid_distance_slug(_source_key(key))).parameters_json[
-        "accessibility_distance_m"
+def _source_keys(key: str, sets: Mapping[str, IndicatorResultSetRow]) -> list[str]:
+    """The destinations ``key``'s score is the better of: itself, or for ``pt_any``
+    its sources that were computed."""
+    if key != "pt_any":
+        return [key]
+    return [
+        source
+        for source in _PT_SOURCES
+        if source == _PT_SOURCES[0] or grid_distance_slug(source) in sets
     ]
-    return result_set_values(backend, distance_set, include_nulls=True), float(horizon)
+
+
+def _measure(
+    backend: Any, sets: Mapping[str, IndicatorResultSetRow], key: str
+) -> tuple[list[Source], dict[FeatureId, float | None], float]:
+    """``key``'s sources, its nearest distance per cell (``pt_any``'s is stored as
+    the nearer of its sources') and its search horizon (the farther of its
+    sources')."""
+    sources = []
+    for source_key in _source_keys(key, sets):
+        distance_set = _published(sets, grid_distance_slug(source_key))
+        params = _published(sets, grid_access_slug(source_key)).parameters_json
+        sources.append(
+            Source(
+                distances=result_set_values(backend, distance_set, include_nulls=True),
+                params=AccessScoreParams(
+                    scoring=params["scoring"],
+                    threshold_m=params["threshold_m"],
+                    slope=params["slope"],
+                ),
+                horizon=float(distance_set.parameters_json["accessibility_distance_m"]),
+            )
+        )
+    nearest = (
+        sources[0].distances
+        if key != "pt_any"
+        else result_set_values(
+            backend, _published(sets, grid_distance_slug(key)), include_nulls=True
+        )
+    )
+    return sources, dict(nearest), max(source.horizon for source in sources)
 
 
 def published_view(
     project_backend: Any, key: str, *, network_mode: str | None
 ) -> AccessView:
     """The view the published ``pop_pct_access_500m_<key>_score`` is: its grid score's
-    stored parameters, whatever the project overrode."""
+    stored parameters, whatever the project overrode (for ``pt_any``,
+    OpenStreetMap's, each source keeping its own: ``published``)."""
+    sets = _current(project_backend, network_mode)
     params = _published(
-        _current(project_backend, network_mode), grid_access_slug(_source_key(key))
+        sets, grid_access_slug(_source_keys(key, sets)[0])
     ).parameters_json
     soft = params["scoring"] == "soft_threshold"
     return AccessView(
@@ -253,6 +351,7 @@ def published_view(
         scoring=params["scoring"],
         slope=params["slope"] if soft else None,
         statistic="share_within",
+        published=True,
     )
 
 
@@ -263,7 +362,7 @@ def region_view(
     sets = _current(project_backend, network_mode)
     slug = access_share_slug(key)
     policy = _policy(_published(sets, slug))
-    distances, horizon = _distances(project_backend, sets, key)
+    sources, nearest, horizon = _measure(project_backend, sets, key)
     spec = indicator_registry.get_spec(slug)
     alias = next(
         alias
@@ -274,15 +373,19 @@ def region_view(
     weighting = InputResolver(project_backend, indicator_registry).population_weighting(
         spec, alias, child_type_slug="grid_cell", scenario_id=None, policy=policy
     )
-    return aggregate_view(
+    return _as_stored(
         view,
-        distances,
-        weighting.members,
-        weighting.weights,
-        weighting.multipliers,
-        multiplier_key=weighting.multiplier_key or "",
-        keep_null_weights=weighting.keep_null_weights,
-        horizon=horizon,
+        slug,
+        aggregate_view(
+            weighting.members,
+            cell_values(view, sources, nearest),
+            weighting.weights,
+            weighting.multipliers,
+            view=view,
+            horizon=horizon,
+            multiplier_attribute_key=weighting.multiplier_key or "",
+            keep_null_weights=weighting.keep_null_weights,
+        ),
     )
 
 
@@ -298,7 +401,8 @@ def area_view(
     source id), each area by its own cell shares, weighted as
     ``area_pop_pct_access_500m_<key>_score``."""
     sets = _current(project_backend, network_mode)
-    policy = _policy(_published(sets, area_slug(access_share_slug(key))))
+    slug = area_slug(access_share_slug(key))
+    rules = area_weighting_rules(_policy(_published(sets, slug)))
     features = project_backend.feature
     areas = [
         area
@@ -307,46 +411,34 @@ def area_view(
     ]
     if not areas:
         raise NotFoundError(f"no custom-area file {area_file_id!r}")
-    distances, horizon = _distances(project_backend, sets, key)
-    whole = policy.population_border_cells == "whole"
-    shares = area_cell_shares(
+    sources, nearest, horizon = _measure(project_backend, sets, key)
+    shares = rules.cell_shares(
         areas,
         features.list_current_spatial_features(feature_type_slug="grid_cell"),
-        network_crs(
-            {
-                "network": features.list_current_spatial_features(
-                    feature_type_slug="network"
-                )
-            }
-        )
-        if whole
-        else None,
-        basis="planar" if whole else "people",
-        exact_bounds=policy.cell_bounds == "lattice",
+        features.list_current_spatial_features(feature_type_slug="network")
+        if rules.planar
+        else (),
     )
-    people = grid_values(project_backend, "population_total", include_nulls=True)
-    views: dict[FeatureId, float | None] = {}
-    for area_id, area_shares in shares.items():
-        views.update(
-            aggregate_view(
-                view,
-                distances,
-                {area_id: list(area_shares)},
-                people,
-                area_shares,
-                multiplier_key=_AREA_SHARE,
-                keep_null_weights=policy.regional_mean_missing_cells == "count_weight",
-                horizon=horizon,
-            )
-        )
-    return views
+    return _as_stored(
+        view,
+        slug,
+        area_weighted_means(
+            shares,
+            cell_values(view, sources, nearest),
+            grid_values(project_backend, "population_total", include_nulls=True),
+            keep_null_weights=rules.keep_null_weights,
+            aggregate=partial(aggregate_view, view=view, horizon=horizon),
+        ),
+    )
 
 
 __all__ = [
     "VIEWS_UNAVAILABLE_REASON",
     "AccessView",
+    "Source",
     "aggregate_view",
     "area_view",
+    "cell_values",
     "published_view",
     "region_view",
     "views_available",

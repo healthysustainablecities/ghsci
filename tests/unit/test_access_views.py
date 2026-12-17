@@ -5,7 +5,16 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from ghsci.indicators.access_views import AccessView, aggregate_view, views_available
+from ghsci.indicators.access_views import (
+    AccessView,
+    Source,
+    aggregate_view,
+    cell_values,
+    views_available,
+)
+from ghsci.indicators.builtins._kernels import element_wise_max
+from ghsci.indicators.builtins._params import AccessScoreParams
+from ghsci.indicators.builtins.grid_accessibility import GridAccessibilityParams, _score
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.indicators.metrics import mixed_support
 
@@ -17,15 +26,16 @@ _MEDIAN = AccessView(threshold_m=500, scoring="binary", statistic="median_distan
 
 def _one_group(view: AccessView, distances: dict[str, float | None]) -> float | None:
     """The view of one group whose cells all hold one person, wholly inside."""
+    source = Source(distances, view.score_params(), 1500.0)
     [value] = aggregate_view(
-        view,
-        distances,
         {"g": list(distances)},
+        cell_values(view, [source], distances),
         dict.fromkeys(distances, 1.0),
         dict.fromkeys(distances, 1.0),
-        multiplier_key="analysis_region_overlap_fraction",
-        keep_null_weights=False,
+        view=view,
         horizon=1500.0,
+        multiplier_attribute_key="analysis_region_overlap_fraction",
+        keep_null_weights=False,
     ).values()
     return value
 
@@ -48,14 +58,14 @@ def test_the_median_beyond_the_horizon_is_none() -> None:
 
 def test_the_median_weighs_by_people_and_share() -> None:
     [value] = aggregate_view(
-        _MEDIAN,
-        {"a": 100.0, "b": 900.0},
         {"g": ["a", "b"]},
+        {"a": 100.0, "b": 900.0},
         {"a": 10.0, "b": 10.0},
         {"a": 1.0, "b": 0.5},
-        multiplier_key="analysis_region_overlap_fraction",
-        keep_null_weights=False,
+        view=_MEDIAN,
         horizon=1500.0,
+        multiplier_attribute_key="analysis_region_overlap_fraction",
+        keep_null_weights=False,
     ).values()
     assert value == 100.0
 
@@ -83,3 +93,52 @@ def test_views_are_available_only_on_the_representative_point() -> None:
         # One rule: the card's mixed-support note is on exactly when views are off.
         assert mixed_support(policy)
     assert not mixed_support(resolve_methodology("legacy_v0"))
+
+
+_OSM = {"a": 380.0, "b": 460.0, "c": None, "d": 700.0, "e": 120.0}
+_GTFS = {"a": 420.0, "b": 300.0, "c": 440.0, "d": None, "e": 900.0}
+_OSM_PARAMS = AccessScoreParams(scoring="soft_threshold", threshold_m=400, slope=5.0)
+_GTFS_PARAMS = AccessScoreParams(scoring="binary", threshold_m=450)
+
+
+def _kernel_pt_any() -> dict[str, float]:
+    """``grid_access_pt_any`` on the representative point: the better of the two
+    sources' grid scores, each at its own parameters."""
+    scored = {
+        alias: {
+            fid: _score(d, GridAccessibilityParams(**params.model_dump()))
+            if d is not None
+            else 0.0
+            for fid, d in distances.items()
+        }
+        for alias, distances, params in (
+            ("osm", _OSM, _OSM_PARAMS),
+            ("gtfs", _GTFS, _GTFS_PARAMS),
+        )
+    }
+    best = element_wise_max(scored)  # type: ignore[arg-type]
+    return dict(zip(best.feature_ids, best.values, strict=True))
+
+
+def test_pt_any_published_is_the_kernels_better_source_at_each_own_params() -> None:
+    nearest = {
+        fid: min((d for d in (_OSM[fid], _GTFS[fid]) if d is not None), default=None)
+        for fid in _OSM
+    }
+    view = AccessView(
+        threshold_m=400,
+        scoring="soft_threshold",
+        slope=5.0,
+        statistic="share_within",
+        published=True,
+    )
+    sources = [
+        Source(_OSM, _OSM_PARAMS, 1500.0),
+        Source(_GTFS, _GTFS_PARAMS, 1500.0),
+    ]
+    assert cell_values(view, sources, nearest) == _kernel_pt_any()
+    # At the reader's own parameters both sources take them: the nearer one wins.
+    chosen = view.model_copy(update={"published": False})
+    assert cell_values(chosen, sources, nearest) == cell_values(
+        chosen, [Source(nearest, _OSM_PARAMS, 1500.0)], nearest
+    )

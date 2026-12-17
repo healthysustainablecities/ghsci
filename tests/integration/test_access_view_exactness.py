@@ -2,11 +2,14 @@
 
 The tiled synthetic city of ``test_custom_areas_add_up`` (a pentagon whose border cells
 straddle it, people shared by source pixel), with shops of every POI category, an area
-file whose areas overlap (the 8 tiles, a union of three and a disc), run under:
+file whose areas overlap (the 8 tiles, a union of three and a disc) and timetabled
+stops (a stand-in for a GTFS feed), run under:
 
 - ``published``: the GHSCI method at its defaults;
-- ``soft_400``: every grid score overridden to a 400 m soft threshold, so the view
-  reads its parameters from the result set instead of assuming 500 m binary;
+- ``soft_400``: every grid score overridden to a 400 m soft threshold but GTFS's, at a
+  450 m binary one, so the view reads its parameters from the result sets instead of
+  assuming 500 m binary, and ``pt_any`` takes the better of two sources each scored
+  at its own;
 - ``whole``: the GHSCI method with border cells counted whole and cells without a
   value kept in the denominator (no shipped methodology pairs these with the
   representative-point score), so the view drops the multiplier as the rollup does.
@@ -21,6 +24,7 @@ import dataclasses
 from collections.abc import Iterator
 from typing import Any
 
+import numpy as np
 import pytest
 import shapely
 
@@ -46,11 +50,18 @@ pytestmark = [pytest.mark.integration, pytest.mark.pipeline]
 
 TOLERANCE = 1e-9
 
-KEYS = [
-    d.key for d in ROUTED if d.type_slug != "pt_stop" and not d.required_observation
-] + ["pt_any"]
-"""Every routed destination the synthetic city can compute (no GTFS feed, no
-greenness imagery), and ``pt_any``."""
+KEYS = [d.key for d in ROUTED if not d.required_observation] + ["pt_any"]
+"""Every routed destination the synthetic city can compute (no greenness imagery),
+and ``pt_any``."""
+
+GTFS = "pt_gtfs_any"
+
+_RNG = np.random.default_rng(20261217)
+STOPS = [
+    (float(x), float(y))
+    for x, y in _RNG.uniform(REGION.bounds[:2], REGION.bounds[2:], size=(40, 2))
+    if REGION.contains(shapely.Point(x, y))
+][:12]
 
 CATEGORIES = tuple(d.criterion for d in ROUTED if d.predicate_kind == "category")
 
@@ -72,7 +83,7 @@ SOFT_400 = {
     }
     for key in KEYS
     if key != "pt_any"
-}
+} | {grid_access_slug(GTFS): {"threshold_m": 450, "scoring": "binary"}}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -112,6 +123,9 @@ def run(
         open_backend(backend_kind, tmp / "backend") as backend,
     ):
         if variant == "whole":
+            # Proves a branch no shipped methodology reaches today: the only one
+            # counting border cells whole (legacy_v4_16) has no views. Pinned so
+            # the view keeps dropping the share exactly as the rollup does.
             policies = methodology_module._POLICIES
             patch.setitem(
                 policies,
@@ -130,6 +144,7 @@ def run(
             areas=AREAS,
             categories=CATEGORIES,
             indicator_overrides=SOFT_400 if variant == "soft_400" else HORIZON,
+            stops=STOPS,
         )
         yield Run(variant, project, current, network_mode)
 
@@ -156,6 +171,14 @@ def test_the_city_reaches_the_cases_exactness_is_about(run: Run) -> None:
     areas = run.project.feature.list_current_features(feature_type_slug="custom_area")
     assert len(areas) == len(AREAS)
     assert all((a.attributes_json or {}).get("file_overlaps") for a in areas)
+    stops = run.project.grid_layers.result_values(
+        run.current[grid_distance_slug(GTFS)], include_nulls=True
+    )
+    osm = run.project.grid_layers.result_values(
+        run.current[grid_distance_slug("pt_osm_any")], include_nulls=True
+    )
+    assert any(d is not None for d in stops.values())
+    assert stops != osm
     policy = methodology_module.resolve_methodology("legacy_v0")
     assert (policy.population_border_cells == "whole") == (run.variant == "whole")
 
@@ -163,16 +186,22 @@ def test_the_city_reaches_the_cases_exactness_is_about(run: Run) -> None:
 @pytest.mark.parametrize("key", KEYS)
 def test_the_published_view_is_the_published_figure(run: Run, key: str) -> None:
     view = published_view(run.project, key, network_mode=run.network_mode)
-    expected = (
-        AccessView(
+    if run.variant != "soft_400":
+        expected = AccessView(
+            threshold_m=500, scoring="binary", statistic="share_within", published=True
+        )
+    elif key == GTFS:
+        expected = AccessView(
+            threshold_m=450, scoring="binary", statistic="share_within", published=True
+        )
+    else:  # pt_any's are OpenStreetMap's; its GTFS score keeps its own
+        expected = AccessView(
             threshold_m=400,
             scoring="soft_threshold",
             slope=5.0,
             statistic="share_within",
+            published=True,
         )
-        if run.variant == "soft_400"
-        else AccessView(threshold_m=500, scoring="binary", statistic="share_within")
-    )
     assert view == expected
 
     region = region_view(run.project, key, view, network_mode=run.network_mode)

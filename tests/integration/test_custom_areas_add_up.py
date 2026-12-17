@@ -350,6 +350,43 @@ def _shops_loader(categories: Sequence[str] = (CATEGORY,)) -> type:
     return Shops
 
 
+def _stops_loader(stops: Sequence[tuple[float, float]]) -> type:
+    """Timetabled stops at exact coordinates, in place of ``GtfsLoader`` (no feed to
+    read). Registered on call, so only inside ``isolate_loaders``."""
+
+    @source_loader(
+        provider="derived",
+        integration_role="gtfs",
+        upstream_loaders=["region"],
+        transformation_steps=["derive"],
+        standardized_contract="gtfs_v1",
+        produces_feature_types=["pt_stop"],
+    )
+    class Stops:
+        def derive(
+            self, ctx: LoaderContext, upstreams: dict[str, Any]
+        ) -> CuratedWriteBatch:
+            return CuratedWriteBatch(
+                features=[
+                    FeatureWrite(
+                        feature_type_id=ctx.params["feature_type_id"],
+                        type_slug="pt_stop",
+                        source_id=ctx.source_id,
+                        ingestion_run_id=ctx.ingestion_run_id,
+                        geometry_wkb_hex=shapely.to_wkb(
+                            shapely.Point(x, y), hex=True
+                        ).upper(),
+                        source_record_ref=f"stop:{index}",
+                        attributes_json={"headway_min": 10.0},
+                        valid_from=datetime.now(UTC),
+                    )
+                    for index, (x, y) in enumerate(stops)
+                ]
+            )
+
+    return Stops
+
+
 def _closure(*slugs: str) -> list[str]:
     """``slugs`` and every result they read, in run order."""
     needed: set[str] = set()
@@ -375,9 +412,11 @@ def run_city(
     areas: Sequence[Polygon] = tuple(TILES),
     categories: Sequence[str] = (CATEGORY,),
     indicator_overrides: dict[str, dict[str, Any]] | None = None,
+    stops: Sequence[tuple[float, float]] = (),
 ) -> tuple[Any, dict[str, Any], str]:
     """Run the tiled city's chain for ``slugs`` and what they read: the project
-    backend, its current result sets by slug and the network mode."""
+    backend, its current result sets by slug and the network mode. ``stops``: GTFS
+    stops at those coordinates (none by default)."""
     pop, streets, areas_path = (
         tmp / "pop.tif",
         tmp / "city.osm.pbf",
@@ -432,6 +471,15 @@ def run_city(
         if role not in online
     }
     params["poi"] = {"feature_type_id": params["poi"]["feature_type_id"]}
+    sources = {
+        role: source for role, source in resolved.sources.items() if role not in online
+    }
+    if stops:
+        loaders.append(_stops_loader(stops))
+        params["gtfs"] = {
+            "feature_type_id": str(project.feature_type.get_by_slug("pt_stop").id)
+        }
+        sources["gtfs"] = sources["poi"]
     run_slugs = _closure(*slugs)
     overrides = indicator_params_by_slug(config, run_slugs)
     try:
@@ -446,11 +494,7 @@ def run_city(
             loader_classes=loaders,
             indicator_slugs=run_slugs,
             params_by_slug=overrides,
-            sources={
-                role: source
-                for role, source in resolved.sources.items()
-                if role not in online
-            },
+            sources=sources,
             params_by_role=params,
             network_mode=resolved.network_mode,
             methodology=methodology,

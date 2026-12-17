@@ -43,7 +43,7 @@ edge in both areas.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, NamedTuple, cast
 
@@ -62,7 +62,6 @@ from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
 from ghsci.indicators.builtins._rollups import ROLLUPS, Rollup
 from ghsci.indicators.builtins._spatial_ops import (
     cell_polygons,
-    lattice_cell_bounds,
     methodology_field,
     network_crs,
     owned_counts,
@@ -89,7 +88,7 @@ from ghsci.indicators.idl import (
     IndicatorResultRow,
     ObservationInput,
 )
-from ghsci.indicators.methodology import resolve_methodology
+from ghsci.indicators.methodology import MethodologyPolicy, resolve_methodology
 from ghsci.loaders.builtins._custom_area_file import FILE_OVERLAPS_ATTRIBUTE
 from ghsci.loaders.builtins._custom_area_shares import (
     CELL_AREA_SHARES_ATTRIBUTE,
@@ -248,24 +247,101 @@ def area_cell_shares(
     return dict(sorted(found.items(), key=lambda item: str(item[0])))
 
 
+@dataclass(frozen=True)
+class AreaWeightingRules:
+    """How a methodology has the areas weigh their cells: the one reading of
+    ``population_border_cells``, ``cell_bounds`` and ``regional_mean_missing_cells``
+    for the area kernels and the access views alike."""
+
+    planar: bool
+    """``population_border_cells == "whole"``: the planar share of each cell's area in
+    the network's CRS (legacy's ``area_weighted``), not the loader's stored shares."""
+    exact_bounds: bool
+    """``cell_bounds == "lattice"``: each cell's own lattice box (:func:`cell_polygons`)."""
+    keep_null_weights: bool
+    """``regional_mean_missing_cells == "count_weight"``: a cell without a value keeps
+    its people in the denominator."""
+
+    def cell_shares(
+        self,
+        areas: Sequence[Any],
+        cells: Sequence[Any],
+        network: Sequence[Any],
+        *,
+        basis: Literal["people", "area"] = "people",
+    ) -> dict[Any, dict[Any, float]]:
+        """:func:`area_cell_shares` of ``areas`` over ``cells`` by these rules;
+        ``network`` holds the network sentinel the planar share is measured in."""
+        return area_cell_shares(
+            areas,
+            cells,
+            network_crs({"network": network}) if self.planar else None,
+            basis="planar" if self.planar else basis,
+            exact_bounds=self.exact_bounds,
+        )
+
+
+def area_weighting_rules(methodology: MethodologyPolicy | None) -> AreaWeightingRules:
+    """The rules of ``methodology``; a rule it does not set (a kernel called without
+    one) is the GHSCI method's."""
+
+    def rule(field: str, default: str) -> Any:
+        # As ``methodology_field``: a kernel's test may hand a partial stand-in.
+        return getattr(methodology, field, default)
+
+    return AreaWeightingRules(
+        planar=rule("population_border_cells", "share") == "whole",
+        exact_bounds=rule("cell_bounds", "footprint") == "lattice",
+        keep_null_weights=rule("regional_mean_missing_cells", "leave_out")
+        == "count_weight",
+    )
+
+
+def area_weighted_means(
+    shares: Mapping[Any, Mapping[Any, float]],
+    values: Mapping[Any, float | None],
+    people: Mapping[Any, float | None],
+    *,
+    keep_null_weights: bool,
+    aggregate: Callable[..., Mapping[Any, Any]] = grouped_population_weighted_mean,
+) -> dict[Any, Any]:
+    """Each area's population-weighted ``aggregate`` of ``values``, weighted by its
+    cells' ``people`` times its own share of them. One group per call, because a cell's
+    share differs between its areas and the kernel takes one multiplier per child."""
+    found: dict[Any, Any] = {}
+    for area_id, area_shares in shares.items():
+        found.update(
+            aggregate(
+                {area_id: list(area_shares)},
+                values,
+                people,
+                area_shares,
+                multiplier_attribute_key=_SHARE,
+                keep_null_weights=keep_null_weights,
+            )
+        )
+    return found
+
+
+def _rules(ctx: Any) -> AreaWeightingRules:
+    return area_weighting_rules(getattr(ctx, "methodology", None))
+
+
 def _read_cell_shares(
     ctx: Any, inputs: dict[str, Any], *, basis: Literal["people", "area"] = "people"
 ) -> dict[Any, dict[Any, Any]]:
-    """:func:`area_cell_shares` of the run's areas and cells, once per phase: the
-    stored ``basis`` shares under ``population_border_cells == "share"``, the planar
-    share in the network's CRS under ``"whole"`` (legacy's ``area_weighted``)."""
-    rule = methodology_field(ctx, "population_border_cells", "share")
+    """:meth:`AreaWeightingRules.cell_shares` of the run's areas and cells, once per
+    phase."""
+    rules = _rules(ctx)
     return cast(
         dict[Any, dict[Any, Any]],
         _once(
             ctx,
-            f"custom_area_cells:{rule}" + ("" if rule == "whole" else f":{basis}"),
-            lambda: area_cell_shares(
-                inputs["areas"],
-                inputs["cells"],
-                network_crs(inputs) if rule == "whole" else None,
-                basis="planar" if rule == "whole" else basis,
-                exact_bounds=lattice_cell_bounds(ctx),
+            "custom_area_cells:whole"
+            if rules.planar
+            else f"custom_area_cells:share:{basis}",
+            lambda: rules.cell_shares(
+                inputs["areas"], inputs["cells"], inputs.get("network", ()), basis=basis
             ),
         ),
     )
@@ -298,35 +374,23 @@ def _weighted_mean(
     ctx: IndicatorContext, inputs: dict[str, Any], params: Any
 ) -> Iterable[IndicatorResultRow]:
     """The region's rule for cells without a value (``regional_mean_missing_cells``)."""
-    return _weighted(
-        ctx,
-        inputs,
-        keep_null_weights=(
-            methodology_field(ctx, "regional_mean_missing_cells", "leave_out")
-            == "count_weight"
-        ),
-    )
+    return _weighted(ctx, inputs, keep_null_weights=_rules(ctx).keep_null_weights)
 
 
 def _weighted(
     ctx: IndicatorContext, inputs: dict[str, Any], *, keep_null_weights: bool
 ) -> Iterable[IndicatorResultRow]:
-    """One group per call, because a cell's share differs between its areas and the
-    shared kernel takes one multiplier per child."""
     lineage = _lineage(ctx, kept_null_weights=keep_null_weights)
-    for area_id, shares in _read_cell_shares(ctx, inputs, basis="people").items():
-        means = grouped_population_weighted_mean(
-            {area_id: list(shares)},
-            inputs["value"],
-            inputs["people"],
-            shares,
-            multiplier_attribute_key=_SHARE,
-            keep_null_weights=keep_null_weights,
+    means = area_weighted_means(
+        _read_cell_shares(ctx, inputs, basis="people"),
+        inputs["value"],
+        inputs["people"],
+        keep_null_weights=keep_null_weights,
+    )
+    for feature_id, value in means.items():
+        yield IndicatorResultRow(
+            feature_id=feature_id, value=value, lineage_json=dict(lineage)
         )
-        for feature_id, value in means.items():
-            yield IndicatorResultRow(
-                feature_id=feature_id, value=value, lineage_json=dict(lineage)
-            )
 
 
 #: The region's population-weighted rollups. The unweighted ``mean_*`` have no twin:
@@ -899,9 +963,12 @@ __all__ = [
     "AREA_POPULATION_SLUG",
     "AREA_TWINS",
     "AreaTotals",
+    "AreaWeightingRules",
     "area_cell_shares",
     "area_slug",
     "area_totals",
+    "area_weighted_means",
+    "area_weighting_rules",
     "compute_area_grid_cell_count",
     "compute_area_intersection_count",
     "compute_area_population",
