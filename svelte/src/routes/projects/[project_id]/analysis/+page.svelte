@@ -529,6 +529,7 @@
 								basis: painted.paint.basisNote
 							}}
 							visible={results.indicatorVisible}
+							threshold={thresholdApplied ? accessThreshold : null}
 							onToggleVisible={() => results.setIndicatorVisible(!results.indicatorVisible)}
 						/>
 						{#if accessKey && projectStore.id}

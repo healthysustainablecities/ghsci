@@ -113,3 +113,14 @@ test('the eye toggles the layer and says which way it goes', async () => {
 	await screen.getByRole('button', { name: 'Show indicator layer' }).click();
 	expect(onToggleVisible).toHaveBeenCalledOnce();
 });
+
+test('under a threshold paint it lists the map’s two colours, within and beyond T', async () => {
+	const pct = fixedScaleFor('percent_0_100')!;
+	const scale = choroplethScale([0, 45, 100], pct.classification, RAMP, pct.domain);
+	const screen = await render(GraduatedLegend, { scale, label: 'Distance', threshold: 500 });
+	const table = screen.getByRole('table', { name: 'Distance by class' });
+	const rows = table.getByRole('row');
+	await expect.element(rows.nth(1)).toHaveTextContent('Within 500 m');
+	await expect.element(rows.nth(2)).toHaveTextContent('Beyond 500 m');
+	await expect.element(rows.nth(3)).not.toBeInTheDocument();
+});
