@@ -11,15 +11,34 @@ export type PoiCategory = NonNullable<LayerManifestEntry['categories']>[number];
 /** Colour for a category not in the list (a tile without the attribute). */
 export const POI_FALLBACK_COLOR = '#9ca3af';
 
-/** A category's colour: its place in the (label-sorted) list, cycling past ten. */
-export function poiCategoryColor(categories: readonly PoiCategory[], id: string): string {
-	const i = categories.findIndex((c) => c.id === id);
-	return i < 0 ? POI_FALLBACK_COLOR : schemeTableau10[i % schemeTableau10.length];
+/** The built-in categories, in the order of `loaders/data/who_destinations.yaml`
+ *  (a test keeps the two in step). Each owns a fixed colour, so `bar` is the same in
+ *  every project whatever other categories it has. */
+export const BUILT_IN_POI_CATEGORIES = [
+	'fresh_food_market',
+	'convenience',
+	'pt_any',
+	'restaurant',
+	'cafe',
+	'food_court',
+	'fast_food',
+	'pub',
+	'bar'
+] as const;
+
+/** A category's colour, a function of its id alone: a built-in's own Tableau colour,
+ *  or, for an operator's own category, a hue taken from a hash of the id. */
+export function poiCategoryColor(id: string): string {
+	const built = (BUILT_IN_POI_CATEGORIES as readonly string[]).indexOf(id);
+	if (built >= 0) return schemeTableau10[built];
+	let h = 0;
+	for (const ch of id) h = (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0;
+	return `hsl(${h % 360} 65% 45%)`;
 }
 
 /** `circle-color`: a `match` on the feature's category. */
 export function poiColorExpression(categories: readonly PoiCategory[]): ExpressionSpecification {
-	const cases = categories.flatMap((c) => [c.id, poiCategoryColor(categories, c.id)]);
+	const cases = categories.flatMap((c) => [c.id, poiCategoryColor(c.id)]);
 	return [
 		'match',
 		['get', 'category_id'],

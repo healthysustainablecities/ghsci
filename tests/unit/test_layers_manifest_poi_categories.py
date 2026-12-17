@@ -67,3 +67,22 @@ def test_non_poi_layers_have_no_categories_and_poi_is_not_clustered(
     entry = _poi_entry(tmp_path, [{"category_id": "bar", "category_label": "Bar"}])
     assert entry.cluster is False
     assert LAYER_REGISTRY["poi"].cluster is False
+
+
+def test_tile_cache_key_is_versioned_past_the_tiles_without_category_id() -> None:
+    import hashlib
+    from types import SimpleNamespace
+    from uuid import UUID
+
+    from ghsci.api.routes.layers import _tile_cache_key
+
+    pid = UUID(int=1)
+    key = _tile_cache_key(
+        project_id=pid,
+        generation=SimpleNamespace(version="v"),  # type: ignore[arg-type]
+        type_slug="poi",
+        z=0,
+        x=0,
+        y=0,
+    )
+    assert key == hashlib.sha256(f"mvt-v3:{pid}:v:poi:0:0:0".encode()).hexdigest()
