@@ -188,11 +188,11 @@ def test_the_published_view_is_the_published_figure(run: Run, key: str) -> None:
     view = published_view(run.project, key, network_mode=run.network_mode)
     if run.variant != "soft_400":
         expected = AccessView(
-            threshold_m=500, scoring="binary", statistic="share_within", published=True
+            threshold_m=500, scoring="binary", statistic="share_within"
         )
     elif key == GTFS:
         expected = AccessView(
-            threshold_m=450, scoring="binary", statistic="share_within", published=True
+            threshold_m=450, scoring="binary", statistic="share_within"
         )
     else:  # pt_any's are OpenStreetMap's; its GTFS score keeps its own
         expected = AccessView(
@@ -200,11 +200,12 @@ def test_the_published_view_is_the_published_figure(run: Run, key: str) -> None:
             scoring="soft_threshold",
             slope=5.0,
             statistic="share_within",
-            published=True,
         )
     assert view == expected
 
-    region = region_view(run.project, key, view, network_mode=run.network_mode)
+    region = region_view(
+        run.project, key, view, network_mode=run.network_mode, published=True
+    )
     assert _max_error(region, _stored(run, access_share_slug(key))) <= TOLERANCE
 
     [file_id] = {
@@ -213,7 +214,9 @@ def test_the_published_view_is_the_published_figure(run: Run, key: str) -> None:
             feature_type_slug="custom_area"
         )
     }
-    areas = area_view(run.project, key, file_id, view, network_mode=run.network_mode)
+    areas = area_view(
+        run.project, key, file_id, view, network_mode=run.network_mode, published=True
+    )
     stored = _stored(run, area_slug(access_share_slug(key)))
     assert len(stored) == len(AREAS)
     assert _max_error(areas, stored) <= TOLERANCE

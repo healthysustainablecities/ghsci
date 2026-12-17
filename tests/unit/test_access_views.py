@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from ghsci.indicators.access_views import (
     AccessView,
     Source,
+    _as_stored,
     aggregate_view,
     cell_values,
     views_available,
@@ -130,15 +131,40 @@ def test_pt_any_published_is_the_kernels_better_source_at_each_own_params() -> N
         scoring="soft_threshold",
         slope=5.0,
         statistic="share_within",
-        published=True,
     )
     sources = [
         Source(_OSM, _OSM_PARAMS, 1500.0),
         Source(_GTFS, _GTFS_PARAMS, 1500.0),
     ]
-    assert cell_values(view, sources, nearest) == _kernel_pt_any()
-    # At the reader's own parameters both sources take them: the nearer one wins.
-    chosen = view.model_copy(update={"published": False})
-    assert cell_values(chosen, sources, nearest) == cell_values(
-        chosen, [Source(nearest, _OSM_PARAMS, 1500.0)], nearest
-    )
+    published = cell_values(view, sources, nearest, published=True)
+    assert published == _kernel_pt_any()
+    # At the reader's own parameters both sources take them: the nearer one wins,
+    # which is not the published figure when GTFS has its own.
+    chosen = cell_values(view, sources, nearest)
+    assert chosen == cell_values(view, [Source(nearest, _OSM_PARAMS, 1500.0)], nearest)
+    assert chosen != published
+
+
+def test_the_client_cannot_ask_for_the_published_method() -> None:
+    """Published-ness is the caller's argument, never a view field."""
+    with pytest.raises(ValidationError):
+        AccessView.model_validate(
+            {
+                "threshold_m": 800,
+                "scoring": "binary",
+                "statistic": "share_within",
+                "published": True,
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    "slug",
+    ["pop_pct_access_500m_bar_score", "area_pop_pct_access_500m_bar_score"],
+)
+def test_a_group_without_a_figure_stays_none(slug: str) -> None:
+    """A region or area with no people or no valued cell has no share: None, never
+    NaN (which no JSON carries); the others are snapped as the writer stores them."""
+    figures = _as_stored(_SHARE, slug, {"a": None, "b": 100.00000000000001, "c": 40.0})
+    assert figures == {"a": None, "b": 100.0, "c": 40.0}
+    assert _as_stored(_SHARE, slug, {"a": None}) == {"a": None}
