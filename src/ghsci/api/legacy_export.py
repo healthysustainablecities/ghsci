@@ -179,8 +179,12 @@ def _sample_point_sql(con: Any, *, round_distances: bool) -> str:
         if slug not in held:
             value = "CAST(NULL AS DOUBLE)"
         elif round_distances and name.startswith(_DISTANCE_PREFIX):
-            # legacy_v4_16: whole metres, as legacy writes them
-            value = f"CAST(round(r.{_quoted(slug)}) AS BIGINT)"
+            # legacy_v4_16: whole metres in a float column, as legacy writes them.
+            # It rounds the node distances to Int64, null beyond its cutoff
+            # (_11_neighbourhood_analysis.calculate_poi_accessibility), then casts
+            # every value column of the written table to float
+            # (calculate_sample_point_indicators, ``columns[3:].astype(float)``).
+            value = f"round(r.{_quoted(slug)})"
         else:
             value = f"r.{_quoted(slug)}"
         return f"{value} AS {_quoted(name)}"
@@ -216,7 +220,7 @@ def write_legacy_layer(
     ``metadata`` (lowercase keys) is stamped on the file: as GeoParquet
     key-value pairs (JSON values), as the GeoPackage layer's description (one
     JSON object). ``round_distances``: the ``legacy_v4_16`` shape of the
-    distances (whole metres)."""
+    distances (whole metres, float, as legacy writes them)."""
     from ghsci.storage.duckdb.geoparquet import write_geopackage, write_geoparquet
 
     with snapshot.session() as con:

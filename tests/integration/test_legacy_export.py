@@ -4,7 +4,7 @@ The synthetic city of ``test_custom_areas_add_up`` (real resolver, loaders and
 kernels), prepared, then computed into a published generation snapshot, then
 downloaded through ``GET /exports/legacy/{layer}``: each table has legacy's
 columns in legacy's order, longitude/latitude, the run's values, and the same
-columns as a GeoPackage. Under ``legacy_v4_16`` the distances are whole metres,
+columns as a GeoPackage. Under ``legacy_v4_16`` the distances are whole metres (float),
 as legacy writes them.
 """
 
@@ -21,7 +21,6 @@ from typing import Any
 from uuid import uuid4
 
 import geopandas as gpd
-import pandas as pd
 import pyarrow.parquet as pq
 import pyogrio
 import pytest
@@ -260,11 +259,12 @@ def test_sample_point_distances_are_the_runs(city: City) -> None:
     assert downloaded.notna().any()
     expected = run.loc[downloaded.index]
     if city.methodology == "legacy_v4_16":
-        # whole metres, nullable: pandas reads Int64, or int64 without a null
-        assert pd.api.types.is_integer_dtype(downloaded.dtype)
+        # whole metres in a float column, as legacy writes them
+        assert downloaded.dtype == "float64"
         assert downloaded.isna().equals(expected.isna())
         known = expected.notna()
-        assert (downloaded[known] == expected[known].round().astype("int64")).all()
+        assert (downloaded[known] == expected[known].round()).all()
+        assert (downloaded[known] % 1 == 0).all()
     else:
         assert downloaded.dtype == "float64"
         assert downloaded.equals(expected.rename(downloaded.name))
