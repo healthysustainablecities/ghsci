@@ -157,7 +157,7 @@
 									<Checkbox
 										checked={!layer.hiddenCategories?.includes(category.id)}
 										onCheckedChange={(on) => toggleCategory(layer, category.id, !!on)}
-										aria-label={`Show ${category.label}`}
+										aria-label={m.map_poi_category_show({ label: category.label })}
 									/>
 									<span
 										class="size-2.5 shrink-0 rounded-full"
