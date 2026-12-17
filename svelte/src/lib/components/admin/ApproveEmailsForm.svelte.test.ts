@@ -91,3 +91,26 @@ test('the colleague message names this origin and Copy writes it to the clipboar
 	await screen.getByRole('button', { name: 'Copy' }).click();
 	expect(writeText).toHaveBeenCalledWith(message);
 });
+
+test('the message and Copy are there before any submission', async () => {
+	const screen = await render(ApproveEmailsForm);
+	await expect
+		.element(
+			screen.getByText(
+				`Sign in at ${location.origin} with the email address this message was sent to.`
+			)
+		)
+		.toBeInTheDocument();
+	await expect.element(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+});
+
+test('more than 100 addresses disables Approve, says so, and sends nothing', async () => {
+	const screen = await render(ApproveEmailsForm);
+	const list = Array.from({ length: 101 }, (_, i) => `u${i}@x.it`).join(' ');
+	await screen.getByLabelText('Email addresses').fill(list);
+	await expect
+		.element(screen.getByText(/At most 100 addresses at a time — you pasted 101/))
+		.toBeInTheDocument();
+	await expect.element(screen.getByRole('button', { name: 'Approve emails' })).toBeDisabled();
+	expect(mocks.post).not.toHaveBeenCalled();
+});

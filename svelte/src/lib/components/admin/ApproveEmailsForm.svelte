@@ -56,13 +56,14 @@
 			.join(' · ');
 	});
 	const invalid = $derived((items ?? []).filter((item) => item.outcome === 'invalid'));
-	const anyApproved = $derived((items ?? []).some((item) => item.outcome === 'approved'));
+	const count = $derived(parseEmails(text).length);
+	const tooMany = $derived(count > 100);
 	const anyLimited = $derived((items ?? []).some((item) => item.outcome === 'rate_limited'));
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		const emails = parseEmails(text);
-		if (!emails.length) return;
+		if (!emails.length || emails.length > 100) return;
 		error = null;
 		busy = true;
 		const { data, error: err } = await withRecentMfa(() =>
@@ -104,11 +105,21 @@
 				<Label for="approve-days">{m.admin_approve_days_label()}</Label>
 				<Input id="approve-days" type="number" min="1" max="30" class="w-28" bind:value={days} />
 			</div>
-			<Button type="submit" disabled={busy || !parseEmails(text).length}>
+			<Button type="submit" disabled={busy || !count || tooMany}>
 				{m.admin_approve_submit()}
 			</Button>
 		</div>
+		{#if tooMany}
+			<InlineMessage variant="error" title={m.admin_approve_too_many({ count })} />
+		{/if}
 	</form>
+
+	<div class="flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm">
+		<span>{message}</span>
+		<Button type="button" variant="outline" size="sm" onclick={copy}>
+			{copied ? 'Copied' : 'Copy'}
+		</Button>
+	</div>
 
 	{#if items}
 		<div class="space-y-2 text-sm" role="status">
@@ -124,13 +135,5 @@
 				<p class="text-muted-foreground">{m.admin_approve_retry_later()}</p>
 			{/if}
 		</div>
-		{#if anyApproved}
-			<div class="flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm">
-				<span>{message}</span>
-				<Button type="button" variant="outline" size="sm" onclick={copy}>
-					{copied ? 'Copied' : 'Copy'}
-				</Button>
-			</div>
-		{/if}
 	{/if}
 </section>

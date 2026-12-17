@@ -91,6 +91,7 @@
 	"admin_approve_retry_later": "Try these again in an hour.",
 	"admin_approve_submit": "Approve emails",
 	"admin_approve_title": "Approve emails",
+	"admin_approve_too_many": "At most 100 addresses at a time — you pasted {count}.",
 	"admin_invitations_table_label": "Invitations",
 	"aggregation_badge_default": "Default",
 	"aggregation_badge_legacy": "Legacy",
