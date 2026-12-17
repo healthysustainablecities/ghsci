@@ -273,6 +273,43 @@ def test_cells_are_each_squares_mean_in_the_grids_own_lattice(
     fake.Reducer.mean.return_value.forEach.assert_called_once_with(["a", "a_mask"])
 
 
+def test_a_grid_over_earth_engines_listing_limit_is_read_in_parts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Earth Engine refuses to list more than 5,000 features in one answer
+    ("Collection query aborted after accumulating over 5000 elements"): a 100 m grid
+    of a small region (Montanaro, about 9,000 squares) is read in parts."""
+    from unittest.mock import MagicMock
+
+    import numpy as np
+
+    fake = MagicMock()
+    fake.Feature.side_effect = lambda geometry, properties: properties
+    fake.FeatureCollection.side_effect = list
+    fake.Image.return_value.reduceRegions.side_effect = lambda collection, **_: (
+        collection
+    )
+    monkeypatch.setattr(earth_engine_client, "ee", fake)
+    monkeypatch.setattr(earth_engine_client, "connect", lambda: None)
+    asked: list[int] = []
+
+    def info(squares: list[dict[str, int]]) -> dict[str, Any]:
+        asked.append(len(squares))
+        return {
+            "features": [
+                {"properties": {"i": s["i"], "a": float(s["i"])}} for s in squares
+            ]
+        }
+
+    monkeypatch.setattr(earth_engine_client, "info", info)
+    grid = Grid("EPSG:32628", 0.0, 300.0, 100.0, 3001, 3)
+
+    read = earth_engine_client.cells(fake.Image(), grid, ["a"])
+
+    assert max(asked) <= 5000 and sum(asked) == 9003
+    np.testing.assert_array_equal(read.ravel(), np.arange(9003.0))
+
+
 def test_a_grid_in_degrees_is_read_at_its_scale_in_metres(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

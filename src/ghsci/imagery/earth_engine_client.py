@@ -38,6 +38,10 @@ _TRANSIENT = re.compile(
     re.IGNORECASE,
 )
 
+#: The most features Earth Engine lists in one answer ("Collection query aborted
+#: after accumulating over 5000 elements"): ``cells`` asks for its squares in parts.
+_MAX_LISTED = 5000
+
 #: Earth Engine's metres per degree, to give a scale for a grid in degrees.
 _M_PER_DEGREE = 111319.49079327357
 
@@ -163,7 +167,8 @@ def cells(image: Any, grid: Grid, bands: Sequence[str]) -> npt.NDArray[np.float6
     the grid's squares, at its scale in metres on its CRS's own lattice (where the
     grid must lie); NaN where a band has no value. Earth Engine can answer a stated
     pixel transform differently for the same cells (Djibouti's Sentinel-2 season),
-    so none is given."""
+    so none is given. The squares go in parts of at most ``_MAX_LISTED``; each
+    square's mean is its own, so the parts change no value."""
     from pyproj import CRS
 
     for corner in (grid.west, grid.north):
@@ -189,20 +194,21 @@ def cells(image: Any, grid: Grid, bands: Sequence[str]) -> npt.NDArray[np.float6
         for r in range(rows)
         for c in range(columns)
     ]
-    found = info(
-        image.reduceRegions(
-            collection=ee.FeatureCollection(squares),
-            reducer=ee.Reducer.mean().forEach(list(bands)),
-            crs=grid.crs,
-            scale=metres,
-        )
-    )
     read = np.full((len(bands), rows * columns), np.nan)
-    for feature in found["features"]:
-        values = feature["properties"]
-        for b, band in enumerate(bands):
-            if values.get(band) is not None:
-                read[b, values["i"]] = values[band]
+    for start in range(0, len(squares), _MAX_LISTED):
+        found = info(
+            image.reduceRegions(
+                collection=ee.FeatureCollection(squares[start : start + _MAX_LISTED]),
+                reducer=ee.Reducer.mean().forEach(list(bands)),
+                crs=grid.crs,
+                scale=metres,
+            )
+        )
+        for feature in found["features"]:
+            values = feature["properties"]
+            for b, band in enumerate(bands):
+                if values.get(band) is not None:
+                    read[b, values["i"]] = values[band]
     return read.reshape(len(bands), rows, columns)
 
 
