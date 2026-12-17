@@ -14,6 +14,7 @@
 	import { createAnalysisResultsController } from '#lib/analysis/resultsController.svelte.js';
 	import { createAnalysisLayersController } from '#lib/analysis/layersController.svelte.js';
 	import AnalysisRail from '#lib/components/analysis/AnalysisRail.svelte';
+	import AccessExplore from '#lib/components/analysis/AccessExplore.svelte';
 	import { RenderFailure } from '#lib/components/ui/render-failure/index.js';
 	import * as msg from '#lib/paraglide/messages.js';
 	import RunFailure from '#lib/components/analysis/RunFailure.svelte';
@@ -114,8 +115,9 @@
 		(items ?? []).map((item) => item.result_set_id).join(',') || null;
 	const areaVersion = $derived(resultSets(projectWorkspace.data?.area_indicators.items));
 	const areaSummary = areaSummaryQuery(projectId, () => areaVersion);
+	// The whole-city figures: the areas' city reference, and an access card's basis note.
 	const citySummary = citySummaryQuery(projectId, () =>
-		areaVersion ? resultSets(projectWorkspace.data?.city_indicators.items) : null
+		resultSets(projectWorkspace.data?.city_indicators.items)
 	);
 	const areaCatalog = catalogMetricsQuery(() => areaVersion !== null);
 	const measures = $derived(
@@ -142,6 +144,19 @@
 			: measures[0].slug;
 		analysisPanels.setActivePanel('areas');
 	});
+	// --- an access card's Explore ---------------------------------------------
+	// Its distance map is `grid_distance_<key>_m`; the threshold it explores
+	// recolours that map where a pixel is one cell.
+	const accessKey = $derived(
+		/^grid_distance_(.+)_m$/.exec(results.paintedMetric?.paint.item.slug ?? '')?.[1] ?? null
+	);
+	const accessBasis = $derived(
+		citySummary.data?.figures.find((f) => f.slug === results.paintedMetric?.regionSlug)
+			?.basis_note ?? null
+	);
+	let accessThreshold = $state<number | null>(null);
+	let thresholdApplied = $state(false);
+
 	const areaMeasure = $derived(measures.find((item) => item.slug === areaSlug) ?? null);
 	const rows = $derived(areaRows(areaSummary.data, areaMeasure?.slug ?? null));
 	const areaFrame = $derived.by<AreaFrame | null>(() => {
@@ -428,6 +443,8 @@
 						manifestLayers={layerState.activeLayers}
 						manifestVersion={prepared?.generation ?? null}
 						coverageGate={workflow.coverageGate}
+						threshold={accessThreshold}
+						onThresholdApplied={(applied) => (thresholdApplied = applied)}
 					/>
 					{#snippet failed(error, reset)}
 						<RenderFailure title={msg.boundary_map_failed()} {error} {reset} />
@@ -514,6 +531,17 @@
 							visible={results.indicatorVisible}
 							onToggleVisible={() => results.setIndicatorVisible(!results.indicatorVisible)}
 						/>
+						{#if accessKey && projectStore.id}
+							{#key accessKey}
+								<AccessExplore
+									projectId={projectStore.id}
+									{accessKey}
+									basisNote={accessBasis}
+									{thresholdApplied}
+									onThreshold={(t) => (accessThreshold = t)}
+								/>
+							{/key}
+						{/if}
 					</div>
 				{/if}
 			</div>

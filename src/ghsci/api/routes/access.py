@@ -32,6 +32,7 @@ from ghsci.indicators.access_views import (
     methodology_of,
     published_view,
     region_view,
+    search_horizon,
     views_available,
 )
 from ghsci.indicators.builtins._params import AccessScoreParams
@@ -63,6 +64,15 @@ class AccessViewGroup(BaseModel):
     search horizon, or a group with no people)."""
 
 
+class AreaFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_id: str
+    """What ``unit=area:<source_id>`` names."""
+    name: str | None
+    """The file as uploaded, when known."""
+
+
 class AccessViewResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -77,6 +87,11 @@ class AccessViewResponse(BaseModel):
     reason: str | None
     """Why views cannot be read here, in the reader's language; then ``groups`` are
     the published figures, whatever the request."""
+    horizon_m: float
+    """The search horizon: the largest threshold a view can ask for, and what a
+    median of ``None`` is beyond."""
+    area_files: list[AreaFile]
+    """The custom-area files a unit can name."""
     groups: list[AccessViewGroup]
 
 
@@ -165,9 +180,9 @@ async def get_access_view(
             "the project has no published analysis yet",
             context={"project_id": str(project_id)},
         )
-    network_mode = project_config_from_stored_json(
-        built[1].config_json
-    ).street_network.profile
+    config = project_config_from_stored_json(built[1].config_json)
+    network_mode = config.street_network.profile
+    area_name = config.custom_areas.original_filename if config.custom_areas else None
     # The squares, people and shares change only with a data preparation.
     cache = _inputs(project_id, built[0].output.phase_run_id)
     area_file = unit.removeprefix("area:") if unit != "region" else None
@@ -190,10 +205,24 @@ async def get_access_view(
         published = published_view(backend, key, network_mode=network_mode)
         available, _ = views_available(methodology_of(sets[slug]))
         groups = _groups(backend, area_file)
+        horizon = search_horizon(backend, key, network_mode=network_mode)
+        area_files = [
+            AreaFile(source_id=source_id, name=area_name)
+            for source_id in sorted(
+                {
+                    str(row.source_id)
+                    for row in backend.feature.list_current_features(
+                        feature_type_slug="custom_area"
+                    )
+                }
+            )
+        ]
         view = _request_view(published, threshold_m, scoring, slope, statistic)
         if not available:
             values = result_set_values(backend, sets[slug], include_nulls=True)
-            return _answer(published, values, groups, available=False)
+            return _answer(
+                published, values, groups, horizon, area_files, available=False
+            )
         is_published = view == published
         try:
             if area_file is None:
@@ -219,12 +248,21 @@ async def get_access_view(
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
             ) from exc
-        return _answer(published, values, groups, exploratory=not is_published)
+        return _answer(
+            published,
+            values,
+            groups,
+            horizon,
+            area_files,
+            exploratory=not is_published,
+        )
 
     def _answer(
         published: AccessView,
         values: dict[FeatureId, float | None],
         groups: dict[FeatureId, str | None],
+        horizon: float,
+        area_files: list[AreaFile],
         *,
         exploratory: bool = False,
         available: bool = True,
@@ -240,6 +278,8 @@ async def get_access_view(
                 if available
                 else translate(locale, VIEWS_UNAVAILABLE_KEY, VIEWS_UNAVAILABLE_REASON)
             ),
+            horizon_m=horizon,
+            area_files=area_files,
             groups=[
                 AccessViewGroup(feature_id=fid, name=name, value=values.get(fid))
                 for fid, name in groups.items()

@@ -2814,6 +2814,10 @@ export interface components {
             views_available: boolean;
             /** Reason */
             reason: string | null;
+            /** Horizon M */
+            horizon_m: number;
+            /** Area Files */
+            area_files: components["schemas"]["AreaFile"][];
             /** Groups */
             groups: components["schemas"]["AccessViewGroup"][];
         };
@@ -2933,6 +2937,13 @@ export interface components {
             last_failed_phase_run_id?: string | null;
             /** Last Failed Phase */
             last_failed_phase?: string | null;
+        };
+        /** AreaFile */
+        AreaFile: {
+            /** Source Id */
+            source_id: string;
+            /** Name */
+            name: string | null;
         };
         /** AreaIndicator */
         AreaIndicator: {

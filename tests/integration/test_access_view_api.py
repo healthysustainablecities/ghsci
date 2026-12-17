@@ -320,3 +320,14 @@ def test_a_new_data_preparation_is_read_afresh(tmp_path: Path) -> None:
         after = _region_figure(city)
     assert before < 99
     assert after == pytest.approx(100.0)
+
+
+def test_the_view_names_its_horizon_and_area_files(city: City) -> None:
+    """What the Explore controls are built from: the slider's top (each key's search
+    horizon) and the area files a unit can name."""
+    assert _ok(city, SHORT)["horizon_m"] == 600
+    body = _ok(city, "convenience")
+    assert body["horizon_m"] == 1500
+    [area_file] = body["area_files"]
+    assert area_file["source_id"] == city.file_id
+    assert "name" in area_file

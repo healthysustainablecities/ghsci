@@ -34,6 +34,8 @@ export type PickableMetric = {
 	topicLabel: string;
 	/** The choropleth surface; a metric without one is not pickable. */
 	paint: MetricSurface;
+	/** The whole-city figure's slug, when the metric has one. */
+	regionSlug: string | null;
 };
 
 /** Join the published catalog to this project's workspace artifacts: the metrics
@@ -68,7 +70,8 @@ export function buildPickableMetrics(
 			unitLabel: metric.unit_label,
 			topic: metric.topic,
 			topicLabel: metric.topic_label,
-			paint
+			paint,
+			regionSlug: metric.grains.find((g) => g.grain === 'region')?.slug ?? null
 		});
 	}
 	// Catalog order is the backend's (topic, then label) — preserved, not re-sorted.

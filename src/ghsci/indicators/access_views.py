@@ -349,7 +349,7 @@ def _measure(
                     threshold_m=params["threshold_m"],
                     slope=params["slope"],
                 ),
-                horizon=float(distance_set.parameters_json["accessibility_distance_m"]),
+                horizon=_horizon(distance_set),
             )
         )
     nearest = (
@@ -360,6 +360,22 @@ def _measure(
         )
     )
     return sources, dict(nearest), max(source.horizon for source in sources)
+
+
+def _horizon(distance_set: IndicatorResultSetRow) -> float:
+    return float(distance_set.parameters_json["accessibility_distance_m"])
+
+
+def search_horizon(
+    project_backend: Any, key: str, *, network_mode: str | None
+) -> float:
+    """``key``'s search horizon (the farther of its sources'): the largest threshold
+    a view can ask for."""
+    sets = _current(project_backend, network_mode)
+    return max(
+        _horizon(_published(sets, grid_distance_slug(source)))
+        for source in _source_keys(key, sets)
+    )
 
 
 def published_view(
@@ -493,5 +509,6 @@ __all__ = [
     "methodology_of",
     "published_view",
     "region_view",
+    "search_horizon",
     "views_available",
 ]
