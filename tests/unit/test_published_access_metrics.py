@@ -5,23 +5,21 @@ from __future__ import annotations
 import pytest
 
 from ghsci.indicators import builtins  # noqa: F401  (registers builtins)
-from ghsci.indicators._metric_labels import BASIS_NOTES
 from ghsci.indicators.builtins.destinations import (
     ROUTED,
     access_share_slug,
     grid_access_slug,
     grid_distance_slug,
 )
-from ghsci.indicators.methodology import resolve_methodology
 from ghsci.indicators.metrics import published_metrics
 
 KEYS = [d.key for d in ROUTED if d.published] + ["pt_any"]
 
 
-def _grains(key: str, **kw: object) -> dict[str, object]:
+def _grains(key: str) -> dict[str, object]:
     metric = next(
         m
-        for m in published_metrics(**kw)
+        for m in published_metrics()
         if grid_distance_slug(key) in {g.slug for g in m.grains}
     )
     return {g.grain: g for g in metric.grains}
@@ -38,14 +36,6 @@ def test_map_is_distance_and_city_is_share(key: str) -> None:
     assert grid_access_slug(key) not in {
         g.slug for m in published_metrics() for g in m.grains
     }
-
-
-@pytest.mark.unit
-def test_mixed_support_is_stated_on_the_city_figure() -> None:
-    grains = _grains("bar", methodology=resolve_methodology("legacy_v4_16"))
-    assert grains["region"].basis_note == BASIS_NOTES["mixed_support"]
-    assert grains["grid_cell"].basis_note != BASIS_NOTES["mixed_support"]
-    assert _grains("bar")["region"].basis_note != BASIS_NOTES["mixed_support"]
 
 
 @pytest.mark.unit

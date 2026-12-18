@@ -116,19 +116,17 @@
 	{:else if !view}
 		<p class="text-muted-foreground">{m.access_view_not_computed()}</p>
 	{:else}
-		{#if view.views_available}
-			<Segmented
-				label={m.access_view_method()}
-				value={mode}
-				onValueChange={(value) => (mode = value)}
-				options={[
-					{ value: 'published', label: m.access_view_method_published() },
-					{ value: 'explore', label: m.access_view_method_explore() }
-				]}
-			/>
-		{/if}
+		<Segmented
+			label={m.access_view_method()}
+			value={mode}
+			onValueChange={(value) => (mode = value)}
+			options={[
+				{ value: 'published', label: m.access_view_method_published() },
+				{ value: 'explore', label: m.access_view_method_explore() }
+			]}
+		/>
 
-		{#if mode === 'explore' && view.views_available && threshold != null}
+		{#if mode === 'explore' && threshold != null}
 			<div class="space-y-2">
 				<span id="access-threshold" class="block">
 					{m.access_view_threshold({ distance: metres(threshold) })}

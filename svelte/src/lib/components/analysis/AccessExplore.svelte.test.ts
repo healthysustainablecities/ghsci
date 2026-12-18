@@ -25,8 +25,6 @@ const view = (over: Partial<AccessView> = {}): AccessView => ({
 	unit: 'region',
 	published: { threshold_m: 500, scoring: 'binary', slope: null, statistic: 'share_within' },
 	exploratory: false,
-	views_available: true,
-	reason: null,
 	horizon_m: 1500,
 	area_files: [],
 	groups: [{ feature_id: 'f1', name: 'Las Palmas', value: 62.5 }],
@@ -72,14 +70,6 @@ test('not recomputed since the change: run the analysis, not an error', async ()
 	mocks.answer = () => null;
 	render(AccessExplore, { projectId: 'p', accessKey: 'bar', onThreshold: () => {} });
 	await expect.element(page.getByText('Run the analysis to explore this access.')).toBeVisible();
-});
-
-test('no views under this methodology: the figure alone, no switch and no reason text', async () => {
-	mocks.answer = () => view({ views_available: false, reason: 'Not under this method.' });
-	render(AccessExplore, { projectId: 'p', accessKey: 'bar', onThreshold: () => {} });
-	await expect.element(page.getByText('62.5 %')).toBeVisible();
-	await expect.element(page.getByText('Not under this method.')).not.toBeInTheDocument();
-	await expect.element(page.getByRole('radio', { name: 'Explore' })).not.toBeInTheDocument();
 });
 
 test('an area file: its unit and the note that its figures depend on the file', async () => {

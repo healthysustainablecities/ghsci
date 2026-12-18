@@ -1,9 +1,12 @@
 """A grid seeded straight at the repositories with ``bar``'s published access
-result sets, behind the API: for the access view's route tests and benchmark,
-which need a published result, not the slow run that computes one."""
+result sets, one sample point per square and their walking distances in the
+published generation snapshot's per-point file, behind the API: for the access
+view's route tests and benchmark, which need a published result, not the slow run
+that computes one."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -13,6 +16,8 @@ from typing import Any
 from uuid import uuid4
 
 import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
 import shapely
 from fastapi.testclient import TestClient
 
@@ -21,8 +26,8 @@ from ghsci.indicators import indicator_registry
 from ghsci.indicators.builtins.custom_areas import area_slug
 from ghsci.indicators.builtins.destinations import (
     access_share_slug,
+    distance_slug,
     grid_access_slug,
-    grid_distance_slug,
 )
 from ghsci.loaders.builtins._custom_area_shares import CELL_PEOPLE_SHARES_ATTRIBUTE
 from ghsci.loaders.columnar import (
@@ -30,6 +35,8 @@ from ghsci.loaders.columnar import (
     ColumnarFeatures,
     ColumnarRelationships,
 )
+from ghsci.settings.deployment import DeploymentConfig
+from ghsci.spatial.snapshots import MANIFEST_NAME, SAMPLE_POINT_RESULTS_NAME
 from ghsci.storage.ids import FeatureId, ProjectId, new_row_id
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.sqlite.backend import SqliteControlPlane
@@ -37,7 +44,7 @@ from ghsci.testing import make_project_config
 from tests._support.backends import ingestion_run, open_backend
 from tests._support.control_plane import seed_project
 from tests._support.grid import LATTICE, grid_source, layer_write
-from tests._support.indicator_results import complete_on_grid, open_set, publish
+from tests._support.indicator_results import open_set, publish
 from tests._support.workflow_plane import publish_data_preparation
 
 KEY = "bar"
@@ -52,16 +59,60 @@ class AccessCity:
     plane: SqliteControlPlane
     project: Any
     snapshot_id: str
+    data_dir: Path
+    points: dict[FeatureId, FeatureId]
+    """Each square's one sample point."""
+    distances: dict[FeatureId, float | None] | None
+    """Each square's sample point's walking distance to ``bar`` (``None``: none in
+    reach); ``None`` for a city seeded without it."""
 
     def publish_data_preparation(self, generation: int = 1) -> None:
         """Data preparation ``generation`` of the same snapshot becomes the
-        published one."""
+        published one, its generation snapshot holding the per-point distances."""
+        phase_run_id = str(uuid4())
+        if self.distances is not None:
+            _write_per_point(
+                self.data_dir / "artifacts" / self.project_id / "snapshots",
+                phase_run_id,
+                self.points,
+                self.distances,
+            )
         publish_data_preparation(
             self.plane,
             self.project_id,
             config_snapshot_id=self.snapshot_id,
             generation=generation,
+            phase_run_id=phase_run_id,
         )
+
+
+def _write_per_point(
+    root: Path,
+    generation: str,
+    points: dict[FeatureId, FeatureId],
+    distances: dict[FeatureId, float | None],
+) -> None:
+    """A generation snapshot of the per-point file alone."""
+    directory = root / generation
+    directory.mkdir(parents=True)
+    pq.write_table(
+        pa.table(
+            {
+                "feature_id": pa.array([str(points[c]) for c in distances]),
+                "grid_id": pa.array([str(c) for c in distances]),
+                distance_slug(KEY): pa.array(list(distances.values()), pa.float64()),
+            }
+        ),
+        directory / SAMPLE_POINT_RESULTS_NAME,
+    )
+    (directory / MANIFEST_NAME).write_text(
+        json.dumps(
+            {
+                "data_generation": generation,
+                "files": {SAMPLE_POINT_RESULTS_NAME: {}},
+            }
+        )
+    )
 
 
 @contextmanager
@@ -81,14 +132,21 @@ def access_city(tmp: Path, **seed: Any) -> Iterator[AccessCity]:
             )
             pb = backend.open_project_backend(project_id)
             pb.indicator_catalog.sync(indicator_registry.to_manifest())
-            file_id = seed_access_city(pb, **seed)
+            file_id, points, distances = seed_access_city(pb, **seed)
+            app = create_app(backend, control_plane=plane)
+            app.state.deployment = DeploymentConfig.model_validate(
+                {"storage": {"data_dir": str(tmp / "data")}}
+            )
             city = AccessCity(
-                TestClient(create_app(backend, control_plane=plane)),
+                TestClient(app),
                 str(project_id),
                 file_id,
                 plane,
                 pb,
                 str(snapshot.id),
+                tmp / "data",
+                points,
+                distances,
             )
             city.publish_data_preparation()
             yield city
@@ -98,11 +156,12 @@ def access_city(tmp: Path, **seed: Any) -> Iterator[AccessCity]:
 
 def seed_access_city(
     pb: Any, *, squares: int, columns: int, areas: int, distance: bool = True
-) -> str:
+) -> tuple[str, dict[FeatureId, FeatureId], dict[FeatureId, float | None] | None]:
     """One region of ``squares`` squares in rows of ``columns``, ``areas`` areas of
-    equal runs of squares, and the published result sets of ``bar`` at the GHSCI
-    method (``distance=False``: all but its walking distance). Returns the area
-    file's id."""
+    equal runs of squares, one sample point at each square's centre, and the
+    published result sets of ``bar`` at the GHSCI method (``distance=False``: all
+    but its walking distance). Returns the area file's id, each square's point and
+    its distance (``None`` without one)."""
     now = datetime.now(UTC)
     run = ingestion_run(pb)
     source = grid_source(pb)
@@ -199,27 +258,31 @@ def seed_access_city(
             for a in range(areas)
         ]
     )
+    points = _seed_points(pb, source.id, run, stored, now)
     sets = []
+    distances = None
     if distance:
         # 10 % beyond the horizon
-        distances = np.where(
+        drawn = np.where(
             rng.random(squares) < 0.1, np.nan, rng.uniform(0, 1500, squares)
         )
+        distances = {
+            fid: None if np.isnan(d) else float(d)
+            for fid, d in zip(stored, drawn, strict=True)
+        }
+        # Rowless, as the run leaves a sample-grain intermediate: its values are
+        # in the per-point file.
         distance_set = open_set(
             pb,
-            grid_distance_slug(KEY),
+            distance_slug(KEY),
             network_mode=MODE,
             parameters_json={"accessibility_distance_m": 1500.0},
         )
-        complete_on_grid(
-            pb,
-            distance_set.id,
-            {
-                fid: None if np.isnan(d) else float(d)
-                for fid, d in zip(stored, distances, strict=True)
-            },
+        sets.append(
+            pb.indicator_result.complete_result_set(
+                distance_set.id, status="succeeded", completed_at=datetime.now(UTC)
+            )
         )
-        sets.append(pb.indicator_result.get_result_set(distance_set.id))
     params = {"scoring": "binary", "threshold_m": 500, "slope": 5.0}
     for slug, parameters in (
         (grid_access_slug(KEY), params),
@@ -233,4 +296,51 @@ def seed_access_city(
             )
         )
     publish(pb, *sets)
-    return str(source.id)
+    return str(source.id), points, distances
+
+
+def _seed_points(
+    pb: Any, source_id: Any, run: Any, cells: list[FeatureId], now: datetime
+) -> dict[FeatureId, FeatureId]:
+    """The network sentinel naming EPSG:4326 as its CRS, and one sample point at
+    the centre of each of ``cells``: cell -> its point."""
+    geometries = {
+        row.id: shapely.from_wkb(row.geometry_wkb_hex)
+        for row in pb.feature.list_current_spatial_features(
+            feature_type_slug="grid_cell"
+        )
+    }
+    for slug, family in (("network", "linestring"), ("sample_point", "point")):
+        pb.feature_type.upsert_feature_type(
+            type_slug=slug, name=slug, geometry_family=family
+        )
+    network = pb.feature_type.get_by_slug("network")
+    points = pb.feature_type.get_by_slug("sample_point")
+    written = pb.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=network.id,
+                type_slug="network",
+                source_id=source_id,
+                ingestion_run_id=run,
+                geometry_wkb_hex=shapely.LineString([(0, 0), (1, 1)]).wkb_hex,
+                source_record_ref="network",
+                attributes_json={"target_crs": "EPSG:4326"},
+                valid_from=now,
+            ),
+            *(
+                FeatureWrite(
+                    feature_type_id=points.id,
+                    type_slug="sample_point",
+                    source_id=source_id,
+                    ingestion_run_id=run,
+                    geometry_wkb_hex=geometries[cell].centroid.wkb_hex,
+                    source_record_ref=f"sp_{cell}",
+                    valid_from=now,
+                )
+                for cell in cells
+            ),
+        ]
+    )
+    by_ref = {row.source_record_ref: row.id for row in written}
+    return {cell: by_ref[f"sp_{cell}"] for cell in cells}

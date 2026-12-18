@@ -1,7 +1,7 @@
 """An access view on a London-size grid (200 000 squares) answers in under a second.
 
 ``GET /access/{key}/view`` computes per request (``ghsci.indicators.access_views``):
-it reads the walking distance of every square, the people and the region shares, and
+it reads the walking distance of every sample point, the people and the region shares, and
 for a custom-area file the areas' stored cell shares. Seeded straight at the
 repositories (computing the distances is slow and not what is timed): one region,
 200 000 squares in it, 50 areas of 4 000 squares, and published result sets of

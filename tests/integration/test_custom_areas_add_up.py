@@ -74,11 +74,13 @@ from ghsci.indicators.planner import catalog_execution_order
 from ghsci.loaders import CuratedWriteBatch, LoaderContext, source_loader
 from ghsci.loaders.builtins.region import analysis_region
 from ghsci.orchestration import Orchestrator, resolve_apply_args
+from ghsci.orchestration.publication import ServingArtifactConfig
 from ghsci.orchestration.resolver.apply_provisioning import provision_apply
 from ghsci.settings import CRSReference, RegionFromWKT, StreetNetworkConfig
 from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.indicators import IndicatorSettings
 from ghsci.spatial.geo import reproject_many
+from ghsci.spatial.snapshots import SAMPLE_POINT_RESULTS_NAME
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.sqlite.backend import SqliteControlPlane
@@ -413,10 +415,12 @@ def run_city(
     categories: Sequence[str] = (CATEGORY,),
     indicator_overrides: dict[str, dict[str, Any]] | None = None,
     stops: Sequence[tuple[float, float]] = (),
+    snapshots: bool = False,
 ) -> tuple[Any, dict[str, Any], str]:
     """Run the tiled city's chain for ``slugs`` and what they read: the project
     backend, its current result sets by slug and the network mode. ``stops``: GTFS
-    stops at those coordinates (none by default)."""
+    stops at those coordinates (none by default). ``snapshots``: also write the
+    run's generation snapshot under ``tmp / "artifacts"`` (``per_point_file``)."""
     pop, streets, areas_path = (
         tmp / "pop.tif",
         tmp / "city.osm.pbf",
@@ -482,23 +486,35 @@ def run_city(
         sources["gtfs"] = sources["poi"]
     run_slugs = _closure(*slugs)
     overrides = indicator_params_by_slug(config, run_slugs)
+    serving = (
+        ServingArtifactConfig(pmtiles_enabled=True, snapshots_enabled=True)
+        if snapshots
+        else None
+    )
     try:
-        run = Orchestrator(
-            global_backend=plane_progress(plane, project_id),
-            project_backend=project,
-            project_id=project_id,
-            config_snapshot_id=snapshot.id,
-            scratch_dir=tmp / "scratch",
-            artifact_dir=tmp / "artifacts",
-            code_version="test",
-            loader_classes=loaders,
-            indicator_slugs=run_slugs,
-            params_by_slug=overrides,
-            sources=sources,
-            params_by_role=params,
-            network_mode=resolved.network_mode,
-            methodology=methodology,
-        ).run()
+        with pytest.MonkeyPatch.context() as patch:
+            # The tile build is not what is under test, and needs tippecanoe; the
+            # snapshot is keyed by the run's generation, which the tile pass sets.
+            patch.setattr(
+                "ghsci.spatial.pmtiles.materialize_pmtiles", lambda **_kwargs: None
+            )
+            run = Orchestrator(
+                global_backend=plane_progress(plane, project_id),
+                project_backend=project,
+                project_id=project_id,
+                config_snapshot_id=snapshot.id,
+                scratch_dir=tmp / "scratch",
+                artifact_dir=tmp / "artifacts",
+                code_version="test",
+                loader_classes=loaders,
+                indicator_slugs=run_slugs,
+                params_by_slug=overrides,
+                sources=sources,
+                params_by_role=params,
+                network_mode=resolved.network_mode,
+                methodology=methodology,
+                serving=serving,
+            ).run()
     finally:
         plane.close()
     assert run.status == "succeeded"
@@ -507,6 +523,13 @@ def run_city(
         network_mode=resolved.network_mode
     )
     return project, current, resolved.network_mode
+
+
+def per_point_file(tmp: Path) -> Path:
+    """The per-point file of the one generation ``run_city(snapshots=True)`` wrote
+    under ``tmp``."""
+    [generation] = (tmp / "artifacts" / "snapshots").iterdir()
+    return generation / SAMPLE_POINT_RESULTS_NAME
 
 
 def _compute(backend: Any, tmp: Path, methodology: str) -> City:

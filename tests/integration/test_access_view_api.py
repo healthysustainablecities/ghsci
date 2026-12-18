@@ -9,9 +9,8 @@ searched to 600 m only), computed, published, then read through the route:
   ignored, as every route ignores one);
 - a threshold beyond the search horizon is 422, an unknown destination or area file
   404, an access not computed 409;
-- under ``legacy_v4_16`` views are unavailable: the reason in the reader's language,
-  the published figures, and the city summary's basis note says the map and the
-  share use different points (``metrics.mixed_support``, the same rule).
+- all of it under ``legacy_v0`` and ``legacy_v4_16`` alike: the views read the
+  per-point distances of the published generation snapshot.
 """
 
 from __future__ import annotations
@@ -20,24 +19,19 @@ import dataclasses
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
-from ghsci.api.vocabulary import translate
 from ghsci.indicators._metric_labels import BASIS_NOTES
-from ghsci.indicators.access_views import VIEWS_UNAVAILABLE_REASON
 from ghsci.indicators.builtins.custom_areas import area_slug
-from ghsci.indicators.builtins.destinations import (
-    access_share_slug,
-    grid_distance_slug,
-)
+from ghsci.indicators.builtins.destinations import access_share_slug, distance_slug
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
-from ghsci.settings.deployment import DeploymentConfig, I18nSettings
+from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support.access_view_city import KEY as SEEDED_KEY
-from tests._support.access_view_city import MODE as SEEDED_MODE
 from tests._support.access_view_city import AccessCity, access_city
 from tests._support.backends import open_backend
 from tests._support.grid import write_layer
@@ -49,7 +43,7 @@ from tests.integration.test_access_view_exactness import (
     HORIZON,
     SHORT,
 )
-from tests.integration.test_custom_areas_add_up import run_city
+from tests.integration.test_custom_areas_add_up import per_point_file, run_city
 
 pytestmark = [pytest.mark.integration, pytest.mark.pipeline]
 
@@ -79,7 +73,7 @@ def city(
         for slug in (
             access_share_slug(key),
             area_slug(access_share_slug(key)),
-            grid_distance_slug(key),
+            distance_slug(key),
         )
     ]
     with isolate_loaders(), open_backend("duckdb", tmp / "backend") as backend:
@@ -91,21 +85,35 @@ def city(
             areas=AREAS,
             categories=CATEGORIES,
             indicator_overrides=HORIZON,
+            snapshots=True,
         )
         plane = SqliteControlPlane(tmp / "control.sqlite")
         try:
             [record] = plane.project_config.list_projects()
             [snapshot] = plane.project_config.list_snapshots(record.id)
+            # The run's generation snapshot is the published data preparation's,
+            # where the deployment looks for the project's artifacts.
+            phase_run_id = str(uuid4())
+            (tmp / "data" / "artifacts").mkdir(parents=True)
+            (tmp / "data" / "artifacts" / str(record.id)).symlink_to(tmp / "artifacts")
+            generation = per_point_file(tmp).parent
+            (generation.parent / phase_run_id).symlink_to(generation)
             publish_data_preparation(
-                plane, str(record.id), config_snapshot_id=str(snapshot.id)
+                plane,
+                str(record.id),
+                config_snapshot_id=str(snapshot.id),
+                phase_run_id=phase_run_id,
             )
             [area] = project.feature.list_current_features(
                 feature_type_slug="custom_area", limit=1
             )
             app = create_app(backend, control_plane=plane)
             # Spanish is a preview language: offered where a deployment lists it.
-            app.state.deployment = DeploymentConfig(
-                i18n=I18nSettings(preview_languages=["es"])
+            app.state.deployment = DeploymentConfig.model_validate(
+                {
+                    "i18n": {"preview_languages": ["es"]},
+                    "storage": {"data_dir": str(tmp / "data")},
+                }
             )
             client = TestClient(app)
             yield City(
@@ -184,10 +192,6 @@ def test_another_threshold_is_exploratory(city: City) -> None:
         body = _ok(city, "convenience", unit=unit, threshold_m=800)
         stored = _stored(city, _slug("convenience", unit), unit)
         assert set(_figures(body)) == set(stored)
-        if city.methodology == "legacy_v4_16":
-            assert body["exploratory"] is False
-            assert _figures(body) == stored
-            continue
         assert body["exploratory"] is True
         # a farther threshold reaches at least as many people
         assert all(
@@ -197,16 +201,12 @@ def test_another_threshold_is_exploratory(city: City) -> None:
 
 
 def test_the_client_cannot_claim_the_published_method(city: City) -> None:
-    if city.methodology == "legacy_v4_16":
-        pytest.skip("no views to claim")
     body = _ok(city, SHORT, threshold_m=400, published="true")
     assert body["exploratory"] is True
     assert _figures(body) != _stored(city, access_share_slug(SHORT), "region")
 
 
 def test_the_median_distance(city: City) -> None:
-    if city.methodology == "legacy_v4_16":
-        pytest.skip("no views")
     body = _ok(city, "convenience", statistic="median_distance")
     assert body["exploratory"] is True
     values = [v for v in _figures(body).values() if v is not None]
@@ -214,8 +214,6 @@ def test_the_median_distance(city: City) -> None:
 
 
 def test_a_soft_view_without_a_slope_takes_the_default(city: City) -> None:
-    if city.methodology == "legacy_v4_16":
-        pytest.skip("no views")
     implicit = _ok(city, SHORT, scoring="soft_threshold")
     explicit = _ok(city, SHORT, scoring="soft_threshold", slope=5)
     assert implicit["exploratory"] is True
@@ -223,8 +221,6 @@ def test_a_soft_view_without_a_slope_takes_the_default(city: City) -> None:
 
 
 def test_a_threshold_beyond_the_horizon_is_422(city: City) -> None:
-    if city.methodology == "legacy_v4_16":
-        pytest.skip("no views: the published figures, whatever the threshold")
     response = _get(city, SHORT, threshold_m=800)
     assert response.status_code == 422
     assert response.headers["content-type"].startswith("application/problem+json")
@@ -242,27 +238,11 @@ def test_errors(city: City) -> None:
     assert response.json()["code"] == "precondition_failed"
 
 
-def test_views_are_unavailable_under_a_mixed_support_method(city: City) -> None:
-    body = _ok(city, SHORT)
-    if city.methodology == "legacy_v0":
-        assert body["views_available"] is True and body["reason"] is None
-        return
-    assert body["views_available"] is False
-    assert body["reason"] == VIEWS_UNAVAILABLE_REASON
-    spanish = city.client.get(
-        f"/api/v1/projects/{city.project_id}/access/{SHORT}/view",
-        headers={"Accept-Language": "es"},
-    ).json()["reason"]
-    assert spanish == translate("es", "access.views_unavailable", "")
-    assert spanish and spanish != VIEWS_UNAVAILABLE_REASON
-
-
-def test_the_city_summary_says_when_the_supports_differ(city: City) -> None:
+def test_the_city_summary_says_the_share_is_per_person(city: City) -> None:
     response = city.client.get(f"/api/v1/projects/{city.project_id}/city-summary")
     assert response.status_code == 200, response.text
     notes = {f["slug"]: f["basis_note"] for f in response.json()["figures"]}
-    expected = "mixed_support" if city.methodology == "legacy_v4_16" else "per_person"
-    assert notes[access_share_slug(SHORT)] == BASIS_NOTES[expected]
+    assert notes[access_share_slug(SHORT)] == BASIS_NOTES["per_person"]
 
 
 # --- A small city seeded at the repositories: states a run does not reach. ---
@@ -279,9 +259,10 @@ def _region_figure(city: AccessCity) -> float:
     return value
 
 
-def test_a_missing_measurement_is_409_naming_it(tmp_path: Path) -> None:
-    """A project computed before the walking distance existed has its city share but
-    no ``grid_distance_<key>_m``: not an unknown destination, an analysis to run."""
+def test_missing_per_point_distances_are_409(tmp_path: Path) -> None:
+    """A project whose published generation holds no per-point walking distances has
+    its city share but nothing to re-read: not an unknown destination, an analysis
+    to run."""
     with access_city(
         tmp_path, squares=200, columns=20, areas=2, distance=False
     ) as city:
@@ -292,7 +273,7 @@ def test_a_missing_measurement_is_409_naming_it(tmp_path: Path) -> None:
     assert response.headers["content-type"].startswith("application/problem+json")
     body = response.json()
     assert body["code"] == "precondition_failed"
-    assert grid_distance_slug(SEEDED_KEY) in body["detail"]
+    assert "snapshot" in body["detail"]
 
 
 def test_a_new_data_preparation_is_read_afresh(tmp_path: Path) -> None:
@@ -300,12 +281,8 @@ def test_a_new_data_preparation_is_read_afresh(tmp_path: Path) -> None:
     published one, and reads the people again once a new one is published."""
     with access_city(tmp_path, squares=200, columns=20, areas=2) as city:
         before = _region_figure(city)
-        distances = city.project.grid_layers.result_values(
-            city.project.indicator_result.current_succeeded_sets_by_slug(
-                network_mode=SEEDED_MODE
-            )[grid_distance_slug(SEEDED_KEY)],
-            include_nulls=True,
-        )
+        assert city.distances is not None
+        distances = city.distances
         # Everyone moves to the squares within 800 m: the share becomes 100.
         write_layer(
             city.project,

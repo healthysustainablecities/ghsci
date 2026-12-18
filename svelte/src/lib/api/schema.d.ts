@@ -2229,13 +2229,10 @@ export interface paths {
          *     published result sets. ``exploratory`` is false only for the published view,
          *     whose figures are the stored ones.
          *
-         *     Under a methodology that scores the grid from more than the representative
-         *     point (``legacy_v4_16``) views cannot be read: ``views_available`` is
-         *     false, ``reason`` says why, and ``groups`` hold the published figures.
-         *
          *     - 400 ``request_validation_failed`` for a threshold under 50 m or a bad unit.
          *     - 404 ``not_found`` for an unknown project, destination or area file.
-         *     - 409 ``precondition_failed`` before the analysis has published ``key``'s access.
+         *     - 409 ``precondition_failed`` before the analysis has published ``key``'s access,
+         *       or when the published snapshot holds no per-point distances.
          *     - 422 for a threshold beyond the search horizon (named in the detail).
          */
         get: operations["get_access_view"];
@@ -2837,10 +2834,6 @@ export interface components {
             published: components["schemas"]["AccessView"];
             /** Exploratory */
             exploratory: boolean;
-            /** Views Available */
-            views_available: boolean;
-            /** Reason */
-            reason: string | null;
             /** Horizon M */
             horizon_m: number;
             /** Area Files */
@@ -9408,8 +9401,6 @@ export interface operations {
                 scoring?: ("binary" | "soft_threshold") | null;
                 slope?: number | null;
                 statistic?: ("share_within" | "median_distance") | null;
-                /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
-                lang?: string | null;
             };
             header?: never;
             path: {
