@@ -435,8 +435,7 @@ RateLimit: "access-requests";r=4;t=3598
 |---|---|---|---|
 | `sign-in` | `POST /api/v1/auth/login`, `POST /api/v1/auth/totp/verify` | client address | failed attempts: `login_rate_limit_source_attempts` per `login_rate_limit_window_s` (50 per 15 min), then backoff |
 | `public-auth` | invite probe and accept, sign-up confirm, both OAuth legs | client address | `public_auth_max_per_ip_per_hour` (120 an hour) |
-| `access-requests` | `POST /api/v1/auth/access-requests` | client address | `access_request_max_per_ip_per_hour` (5 an hour) |
-| `signup` | `POST /api/v1/auth/signup` | client address | `access_request_max_per_ip_per_hour` (5 an hour), its own bucket; confirmation mails are also capped at `signup_max_per_address_per_hour` (3) per (address, client address) and `signup_max_per_address_per_day` (10) per address, silently: past either the same 202 and no mail; an unknown address filed as an access request also spends the `access-requests` budgets, silently |
+| `access-requests` | `POST /api/v1/auth/access-requests` and `POST /api/v1/auth/signup` (one shared bucket, charged once per request whatever the address) | client address | `access_request_max_per_ip_per_hour` (5 an hour); a sign-up's confirmation mails are also capped, silently, at `signup_max_per_address_per_hour` (3) per (address, client address) and `signup_max_per_address_all_sources_per_hour` (20) per address: past either the same 202 and no mail |
 | `invite-mint` | create an invite, issue a new link, invite from an access request | invited address | `invite_mint_max_per_address_per_hour` (5 an hour) |
 | `gtfs-checks` | a feed's check, its earlier copies, the timetable days | user | 600 per 10 min |
 | `gtfs-downloads`, `gtfs-links` | `POST …/gtfs/downloads` (`gtfs-links` for a pasted link) | user | 30 an hour, of which 10 links |

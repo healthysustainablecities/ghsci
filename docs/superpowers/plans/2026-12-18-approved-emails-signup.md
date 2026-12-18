@@ -33,7 +33,7 @@
 ## Review Focus
 
 - **Account created by Google between request and click** → confirm fails with `signup_link_invalid`, no second user (Task 3 test `test_confirm_after_google_account_refused`).
-- **Two requests for the same address** → both links work, up to 3 live per address; a confirm cancels the rest (changed by the adversarial review: `test_add_keeps_three_live_and_drops_the_oldest`, `test_older_link_still_works_after_new_request`, `test_confirm_cancels_sibling_links`).
+- **Two requests for the same address** → every link works, none evicted; a confirm cancels the rest (changed by the adversarial review: `test_add_never_evicts`, `test_links_from_many_sources_all_stay_live`, `test_older_link_still_works_after_new_request`, `test_confirm_cancels_sibling_links`).
 - **Mixed-case / spaced email** (`" Ada@Example.org "`) → treated as the approval's normalized address (Task 3 `test_signup_normalizes_email`).
 - **Approval revoked then re-issued** → old link refused (Task 3 `test_reissued_approval_kills_old_link`).
 - **Double-press / scanner already confirmed** → second confirm 404, user can sign in with password (Task 3 `test_confirm_twice`).
