@@ -1184,6 +1184,9 @@ class SignupConfirmBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     token: str
+    #: The password chosen at sign-up, asked again: knowing an approved
+    #: address must not be enough to plant an account the colleague confirms.
+    password: str
 
 
 def _send_signup_mail(
@@ -1346,19 +1349,34 @@ def confirm_signup(
     identity: OptionalIdentityDep,
 ) -> UserOut:
     """PUBLIC. Turn a confirmation link into a member account and a session,
-    in one transaction (§4.5). Every refusal is ``signup_link_invalid``."""
+    in one transaction (§4.5). The password chosen at sign-up must match; a
+    wrong one does not use up the link, and is limited per link. Every refusal
+    is ``signup_link_invalid``."""
 
     runtime = require_auth_runtime(request)
     now = utcnow()
+    token_hash = hash_token(body.token)
     invite_id: str | None = None
     try:
         with translate_auth_errors():
             _count_public_auth_request(runtime, request, now)
+            runtime.limiter_signup_confirm.reserve(token_hash, now)
             with runtime.store.repository() as repo:
+                # Argon2 outside the write transaction; the transaction below
+                # re-reads the row, so a link used meanwhile still fails there.
+                checked = repo.get_pending_signup_by_token_hash(token_hash)
+                if (
+                    checked is None
+                    or checked.consumed_at is not None
+                    or checked.expires_at <= now
+                ):
+                    runtime.passwords.dummy_verify()
+                    raise SignupLinkInvalidProblem()
+                if not runtime.passwords.verify(checked.password_hash, body.password):
+                    runtime.limiter_signup_confirm.record_failure(token_hash, now)
+                    raise SignupLinkInvalidProblem()
                 with repo.transaction():
-                    pending = repo.get_pending_signup_by_token_hash(
-                        hash_token(body.token)
-                    )
+                    pending = repo.get_pending_signup_by_token_hash(token_hash)
                     if (
                         pending is None
                         or pending.consumed_at is not None

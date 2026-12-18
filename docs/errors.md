@@ -42,7 +42,7 @@ page does not list, or with a status this page does not give it.
 | <a id="password_policy"></a>`password_policy` | 400 | The new password does not meet the policy; `detail` says which rule. |
 | <a id="invite_not_found"></a>`invite_not_found` | 404 | The invite link, or the invite an administrator named, does not exist: unknown, expired, revoked or already used. Ask an administrator for a new one. |
 | <a id="invalid_token"></a>`invalid_token` | 400 | The invite token in an acceptance is unknown, expired, revoked or already used. Ask for a new invite. |
-| <a id="signup_link_invalid"></a>`signup_link_invalid` | 404 | The account-confirmation link is unknown, expired, replaced by a newer one or already used, or the address's approval or account changed since. If you already confirmed, sign in with your email and password; otherwise create your account again. |
+| <a id="signup_link_invalid"></a>`signup_link_invalid` | 404 | The account-confirmation link is unknown, expired, replaced by a newer one or already used, the password does not match the one chosen at sign-up, or the address's approval or account changed since. If you already confirmed, sign in with your email and password; otherwise create your account again. |
 | <a id="not_permitted"></a>`not_permitted` | 403 | The action needs an administrator with a confirmed authenticator. |
 | <a id="recent_mfa_required"></a>`recent_mfa_required` | 403 | The administrator's authentication is too old for this action. Verify the authenticator again and retry. |
 | <a id="recent_sign_in_required"></a>`recent_sign_in_required` | 403 | The account signs in only with Google or GitHub, and its sign-in is too old to close it. Sign out, sign in again with the provider, and retry. |

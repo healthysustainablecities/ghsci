@@ -75,9 +75,15 @@ class Portal:
         assert match
         return match.group(1)
 
-    def confirm(self, token: str, client: TestClient | None = None) -> Any:
+    def confirm(
+        self,
+        token: str,
+        client: TestClient | None = None,
+        *,
+        password: str = _PASSWORD,
+    ) -> Any:
         return (client or TestClient(self.app, raise_server_exceptions=False)).post(
-            _CONFIRM, json={"token": token}
+            _CONFIRM, json={"token": token, "password": password}
         )
 
     def users(self, email: str) -> int:
@@ -158,7 +164,12 @@ def test_unknown_address_with_requests_disabled_leaves_nothing(
 
 
 def test_existing_member_gets_nothing(portal: Portal) -> None:
-    _accepted(portal.signup("boss@x.it"))
+    portal.approve("ada@x.it")
+    _accepted(portal.signup("ada@x.it"))
+    assert portal.confirm(portal.token()).status_code == 200
+    portal.mail.sent.clear()
+
+    _accepted(portal.signup("ada@x.it"))
 
     assert portal.mail.sent == []
     assert _queue(portal) == []
@@ -369,3 +380,53 @@ def test_confirm_after_google_account_refused(portal: Portal) -> None:
     with portal.admin.store.repository() as repo:
         users = [u for u in repo.list_users() if u.email_normalized == "ada@x.it"]
     assert len(users) == 1
+
+
+# --- the password, asked again on confirm (owner decision 2026-12-18) ---
+
+
+def test_wrong_password_refused_and_link_kept(portal: Portal) -> None:
+    portal.approve("ada@x.it")
+    _accepted(portal.signup("ada@x.it"))
+
+    _invalid_link(portal.confirm(portal.token(), password="not-the-one-chosen-0"))
+
+    assert portal.users("ada@x.it") == 0
+    assert portal.confirm(portal.token()).status_code == 200
+
+
+def test_missing_password_is_400(portal: Portal) -> None:
+    portal.approve("ada@x.it")
+    _accepted(portal.signup("ada@x.it"))
+
+    response = portal.visitor.post(_CONFIRM, json={"token": portal.token()})
+
+    assert response.status_code == 400
+
+
+def test_wrong_passwords_limited_per_link(portal: Portal) -> None:
+    portal.approve("ada@x.it")
+    _accepted(portal.signup("ada@x.it"))
+
+    for _ in range(5):
+        _invalid_link(portal.confirm(portal.token(), password="guess-guess-guess-1"))
+    response = portal.confirm(portal.token())
+
+    assert response.status_code == 429
+    assert response.json()["code"] == "rate_limited"
+    assert portal.users("ada@x.it") == 0
+
+
+def test_unknown_token_burns_a_verify(
+    portal: Portal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = portal.app.state.auth_runtime  # type: ignore[attr-defined]
+    calls: list[None] = []
+    original = runtime.passwords.dummy_verify
+    monkeypatch.setattr(
+        runtime.passwords, "dummy_verify", lambda: calls.append(original())
+    )
+
+    _invalid_link(portal.confirm("not-a-token"))
+
+    assert len(calls) == 1

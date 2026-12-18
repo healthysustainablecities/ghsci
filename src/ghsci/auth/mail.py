@@ -257,8 +257,9 @@ def _render_signup(invitation: Invitation, *, public_name: str) -> tuple[str, st
     )
     reason = f"You received this email because {email} was used to create an account."
     text = (
+        # The URL once: in plain text it already is the fallback.
         f"{heading}\n\n{body}\n\n{button}:\n{url}\n\n{expiry}\n\n"
-        f"{fallback}\n{url}\n\n{ignore}\n\n--\n{footer}\n{reason}\n"
+        f"{ignore}\n\n--\n{footer}\n{reason}\n"
     )
     e = html.escape
     page = (
@@ -277,7 +278,7 @@ def _render_signup(invitation: Invitation, *, public_name: str) -> tuple[str, st
         f'<p style="margin:0;font-size:12px;color:#6e7781">{e(footer)}<br>'
         f"{e(reason)}</p></div>"
     )
-    return text, f"<!DOCTYPE html><html><body>{page}</body></html>"
+    return text, f'<!DOCTYPE html><html lang="en"><body>{page}</body></html>'
 
 
 # --- classification --------------------------------------------------

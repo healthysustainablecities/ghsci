@@ -810,7 +810,7 @@
           "auth"
         ],
         "summary": "Confirm Signup",
-        "description": "PUBLIC. Turn a confirmation link into a member account and a session,\nin one transaction (\u00a74.5). Every refusal is ``signup_link_invalid``.",
+        "description": "PUBLIC. Turn a confirmation link into a member account and a session,\nin one transaction (\u00a74.5). The password chosen at sign-up must match; a\nwrong one does not use up the link, and is limited per link. Every refusal\nis ``signup_link_invalid``.",
         "operationId": "confirm_signup",
         "requestBody": {
           "content": {
@@ -15283,12 +15283,17 @@
           "token": {
             "type": "string",
             "title": "Token"
+          },
+          "password": {
+            "type": "string",
+            "title": "Password"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "token"
+          "token",
+          "password"
         ],
         "title": "SignupConfirmBody"
       },

@@ -346,7 +346,9 @@ export interface paths {
         /**
          * Confirm Signup
          * @description PUBLIC. Turn a confirmation link into a member account and a session,
-         *     in one transaction (§4.5). Every refusal is ``signup_link_invalid``.
+         *     in one transaction (§4.5). The password chosen at sign-up must match; a
+         *     wrong one does not use up the link, and is limited per link. Every refusal
+         *     is ``signup_link_invalid``.
          */
         post: operations["confirm_signup"];
         delete?: never;
@@ -5529,6 +5531,8 @@ export interface components {
         SignupConfirmBody: {
             /** Token */
             token: string;
+            /** Password */
+            password: string;
         };
         /** SkippedArea */
         SkippedArea: {

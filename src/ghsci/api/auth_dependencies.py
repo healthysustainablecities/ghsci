@@ -106,6 +106,9 @@ class AuthRuntime:
     limiter_signup: RequestRateLimiter
     limiter_signup_global: RequestRateLimiter
     limiter_signup_address: RequestRateLimiter
+    #: Wrong passwords on ``POST /auth/signup/confirm``, keyed by the link's
+    #: token hash: a failure count, since a guess is the expensive thing.
+    limiter_signup_confirm: LoginRateLimiter
     #: Charged by every route that MINTS an invite token — create, convert and
     #: resend — keyed on the address, so a revoke/create/resend loop cannot
     #: reset it. Requests, not failures: minting succeeds, so a failure-count
@@ -144,6 +147,10 @@ class AuthRuntime:
         source's. Each route reserves both first, in the order it answers 429."""
         self.limiter_account.record_failure(email, now)
         self.limiter_source.record_failure(source, now)
+
+
+#: Wrong passwords one confirmation link may take before it backs off.
+_SIGNUP_CONFIRM_MAX_FAILURES = 5
 
 
 def build_auth_runtime(
@@ -201,6 +208,7 @@ def build_auth_runtime(
         limiter_signup=per_hour(auth.access_request_max_per_ip_per_hour),
         limiter_signup_global=per_hour(auth.access_request_max_per_hour, one_key=True),
         limiter_signup_address=per_hour(auth.signup_max_per_address_per_hour),
+        limiter_signup_confirm=sign_in_failures(_SIGNUP_CONFIRM_MAX_FAILURES),
         limiter_invite_mint=per_hour(auth.invite_mint_max_per_address_per_hour),
         limiter_invite_mint_global=per_hour(
             auth.invite_mint_max_per_hour, one_key=True
@@ -224,7 +232,13 @@ def build_auth_runtime(
         limiter_token_denial_audit=RequestRateLimiter(max_requests=1, window_s=60),
         oauth=oauth,
         invitations=build_invitation_delivery(mail or MailSettings()),
-        signup_enabled=mail is not None and mail.mode == "smtp",
+        # The mailed link must be absolute: without public_base_url it would
+        # be a bare path no mail client can open.
+        signup_enabled=(
+            mail is not None
+            and mail.mode == "smtp"
+            and auth.public_base_url is not None
+        ),
     )
 
 

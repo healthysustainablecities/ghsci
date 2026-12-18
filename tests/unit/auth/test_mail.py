@@ -12,10 +12,13 @@ import smtplib
 import ssl
 from datetime import UTC, datetime
 from email.message import EmailMessage
+from pathlib import Path
 from typing import get_args
 
 import pytest
 
+from ghsci.api.app import build_auth_runtime
+from ghsci.api.docs_app import documentation_auth_settings
 from ghsci.auth.mail import (
     DeliveryError,
     DeliveryOutcome,
@@ -28,6 +31,7 @@ from ghsci.auth.mail import (
     signup_confirm_url,
 )
 from ghsci.settings.deployment import MailSettings
+from tests._support.identity import auth_store
 
 pytestmark = pytest.mark.unit
 
@@ -567,7 +571,6 @@ def test_render_signup_confirmation_wording() -> None:
         "that ada@example.org is your email address.",
         "Confirm email address",
         "This link expires in 24 hours and can be used once.",
-        "Button not working? Copy this link into your browser:",
         "If you didn't create a GHSCI account, you can ignore this email. No "
         "account will be created.",
         "GHSCI · Global Healthy and Sustainable City Indicators · ghsci.example",
@@ -580,6 +583,12 @@ def test_render_signup_confirmation_wording() -> None:
         assert sentence.replace("'", "&#x27;") in " ".join(html.split())
     assert _CONFIRM_URL in text and _CONFIRM_URL in html
     assert "2027" not in text and "2027" not in html
+    # The HTML part needs a copyable fallback for its button; the text part
+    # IS the link, so it prints it once.
+    assert "Button not working? Copy this link into your browser:" in html
+    assert "Button not working" not in text
+    assert text.count(_CONFIRM_URL) == 1
+    assert '<html lang="en">' in html
 
 
 def test_signup_footer_without_a_public_host() -> None:
@@ -594,6 +603,19 @@ def test_signup_html_has_no_remote_resources() -> None:
     assert "<link" not in lowered and "@import" not in lowered
     assert lowered.count("http") == lowered.count(_CONFIRM_URL.lower()) * 1
     assert "http" not in lowered.replace(_CONFIRM_URL.lower(), "")
+
+
+def test_signup_needs_smtp_and_a_public_base_url(tmp_path: Path) -> None:
+    """Sign-up mails a link; without a public host the link is a bare path a
+    mail client cannot open, so sign-up stays off."""
+    base = documentation_auth_settings(tmp_path / ".auth-enforced").model_copy(
+        update={"public_base_url": "https://ghsci.example"}
+    )
+    with auth_store(tmp_path) as store:
+        assert build_auth_runtime(base, store, _SMTP).signup_enabled is True
+        no_host = base.model_copy(update={"public_base_url": None})
+        assert build_auth_runtime(no_host, store, _SMTP).signup_enabled is False
+        assert build_auth_runtime(base, store, MailSettings()).signup_enabled is False
 
 
 def test_signup_html_escapes_email() -> None:
