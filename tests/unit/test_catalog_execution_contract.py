@@ -211,8 +211,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
             counts[strategy] = counts.get(strategy, 0) + 1
     # Direct grid accessibility replaces nine relational mean rollups. Each of the
     # 15 routed destinations reads network + grid + region + destination +
-    # the optional sample-point support (``grid_access_from_sample_points``);
-    # pt_any reads the two already-pushed-down result maps.
+    # the optional sample-point support (a cell's score is their mean);
+    # pt_any reads its points' grouped mean.
     # Weight and coverage multiplier aliases are consumed by aggregation and
     # not resolved alone.
     #
@@ -301,7 +301,9 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # stop distances, nulls included.
         # +18 (food & drink): 3 per category, its stored results read as value maps
         # (the sample-point score's distance, the area share's score).
-        "result_values_pushdown": 101,
+        # -2 (squares are sample-point means): ``pct_access_500m_pt_any_score`` no
+        # longer reads the OSM and GTFS grid scores, only its points' grouped mean.
+        "result_values_pushdown": 99,
         # +2 (S4.4): the same indicators' containment set (the cells touching the region).
         # -2 (ratios): ``pop_per_sqkm`` and ``intersections_per_sqkm`` read the stored
         # population and count instead; ``region_population`` and

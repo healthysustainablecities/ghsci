@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
-import numpy as np
 import pytest
 import shapely
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
@@ -17,16 +16,12 @@ from ghsci.indicators.builtins._accessibility_core import (
     connect_points_to_network,
     distance_from_network_location,
 )
-from ghsci.indicators.builtins.accessibility import DestinationField
 from ghsci.indicators.builtins.destinations import ROUTED, grid_access_slug
 from ghsci.indicators.builtins.grid_accessibility import (
     GridAccessibilityParams,
-    _accessibility_kernel,
     _derive_grid_origins,
-    _GridRoutingContext,
     _overlay_with_region,
 )
-from ghsci.indicators.methodology import resolve_methodology
 
 
 def _feature(type_slug: str, geometry: object, **attributes: object) -> object:
@@ -223,11 +218,9 @@ def test_grid_accessibility_specs_take_no_population_input() -> None:
     """No population input, ever: these are PURE accessibility scores and
     population weighting belongs to the regional rollups.
 
-    ``sample_points`` is present but OPTIONAL — ``grid_access_from_sample_points``
-    averages the scores of each cell's sample points, while a project without that
-    layer keeps the representative-point support. It is
-    population-independent spatial support, not a population input, and being
-    optional means it never gates schedulability."""
+    ``sample_points`` is present but OPTIONAL — a cell's score is the mean of the
+    scores of its sample points. It is population-independent spatial support, not
+    a population input, and being optional means it never gates schedulability."""
     for declaration in ROUTED:
         score = indicator_registry.get_spec(grid_access_slug(declaration.key))
         assert score.result_grain == "grid_cell"
@@ -251,52 +244,3 @@ def test_grid_search_radius_must_cover_the_access_threshold() -> None:
             accessibility_distance_m=400.0,
             threshold_m=500,
         )
-
-
-@pytest.mark.unit
-def test_fused_kernel_emits_one_score_for_every_grid_origin(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import ghsci.indicators.builtins.grid_accessibility as module
-
-    origins = (
-        (
-            uuid4(),
-            module.NetworkLocation(0, 1, 10.0, 90.0, 5.0),
-        ),
-        (
-            uuid4(),
-            module.NetworkLocation(2, 3, 10.0, 90.0, 5.0),
-        ),
-    )
-    routing = _GridRoutingContext(
-        rx_graph=object(),
-        edge_index=object(),
-        origins=origins,
-        network_crs="EPSG:3857",
-    )
-    monkeypatch.setattr(module, "_prepare_grid_routing", lambda *_args: routing)
-    distances = np.full(4, np.inf)
-    distances[0] = 100.0
-    monkeypatch.setattr(
-        module,
-        "nearest_destination_field",
-        lambda **_kw: DestinationField(True, distances, {}),
-    )
-    declaration = next(d for d in ROUTED if d.key == "convenience")
-
-    rows = list(
-        _accessibility_kernel(
-            SimpleNamespace(
-                methodology=resolve_methodology("legacy_v0"), shared_artifacts=None
-            ),
-            {"destinations": []},
-            GridAccessibilityParams(),
-            declaration,
-        )
-    )
-
-    assert len(rows) == len(origins)
-    assert rows[0].value == 100.0
-    assert rows[1].value == 0.0
-    assert rows[1].lineage_json == {"reason": "beyond_max_distance"}

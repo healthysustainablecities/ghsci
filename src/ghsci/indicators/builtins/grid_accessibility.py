@@ -1,12 +1,12 @@
 """Population-independent accessibility on the canonical analysis grid.
 
-The grid cell is the durable spatial support.  Origins are derived from cell
-geometry in memory for each mode-specific network run; they are not persisted
-as features and are never filtered by population.  Population enters only in
-the regional rollups declared in :mod:`ghsci.indicators.builtins._rollups`.
+A cell's access score is the mean of the access scores of the pedestrian sample
+points in it, under every methodology; it is never filtered by population.
+Population enters only in the regional rollups declared in
+:mod:`ghsci.indicators.builtins._rollups`.
 
-Pedestrian street samples remain a separate support for the published
-walkability methodology.  Both supports reuse the same graph, edge index,
+The grid distance producers still route from one representative point per cell,
+derived from cell geometry in memory. Both reuse the same graph, edge index,
 destination preparation, and bounded multi-source shortest-path engine.
 """
 
@@ -32,11 +32,6 @@ from ghsci.indicators.builtins._accessibility_core import (
     distance_from_network_location,
 )
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
-from ghsci.indicators.builtins._kernels import (
-    binary_access_score,
-    element_wise_max,
-    soft_threshold_score,
-)
 from ghsci.indicators.builtins._params import AccessScoreParams, GridDistanceParams
 from ghsci.indicators.builtins._spatial_ops import (
     analysis_region_geometry,
@@ -266,16 +261,6 @@ def _prepare_grid_routing(
     )
 
 
-def _score(distance_m: float | None, params: GridAccessibilityParams) -> float:
-    if params.scoring == "binary":
-        return 100.0 * binary_access_score(distance_m, threshold_m=params.threshold_m)
-    return 100.0 * soft_threshold_score(
-        distance_m,
-        threshold_m=params.threshold_m,
-        slope=params.slope,
-    )
-
-
 def _sample_point_rows(
     ctx: IndicatorContext,
     inputs: dict[str, Any],
@@ -384,76 +369,7 @@ def _accessibility_kernel(
     params: GridAccessibilityParams,
     dest: Destination,
 ) -> Iterable[IndicatorResultRow]:
-    if getattr(ctx.methodology, "grid_access_from_sample_points", False):
-        yield from _sample_point_rows(ctx, inputs, params, dest)
-        return
-    routing = _prepare_grid_routing(ctx, inputs)
-    if routing is None:
-        return
-    field = nearest_destination_field(
-        network_key=routing.network_key,
-        rx_graph=routing.rx_graph,
-        edge_index=routing.edge_index,
-        network_crs=routing.network_crs,
-        destination_rows=destination_rows(inputs, dest),
-        destination=dest,
-        max_distance_m=params.accessibility_distance_m,
-        policy=ctx.methodology,
-        shared_artifacts=ctx.shared_artifacts,
-    )
-    if not field.found:
-        for feature_id, _location in routing.origins:
-            yield IndicatorResultRow(
-                feature_id=feature_id,
-                value=0.0,
-                quality_flag="ok",
-                lineage_json={"reason": "no_destination_in_aoi"},
-            )
-        return
-    yield from _score_rows(
-        routing, field.node_distances(), params, dest, stats=field.stats
-    )
-
-
-def _score_rows(
-    routing: _GridRoutingContext,
-    node_distances: Mapping[int, float],
-    params: GridAccessibilityParams,
-    dest: Destination,
-    stats: Mapping[str, int] | None = None,
-) -> Iterable[IndicatorResultRow]:
-    """Score every origin against the finished search — the kernel's tail.
-
-    A separate seam so the abort contract on the sweep is testable without a
-    routing context; the Dijkstra itself honours cancellation in its visitor.
-    """
-    for i, (feature_id, location) in enumerate(routing.origins):
-        # Keeps the tail responsive on metro-scale origin sets.
-        if i % 1024 == 0:
-            raise_if_aborted()
-        distance = distance_from_network_location(location, node_distances)
-        if distance is None or math.isinf(distance):
-            yield IndicatorResultRow(
-                feature_id=feature_id,
-                value=0.0,
-                quality_flag="ok",
-                lineage_json={"reason": "beyond_max_distance"},
-            )
-            continue
-        yield IndicatorResultRow(
-            feature_id=feature_id,
-            value=_score(float(distance), params),
-            quality_flag=("low_coverage" if _entry_model_all_fallback(stats) else "ok"),
-            lineage_json={
-                "destination": dest.key,
-                "origin_support": "grid_cell",
-                "origin_location": "aoi_clipped_cell_point_on_surface",
-                "connector": "nearest_routable_edge",
-                "connector_distance_m": location.connector_distance,
-                "max_distance_m": params.accessibility_distance_m,
-                **_entry_model_lineage(stats),
-            },
-        )
+    yield from _sample_point_rows(ctx, inputs, params, dest)
 
 
 def _distance_kernel(
@@ -463,8 +379,8 @@ def _distance_kernel(
     dest: Destination,
 ) -> Iterable[IndicatorResultRow]:
     """The walking distance from each cell's representative street point to the
-    nearest destination: the distance the grid score cuts, read from the same
-    shared search (same network, destinations, horizon and methodology key)."""
+    nearest destination, read from the grid score's shared search (same network,
+    destinations, horizon and methodology key)."""
     routing = _prepare_grid_routing(ctx, inputs)
     if routing is None:
         return
@@ -503,11 +419,11 @@ def _distance_rows(
     dest: Destination,
     stats: Mapping[str, int] | None = None,
 ) -> Iterable[IndicatorResultRow]:
-    """One distance per representative origin — ``_score_rows`` without the score.
+    """One distance per representative origin.
     No value where the network search reaches no destination within the horizon:
     never a zero, which would read as a destination at the door. A reached value can exceed the horizon by the origin's
     connector and edge leg (the node search is bounded, the leg is added after) and
-    is not clipped, so a view at published params reproduces the stored score."""
+    is not clipped."""
     quality: QualityFlag = "low_coverage" if _entry_model_all_fallback(stats) else "ok"
     lineage = {
         "destination": dest.key,
@@ -570,19 +486,17 @@ def _build_accessibility(
             slug=grid_access_slug(dest.key),
             name=f"Grid-cell access to {dest.access.phrase}",
             description=(
-                "Per-cell access score at one representative street-access "
-                "point (point_on_surface of cell ∩ analysis region), routed "
-                "over the pedestrian network in one fused pass. Binary "
-                "scoring (the published GHSCI method, default): 100 within "
-                "500 m, else 0 — NOT a percentage; the population share "
-                "lives in the regional pop_pct_* twin. Soft-threshold "
-                "scoring (Higgs et al. 2019 sigmoid, scoring="
-                "'soft_threshold') is continuous on the same 0–100 scale. "
-                "Unreachable and no-destination cells are explicit zeroes. "
-                "Under methodology legacy_v4_16 the value is instead legacy "
-                "GHSCI's: 100 × the mean of the access scores of the sample "
-                "points in the cell, over the cells that hold one; a "
-                "category no sample point reaches has no value."
+                "Per-cell access score: 100 × the mean of the access scores "
+                "of the sample points in the cell, over the cells that hold "
+                "one (legacy GHSCI's grid aggregation); a cell without a "
+                "sample point has no value. Binary scoring (the published "
+                "GHSCI method, default) scores a point 1 within 500 m, else "
+                "0; soft-threshold scoring (Higgs et al. 2019 sigmoid, "
+                "scoring='soft_threshold') is continuous. The population "
+                "share lives in the regional pop_pct_* twin. A category no "
+                "sample point reaches scores 0 everywhere, or has no value "
+                "where the methodology's absent_category_score is 'nan' "
+                "(legacy_v4_16)."
             ),
             category=Topic.ACCESS,
             version="2",
@@ -596,10 +510,9 @@ def _build_accessibility(
             metric_family=score_slug(dest.key),
             inputs={
                 **_destination_inputs(dest),
-                # Optional: ``grid_access_from_sample_points`` averages the
-                # scores of each cell's sample points. A project without them
-                # (grid origin model) must still schedule, so this must not
-                # gate schedulability.
+                # A cell's score is the mean of its sample points' scores. Kept
+                # optional so a project without them still schedules (and
+                # yields no cell values) rather than failing the plan.
                 "sample_points": FeatureInput(
                     feature_type_slug="sample_point",
                     required=False,
@@ -637,12 +550,11 @@ def _build_distance(
                 "Per-cell walking distance in metres from one representative "
                 "street-access point (point_on_surface of cell ∩ analysis region) "
                 "to the nearest destination, over the pedestrian network routed by "
-                "the project's methodology. The same search the grid access score "
-                "cuts at its threshold. Always the representative point, under "
-                "every methodology. No value where the network search reaches no "
-                "destination within the horizon (accessibility_distance_m), where "
-                "no destination exists, or where the origin could not join the "
-                "network — never a zero. A reached value can exceed the horizon by "
+                "the project's methodology, from the same search as the grid "
+                "access score (which averages the cell's sample points instead). "
+                "No value where the network search reaches no destination within "
+                "the horizon (accessibility_distance_m) or where no destination "
+                "exists — never a zero. A reached value can exceed the horizon by "
                 "the origin's connector and edge leg."
             ),
             category=Topic.ACCESS,
@@ -671,12 +583,11 @@ _REGISTERED = (
     slug=grid_access_slug("pt_any"),
     name="Grid-cell access to public transport (any source)",
     description=(
-        "Per-cell maximum of the OSM and GTFS public-transport access "
-        "scores (same 0–100 score scale as its inputs; see their "
-        "descriptions for the binary/soft-threshold semantics). Projects "
-        "without GTFS use OSM alone. Where a cell's value is a mean over its "
-        "sample points (legacy_v4_16) it is the mean of "
-        "each point's maximum of the two, not the maximum of the two means."
+        "100 × the mean, over the sample points in the cell, of each point's "
+        "public-transport access score (the better of its OSM and GTFS "
+        "scores; projects without GTFS use OSM alone), over the cells that "
+        "hold one. The mean of each point's maximum of the two, not the "
+        "maximum of the two cell means."
     ),
     category=Topic.ACCESS,
     version="2",
@@ -689,45 +600,27 @@ _REGISTERED = (
     aggregation_method="weighted_mean",
     metric_family=score_slug("pt_any"),
     inputs={
-        "osm": IndicatorResultInput(
-            dependency_indicator_slug=grid_access_slug("pt_osm_any"),
-            projection="values",
-        ),
-        "gtfs": IndicatorResultInput(
-            dependency_indicator_slug=grid_access_slug("pt_gtfs_any"),
-            projection="values",
-            required=False,
-        ),
-        # A cell's value is the mean of its points' maximum of the two sources
-        # (``sp_access_pt_any_score``), which is not the maximum of the two cell
-        # means (a cell whose one point reaches only a stop of one source and whose
-        # other reaches only the other's is 100, not 50). Read where the cell's value
-        # is a mean over its sample points: ``grid_access_from_sample_points``.
+        # The mean of each sample point's better of the two sources
+        # (``sp_access_pt_any_score``), which is not the better of the two cell
+        # means: a cell whose one point reaches only a stop of one source and whose
+        # other reaches only the other's is 100, not 50.
         "sp_pt_any": IndicatorResultInput(
             dependency_indicator_slug=score_slug("pt_any"),
             grouped_by="grid_cell",
             aggregation="mean",
-            required=False,
         ),
     },
 )
 def grid_access_pt_any(
-    ctx: IndicatorContext,
+    _ctx: IndicatorContext,
     inputs: dict[str, Any],
     _params: Any,
 ) -> IndicatorResultBatch:
     cell_means = inputs.get("sp_pt_any") or {}
-    if getattr(ctx.methodology, "grid_access_from_sample_points", False):
-        return IndicatorResultBatch(
-            feature_ids=list(cell_means),
-            values=[float(mean) * 100.0 for mean in cell_means.values()],
-        )
-    present = {
-        alias: values
-        for alias in ("osm", "gtfs")
-        if (values := inputs.get(alias) or {})
-    }
-    return element_wise_max(present)
+    return IndicatorResultBatch(
+        feature_ids=list(cell_means),
+        values=[float(mean) * 100.0 for mean in cell_means.values()],
+    )
 
 
 @indicator(

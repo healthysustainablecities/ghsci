@@ -1350,12 +1350,11 @@ none of them, the three can move into the grid kernel (the alternative) once S3.
 
 ## The access figure of a grid cell is the share of its sample points that reach the place type
 
-**What we do.** The methodology field `grid_access_from_sample_points` is `False` in `legacy_v0` and `True` in
-`legacy_v4_16`. It changes where the nine `pct_access_500m_*_score` grid indicators get their value. Legacy
-(`_12_aggregation`) takes every sample point's access score, groups them by grid cell and writes
-`groupby('grid_id').mean()`, then multiplies every `pct_` column by 100. ghsci's own grid access routes from ONE
-representative point per cell (`legacy_v0`: a point on the surface of the cell clipped to the region, so a value is 0 or
-100). Under `legacy_v4_16` the grid kernel does what legacy does:
+**What we do.** Under every methodology the nine `pct_access_500m_*_score` grid indicators take their value as legacy
+does (`_12_aggregation`): every sample point's access score, grouped by grid cell, `groupby('grid_id').mean()`, then every
+`pct_` column multiplied by 100. (Until 2026-12-18 `legacy_v0` instead routed from ONE representative point per cell, a
+point on the surface of the cell clipped to the region, so a value was 0 or 100; a methodology field,
+`grid_access_from_sample_points`, chose between the two. The field and the representative-point score are gone.)
 - a cell's value is `mean(scores) * 100`, divided first and scaled after (legacy's order; summing 100s differs in the last
   bit), over the cells that hold at least one sample point; a cell without one has no value;
 - the scores are the sample-point scores themselves: the same shared routing prep, destination field, two-node distance
@@ -1369,7 +1368,7 @@ representative point per cell (`legacy_v0`: a point on the surface of the cell c
   then have nothing to average and have no value either.
 
 The Dijkstra of a category is shared with the sample-point producer through the run's destination-field cache, so the grid
-kernel adds no routing under `legacy_v4_16`. Cell membership (at least 10 % inside the region, S3.1) and the weights of the
+kernel adds no routing. Cell membership (at least 10 % inside the region, S3.1) and the weights of the
 regional shares (the whole integer population, S4.1) are not in this step.
 
 D6 and D8 were applied per the plan's recommendation on your "proceed with S3.2"; the veto stays open until merge.
@@ -1380,7 +1379,8 @@ city figures were 0.4 to 2.2 points below legacy's.
 
 **The alternative.** Keep one routed point per cell. It is cheap and independent of the sample points (a cell with no
 street still gets a value); but it reports only 0 or 100 per cell, which no reader of a legacy map expects, and it cannot be
-checked against legacy by a cell-level comparison. A reviewed method keeps its own.
+checked against legacy by a cell-level comparison. It was `legacy_v0`'s rule until one basis everywhere let the access views
+re-score the stored sample-point distances at any threshold.
 
 **Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
 (`harness/s3_2_gate.sh`, report `log/S3.2/pr15`), against `indicators_100m_2025`:

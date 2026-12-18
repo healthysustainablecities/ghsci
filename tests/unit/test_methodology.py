@@ -121,7 +121,6 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         "gtfs_headway_model": "legacy",
         "gtfs_default_time_window": ("07:00:00", "19:00:00"),
         "absent_category_score": "nan",
-        "grid_access_from_sample_points": True,
         "grid_cell_min_inside": 0.1,
         "regional_mean_missing_cells": "count_weight",
         "region_sample_points": "analysed_cells",
@@ -151,7 +150,6 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
     assert policy.regional_mean_missing_cells == "leave_out"
     assert policy.cell_area == "geodesic"
     assert policy.cell_bounds == "footprint"
-    assert policy.grid_access_from_sample_points is False
 
 
 def test_trunk_origins_are_excluded_only_where_the_network_records_highways() -> None:

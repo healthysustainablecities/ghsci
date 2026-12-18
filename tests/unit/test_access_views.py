@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
 
@@ -15,7 +16,7 @@ from ghsci.indicators.access_views import (
 )
 from ghsci.indicators.builtins._kernels import element_wise_max
 from ghsci.indicators.builtins._params import AccessScoreParams
-from ghsci.indicators.builtins.grid_accessibility import GridAccessibilityParams, _score
+from ghsci.indicators.builtins.access_scores import score_array
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.indicators.metrics import mixed_support
 
@@ -106,7 +107,7 @@ def _kernel_pt_any() -> dict[str, float]:
     sources' grid scores, each at its own parameters."""
     scored = {
         alias: {
-            fid: _score(d, GridAccessibilityParams(**params.model_dump()))
+            fid: 100.0 * float(score_array(np.array([d]), params)[0])
             if d is not None
             else 0.0
             for fid, d in distances.items()

@@ -1,10 +1,8 @@
-"""Tier 2 — grid access as legacy GHSCI computes it (``grid_access_from_sample_points``).
+"""Tier 2 — grid access: a cell is the mean of its sample points' scores, under every methodology.
 
-Legacy's grid cell value is the mean of the access scores of the sample points in the cell, times
-100 (``_12_aggregation``: ``groupby('grid_id').mean()`` then ``* 100`` for every ``pct_`` column).
-ghsci's own grid access routes from one representative point per cell (``legacy_v0``) or from every
-street sample (``v1``). These tests pin the legacy form on a hand-built extract: which points belong
-to which cell, the order of the division and the scaling, a category nobody reaches, and the public
+As legacy GHSCI computes it (``_12_aggregation``: ``groupby('grid_id').mean()`` then ``* 100``
+for every ``pct_`` column). These tests pin it on a hand-built extract: which points belong to
+which cell, the order of the division and the scaling, a category nobody reaches, and the public
 transport map, which is the mean of the per-point maximum rather than the maximum of two means.
 """
 
@@ -63,9 +61,10 @@ def _run(
     found: bool = True,
     params: GridAccessibilityParams | None = None,
     endpoints: dict[int, tuple[int, int, float, float]] | None = None,
+    points_xy: list[tuple[float, float]] = POINTS,
 ) -> dict[Any, Any]:
-    """The rows of the kernel for sample points ``POINTS`` whose snapped nodes are at ``distances``."""
-    n = len(POINTS)
+    """The rows of the kernel for sample points ``points_xy`` whose snapped nodes are at ``distances``."""
+    n = len(points_xy)
     ids = [uuid4() for _ in range(n)]
     n1, n2 = np.full(n, -1), np.full(n, -1)
     d1, d2 = np.zeros(n), np.zeros(n)
@@ -99,8 +98,8 @@ def _run(
     points = PointFeatures(
         ids=ids,
         ingestion_run_ids=[],
-        x=np.array([p[0] for p in POINTS]),
-        y=np.array([p[1] for p in POINTS]),
+        x=np.array([p[0] for p in points_xy]),
+        y=np.array([p[1] for p in points_xy]),
         attributes={},
     )
     rows = _accessibility_kernel(
@@ -201,31 +200,6 @@ def test_a_category_nobody_reaches_scores_zero_when_the_methodology_says_zero(
     assert {row.value for row in rows.values()} == {0.0}
 
 
-def test_the_other_methodologies_keep_their_own_grid_access(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``legacy_v0`` routes from a representative point per cell: it does not read the
-    sample points' scores, so it does not call the routing prep of the sample-point
-    producers."""
-
-    def refuse(*_a: Any, **_k: Any) -> None:
-        raise AssertionError("the sample-point routing prep must not run")
-
-    monkeypatch.setattr(module, "_prepare_routing", refuse)
-    monkeypatch.setattr(module, "_prepare_grid_routing", lambda *_a: None)
-    policy = resolve_methodology("legacy_v0")
-    assert not policy.grid_access_from_sample_points
-    rows = list(
-        _accessibility_kernel(
-            SimpleNamespace(methodology=policy, shared_artifacts=None),
-            {"destinations": []},
-            GridAccessibilityParams(),
-            SPEC,
-        )
-    )
-    assert rows == []
-
-
 def test_public_transport_is_the_mean_of_the_per_point_maximum_not_the_maximum_of_two_means() -> (
     None
 ):
@@ -245,16 +219,41 @@ def test_public_transport_is_the_mean_of_the_per_point_maximum_not_the_maximum_o
         cell_a: 100.0,
         cell_b: 2 / 3 * 100.0,
     }
-    own = grid_access_pt_any(
-        SimpleNamespace(methodology=resolve_methodology("legacy_v0")),
-        {
-            "osm": {cell_a: 50.0, cell_b: 100.0},
-            "gtfs": {cell_a: 50.0, cell_b: 0.0},
-            "sp_pt_any": {cell_a: 1.0, cell_b: 2 / 3},
-        },
-        None,
+
+
+METHODOLOGIES = ["legacy_v0", "legacy_v4_16"]
+
+
+def run_grid_score(
+    monkeypatch: pytest.MonkeyPatch, methodology: str, points: dict[str, list[float]]
+) -> dict[str, float | None]:
+    """Cell name -> value of the kernel, for sample points at ``points`` distances
+    in cells A, B and C (C may hold none)."""
+    cells = {"A": CELL_A, "B": CELL_B, "C": CELL_EMPTY}
+    centre = {"A": 0.5, "B": 1.5, "C": 2.5}
+    placed = [((centre[name], 0.5), d) for name, ds in points.items() for d in ds]
+    rows = _run(
+        monkeypatch,
+        [d for _p, d in placed],
+        policy=resolve_methodology(methodology),
+        points_xy=[p for p, _d in placed],
     )
-    assert dict(zip(own.feature_ids, own.values, strict=True)) == {
-        cell_a: 50.0,
-        cell_b: 100.0,
-    }
+    by_id = {cell.id: name for name, cell in cells.items()}
+    return {by_id[fid]: row.value for fid, row in rows.items()}
+
+
+@pytest.mark.parametrize("methodology", METHODOLOGIES)
+def test_square_is_mean_of_its_sample_points(
+    monkeypatch: pytest.MonkeyPatch, methodology: str
+) -> None:
+    rows = run_grid_score(monkeypatch, methodology, {"A": [100, 900], "B": [300]})
+    assert rows == {"A": 50.0, "B": 100.0}
+
+
+@pytest.mark.parametrize("methodology", METHODOLOGIES)
+def test_square_without_sample_point_has_no_value(
+    monkeypatch: pytest.MonkeyPatch, methodology: str
+) -> None:
+    rows = run_grid_score(monkeypatch, methodology, {"A": [100]})
+    assert "C" not in rows
+    assert rows == {"A": 100.0}

@@ -335,22 +335,6 @@ class MethodologyPolicy:
 
     Read by ``_score_kernel`` and the daily living kernel; ``legacy_v4_16`` sets it to
     ``"nan"``."""
-    grid_access_from_sample_points: bool
-    """Where a grid cell's access score comes from.
-
-    ``False``: ghsci's own grid access, routed from one representative point per cell
-    (``legacy_v0``). ``True``: legacy
-    GHSCI's (``_12_aggregation``): the mean of the access scores of the sample points
-    in the cell, times 100 (``groupby(grid_id).mean()`` then ``* 100`` for every
-    ``pct_`` column), over the cells that hold at least one sample point. The scores
-    are the sample-point scores themselves (same distance, same rule), the transit
-    score is the mean of the per-point maximum of the two sources, and a category no
-    sample point reaches has no value in any cell (``absent_category_score``). In Las
-    Palmas the representative point gives 0 or 100 and moves 8 to 14 % of the cells
-    that legacy has, by 3 to 5 percentage points on average. Legacy parity only.
-
-    Read by the grid access kernels (``grid_accessibility``);
-    ``legacy_v4_16`` sets it."""
     grid_cell_min_inside: float | None
     """The smallest share of a grid cell's PLANAR area (in the grid's own metric CRS)
     that must lie inside the study region for the cell to be analysed.
@@ -480,7 +464,6 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         gtfs_headway_model="gtfs_kit",
         gtfs_default_time_window=None,
         absent_category_score="zero",
-        grid_access_from_sample_points=False,
         grid_cell_min_inside=None,
         regional_mean_missing_cells="leave_out",
         region_sample_points="inside",
@@ -524,7 +507,6 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         gtfs_headway_model="legacy",
         gtfs_default_time_window=("07:00:00", "19:00:00"),
         absent_category_score="nan",
-        grid_access_from_sample_points=True,
         grid_cell_min_inside=0.1,
         regional_mean_missing_cells="count_weight",
         region_sample_points="analysed_cells",

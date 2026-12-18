@@ -263,7 +263,9 @@ def mixed_support(methodology: MethodologyPolicy | None) -> bool:
 
     The one rule: the card's basis note says so, and the access views
     (``access_views.views_available``) are off, exactly when this holds."""
-    return methodology is not None and methodology.grid_access_from_sample_points
+    # Interim until Task 5 deletes this gate: every grid score is now a sample-point
+    # mean, but the views still read the representative-point distances.
+    return methodology is not None and methodology.version == "legacy_v4_16"
 
 
 def published_metrics(
