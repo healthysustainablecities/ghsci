@@ -5,16 +5,13 @@ points in it, under every methodology; it is never filtered by population.
 Population enters only in the regional rollups declared in
 :mod:`ghsci.indicators.builtins._rollups`.
 
-The grid distance producers still route from one representative point per cell,
-derived from cell geometry in memory. Both reuse the same graph, edge index,
+The grid score reuses the sample-point producers' graph, edge index,
 destination preparation, and bounded multi-source shortest-path engine.
 """
 
 from __future__ import annotations
 
-import math
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable
 from typing import Any, Self
 
 import shapely
@@ -26,17 +23,8 @@ from ghsci.indicators.builtins._accessibility_config import (
     _CURATED_CRS,
     SAMPLE_POINT_KEYS,
 )
-from ghsci.indicators.builtins._accessibility_core import (
-    NetworkLocation,
-    connect_points_to_network,
-    distance_from_network_location,
-)
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
-from ghsci.indicators.builtins._params import AccessScoreParams, GridDistanceParams
-from ghsci.indicators.builtins._spatial_ops import (
-    analysis_region_geometry,
-    network_sentinel,
-)
+from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.builtins.access_scores import score_array
 from ghsci.indicators.builtins.accessibility import (
     _entry_model_all_fallback,
@@ -46,13 +34,11 @@ from ghsci.indicators.builtins.accessibility import (
     destination_flag_input,
     destination_rows,
     nearest_destination_field,
-    shared_network_routing,
 )
 from ghsci.indicators.builtins.destinations import (
     ROUTED,
     Destination,
     grid_access_slug,
-    grid_distance_slug,
     score_slug,
 )
 from ghsci.indicators.decorator import indicator
@@ -96,53 +82,6 @@ class GridAccessibilityParams(AccessScoreParams):
         return self
 
 
-@dataclass(frozen=True)
-class _GridRoutingContext:
-    rx_graph: Any
-    edge_index: Any
-    origins: tuple[tuple[Any, NetworkLocation], ...]
-    network_crs: str
-    network_key: str = ""
-    """The network artifact's content hash: the identity under which a
-    destination category's field is shared with the sample-point producers."""
-
-
-def _overlay_with_region(geometries: Any, region: Any) -> Any:
-    """``shapely.intersection(geometries, region)``, value for value, without
-    overlaying every geometry with the whole region.
-
-    An overlay cannot use a prepared geometry, so GEOS walks the entire region
-    for every call: 195,992 London cells against the 12,919-vertex Greater
-    London boundary took 48.8 s (243 us per cell), although only 3,120 of them
-    cross that boundary. A prepared predicate classifies the whole grid in
-    0.13 s, and only the crossing cells still need the region overlay.
-
-    A cell the region contains properly is overlaid with its own bounding box
-    rather than returned as it is. The overlay's output ring is what
-    ``point_on_surface`` reads, and handing back the input cell moved 5,039
-    London origins by ~1e-16 degrees; the bounding-box overlay reproduces the
-    region overlay exactly (all 160,824 London origins, and the Turin and Las
-    Palmas grids). "Properly" matters: a region boundary that merely touches a
-    cell can add a vertex to the overlay's ring, so those cells take the region
-    overlay too.
-
-    Cells that miss the region come back as an empty polygon, which is all the
-    callers read of them.
-    """
-    import numpy as np
-
-    shapely.prepare(region)
-    touching = shapely.intersects(region, geometries)
-    inside = touching & shapely.contains_properly(region, geometries)
-    crossing = touching & ~inside
-    overlay = np.full(len(geometries), shapely.Polygon(), dtype=object)
-    overlay[inside] = shapely.intersection(
-        geometries[inside], shapely.box(*shapely.bounds(geometries[inside]).T)
-    )
-    overlay[crossing] = shapely.intersection(geometries[crossing], region)
-    return overlay
-
-
 def _covering_cell_index(points: Any, cell_geoms: Any) -> Any:
     """For each point, the LOWEST index of a cell covering it, ``-1`` when
     none does — the same contract (and STRtree prefilter + ``covers`` verify)
@@ -169,96 +108,6 @@ def _covering_cell_index(points: Any, cell_geoms: Any) -> Any:
     first = np.concatenate([[True], points_sorted[1:] != points_sorted[:-1]])
     out[points_sorted[first]] = cells_sorted[first]
     return out
-
-
-def _derive_grid_origins(
-    grid_cells: list[Any],
-    region_rows: list[Any],
-    *,
-    network_crs: str,
-) -> tuple[tuple[Any, Any], ...]:
-    """Derive one deterministic, interior origin per grid cell in memory."""
-    cells = [cell for cell in grid_cells if cell.type_slug == "grid_cell"]
-    if not cells:
-        return ()
-    geometries = shapely.from_wkb(
-        [bytes.fromhex(cell.geometry_wkb_hex) for cell in cells]
-    )
-    analysis_region = analysis_region_geometry(region_rows)
-    if analysis_region is None:
-        return ()
-    support = _overlay_with_region(geometries, analysis_region)
-    valid = ~shapely.is_empty(support)
-    if not bool(valid.any()):
-        return ()
-    # ``point_on_surface`` is deterministic and stays inside clipped boundary
-    # cells, unlike the centroid of a concave AOI intersection.
-    origin_points = shapely.point_on_surface(support[valid])
-    projected = reproject_many(origin_points, src_crs=_CURATED_CRS, dst_crs=network_crs)
-    ids = (cell.id for cell, keep in zip(cells, valid, strict=True) if keep)
-    return tuple(zip(ids, projected, strict=True))
-
-
-def _prepare_grid_routing(
-    ctx: IndicatorContext, inputs: dict[str, Any]
-) -> _GridRoutingContext | None:
-    """The routing graph and the grid's origins: one representative point per cell."""
-    from ghsci.spatial.network_io import load_network_tables_from_feature
-
-    sentinel = network_sentinel(inputs)
-    if sentinel is None:
-        return None
-    network = load_network_tables_from_feature(sentinel, ctx.shared_artifacts)
-    routing = shared_network_routing(
-        sentinel,
-        network,
-        ctx.shared_artifacts,
-        self_loops=bool(getattr(ctx.methodology, "snap_to_self_loops", False)),
-    )
-    if routing is None:
-        return None
-
-    def compute_origins() -> tuple[tuple[Any, NetworkLocation], ...]:
-        point_rows = _derive_grid_origins(
-            inputs["grid_cells"],
-            inputs["regions"],
-            network_crs=routing.net_crs,
-        )
-        if not point_rows:
-            return ()
-        locations = connect_points_to_network(
-            routing.edge_index,
-            [point for _feature_id, point in point_rows],
-        )
-        return tuple(
-            (feature_id, location)
-            for (feature_id, _point), location in zip(
-                point_rows, locations, strict=True
-            )
-        )
-
-    if ctx.shared_artifacts is None:
-        origins = compute_origins()
-    else:
-        origins = ctx.shared_artifacts.get_or_compute(
-            "grid_network_origins",
-            (
-                str(sentinel.attributes_json.get("artifact_sha256", "")),
-                id(inputs["grid_cells"]),
-                id(inputs["regions"]),
-                ctx.methodology.version,
-            ),
-            compute_origins,
-        )
-    if not origins:
-        return None
-    return _GridRoutingContext(
-        rx_graph=routing.rx_template,
-        edge_index=routing.edge_index,
-        origins=origins,
-        network_crs=routing.net_crs,
-        network_key=str(sentinel.attributes_json.get("artifact_sha256", "")),
-    )
 
 
 def _sample_point_rows(
@@ -372,99 +221,18 @@ def _accessibility_kernel(
     yield from _sample_point_rows(ctx, inputs, params, dest)
 
 
-def _distance_kernel(
-    ctx: IndicatorContext,
-    inputs: dict[str, Any],
-    params: GridDistanceParams,
-    dest: Destination,
-) -> Iterable[IndicatorResultRow]:
-    """The walking distance from each cell's representative street point to the
-    nearest destination, read from the grid score's shared search (same network,
-    destinations, horizon and methodology key)."""
-    routing = _prepare_grid_routing(ctx, inputs)
-    if routing is None:
-        return
-    field = nearest_destination_field(
-        network_key=routing.network_key,
-        rx_graph=routing.rx_graph,
-        edge_index=routing.edge_index,
-        network_crs=routing.network_crs,
-        destination_rows=destination_rows(inputs, dest),
-        destination=dest,
-        max_distance_m=params.accessibility_distance_m,
-        policy=ctx.methodology,
-        shared_artifacts=ctx.shared_artifacts,
-    )
-    if not field.found:
-        for feature_id, _location in routing.origins:
-            yield IndicatorResultRow(
-                feature_id=feature_id,
-                value=None,
-                quality_flag="null",
-                lineage_json={
-                    "reason": "no_destination_in_aoi",
-                    "origin": "representative_point",
-                },
-            )
-        return
-    yield from _distance_rows(
-        routing, field.node_distances(), params, dest, stats=field.stats
-    )
-
-
-def _distance_rows(
-    routing: _GridRoutingContext,
-    node_distances: Mapping[int, float],
-    params: GridDistanceParams,
-    dest: Destination,
-    stats: Mapping[str, int] | None = None,
-) -> Iterable[IndicatorResultRow]:
-    """One distance per representative origin.
-    No value where the network search reaches no destination within the horizon:
-    never a zero, which would read as a destination at the door. A reached value can exceed the horizon by the origin's
-    connector and edge leg (the node search is bounded, the leg is added after) and
-    is not clipped."""
-    quality: QualityFlag = "low_coverage" if _entry_model_all_fallback(stats) else "ok"
-    lineage = {
-        "destination": dest.key,
-        "origin": "representative_point",
-        "max_distance_m": params.accessibility_distance_m,
-        **_entry_model_lineage(stats),
-    }
-    for i, (feature_id, location) in enumerate(routing.origins):
-        if i % 1024 == 0:
-            raise_if_aborted()
-        distance = distance_from_network_location(location, node_distances)
-        if distance is None or math.isinf(distance):
-            yield IndicatorResultRow(
-                feature_id=feature_id,
-                value=None,
-                quality_flag="null",
-                lineage_json={
-                    "reason": "beyond_max_distance",
-                    "origin": "representative_point",
-                },
-            )
-            continue
-        yield IndicatorResultRow(
-            feature_id=feature_id,
-            value=float(distance),
-            quality_flag=quality,
-            lineage_json={
-                **lineage,
-                "connector_distance_m": location.connector_distance,
-            },
-        )
+_GRID_UNIT_LABEL = "% of street points with access"
+"""A square's value is the mean of its sample points' access scores: the share of
+its street points with access (binary scoring), not a share of residents."""
 
 
 def _destination_inputs(dest: Destination) -> dict[str, Any]:
-    """The inputs the grid score and distance of a destination share. Same
-    projections as the sample-point distance producer's: the three share one
-    nearest-destination search (and one read of the destinations)."""
+    """The grid score's inputs. Same projections as the sample-point distance
+    producer's: the two share one nearest-destination search (and one read of
+    the destinations)."""
     return {
         "network": FeatureInput(feature_type_slug="network"),
         "grid_cells": FeatureInput(feature_type_slug="grid_cell", projection="spatial"),
-        "regions": FeatureInput(feature_type_slug="region", projection="spatial"),
         "destinations": FeatureInput(
             feature_type_slug=dest.type_slug,
             projection="spatial",
@@ -484,6 +252,14 @@ def _build_accessibility(
     return (
         dict(
             slug=grid_access_slug(dest.key),
+            publication=MetricLabel(
+                label=dest.access.label,
+                summary=dest.access.summary,
+                unit_label="% with access",
+                grid_unit_label=_GRID_UNIT_LABEL,
+            )
+            if dest.published
+            else None,
             name=f"Grid-cell access to {dest.access.phrase}",
             description=(
                 "Per-cell access score: 100 × the mean of the access scores "
@@ -526,60 +302,16 @@ def _build_accessibility(
     )
 
 
-def _build_distance(
-    dest: Destination,
-) -> tuple[dict[str, Any], KernelBody]:
-    def body(
-        ctx: IndicatorContext, inputs: dict[str, Any], params: Any
-    ) -> Iterable[IndicatorResultRow]:
-        return _distance_kernel(ctx, inputs, params, dest)
-
-    return (
-        dict(
-            slug=grid_distance_slug(dest.key),
-            publication=MetricLabel(
-                label=dest.access.label,
-                summary=dest.access.summary,
-                unit_label="% with access",
-                grid_unit_label="metres to the nearest",
-            )
-            if dest.published
-            else None,
-            name=f"Walking distance to the nearest {dest.access.phrase}",
-            description=(
-                "Per-cell walking distance in metres from one representative "
-                "street-access point (point_on_surface of cell ∩ analysis region) "
-                "to the nearest destination, over the pedestrian network routed by "
-                "the project's methodology, from the same search as the grid "
-                "access score (which averages the cell's sample points instead). "
-                "No value where the network search reaches no destination within "
-                "the horizon (accessibility_distance_m) or where no destination "
-                "exists — never a zero. A reached value can exceed the horizon by "
-                "the origin's connector and edge leg."
-            ),
-            category=Topic.ACCESS,
-            version="1",
-            computation_kind="direct",
-            result_grain="grid_cell",
-            value_type="numeric",
-            unit="m",
-            valid_min=0.0,
-            aggregation_method="mean",
-            metric_family=score_slug(dest.key),
-            inputs=_destination_inputs(dest),
-            parameters=GridDistanceParams,
-        ),
-        body,
-    )
-
-
-_REGISTERED = (
-    *register_from_table(ROUTED, _build_accessibility, module=__name__),
-    *register_from_table(ROUTED, _build_distance, module=__name__),
-)
+_REGISTERED = (*register_from_table(ROUTED, _build_accessibility, module=__name__),)
 
 
 @indicator(
+    publication=MetricLabel(
+        label="Access to any public transport",
+        summary="Any public transport stop within a 500 m walk.",
+        unit_label="% with access",
+        grid_unit_label=_GRID_UNIT_LABEL,
+    ),
     slug=grid_access_slug("pt_any"),
     name="Grid-cell access to public transport (any source)",
     description=(
@@ -623,64 +355,7 @@ def grid_access_pt_any(
     )
 
 
-@indicator(
-    publication=MetricLabel(
-        label="Access to any public transport",
-        summary="Any public transport stop within a 500 m walk.",
-        unit_label="% with access",
-        grid_unit_label="metres to the nearest",
-    ),
-    slug=grid_distance_slug("pt_any"),
-    name="Walking distance to the nearest public transport stop (any source)",
-    description=(
-        "Per-cell minimum of the OSM and GTFS public-transport walking distances "
-        "(grid_distance_pt_osm_any_m, grid_distance_pt_gtfs_any_m). A source with "
-        "no value counts as unreachable; no value only where neither has one. "
-        "Projects without GTFS use OSM alone."
-    ),
-    category=Topic.ACCESS,
-    version="1",
-    computation_kind="composite",
-    result_grain="grid_cell",
-    value_type="numeric",
-    unit="m",
-    valid_min=0.0,
-    aggregation_method="mean",
-    metric_family=score_slug("pt_any"),
-    inputs={
-        "osm": IndicatorResultInput(
-            dependency_indicator_slug=grid_distance_slug("pt_osm_any"),
-            projection="values_with_nulls",
-        ),
-        "gtfs": IndicatorResultInput(
-            dependency_indicator_slug=grid_distance_slug("pt_gtfs_any"),
-            projection="values_with_nulls",
-            required=False,
-        ),
-    },
-)
-def grid_distance_pt_any(
-    _ctx: IndicatorContext,
-    inputs: dict[str, Any],
-    _params: Any,
-) -> IndicatorResultBatch:
-    osm: Mapping[Any, float | None] = inputs.get("osm") or {}
-    gtfs: Mapping[Any, float | None] = inputs.get("gtfs") or {}
-    ids = list({**osm, **gtfs})
-    nearest = [
-        min((d for d in (osm.get(i), gtfs.get(i)) if d is not None), default=None)
-        for i in ids
-    ]
-    return IndicatorResultBatch(
-        feature_ids=ids,
-        values=[0.0 if d is None else d for d in nearest],
-        nulls=[d is None for d in nearest],
-        null_lineage_json={"reason": "no_stop_within_max_distance"},
-    )
-
-
 __all__ = [
     "GridAccessibilityParams",
     "grid_access_pt_any",
-    "grid_distance_pt_any",
 ]

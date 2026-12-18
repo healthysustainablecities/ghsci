@@ -27,8 +27,8 @@ Where the kernels live:
 | [`_spatial_ops.py`](../../src/ghsci/indicators/builtins/_spatial_ops.py) | the shared spatial primitives (network CRS, analysis region, cell polygons, point-in-polygon counts by an explicit DE-9IM predicate, cell and region area), one copy each |
 
 **Adding a destination is one row in the registry.** Every row is routed (`access=`,
-required): it gets its distance, sample-point score, grid score, grid walking distance
-(`grid_distance_<key>_m`), regional share and per-area population share
+required): it gets its distance, sample-point score, grid score, regional share and
+per-area population share
 (`area_pop_pct_access_500m_<key>_score`).
 A new POI category also needs its OpenStreetMap rule in
 `loaders/data/who_destinations.yaml`. Destination counts and densities
@@ -83,7 +83,7 @@ input; population appears only in the `pop_pct_access_*` regional rollup. See
 
 `sp_distance_<destination>_m` is the network distance from each sample point to the nearest destination of its category, by bounded multi-source Dijkstra over the pedestrian network. The destinations — category filters, size thresholds, headway cutoffs — are the routed rows of the registry ([`destinations.py`](../../src/ghsci/indicators/builtins/destinations.py)), whose filters are byte-identical to the former loader's destination table so the ported Dijkstra produces identical distances. A `Destination` is also the key of the run-scoped nearest-destination search, so a destination's grid and sample-point producers share one Dijkstra.
 
-`grid_distance_<destination>_m` is the walking distance in metres from each grid cell's representative street point (a point on the surface of the cell clipped to the analysis region, connected to the nearest routable edge) to the nearest destination, read from the same shared search as the grid score. It is not what the grid score averages: that is the cell's sample points. Routed by the project's methodology, so the distances differ between methodologies as their routing does. A cell whose network search reaches no destination within the horizon (`accessibility_distance_m`, seeded from the project search limit `access_scores.search_limit_m`, default 2000 m) or with no destination in the area has no value, never a zero; a reached value can exceed the horizon by the origin's connector and edge leg (not clipped). An override of the score's horizon is seeded into the distance (and the distance's into the score when the score has none), so the two keep one search. `grid_distance_pt_any_m` is the per-cell minimum of the OSM and GTFS stop distances, a missing one counting as unreachable.
+The grid score's search horizon (`accessibility_distance_m`, seeded from the project search limit `access_scores.search_limit_m`, default 2000 m) is shared with the destination's `sp_distance_<destination>_m`: an override of either is seeded into the other (when the other has none), and two different overrides are refused, so a view scoring the stored distances at any threshold up to the horizon agrees with the stored score.
 
 `sp_local_nh_avg_pop_density` and `sp_local_nh_avg_intersection_density` are the **mean of the densities of the grid cells reachable** within a network buffer (default radius 1000 m, Higgs et al. 2019), by bounded Dijkstra over the pedestrian network (`unique_cell_mean`). Intersections: `consolidate_intersections` clusters at the published 12 m `intersection_count_tolerance_m`; degree-≥3 nodes is opt-in (`intersection_count_tolerance_m=None`); sample-point snap defaults to `two_node_interpolation`.
 

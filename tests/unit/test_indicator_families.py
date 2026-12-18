@@ -26,7 +26,6 @@ from ghsci.indicators.builtins import (
 )
 from ghsci.indicators.builtins._rollups import ROLLUPS
 from ghsci.indicators.builtins._spatial_ops import (
-    analysis_region_geometry,
     count_in_polygon,
     points_per_polygon,
 )
@@ -208,21 +207,3 @@ def test_a_point_on_a_shared_cell_edge_is_in_neither_or_both_cells() -> None:
     points = np.array([[0.5, 0.5], [1.0, 0.5]])
     assert points_per_polygon(points, cells, predicate="contains").tolist() == [1, 0]
     assert points_per_polygon(points, cells, predicate="intersects").tolist() == [2, 1]
-
-
-def test_the_analysis_region_leaves_out_its_buffered_twin() -> None:
-    def row(geometry: object, type_slug: str = "region", **attributes: str):
-        return SimpleNamespace(
-            type_slug=type_slug,
-            geometry_wkb_hex=shapely.to_wkb(geometry, hex=True),
-            attributes_json=attributes,
-        )
-
-    region = box(0, 0, 1, 1)
-    rows = [
-        row(region),
-        row(box(-1, -1, 2, 2), buffered_from="project_region"),
-        row(box(5, 5, 6, 6), type_slug="grid_cell"),
-    ]
-    assert analysis_region_geometry(rows).equals(region)
-    assert analysis_region_geometry(rows[1:]) is None

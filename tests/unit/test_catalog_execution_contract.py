@@ -263,7 +263,10 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # ``grid_distance_<key>_m``.
         # +54 (food & drink): 9 per category, the areas, cells, network, grid, region
         # and destination inputs of its new indicators, net of the retired counts' own.
-        "feature_spatial_pushdown": 262,
+        # -60 (grid distance retired): the grid, region and destinations of the 15
+        # ``grid_distance_<key>_m``, and the region of the 15 grid scores, which
+        # only the representative origins read.
+        "feature_spatial_pushdown": 202,
         # +2 (LPUGS): the sample points of the green space distance and grid producers.
         # +15 (custom areas): the sample points of the 14 means and the point count.
         # -16 (district access share): the points of the 16 ``area_pct_access_500m_*``.
@@ -276,7 +279,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +2 (LPUGS): the network sentinel of the green space distance and grid producers.
         # +15 (grid distance): the network sentinel of the 15 ``grid_distance_<key>_m``.
         # +12 (food & drink): 2 per category, the network sentinel of its producers.
-        "feature_rows_flat": 54,
+        # -15 (grid distance retired): the sentinel of the 15 ``grid_distance_<key>_m``.
+        "feature_rows_flat": 39,
         # +3: ``all_cities_walkability`` reads its three grid components as
         # pushed-down value maps; +2: the two walking-threshold flags read theirs;
         # +1: the above-median flag reads ``all_cities_walkability``.
@@ -303,7 +307,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # (the sample-point score's distance, the area share's score).
         # -2 (squares are sample-point means): ``pct_access_500m_pt_any_score`` no
         # longer reads the OSM and GTFS grid scores, only its points' grouped mean.
-        "result_values_pushdown": 99,
+        # -2 (grid distance retired): ``grid_distance_pt_any_m``'s two reads.
+        "result_values_pushdown": 97,
         # +2 (S4.4): the same indicators' containment set (the cells touching the region).
         # -2 (ratios): ``pop_per_sqkm`` and ``intersections_per_sqkm`` read the stored
         # population and count instead; ``region_population`` and
@@ -340,7 +345,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # index and the class read one each (+2).
         # +1 (grid distance): the green flag of ``grid_distance_large_public_green_space_m``.
         # +6 (food & drink): the people of each category's area share.
-        "observation_values_pushdown": 72,
+        # -1 (grid distance retired): its green flag.
+        "observation_values_pushdown": 71,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
     }, (

@@ -78,11 +78,11 @@ _HORIZON_FIELD = "accessibility_distance_m"
 def _shared_horizon_pairs() -> tuple[tuple[str, str], ...]:
     from ghsci.indicators.builtins.destinations import (
         ROUTED,
+        distance_slug,
         grid_access_slug,
-        grid_distance_slug,
     )
 
-    return tuple((grid_access_slug(d.key), grid_distance_slug(d.key)) for d in ROUTED)
+    return tuple((grid_access_slug(d.key), distance_slug(d.key)) for d in ROUTED)
 
 
 def indicator_params_by_slug(
@@ -138,7 +138,7 @@ def indicator_params_by_slug(
         if hit:
             seeds[slug] = hit
 
-    # A grid score and its walking distance share one search, so one horizon:
+    # A grid score and its sample-point distance share one search, so one horizon:
     # either's override reaches the other; two different overrides are refused.
     for score, distance in _shared_horizon_pairs():
         score_horizon = overrides.get(score, {}).get(_HORIZON_FIELD)

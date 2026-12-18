@@ -905,7 +905,7 @@ validation error rather than a silently ignored one.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `accessibility_distance_m` | `float` | `2000.0` | Network routing radius from each sample point. Beyond it a destination counts as unreachable. Seeded from `access_scores.search_limit_m`; an override here wins. Under `legacy_v4_16` it caps the network leg alone. |
+| `accessibility_distance_m` | `float` | `2000.0` | Network routing radius from each sample point. Beyond it a destination counts as unreachable. Seeded from `access_scores.search_limit_m`; an override here wins. Under `legacy_v4_16` it caps the network leg alone. Shared with the destination's grid access score (`pct_access_500m_*_score`), which reads the same search: an override on either is seeded into the other, and two different overrides are refused. It is also the largest threshold an access view can ask for. |
 | `sample_point_snap` | `Literal["nearest_node","two_node_interpolation"]` | `"two_node_interpolation"` | How a sample point attaches to the graph. Interpolation between the edge's two nodes is the published method; `nearest_node` is cheaper and coarser. |
 
 ### `DensityProducerParams` — 2 slugs (`sp_local_nh_avg_pop_density`, `sp_local_nh_avg_intersection_density`)
@@ -925,14 +925,6 @@ validation error rather than a silently ignored one.
 | `scoring` | `Literal["binary","soft_threshold"]` | `"binary"` | `binary` is in-or-out at `threshold_m`. `soft_threshold` applies a logistic decay, so a destination just past the line is not scored identically to one kilometres away. |
 | `threshold_m` | `int` | `500` | The access threshold. |
 | `slope` | `float` | `5.0` | Steepness of the logistic decay; `soft_threshold` only. |
-
-### `GridDistanceParams` — 16 slugs (`grid_distance_*_m`)
-
-`src/ghsci/indicators/builtins/_params.py`
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `accessibility_distance_m` | `float > 0` | `2000.0` | The search horizon of the walking distance per grid square, seeded from `access_scores.search_limit_m`. A square whose search reaches no destination within it has no value, never a zero. Shared with the destination's grid access score (`pct_access_500m_*_score`), whose search it reads: an override on either is seeded into the other, and two different overrides are refused. It is also the largest threshold an access view can ask for. |
 
 ### `IntersectionCountParams` — 2 slugs (`intersection_count`, `grid_intersection_count`)
 

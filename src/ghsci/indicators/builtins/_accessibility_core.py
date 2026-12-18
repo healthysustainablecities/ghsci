@@ -179,24 +179,6 @@ class _DestSnap:
 
 
 @dataclass(frozen=True)
-class NetworkLocation:
-    """A mode-neutral origin connected to its nearest routable edge.
-
-    ``connector_distance`` is the off-network straight-line leg from the
-    analytical origin to the projected edge location.  The two endpoint
-    offsets then place that location on the graph without collapsing it to an
-    intersection.  Keeping these costs separate makes the connector policy
-    explicit and reusable by travel-mode-specific routing policies.
-    """
-
-    n1_idx: int
-    n2_idx: int
-    n1_distance: float
-    n2_distance: float
-    connector_distance: float
-
-
-@dataclass(frozen=True)
 class _EdgeIndex:
     """An STRtree over the network's edge GEOMETRIES, plus each edge's endpoint node
     indices and length. Backs the destination edge-snap and the entry-point proximity
@@ -379,73 +361,6 @@ def _snap_points_to_edges(
             )
         )
     return snaps
-
-
-def connect_points_to_network(
-    edge_index: _EdgeIndex,
-    points: list[shapely.geometry.Point],
-) -> list[NetworkLocation]:
-    """Connect analytical origins to their nearest routable edge.
-
-    An origin connector is part of the journey and is always charged. The
-    result contains no feature or population state, so callers can derive
-    origins in memory from any stable spatial support.
-    """
-    if edge_index.tree is None or not points:
-        return []
-    import numpy as np
-
-    nearest = np.atleast_1d(edge_index.tree.nearest(points))
-    # The same three GEOS operations the per-origin loop made (project,
-    # interpolate, distance), each issued once over the whole batch, so every
-    # offset is bit-identical: 160,824 London origins went from 0.96 s to
-    # 0.22 s. ``fmax`` mirrors the builtin ``max(0.0, x)`` it replaces,
-    # including for a NaN ``x``.
-    origins = np.asarray(points, dtype=object)
-    edges = np.asarray(edge_index.geoms, dtype=object)[nearest]
-    along = np.fmax(0.0, shapely.line_locate_point(edges, origins))
-    connectors = shapely.distance(origins, shapely.line_interpolate_point(edges, along))
-    n1_offsets = along
-    n2_offsets = np.fmax(0.0, np.asarray(edge_index.lengths)[nearest] - along)
-    locations: list[NetworkLocation] = []
-    for edge_position, n1_off, n2_off, connector in zip(
-        nearest.tolist(),
-        n1_offsets.tolist(),
-        n2_offsets.tolist(),
-        connectors.tolist(),
-        strict=True,
-    ):
-        n1, n2 = edge_index.endpoints[edge_position]
-        # Mirror of the destination rule, from the other end: LEAVING the
-        # projection toward n1 travels the n2→n1 way, toward n2 the n1→n2 way.
-        forward_ok, backward_ok = _edge_traversal(edge_index, edge_position)
-        locations.append(
-            NetworkLocation(
-                n1_idx=n1,
-                n2_idx=n2,
-                n1_distance=n1_off if backward_ok else math.inf,
-                n2_distance=n2_off if forward_ok else math.inf,
-                connector_distance=connector,
-            )
-        )
-    return locations
-
-
-def distance_from_network_location(
-    location: NetworkLocation,
-    node_distances: Mapping[int, float],
-) -> float | None:
-    """Shortest destination distance from a connected analytical origin."""
-    candidates: list[float] = []
-    n1_distance = node_distances.get(location.n1_idx)
-    if n1_distance is not None and not math.isinf(location.n1_distance):
-        candidates.append(n1_distance + location.n1_distance)
-    n2_distance = node_distances.get(location.n2_idx)
-    if n2_distance is not None and not math.isinf(location.n2_distance):
-        candidates.append(n2_distance + location.n2_distance)
-    if not candidates:
-        return None
-    return location.connector_distance + min(candidates)
 
 
 def _points_near_network(
@@ -1256,7 +1171,6 @@ def _reproject(geom: BaseGeometry, *, src_crs: str, dst_crs: str) -> Any:
 
 
 __all__ = [
-    "NetworkLocation",
     "_DestSnap",
     "_EdgeIndex",
     "_SPEndpoints",
@@ -1270,8 +1184,6 @@ __all__ = [
     "_reachable_nodes",
     "_reproject",
     "_snap_points_to_edges",
-    "connect_points_to_network",
-    "distance_from_network_location",
     "nearest_destination_distances",
     "reached_distances",
 ]

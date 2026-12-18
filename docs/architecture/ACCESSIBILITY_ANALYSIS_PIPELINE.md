@@ -9,8 +9,7 @@ methodology (legacy GHSCI's `_12_aggregation`). Population is an extensive
 attribute allocated onto that grid and is used only when a grid result is
 aggregated to a region.
 
-The `grid_distance_*` producers still route from one representative point per
-cell (below); they are not what the grid score averages. Each deployed travel
+Each deployed travel
 mode must supply a routing graph and connector policy that honour its
 direction, access, impedance, and transfer rules.
 
@@ -58,19 +57,11 @@ grid accessibility = mean per cell × 100    │
 regional weighted mean ← population × overlap
 ```
 
-The `grid_distance_*` producers' origin is
-`point_on_surface(grid_cell ∩ analysis_region)`. It is derived in memory and
-never written as a feature. The connector projects this point to the nearest
-routable edge and charges both the off-network straight-line leg and
-the along-edge distance to either endpoint. Destination snapping retains the
-published GHSCI convention; origin and destination connector semantics are
-therefore deliberately separate and documented in code.
-
 ## Module boundaries
 
 | Responsibility | Module |
 |---|---|
-| Grid access (the mean of each cell's sample-point scores) and grid distances | `indicators/builtins/grid_accessibility.py` |
+| Grid access (the mean of each cell's sample-point scores) | `indicators/builtins/grid_accessibility.py` |
 | Shared graph, edge index, connector and shortest-path algorithms | `indicators/builtins/_accessibility_core.py` |
 | Shared network-artifact preparation and pedestrian metrics | `indicators/builtins/accessibility.py` |
 | Destination declarations and typed parameters | `indicators/builtins/_accessibility_config.py` |

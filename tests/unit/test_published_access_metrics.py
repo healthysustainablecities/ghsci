@@ -1,4 +1,4 @@
-"""The "Access to X" card: the map shows walking distance, the city shows the share."""
+"""The "Access to X" card: the map shows the square score, the city shows the share."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from ghsci.indicators.builtins.destinations import (
     ROUTED,
     access_share_slug,
     grid_access_slug,
-    grid_distance_slug,
 )
 from ghsci.indicators.metrics import published_metrics
 
@@ -20,22 +19,19 @@ def _grains(key: str) -> dict[str, object]:
     metric = next(
         m
         for m in published_metrics()
-        if grid_distance_slug(key) in {g.slug for g in m.grains}
+        if grid_access_slug(key) in {g.slug for g in m.grains}
     )
     return {g.grain: g for g in metric.grains}
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("key", KEYS)
-def test_map_is_distance_and_city_is_share(key: str) -> None:
+def test_map_is_square_score_and_city_is_share(key: str) -> None:
     grains = _grains(key)
-    assert grains["grid_cell"].slug == grid_distance_slug(key)
-    assert grains["grid_cell"].unit_label == "metres to the nearest"
+    assert grains["grid_cell"].slug == grid_access_slug(key)
+    assert grains["grid_cell"].unit_label == "% of street points with access"
     assert grains["region"].slug == access_share_slug(key)
     assert grains["region"].unit_label == "% with access"
-    assert grid_access_slug(key) not in {
-        g.slug for m in published_metrics() for g in m.grains
-    }
 
 
 @pytest.mark.unit
@@ -47,8 +43,8 @@ def test_duplicate_cards_are_hidden_but_still_computed() -> None:
         "mean_daily_living",
         "mean_nh_pop_density",
         "mean_nh_intersection_density",
-        grid_distance_slug("pt_osm_any"),
-        grid_distance_slug("pt_gtfs_any"),
+        grid_access_slug("pt_osm_any"),
+        grid_access_slug("pt_gtfs_any"),
         access_share_slug("pt_osm_any"),
         access_share_slug("pt_gtfs_any"),
     }
@@ -57,7 +53,7 @@ def test_duplicate_cards_are_hidden_but_still_computed() -> None:
     registered = {s.slug for s in indicator_registry.all_specs()}
     assert hidden <= registered
     assert {
-        grid_distance_slug("pt_any"),
-        grid_distance_slug("pt_gtfs_freq_20"),
-        grid_distance_slug("pt_gtfs_freq_30"),
+        grid_access_slug("pt_any"),
+        grid_access_slug("pt_gtfs_freq_20"),
+        grid_access_slug("pt_gtfs_freq_30"),
     } <= shown

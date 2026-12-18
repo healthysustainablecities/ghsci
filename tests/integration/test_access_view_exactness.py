@@ -44,7 +44,6 @@ from ghsci.indicators.builtins.destinations import (
     access_share_slug,
     distance_slug,
     grid_access_slug,
-    grid_distance_slug,
 )
 from tests._support.backends import CONTRACT_BACKENDS, open_backend
 from tests._support.stub_chain import isolate_loaders
@@ -131,7 +130,6 @@ def run(
         for slug in (
             access_share_slug(key),
             area_slug(access_share_slug(key)),
-            grid_distance_slug(key),
             *([distance_slug(key)] if key != "pt_any" else []),
         )
     ]
@@ -189,21 +187,23 @@ def _max_error(view: dict[Any, float | None], stored: dict[Any, float | None]) -
 def test_the_city_reaches_the_cases_exactness_is_about(run: Run) -> None:
     """Destinations in reach of some cells and not of others, overlapping areas, and
     the variant's rules really in force."""
-    distances = run.project.grid_layers.result_values(
-        run.current[grid_distance_slug(SHORT)], include_nulls=True
-    )
-    assert None in distances.values()
-    assert any(d is not None and d <= 400 for d in distances.values())
+
+    import pyarrow.parquet as pq
+
+    points = pq.read_table(run.per_point).to_pylist()
+
+    def distances(key: str) -> list[float | None]:
+        return [row[distance_slug(key)] for row in points]
+
+    short = distances(SHORT)
+    assert None in short
+    assert any(d is not None and d <= 400 for d in short)
     areas = run.project.feature.list_current_features(feature_type_slug="custom_area")
     assert len(areas) == len(AREAS)
     assert all((a.attributes_json or {}).get("file_overlaps") for a in areas)
-    stops = run.project.grid_layers.result_values(
-        run.current[grid_distance_slug(GTFS)], include_nulls=True
-    )
-    osm = run.project.grid_layers.result_values(
-        run.current[grid_distance_slug("pt_osm_any")], include_nulls=True
-    )
-    assert any(d is not None for d in stops.values())
+    stops = distances(GTFS)
+    osm = distances("pt_osm_any")
+    assert any(d is not None for d in stops)
     assert stops != osm
     policy = methodology_module.resolve_methodology("legacy_v0")
     assert (policy.population_border_cells == "whole") == (run.variant == "whole")
