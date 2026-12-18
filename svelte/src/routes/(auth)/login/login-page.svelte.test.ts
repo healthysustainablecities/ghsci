@@ -70,3 +70,30 @@ test('an unrecognised provider gets the message but no Try again link', async ()
 	await expect.element(screen.getByText(/isn't approved for this portal/)).toBeVisible();
 	await expect.element(screen.getByRole('link', { name: 'Try again' })).not.toBeInTheDocument();
 });
+
+test('signup=true offers Create account instead of Request access', async () => {
+	const { api } = await import('#lib/api/client.js');
+	vi.mocked(api.GET).mockResolvedValue({
+		data: { providers: [], signup: true }
+	} as never);
+	current.url = new URL('http://localhost/login');
+	const screen = await render(LoginPage);
+	await expect
+		.element(screen.getByRole('button', { name: 'Create account' }).first())
+		.toBeVisible();
+	await expect
+		.element(screen.getByRole('button', { name: 'Request access' }))
+		.not.toBeInTheDocument();
+	await expect.element(screen.getByRole('button', { name: 'Sign in' }).first()).toBeVisible();
+});
+
+test('signup=false (or a failed lookup) keeps Request access', async () => {
+	const { api } = await import('#lib/api/client.js');
+	vi.mocked(api.GET).mockResolvedValue({ error: {} } as never);
+	current.url = new URL('http://localhost/login');
+	const screen = await render(LoginPage);
+	await expect.element(screen.getByRole('button', { name: 'Request access' })).toBeVisible();
+	await expect
+		.element(screen.getByRole('button', { name: 'Create account' }))
+		.not.toBeInTheDocument();
+});

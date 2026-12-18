@@ -116,7 +116,7 @@
   },
   "src/routes/(auth)/login/+page.svelte": {
     "ghsci/no-raw-text": {
-      "count": 15
+      "count": 14
     }
   },
   "src/routes/+page.svelte": {

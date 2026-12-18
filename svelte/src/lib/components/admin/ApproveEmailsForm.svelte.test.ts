@@ -86,7 +86,7 @@ test('the colleague message names this origin and Copy writes it to the clipboar
 	await screen.getByLabelText('Email addresses').fill('a@x.it');
 	await screen.getByRole('button', { name: 'Approve emails' }).click();
 
-	const message = `Sign in at ${location.origin} with the email address this message was sent to.`;
+	const message = `Sign in at ${location.origin} with the email address this message was sent to — with Google, or by creating an account with that address.`;
 	await expect.element(screen.getByText(message)).toBeInTheDocument();
 	await screen.getByRole('button', { name: 'Copy' }).click();
 	expect(writeText).toHaveBeenCalledWith(message);
@@ -97,7 +97,7 @@ test('the message and Copy are there before any submission', async () => {
 	await expect
 		.element(
 			screen.getByText(
-				`Sign in at ${location.origin} with the email address this message was sent to.`
+				`Sign in at ${location.origin} with the email address this message was sent to — with Google, or by creating an account with that address.`
 			)
 		)
 		.toBeInTheDocument();
