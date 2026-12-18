@@ -191,6 +191,18 @@ plain-text-only invitations, which stay as they are.
 Welcome after **Confirm my account**: a toast titled `Welcome to GHSCI`, with
 the description `Your account is ready. You're signed in as {email}.`
 
+### Owner decision 2026-12-18: password asked again on confirm
+
+The final review found pre-account hijacking: anyone who knows an approved
+address could submit Create account with a password of their choosing, and the
+colleague — expecting a confirmation mail — would confirm an account whose
+password the attacker knows. The owner chose to close it: the confirmation page
+asks "Enter the password you chose" next to **Confirm my account**; the confirm
+endpoint takes `{token, password}` and verifies it against the pending row's
+hash (`passwords.verify`); a mismatch is the same `signup_link_invalid`
+(no separate "wrong password" answer) and does **not** consume the link, so the
+colleague can retry. Wrong-password attempts are rate-limited per token.
+
 ### 5. Pages (SvelteKit)
 
 - `/login`: two tabs, **Sign in** and **Create account** (email, password with
