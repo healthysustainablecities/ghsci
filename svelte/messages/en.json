@@ -713,7 +713,6 @@
 	"legend_high": "High",
 	"legend_low": "Low",
 	"legend_range": "{low} to {high}",
-	"legend_reversed": "The shortest distances take the strongest colour",
 	"legend_share_over": ">{share}",
 	"legend_share_under": "<{share}",
 	"legend_show": "Show indicator layer",

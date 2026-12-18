@@ -19,15 +19,12 @@
 	let {
 		projectId,
 		accessKey,
-		basisNote = null,
 		thresholdApplied = false,
 		onThreshold
 	}: {
 		projectId: string;
 		/** The destination (`bar`, `pt_any`, ...). */
 		accessKey: string;
-		/** How the whole-city figure is formed, for this project's methodology. */
-		basisNote?: string | null;
 		/** The map paints the threshold now. */
 		thresholdApplied?: boolean;
 		/** The threshold to paint the map at; null: the classes. */
@@ -129,8 +126,6 @@
 					{ value: 'explore', label: m.access_view_method_explore() }
 				]}
 			/>
-		{:else}
-			<p class="text-muted-foreground">{view.reason}</p>
 		{/if}
 
 		{#if mode === 'explore' && view.views_available && threshold != null}
@@ -208,11 +203,7 @@
 				</li>
 			{/each}
 		</ul>
-		{#if !figures}
-			<!-- no figures, nothing to qualify -->
-		{:else if answer?.query.unit === 'region' && basisNote}
-			<p class="text-muted-foreground">{basisNote}</p>
-		{:else if answer?.query.unit?.startsWith('area:')}
+		{#if figures && answer?.query.unit?.startsWith('area:')}
 			<p class="text-muted-foreground">{m.access_view_area_note()}</p>
 		{/if}
 	{/if}

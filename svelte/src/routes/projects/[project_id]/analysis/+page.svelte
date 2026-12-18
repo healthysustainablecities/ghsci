@@ -115,9 +115,8 @@
 		(items ?? []).map((item) => item.result_set_id).join(',') || null;
 	const areaVersion = $derived(resultSets(projectWorkspace.data?.area_indicators.items));
 	const areaSummary = areaSummaryQuery(projectId, () => areaVersion);
-	// The whole-city figures: the areas' city reference, and an access card's basis note.
 	const citySummary = citySummaryQuery(projectId, () =>
-		resultSets(projectWorkspace.data?.city_indicators.items)
+		areaVersion ? resultSets(projectWorkspace.data?.city_indicators.items) : null
 	);
 	const areaCatalog = catalogMetricsQuery(() => areaVersion !== null);
 	const measures = $derived(
@@ -149,10 +148,6 @@
 	// recolours that map where a pixel is one cell.
 	const accessKey = $derived(
 		/^grid_distance_(.+)_m$/.exec(results.paintedMetric?.paint.item.slug ?? '')?.[1] ?? null
-	);
-	const accessBasis = $derived(
-		citySummary.data?.figures.find((f) => f.slug === results.paintedMetric?.regionSlug)
-			?.basis_note ?? null
 	);
 	let accessThreshold = $state<number | null>(null);
 	let thresholdApplied = $state(false);
@@ -537,7 +532,6 @@
 								<AccessExplore
 									projectId={projectStore.id}
 									{accessKey}
-									basisNote={accessBasis}
 									{thresholdApplied}
 									onThreshold={(t) => (accessThreshold = t)}
 								/>

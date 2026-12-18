@@ -1,6 +1,6 @@
 // The access card's method: every figure is the endpoint's, the server's
 // `exploratory` is shown as it says, a project not recomputed asks for a run, and
-// a methodology without views gives its reason instead of the controls.
+// a methodology without views shows the figure with no controls and no prose.
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { expect, test, vi } from 'vitest';
@@ -33,16 +33,10 @@ const view = (over: Partial<AccessView> = {}): AccessView => ({
 	...over
 });
 
-test('published: the stored figure with the basis note, no exploratory tag', async () => {
+test('published: the stored figure, no exploratory tag', async () => {
 	mocks.answer = () => view();
-	render(AccessExplore, {
-		projectId: 'p',
-		accessKey: 'bar',
-		basisNote: 'Per person.',
-		onThreshold: () => {}
-	});
+	render(AccessExplore, { projectId: 'p', accessKey: 'bar', onThreshold: () => {} });
 	await expect.element(page.getByText('62.5 %')).toBeVisible();
-	await expect.element(page.getByText('Per person.')).toBeVisible();
 	await expect.element(page.getByText('Exploratory')).not.toBeInTheDocument();
 	expect(mocks.queries.at(-1)).toEqual({ unit: 'region' });
 });
@@ -80,10 +74,11 @@ test('not recomputed since the change: run the analysis, not an error', async ()
 	await expect.element(page.getByText('Run the analysis to explore this access.')).toBeVisible();
 });
 
-test('no views under this methodology: the reason instead of the method switch', async () => {
+test('no views under this methodology: the figure alone, no switch and no reason text', async () => {
 	mocks.answer = () => view({ views_available: false, reason: 'Not under this method.' });
 	render(AccessExplore, { projectId: 'p', accessKey: 'bar', onThreshold: () => {} });
-	await expect.element(page.getByText('Not under this method.')).toBeVisible();
+	await expect.element(page.getByText('62.5 %')).toBeVisible();
+	await expect.element(page.getByText('Not under this method.')).not.toBeInTheDocument();
 	await expect.element(page.getByRole('radio', { name: 'Explore' })).not.toBeInTheDocument();
 });
 
