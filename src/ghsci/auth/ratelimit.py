@@ -182,9 +182,9 @@ class RequestRateLimiter:
 
     Bounded the same way its sibling is (per-key window expiry + LRU eviction),
     because the keys are attacker-controlled and an unbounded dict is a memory
-    DoS. Process-local, so it resets on deploy — this is the inner of two
-    layers, and coarse ``limit_req`` in nginx is the outer one that survives a
-    restart and covers multiple workers.
+    DoS. Process-local, so it resets on deploy and counts per worker. It is the
+    only layer: the shipped nginx config has no ``limit_req``
+    (``22_PRODUCTION_READINESS.md`` lists an edge limit as a pilot gate).
     """
 
     def __init__(
