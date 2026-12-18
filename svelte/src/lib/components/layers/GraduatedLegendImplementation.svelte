@@ -30,8 +30,7 @@
 		visible = true,
 		onToggleVisible,
 		countLabel = null,
-		reference = null,
-		threshold = null
+		reference = null
 	}: {
 		scale: ChoroplethScale;
 		/** Each class's cells and people; null until counted, or if they cannot be. */
@@ -47,24 +46,9 @@
 		countLabel?: string | null;
 		/** A figure to read the classes against, such as the whole city's. */
 		reference?: string | null;
-		/** Metres of a threshold paint: the map shows two colour runs, so the legend lists those two. */
-		threshold?: number | null;
 	} = $props();
 
-	// Two colours at T are what the map paints (`thresholdStops`): the two end colours.
-	const stripColors = $derived(
-		threshold == null ? scale.colors : [scale.colors[0], scale.colors.at(-1)!]
-	);
-	const rows = $derived(
-		threshold == null
-			? legendClasses(scale, classes)
-			: stripColors.map((color, i) => ({
-					color,
-					text: (i === 0 ? m.legend_threshold_within : m.legend_threshold_beyond)({
-						distance: formatNumber(threshold)
-					})
-				}))
-	);
+	const rows = $derived(legendClasses(scale, classes));
 	// Tailwind's `sm`, the width the analysis page stops being a phone at.
 	let expanded = $state(window.matchMedia('(min-width: 40rem)').matches);
 
@@ -118,17 +102,12 @@
 	{#if !expanded}
 		<div class={['space-y-1 transition-opacity', !visible && 'opacity-40']} aria-hidden="true">
 			<div class="flex h-2 overflow-hidden rounded-sm border">
-				<PaletteSwatches colors={stripColors} layout="flex" />
+				<PaletteSwatches colors={scale.colors} layout="flex" />
 			</div>
 			<div class="text-muted-foreground flex justify-between text-2xs tabular-nums">
 				<span>{compact(scale.min)}</span>
 				<span>{compact(scale.max)}</span>
 			</div>
-		</div>
-	{/if}
-	{#if scale.reversed}
-		<div class="text-muted-foreground text-2xs">
-			{m.legend_unreached({ distance: formatNumber(scale.max) })}
 		</div>
 	{/if}
 	<table

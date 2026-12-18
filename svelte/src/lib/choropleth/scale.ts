@@ -15,8 +15,6 @@ export interface ChoroplethScale {
 	min: number;
 	max: number;
 	whole?: boolean;
-	/** The ramp runs high→low along the values (the strongest colour on the smallest). */
-	reversed?: boolean;
 }
 
 /** Pick `n` evenly-spaced colours from a ramp (n ≤ ramp.length keeps the ends). */
@@ -42,8 +40,7 @@ export function choroplethScale(
 	classification: Classification,
 	ramp: readonly string[],
 	domain?: readonly [number, number],
-	whole = false,
-	reversed = false
+	whole = false
 ): ChoroplethScale {
 	let finiteCount = 0;
 	let min = domain?.[0] ?? 0;
@@ -64,5 +61,5 @@ export function choroplethScale(
 	const raw = classify(values, classification, domain);
 	const breaks = whole ? dedupeBreaks(raw.map(Math.ceil), min, max) : raw;
 	const colors = sampleRamp(ramp, breaks.length + 1);
-	return { breaks, colors: reversed ? colors.reverse() : colors, min, max, whole, reversed };
+	return { breaks, colors, min, max, whole };
 }

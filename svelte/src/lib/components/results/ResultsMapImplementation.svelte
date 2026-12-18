@@ -43,9 +43,7 @@
 		visible = true,
 		manifestLayers = [],
 		manifestVersion = null,
-		areas = null,
-		threshold = null,
-		onThresholdApplied
+		areas = null
 
 		/** The committed frame: the raster carrying its values and how to class them.
 		 *  `null` before the first metric loads. */
@@ -91,10 +89,6 @@
 		manifestVersion?: string | null;
 		/** The user's areas, coloured by a measure, over everything else. */
 		areas?: AreaFrame | null;
-		/** A distance threshold to paint the surface at (Explore on an access card). */
-		threshold?: number | null;
-		/** Whether the map paints `threshold` now (zoomed in far enough). */
-		onThresholdApplied?: (applied: boolean) => void;
 	} = $props();
 
 	// The key the tooltip reads the hovered value from.
@@ -241,8 +235,6 @@
 			tooltip={tooltipDescriptor}
 			hover={shown ? rasterHover : undefined}
 			onReady={shown ? undefined : onTilesReady}
-			threshold={shown ? threshold : null}
-			onThresholdApplied={shown ? onThresholdApplied : undefined}
 		/>
 	{/each}
 

@@ -144,13 +144,10 @@
 		analysisPanels.setActivePanel('areas');
 	});
 	// --- an access card's Explore ---------------------------------------------
-	// Its distance map is `grid_distance_<key>_m`; the threshold it explores
-	// recolours that map where a pixel is one cell.
+	// Its square map is the published `pct_access_500m_<key>_score`.
 	const accessKey = $derived(
-		/^grid_distance_(.+)_m$/.exec(results.paintedMetric?.paint.item.slug ?? '')?.[1] ?? null
+		/^pct_access_500m_(.+)_score$/.exec(results.paintedMetric?.paint.item.slug ?? '')?.[1] ?? null
 	);
-	let accessThreshold = $state<number | null>(null);
-	let thresholdApplied = $state(false);
 
 	const areaMeasure = $derived(measures.find((item) => item.slug === areaSlug) ?? null);
 	const rows = $derived(areaRows(areaSummary.data, areaMeasure?.slug ?? null));
@@ -437,8 +434,6 @@
 						areas={areaFrame}
 						manifestLayers={layerState.activeLayers}
 						manifestVersion={prepared?.generation ?? null}
-						threshold={accessThreshold}
-						onThresholdApplied={(applied) => (thresholdApplied = applied)}
 					/>
 					{#snippet failed(error, reset)}
 						<RenderFailure title={msg.boundary_map_failed()} {error} {reset} />
@@ -523,17 +518,11 @@
 								basis: painted.paint.basisNote
 							}}
 							visible={results.indicatorVisible}
-							threshold={thresholdApplied ? accessThreshold : null}
 							onToggleVisible={() => results.setIndicatorVisible(!results.indicatorVisible)}
 						/>
 						{#if accessKey && projectStore.id}
 							{#key accessKey}
-								<AccessExplore
-									projectId={projectStore.id}
-									{accessKey}
-									{thresholdApplied}
-									onThreshold={(t) => (accessThreshold = t)}
-								/>
+								<AccessExplore projectId={projectStore.id} {accessKey} />
 							{/key}
 						{/if}
 					</div>

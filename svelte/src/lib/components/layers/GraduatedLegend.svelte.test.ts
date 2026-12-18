@@ -41,22 +41,6 @@ test('is a table of its classes: each range, its cells and its share of the peop
 	await expect.element(rows.nth(5)).toHaveAccessibleName('80 to 100 9.1k 98%');
 });
 
-test('a distance legend says empty squares reached nothing; other units do not', async () => {
-	const metres = fixedScaleFor('m')!;
-	const dist = choroplethScale([100, 900], metres.classification, RAMP, metres.domain, false, true);
-	const a = await render(GraduatedLegend, {
-		scale: dist,
-		label: 'Walking distance',
-		classes: null
-	});
-	await expect.element(a.getByText('Empty squares: none within 1,500 m')).toBeVisible();
-	await a.unmount();
-	const pct = fixedScaleFor('percent_0_100')!;
-	const plain = choroplethScale([10], pct.classification, RAMP, pct.domain);
-	const b = await render(GraduatedLegend, { scale: plain, label: 'Share', classes: null });
-	await expect.element(b.getByText(/Empty squares/)).not.toBeInTheDocument();
-});
-
 test('says the counts are coming, and shows the ranges meanwhile', async () => {
 	const values = Array.from({ length: 100 }, (_, i) => i + 1);
 	const scale = choroplethScale(values, { method: 'equal', classes: 3 }, RAMP);
@@ -112,15 +96,4 @@ test('the eye toggles the layer and says which way it goes', async () => {
 	});
 	await screen.getByRole('button', { name: 'Show indicator layer' }).click();
 	expect(onToggleVisible).toHaveBeenCalledOnce();
-});
-
-test('under a threshold paint it lists the map’s two colours, within and beyond T', async () => {
-	const pct = fixedScaleFor('percent_0_100')!;
-	const scale = choroplethScale([0, 45, 100], pct.classification, RAMP, pct.domain);
-	const screen = await render(GraduatedLegend, { scale, label: 'Distance', threshold: 500 });
-	const table = screen.getByRole('table', { name: 'Distance by class' });
-	const rows = table.getByRole('row');
-	await expect.element(rows.nth(1)).toHaveTextContent('Within 500 m');
-	await expect.element(rows.nth(2)).toHaveTextContent('Beyond 500 m');
-	await expect.element(rows.nth(3)).not.toBeInTheDocument();
 });

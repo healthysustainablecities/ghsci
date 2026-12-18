@@ -3,8 +3,6 @@
 	// reader's own threshold, scoring, statistic and unit). Every figure is the
 	// access view endpoint's; the server scores, weights and decides whether a
 	// request is the published method, so nothing here computes or claims one.
-	// The threshold also recolours the map (`onThreshold`), where a tile pixel is
-	// one grid cell.
 	import { fetchAccessView, type AccessView, type AccessViewQuery } from '#lib/api/access.js';
 	import { latestOnly } from '#lib/analysis/accessView.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -18,17 +16,11 @@
 
 	let {
 		projectId,
-		accessKey,
-		thresholdApplied = false,
-		onThreshold
+		accessKey
 	}: {
 		projectId: string;
 		/** The destination (`bar`, `pt_any`, ...). */
 		accessKey: string;
-		/** The map paints the threshold now. */
-		thresholdApplied?: boolean;
-		/** The threshold to paint the map at; null: the classes. */
-		onThreshold: (thresholdM: number | null) => void;
 	} = $props();
 
 	const metres = (value: number) => formatNumber(Math.round(value));
@@ -88,8 +80,6 @@
 		threshold = view.published.threshold_m;
 		scoring = view.published.scoring;
 	});
-	$effect(() => onThreshold(mode === 'explore' ? threshold : null));
-	$effect(() => () => onThreshold(null));
 
 	const shownStatistic = $derived(answer?.query.statistic ?? 'share_within');
 	const format = (value: number | null) => {
@@ -139,9 +129,6 @@
 					ariaLabel={m.access_view_threshold({ distance: metres(threshold) })}
 					onValueChange={(value) => (threshold = value)}
 				/>
-				{#if !thresholdApplied}
-					<p class="text-muted-foreground">{m.access_view_zoom_in()}</p>
-				{/if}
 				<label class="block space-y-1">
 					<span>{m.access_view_scoring()}</span>
 					<Select

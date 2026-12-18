@@ -33,7 +33,7 @@ const view = (over: Partial<AccessView> = {}): AccessView => ({
 
 test('published: the stored figure, no exploratory tag', async () => {
 	mocks.answer = () => view();
-	render(AccessExplore, { projectId: 'p', accessKey: 'bar', onThreshold: () => {} });
+	render(AccessExplore, { projectId: 'p', accessKey: 'bar' });
 	await expect.element(page.getByText('62.5 %')).toBeVisible();
 	await expect.element(page.getByText('Exploratory')).not.toBeInTheDocument();
 	expect(mocks.queries.at(-1)).toEqual({ unit: 'region' });
@@ -45,16 +45,9 @@ test('explore: asks at the published threshold, then tags what the server calls 
 		q.statistic === 'median_distance'
 			? view({ exploratory: true, groups: [{ feature_id: 'f1', name: 'Las Palmas', value: null }] })
 			: view();
-	const thresholds: (number | null)[] = [];
-	render(AccessExplore, {
-		projectId: 'p',
-		accessKey: 'bar',
-		onThreshold: (t: number | null) => thresholds.push(t)
-	});
+	render(AccessExplore, { projectId: 'p', accessKey: 'bar' });
 	await page.getByRole('radio', { name: 'Explore' }).click();
 	await expect.element(page.getByText('Walking distance: 500 m').first()).toBeVisible();
-	await expect.element(page.getByText('Zoom in to apply the threshold on the map.')).toBeVisible();
-	expect(thresholds.at(-1)).toBe(500);
 	await page.getByRole('combobox', { name: 'Figure' }).selectOptions('median_distance');
 	await expect.element(page.getByText('more than 1,500 m')).toBeVisible();
 	await expect.element(page.getByText('Exploratory')).toBeVisible();
@@ -68,7 +61,7 @@ test('explore: asks at the published threshold, then tags what the server calls 
 
 test('not recomputed since the change: run the analysis, not an error', async () => {
 	mocks.answer = () => null;
-	render(AccessExplore, { projectId: 'p', accessKey: 'bar', onThreshold: () => {} });
+	render(AccessExplore, { projectId: 'p', accessKey: 'bar' });
 	await expect.element(page.getByText('Run the analysis to explore this access.')).toBeVisible();
 });
 
@@ -83,7 +76,7 @@ test('an area file: its unit and the note that its figures depend on the file', 
 					? [{ feature_id: 'f1', name: 'Las Palmas', value: 62.5 }]
 					: [{ feature_id: 'a1', name: 'Centro', value: 80 }]
 		});
-	render(AccessExplore, { projectId: 'p', accessKey: 'bar', onThreshold: () => {} });
+	render(AccessExplore, { projectId: 'p', accessKey: 'bar' });
 	await page.getByRole('radio', { name: 'Explore' }).click();
 	await page.getByRole('combobox', { name: 'For' }).selectOptions('area:s1');
 	await expect.element(page.getByText('Centro')).toBeVisible();
@@ -94,12 +87,7 @@ test('an area file: its unit and the note that its figures depend on the file', 
 
 test('a 409 in Explore keeps the controls, and Published brings the figures back', async () => {
 	mocks.answer = (q) => (q.statistic === 'median_distance' ? null : view());
-	const thresholds: (number | null)[] = [];
-	render(AccessExplore, {
-		projectId: 'p',
-		accessKey: 'bar',
-		onThreshold: (t: number | null) => thresholds.push(t)
-	});
+	render(AccessExplore, { projectId: 'p', accessKey: 'bar' });
 	await page.getByRole('radio', { name: 'Explore' }).click();
 	await page.getByRole('combobox', { name: 'Figure' }).selectOptions('median_distance');
 	await expect.element(page.getByText('Run the analysis to explore this access.')).toBeVisible();
@@ -110,5 +98,4 @@ test('a 409 in Explore keeps the controls, and Published brings the figures back
 	await expect
 		.element(page.getByText('Run the analysis to explore this access.'))
 		.not.toBeInTheDocument();
-	expect(thresholds.at(-1)).toBeNull();
 });
