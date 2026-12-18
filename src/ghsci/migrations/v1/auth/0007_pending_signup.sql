@@ -1,6 +1,6 @@
 -- Pending self-service sign-ups (approved-emails create-account flow).
 --
--- One row per address awaiting its confirmation click: the Argon2id hash of
+-- One row per emailed link awaiting its confirmation click: the Argon2id hash of
 -- the password typed at request time, the hash of the emailed token, and the
 -- approval (`invite_id`) it will redeem. Nothing here is a credential: the
 -- password is hashed and the token is stored only as a hash.
@@ -23,6 +23,8 @@ CREATE TABLE auth_pending_signup (
     consumed_at       TEXT
 ) STRICT;
 
--- At most one live request per address: a new one replaces the old.
-CREATE UNIQUE INDEX ux_auth_pending_signup_live
-    ON auth_pending_signup (email_normalized) WHERE consumed_at IS NULL;
+-- Up to 3 live links per address side by side (the repository drops the
+-- oldest past that), so a request from someone else does not kill the
+-- colleague's link; confirming one consumes them all.
+CREATE INDEX ix_auth_pending_signup_email
+    ON auth_pending_signup (email_normalized);

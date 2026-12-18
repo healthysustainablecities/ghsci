@@ -22,6 +22,7 @@ from uuid import UUID, uuid4
 
 from ghsci.storage.ids import AuthInviteId, AuthUserId
 from ghsci.storage.interfaces.identity import (
+    MAX_LIVE_PENDING_SIGNUPS,
     META_SESSION_GENERATION,
     AccessRequest,
     AccessRequestAdmission,
@@ -1631,13 +1632,23 @@ class SqliteIdentityRepository:
 
     # --- pending sign-ups ----------------------------------------------
 
-    def upsert_pending_signup(self, signup: PendingSignup) -> None:
+    def add_pending_signup(self, signup: PendingSignup) -> None:
         with atomic(self._con):
+            # Keep the newest MAX-1 live links for the address, so this one
+            # makes MAX; older and dead unconsumed rows go.
             execute(
                 self._con,
                 "DELETE FROM auth_pending_signup "
-                "WHERE email_normalized = ? AND consumed_at IS NULL",
-                (signup.email_normalized,),
+                "WHERE email_normalized = ? AND consumed_at IS NULL "
+                "AND id NOT IN (SELECT id FROM auth_pending_signup "
+                "WHERE email_normalized = ? AND consumed_at IS NULL "
+                "AND expires_at > ? ORDER BY created_at DESC, rowid DESC LIMIT ?)",
+                (
+                    signup.email_normalized,
+                    signup.email_normalized,
+                    to_timestamp_text(signup.created_at),
+                    MAX_LIVE_PENDING_SIGNUPS - 1,
+                ),
             )
             execute(
                 self._con,
@@ -1678,15 +1689,27 @@ class SqliteIdentityRepository:
         )
 
     def consume_pending_signup(self, signup_id: str, *, at: datetime) -> bool:
-        return (
+        at_text = to_timestamp_text(at)
+        with atomic(self._con):
+            if (
+                execute(
+                    self._con,
+                    "UPDATE auth_pending_signup SET consumed_at = ? "
+                    "WHERE id = ? AND consumed_at IS NULL",
+                    (at_text, signup_id),
+                )
+                != 1
+            ):
+                return False
+            # The account exists now: the address's other links are void.
             execute(
                 self._con,
                 "UPDATE auth_pending_signup SET consumed_at = ? "
-                "WHERE id = ? AND consumed_at IS NULL",
-                (to_timestamp_text(at), signup_id),
+                "WHERE consumed_at IS NULL AND email_normalized = "
+                "(SELECT email_normalized FROM auth_pending_signup WHERE id = ?)",
+                (at_text, signup_id),
             )
-            == 1
-        )
+        return True
 
     # --- what an account can download about itself ---------------------
 

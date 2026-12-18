@@ -74,10 +74,12 @@ from ghsci.auth.linking import (
     Refuse,
     approval_is_usable,
     decide,
+    domain_allowed,
 )
 from ghsci.auth.mail import Invitation, signup_confirm_url
 from ghsci.auth.oauth import OAuthFlowError
 from ghsci.auth.passwords import hash_token, new_token, validate_new_password
+from ghsci.auth.ratelimit import RequestRateLimiter
 from ghsci.auth.sessions import utcnow
 from ghsci.i18n.languages import offered
 from ghsci.storage.ids import AuthUserId, new_row_id
@@ -1221,6 +1223,18 @@ def _send_signup_mail(
     )
 
 
+def _silently_charged(now: datetime, *charges: tuple[RequestRateLimiter, str]) -> bool:
+    """Charge each (limiter, key) in turn; False at the first refusal, with
+    the later ones left uncharged. For limits that must not show as a 429."""
+
+    try:
+        for limiter, key in charges:
+            limiter.record(key, now)
+    except RateLimitedError:
+        return False
+    return True
+
+
 @router.post(
     "/signup",
     status_code=202,
@@ -1263,8 +1277,10 @@ def signup(
         return accepted
     with translate_auth_errors():
         password = validate_new_password(body.password)
-    password_hash = runtime.passwords.hash(password)
+        # Inside the translation: a saturated Argon2 pool is a 429, not a 500.
+        password_hash = runtime.passwords.hash(password)
     email = normalize_email(body.email)
+    source = client_source(request)
 
     approval: AuthInvite | None = None
     with runtime.store.repository() as repo:
@@ -1280,16 +1296,23 @@ def signup(
                     ),
                     None,
                 )
-            ) is not None:
-                try:
-                    runtime.limiter_signup_address.record(email, now)
-                except RateLimitedError:
+            ) is not None and domain_allowed(
+                email, runtime.settings.allowed_email_domains
+            ):
+                # Keyed on (address, client) so a stranger typing the address
+                # cannot spend the colleague's budget; the daily cap bounds
+                # the sum over clients.
+                if not _silently_charged(
+                    now,
+                    (runtime.limiter_signup_address, f"{email}|{source}"),
+                    (runtime.limiter_signup_address_daily, email),
+                ):
                     outcome = "rate_limited"
                 else:
                     outcome = "pending"
                     raw_token = new_token()
                     expires_at = now + _SIGNUP_TTL
-                    repo.upsert_pending_signup(
+                    repo.add_pending_signup(
                         PendingSignup(
                             id=str(new_row_id()),
                             email_normalized=email,
@@ -1301,18 +1324,30 @@ def signup(
                         )
                     )
             elif runtime.settings.access_requests_enabled:
-                outcome = "requested"
-                repo.admit_access_request(
-                    AccessRequest(
-                        id=str(new_row_id()),
-                        email=body.email,
-                        email_normalized=email,
-                        note=None,
-                        created_at=now,
-                    ),
-                    max_pending=runtime.settings.access_request_max_pending,
-                )
+                approval = None  # out of the allowed domains: not an approval
+                # An access request filed from here spends the access-request
+                # budget too, or this route would double it. Silently: a 429
+                # only on this branch would say the address is not approved.
+                if not _silently_charged(
+                    now,
+                    (runtime.limiter_access_requests, source),
+                    (runtime.limiter_access_requests_global, "*"),
+                ):
+                    outcome = "rate_limited"
+                else:
+                    outcome = "requested"
+                    repo.admit_access_request(
+                        AccessRequest(
+                            id=str(new_row_id()),
+                            email=body.email,
+                            email_normalized=email,
+                            note=None,
+                            created_at=now,
+                        ),
+                        max_pending=runtime.settings.access_request_max_pending,
+                    )
             else:
+                approval = None
                 outcome = "ignored"
 
     if outcome == "pending":
@@ -1370,7 +1405,9 @@ def confirm_signup(
                     or checked.consumed_at is not None
                     or checked.expires_at <= now
                 ):
-                    runtime.passwords.dummy_verify()
+                    # No Argon2 for a dead link: the token is 256-bit random,
+                    # so there is no timing oracle to hide, and junk tokens
+                    # must not hold the Argon2 permits.
                     raise SignupLinkInvalidProblem()
                 if not runtime.passwords.verify(checked.password_hash, body.password):
                     runtime.limiter_signup_confirm.record_failure(token_hash, now)
@@ -1393,6 +1430,9 @@ def confirm_signup(
                         raise SignupLinkInvalidProblem() from exc
                     if (
                         not approval_is_usable(approval, email, now)
+                        or not domain_allowed(
+                            email, runtime.settings.allowed_email_domains
+                        )
                         or repo.get_user_by_email(email) is not None
                     ):
                         raise SignupLinkInvalidProblem()

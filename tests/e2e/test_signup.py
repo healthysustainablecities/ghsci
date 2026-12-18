@@ -19,7 +19,9 @@ from fastapi import BackgroundTasks
 from fastapi.testclient import TestClient
 
 import ghsci.api.routes.auth as auth_routes
+from ghsci.auth.errors import RateLimitedError
 from ghsci.auth.mail import DeliveryReport, Invitation
+from ghsci.auth.passwords import hash_token
 from ghsci.storage.ids import AuthUserId, new_row_id
 from tests.e2e import test_admin_approvals as approvals
 
@@ -69,6 +71,13 @@ class Portal:
         return self.visitor.post(
             _SIGNUP, json={"email": email, "password": password, **body}
         )
+
+    def signup_from(self, host: str, email: str, password: str = _PASSWORD) -> Any:
+        """The same request from another client address."""
+        client = TestClient(
+            self.app, raise_server_exceptions=False, client=(host, 50000)
+        )
+        return client.post(_SIGNUP, json={"email": email, "password": password})
 
     def token(self, index: int = -1) -> str:
         match = re.search(r"#token=([A-Za-z0-9_\-]+)", self.mail.sent[index].invite_url)
@@ -340,14 +349,79 @@ def test_expired_link_refused(portal: Portal, monkeypatch: pytest.MonkeyPatch) -
     assert portal.users("ada@x.it") == 0
 
 
-def test_older_link_dead_after_new_request(portal: Portal) -> None:
+def test_older_link_still_works_after_new_request(portal: Portal) -> None:
     portal.approve("ada@x.it")
     _accepted(portal.signup("ada@x.it"))
     first = portal.token()
     _accepted(portal.signup("ada@x.it"))
 
-    _invalid_link(portal.confirm(first))
+    assert portal.confirm(first).status_code == 200
+
+
+def test_attacker_request_keeps_victims_link(portal: Portal) -> None:
+    portal.approve("v@x.it")
+    _accepted(portal.signup("v@x.it", password="victims-own-passphrase-1"))
+    victim = portal.token()
+
+    _accepted(
+        portal.signup_from("6.6.6.6", "V@X.IT", password="attackers-passphrase-22")
+    )
+
+    assert (
+        portal.confirm(victim, password="victims-own-passphrase-1").status_code == 200
+    )
+
+
+def test_attacker_cannot_exhaust_victims_mail_quota(portal: Portal) -> None:
+    portal.approve("v@x.it")
+    for _ in range(3):
+        _accepted(portal.signup_from("6.6.6.6", "v@x.it"))
+    sent = len(portal.mail.sent)
+
+    _accepted(portal.signup("v@x.it", password="victims-own-passphrase-1"))
+
+    assert len(portal.mail.sent) == sent + 1
+    assert (
+        portal.confirm(portal.token(), password="victims-own-passphrase-1").status_code
+        == 200
+    )
+
+
+def test_fourth_live_link_drops_the_oldest(portal: Portal) -> None:
+    portal.approve("ada@x.it")
+    for _ in range(3):
+        _accepted(portal.signup("ada@x.it"))
+    _accepted(portal.signup_from("6.6.6.6", "ada@x.it"))
+    tokens = [portal.token(i) for i in range(4)]
+
+    with portal.admin.store.repository() as repo:
+        live = [repo.get_pending_signup_by_token_hash(hash_token(t)) for t in tokens]
+    assert live[0] is None
+    assert all(row is not None and row.consumed_at is None for row in live[1:])
+    _invalid_link(portal.confirm(tokens[0]))
+    assert portal.confirm(tokens[1]).status_code == 200
+
+
+def test_confirm_cancels_sibling_links(portal: Portal) -> None:
+    portal.approve("ada@x.it")
+    _accepted(portal.signup("ada@x.it"))
+    first = portal.token()
+    _accepted(portal.signup("ada@x.it"))
+
     assert portal.confirm(portal.token()).status_code == 200
+
+    with portal.admin.store.repository() as repo:
+        sibling = repo.get_pending_signup_by_token_hash(hash_token(first))
+    assert sibling is not None and sibling.consumed_at is not None
+
+
+def test_daily_cap_per_address(portal: Portal) -> None:
+    portal.approve("ada@x.it")
+
+    for n in range(11):
+        _accepted(portal.signup_from(f"10.0.0.{n}", "ada@x.it"))
+
+    assert len(portal.mail.sent) == 10
 
 
 def test_reissued_approval_kills_old_link(portal: Portal) -> None:
@@ -417,16 +491,93 @@ def test_wrong_passwords_limited_per_link(portal: Portal) -> None:
     assert portal.users("ada@x.it") == 0
 
 
-def test_unknown_token_burns_a_verify(
+def test_dead_token_pays_no_argon2(
     portal: Portal, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A random, used or expired token is refused before any Argon2 work: the
+    token is 256-bit, so there is no oracle to hide, and an unbounded stream
+    of junk tokens must not hold the Argon2 permits."""
+    portal.approve("ada@x.it")
+    _accepted(portal.signup("ada@x.it"))
+    used = portal.token()
+    assert portal.confirm(used).status_code == 200
     runtime = portal.app.state.auth_runtime  # type: ignore[attr-defined]
-    calls: list[None] = []
-    original = runtime.passwords.dummy_verify
+    calls: list[str] = []
     monkeypatch.setattr(
-        runtime.passwords, "dummy_verify", lambda: calls.append(original())
+        runtime.passwords, "dummy_verify", lambda: calls.append("dummy")
+    )
+    monkeypatch.setattr(
+        runtime.passwords, "verify", lambda *a: calls.append("verify") or False
     )
 
     _invalid_link(portal.confirm("not-a-token"))
+    _invalid_link(portal.confirm(used))
 
-    assert len(calls) == 1
+    assert calls == []
+
+
+# --- adversarial-review fixes -------------------------------------------
+
+
+def test_argon2_saturation_on_signup_is_429(portal: Portal) -> None:
+    runtime = portal.app.state.auth_runtime  # type: ignore[attr-defined]
+
+    class Busy:
+        def hash(self, password: str) -> str:
+            raise RateLimitedError(retry_after_s=5)
+
+    portal.app.state.auth_runtime = replace(  # type: ignore[attr-defined]
+        runtime, passwords=Busy()
+    )
+
+    response = portal.signup("nobody@x.it")
+
+    assert response.status_code == 429, response.text
+    assert response.json()["code"] == "rate_limited"
+    assert "retry-after" in response.headers
+
+
+def _restrict_domains(portal: Portal, *domains: str) -> None:
+    state = portal.app.state  # type: ignore[attr-defined]
+    runtime = state.auth_runtime
+    state.auth_runtime = replace(
+        runtime,
+        settings=runtime.settings.model_copy(
+            update={"allowed_email_domains": list(domains)}
+        ),
+    )
+
+
+def test_signup_outside_allowed_domains_is_an_access_request(portal: Portal) -> None:
+    portal.approve("ada@x.it")
+    _restrict_domains(portal, "other.org")
+
+    _accepted(portal.signup("ada@x.it"))
+
+    assert portal.mail.sent == []
+    (item,) = _queue(portal)
+    assert item["email"] == "ada@x.it"
+
+
+def test_confirm_outside_allowed_domains_refused(portal: Portal) -> None:
+    portal.approve("ada@x.it")
+    _accepted(portal.signup("ada@x.it"))
+    _restrict_domains(portal, "other.org")
+
+    _invalid_link(portal.confirm(portal.token()))
+    assert portal.users("ada@x.it") == 0
+
+
+def test_unknown_address_charges_access_request_budget(
+    make_portal: Callable[..., Portal],
+) -> None:
+    portal = make_portal(access_request_max_per_ip_per_hour=2)
+    for email in ("a@x.it", "b@x.it"):
+        queued = portal.visitor.post(
+            "/api/v1/auth/access-requests", json={"email": email}
+        )
+        assert queued.status_code == 202, queued.text
+
+    _accepted(portal.signup("c@x.it"))
+
+    assert sorted(i["email"] for i in _queue(portal)) == ["a@x.it", "b@x.it"]

@@ -964,12 +964,19 @@ class AuthSettings(BaseModel):
     request, duplicates and honeypot hits included."""
 
     signup_max_per_address_per_hour: int = 3
-    """Confirmation emails one address can be sent per hour by
-    ``POST /auth/signup``. Past it the request still answers the same 202 and
-    sends nothing: a visible 429 keyed on an address the caller typed would
-    tell them nothing they could use, and the address owner gets no flood. The
-    per-IP and global sign-up limits reuse the two values above, in buckets of
-    their own."""
+    """Confirmation emails ``POST /auth/signup`` sends one address per hour
+    **from one client address**: keyed on the pair, so someone else typing
+    the colleague's address cannot use up the colleague's own budget. Past it
+    the request still answers the same 202 and sends nothing: a visible 429
+    keyed on an address the caller typed would tell them nothing they could
+    use. The per-IP and global sign-up limits reuse the two values above, in
+    buckets of their own."""
+
+    signup_max_per_address_per_day: int = 10
+    """Confirmation emails one address can be sent per day by
+    ``POST /auth/signup``, from every client address together: the ceiling
+    on what the per-pair limit above lets many addresses send. Past it the
+    same silent 202."""
 
     access_request_retention_days: int = 90
     """How long a handled (invited/dismissed) request is kept. Pending rows are
