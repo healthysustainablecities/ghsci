@@ -1,8 +1,7 @@
-"""Tier 1 — a stop's service coverage, as the GTFS loader stores and reduces it.
+"""Tier 1 — a stop's service coverage, as the GTFS loader stores it.
 
-The legacy methodologies store the share of the analysed days with service in either
-direction (1.0 on a single day). The loader's ``reported_service`` model, which measures
-the direction whose headway is reported, needs the ``gtfs_kit`` headway model.
+Both methodologies store the share of the analysed days with service in either
+direction (1.0 on a single day).
 """
 
 from __future__ import annotations
@@ -11,20 +10,13 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-import pandas as pd
 import pytest
-import shapely.geometry as sg
 
 from ghsci.indicators.builtins.accessibility import _matches_predicate
 from ghsci.indicators.builtins.destinations import ROUTED
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins.gtfs import (
     GtfsLoader,
-    GtfsLoaderParams,
-    _stop_record_from_json,
-    _stop_record_to_json,
-    _StopRecord,
-    reduce_stop_stats,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests.unit.test_gtfs_legacy_corrected import _feed, _line, _zipped
@@ -38,7 +30,6 @@ WEEK = {"representative_date": "20260105", "date_range": ["20260105", "20260110"
 EVERY_10 = [7 * 60 + 10 * k for k in range(10)]  # 07:00 ... 08:30
 HOURLY = [7 * 60, 8 * 60, 9 * 60]
 DEST = {str(d.criterion): d for d in ROUTED if d.predicate_kind == "headway_le"}
-NEW_ATTRIBUTES = {"coverage_basis_days", "coverage_unmeasured"}
 
 
 def _resolved(methodology: str, feed: Path, **entry: Any) -> dict[str, Any]:
@@ -151,13 +142,11 @@ def _every_weekday(tmp_path: Path, *, end: int = 20261231) -> Path:
 def test_the_legacy_methodologies_store_the_coverage_they_did(
     tmp_path: Path, methodology: str
 ) -> None:
-    """No gate reads coverage under them, and their stops are stored as before: the share
-    of the days with service in either direction, 1.0 on a single day, and no new
-    attribute."""
+    """No gate reads coverage under them: the share of the days with service in either
+    direction, 1.0 on a single day."""
     window = {"time_window": "weekday_am_peak"}
     b = _stops(methodology, _two_way(tmp_path), tmp_path, **WEEK, **window)["B"]
     assert b.attributes_json["service_coverage"] == pytest.approx(1.0)
-    assert NEW_ATTRIBUTES.isdisjoint(b.attributes_json)
     assert _frequent(b, methodology)
     one_day = _stops(
         methodology,
@@ -167,85 +156,4 @@ def test_the_legacy_methodologies_store_the_coverage_they_did(
         **window,
     )["A"]
     assert one_day.attributes_json["service_coverage"] == pytest.approx(1.0)
-    assert NEW_ATTRIBUTES.isdisjoint(one_day.attributes_json)
     assert _frequent(one_day, methodology)
-
-
-def test_the_reported_service_coverage_is_measured_for_the_gtfs_kit_headway_only() -> (
-    None
-):
-    with pytest.raises(ValueError, match="gtfs_kit"):
-        GtfsLoaderParams(
-            feature_type_id=str(uuid4()),
-            feed_paths=["x.zip"],
-            representative_date="20260105",
-            headway_model="legacy",
-            coverage_model="reported_service",
-        )
-
-
-# ---------------------------------------------------------------------
-# The reduction.
-# ---------------------------------------------------------------------
-
-
-def _per_date(rows: list[tuple[str, int, str, float]]) -> pd.DataFrame:
-    return pd.DataFrame(
-        rows, columns=["stop_id", "direction_id", "date", "mean_headway"]
-    )
-
-
-def test_the_reduction_reports_the_coverage_of_the_lowest_directions_days() -> None:
-    days = ["20260105", "20260106", "20260107", "20260108", "20260109"]
-    stats = _per_date(
-        [("B", 0, days[0], 10.0)]
-        + [("B", 1, d, 60.0) for d in days]
-        # C: two directions as frequent, the better covered one counts.
-        + [("C", 0, days[0], 10.0)]
-        + [("C", 1, d, 10.0) for d in days[:4]]
-        # D: no headway in either direction (one departure each day): its best
-        # covered direction.
-        + [("D", 0, d, float("nan")) for d in days[:2]]
-        + [("D", 1, d, float("nan")) for d in days[:3]]
-    )
-    served = {
-        ("B", 0): 1,
-        ("B", 1): 5,
-        ("C", 0): 1,
-        ("C", 1): 4,
-        ("D", 0): 2,
-        ("D", 1): 3,
-    }
-    by = reduce_stop_stats(
-        stats, dates=days, split_directions=True, served_days=served
-    ).set_index("stop_id")
-    assert by.loc["B", "mean_headway"] == 10.0
-    assert by.loc["B", "service_coverage"] == pytest.approx(0.2)
-    assert by.loc["C", "service_coverage"] == pytest.approx(0.8)
-    assert by.loc["D", "service_coverage"] == pytest.approx(0.6)
-    # Without the days per direction it is the share it always was: any direction.
-    old = reduce_stop_stats(stats, dates=days, split_directions=True)
-    assert old.set_index("stop_id").loc["B", "service_coverage"] == pytest.approx(1.0)
-
-
-def test_the_cached_records_keep_the_coverage_basis() -> None:
-    record = _StopRecord(
-        namespaced_stop_id="f:A",
-        feed_id="f",
-        raw_stop_id="A",
-        geometry=sg.Point(-15.43, 28.1),
-        headway_min=10.0,
-        num_trips=10,
-        route_types=[3],
-        agency_ids=["A"],
-        interpolated=False,
-        service_coverage=None,
-        coverage_basis_days=1,
-        coverage_unmeasured=True,
-    )
-    back = _stop_record_from_json(_stop_record_to_json(record))
-    assert (back.coverage_basis_days, back.coverage_unmeasured) == (1, True)
-    older = _stop_record_to_json(record)
-    del older["coverage_basis_days"], older["coverage_unmeasured"]
-    assert _stop_record_from_json(older).coverage_basis_days is None
-    assert _stop_record_from_json(older).coverage_unmeasured is False

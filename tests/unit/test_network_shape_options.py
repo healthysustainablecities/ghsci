@@ -1,7 +1,6 @@
-"""Network shape options: edge-intersection AOI truncation and
-size-threshold component retention — on a toy table where legacy_v0's
-both-endpoints-inside truncation severs a crossing street and its
-largest-only pass deletes a real detached neighbourhood.
+"""The columnar network's final shape: both-endpoints-inside AOI truncation
+and largest-only component retention, on a toy table where the truncation
+severs a crossing street and the component pass deletes what that cut off.
 
 Layout (EPSG:4326 degrees, region = box(0, -0.1, 0.1, 0.1)):
 
@@ -11,9 +10,8 @@ Layout (EPSG:4326 degrees, region = box(0, -0.1, 0.1, 0.1)):
     a detached 3-node neighbourhood:  4 —— 5 —— 6   (inside, no link to 1-3)
     a 2-node fragment:                7 —— 8   (inside)
 
-The pocket is the review's "truncation manufactures the fragments the
-component pass then deletes": v0 drops node 9, which splits 10-11 off the
-main component, and largest-only then discards the pocket.
+Truncation drops node 9, which splits 10-11 off the main component, and
+largest-only then discards the pocket.
 """
 
 from __future__ import annotations
@@ -99,67 +97,13 @@ def _build(options: ColumnarNetworkOptions):
     )
 
 
-def test_edge_intersection_truncation_keeps_the_crossing_street() -> None:
+def test_truncation_cuts_the_crossing_street_and_keeps_the_largest_component() -> None:
     nodes, edges = _tables()
-    region = box(0.0, -0.1, 0.1, 0.1)
+    kept_nodes, kept_edges = _truncate_polygon(nodes, edges, box(0.0, -0.1, 0.1, 0.1))
+    assert 9 not in set(kept_nodes["id"])
+    assert not ((kept_edges["u"] == 3) & (kept_edges["v"] == 9)).any()
 
-    v0_nodes, v0_edges = _truncate_polygon(nodes, edges, region)
-    assert 9 not in set(v0_nodes["id"])
-    assert not ((v0_edges["u"] == 3) & (v0_edges["v"] == 9)).any()
-
-    v1_nodes, v1_edges = _truncate_polygon(nodes, edges, region, edge_intersection=True)
-    assert 9 in set(v1_nodes["id"])  # boundary node retained
-    assert ((v1_edges["u"] == 3) & (v1_edges["v"] == 9)).any()
-
-
-def test_component_min_nodes_keeps_real_neighbourhoods_and_drops_fragments() -> None:
-    # retain_all=True keeps every fragment through the guarded stage so the
-    # final-stage policy is what is under test.
-    v0 = _build(ColumnarNetworkOptions(simplify=False, retain_all=False))
-    # largest-only + node truncation: 4-5-6 and 7-8 gone, AND the pocket
-    # 10-11 lost because dropping boundary node 9 severed it.
-    assert set(v0.nodes.osmid) == {1, 2, 3}
-
-    v1 = _build(
-        ColumnarNetworkOptions(
-            simplify=False,
-            retain_all=True,
-            component_min_nodes=3,
-            edge_intersection_truncation=True,
-        )
-    )
-    kept = set(v1.nodes.osmid)
-    assert {1, 2, 3, 9, 10, 11} <= kept  # main + boundary node + the pocket
-    assert {4, 5, 6} <= kept  # a real detached neighbourhood survives
-    assert not {7, 8} & kept  # the 2-node fragment is an artifact
-    assert v1.stage_counts["final_component"].nodes == len(kept)
-
-
-def test_component_min_nodes_precedes_largest_only() -> None:
-    """With retain_all False the guarded stage still takes the largest
-    component (protecting the simplifier); at the FINAL stage a size threshold
-    replaces the second largest-only pass rather than stacking under it."""
-    v1 = _build(
-        ColumnarNetworkOptions(simplify=False, retain_all=False, component_min_nodes=2)
-    )
-    # Guarded largest-only keeps 1-2-3-9-10-11; v0 node truncation then drops
-    # 9, splitting the pocket off. A final threshold of 2 keeps BOTH pieces —
-    # a second largest-only pass would have deleted the pocket.
-    assert set(v1.nodes.osmid) == {1, 2, 3, 10, 11}
-
-
-def test_options_reject_non_positive_threshold() -> None:
-    with pytest.raises(ValueError, match="component_min_nodes"):
-        ColumnarNetworkOptions(component_min_nodes=0)
-
-
-def test_loader_params_refuse_v1_shape_on_the_legacy_builder() -> None:
-    from ghsci.loaders.builtins.network import NetworkLoaderParams
-
-    with pytest.raises(ValueError, match="columnar_v1"):
-        NetworkLoaderParams(
-            feature_type_id="x",
-            builder_backend="legacy_osmnx_xml",
-            edge_intersection_truncation=True,
-        )
-    NetworkLoaderParams(feature_type_id="x", component_min_nodes=20)  # columnar OK
+    built = _build(ColumnarNetworkOptions(simplify=False, retain_all=False))
+    # 4-5-6 and 7-8 gone, AND the pocket 10-11 lost because dropping node 9
+    # severed it.
+    assert set(built.nodes.osmid) == {1, 2, 3}

@@ -205,38 +205,6 @@ def test_blank_stop_times_are_interpolated_only_when_the_project_chooses(
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    ("methodology", "route_types", "expected"),
-    [
-        ("legacy_v0", [3], {}),
-        ("legacy_v4_16", [3], {}),
-    ],
-)
-def test_extended_route_types_is_never_sent(
-    project_backend: Any,
-    tmp_path: Path,
-    methodology: str,
-    route_types: list[int] | None,
-    expected: dict[str, str],
-) -> None:
-    """Only a route_types filter reads an extended type, so the param is sent with one
-    and every other project's ingestion key stays as it was."""
-    params: dict[str, Any] = {}
-    if route_types is not None:
-        params["route_types"] = route_types
-    cfg = make_project_config(
-        osm=make_osm_source(),
-        population=_uploaded_pop(),
-        methodology=methodology,
-        gtfs=[_feed(tmp_path, **params)],
-    )
-    gtfs_params = resolve_apply_args(cfg, project_backend).params_by_role["gtfs"]
-    assert {
-        k: v for k, v in gtfs_params.items() if k == "extended_route_types"
-    } == expected
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
     ("methodology", "window", "expected"),
     [
         # no window chosen: legacy's twelve hours, nothing at all elsewhere

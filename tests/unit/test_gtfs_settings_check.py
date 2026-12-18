@@ -62,7 +62,6 @@ def _project(
             route_types=None,
             agency_ids=None,
             headway_model="gtfs_kit",
-            extended_route_types="as_is",
         ),
         around=date(2025, 5, 5),
         link_queries={},

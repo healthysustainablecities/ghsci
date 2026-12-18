@@ -244,7 +244,7 @@ def test_gtfs_date_loop_parses_once(monkeypatch: pytest.MonkeyPatch) -> None:
         dates=["20250401", "20250402"],
         time_start="07:00:00",
         time_end="19:00:00",
-    ) == ({"stop": 1}, {"stop": 2}, {})
+    ) == ({"stop": 1}, {"stop": 2})
     assert len(calls) == 1
 
 

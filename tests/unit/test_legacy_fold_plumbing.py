@@ -85,14 +85,6 @@ def test_the_fold_is_dumped_only_when_it_is_asked_for() -> None:
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        pytest.param(
-            {"component_min_nodes": 20}, "legacy network shape", id="components"
-        ),
-        pytest.param(
-            {"edge_intersection_truncation": True},
-            "legacy network shape",
-            id="truncation",
-        ),
         # Refused by a validator older than the fold; it pins how the fold combines
         # with it, not the fold's own validator.
         pytest.param(
@@ -259,9 +251,6 @@ def test_the_array_engine_builds_the_fold_and_hands_osmnx_what_it_cannot_promise
     assert network["legacy_fold"] == _FOLD
     assert network["builder_backend"] == "columnar_v1"
     assert network["fallback_to_legacy_on_compatibility_error"] is True
-    # The fold's shape is the legacy one whichever builder makes it.
-    assert "component_min_nodes" not in network
-    assert "edge_intersection_truncation" not in network
     NetworkLoaderParams.model_validate(network)
 
 

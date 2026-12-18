@@ -83,9 +83,7 @@ TARGET_CRS = "EPSG:32633"
 _NETWORK_DEFAULT_DUMP: dict[str, Any] = {
     "apply_osmnx_simplify": True,
     "builder_backend": "columnar_v1",
-    "component_min_nodes": None,
     "connection_threshold": None,
-    "edge_intersection_truncation": False,
     "fallback_to_legacy_on_compatibility_error": False,
     "feature_type_id": FEATURE_TYPE_ID,
     "profile": "ghsci_pedestrian",
@@ -100,15 +98,6 @@ _NETWORK_DEFAULT_DUMP: dict[str, Any] = {
     ("overrides", "expected"),
     [
         pytest.param({}, _NETWORK_DEFAULT_DUMP, id="default"),
-        pytest.param(
-            {"component_min_nodes": 20, "edge_intersection_truncation": True},
-            {
-                **_NETWORK_DEFAULT_DUMP,
-                "component_min_nodes": 20,
-                "edge_intersection_truncation": True,
-            },
-            id="component-shape",
-        ),
         pytest.param(
             {"builder_backend": "legacy_osmnx_xml"},
             {**_NETWORK_DEFAULT_DUMP, "builder_backend": "legacy_osmnx_xml"},
@@ -177,11 +166,9 @@ _ARTIFACT_MANIFEST_KEYS = [
     [
         pytest.param(
             {},
-            "1b3ccac306d13ae53a932ce6b1c437bf6ad0c09ec5b8ac399cb487cb6a992910",
+            "a2bc215c8dc2a30837eb8ff4fe8907fef22dddf03c041cbbb783eea833adaf96",
             {
-                "component_min_nodes": None,
                 "connection_threshold": None,
-                "edge_intersection_truncation": False,
                 "retain_all": False,
                 "simplify": True,
             },
@@ -189,27 +176,13 @@ _ARTIFACT_MANIFEST_KEYS = [
         ),
         pytest.param(
             {"builder_backend": "legacy_osmnx_xml"},
-            "6d99554a6b9a25970f4f00f50b379582461694fcbae8fadf7d4909998a1d6777",
+            "150c0556862d89a1f570c527a9924a24f5a6b56a8dfb87d3f022cc3a3e90d19a",
             {
-                "component_min_nodes": None,
                 "connection_threshold": None,
-                "edge_intersection_truncation": False,
                 "retain_all": False,
                 "simplify": True,
             },
             id="osmnx-backend",
-        ),
-        pytest.param(
-            {"component_min_nodes": 20, "edge_intersection_truncation": True},
-            "0fdc7d69193c538a10806132c5aa69b963ddfc423e87a93dbe0e2e45b17ce425",
-            {
-                "component_min_nodes": 20,
-                "connection_threshold": None,
-                "edge_intersection_truncation": True,
-                "retain_all": False,
-                "simplify": True,
-            },
-            id="component-shape",
         ),
     ],
 )
