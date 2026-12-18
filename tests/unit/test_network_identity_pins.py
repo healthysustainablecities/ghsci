@@ -1,8 +1,8 @@
 """Tier 2 — identity pins for the street-network build.
 
 Nothing in this file tests a feature. It pins what a change to the network
-build, the intersection rule or the region buffer must NOT move for the default
-(``legacy_v0``) and ``v1`` methodologies:
+build, the intersection rule or the region buffer must NOT move for the
+``legacy_v0`` (default) and ``legacy_v4_16`` methodologies:
 
 - the validated ``NetworkLoaderParams`` / ``RegionLoaderParams`` dumps, which are
   hashed into the ingestion key and persisted as ``parameters_json``;
