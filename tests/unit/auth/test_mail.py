@@ -25,6 +25,7 @@ from ghsci.auth.mail import (
     ManualInvitationDelivery,
     SmtpInvitationDelivery,
     build_invitation_delivery,
+    signup_confirm_url,
 )
 from ghsci.settings.deployment import MailSettings
 
@@ -517,3 +518,92 @@ def test_a_resend_says_it_supersedes_the_earlier_mail() -> None:
     first, resent = (m.get_content() for m in _FakeSmtp.sent)
     assert "no longer works" not in first
     assert "older link no longer works" in resent
+
+
+# --- sign-up confirmation (spec 4a) ----------------------------------
+
+_CONFIRM_URL = "https://ghsci.example/signup/confirm#token=RAW"
+
+
+def _signup(email: str = "ada@example.org", url: str = _CONFIRM_URL) -> Invitation:
+    return Invitation(
+        email=email,
+        invite_url=url,
+        purpose="signup_confirmation",
+        expires_at=datetime(2027, 1, 1, 9, 0, tzinfo=UTC),
+    )
+
+
+def _signup_parts(
+    invitation: Invitation | None = None,
+) -> tuple[EmailMessage, str, str]:
+    SmtpInvitationDelivery(_SMTP, transport=_FakeSmtp).deliver(invitation or _signup())
+    (message,) = _FakeSmtp.sent
+    text = message.get_body(("plain",)).get_content()  # type: ignore[union-attr]
+    html = message.get_body(("html",)).get_content()  # type: ignore[union-attr]
+    return message, text, html
+
+
+def test_signup_confirm_url_uses_fragment() -> None:
+    class _S:
+        public_base_url = "https://ghsci.example/"
+
+    assert signup_confirm_url(_S(), "RAW") == _CONFIRM_URL  # type: ignore[arg-type]
+    _S.public_base_url = None  # type: ignore[assignment]
+    assert signup_confirm_url(_S(), "RAW") == "/signup/confirm#token=RAW"  # type: ignore[arg-type]
+
+
+def test_smtp_subject_for_signup_confirmation() -> None:
+    message, _, _ = _signup_parts()
+    assert message["Subject"] == "Confirm your email address for GHSCI"
+    assert message.get_content_type() == "multipart/alternative"
+
+
+def test_render_signup_confirmation_wording() -> None:
+    _, text, html = _signup_parts()
+    sentences = [
+        "Confirm your email address",
+        "Thanks for creating a GHSCI account. To finish setting it up, confirm "
+        "that ada@example.org is your email address.",
+        "Confirm email address",
+        "This link expires in 24 hours and can be used once.",
+        "Button not working? Copy this link into your browser:",
+        "If you didn't create a GHSCI account, you can ignore this email. No "
+        "account will be created.",
+        "GHSCI · Global Healthy and Sustainable City Indicators · ghsci.example",
+        "You received this email because ada@example.org was used to create an "
+        "account.",
+    ]
+    for sentence in sentences:
+        # The HTML part escapes the apostrophe; compare on the unescaped form.
+        assert sentence in text.replace("\n", " ") or sentence in " ".join(text.split())
+        assert sentence.replace("'", "&#x27;") in " ".join(html.split())
+    assert _CONFIRM_URL in text and _CONFIRM_URL in html
+    assert "2027" not in text and "2027" not in html
+
+
+def test_signup_footer_without_a_public_host() -> None:
+    _, text, _ = _signup_parts(_signup(url="/signup/confirm#token=RAW"))
+    assert "GHSCI · Global Healthy and Sustainable City Indicators\n" in text
+
+
+def test_signup_html_has_no_remote_resources() -> None:
+    _, _, html = _signup_parts()
+    lowered = html.lower()
+    assert "<img" not in lowered and "src=" not in lowered
+    assert "<link" not in lowered and "@import" not in lowered
+    assert lowered.count("http") == lowered.count(_CONFIRM_URL.lower()) * 1
+    assert "http" not in lowered.replace(_CONFIRM_URL.lower(), "")
+
+
+def test_signup_html_escapes_email() -> None:
+    _, _, html = _signup_parts(_signup(email='"><script>x</script>@example.org'))
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_invitation_mail_still_plain_text() -> None:
+    SmtpInvitationDelivery(_SMTP, transport=_FakeSmtp).deliver(_INVITE)
+    (message,) = _FakeSmtp.sent
+    assert message.get_content_type() == "text/plain"
+    assert not message.is_multipart()
