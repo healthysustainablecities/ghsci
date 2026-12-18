@@ -305,9 +305,7 @@ class MethodologyPolicy:
     departure from a trip that has no ``direction_id`` is stored with ``split_directions``
     false (those trips are still one group, as in legacy, gtfs-kit and ArcGIS: pooled, a
     street's headway halves, +7 % of the stops within 20 minutes on Las Palmas with the
-    field removed). The headway is still averaged over the dates a stop is served;
-    ``gtfs_coverage_gate`` is what keeps a stop served one weekday in five out of the
-    frequent sets. No methodology sets it yet.
+    field removed). The headway is still averaged over the dates a stop is served.
 
     Read by the resolver, which hands it to the GTFS loader as ``headway_model``;
     ``legacy_v4_16`` sets it to ``"legacy"``."""

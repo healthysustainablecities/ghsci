@@ -184,7 +184,7 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 		color: '#f59e0b',
 		size: 5,
 		opacity: 0.85,
-		tooltip: transitStopTooltip(null)
+		tooltip: transitStopTooltip()
 	},
 	{
 		slug: 'poi',
@@ -258,10 +258,9 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 	}
 ];
 
-/** A transit stop's card under a methodology's coverage gate (`gtfs_coverage_gate`,
- *  null when it has none): its service row states what the frequent-service
+/** A transit stop's card: its service row states what the frequent-service
  *  indicators count (`fmt.headwayClass`). */
-function transitStopTooltip(coverageGate: number | null): TooltipDescriptor {
+function transitStopTooltip(): TooltipDescriptor {
 	return {
 		get title() {
 			return m.map_tooltip_transit_stop();
@@ -287,7 +286,7 @@ function transitStopTooltip(coverageGate: number | null): TooltipDescriptor {
 				get label() {
 					return m.map_tooltip_service();
 				},
-				format: (v, props) => fmt.headwayClass(v, props, coverageGate)
+				format: fmt.headwayClass
 			}
 		]
 	};
@@ -299,15 +298,8 @@ export const CATALOG_BY_SLUG: Record<string, LayerCatalogEntry> = Object.fromEnt
 
 /** The hover-tooltip descriptor for a manifest layer, or `null` for highlight-only.
  *  Resolution: the layer's static catalog tooltip, else `null`. A raster layer has its own
- *  (`rasterTooltip`).
- *  A transit stop under the built methodology's `coverageGate` gets the card that
- *  applies it. */
-export function tooltipFor(
-	layer: LayerManifestEntry,
-	coverageGate: number | null = null
-): TooltipDescriptor | null {
-	if (layer.type_slug === 'pt_stop' && coverageGate != null)
-		return transitStopTooltip(coverageGate);
+ *  (`rasterTooltip`). */
+export function tooltipFor(layer: LayerManifestEntry): TooltipDescriptor | null {
 	const staticTip = CATALOG_BY_SLUG[layer.type_slug]?.tooltip;
 	if (staticTip) return staticTip;
 	return null;
@@ -544,16 +536,15 @@ export function sourceZoomRange(layer: LayerManifestEntry): {
 }
 
 /** The hover registrations (`MapHover`) for the visible vector manifest layers, by
- *  MapLibre layer id. One without a tooltip highlights only. `coverageGate` is the built
- *  methodology's (`tooltipFor`). A raster layer registers itself (`ValueRasterLayer`). */
+ *  MapLibre layer id. One without a tooltip highlights only. A raster layer registers
+ *  itself (`ValueRasterLayer`). */
 export function manifestHoverLayers(
-	layers: readonly (LayerManifestEntry & { visible: boolean })[],
-	coverageGate: number | null = null
+	layers: readonly (LayerManifestEntry & { visible: boolean })[]
 ): [string, HoverLayer][] {
 	return layers
 		.filter((layer) => layer.visible && layer.transport !== 'raster')
 		.flatMap((layer) => {
-			const registration: HoverLayer = { tooltip: tooltipFor(layer, coverageGate) ?? undefined };
+			const registration: HoverLayer = { tooltip: tooltipFor(layer) ?? undefined };
 			return paintLayerIds(layer.type_slug, layer.render_as as RenderKind).map(
 				(id): [string, HoverLayer] => [id, registration]
 			);

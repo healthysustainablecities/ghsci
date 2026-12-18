@@ -110,8 +110,7 @@
 	// The grid also decides the method (backend: project_config.methodology, one
 	// switch resolved to a frozen MethodologyPolicy; each method's results are kept
 	// apart): legacy GHSCI's grid runs legacy GHSCI 4.16, whose figures need that
-	// grid, and leaving it runs the GHSCI method. A project on the reviewed method
-	// keeps it on every grid: it is offered nowhere else.
+	// grid, and leaving it runs the GHSCI method.
 	type Version = NonNullable<ProjectDraftConfig['methodology']>;
 	const method = $derived<Version>(projectStore.config.methodology ?? DEFAULT_METHODOLOGY);
 	const gridMethod = (grid: Method): Version =>
@@ -119,15 +118,13 @@
 	function chooseGrid(grid: Method) {
 		if (!agg) return;
 		agg.method = grid;
-		if (method === 'v1') return;
 		projectStore.config.methodology = gridMethod(grid);
 	}
-	// The choices name no method; only a project whose method is not its grid's (the
-	// reviewed method, or a draft from before the grid decided it) says which it runs.
+	// The choices name no method; only a project whose method is not its grid's (a
+	// draft from before the grid decided it) says which it runs.
 	const METHOD_NOTES: Record<Version, () => string> = {
 		legacy_v4_16: m.aggregation_method_legacy_v4_16,
-		legacy_v0: m.aggregation_method_legacy_v0,
-		v1: m.aggregation_method_v1
+		legacy_v0: m.aggregation_method_legacy_v0
 	};
 	const otherMethod = $derived(
 		agg?.method && method !== gridMethod(agg.method as Method) ? METHOD_NOTES[method]() : null

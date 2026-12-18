@@ -43,7 +43,6 @@
 		visible = true,
 		manifestLayers = [],
 		manifestVersion = null,
-		coverageGate = null,
 		areas = null,
 		threshold = null,
 		onThresholdApplied
@@ -90,9 +89,6 @@
 		visible?: boolean;
 		manifestLayers?: (LayerManifestEntry & { visible: boolean })[];
 		manifestVersion?: string | null;
-		/** The built methodology's transit coverage gate: a stop's card states what the
-		 *  frequent-service indicators count. */
-		coverageGate?: number | null;
 		/** The user's areas, coloured by a measure, over everything else. */
 		areas?: AreaFrame | null;
 		/** A distance threshold to paint the surface at (Explore on an access card). */
@@ -195,11 +191,7 @@
 				}
 			]);
 		}
-		return new Map([
-			...entries,
-			...rasterHover,
-			...manifestHoverLayers(manifestLayers, coverageGate)
-		]);
+		return new Map([...entries, ...rasterHover, ...manifestHoverLayers(manifestLayers)]);
 	});
 </script>
 

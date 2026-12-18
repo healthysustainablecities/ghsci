@@ -26,9 +26,8 @@ This separation follows four invariants:
 4. **Population weights summaries only.** A regional accessibility mean uses
    `population_total × analysis_region_overlap_fraction` (the share of the cell's
    people its source pixels put inside the region); a grid result does not read
-   population. A grid cell whose access could not be measured (no usable street
-   origin, under `v1`) has no value, so it is left out of the regional mean rather
-   than counted as residents without access.
+   population. A grid cell whose access could not be measured has no value, so it
+   is left out of the regional mean rather than counted as residents without access.
 
 The high-resolution/aggregate split is consistent with Liu et al., *A
 Generalized Framework for Measuring Pedestrian Accessibility around the World
@@ -151,13 +150,10 @@ assumes the missing half will misread the result.
 - **Two methodology versions**, selected per project by `methodology`.
   `legacy_v0` reproduces the published pipeline exactly and is frozen by
   parity fixtures (the sweep baseline in `tests/sweep` is superseded, not a
-  comparison oracle). `v1` applies the reviewed
-  corrections: symmetric charged connectors with a snap cap, offsets converted
-  into the routing metric, small-component retention, edge-intersection AOI
-  truncation, junction dedup, GTFS service-coverage gating and all-origins
-  grid support (the entrance-first open-space model is built and tested but off
-  in every version). Changing the version mints new result
-  sets rather than mutating old ones.
+  comparison oracle). `legacy_v4_16` reproduces legacy GHSCI 4.16 rule by rule
+  (the entrance-first open-space model is built and tested but off in both
+  versions). Changing the version mints new result sets rather than mutating old
+  ones.
 - **Directed distance routing** for cycling and driving: one-way arcs are kept,
   destination-seeded searches run on the transpose, and a mid-edge snap cannot
   be approached against the arrow. This engine exists but is **not reachable**:
@@ -206,8 +202,7 @@ publishing for those modes at all.
 - **No turn restrictions or junction penalties.** A directed route may make a
   turn a vehicle legally cannot.
 - **No barrier data.** Fences, walls, waterways and gated parcels are not
-  modelled. The connector snap cap is a bounded proxy: it refuses an
-  implausibly long hop onto the network, but it cannot tell a 20 m walk across
+  modelled: a destination's hop onto the network cannot tell a 20 m walk across
   grass from a 20 m walk through a wall.
 - **Open-space entrances are inferred, not mapped.** The methodologies sample
   the boundary of an area every 20 m and keep the points within 30 m of a street;

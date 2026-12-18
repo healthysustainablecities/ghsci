@@ -437,7 +437,6 @@
 						areas={areaFrame}
 						manifestLayers={layerState.activeLayers}
 						manifestVersion={prepared?.generation ?? null}
-						coverageGate={workflow.coverageGate}
 						threshold={accessThreshold}
 						onThresholdApplied={(applied) => (thresholdApplied = applied)}
 					/>

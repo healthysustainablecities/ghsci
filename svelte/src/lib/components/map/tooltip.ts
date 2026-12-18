@@ -82,14 +82,8 @@ export const fmt = {
 	 *  boolean the GtfsLoader used to bake into `attributes_json` against a configured
 	 *  `threshold_class` — which froze one viz cutoff into the stored data and read as if
 	 *  it drove those indicators. It never did; they gate on their own slug-encoded 20/30.
-	 *
-	 *  `gate` is the built methodology's `gtfs_coverage_gate` (v1: 0.8, none under legacy).
-	 *  Under one, those indicators count a frequent headway only when the stop's
-	 *  `service_coverage` (its share of the analysed days with service in the hours)
-	 *  reaches it, so neither band is claimed below it. A stop measured on one day
-	 *  (`coverage_unmeasured`) is not counted either; a stop whose coverage is unknown
-	 *  otherwise passes on its headway, as in the indicator predicate. */
-	headwayClass: (v: unknown, props: FeatureProps = {}, gate: number | null = null) => {
+	 */
+	headwayClass: (v: unknown) => {
 		// `v == null` FIRST, and not merely via `Number.isFinite`: `Number(null)` is 0, so a
 		// stop with no measurable service (zero in-window trips → `headway_min: null`) would
 		// classify as the BEST possible band. An unmeasurable headway is the worst case, not
@@ -100,10 +94,6 @@ export const fmt = {
 		const min = Number(v);
 		if (!Number.isFinite(min)) return '';
 		if (min > 30) return m.map_tooltip_headway_infrequent();
-		if (gate != null && props.coverage_unmeasured === true) return m.map_tooltip_headway_one_day();
-		const coverage = props.service_coverage;
-		if (gate != null && coverage != null && !(Number(coverage) >= gate))
-			return m.map_tooltip_headway_some_days();
 		return min <= 20 ? m.map_tooltip_headway_frequent() : m.map_tooltip_headway_within_30();
 	},
 	/** Map coded values to labels (e.g. pub_access OA→Public); unknown codes pass through. */
