@@ -48,10 +48,10 @@ test('the button posts the token and password, welcomes, and goes home', async (
 		response: { status: 200 }
 	});
 	const screen = await render(Page);
-	await screen.getByLabelText('Enter the password you chose').fill('my-long-passphrase-1');
+	await screen.getByLabelText('Enter the password you chose').fill('a-long-enough-passphrase-42');
 	await screen.getByRole('button', { name: 'Confirm my account' }).click();
 	expect(mocks.post).toHaveBeenCalledWith('/api/v1/auth/signup/confirm', {
-		body: { token: 'abc123', password: 'my-long-passphrase-1' }
+		body: { token: 'abc123', password: 'a-long-enough-passphrase-42' }
 	});
 	await expect.poll(() => mocks.goto.mock.calls).toEqual([['/']]);
 	expect(mocks.success).toHaveBeenCalledWith('Welcome to GHSCI', {
@@ -65,7 +65,7 @@ test('an MFA-pending account goes to /login without the signed-in toast', async 
 		response: { status: 200 }
 	});
 	const screen = await render(Page);
-	await screen.getByLabelText('Enter the password you chose').fill('my-long-passphrase-1');
+	await screen.getByLabelText('Enter the password you chose').fill('a-long-enough-passphrase-42');
 	await screen.getByRole('button', { name: 'Confirm my account' }).click();
 	await expect.poll(() => mocks.goto.mock.calls).toEqual([['/login']]);
 	expect(mocks.success).not.toHaveBeenCalled();
@@ -77,7 +77,7 @@ test('404 keeps the form, so a mistyped password can be retried, and links out',
 		response: { status: 404 }
 	});
 	const screen = await render(Page);
-	await screen.getByLabelText('Enter the password you chose').fill('my-long-passphrase-1');
+	await screen.getByLabelText('Enter the password you chose').fill('a-long-enough-passphrase-42');
 	await screen.getByRole('button', { name: 'Confirm my account' }).click();
 	await expect
 		.element(
