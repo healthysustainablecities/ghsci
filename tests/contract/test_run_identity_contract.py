@@ -134,7 +134,7 @@ def test_two_results_with_one_label_and_different_rules_differ_in_their_export(
     # and its "N of M aligned" stay the same. Editing ``methodology.py`` moves the
     # indicators' code identity, which is what makes that step recompute.
     before = resolve_methodology("legacy_v4_16")
-    after = replace(before, destination_leg_cap_m=600.0)
+    after = replace(before, region_buffer_quad_segs=12)
     monkeypatch.setitem(methodology_module._POLICIES, "legacy_v4_16", after)  # noqa: SLF001
     monkeypatch.setattr(_input_fingerprint, "_shared_core_hash", lambda: "edited")
     second = _worker(project, tmp_path).run_indicator(_SLUG, methodology="legacy_v4_16")

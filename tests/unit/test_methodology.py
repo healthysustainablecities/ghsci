@@ -115,7 +115,7 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         "origin_integer_offsets": True,
         "origin_open_space_surface": "all_areas",
         "snap_to_self_loops": True,
-        "destination_leg_cap_m": 500.0,
+        "destination_leg_capped": True,
         "destination_osm_model": "legacy",
         "large_open_space_strict": True,
         "gtfs_headway_model": "legacy",
@@ -141,7 +141,7 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
     assert policy.origin_integer_offsets is False
     assert policy.origin_open_space_surface == "public"
     assert policy.snap_to_self_loops is False
-    assert policy.destination_leg_cap_m is None
+    assert policy.destination_leg_capped is False
     assert policy.destination_osm_model == "ghsci"
     assert policy.large_open_space_strict is False
     assert policy.gtfs_headway_model == "gtfs_kit"

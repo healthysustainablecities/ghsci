@@ -61,7 +61,7 @@ class GridDistanceParams(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    accessibility_distance_m: PositiveFloat = 1500.0
+    accessibility_distance_m: PositiveFloat = 2000.0
 
 
 class DailyLivingParams(BaseModel):

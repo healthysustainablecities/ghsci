@@ -168,6 +168,7 @@ interface CustomAreasCfg {
 interface AccessScoresCfg {
 	scoring?: 'binary' | 'soft_threshold' | null;
 	slope?: number | null;
+	search_limit_m?: number;
 }
 
 // Population VALUE knobs (the dataset SOURCE is `sources.population`; the

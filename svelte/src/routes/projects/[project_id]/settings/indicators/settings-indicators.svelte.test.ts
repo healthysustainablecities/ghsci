@@ -126,3 +126,30 @@ test('an indicator with no parameters is not listed (nothing to configure)', asy
 		.toBeInTheDocument();
 	expect(screen.getByText('Walk index').query()).toBeNull();
 });
+
+test('the search limit writes config.access_scores.search_limit_m, within 500-3000 m', async () => {
+	wireGet(items());
+	const screen = await render(Harness, { client: new QueryClient() });
+	const input = screen.getByLabelText('Search limit (m)');
+	await expect.element(input).toHaveValue(2000);
+	await expect.element(input).toHaveAttribute('min', '500');
+	await expect.element(input).toHaveAttribute('max', '3000');
+	await expect.element(input).toHaveAttribute('step', '100');
+	await input.fill('2500');
+	(input.element() as HTMLInputElement).dispatchEvent(new Event('change', { bubbles: true }));
+	await expect.poll(() => projectStore.config.access_scores?.search_limit_m).toBe(2500);
+	await input.fill('9000');
+	(input.element() as HTMLInputElement).dispatchEvent(new Event('change', { bubbles: true }));
+	await expect.poll(() => projectStore.config.access_scores?.search_limit_m).toBe(3000);
+});
+
+test('resetting the scoring method keeps the search limit', async () => {
+	wireGet(items());
+	projectStore.config = {
+		...projectStore.config,
+		access_scores: { scoring: 'binary', search_limit_m: 1500 }
+	};
+	const screen = await render(Harness, { client: new QueryClient() });
+	await screen.getByLabelText('Scoring method').selectOptions('');
+	await expect.poll(() => projectStore.config.access_scores).toEqual({ search_limit_m: 1500 });
+});

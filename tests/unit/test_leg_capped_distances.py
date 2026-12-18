@@ -1,4 +1,4 @@
-"""Tier 2 — legacy GHSCI's nearest-destination distances (``destination_leg_cap_m``).
+"""Tier 2 — legacy GHSCI's nearest-destination distances (``destination_leg_capped``).
 
 Legacy computes, at every node, ``min over destination end nodes s whose NETWORK distance
 to the node is within the cap (inclusive) of offset(s) + network_distance(s)``, with the
@@ -72,13 +72,13 @@ def test_a_seed_whose_leg_is_over_the_cap_cannot_win_even_when_its_total_is_shor
     680. ghsci's own search bounds the total and takes the 505."""
     graph, nid = _chain(505.0, 480.0)
     seeds = ((1, 0.0), (3, 200.0))
-    assert _at(graph, nid, *seeds, policy=LEGACY)[2] == 680.0
+    assert _at(graph, nid, *seeds, policy=LEGACY, cap=500.0)[2] == 680.0
     assert _at(graph, nid, *seeds, policy=OWN)[2] == 505.0
 
 
 def test_the_cap_is_inclusive() -> None:
     graph, nid = _chain(500.0, 0.4)
-    reached = _at(graph, nid, (1, 0.0), policy=LEGACY)
+    reached = _at(graph, nid, (1, 0.0), policy=LEGACY, cap=500.0)
     assert reached[2] == 500.0  # exactly at the cap
     assert reached[3] == float("inf")  # 500.4 is past it, though it would round to 500
 
@@ -134,3 +134,18 @@ def test_a_seed_on_a_graph_with_no_street_reaches_only_itself() -> None:
 # ---------------------------------------------------------------------------
 # Which methodology asks
 # ---------------------------------------------------------------------------
+
+
+def test_leg_cap_is_the_search_limit() -> None:
+    """Under ``legacy_v4_16`` the leg cap is the search limit (``max_distance_m``):
+    a node 800 m along a 1,000 m path is reached at 2,000 m and not at 500 m."""
+    graph, nid = _chain(800.0, 200.0)
+    d2000 = _at(graph, nid, (1, 0.0), policy=LEGACY, cap=2000.0)
+    d500 = _at(graph, nid, (1, 0.0), policy=LEGACY, cap=500.0)
+    assert d2000[2] == 800.0 and d2000[3] == 1000.0
+    assert d500[2] == float("inf")
+
+
+def test_only_legacy_v4_16_caps_the_leg() -> None:
+    assert LEGACY.destination_leg_capped is True
+    assert OWN.destination_leg_capped is False

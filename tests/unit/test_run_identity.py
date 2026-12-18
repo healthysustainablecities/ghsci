@@ -47,7 +47,7 @@ def test_every_methodology_has_a_policy_digest_legacy_v0_included() -> None:
 def test_one_rule_moves_the_digest_and_not_the_label() -> None:
     """The defect: a label shared by two rule sets. The digest tells them apart."""
     before = resolve_methodology("legacy_v4_16")
-    after = replace(before, destination_leg_cap_m=600.0)
+    after = replace(before, region_buffer_quad_segs=12)
     assert after.version == before.version
     assert policy_sha256(after) != policy_sha256(before)
     assert methodology_identity(after)["label"] == methodology_identity(before)["label"]

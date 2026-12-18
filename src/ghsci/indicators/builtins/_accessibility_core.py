@@ -574,13 +574,14 @@ def nearest_destination_distances(
     ``max_distance_m`` now bounds ``offset + network_distance``, whereas legacy bounds
     ``pgr_drivingDistance`` on the network distance ALONE and adds the offset afterwards —
     so v2's effective reach from a destination is ``max_distance_m − offset``. Score-neutral
-    for any ``max_distance_m >= threshold_m`` (shipped: 1500 vs 500): everything v2 prunes
+    for any ``max_distance_m >= threshold_m`` (shipped: 2000 vs 500): everything v2 prunes
     had a legacy value ``> max_distance_m >= threshold_m``, which scores 0 either way, as
     does the NULL. It is observable only in raw ``sp_distance_*_m`` values inside the band
     ``(max_distance_m, max_distance_m + offset]``, which no rollup consumes.
 
-    A methodology with ``destination_leg_cap_m`` (``legacy_v4_16``) takes legacy's model
-    instead, exactly (``_leg_capped_distances``): the cap bounds the network leg alone,
+    A methodology with ``destination_leg_capped`` (``legacy_v4_16``) takes legacy's model
+    instead, exactly (``_leg_capped_distances``): ``max_distance_m`` caps the network leg
+    alone,
     the offset is a whole number added after it, and every node's distance is rounded to
     whole metres.
 
@@ -626,9 +627,8 @@ def distances_from_snaps(
             if current is None or offset < current:
                 seed_offsets[node_idx] = offset
 
-    leg_cap = getattr(policy, "destination_leg_cap_m", None)
-    if leg_cap is not None:
-        return _leg_capped_distances(rx_graph, seed_offsets, node_count, leg_cap)
+    if getattr(policy, "destination_leg_capped", False):
+        return _leg_capped_distances(rx_graph, seed_offsets, node_count, max_distance_m)
 
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import dijkstra

@@ -84,7 +84,7 @@ class GridAccessibilityParams(AccessScoreParams):
     description and the project's override record carry the truth.
     """
 
-    accessibility_distance_m: PositiveFloat = 1500.0
+    accessibility_distance_m: PositiveFloat = 2000.0
     """Bounded shortest-path radius. Must cover the scoring threshold.
 
     Binary scores are exact at the threshold. A soft score's low-probability

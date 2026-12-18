@@ -227,15 +227,18 @@ class MethodologyPolicy:
 
     Read by the routing preparation of the access indicators;
     ``legacy_v4_16`` sets it."""
-    destination_leg_cap_m: float | None
-    """How far, and how exactly, the nearest-destination search reaches.
+    destination_leg_capped: bool
+    """How exactly the nearest-destination search reaches. Either way its radius is
+    the project search limit (``accessibility_distance_m``, seeded from
+    ``access_scores.search_limit_m``, 2,000 m by default).
 
-    ``None`` is ghsci's own search: one multi-source search whose radius
-    (``accessibility_distance_m``, 1500 m) bounds the walk to the destination's door
-    as a whole, the along-street offset included, and distances are not rounded.
+    ``False`` is ghsci's own search: one multi-source search whose radius bounds the
+    walk to the destination's door as a whole, the along-street offset included, and
+    distances are not rounded.
 
-    A number is legacy GHSCI's model (``_11`` / ``setup_sp``, the pgRouting engine
-    and its in-memory twin), and the number is its ``accessibility_distance``, 500:
+    ``True`` is legacy GHSCI's model (``_11`` / ``setup_sp``, the pgRouting engine
+    and its in-memory twin), with the search limit as its ``accessibility_distance``
+    (legacy shipped 500; a larger cap leaves every distance up to 500 m as it was):
     - the cap bounds the walk along the NETWORK from the destination's end node,
       inclusive, and the along-street offset is added afterwards, so a distance can
       exceed the cap by up to the offset, and a destination whose network leg is just
@@ -250,7 +253,7 @@ class MethodologyPolicy:
     Legacy parity only.
 
     Read by the nearest-destination search (``nearest_destination_distances``);
-    ``legacy_v4_16`` sets it to 500."""
+    ``legacy_v4_16`` sets it."""
     destination_osm_model: Literal["ghsci", "legacy"]
     """How a destination (a shop, a transit stop, a restaurant) is made from an OSM
     element.
@@ -471,7 +474,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         origin_integer_offsets=False,
         origin_open_space_surface="public",
         snap_to_self_loops=False,
-        destination_leg_cap_m=None,
+        destination_leg_capped=False,
         destination_osm_model="ghsci",
         large_open_space_strict=False,
         gtfs_headway_model="gtfs_kit",
@@ -515,7 +518,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         origin_integer_offsets=True,
         origin_open_space_surface="all_areas",
         snap_to_self_loops=True,
-        destination_leg_cap_m=500.0,
+        destination_leg_capped=True,
         destination_osm_model="legacy",
         large_open_space_strict=True,
         gtfs_headway_model="legacy",

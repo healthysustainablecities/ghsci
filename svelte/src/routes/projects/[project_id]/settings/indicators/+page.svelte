@@ -37,15 +37,31 @@
 	const accessScoring = $derived(projectStore.config.access_scores?.scoring ?? '');
 
 	function setAccessScoring(value: string) {
-		if (value === '') {
-			// Back to "no preference": drop the section rather than storing null.
-			delete projectStore.config.access_scores;
-			return;
-		}
-		projectStore.config.access_scores = {
-			...projectStore.config.access_scores,
-			scoring: value as 'binary' | 'soft_threshold'
-		};
+		const next = { ...projectStore.config.access_scores };
+		// Back to "no preference": drop the key rather than storing null.
+		if (value === '') delete next.scoring;
+		else next.scoring = value as 'binary' | 'soft_threshold';
+		setAccessScores(next);
+	}
+
+	// The project search limit (config.access_scores.search_limit_m): how far every
+	// access distance is searched. Absent = the backend default (2000 m).
+	const SEARCH_LIMIT_DEFAULT = 2000;
+	const searchLimit = $derived(
+		projectStore.config.access_scores?.search_limit_m ?? SEARCH_LIMIT_DEFAULT
+	);
+
+	function setSearchLimit(value: number) {
+		const next = { ...projectStore.config.access_scores };
+		// Clamped to the backend's 500-3000 m, so a typed value never fails the run.
+		if (Number.isFinite(value)) next.search_limit_m = Math.min(3000, Math.max(500, value));
+		else delete next.search_limit_m;
+		setAccessScores(next);
+	}
+
+	function setAccessScores(next: NonNullable<typeof projectStore.config.access_scores>) {
+		if (Object.keys(next).length === 0) delete projectStore.config.access_scores;
+		else projectStore.config.access_scores = next;
 	}
 </script>
 
@@ -78,6 +94,22 @@
 				<option value="soft_threshold">{m.access_scoring_soft()}</option>
 			</select>
 			<p class="text-muted-foreground text-xs">{m.access_scoring_help()}</p>
+		</div>
+		<div class="mb-4 flex flex-col gap-1">
+			<label class="text-sm font-medium" for="access-search-limit">
+				{m.access_search_limit_label()}
+			</label>
+			<input
+				id="access-search-limit"
+				type="number"
+				min="500"
+				max="3000"
+				step="100"
+				class="border-input bg-background w-28 rounded-md border px-2 py-1 text-sm"
+				value={searchLimit}
+				onchange={(e) => setSearchLimit(e.currentTarget.valueAsNumber)}
+			/>
+			<p class="text-muted-foreground text-xs">{m.access_search_limit_help()}</p>
 		</div>
 		<div class="flex flex-col gap-4">
 			{#each groups as g (g.key)}

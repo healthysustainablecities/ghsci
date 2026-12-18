@@ -47,8 +47,10 @@ class AccessScoresConfig(BaseModel):
 
     Seeded by field name into every scheduled indicator whose parameters model
     declares the field (``AccessScoreParams`` + ``GridAccessibilityParams`` —
-    the 5 sample-point and 8 grid access scores). ``None`` = no preference:
-    nothing is seeded, defaults apply, existing results stay current."""
+    the 5 sample-point and 8 grid access scores). For ``scoring`` and ``slope``,
+    ``None`` = no preference: nothing is seeded, defaults apply, existing results
+    stay current. ``search_limit_m`` is always seeded (into every slug declaring
+    ``accessibility_distance_m``); its default equals the params' default."""
 
     model_config = _CONFIG
 
@@ -64,6 +66,14 @@ class AccessScoresConfig(BaseModel):
     seedable here: the published slugs encode it by name
     (``pct_access_500m_*``), so changing it globally would make every slug
     lie — override ``threshold_m`` per slug if you must."""
+
+    search_limit_m: int = Field(2000, ge=500, le=3000)
+    """How far, in metres, each sample point's walk to the nearest destination
+    is searched (default 2,000 m, 500-3,000 m). Seeded as
+    ``accessibility_distance_m`` into every indicator that declares it, so every
+    access distance is stored out to this one limit and any threshold up to it
+    can be scored. Under ``legacy_v4_16`` it is also the network leg cap. A
+    per-slug ``indicators.overrides`` entry still wins."""
 
 
 class SamplePointsConfig(BaseModel):

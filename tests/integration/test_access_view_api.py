@@ -54,7 +54,7 @@ from tests.integration.test_custom_areas_add_up import run_city
 pytestmark = [pytest.mark.integration, pytest.mark.pipeline]
 
 KEYS = (SHORT, "convenience")
-"""``bar``, searched to 600 m, and ``convenience`` at the default 1500 m."""
+"""``bar``, searched to 600 m, and ``convenience`` at the default 2000 m."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -327,7 +327,7 @@ def test_the_view_names_its_horizon_and_area_files(city: City) -> None:
     horizon) and the area files a unit can name."""
     assert _ok(city, SHORT)["horizon_m"] == 600
     body = _ok(city, "convenience")
-    assert body["horizon_m"] == 1500
+    assert body["horizon_m"] == 2000
     [area_file] = body["area_files"]
     assert area_file["source_id"] == city.file_id
     assert "name" in area_file

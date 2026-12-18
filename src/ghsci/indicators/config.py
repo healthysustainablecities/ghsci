@@ -125,6 +125,9 @@ def indicator_params_by_slug(
         seed_values["scoring"] = project_config.access_scores.scoring
     if project_config.access_scores.slope is not None:
         seed_values["slope"] = project_config.access_scores.slope
+    # Always seeded: its default (2000) equals every ``accessibility_distance_m``
+    # default, so a default project fingerprints as if nothing were seeded.
+    seed_values[_HORIZON_FIELD] = float(project_config.access_scores.search_limit_m)
 
     seeds: dict[str, dict[str, Any]] = {}
     for slug in slugs:

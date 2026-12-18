@@ -30,6 +30,8 @@
 	"access_scoring_help": "Applies to every access score. A setting on an indicator below takes precedence.",
 	"access_scoring_label": "Scoring method",
 	"access_scoring_soft": "Gradual (falls off with distance)",
+	"access_search_limit_help": "How far, in metres, each walk to the nearest destination is searched (500 to 3,000). Access can be explored at any distance up to this limit. A setting on an indicator below takes precedence.",
+	"access_search_limit_label": "Search limit (m)",
 	"access_view_area_note": "Area figures depend on where the uploaded file draws its boundaries.",
 	"access_view_beyond_horizon": "more than {distance} m",
 	"access_view_exploratory": "Exploratory",

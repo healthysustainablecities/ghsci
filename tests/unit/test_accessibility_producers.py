@@ -70,8 +70,8 @@ def _rows(output: Any) -> list[Any]:
 
 
 @pytest.mark.unit
-def test_distance_params_default_is_1500m() -> None:
-    assert DistanceProducerParams().accessibility_distance_m == 1500.0
+def test_distance_params_default_is_the_search_limit() -> None:
+    assert DistanceProducerParams().accessibility_distance_m == 2000.0
     # Published GHSCI v0 default (flipped in the indicator-unification work).
     assert DistanceProducerParams().sample_point_snap == "two_node_interpolation"
 
@@ -598,7 +598,7 @@ def test_indicator_params_by_slug_seeds_intersection_tolerance() -> None:
         "sp_local_nh_avg_intersection_density",
         "intersection_count",
         "grid_intersection_count",
-        "sp_distance_convenience_m",  # no such field → not seeded
+        "sp_access_convenience_score",  # no such field → not seeded
         "population_per_sqkm",  # no parameters model → not seeded
         # A ratio of the stored count and area: the tolerance is the count's.
         "intersections_per_sqkm",  # no parameters model → not seeded
@@ -1515,9 +1515,11 @@ def test_density_mean_is_fsum_end_to_end(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_access_scores_unset_seeds_nothing() -> None:
-    """``access_scores.scoring=None`` means "no preference": zero entries, so
-    existing projects fingerprint identically and nothing recomputes."""
+def test_access_scores_unset_seeds_only_defaults() -> None:
+    """``access_scores.scoring=None`` means "no preference": no scoring entry.
+    The search limit is always seeded, at its default, so every seeded param set
+    equals the model defaults and fingerprints as an unseeded one would."""
+    from ghsci.indicators import indicator_registry
     from ghsci.indicators.config import indicator_params_by_slug
     from ghsci.testing import make_project_config
 
@@ -1525,7 +1527,14 @@ def test_access_scores_unset_seeds_nothing() -> None:
         make_project_config(),
         ["sp_access_convenience_score", "pct_access_500m_convenience_score"],
     )
-    assert by_slug == {}
+    assert set(by_slug) == {"pct_access_500m_convenience_score"}
+    model = indicator_registry.get_spec(
+        "pct_access_500m_convenience_score"
+    ).parameters_model
+    assert model is not None
+    assert by_slug["pct_access_500m_convenience_score"] == model().model_dump(
+        mode="json"
+    )
 
 
 @pytest.mark.unit
@@ -1542,21 +1551,23 @@ def test_access_scores_scoring_seeds_both_families() -> None:
     slugs = [
         "sp_access_convenience_score",
         "pct_access_500m_convenience_score",
-        "sp_distance_convenience_m",  # no scoring field → not seeded
+        "sp_distance_convenience_m",  # no scoring field → horizon only
         "population_per_sqkm",  # no parameters model → not seeded
     ]
     by_slug = indicator_params_by_slug(cfg, slugs)
     assert set(by_slug) == {
         "sp_access_convenience_score",
         "pct_access_500m_convenience_score",
+        "sp_distance_convenience_m",
     }
-    for slug in by_slug:
+    for slug in ("sp_access_convenience_score", "pct_access_500m_convenience_score"):
         assert by_slug[slug]["scoring"] == "soft_threshold", slug
         assert by_slug[slug]["slope"] == 3.0, slug
-    # Grid params keep their own routing default alongside the seed.
+    assert "scoring" not in by_slug["sp_distance_convenience_m"]
+    # Grid params get the search limit alongside the scoring seed.
     assert (
         by_slug["pct_access_500m_convenience_score"]["accessibility_distance_m"]
-        == 1500.0
+        == 2000.0
     )
 
 
@@ -1597,3 +1608,55 @@ def test_routing_structures_reject_directed_sentinel() -> None:
         _routing_structures(directed)
     with pytest.raises(ValueError, match="DIRECTED profile"):
         shared_network_routing(directed, network=None)
+
+
+@pytest.mark.unit
+def test_search_limit_seeds_every_distance_param() -> None:
+    """``access_scores.search_limit_m`` is the one project search limit: it lands
+    as ``accessibility_distance_m`` on every slug that declares the field."""
+    import ghsci.indicators.builtins  # noqa: F401 - the catalog
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.config import indicator_params_by_slug
+    from ghsci.settings.accessibility import AccessScoresConfig
+    from ghsci.testing import make_project_config
+
+    cfg = make_project_config(access_scores=AccessScoresConfig(search_limit_m=2500))
+    slugs = [spec.slug for spec in indicator_registry.all_specs()]
+    params = indicator_params_by_slug(cfg, slugs)
+    horizons = {
+        p["accessibility_distance_m"]
+        for p in params.values()
+        if "accessibility_distance_m" in p
+    }
+    assert horizons == {2500.0}
+    assert "sp_distance_convenience_m" in params
+
+
+@pytest.mark.unit
+def test_search_limit_default_and_bounds() -> None:
+    from pydantic import ValidationError
+
+    from ghsci.settings.accessibility import AccessScoresConfig
+
+    assert AccessScoresConfig().search_limit_m == 2000
+    for bad in (499, 3001):
+        with pytest.raises(ValidationError):
+            AccessScoresConfig(search_limit_m=bad)
+
+
+@pytest.mark.unit
+def test_indicator_override_wins_over_search_limit_seed() -> None:
+    from ghsci.indicators.config import indicator_params_by_slug
+    from ghsci.settings import IndicatorSettings
+    from ghsci.testing import make_project_config
+
+    cfg = make_project_config(
+        indicators=IndicatorSettings(
+            overrides={"sp_distance_convenience_m": {"accessibility_distance_m": 900.0}}
+        ),
+    )
+    by_slug = indicator_params_by_slug(
+        cfg, ["sp_distance_convenience_m", "sp_distance_pt_osm_any_m"]
+    )
+    assert by_slug["sp_distance_convenience_m"]["accessibility_distance_m"] == 900.0
+    assert by_slug["sp_distance_pt_osm_any_m"]["accessibility_distance_m"] == 2000.0
