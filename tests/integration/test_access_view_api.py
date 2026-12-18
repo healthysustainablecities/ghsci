@@ -443,3 +443,15 @@ def test_published_threshold_off_step_is_not_422(tmp_path: Path) -> None:
         assert body["published"]["threshold_m"] == 525
         assert body["exploratory"] is False
         assert city.client.get(url, params={"threshold_m": 525}).status_code == 422
+
+
+def test_the_view_names_its_destination_in_the_reader_s_language(city: City) -> None:
+    english = _ok(city, "convenience")
+    assert english["destination"] == "convenience store"
+    assert english["destination_indefinite"] == "a convenience store"
+    spanish = city.client.get(
+        f"/api/v1/projects/{city.project_id}/access/convenience/view",
+        headers={"Accept-Language": "es"},
+    ).json()
+    assert spanish["destination"] == "tienda de barrio"
+    assert spanish["destination_indefinite"] == "una tienda de barrio"

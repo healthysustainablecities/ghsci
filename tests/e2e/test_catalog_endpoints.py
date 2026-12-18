@@ -93,7 +93,7 @@ def test_metrics_endpoint_publishes_portal_grains_with_copy(
     # The city figure states how it was formed — the panel renders this instead of a
     # row count, so it has to travel with the grain.
     grid = next(g for g in access["grains"] if g["grain"] == "grid_cell")
-    assert grid["unit_label"] == "% of street points with access"
+    assert grid["unit_label"] == "Average access score of the street points (%)"
     region = next(g for g in access["grains"] if g["grain"] == "region")
     assert region["label"] == "Whole city"
     assert "weighted by where people live" in region["basis_note"]

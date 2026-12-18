@@ -588,7 +588,7 @@
 				<!-- Why the map paints nothing for the chosen indicator, when it cannot yet:
 					 its raster file is not written. A chip at the top of the map, clear of
 					 the city, gone as soon as the file is. There is nothing to do but wait. -->
-				{#if paintFrame && !paintFrame.rasterUrl && !viewActive && !areaFrame && results.indicatorVisible && !switching}
+				{#if paintFrame && !paintFrame.rasterUrl && !areaFrame && results.indicatorVisible && !switching}
 					<p
 						role="status"
 						data-testid="map-blocked"
@@ -634,6 +634,15 @@
 						onCommit={(v) => store.set(v)}
 						ariaLabel={msg.access_view_threshold({ distance: formatNumber(access.value) })}
 					/>
+					{#if access.failed}
+						<p
+							role="alert"
+							data-testid="access-failed"
+							class="bg-background/90 text-destructive absolute top-16 left-1/2 z-10 -translate-x-1/2 rounded-full border px-3 py-1 text-xs whitespace-nowrap shadow-md max-sm:top-14"
+						>
+							{msg.access_threshold_failed()}
+						</p>
+					{/if}
 				{/if}
 				<!-- Floating legend over the map (Felt/Kepler style). Shown once a frame is
 						 painted; describes that committed frame (paintedLabel) and dims in sync

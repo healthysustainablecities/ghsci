@@ -33,6 +33,7 @@
 	"access_search_limit_help": "How far, in metres, each walk to the nearest destination is searched (500 to 3,000). Access can be explored at any distance up to this limit. A setting on an indicator below takes precedence.",
 	"access_search_limit_label": "Search limit (m)",
 	"access_threshold_explanation": "{share} of residents live within {distance} (about {minutes} min on foot) of the nearest {destination}, walking along streets.",
+	"access_threshold_failed": "Could not read this distance.",
 	"access_threshold_legend": "People within {distance} of {destination}",
 	"access_view_threshold": "Walking distance: {distance} m",
 	"account_administration": "Administration",

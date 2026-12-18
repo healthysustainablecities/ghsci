@@ -2238,7 +2238,7 @@ test('area files follow the threshold', async () => {
 	await expect.element(north.getByRole('cell', { name: '40', exact: true })).toBeVisible();
 });
 
-test('a view without a raster paints nothing, not the published squares', async () => {
+test('a view without a raster paints nothing, not the published squares, and says so', async () => {
 	// 1500 m: the fake view has no raster there.
 	localStorage.setItem('ghsci:access-threshold:p1:bar', '1500');
 	wireAccess();
@@ -2246,5 +2246,5 @@ test('a view without a raster paints nothing, not the published squares', async 
 	const legend = screen.getByTestId('results-legend');
 	await expect.element(legend.getByText('People within 1,500 m of a bar')).toBeVisible();
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-raster-url', '');
-	expect(screen.getByTestId('map-blocked').query()).toBeNull();
+	await expect.element(screen.getByTestId('map-blocked')).toBeVisible();
 });
