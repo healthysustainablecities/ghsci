@@ -29,6 +29,7 @@ ignores the header, as the public routes do: it authenticates no one.
 
 from __future__ import annotations
 
+import ipaddress
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Annotated
@@ -287,9 +288,29 @@ def _bind(request: Request, caller: Caller) -> None:
     # returns: setting one here would scope only the credential-check thread.
 
 
-def client_source(request: Request) -> str:
-    """The peer address a rate limit or an audit record keys on."""
+def client_address(request: Request) -> str:
+    """The peer's own address, as the proxy reported it."""
     return request.client.host if request.client is not None else "unknown"
+
+
+def client_source(request: Request) -> str:
+    """The sender a per-source rate limit keys on.
+
+    An IPv6 peer is keyed on its /64: one host is routinely handed a whole
+    /64, so keying on the full address would let it rotate through 2^64
+    fresh buckets. An IPv4-mapped IPv6 address counts as its IPv4 address.
+    IPv4, and anything that is not an IP address, is the address itself.
+    """
+    host = client_address(request)
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return host
 
 
 def _audit_token(

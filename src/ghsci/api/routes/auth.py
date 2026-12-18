@@ -33,6 +33,7 @@ from ghsci.api.auth_dependencies import (
     IdentityAnyDep,
     OptionalIdentityDep,
     PendingIdentityDep,
+    client_address,
     client_source,
     get_auth_runtime,
     require_auth_runtime,
@@ -288,7 +289,7 @@ def _establish_session(
         user,
         state=state,
         now=now,
-        client_ip=client_source(request),
+        client_ip=client_address(request),
         user_agent=request.headers.get("user-agent"),
         mfa_verified_at=mfa_verified_at,
     )
