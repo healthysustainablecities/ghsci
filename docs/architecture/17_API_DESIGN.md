@@ -434,15 +434,16 @@ RateLimit: "access-requests";r=4;t=3598
 | Policy | Routes | Counted per | Quota (default) |
 |---|---|---|---|
 | `sign-in` | `POST /api/v1/auth/login`, `POST /api/v1/auth/totp/verify` | client address | failed attempts: `login_rate_limit_source_attempts` per `login_rate_limit_window_s` (50 per 15 min), then backoff |
-| `public-auth` | invite probe and accept, both OAuth legs | client address | `public_auth_max_per_ip_per_hour` (120 an hour) |
-| `access-requests` | `POST /api/v1/auth/access-requests` | client address | `access_request_max_per_ip_per_hour` (5 an hour) |
+| `public-auth` | invite probe and accept, sign-up confirm, both OAuth legs | client address | `public_auth_max_per_ip_per_hour` (120 an hour) |
+| `access-requests` | `POST /api/v1/auth/access-requests` | client address | `access_request_max_per_ip_per_hour` (5 an hour); the deployment-wide `access-requests-all` ceiling (`access_request_max_per_hour`) is shared with `signup` |
+| `signup` | `POST /api/v1/auth/signup` (charged once per request whatever the address; a weak-password `400` is not charged) | client address | `signup_max_per_ip_per_hour` (20 an hour), plus the shared access-request ceiling, reported as `signup-all`; a sign-up's confirmation mails are also capped, silently, at `signup_max_per_address_per_hour` (3) per (address, client address) and `signup_max_per_address_all_sources_per_hour` (20) per address: past either the same 202 and no mail |
 | `invite-mint` | create an invite, issue a new link, invite from an access request | invited address | `invite_mint_max_per_address_per_hour` (5 an hour) |
 | `gtfs-checks` | a feed's check, its earlier copies, the timetable days | user | 600 per 10 min |
 | `gtfs-downloads`, `gtfs-links` | `POST …/gtfs/downloads` (`gtfs-links` for a pasted link) | user | 30 an hour, of which 10 links |
 
 Only the caller's own share is reported. The deployment-wide quota behind each policy, `<policy>-all`, appears only once it is spent (`r=0`): until then its count is other people's traffic, which a caller cannot act on and should not see. For the same reason `sign-in` reports the client address's quota and not the account's, whose count includes other people's attempts on that account. A 429 carries `Retry-After` as well, never earlier than the `t` of the quota that refused it, and clients honour it first. The 429 of `POST /api/v1/auth/password` comes from the password-hashing concurrency gate, not from a quota, and carries only `Retry-After`.
 
-The quotas are in-process (`ghsci.auth.ratelimit`): per worker, reset by a restart, with nginx's `limit_req` as the outer layer. The contract documents both fields on each of these routes' success and on the shared 429 (`ghsci.api.openapi.rate_limited`). They replace the `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` this section used to reserve with sentinel values, which the API never sent.
+The quotas are in-process (`ghsci.auth.ratelimit`): per worker, reset by a restart. The shipped nginx config adds no `limit_req` layer. A quota keyed on the client address keys an IPv6 client on its /64 (`ghsci.api.auth_dependencies.client_source`), because one host is routinely given a whole /64 and could otherwise rotate addresses for fresh quotas; an IPv4-mapped address counts as its IPv4 address. The contract documents both fields on each of these routes' success and on the shared 429 (`ghsci.api.openapi.rate_limited`). They replace the `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` this section used to reserve with sentinel values, which the API never sent.
 
 ## Async long-running operations
 

@@ -8,7 +8,7 @@ name: CI
 #
 # - Every push and PR: changes (scripts/ci_changes.py) reads which files differ,
 #   then, in parallel, the jobs those files can reach:
-#     python           ALWAYS. make lint type-check, Tier 1+2; the report PDFs
+#     python           ALWAYS (on main: unless reused, below). make lint type-check, Tier 1+2; the report PDFs
 #                      against veraPDF (PDF/UA-1, PDF/A-2a); secrets in the tree
 #     contract         backend changed: Tier 3 contracts, DuckDB AND Postgres;
 #                      Tier 4 + 5 (loader integration, apply smoke) on a Postgres
@@ -22,6 +22,10 @@ name: CI
 #   A PR compares with its base; main compares with `production`, what the box
 #   runs, so a skipped job's files are always ones production already passed
 #   with, however many main runs were superseded or went red in between.
+#   A PR run ends by recording which jobs passed on the tree it tested
+#   (verdict). If the PR merged into main gives that same tree, main skips
+#   the jobs it passed: same files, already checked. Otherwise every change
+#   ran twice, once per PR and once on main, and the runners queued.
 # - PRs that touch the indicator execution path also run indicator-cert.yml
 #                      (city-scale correctness, embedded edition; both
 #                      editions nightly)
@@ -89,7 +93,13 @@ jobs:
     name: Which jobs the change reaches
     runs-on: ${{ fromJSON(vars.CI_LIGHT_RUNNER_LABELS || vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # the merged PR's runs and their verdict artifact
+      pull-requests: read # which PR a main commit came from
     outputs:
+      tree: ${{ steps.diff.outputs.tree }}
+      python: ${{ steps.diff.outputs.python }}
       backend: ${{ steps.diff.outputs.backend }}
       frontend: ${{ steps.diff.outputs.frontend }}
       pipeline: ${{ steps.diff.outputs.pipeline }}
@@ -102,17 +112,55 @@ jobs:
 
       # main fetches `production` for the comparison. The token reaches git
       # through its environment, as in promote: never .git/config, never a
-      # command line. Read-only here (the workflow's `contents: read`).
+      # command line. Read-only here.
+      #
+      # main also looks for the verdict a run of the merged PR recorded for
+      # this very tree. Only runs of that PR's last head count, so the ci.yml
+      # that wrote the verdict is the one that merged. Any failure to find or
+      # read one runs every job, as before.
       - name: Compare with the base (PR) or with production (main)
         id: diff
         env:
           EVENT: ${{ github.event_name }}
           GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          # The header goes in on stdin: printf is a builtin, so the token is
+          # never on a command line or on this shared box's disk.
+          get() { printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" | curl -sSf --retry 2 -H @- "$@"; }
+          verdict_for() {
+            local api="https://api.github.com/repos/$REPO" heads runs art
+            heads="$(get "$api/commits/$GITHUB_SHA/pulls" | python3 -c \
+              'import json,sys; print(*[p["head"]["sha"] for p in json.load(sys.stdin) if p.get("merged_at")])')" || return 1
+            for head in $heads; do
+              runs="$(get "$api/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$head" | python3 -c \
+                'import json,sys; print(*[r["id"] for r in json.load(sys.stdin)["workflow_runs"]])')" || return 1
+              for run in $runs; do
+                art="$(get "$api/actions/runs/$run/artifacts?name=ci-verdict-$tree" | python3 -c \
+                  'import json,sys; a=[x for x in json.load(sys.stdin)["artifacts"] if not x["expired"]]; print(a[0]["id"] if a else "")')" || return 1
+                if [ -n "$art" ]; then
+                  # -L: the zip is a redirect to storage; curl drops the header there.
+                  get -L -o "$RUNNER_TEMP/verdict.zip" "$api/actions/artifacts/$art/zip" || return 1
+                  python3 -m zipfile -e "$RUNNER_TEMP/verdict.zip" "$RUNNER_TEMP/verdict" || return 1
+                  echo "$RUNNER_TEMP/verdict/verdict.json"
+                  return 0
+                fi
+              done
+            done
+            return 1
+          }
+          reuse=()
           if [ "$EVENT" = pull_request ]; then
             base=HEAD^1
           else
+            if verdict="$(verdict_for)"; then
+              reuse=(--verdict "$verdict" --tree "$tree")
+            else
+              echo "no PR verdict for tree $tree: every job it reaches runs"
+            fi
             basic="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
             echo "::add-mask::$basic"
             export GIT_CONFIG_COUNT=1
@@ -123,7 +171,7 @@ jobs:
           fi
           git diff --no-renames --name-only "$base" HEAD > "$RUNNER_TEMP/changed"
           echo "$(wc -l < "$RUNNER_TEMP/changed") files differ from $(git rev-parse --short "$base")"
-          python3 scripts/ci_changes.py < "$RUNNER_TEMP/changed" | tee -a "$GITHUB_OUTPUT"
+          python3 scripts/ci_changes.py ${reuse[@]+"${reuse[@]}"} < "$RUNNER_TEMP/changed" | tee -a "$GITHUB_OUTPUT"
 
   # Python is two jobs side by side, as the frontend is: the contract tier (both
   # storage editions, the longest stretch of the old single job) runs beside
@@ -142,6 +190,8 @@ jobs:
   python:
     name: Python — lint, type-check, Tier 1-2, report PDFs
     needs: changes
+    # Always, unless main reuses a PR run's pass on the same tree.
+    if: needs.changes.outputs.python != 'false'
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     # Tier 1-2 alone takes about twelve minutes when the box runs other jobs
     # beside it; at 15 the job was cancelled with every test already green.
@@ -457,8 +507,10 @@ jobs:
           mkdir -m 700 "$sock"
           "$bin/initdb" --pgdata "$RUNNER_TEMP/pg" --username postgres --encoding UTF8 \
             --auth-local trust --auth-host reject >/dev/null
+          # Non-durable (PostgreSQL docs, "Non-Durable Settings"): the cluster is
+          # thrown away with the job, so a crash loses nothing worth flushing for.
           "$bin/pg_ctl" --pgdata "$RUNNER_TEMP/pg" --log "$RUNNER_TEMP/pg.log" --wait start \
-            -o "-c listen_addresses='' -c unix_socket_directories=$sock"
+            -o "-c listen_addresses='' -c unix_socket_directories=$sock -c fsync=off -c synchronous_commit=off -c full_page_writes=off"
           "$bin/psql" -h "$sock" -U postgres -qc "CREATE DATABASE ghsci_test"
           "$bin/psql" -h "$sock" -U postgres -d ghsci_test -qc "CREATE EXTENSION postgis"
           "$bin/psql" -h "$sock" -U postgres -qc "CREATE ROLE ghsci_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
@@ -681,6 +733,48 @@ jobs:
           if [ -f bundle-base.json ]; then args+=(--base bundle-base.json); fi
           node scripts/bundle-budget.mjs "${args[@]}"
 
+  # A pull request's run records which jobs passed on the tree it tested, for
+  # main's `changes` to find when the merge gives main that same tree. Each
+  # job's own result, so one red job does not throw away the others' passes;
+  # a job skipped here is not a pass, so main runs it.
+  verdict:
+    name: Record what passed on this tree
+    needs: [changes, python, contract, frontend-checks, frontend-build]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.result == 'success' }}
+    runs-on: ${{ fromJSON(vars.CI_LIGHT_RUNNER_LABELS || vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 5
+    steps:
+      - name: Write the verdict
+        env:
+          TREE: ${{ needs.changes.outputs.tree }}
+          PIPELINE: ${{ needs.changes.outputs.pipeline }}
+          RUN: ${{ github.run_id }}
+          PYTHON: ${{ needs.python.result }}
+          CONTRACT: ${{ needs.contract.result }}
+          FRONTEND_CHECKS: ${{ needs.frontend-checks.result }}
+          FRONTEND_BUILD: ${{ needs.frontend-build.result }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/verdict"
+          python3 -c '
+          import json, os
+          e = os.environ
+          jobs = ("python", "contract", "frontend-checks", "frontend-build")
+          print(json.dumps({
+              "tree": e["TREE"],
+              "run": e["RUN"],
+              "pipeline": e["PIPELINE"] == "true",
+              "results": {j: e[j.upper().replace("-", "_")] for j in jobs},
+          }))
+          ' | tee "$RUNNER_TEMP/verdict/verdict.json"
+
+      # A re-run of this job replaces the verdict instead of failing on the name.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-verdict-${{ needs.changes.outputs.tree }}
+          path: ${{ runner.temp }}/verdict/verdict.json
+          retention-days: 14
+          overwrite: true
+
   # Promotes the commit this run verified: fast-forwards the `production` branch
   # to it, and that is all. The box pulls `production` and deploys it itself
   # (deploy/deploy.sh, ghsci-deploy.timer, ADR 0013): nothing in this workflow
@@ -702,7 +796,8 @@ jobs:
   # A skipped job is not a failed one, and without a status function a job that
   # needs a skipped one is skipped too. So the condition names each gate: it
   # passed, or `changes` said, in so many words, that this change cannot reach
-  # it. An empty or missing verdict promotes nothing.
+  # it or that a PR run passed it on this same tree. An empty or missing answer
+  # promotes nothing.
   promote:
     name: Promote to production
     needs: [changes, python, contract, frontend-checks, frontend-build]
@@ -710,7 +805,7 @@ jobs:
       !cancelled()
       && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
       && needs.changes.result == 'success'
-      && needs.python.result == 'success'
+      && (needs.python.result == 'success' || needs.changes.outputs.python == 'false')
       && (needs.contract.result == 'success' || needs.changes.outputs.backend == 'false')
       && (needs.frontend-checks.result == 'success' || needs.changes.outputs.frontend == 'false')
       && (needs.frontend-build.result == 'success' || needs.changes.outputs.frontend == 'false')

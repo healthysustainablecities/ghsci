@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The (auth) group: login, invite, and the accessibility statement. A bare
+	// The (auth) group: login, invite, sign-up confirmation, and the accessibility statement. A bare
 	// centred frame — no top bar, no project guard — because these pages must
 	// render before any session exists (21_MULTI_USER.md §9.3). The root layout stands its shell and its session
 	// gate down on these routes (see isAuthPath), and already provides app.css

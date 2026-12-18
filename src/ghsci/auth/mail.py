@@ -35,10 +35,21 @@ re-sends from a background loop has no actor and no request id for the audit
 record, and a deployment that fixes its SMTP config would emit a burst of
 stale invitations. One in-request retry catches the transient case; anything
 that survives it is a state an administrator can see and press Resend on.
+
+**The sign-up confirmation is the one exception on two counts.** It is
+multipart — a plain-text part and an HTML part with a button, inline styles
+only and no images or remote resources, so nothing in it can report an open —
+and it is the one message sent from a background task
+(``routes/auth._send_signup_mail``) rather than in the request. That is
+deliberate: ``POST /auth/signup`` answers the same 202 for every address, and
+sending inline would make the response time say whether the address is
+approved. The task writes its own ``auth.signup.mail`` audit record, so a
+failed send is still visible; the colleague simply asks again.
 """
 
 from __future__ import annotations
 
+import html
 import logging
 import smtplib
 import socket
@@ -49,6 +60,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from email.message import EmailMessage
 from typing import Literal, Protocol
+from urllib.parse import urlsplit
 
 from ghsci.settings.deployment import AuthSettings, MailSettings
 
@@ -104,7 +116,7 @@ class Invitation:
 
     email: str
     invite_url: str
-    #: ``invite`` or ``account_recovery`` — the wording differs, and so does
+    #: ``invite``, ``account_recovery`` or ``signup_confirmation`` — the wording differs, and so does
     #: what the recipient is being asked to do.
     purpose: str
     #: The instant, not a rendered string. Formatting belongs in ``_render``,
@@ -126,6 +138,14 @@ def invite_url(settings: AuthSettings, raw: str) -> str:
     base = settings.public_base_url
     prefix = str(base).rstrip("/") if base is not None else ""
     return f"{prefix}/invite#token={raw}"
+
+
+def signup_confirm_url(settings: AuthSettings, raw: str) -> str:
+    """The link in the sign-up confirmation mail. Fragment form, like invites."""
+
+    base = settings.public_base_url
+    prefix = str(base).rstrip("/") if base is not None else ""
+    return f"{prefix}/signup/confirm#token={raw}"
 
 
 @dataclass(frozen=True)
@@ -208,6 +228,57 @@ def _render(invitation: Invitation, *, public_name: str) -> str:
         "If you were not expecting this, you can ignore this message — "
         "nothing happens until the link is opened.\n"
     )
+
+
+def _render_signup(invitation: Invitation, *, public_name: str) -> tuple[str, str]:
+    """Plain-text and HTML parts of the sign-up confirmation (spec 4a).
+
+    HTML is inline-styled with no images or remote resources, so nothing in the
+    mail can report an open; the confirm link is its only URL. The host in the
+    footer is read from the link itself (it is built from ``public_base_url``).
+    """
+
+    email, url = invitation.email, invitation.invite_url
+    host = urlsplit(url).netloc
+    heading = "Confirm your email address"
+    body = (
+        f"Thanks for creating a {public_name} account. To finish setting it up, "
+        f"confirm that {email} is your email address."
+    )
+    button = "Confirm email address"
+    expiry = "This link expires in 24 hours and can be used once."
+    fallback = "Button not working? Copy this link into your browser:"
+    ignore = (
+        f"If you didn't create a {public_name} account, you can ignore this "
+        "email. No account will be created."
+    )
+    footer = "GHSCI · Global Healthy and Sustainable City Indicators" + (
+        f" · {host}" if host else ""
+    )
+    reason = f"You received this email because {email} was used to create an account."
+    text = (
+        # The URL once: in plain text it already is the fallback.
+        f"{heading}\n\n{body}\n\n{button}:\n{url}\n\n{expiry}\n\n"
+        f"{ignore}\n\n--\n{footer}\n{reason}\n"
+    )
+    e = html.escape
+    page = (
+        '<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;'
+        'max-width:480px;margin:0 auto;padding:24px;color:#1f2328;line-height:1.5">'
+        f'<h1 style="font-size:22px;margin:0 0 16px">{e(heading)}</h1>'
+        f'<p style="margin:0 0 24px">{e(body)}</p>'
+        f'<p style="margin:0 0 24px"><a href="{e(url)}" style="display:inline-block;'
+        "background:#1f6feb;color:#ffffff;text-decoration:none;padding:12px 24px;"
+        f'border-radius:6px;font-weight:600">{e(button)}</a></p>'
+        f'<p style="margin:0 0 16px;color:#57606a">{e(expiry)}</p>'
+        f'<p style="margin:0 0 4px;color:#57606a">{e(fallback)}</p>'
+        f'<p style="margin:0 0 24px;word-break:break-all;font-size:13px">{e(url)}</p>'
+        f'<p style="margin:0 0 24px;color:#57606a">{e(ignore)}</p>'
+        '<hr style="border:0;border-top:1px solid #d0d7de;margin:0 0 16px">'
+        f'<p style="margin:0;font-size:12px;color:#6e7781">{e(footer)}<br>'
+        f"{e(reason)}</p></div>"
+    )
+    return text, f'<!DOCTYPE html><html lang="en"><body>{page}</body></html>'
 
 
 # --- classification --------------------------------------------------
@@ -377,13 +448,20 @@ class SmtpInvitationDelivery:
         # Purpose-aware. A password reset titled "invitation" reads as spam to
         # somebody who never asked to be invited anywhere — and recovery is the
         # case where the recipient is most likely to be alarmed by the mail.
-        subject = (
-            f"Reset your {self._public_name} password"
-            if invitation.purpose == "account_recovery"
-            else f"Your {self._public_name} invitation"
-        )
+        signup = invitation.purpose == "signup_confirmation"
+        if signup:
+            subject = f"Confirm your email address for {self._public_name}"
+        elif invitation.purpose == "account_recovery":
+            subject = f"Reset your {self._public_name} password"
+        else:
+            subject = f"Your {self._public_name} invitation"
         message["Subject"] = _assert_header_safe(subject, field="subject")
-        message.set_content(_render(invitation, public_name=self._public_name))
+        if signup:
+            text, page = _render_signup(invitation, public_name=self._public_name)
+            message.set_content(text)
+            message.add_alternative(page, subtype="html")
+        else:
+            message.set_content(_render(invitation, public_name=self._public_name))
         return message
 
     def _send(self, message: EmailMessage, attempt: _Attempt) -> None:
@@ -436,4 +514,5 @@ __all__ = [
     "ManualInvitationDelivery",
     "SmtpInvitationDelivery",
     "build_invitation_delivery",
+    "signup_confirm_url",
 ]

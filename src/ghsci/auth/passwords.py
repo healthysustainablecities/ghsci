@@ -111,7 +111,9 @@ class PasswordService:
     def hash(self, password: str) -> str:
         self._acquire()
         try:
-            return self._hasher.hash(password)
+            # NFC here as well as in validate_new_password: every hash and
+            # verify then compares the same form, whatever the caller passed.
+            return self._hasher.hash(normalize_password(password))
         finally:
             self._semaphore.release()
 
@@ -119,7 +121,7 @@ class PasswordService:
         self._acquire()
         try:
             try:
-                return self._hasher.verify(password_hash, password)
+                return self._hasher.verify(password_hash, normalize_password(password))
             except (VerifyMismatchError, InvalidHashError):
                 return False
         finally:

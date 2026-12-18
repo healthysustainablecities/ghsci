@@ -103,7 +103,9 @@ All statements below require linked evidence in the release checklist:
 - [ ] Safe administrator MFA recovery is rehearsed; at least two active admins exist.
 - [ ] Per-user storage/project/workflow quotas are enforced atomically.
 - [ ] Workflow admission is fair across users.
-- [ ] Real nginx rate limiting and trusted-client-IP behavior are tested.
+- [ ] Real nginx rate limiting and trusted-client-IP behavior are tested. (Today the
+      deploy has no nginx `limit_req`; the in-process quotas are the only layer, and
+      they key an IPv6 client on its /64.)
 - [ ] Every privileged mutation is durably and correctly audited.
 - [ ] Authentication, ownership and cross-user browser-state suites pass against
       the production artifact.

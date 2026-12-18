@@ -199,6 +199,10 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     # have no account yet. It answers one generic 202 to every outcome, so it
     # is not an enumeration oracle (§4.5).
     ("POST", "/api/v1/auth/access-requests", RoutePolicy.PUBLIC),
+    # Create account: public for the same reason, and the same one 202 for
+    # every address; the confirm link is a 256-bit token (§4.5).
+    ("POST", "/api/v1/auth/signup", RoutePolicy.PUBLIC),
+    ("POST", "/api/v1/auth/signup/confirm", RoutePolicy.PUBLIC),
     ("GET", "/api/v1/auth/oauth/{provider}/start", RoutePolicy.PUBLIC),
     ("GET", "/api/v1/auth/oauth/{provider}/callback", RoutePolicy.PUBLIC),
     # The template catalog is code, not project data (21_MULTI_USER.md §6.4).
@@ -430,6 +434,8 @@ NO_MAINTENANCE_OPERATIONS: Final[frozenset[tuple[str, str]]] = frozenset(
         ("POST", "/api/v1/auth/tokens"),
         ("DELETE", "/api/v1/auth/tokens/{token_id}"),
         ("POST", "/api/v1/auth/access-requests"),
+        ("POST", "/api/v1/auth/signup"),
+        ("POST", "/api/v1/auth/signup/confirm"),
         ("POST", "/api/v1/admin/invites"),
         ("POST", "/api/v1/admin/invites/approvals"),
         ("POST", "/api/v1/admin/invites/{invite_id}/resend"),
