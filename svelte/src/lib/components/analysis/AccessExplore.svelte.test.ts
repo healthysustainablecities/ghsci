@@ -28,6 +28,7 @@ const view = (over: Partial<AccessView> = {}): AccessView => ({
 	horizon_m: 1500,
 	area_files: [],
 	groups: [{ feature_id: 'f1', name: 'Las Palmas', value: 62.5 }],
+	raster_key: null,
 	...over
 });
 

@@ -468,6 +468,38 @@ def _cell_values(
     return values, horizon
 
 
+def distance_set_ids(
+    project_backend: Any, key: str, *, network_mode: str | None
+) -> list[str]:
+    """The ids of the published distance result sets ``key``'s views are read from:
+    what a view's figures stand on, as a cache key."""
+    sets = _current(project_backend, network_mode)
+    return [
+        str(_published(sets, distance_slug(source)).id)
+        for source in _source_keys(key, sets)
+    ]
+
+
+def square_values(
+    project_backend: Any,
+    key: str,
+    view: AccessView,
+    *,
+    network_mode: str | None,
+    per_point: Path,
+    published: bool = False,
+    input_cache: RunScopedInputCache | None = None,
+) -> dict[FeatureId, float | None]:
+    """``view`` of ``key`` per square the methodology analyses (``cell_values``),
+    as ``region_view`` reads them before aggregating."""
+    sets = _current(project_backend, network_mode)
+    policy = methodology_of(_published(sets, access_share_slug(key)))
+    values, _ = _cell_values(
+        project_backend, sets, key, view, policy, per_point, published, input_cache
+    )
+    return values
+
+
 def published_view(
     project_backend: Any, key: str, *, network_mode: str | None
 ) -> AccessView:
@@ -604,9 +636,11 @@ __all__ = [
     "aggregate_view",
     "area_view",
     "cell_values",
+    "distance_set_ids",
     "methodology_of",
     "published_view",
     "read_points",
     "region_view",
     "search_horizon",
+    "square_values",
 ]

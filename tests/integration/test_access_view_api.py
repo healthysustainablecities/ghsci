@@ -21,14 +21,18 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import numpy as np
 import pytest
+import rasterio
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from ghsci.indicators._metric_labels import BASIS_NOTES
+from ghsci.indicators.access_views import AccessView, square_values
 from ghsci.indicators.builtins.custom_areas import area_slug
 from ghsci.indicators.builtins.destinations import access_share_slug, distance_slug
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
+from ghsci.orchestration import rasters
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support.access_view_city import KEY as SEEDED_KEY
@@ -59,6 +63,10 @@ class City:
     project: Any
     current: dict[str, Any]
     file_id: str
+    network_mode: str | None
+    root: Path
+    """The project's artifact root."""
+    per_point: Path
 
 
 @pytest.fixture(scope="module", params=["legacy_v0", "legacy_v4_16"])
@@ -77,7 +85,7 @@ def city(
         )
     ]
     with isolate_loaders(), open_backend("duckdb", tmp / "backend") as backend:
-        project, current, _ = run_city(
+        project, current, network_mode = run_city(
             backend,
             tmp,
             methodology,
@@ -96,7 +104,8 @@ def city(
             phase_run_id = str(uuid4())
             (tmp / "data" / "artifacts").mkdir(parents=True)
             (tmp / "data" / "artifacts" / str(record.id)).symlink_to(tmp / "artifacts")
-            generation = per_point_file(tmp).parent
+            per_point = per_point_file(tmp)
+            generation = per_point.parent
             (generation.parent / phase_run_id).symlink_to(generation)
             publish_data_preparation(
                 plane,
@@ -123,6 +132,9 @@ def city(
                 project,
                 current,
                 str(area.source_id),
+                network_mode,
+                tmp / "artifacts",
+                per_point,
             )
         finally:
             plane.close()
@@ -308,3 +320,84 @@ def test_the_view_names_its_horizon_and_area_files(city: City) -> None:
     [area_file] = body["area_files"]
     assert area_file["source_id"] == city.file_id
     assert "name" in area_file
+
+
+# --- The square map at the view's threshold: a value raster written on demand. ---
+
+
+def _share(threshold_m: int) -> AccessView:
+    return AccessView(
+        threshold_m=threshold_m, scoring="binary", statistic="share_within"
+    )
+
+
+def _view_key(city: City, threshold_m: int) -> str:
+    return rasters.view_raster_key(
+        city.project,
+        city.root,
+        "convenience",
+        _share(threshold_m),
+        network_mode=city.network_mode,
+        per_point=city.per_point,
+    )
+
+
+def _views(city: City) -> list[Path]:
+    return list((city.root / "rasters" / "views").glob("*.tif"))
+
+
+def test_view_threshold_beyond_limit_is_422(city: City) -> None:
+    assert _ok(city, SHORT)["horizon_m"] == 600
+    assert _get(city, SHORT, threshold_m=650).status_code == 422
+
+
+def test_view_threshold_off_step_is_422(city: City) -> None:
+    response = _get(city, "convenience", threshold_m=525)
+    assert response.status_code == 422
+    assert "multiple of 50" in response.json()["detail"]
+
+
+def test_view_raster_matches_cell_values(city: City) -> None:
+    body = _ok(city, "convenience", threshold_m=800)
+    assert _ok(city, "convenience", unit=f"area:{city.file_id}")["raster_key"] is None
+    files = rasters.raster_files(city.root, body["raster_key"])
+    assert files is not None and files.rule == "nearest"
+    with rasterio.open(files.value) as src:
+        value = src.read(1)
+    index = city.project.grid_layers._need_index()
+    drawn = {
+        fid: float(v)
+        for fid, v in zip(index.ids, value[index.rows, index.cols], strict=True)
+        if not np.isnan(v)
+    }
+    expected = square_values(
+        city.project,
+        "convenience",
+        _share(800),
+        network_mode=city.network_mode,
+        per_point=city.per_point,
+    )
+    scope = reporting_scope_feature_ids(city.project, "grid_cell")
+    expected = {
+        fid: v
+        for fid, v in expected.items()
+        if v is not None and (scope is None or fid in scope)
+    }
+    assert drawn and drawn == pytest.approx(expected, abs=1e-6)
+    tilejson = city.client.get(
+        f"/api/v1/projects/{city.project_id}/rasters/{body['raster_key']}.json"
+    )
+    assert tilejson.status_code == 200, tilejson.text
+
+
+def test_view_raster_is_reused_and_pruned(
+    city: City, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = _view_key(city, 700)
+    before = _views(city)
+    assert _view_key(city, 700) == key
+    assert _views(city) == before
+    assert rasters.raster_files(city.root, "view-../x") is None
+    monkeypatch.setattr(rasters, "VIEW_RASTERS_KEPT", 3)
+    keys = [_view_key(city, t) for t in (1000, 1050, 1100, 1150)]
+    assert {p.stem for p in _views(city)} == {k.removeprefix("view-") for k in keys[1:]}

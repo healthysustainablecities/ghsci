@@ -2233,7 +2233,8 @@ export interface paths {
          *     - 404 ``not_found`` for an unknown project, destination or area file.
          *     - 409 ``precondition_failed`` before the analysis has published ``key``'s access,
          *       or when the published snapshot holds no per-point distances.
-         *     - 422 for a threshold beyond the search horizon (named in the detail).
+         *     - 422 for a threshold that is not a multiple of 50 m, or beyond the search
+         *       horizon (named in the detail).
          */
         get: operations["get_access_view"];
         put?: never;
@@ -2840,6 +2841,8 @@ export interface components {
             area_files: components["schemas"]["AreaFile"][];
             /** Groups */
             groups: components["schemas"]["AccessViewGroup"][];
+            /** Raster Key */
+            raster_key: string | null;
         };
         /**
          * AccountDeleteBody

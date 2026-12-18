@@ -5973,7 +5973,7 @@
           "access"
         ],
         "summary": "Get Access View",
-        "description": "The access to ``key`` (a destination: ``bar``, ``pt_any``, ...) per region or\nper custom area of one file, under the threshold, scoring and statistic asked\nfor: the share of people within reach, or the population-weighted median\nwalking distance. A parameter left out is the published method's, read from the\npublished result sets. ``exploratory`` is false only for the published view,\nwhose figures are the stored ones.\n\n- 400 ``request_validation_failed`` for a threshold under 50 m or a bad unit.\n- 404 ``not_found`` for an unknown project, destination or area file.\n- 409 ``precondition_failed`` before the analysis has published ``key``'s access,\n  or when the published snapshot holds no per-point distances.\n- 422 for a threshold beyond the search horizon (named in the detail).",
+        "description": "The access to ``key`` (a destination: ``bar``, ``pt_any``, ...) per region or\nper custom area of one file, under the threshold, scoring and statistic asked\nfor: the share of people within reach, or the population-weighted median\nwalking distance. A parameter left out is the published method's, read from the\npublished result sets. ``exploratory`` is false only for the published view,\nwhose figures are the stored ones.\n\n- 400 ``request_validation_failed`` for a threshold under 50 m or a bad unit.\n- 404 ``not_found`` for an unknown project, destination or area file.\n- 409 ``precondition_failed`` before the analysis has published ``key``'s access,\n  or when the published snapshot holds no per-point distances.\n- 422 for a threshold that is not a multiple of 50 m, or beyond the search\n  horizon (named in the detail).",
         "operationId": "get_access_view",
         "security": [
           {
@@ -7962,6 +7962,17 @@
             },
             "type": "array",
             "title": "Groups"
+          },
+          "raster_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raster Key"
           }
         },
         "additionalProperties": false,
@@ -7973,7 +7984,8 @@
           "exploratory",
           "horizon_m",
           "area_files",
-          "groups"
+          "groups",
+          "raster_key"
         ],
         "title": "AccessViewResponse"
       },

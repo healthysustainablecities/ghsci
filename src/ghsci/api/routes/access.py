@@ -2,7 +2,9 @@
 walking distance to ``key`` read at the reader's threshold, scoring and statistic,
 per region or per custom area of one file (``ghsci.indicators.access_views``).
 
-Computed per request and never stored. The route alone decides whether the request
+Computed per request and never stored as an indicator; the squares' share at the
+view's threshold is a value raster written once and kept (``view_raster_key``). The
+route alone decides whether the request
 is the published method: the view it builds from the query (a parameter left out is
 the published one's) equals the published view. Only then is it read as published
 and answered with ``exploratory: false``; a client cannot say so itself.
@@ -36,6 +38,8 @@ from ghsci.indicators.builtins.custom_areas import area_slug
 from ghsci.indicators.builtins.destinations import access_share_slug
 from ghsci.indicators.registry import indicator_registry
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
+from ghsci.launch.run_launcher import resolve_paths
+from ghsci.orchestration.rasters import view_raster_key
 from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import FeatureId, ProjectId
@@ -81,6 +85,9 @@ class AccessViewResponse(BaseModel):
     area_files: list[AreaFile]
     """The custom-area files a unit can name."""
     groups: list[AccessViewGroup]
+    raster_key: str | None
+    """The key of the squares' share at the view's threshold and scoring, served by
+    the raster routes (``/rasters/{key}.json``); ``None`` for an area file's view."""
 
 
 @lru_cache(maxsize=4)
@@ -150,7 +157,8 @@ async def get_access_view(
     - 404 ``not_found`` for an unknown project, destination or area file.
     - 409 ``precondition_failed`` before the analysis has published ``key``'s access,
       or when the published snapshot holds no per-point distances.
-    - 422 for a threshold beyond the search horizon (named in the detail).
+    - 422 for a threshold that is not a multiple of 50 m, or beyond the search
+      horizon (named in the detail).
     """
     ensure_project_readable(request, project_id)
     if access_share_slug(key) not in indicator_registry:
@@ -200,6 +208,12 @@ async def get_access_view(
             )
         ]
         view = _request_view(published, threshold_m, scoring, slope, statistic)
+        if view.threshold_m % 50 or view.threshold_m > horizon:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"the threshold must be a multiple of 50 m up to the search "
+                f"horizon, {horizon:g} m",
+            )
         is_published = view == published
         try:
             if area_file is None:
@@ -227,6 +241,19 @@ async def get_access_view(
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
             ) from exc
+        raster_key = None
+        if area_file is None:
+            shares = view.model_copy(update={"statistic": "share_within"})
+            raster_key = view_raster_key(
+                backend,
+                resolve_paths(request, ProjectId(project_id)).artifact_root,
+                key,
+                shares,
+                network_mode=network_mode,
+                per_point=per_point,
+                published=shares == published,
+                input_cache=cache,
+            )
         return AccessViewResponse(
             key=key,
             unit=unit,
@@ -239,6 +266,7 @@ async def get_access_view(
                 for fid, name in groups.items()
                 if fid in values
             ],
+            raster_key=raster_key,
         )
 
     return await get_db_gate(request).run(_read, label="access:view")
@@ -252,7 +280,6 @@ def _per_point_file(request: Request, project_id: UUID, generation: str) -> Path
         open_generation_snapshot,
     )
     from ghsci.api.legacy_export import per_point_unavailable
-    from ghsci.launch.run_launcher import resolve_paths
     from ghsci.spatial.snapshots import SAMPLE_POINT_RESULTS_NAME
 
     try:
