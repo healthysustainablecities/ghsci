@@ -41,9 +41,7 @@ class CityFigure(BaseModel):
     value: float
     reference: CityReference | None = None
     basis_note: str | None = None
-    """How the figure was formed, under the project's methodology: the catalog's
-    region note, which under a mixed-support methodology says the map and the
-    share use different points (``metrics.mixed_support``). None for a figure the
+    """How the figure was formed: the catalog's region note. None for a figure the
     catalog does not publish."""
 
 
@@ -113,20 +111,14 @@ def city_figures(
 ) -> CitySummaryResponse:
     """The computed numeric region results, each at the region in ``scope``
     (the analysis region; ``None`` = no scope recorded, every region counts),
-    with its basis note under ``methodology``, in ``locale``. A result with no
+    with its basis note, in ``locale``. A result with no
     finite value there is left out."""
-    from ghsci.indicators.methodology import resolve_methodology
     from ghsci.indicators.metrics import published_metrics
 
     access = load_25city_reference().access
     notes = {
         grain.slug: grain.basis_note
-        for metric in localized_metrics(
-            published_metrics(
-                resolve_methodology(methodology) if methodology else None
-            ),
-            locale,
-        )
+        for metric in localized_metrics(published_metrics(), locale)
         for grain in metric.grains
         if grain.grain == "region"
     }

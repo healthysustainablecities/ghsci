@@ -51,24 +51,6 @@ def network_crs(inputs: dict[str, Any]) -> str | None:
     return None if sentinel is None else require_target_crs(sentinel.attributes_json)
 
 
-def analysis_region_geometry(region_rows: Any) -> Any | None:
-    """The analysis region's geometry from ``region`` rows of any projection, or
-    ``None`` without one. The region loader writes the analysis region and its
-    buffered acquisition twin, which it marks ``buffered_from``; full rows also carry
-    ``source_record_ref`` (``loaders.builtins.region.analysis_region``), the
-    ``spatial`` projection does not. The union is kept as the grid origins were
-    always derived from it, so they stay bit for bit."""
-    geometries = shapely.from_wkb(
-        [
-            bytes.fromhex(feature.geometry_wkb_hex)
-            for feature in region_rows
-            if feature.type_slug == "region"
-            and not (feature.attributes_json or {}).get("buffered_from")
-        ]
-    )
-    return shapely.union_all(geometries) if len(geometries) else None
-
-
 def region_polygon(region_feat: Any) -> Any:
     """A region feature's polygon, in the canonical EPSG:4326."""
     return shapely.wkb.loads(bytes.fromhex(region_feat.geometry_wkb_hex))
@@ -260,7 +242,6 @@ def region_area_km2(
 
 __all__ = [
     "GEODESIC_AREA_METHOD",
-    "analysis_region_geometry",
     "PLANAR_AREA_ATTRIBUTE",
     "PLANAR_AREA_CRS_ATTRIBUTE",
     "Predicate",

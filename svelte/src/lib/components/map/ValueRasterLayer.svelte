@@ -21,8 +21,7 @@
 	import type { TooltipDescriptor } from '#lib/components/map/tooltip.js';
 	import { rasterHit } from '#lib/map/rasterHover.js';
 	import { whenSourceReady } from '#lib/map/sourceReady.js';
-	import { classRunStops, codeOf, thresholdStops } from '#lib/map/valueRaster.js';
-	import { thresholdPaintAllowed } from '#lib/analysis/accessView.js';
+	import { classRunStops, codeOf } from '#lib/map/valueRaster.js';
 
 	let {
 		url,
@@ -34,9 +33,7 @@
 		visible = true,
 		tooltip,
 		hover,
-		onReady,
-		threshold = null,
-		onThresholdApplied
+		onReady
 	}: {
 		/** The raster's TileJSON. */
 		url: string;
@@ -56,11 +53,6 @@
 		hover?: SvelteMap<string, HoverLayer>;
 		/** Its tiles in view are in, or none will come: it can be shown. */
 		onReady?: (url: string) => void;
-		/** Paint two runs, within and beyond this value, where a pixel is one cell
-		 *  (`exact_zoom`); the classes elsewhere. */
-		threshold?: number | null;
-		/** Whether the threshold is painted now: false while zoomed out past it. */
-		onThresholdApplied?: (applied: boolean) => void;
 	} = $props();
 
 	// The TileJSON is read here, not given to MapLibre as the source's `url`: its
@@ -79,21 +71,6 @@
 		if (!visible || tileJson.failed) onReady(shown);
 		else if (map && tj && scale) return whenSourceReady(map, id, () => onReady(shown));
 	});
-
-	// The zoom, read only while a threshold asks for it.
-	let zoom = $state(0);
-	$effect(() => {
-		const map = mapContext.map;
-		if (!map || threshold == null) return;
-		const read = () => (zoom = map.getZoom());
-		read();
-		map.on('zoom', read);
-		return () => map.off('zoom', read);
-	});
-	const thresholded = $derived(
-		threshold != null && !!tj && thresholdPaintAllowed(zoom, tj.exact_zoom)
-	);
-	$effect(() => onThresholdApplied?.(thresholded));
 
 	// Registered as soon as it is to be shown, so nothing under it is read in its
 	// place while its TileJSON is fetched: until then its answer is not ready. A cell
@@ -144,10 +121,7 @@
 				{beforeId}
 				layout={{ visibility: visible ? 'visible' : 'none' }}
 				paint={{
-					'color-relief-color':
-						thresholded && threshold != null
-							? thresholdStops(threshold, tj, [scale.colors[0], scale.colors.at(-1)!])
-							: classRunStops(scale, tj, transparentBelow),
+					'color-relief-color': classRunStops(scale, tj, transparentBelow),
 					'color-relief-opacity': opacity,
 					// At once: a raster takes over from another in one frame.
 					'color-relief-opacity-transition': { duration: 0 },

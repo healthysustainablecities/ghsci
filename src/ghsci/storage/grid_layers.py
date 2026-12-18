@@ -253,6 +253,15 @@ class GridLayers:
             write_grid_file(path, index.window, value, state)
         return digest, index.digest
 
+    def write_file(
+        self, path: Path, feature_ids: Sequence[FeatureId], values: np.ndarray
+    ) -> None:
+        """Write the file ``put_result`` would of these values, at ``path`` and
+        outside the store: a square not named has no value. Atomic."""
+        index = self._need_index()
+        value, state = _place(feature_ids, values, {}, index)
+        write_grid_file(path, index.window, value, state)
+
     def retire(self, keys: Collection[str]) -> None:
         """Leave ``keys`` with no layer."""
         self._records.delete_inputs(keys)

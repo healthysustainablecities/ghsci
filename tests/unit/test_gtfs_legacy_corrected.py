@@ -424,9 +424,8 @@ def test_a_stop_served_one_weekday_in_five_has_that_days_headway_and_a_fifth_of_
     None
 ):
     """The headway is averaged over the dates the stop is served (legacy's rule, kept): 20 minutes
-    on its one day. What tells it from a daily stop is ``service_coverage`` (0.2), which the
-    methodology's ``gtfs_coverage_gate`` reads: ``v1`` (0.8) keeps it out of the frequent stops,
-    ``legacy_v4_16`` (no gate) does not."""
+    on its one day. What tells it from a daily stop is ``service_coverage`` (0.2), which no
+    methodology gates on: it stays a frequent stop."""
     monday_only = [
         {
             "service_id": "M",
@@ -464,7 +463,6 @@ def test_a_stop_served_one_weekday_in_five_has_that_days_headway_and_a_fifth_of_
         attributes_json={"headway_min": 20.0, "service_coverage": 0.2},
     )
     assert _matches_predicate(stop, dest, resolve_methodology("legacy_v4_16")) is True
-    assert _matches_predicate(stop, dest, resolve_methodology("v1")) is False
 
 
 # ---------------------------------------------------------------------------

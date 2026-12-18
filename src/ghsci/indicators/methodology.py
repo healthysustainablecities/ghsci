@@ -1,10 +1,8 @@
 """Methodology versioning: one project switch, one frozen policy object.
 
-The independent review requires several science-changing fixes (symmetric
-connectors, offset unit scaling, component retention, edge-intersection
-truncation, junction dedup, GTFS service-coverage gating, entrance-first
-open-space access, all-origins grid support). Each changes published numbers,
-so none may land as a silent behavior change. They all hang off ONE
+Each science rule that changes published numbers (junction dedup, entrance-first
+open-space access, the legacy rules below) must not land as a silent behavior
+change. They all hang off ONE
 project-level switch — ``ProjectConfig.methodology`` — resolved here into a
 frozen ``MethodologyPolicy`` whose per-behavior fields kernels and loaders
 branch on. Nothing branches on the version string twice.
@@ -19,8 +17,7 @@ therefore mints new result sets and supersedes old ones through the existing
 status machinery; no schema change, no new lineage table.
 
 ``legacy_v0`` is frozen: it reproduces the pre-review pipeline exactly, except
-for the ADR 0021 point and share rules, and is pinned by parity fixtures. ``v1`` fields are switched on by their own PRs; a field
-listed here before its implementing PR lands simply has no reader yet.
+for the ADR 0021 point and share rules, and is pinned by parity fixtures.
 
 ``legacy_v4_16`` reproduces legacy GHSCI (``global-indicators`` 4.16, main @
 08f9614e), rule by rule, bit for bit except that a value outside a declared bound by
@@ -48,15 +45,15 @@ from uuid import UUID
 from ghsci._hashing import canonical_digest
 from ghsci.storage.ids import IndicatorResultSetId
 
-MethodologyVersion = Literal["legacy_v0", "v1", "legacy_v4_16"]
+MethodologyVersion = Literal["legacy_v0", "legacy_v4_16"]
 
 #: The version whose result sets carry NO ``methodology`` key (byte-identical
 #: to the pre-versioning era). Only non-default versions are stamped.
 #:
 #: **This is not the product default, and it never moves.** It is a statement
 #: about history: an absent key means ``legacy_v0`` by definition, so
-#: re-pointing this at ``v1`` would reinterpret every result set ever written
-#: under v0 as a v1 result, and would stop stamping the version onto the rows
+#: re-pointing it at another version would reinterpret every result set ever
+#: written under v0 as that version's, and would stop stamping it onto the rows
 #: that actually need it. What a NEW project computes is
 #: ``ProjectConfig.methodology``'s default, which is free to move and is the
 #: only one of the two that should. The invariant is pinned by
@@ -69,32 +66,11 @@ class MethodologyPolicy:
     """Per-behavior science switches, resolved once from the version string."""
 
     version: MethodologyVersion
-    connector_charging: bool
-    """Charge the perpendicular origin/destination connector symmetrically."""
-    offset_unit_scaling: bool
-    """Scale planar along-edge offsets into the geodesic edge-weight metric."""
-    max_snap_m: float | None
-    """Cap on connector snap distance; beyond it, explicit low-confidence
-    states instead of silent teleporting. ``None`` = unbounded (v0)."""
-    component_min_nodes: int | None
-    """Retain every weak component with at least this many nodes at the final
-    network stage. ``None`` = largest-component-only (v0)."""
-    edge_intersection_truncation: bool
-    """AOI truncation keeps edges whose GEOMETRY intersects the region (with
-    boundary nodes) instead of requiring both endpoints inside."""
     dedup_junctions: bool
     """Drop geometrically-coincident junction sample points."""
-    gtfs_coverage_gate: float | None
-    """Minimum served-days/requested-days fraction for a stop to satisfy
-    headway predicates. ``None`` = served-dates-only mean (v0). Under a gate, a stop
-    whose coverage was not measured (``coverage_unmeasured``: one analysed day, see
-    ``gtfs_coverage_model``) does not satisfy them."""
     entrance_first: bool
     """Open-space access via entrance hierarchy (crossings → mapped entrances
     → flagged boundary fallback) instead of flat boundary sampling."""
-    all_origin_grid: bool
-    """Grid accessibility from ALL on-network street-sample origins with
-    explicit cell aggregation, instead of one representative point per cell."""
     open_space_entry_interval_m: float
     """Spacing of pseudo entry points along an open-space boundary, and of the
     samples taken along an edge that runs ALONG that boundary.
@@ -251,15 +227,18 @@ class MethodologyPolicy:
 
     Read by the routing preparation of the access indicators;
     ``legacy_v4_16`` sets it."""
-    destination_leg_cap_m: float | None
-    """How far, and how exactly, the nearest-destination search reaches.
+    destination_leg_capped: bool
+    """How exactly the nearest-destination search reaches. Either way its radius is
+    the project search limit (``accessibility_distance_m``, seeded from
+    ``access_scores.search_limit_m``, 2,000 m by default).
 
-    ``None`` is ghsci's own search: one multi-source search whose radius
-    (``accessibility_distance_m``, 1500 m) bounds the walk to the destination's door
-    as a whole, the along-street offset included, and distances are not rounded.
+    ``False`` is ghsci's own search: one multi-source search whose radius bounds the
+    walk to the destination's door as a whole, the along-street offset included, and
+    distances are not rounded.
 
-    A number is legacy GHSCI's model (``_11`` / ``setup_sp``, the pgRouting engine
-    and its in-memory twin), and the number is its ``accessibility_distance``, 500:
+    ``True`` is legacy GHSCI's model (``_11`` / ``setup_sp``, the pgRouting engine
+    and its in-memory twin), with the search limit as its ``accessibility_distance``
+    (legacy shipped 500; a larger cap leaves every distance up to 500 m as it was):
     - the cap bounds the walk along the NETWORK from the destination's end node,
       inclusive, and the along-street offset is added afterwards, so a distance can
       exceed the cap by up to the offset, and a destination whose network leg is just
@@ -274,7 +253,7 @@ class MethodologyPolicy:
     Legacy parity only.
 
     Read by the nearest-destination search (``nearest_destination_distances``);
-    ``legacy_v4_16`` sets it to 500."""
+    ``legacy_v4_16`` sets it."""
     destination_osm_model: Literal["ghsci", "legacy"]
     """How a destination (a shop, a transit stop, a restaurant) is made from an OSM
     element.
@@ -329,30 +308,10 @@ class MethodologyPolicy:
     departure from a trip that has no ``direction_id`` is stored with ``split_directions``
     false (those trips are still one group, as in legacy, gtfs-kit and ArcGIS: pooled, a
     street's headway halves, +7 % of the stops within 20 minutes on Las Palmas with the
-    field removed). The headway is still averaged over the dates a stop is served;
-    ``gtfs_coverage_gate`` is what keeps a stop served one weekday in five out of the
-    frequent sets. No methodology sets it yet.
+    field removed). The headway is still averaged over the dates a stop is served.
 
     Read by the resolver, which hands it to the GTFS loader as ``headway_model``;
     ``legacy_v4_16`` sets it to ``"legacy"``."""
-    gtfs_interpolate_stop_times: bool
-    """Whether a stop a trip passes with blank times (GTFS allows them between
-    timepoints) gets times interpolated linearly between the trip's timed stops, as
-    gtfs-kit and ArcGIS do, when the project does not choose. ``False``: the stop has no
-    departure and is left out of the layer (counted and logged). A choice the project
-    makes (``interpolate_stop_times``) is used as made.
-
-    Read by the resolver, which sets the GTFS loader's ``interpolate_stop_times`` when the
-    first feed leaves it unset, and by the timetable check; ``v1`` sets it."""
-    gtfs_extended_route_types: Literal["as_is", "base_mode"]
-    """How a project's ``route_types`` filter reads an extended route type (100-1700,
-    Google's HVT table, which Swiss and German feeds use). ``"as_is"``: as its own code,
-    which no ``route_types`` value names, so the filter leaves it out. ``"base_mode"``:
-    as its base mode (700 a bus, 900 a tram), as the Settings page shows it. Without a
-    filter every route counts either way (legacy's ten modes aside).
-
-    Read by the resolver, which hands it to the GTFS loader as ``extended_route_types``
-    when the project filters by route type; ``v1`` sets ``"base_mode"``."""
     gtfs_default_time_window: tuple[str, str] | None
     """The ``(start, end)`` ``HH:MM:SS`` band a project's transit headways are measured in
     when the project does not choose a window of its own. ``None``: the loader's own
@@ -363,19 +322,6 @@ class MethodologyPolicy:
     Read by the resolver, which fills the GTFS loader's ``time_window`` from it when the
     first feed declares none, and by the editor, which opens its window picker on it;
     ``legacy_v4_16`` sets it to ``("07:00:00", "19:00:00")``."""
-    gtfs_coverage_model: Literal["stop", "reported_service"]
-    """How a transit stop's ``service_coverage``, the share of the analysed days with a
-    departure in the window that ``gtfs_coverage_gate`` reads, is measured. ``"stop"``: in
-    either direction, over the dates inside the calendar span of the routes the project's
-    filters keep, and 1.0 on a single analysed day. ``"reported_service"``: in the direction
-    whose headway is reported (the lowest), over the dates inside the whole timetable's
-    calendar span, and not measured on a single analysed day (``coverage_unmeasured``); the
-    number of days it is a share of is stored (``coverage_basis_days``). In Las Palmas,
-    over the bundled example's 43 weekdays, no stop's coverage moves; on one day, the 448
-    stops within 20 minutes that ``v1`` counted frequent are none.
-
-    Read by the resolver, which hands it to the GTFS loader as ``coverage_model``; ``v1``
-    sets ``"reported_service"``."""
     absent_category_score: Literal["zero", "nan"]
     """What a sample-point access score is for a category no sample point reaches.
 
@@ -389,22 +335,6 @@ class MethodologyPolicy:
 
     Read by ``_score_kernel`` and the daily living kernel; ``legacy_v4_16`` sets it to
     ``"nan"``."""
-    grid_access_from_sample_points: bool
-    """Where a grid cell's access score comes from.
-
-    ``False``: ghsci's own grid access, routed from one representative point per cell
-    (``legacy_v0``) or from every on-network sample point (``v1``). ``True``: legacy
-    GHSCI's (``_12_aggregation``): the mean of the access scores of the sample points
-    in the cell, times 100 (``groupby(grid_id).mean()`` then ``* 100`` for every
-    ``pct_`` column), over the cells that hold at least one sample point. The scores
-    are the sample-point scores themselves (same distance, same rule), the transit
-    score is the mean of the per-point maximum of the two sources, and a category no
-    sample point reaches has no value in any cell (``absent_category_score``). In Las
-    Palmas the representative point gives 0 or 100 and moves 8 to 14 % of the cells
-    that legacy has, by 3 to 5 percentage points on average. Legacy parity only.
-
-    Read by the grid access kernels (``grid_accessibility``);
-    ``legacy_v4_16`` sets it."""
     grid_cell_min_inside: float | None
     """The smallest share of a grid cell's PLANAR area (in the grid's own metric CRS)
     that must lie inside the study region for the cell to be analysed.
@@ -513,15 +443,8 @@ class MethodologyPolicy:
 _POLICIES: dict[str, MethodologyPolicy] = {
     "legacy_v0": MethodologyPolicy(
         version="legacy_v0",
-        connector_charging=False,
-        offset_unit_scaling=False,
-        max_snap_m=None,
-        component_min_nodes=None,
-        edge_intersection_truncation=False,
         dedup_junctions=False,
-        gtfs_coverage_gate=None,
         entrance_first=False,
-        all_origin_grid=False,
         open_space_entry_interval_m=20.0,
         open_space_network_gate_m=30.0,
         population_border_cells="share",
@@ -535,73 +458,12 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         origin_integer_offsets=False,
         origin_open_space_surface="public",
         snap_to_self_loops=False,
-        destination_leg_cap_m=None,
+        destination_leg_capped=False,
         destination_osm_model="ghsci",
         large_open_space_strict=False,
         gtfs_headway_model="gtfs_kit",
-        gtfs_interpolate_stop_times=False,
-        gtfs_extended_route_types="as_is",
         gtfs_default_time_window=None,
-        gtfs_coverage_model="stop",
         absent_category_score="zero",
-        grid_access_from_sample_points=False,
-        grid_cell_min_inside=None,
-        regional_mean_missing_cells="leave_out",
-        region_sample_points="inside",
-        region_intersections="inside",
-        region_area="geodesic",
-        cell_area="geodesic",
-        cell_bounds="footprint",
-    ),
-    "v1": MethodologyPolicy(
-        version="v1",
-        connector_charging=True,
-        offset_unit_scaling=True,
-        max_snap_m=500.0,
-        component_min_nodes=20,
-        edge_intersection_truncation=True,
-        dedup_junctions=True,
-        gtfs_coverage_gate=0.8,
-        # OFF, deliberately, though the model is built and tested. The
-        # published method has no entrance concept at all: it samples a park's
-        # perimeter every 20 m and keeps the points within 30 m of a street,
-        # and that 30 m is an allowance for the fact that a road CENTRELINE
-        # never coincides with a park boundary. Inferring entrances from a
-        # strict geometric intersection instead partly detects how the boundary
-        # was digitised: Monaco's large-open-space figure fell 48.8 -> 23.9,
-        # from the median of the published 25-city distribution to its bottom
-        # quartile. Entrance-based access is the better model when you HAVE
-        # entrance data; deriving it from road centrelines is not the same
-        # thing. See docs/architecture/METHODOLOGY_DECISIONS.md.
-        entrance_first=False,
-        all_origin_grid=True,
-        # Unchanged from the published method: v1 changes WHICH boundary points
-        # count as entrances, not how finely the boundary is sampled or how far
-        # a street may be. Moving these at the same time would make the two
-        # effects impossible to separate in the comparison report.
-        open_space_entry_interval_m=20.0,
-        open_space_network_gate_m=30.0,
-        population_border_cells="share",
-        grid_point_ownership="one_owner",
-        population_density_integer=False,
-        network_construction="bidirectional",
-        network_dangle_prune_fraction=None,
-        intersection_candidates="stored_street_count",
-        region_buffer_quad_segs=16,
-        origin_excluded_highways=(),
-        origin_integer_offsets=False,
-        origin_open_space_surface="public",
-        snap_to_self_loops=False,
-        destination_leg_cap_m=None,
-        destination_osm_model="ghsci",
-        large_open_space_strict=False,
-        gtfs_headway_model="gtfs_kit",
-        gtfs_interpolate_stop_times=True,
-        gtfs_extended_route_types="base_mode",
-        gtfs_default_time_window=None,
-        gtfs_coverage_model="reported_service",
-        absent_category_score="zero",
-        grid_access_from_sample_points=False,
         grid_cell_min_inside=None,
         regional_mean_missing_cells="leave_out",
         region_sample_points="inside",
@@ -624,15 +486,8 @@ _POLICIES: dict[str, MethodologyPolicy] = {
     # area of open space, public or not.
     "legacy_v4_16": MethodologyPolicy(
         version="legacy_v4_16",
-        connector_charging=False,
-        offset_unit_scaling=False,
-        max_snap_m=None,
-        component_min_nodes=None,
-        edge_intersection_truncation=False,
         dedup_junctions=True,
-        gtfs_coverage_gate=None,
         entrance_first=False,
-        all_origin_grid=False,
         open_space_entry_interval_m=20.0,
         open_space_network_gate_m=30.0,
         population_border_cells="whole",
@@ -646,16 +501,12 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         origin_integer_offsets=True,
         origin_open_space_surface="all_areas",
         snap_to_self_loops=True,
-        destination_leg_cap_m=500.0,
+        destination_leg_capped=True,
         destination_osm_model="legacy",
         large_open_space_strict=True,
         gtfs_headway_model="legacy",
-        gtfs_interpolate_stop_times=False,
-        gtfs_extended_route_types="as_is",
         gtfs_default_time_window=("07:00:00", "19:00:00"),
-        gtfs_coverage_model="stop",
         absent_category_score="nan",
-        grid_access_from_sample_points=True,
         grid_cell_min_inside=0.1,
         regional_mean_missing_cells="count_weight",
         region_sample_points="analysed_cells",

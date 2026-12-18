@@ -76,14 +76,14 @@ def test_a_planar_methodology_asks_for_the_planar_area() -> None:
     assert params["planar_area"] is True
     assert params["metric_crs"] == "EPSG:5635"
 
-    plain = config.model_copy(update={"methodology": "v1"})
+    plain = config.model_copy(update={"methodology": "legacy_v0"})
     assert "planar_area" not in loader_settings_identities(plain)["custom_areas"]
 
 
 def test_overlap_widths_are_measured_in_the_projects_metric_crs() -> None:
     """Under every methodology, as the preview measures them."""
     config = _with_areas().model_copy(  # type: ignore[attr-defined]
-        update={"methodology": "v1", "metric_crs": CRSReference(id="EPSG:5635")}
+        update={"methodology": "legacy_v0", "metric_crs": CRSReference(id="EPSG:5635")}
     )
     assert loader_settings_identities(config)["custom_areas"]["metric_crs"] == (
         "EPSG:5635"

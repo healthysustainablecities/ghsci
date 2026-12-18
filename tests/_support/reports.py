@@ -199,7 +199,6 @@ def las_palmas_about(**overrides: Any) -> ReportAbout:
         timetables=ReportTimetables(start="07:00", end="19:00", days=[0, 1, 2, 3, 4]),
         population="Global Human Settlement Population (GHS-POP) 2023A, 2025",
         grain_m=100.0,
-        coverage_gate=None,
         credits=project_credits(
             [row("osm"), row("population"), row("gtfs")],
             population={

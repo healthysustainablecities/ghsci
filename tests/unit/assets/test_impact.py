@@ -3,8 +3,9 @@
 The property, over drawn pairs of settings that differ in one section: every
 loader a run would key differently (its params as the reuse key takes them, or
 what names its source) and every indicator whose effective params or travel
-mode moved is listed ``will_update``; everything downstream of those is listed;
-and a node that is neither is not listed at all. Then the cases a user meets.
+mode moved is listed ``will_update``; everything downstream of those is
+listed, and so is whatever read a loader the draft takes away (its run key
+hashes its upstreams); and a node that is none of these is not listed at all. Then the cases a user meets.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from hypothesis import assume, given
+from hypothesis import assume, example, given
 
 from ghsci.assets.graph import REPORT, indicator_node, loader_node, project_graph
 from ghsci.assets.impact import Built, impact
@@ -23,12 +24,17 @@ from ghsci.settings import (
     RegionFromBounds,
     SourceSelection,
 )
+from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.settings.indicators import IndicatorSettings
 from ghsci.settings.urban_heat import UrbanHeatConfig
 from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.testing import make_population_source, make_project_config
-from tests.unit.test_phase_fingerprints_follow_node_identities import _pairs, _run_keys
+from tests.unit.test_phase_fingerprints_follow_node_identities import (
+    _BASE,
+    _pairs,
+    _run_keys,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -50,7 +56,32 @@ def _listed(result: dict[str, list[Any]]) -> dict[str, Any]:
     return {a.node: a for items in result.values() for a in items}
 
 
+def _loaders_reading(roles: set[str]) -> set[str]:
+    """Every loader that reads one of ``roles``, transitively, by the upstreams
+    the loaders declare (required or optional)."""
+    from ghsci.loaders import loader_registry
+
+    reads = {
+        spec.integration_role: {*spec.upstream_loaders, *spec.optional_upstream_loaders}
+        for _, spec in loader_registry.all_specs()
+    }
+    found: set[str] = set()
+    frontier = set(roles)
+    while frontier:
+        new = {r for r, ups in reads.items() if ups & frontier} - found
+        found |= new
+        frontier = new
+    return found
+
+
 @given(_pairs())
+# Custom areas taken away: the greenness loader read them, so it is listed.
+@example(
+    (
+        _BASE.model_copy(update={"custom_areas": CustomAreasConfig(path="/a.gpkg")}),
+        _BASE,
+    )
+)
 def test_the_preview_lists_exactly_what_a_run_would_redo(
     pair: tuple[ProjectConfig, ProjectConfig],
 ) -> None:
@@ -76,6 +107,9 @@ def test_the_preview_lists_exactly_what_a_run_would_redo(
     for node in redo & set(graph.parents):
         assert listed[node].status == "will_update", node
     downstream = graph.descendants(redo)
+    readers = _loaders_reading(before_keys.keys() - after_keys.keys())
+    downstream |= graph.descendants(loader_node(r) for r in readers)
+    downstream |= {loader_node(r) for r in readers} & set(graph.parents)
     assert downstream <= set(listed)
     report_moved = (
         listed.get(REPORT) is not None and listed[REPORT].status == "will_update"
@@ -137,8 +171,7 @@ def test_green_space_reaches_the_indicators_that_read_its_observations() -> None
     moved = _listed(impact(stricter, _built(built), code_version="v1"))
     assert moved[loader_node("greenness")].status == "will_update"
     readers = {n for n in moved if n.startswith("indicator:")}
-    # + the green space's walking distance per grid cell.
-    assert len(readers) == 9
+    assert len(readers) == 8
     assert {moved[n].status for n in readers} == {"will_check"}
 
 

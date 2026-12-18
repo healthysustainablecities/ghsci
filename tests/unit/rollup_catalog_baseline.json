@@ -1260,521 +1260,6 @@
       "value_type": "numeric",
       "version": "1"
     },
-    "grid_distance_bar_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "access",
-      "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Walking distance to the nearest bar",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          }
-        },
-        "title": "GridDistanceParams",
-        "type": "object"
-      },
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "grid_distance_cafe_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "access",
-      "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Walking distance to the nearest cafe",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          }
-        },
-        "title": "GridDistanceParams",
-        "type": "object"
-      },
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "grid_distance_convenience_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "access",
-      "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Walking distance to the nearest convenience store",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          }
-        },
-        "title": "GridDistanceParams",
-        "type": "object"
-      },
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "grid_distance_fast_food_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "access",
-      "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Walking distance to the nearest fast food outlet",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          }
-        },
-        "title": "GridDistanceParams",
-        "type": "object"
-      },
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "grid_distance_food_court_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "access",
-      "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Walking distance to the nearest food court",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          }
-        },
-        "title": "GridDistanceParams",
-        "type": "object"
-      },
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "grid_distance_fresh_food_market_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "access",
-      "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Walking distance to the nearest fresh food market",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          }
-        },
-        "title": "GridDistanceParams",
-        "type": "object"
-      },
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "grid_distance_large_public_green_space_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "access",
-      "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Walking distance to the nearest large public green space (>=1 ha, NDVI >=0.2)",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          }
-        },
-        "title": "GridDistanceParams",
-        "type": "object"
-      },
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "grid_distance_pt_any_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "access",
-      "computation_kind": "composite",
-      "description": "Per-cell minimum of the OSM and GTFS public-transport walking distances (grid_distance_pt_osm_any_m, grid_distance_pt_gtfs_any_m). A source with no value counts as unreachable; no value only where neither has one. Projects without GTFS use OSM alone.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Walking distance to the nearest public transport stop (any source)",
-      "parameters_json": {},
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "grid_distance_pt_gtfs_any_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "access",
-      "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Walking distance to the nearest transit stop (GTFS)",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          }
-        },
-        "title": "GridDistanceParams",
-        "type": "object"
-      },
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "grid_distance_pt_gtfs_freq_20_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "access",
-      "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Walking distance to the nearest transit stop (GTFS, headway <=20min)",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          }
-        },
-        "title": "GridDistanceParams",
-        "type": "object"
-      },
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "grid_distance_pt_gtfs_freq_30_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "access",
-      "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Walking distance to the nearest transit stop (GTFS, headway <=30min)",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          }
-        },
-        "title": "GridDistanceParams",
-        "type": "object"
-      },
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "grid_distance_pt_osm_any_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "access",
-      "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Walking distance to the nearest public transport (OSM)",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          }
-        },
-        "title": "GridDistanceParams",
-        "type": "object"
-      },
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "grid_distance_pub_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "access",
-      "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Walking distance to the nearest pub",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          }
-        },
-        "title": "GridDistanceParams",
-        "type": "object"
-      },
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "grid_distance_public_open_space_any_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "access",
-      "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Walking distance to the nearest public open space (any size)",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          }
-        },
-        "title": "GridDistanceParams",
-        "type": "object"
-      },
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "grid_distance_public_open_space_large_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "access",
-      "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Walking distance to the nearest public open space (>=1.5 ha)",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          }
-        },
-        "title": "GridDistanceParams",
-        "type": "object"
-      },
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "grid_distance_restaurant_m": {
-      "aggregation_method": "mean",
-      "applies_to": [],
-      "category": "access",
-      "computation_kind": "direct",
-      "description": "Per-cell walking distance in metres from one representative street-access point (point_on_surface of cell \u2229 analysis region) to the nearest destination, over the pedestrian network routed by the project's methodology. The same search the grid access score cuts at its threshold. Always the representative point, under every methodology. No value where the network search reaches no destination within the horizon (accessibility_distance_m), where no destination exists, or where the origin could not join the network \u2014 never a zero. A reached value can exceed the horizon by the origin's connector and edge leg.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Walking distance to the nearest restaurant",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "The walking distance per grid cell (``grid_distance_<key>_m``): only the\nsearch horizon. A cell whose network search reaches no destination within it has\nno value, never a zero; a reached value can exceed it by the origin's connector\nand edge leg. The horizon is the largest threshold a view can ask for. An override of the\ngrid score's horizon is seeded here (``indicators.config``), so the score and\nthe distance share one search.",
-        "properties": {
-          "accessibility_distance_m": {
-            "default": 1500.0,
-            "exclusiveMinimum": 0,
-            "title": "Accessibility Distance M",
-            "type": "number"
-          }
-        },
-        "title": "GridDistanceParams",
-        "type": "object"
-      },
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "m",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
     "grid_green_cover_pct": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -2180,7 +1665,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2191,7 +1676,7 @@
         "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across stored results, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -2232,7 +1717,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2243,7 +1728,7 @@
         "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across stored results, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -2284,7 +1769,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2295,7 +1780,7 @@
         "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across stored results, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -2336,7 +1821,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2347,7 +1832,7 @@
         "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across stored results, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -2388,7 +1873,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2399,7 +1884,7 @@
         "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across stored results, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -2440,7 +1925,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2451,7 +1936,7 @@
         "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across stored results, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -2492,7 +1977,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2503,7 +1988,7 @@
         "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across stored results, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -2544,7 +2029,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-cell maximum of the OSM and GTFS public-transport access scores (same 0\u2013100 score scale as its inputs; see their descriptions for the binary/soft-threshold semantics). Projects without GTFS use OSM alone. Where a cell's value is a mean over its sample points (methodology v1 and legacy_v4_16) it is the mean of each point's maximum of the two, not the maximum of the two means.",
+      "description": "100 \u00d7 the mean, over the sample points in the cell, of each point's public-transport access score (the better of its OSM and GTFS scores; projects without GTFS use OSM alone), over the cells that hold one. The mean of each point's maximum of the two, not the maximum of the two cell means.",
       "materializations_json": {
         "kinds": []
       },
@@ -2564,7 +2049,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2575,7 +2060,7 @@
         "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across stored results, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -2616,7 +2101,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2627,7 +2112,7 @@
         "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across stored results, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -2668,7 +2153,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2679,7 +2164,7 @@
         "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across stored results, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -2720,7 +2205,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2731,7 +2216,7 @@
         "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across stored results, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -2772,7 +2257,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2783,7 +2268,7 @@
         "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across stored results, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -2824,7 +2309,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2835,7 +2320,7 @@
         "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across stored results, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -2876,7 +2361,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2887,7 +2372,7 @@
         "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across stored results, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -2928,7 +2413,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
+      "description": "Per-cell access score: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one (legacy GHSCI's grid aggregation); a cell without a sample point has no value. Binary scoring (the published GHSCI method, default) scores a point 1 within 500 m, else 0; soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous. The population share lives in the regional pop_pct_* twin. A category no sample point reaches scores 0 everywhere, or has no value where the methodology's absent_category_score is 'nan' (legacy_v4_16).",
       "materializations_json": {
         "kinds": []
       },
@@ -2939,7 +2424,7 @@
         "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across stored results, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -4664,7 +4149,7 @@
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -4706,7 +4191,7 @@
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -4748,7 +4233,7 @@
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -4790,7 +4275,7 @@
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -4832,7 +4317,7 @@
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -4874,7 +4359,7 @@
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -4916,7 +4401,7 @@
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -4958,7 +4443,7 @@
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -5000,7 +4485,7 @@
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -5042,7 +4527,7 @@
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -5084,7 +4569,7 @@
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -5126,7 +4611,7 @@
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -5168,7 +4653,7 @@
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -5210,7 +4695,7 @@
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -5252,7 +4737,7 @@
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
         "properties": {
           "accessibility_distance_m": {
-            "default": 1500.0,
+            "default": 2000.0,
             "exclusiveMinimum": 0,
             "title": "Accessibility Distance M",
             "type": "number"
@@ -6261,20 +5746,6 @@
         "weight": null
       }
     ],
-    "grid_distance_pt_any_m": [
-      {
-        "dependency_role": "gtfs",
-        "depends_on_slug": "grid_distance_pt_gtfs_any_m",
-        "metadata_json": {},
-        "weight": null
-      },
-      {
-        "dependency_role": "osm",
-        "depends_on_slug": "grid_distance_pt_osm_any_m",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
     "grid_intersections_per_sqkm": [
       {
         "dependency_role": "area",
@@ -6384,18 +5855,6 @@
       }
     ],
     "pct_access_500m_pt_any_score": [
-      {
-        "dependency_role": "gtfs",
-        "depends_on_slug": "pct_access_500m_pt_gtfs_any_score",
-        "metadata_json": {},
-        "weight": null
-      },
-      {
-        "dependency_role": "osm",
-        "depends_on_slug": "pct_access_500m_pt_osm_any_score",
-        "metadata_json": {},
-        "weight": null
-      },
       {
         "dependency_role": "sp_pt_any",
         "depends_on_slug": "sp_access_pt_any_score",
@@ -10273,794 +9732,6 @@
         "required": true
       }
     ],
-    "grid_distance_bar_m": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "poi",
-        "filters_json": {},
-        "input_alias": "destinations",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "grid_cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
-        "filters_json": {},
-        "input_alias": "regions",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "grid_distance_cafe_m": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "poi",
-        "filters_json": {},
-        "input_alias": "destinations",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "grid_cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
-        "filters_json": {},
-        "input_alias": "regions",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "grid_distance_convenience_m": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "poi",
-        "filters_json": {},
-        "input_alias": "destinations",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "grid_cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
-        "filters_json": {},
-        "input_alias": "regions",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "grid_distance_fast_food_m": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "poi",
-        "filters_json": {},
-        "input_alias": "destinations",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "grid_cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
-        "filters_json": {},
-        "input_alias": "regions",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "grid_distance_food_court_m": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "poi",
-        "filters_json": {},
-        "input_alias": "destinations",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "grid_cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
-        "filters_json": {},
-        "input_alias": "regions",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "grid_distance_fresh_food_market_m": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "poi",
-        "filters_json": {},
-        "input_alias": "destinations",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "grid_cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
-        "filters_json": {},
-        "input_alias": "regions",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "grid_distance_large_public_green_space_m": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "open_space",
-        "filters_json": {},
-        "input_alias": "destination_flags",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "ndvi_green",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "open_space",
-        "filters_json": {},
-        "input_alias": "destinations",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "grid_cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
-        "filters_json": {},
-        "input_alias": "regions",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "grid_distance_pt_any_m": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "grid_distance_pt_gtfs_any_m",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "gtfs",
-        "input_kind": "indicator_result",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": false
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "grid_distance_pt_osm_any_m",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "osm",
-        "input_kind": "indicator_result",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "grid_distance_pt_gtfs_any_m": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "pt_stop",
-        "filters_json": {},
-        "input_alias": "destinations",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "grid_cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
-        "filters_json": {},
-        "input_alias": "regions",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "grid_distance_pt_gtfs_freq_20_m": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "pt_stop",
-        "filters_json": {},
-        "input_alias": "destinations",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "grid_cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
-        "filters_json": {},
-        "input_alias": "regions",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "grid_distance_pt_gtfs_freq_30_m": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "pt_stop",
-        "filters_json": {},
-        "input_alias": "destinations",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "grid_cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
-        "filters_json": {},
-        "input_alias": "regions",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "grid_distance_pt_osm_any_m": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "poi",
-        "filters_json": {},
-        "input_alias": "destinations",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "grid_cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
-        "filters_json": {},
-        "input_alias": "regions",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "grid_distance_pub_m": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "poi",
-        "filters_json": {},
-        "input_alias": "destinations",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "grid_cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
-        "filters_json": {},
-        "input_alias": "regions",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "grid_distance_public_open_space_any_m": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "open_space",
-        "filters_json": {},
-        "input_alias": "destinations",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "grid_cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
-        "filters_json": {},
-        "input_alias": "regions",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "grid_distance_public_open_space_large_m": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "open_space",
-        "filters_json": {},
-        "input_alias": "destinations",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "grid_cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
-        "filters_json": {},
-        "input_alias": "regions",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "grid_distance_restaurant_m": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "poi",
-        "filters_json": {},
-        "input_alias": "destinations",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "grid_cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
-        "filters_json": {},
-        "input_alias": "regions",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
     "grid_green_cover_pct": [
       {
         "asset_role": null,
@@ -11458,13 +10129,15 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
+        "feature_type_slug": "sample_point",
         "filters_json": {},
-        "input_alias": "regions",
+        "input_alias": "sample_point_cells",
         "input_kind": "feature",
-        "metadata_json": {},
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
         "observation_attribute_key": null,
-        "required": true
+        "required": false
       },
       {
         "asset_role": null,
@@ -11520,13 +10193,15 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
+        "feature_type_slug": "sample_point",
         "filters_json": {},
-        "input_alias": "regions",
+        "input_alias": "sample_point_cells",
         "input_kind": "feature",
-        "metadata_json": {},
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
         "observation_attribute_key": null,
-        "required": true
+        "required": false
       },
       {
         "asset_role": null,
@@ -11582,13 +10257,15 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
+        "feature_type_slug": "sample_point",
         "filters_json": {},
-        "input_alias": "regions",
+        "input_alias": "sample_point_cells",
         "input_kind": "feature",
-        "metadata_json": {},
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
         "observation_attribute_key": null,
-        "required": true
+        "required": false
       },
       {
         "asset_role": null,
@@ -11644,13 +10321,15 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
+        "feature_type_slug": "sample_point",
         "filters_json": {},
-        "input_alias": "regions",
+        "input_alias": "sample_point_cells",
         "input_kind": "feature",
-        "metadata_json": {},
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
         "observation_attribute_key": null,
-        "required": true
+        "required": false
       },
       {
         "asset_role": null,
@@ -11706,13 +10385,15 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
+        "feature_type_slug": "sample_point",
         "filters_json": {},
-        "input_alias": "regions",
+        "input_alias": "sample_point_cells",
         "input_kind": "feature",
-        "metadata_json": {},
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
         "observation_attribute_key": null,
-        "required": true
+        "required": false
       },
       {
         "asset_role": null,
@@ -11768,13 +10449,15 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
+        "feature_type_slug": "sample_point",
         "filters_json": {},
-        "input_alias": "regions",
+        "input_alias": "sample_point_cells",
         "input_kind": "feature",
-        "metadata_json": {},
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
         "observation_attribute_key": null,
-        "required": true
+        "required": false
       },
       {
         "asset_role": null,
@@ -11842,13 +10525,15 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
+        "feature_type_slug": "sample_point",
         "filters_json": {},
-        "input_alias": "regions",
+        "input_alias": "sample_point_cells",
         "input_kind": "feature",
-        "metadata_json": {},
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
         "observation_attribute_key": null,
-        "required": true
+        "required": false
       },
       {
         "asset_role": null,
@@ -11867,30 +10552,6 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": "pct_access_500m_pt_gtfs_any_score",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "gtfs",
-        "input_kind": "indicator_result",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": false
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "pct_access_500m_pt_osm_any_score",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "osm",
-        "input_kind": "indicator_result",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
         "dependency_indicator_slug": "sp_access_pt_any_score",
         "feature_type_slug": null,
         "filters_json": {},
@@ -11900,7 +10561,7 @@
           "grouped_by": "grid_cell"
         },
         "observation_attribute_key": null,
-        "required": false
+        "required": true
       }
     ],
     "pct_access_500m_pt_gtfs_any_score": [
@@ -11944,13 +10605,15 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
+        "feature_type_slug": "sample_point",
         "filters_json": {},
-        "input_alias": "regions",
+        "input_alias": "sample_point_cells",
         "input_kind": "feature",
-        "metadata_json": {},
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
         "observation_attribute_key": null,
-        "required": true
+        "required": false
       },
       {
         "asset_role": null,
@@ -12006,13 +10669,15 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
+        "feature_type_slug": "sample_point",
         "filters_json": {},
-        "input_alias": "regions",
+        "input_alias": "sample_point_cells",
         "input_kind": "feature",
-        "metadata_json": {},
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
         "observation_attribute_key": null,
-        "required": true
+        "required": false
       },
       {
         "asset_role": null,
@@ -12068,13 +10733,15 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
+        "feature_type_slug": "sample_point",
         "filters_json": {},
-        "input_alias": "regions",
+        "input_alias": "sample_point_cells",
         "input_kind": "feature",
-        "metadata_json": {},
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
         "observation_attribute_key": null,
-        "required": true
+        "required": false
       },
       {
         "asset_role": null,
@@ -12130,13 +10797,15 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
+        "feature_type_slug": "sample_point",
         "filters_json": {},
-        "input_alias": "regions",
+        "input_alias": "sample_point_cells",
         "input_kind": "feature",
-        "metadata_json": {},
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
         "observation_attribute_key": null,
-        "required": true
+        "required": false
       },
       {
         "asset_role": null,
@@ -12192,13 +10861,15 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
+        "feature_type_slug": "sample_point",
         "filters_json": {},
-        "input_alias": "regions",
+        "input_alias": "sample_point_cells",
         "input_kind": "feature",
-        "metadata_json": {},
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
         "observation_attribute_key": null,
-        "required": true
+        "required": false
       },
       {
         "asset_role": null,
@@ -12254,13 +10925,15 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
+        "feature_type_slug": "sample_point",
         "filters_json": {},
-        "input_alias": "regions",
+        "input_alias": "sample_point_cells",
         "input_kind": "feature",
-        "metadata_json": {},
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
         "observation_attribute_key": null,
-        "required": true
+        "required": false
       },
       {
         "asset_role": null,
@@ -12316,13 +10989,15 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
+        "feature_type_slug": "sample_point",
         "filters_json": {},
-        "input_alias": "regions",
+        "input_alias": "sample_point_cells",
         "input_kind": "feature",
-        "metadata_json": {},
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
         "observation_attribute_key": null,
-        "required": true
+        "required": false
       },
       {
         "asset_role": null,
@@ -12378,13 +11053,15 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": null,
-        "feature_type_slug": "region",
+        "feature_type_slug": "sample_point",
         "filters_json": {},
-        "input_alias": "regions",
+        "input_alias": "sample_point_cells",
         "input_kind": "feature",
-        "metadata_json": {},
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
         "observation_attribute_key": null,
-        "required": true
+        "required": false
       },
       {
         "asset_role": null,

@@ -15,8 +15,8 @@ cache's identity; it must also be the one the row-by-row digest gives.
 
 Each methodology runs the whole project twice: minutes and about 2 GB apiece.
 A push that reaches the computation runs the default methodology's (``pipeline``,
-scripts/ci_changes.py); the other two are ``slow`` as well, so they run nightly,
-not three at once beside every other job's tests on the shared CI host.
+scripts/ci_changes.py); the other is ``slow`` as well, so it runs nightly, not
+beside every other job's tests on the shared CI host.
 """
 
 from __future__ import annotations
@@ -220,7 +220,6 @@ def _results(data: Path) -> tuple[dict[tuple[Any, ...], tuple[Any, ...]], Any]:
     [
         "legacy_v0",  # the default
         pytest.param("legacy_v4_16", marks=pytest.mark.slow),
-        pytest.param("v1", marks=pytest.mark.slow),
     ],
 )
 def test_every_value_is_the_same_on_the_routing_layout(

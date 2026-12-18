@@ -134,7 +134,7 @@ class ProjectConfig(BaseModel):
     ``sources.network_overrides``. Omitted = ``ghsci_pedestrian`` defaults
     (the published GHSCI pedestrian network)."""
 
-    methodology: Literal["legacy_v0", "v1", "legacy_v4_16"] = "legacy_v0"
+    methodology: Literal["legacy_v0", "legacy_v4_16"] = "legacy_v0"
     """Science-methodology version for every derived layer and indicator.
     ``legacy_v0`` (default) is the GHSCI method, ghsci's pre-review pipeline:
     every grid value counts toward a boundary by the share of the cell inside
@@ -159,11 +159,6 @@ class ProjectConfig(BaseModel):
     category no sample point reaches, and a grid cell's access is the mean of
     its sample points' scores, all as in legacy. Its custom areas do not add
     up to the region.
-    ``v1`` switches on the
-    reviewed corrections (symmetric charged connectors with a snap cap, offset
-    unit scaling, small-component retention, edge-intersection AOI truncation,
-    junction dedup, GTFS service-coverage gating, all-origins grid support; the
-    entrance-first open-space model is built and tested but off in every version).
     Changing it mints NEW indicator result
     sets — every version but ``legacy_v0`` is stamped into ``parameters_json``
     — so the versions' results coexist and old ones are superseded, never

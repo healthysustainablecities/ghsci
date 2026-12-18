@@ -1,26 +1,22 @@
 """Tier 1 — the review of 2026-10-15, items 1, 5 and 6, on real gtfs-kit zips.
 
-1. v1's coverage gate counts the days a stop has a departure INSIDE the window
+1. A stop's service coverage counts the days a stop has a departure INSIDE the window
    (TCQSM: frequency is service within the period), not any departure.
 6. The share is taken over the requested dates inside the feed's calendar:
    dates past it are absence of data, not of service.
 5. A stop whose times are all blank (allowed between timepoints) is counted and
-   said, and v1 interpolates it.
+   said, and interpolated when the project asks.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
 import pytest
 import shapely.geometry as sg
 
-from ghsci.indicators.builtins.accessibility import _matches_predicate
-from ghsci.indicators.builtins.destinations import ROUTED
-from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins.gtfs import GtfsLoader, GtfsLoaderParams
 from tests.unit.test_gtfs_legacy_corrected import _feed, _line, _zipped
 
@@ -52,7 +48,7 @@ def _records(path: Path, **params: Any) -> dict[str, Any]:
     }
 
 
-def test_v1_coverage_counts_only_days_with_service_in_the_window(
+def test_coverage_counts_only_days_with_service_in_the_window(
     tmp_path: Path,
 ) -> None:
     """Every weekday at 12:00 and 13:00 (outside 07:00-10:00), and on Monday only
@@ -70,17 +66,8 @@ def test_v1_coverage_counts_only_days_with_service_in_the_window(
     assert stop.headway_min == 10.0
     assert stop.service_coverage == pytest.approx(0.2)
 
-    frequent = next(d for d in ROUTED if d.predicate_kind == "headway_le")
-    feat = SimpleNamespace(
-        attributes_json={
-            "headway_min": stop.headway_min,
-            "service_coverage": stop.service_coverage,
-        }
-    )
-    assert _matches_predicate(feat, frequent, resolve_methodology("v1")) is False
 
-
-def test_v1_coverage_leaves_out_dates_past_the_feeds_calendar(tmp_path: Path) -> None:
+def test_coverage_leaves_out_dates_past_the_feeds_calendar(tmp_path: Path) -> None:
     """The feed ends on Wednesday 7 January; Monday to Wednesday are all served in
     the window, so the stop is covered, not three days in five."""
     trips, times = _line(

@@ -34,13 +34,14 @@ class DistanceProducerParams(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    accessibility_distance_m: PositiveFloat = 1500.0
-    """Maximum search radius for nearest-destination queries, in metres, bounding
-    the walk to a destination's door as a whole (ghsci's own search; legacy GHSCI's
-    ``accessibility_distance`` is 500 and bounds the network leg alone). The Family-1
-    scorers apply their own threshold (``AccessScoreParams.threshold_m``) on top; this
-    only bounds Dijkstra expansion. Under ``legacy_v4_16`` the methodology's
-    ``destination_leg_cap_m`` replaces it."""
+    accessibility_distance_m: PositiveFloat = 2000.0
+    """Maximum search radius for nearest-destination queries, in metres: the
+    project search limit (``access_scores.search_limit_m``, seeded here). ghsci's own
+    search bounds the walk to a destination's door as a whole. Under
+    ``legacy_v4_16`` (``destination_leg_capped``) it bounds the network leg alone,
+    as legacy GHSCI's ``accessibility_distance`` does. The Family-1 scorers apply
+    their own threshold (``AccessScoreParams.threshold_m``) on top; this only bounds
+    Dijkstra expansion."""
 
     sample_point_snap: Literal["nearest_node", "two_node_interpolation"] = (
         "two_node_interpolation"

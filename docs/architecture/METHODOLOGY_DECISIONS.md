@@ -144,8 +144,8 @@ default population product, which it reads with no resampling at all.
 | `pop_nh_pop_density` | 14,280 | 11,760 | −18% |
 | `region_population` | 32,972 | 31,984 | −3.0% |
 
-The grain moves walkability further than the entire v0→v1 methodology overhaul
-does. This matches the literature's finding that the distance threshold and the
+The grain moved walkability further than a whole methodology overhaul (a reviewed
+method, removed in December 2026) did. This matches the literature's finding that the distance threshold and the
 transport mode matter more to an accessibility answer than the choice of
 destination model.
 
@@ -214,14 +214,14 @@ walking.
 ## 5. Sample points are a support, not a population
 
 **What we do.** Street sample points at a fixed interval are the origin support
-for the walkability chain; under v1 `dedup_junctions` collapses coincident
-points at junctions.
+for the walkability chain; under `legacy_v4_16` `dedup_junctions` collapses
+coincident points at junctions.
 
 **Why.** The support should sample routable street length evenly. Coincident
 junction points overweight junctions.
 
-**Evidence.** Monaco: `urban_sample_point_count` 6,575 → 4,593 (−30 %) under
-v1. That is a change to the *support*, not to anyone's access, and it is why
+**Evidence.** Monaco: `urban_sample_point_count` 6,575 → 4,593 (−30 %) with
+junction dedup on. That is a change to the *support*, not to anyone's access, and it is why
 that indicator moving is not evidence of a science regression.
 
 **Consequence.** Sample-point counts are not comparable across methodology
@@ -250,11 +250,12 @@ support by construction, so a positive `pop_walkability` says the populated
 parts score above the support's mean — and shifting the support shifts that
 reading directly.
 
-**Evidence.** v0 against v1 across the nine-city corpus, with the open-space
+**Evidence.** `legacy_v0` against a reviewed method (removed in December 2026, with
+component retention and junction dedup) across the nine-city corpus, with the open-space
 model held at the published one so it cannot confound. **In index units, not
 percentages** — see below for why that distinction is the whole point:
 
-| city | v0 | v1 | shift |
+| city | legacy_v0 | reviewed | shift |
 |---|---|---|---|
 | ljubljana | 0.860 | 1.058 | +0.198 |
 | vaduz | 0.626 | 0.820 | +0.194 |
@@ -300,7 +301,7 @@ live at sample-point grain, so this needed a run that kept the sample-point
 values (then a research switch that stored them as rows; since 2026-12-17 every
 run writes them to the snapshot's `sample_point_results.parquet`). The reconstruction was checked against the
 stored figure before anything was read into it: **+0.6260 against a stored
-0.626 (v0), +0.8198 against 0.8198 (v1)** — exact in both arms.
+0.626 (legacy_v0), +0.8198 against 0.8198 (reviewed)** — exact in both arms.
 
 | component | pop-weighted mean | mu (the yardstick) | sigma | term |
 |---|---|---|---|---|
@@ -319,8 +320,8 @@ grew 88.8 → 127.0 (+43 %) while sigma grew only +13 %.
 
 **The city did not become more walkable. The reference distribution moved.**
 
-`mu` fell because the support's *composition* changed, and both v1 network
-changes push the same way: junction dedup removes points clustered at
+`mu` fell because the support's *composition* changed, and both of the reviewed
+method's network changes push the same way: junction dedup removes points clustered at
 intersections (dense, high-intersection places) and component retention adds
 peripheral segments from small components (sparse places). Both drag `mu` down;
 retention also widens `sigma` by 13–15 % on the densities. Note this refines
@@ -334,11 +335,11 @@ All three components contribute almost equally (+0.064, +0.057, +0.073) — the
 signature of a support-wide effect rather than anything specific to one input.
 
 **What this settles.** Walkability's scale is defined by whatever the support
-happens to be, so **a v0 figure and a v1 figure are not comparable even though
+happens to be, so **figures from two methodologies are not comparable even though
 both publish under the same slug**. Vaduz is the worked example: a reader
 comparing the two would see a 31 % improvement in a city where all three
 underlying measures got slightly worse. That is a property of a within-city
-z-score, not a defect v1 introduced — but v1 is what makes it visible.
+z-score, not a defect the reviewed method introduced — but it is what made it visible.
 
 **What would change our mind.** The decomposition raises this from a caveat to
 something worth fixing. Two options:
@@ -349,7 +350,7 @@ something worth fixing. Two options:
    thing across versions and across cities. It also changes what the index *is*
    — a position against 25 reference cities rather than against this city — and
    the bundled mean/sd were computed under the legacy method, so they would need
-   recomputing before they could carry a v1 run.
+   recomputing before they could carry a run under another method.
 2. **Say so at the point of publication.** State wherever walkability is shown
    that its scale is city- and support-relative and that values from different
    methodology versions cannot be compared. Cheap, honest, and it does not
@@ -424,14 +425,14 @@ region's boundary cuts by the share of its people inside the region (its
 `analysis_region_overlap_fraction`). The methodology version `legacy_v4_16`, which
 reproduces legacy GHSCI (global-indicators 4.16), counts every cell that touches the
 region with all its people instead: the policy field `population_border_cells`,
-`"share"` in `legacy_v0` and `v1`, `"whole"` in `legacy_v4_16`. That version also
+`"share"` in `legacy_v0`, `"whole"` in `legacy_v4_16`. That version also
 reports the density as a whole number (`population_density_integer`), because legacy
 stores "Population per sqkm" in an integer column; that is a storage artefact, kept
 only so the figures match.
 
 How a point on the edge of two grid cells is counted is a separate field,
 `grid_point_ownership` ([ADR 0021](../adr/0021-one-cell-transfer-rule.md)): `one_owner` in
-`legacy_v0` and `v1` (one cell, by the seeded draw), `legacy_predicates` in
+`legacy_v0` (one cell, by the seeded draw), `legacy_predicates` in
 `legacy_v4_16` (`ST_Intersects` for destinations, `ST_Contains` for intersections). It
 used to follow `population_border_cells`; a custom area's point counts follow the file
 instead (`_area_point_counts`).
@@ -482,7 +483,7 @@ Standard). Existing projects keep the method they had.
 default) to get the area that data is collected from, and draws the buffer's rounded
 corners with 16 segments per quarter circle, shapely's default. The methodology version
 `legacy_v4_16` draws them with 8: the policy field `region_buffer_quad_segs` is 16 in
-`legacy_v0` and `v1`, 8 in `legacy_v4_16`. The resolver hands the loader
+`legacy_v0`, 8 in `legacy_v4_16`. The resolver hands the loader
 `buffer_quad_segs: 8` only then, so no other project's loader parameters or fingerprint
 move. (Like any edit to loader code, this one changes the loader code identity that
 every ingestion key includes, so each project's loaders re-ingest once after the
@@ -529,7 +530,7 @@ before and after the change (`harness/s1_3b_pr1_buffer.py` in the parity workspa
 rule; the default of 16 stays either way.
 
 *Revisited 2026-10-08.* `legacy_v4_16` is now the project default, so a new project draws
-8 segments. `legacy_v0` and `v1` keep 16.
+8 segments. `legacy_v0` keep 16.
 
 *Revisited 2026-11-08.* `legacy_v0` is the project default again (ADR 0021), so a new
 project draws 16 segments; `legacy_v4_16` keeps 8.
@@ -547,7 +548,7 @@ otherwise:
 The grid carries the method, under Settings › Aggregation: Standard (legacy GHSCI's
 grid) runs `legacy_v4_16`, Custom (the canonical grid) and any other grid the GHSCI
 method (`legacy_v0`), so the exact count is one
-choice away; a project on `v1` keeps it on every grid. The map projection is set under
+choice away. The map projection is set under
 Settings › Region, and Settings › General › Restore default settings puts every option
 back to the defaults, which reproduce legacy. (Until 2026-10-08 the method was its own
 choice under Settings › General and moved the grid with it; one choice now does both.
@@ -589,8 +590,7 @@ study projection EPSG:5635 (the GHS-POP tile uploaded, and GHS-POP downloaded by
 - the GHSCI method on the canonical grid gives 375,997.862 people (−0.854%).
 
 **What would change our mind.** A project mix that needs comparability across cities and
-years, or exact counts, more than continuity with legacy figures; or a reviewed method
-(`v1`) validated against the legacy series, which would become the default in its turn.
+years, or exact counts, more than continuity with legacy figures; or a reviewed method validated against the legacy series, which would become the default in its turn.
 
 *Revisited 2026-11-08.* The first of these happened: custom areas (ADR 0020) need the
 areas of a file that tiles the region to add up to it, and under legacy GHSCI 4.16 they
@@ -622,8 +622,7 @@ GHSCI did (`_03_create_network_resources.py`) instead: OSMnx reads the streets a
 directed graph that respects one-way streets and roundabouts, networkx's
 `to_undirected()` folds it into one edge per street, and one pass drops the dead-end
 edges shorter than half the sample-point interval (15 m at the default 30 m). Two policy
-fields carry it: `network_construction` is `"bidirectional"` in `legacy_v0` and `v1` and
-`"legacy_directed_fold"` in `legacy_v4_16`, and `network_dangle_prune_fraction` is `None`
+fields carry it: `network_construction` is `"bidirectional"` in `legacy_v0` and `"legacy_directed_fold"` in `legacy_v4_16`, and `network_dangle_prune_fraction` is `None`
 and 0.5. The resolver turns them into one parameter of the network loader, `legacy_fold`,
 and picks the OSMnx builder, the only one that can do it; it hands over nothing for the
 other versions, so no other project's loader parameters or fingerprint move. The build
@@ -648,7 +647,7 @@ legacy's fold keeps one of two different streets that join the same pair of inte
 and loses the other (50 pairs in Las Palmas), and legacy's prune removes 410 of the 17,775
 streets (2.3 %), dead ends shorter than 15 m. But a corrected fold stores its edges in
 another direction, so its sample points sit elsewhere and legacy's figures cannot be
-reproduced from it. A corrected fold stays a candidate for the reviewed method (`v1`),
+reproduced from it. A corrected fold stays a candidate for the reviewed method,
 not for `legacy_v4_16`, whose reason to exist is legacy's own numbers.
 
 **Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the
@@ -664,7 +663,7 @@ resolver and the loader as shipped, against legacy's tables from its own referen
   walked from the first vertex of ghsci's edge, lands on legacy's point (worst 9.9e-9 m);
 - the fold: 27,644 arcs read, 17,775 streets after the fold, 410 dead ends dropped,
   17,365 edges left;
-- under `legacy_v0` and `v1` the network artifacts are byte for byte what they were
+- under `legacy_v0` the network artifacts are byte for byte what they were
   before, the same results are stored, and those that are not bit-identical (11 of
   572,693 and of 479,442) differ by less than 2.3e-15 relative, as any two runs of the
   same code do;
@@ -676,7 +675,7 @@ resolver and the loader as shipped, against legacy's tables from its own referen
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the
 rule. A measurement showing that the dead-end prune or the merged streets move a published
-indicator materially would argue for correcting them in `v1`, never in `legacy_v4_16`.
+indicator materially would argue for correcting them in a reviewed method, never in `legacy_v4_16`.
 
 ## An intersection is a node with at least two streets left on the network
 
@@ -685,8 +684,8 @@ buffer of `intersection_count_tolerance_m` (12 m) is drawn round every candidate
 touching buffers are dissolved, and each dissolved polygon's centroid is one intersection
 (OSMnx's `consolidate_intersections`, as legacy GHSCI uses it). A candidate is a node that
 is not a dead end, and which nodes are dead ends depends on how their streets are counted.
-The policy field `intersection_candidates` is `"stored_street_count"` in `legacy_v0` and
-`v1`: the street count OSMnx stored when it read the network, on the 500 m guarded graph,
+The policy field `intersection_candidates` is `"stored_street_count"` in `legacy_v0`:
+the street count OSMnx stored when it read the network, on the 500 m guarded graph,
 before the cut to the region and before any fold or prune. In `legacy_v4_16` it is
 `"recounted_degree"`: the streets left at the node on the network ghsci keeps (an edge
 counts at each of its ends, a self-loop twice), keeping nodes with two or more. That is the
@@ -718,7 +717,7 @@ the loader as shipped, against legacy's tables (`harness/s1_4_intersections.py` 
   unbuffered study region;
 - against the same project before the change, only the intersection density around sample
   points and the walkability indices built on it moved (36,135 of 565,652 shared results,
-  mostly near the edge of the collection area); `legacy_v0` and `v1` are byte for byte what
+  mostly near the edge of the collection area); `legacy_v0` are byte for byte what
   they were (network artifacts) with the same results;
 - on the same folded network the stored count gives 5,607 points, 30 of them with no legacy
   point within a micrometre and 14 legacy points with no ghsci point; the recount closes
@@ -728,12 +727,12 @@ Not part of this rule: legacy's regional figure (4,415, density 118.6 per km²) 
 per-cell counts of every cell that touches the study region, so it includes points outside
 it. When this step landed ghsci counted the points inside the region; since "The city's
 intersection count is the sum of the counts of the cells that touch it" (#626)
-`legacy_v4_16` counts as legacy does, and `legacy_v0` and `v1` still count the points
+`legacy_v4_16` counts as legacy does, and `legacy_v0` still count the points
 inside. That is a difference in how a region is counted, not in which nodes are intersections.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule.
 A measurement showing that the recount's loss of junctions at the cut moves a published
-indicator materially would argue for the stored count in a reviewed method (`v1`), never in
+indicator materially would argue for the stored count in a reviewed method, never in
 `legacy_v4_16`.
 
 ## Walking sample points follow legacy's origin rules
@@ -742,7 +741,7 @@ indicator materially would argue for the stored count in a reviewed method (`v1`
 indicator starts from) are made as legacy GHSCI makes them (`_07_locate_origins_destinations`),
 by three methodology fields the resolver hands to the sample point loader:
 - `dedup_junctions` is on. Where several streets meet, each starts a point at the junction;
-  legacy keeps one (`DELETE ... WHERE st_equals(a.geom, b.geom)`). `v1` already does this;
+  legacy keeps one (`DELETE ... WHERE st_equals(a.geom, b.geom)`).
   `legacy_v0` does not, and the project setting `sample_points.dedup_coincident` is overruled
   by the methodology in all three, as it was.
 - `origin_excluded_highways` is `("trunk", "trunk_link")`. Legacy places no point on a street
@@ -790,7 +789,7 @@ the loader as shipped, against legacy's `urban_sample_points`
 - every stored distance is a whole number. For the 19,080 origins that are not at a node and
   not on a loop, the (node, metres) pairs equal legacy's on all of them; for the 7,483 at a
   node, the coincident node and its zero distance agree;
-- against the same project before the change no origin appears, and `legacy_v0` and `v1` are
+- against the same project before the change no origin appears, and `legacy_v0` are
   byte for byte what they were (network artifacts) with the same results.
 
 **Not reproduced.** On a street that starts and ends at one node (a loop; 175 origins in Las
@@ -802,14 +801,14 @@ ghsci measures from the start, which is also what shapely does, so those 76 diff
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the three
 rules. A comparison showing that trunk exclusion removes walkable streets in the cities this
-method is used for would argue for keeping those origins in a reviewed method (`v1`), never in
+method is used for would argue for keeping those origins in a reviewed method, never in
 `legacy_v4_16`.
 
 ## Origins stay out of every area of open space, not only the public ones
 
 **What we do.** When a project keeps sample points out of open space
 (`sample_points.exclude_open_space`), the methodology field `origin_open_space_surface` says
-which open space. `"public"` (`legacy_v0`, `v1`) is the public Areas of Open Space ghsci
+which open space. `"public"` (`legacy_v0`) is the public Areas of Open Space ghsci
 derives and stores, the same ones the access indicators use as destinations. `"all_areas"`
 (`legacy_v4_16`) is every Area of Open Space legacy builds (`_06`, the `open_space_areas`
 table): the union of the polygons in its four cluster branches, public or not. Legacy's
@@ -854,13 +853,12 @@ and the loader as shipped, against legacy's tables (`harness/s1_8_origins.py` an
   method as built;
 - the origin rules of the previous section hold unchanged: the (node, metres) pairs equal
   legacy's on all 19,081 origins that are not at a node or on a loop, the coincident node
-  on all 7,483 at a node; `legacy_v0` and `v1` network artifacts are byte for byte what they
+  on all 7,483 at a node; `legacy_v0` network artifacts are byte for byte what they
   were, with the same results.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule.
 A comparison showing that excluding origins from non-public open space removes residential
-streets in the cities this method is used for would argue for the public surface in a reviewed
-method (`v1`), never in `legacy_v4_16`.
+streets in the cities this method is used for would argue for the public surface in a reviewed method, never in `legacy_v4_16`.
 
 ## A destination can snap onto a street that starts and ends at one node
 
@@ -868,8 +866,8 @@ method (`v1`), never in `legacy_v4_16`.
 point) is attached to the network by its nearest street: the street's two end nodes become the
 places the walk starts, with the distance along the street to each. Under `legacy_v4_16`
 the street index that does this includes streets that start and end at the same node (a
-cul-de-sac circle, a loop road); the methodology field is `snap_to_self_loops`. `legacy_v0` and
-`v1` leave them out, as before. A snap onto a loop has both ends at the same node, so the
+cul-de-sac circle, a loop road); the methodology field is `snap_to_self_loops`. `legacy_v0`
+leaves them out, as before. A snap onto a loop has both ends at the same node, so the
 destination is as far from it as the shorter way round the loop (the search takes the smaller of
 the two distances at a node). The same index gates open-space entry points ("within 30 m of a
 street"), so a boundary point near only a loop now passes, as in legacy.
@@ -906,17 +904,20 @@ own destination points and compared with its snap tables (`harness/s1_9_snaps.py
   picks one of the two by noise); ghsci's is the shorter of the two;
 - against the same project before the change only indicators that read the destination snaps
   moved (public transport and open space distances and access scores, and the rollups built on
-  them); `legacy_v0` and `v1` are byte for byte what they were, with the same results.
+  them); `legacy_v0` are byte for byte what they were, with the same results.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule.
 
 ## Distances to the nearest destination are legacy's, in whole metres, with the cap on the walk
 
-**What we do.** The methodology field `destination_leg_cap_m` is `None` in `legacy_v0` and `v1`
-and 500 in `legacy_v4_16`. `None` is ghsci's own search: one multi-source search from a virtual
-source, whose radius (`accessibility_distance_m`, 1500 m) bounds the walk to a destination's door
-as a whole, offset along its street included, and whose distances are not rounded. The number is
-legacy GHSCI's model (`_11` and `setup_sp`, `accessibility_distance: 500`):
+**What we do.** The methodology field `destination_leg_capped` is `False` in `legacy_v0`
+and `True` in `legacy_v4_16`. Either way the search reaches the project search limit
+(`access_scores.search_limit_m`, seeded as `accessibility_distance_m`, 2,000 m by default).
+`False` is ghsci's own search: one multi-source search from a virtual source, whose radius bounds
+the walk to a destination's door as a whole, offset along its street included, and whose distances
+are not rounded. `True` is legacy GHSCI's model (`_11` and `setup_sp`), with the search limit as its
+`accessibility_distance` (legacy shipped 500; a larger cap leaves every distance up to 500 m as it
+was, since a leg over 500 m can only give a total over 500 m):
 - the cap bounds the walk along the NETWORK from the destination's end node, inclusive, and the
   destination's offset along its street is added afterwards, so a distance can pass the cap by up
   to the offset, and a destination whose network leg is just over the cap does not count even when
@@ -931,7 +932,7 @@ a node takes the node's value, otherwise the smaller of node distance plus offse
 Each destination end node is searched on its own, as legacy does (`_leg_capped_distances`), because
 one search from a virtual source cannot enforce a cap on the leg alone. The search is a compiled
 Dijkstra bounded at the cap (`_leg_cap_kernel.leg_capped_min_chunk`) that folds offset plus
-distance into each node it reaches, so a seed costs the nodes within 500 m of it. It replaced a
+distance into each node it reaches, so a seed costs the nodes within the cap of it. It replaced a
 chunked scipy Dijkstra (kept as `_leg_capped_distances_scipy`, its test oracle) that wrote a row
 over every node per seed, with a 0.5 m exploration guard and a mask beyond the cap: on a synthetic
 608,400-node graph with 4,000 seeds, 33.7 s there and 0.12 s here. The values are the same bits:
@@ -942,8 +943,9 @@ exactly on a node, any chunking and threading), and the benchmark in
 
 **Why.** The access scores threshold these distances at 500 m, and a distance of 500.4 rounds to 500
 and counts, where 500.4 as it comes does not. The raw distances (`sp_distance_*_m`) are also
-published. And the tail beyond 500 differs: legacy's NULL where no destination is within a network
-leg of 500, ghsci's a number up to 1500.
+published. Beyond 500 m both now carry a distance out to the search limit, so an access view can
+score any threshold up to it; legacy's NULL is where no destination is within a network leg of the
+limit, ghsci's where none is within a total walk of it.
 
 **The alternative.** Keep ghsci's search. It is one fast search, its distances are the true ones
 rather than rounded ones, and the two agree on every score except at the rounding boundary. But
@@ -966,17 +968,17 @@ can be compared.
   differ from legacy's), and the origins whose presence of a distance differs from legacy's fall
   from 1,116 to 7,522 per category to between 0 and 131. What remains is the difference in the
   destinations themselves. Only the distance family moved (28 indicators: distances, access
-  scores, daily living, walkability); `legacy_v0` and `v1` are byte for byte what they were, with
+  scores, daily living, walkability); `legacy_v0` are byte for byte what they were, with
   the same results.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A
-reviewed method (`v1`) should keep the true distance and the total bound, and drop the cap
+reviewed method should keep the true distance and the total bound, and drop the cap
 differences.
 
 ## Destinations are made from OSM the way legacy's import presents it
 
 **What we do.** The methodology field `destination_osm_model` is `"ghsci"` in `legacy_v0` and
-`v1` and `"legacy"` in `legacy_v4_16`, and the POI loader takes it as `osm_model`. The classifier,
+`"legacy"` in `legacy_v4_16`, and the POI loader takes it as `osm_model`. The classifier,
 the tag rules and the categories are the same in both (all 36 conditions of legacy's definitions are
 byte for byte ghsci's); what differs is which elements there are and where their point is:
 - ghsci puts a point on the surface of each way or relation, clipped to the study area, one per
@@ -1022,16 +1024,16 @@ as shipped with default `poi` settings, against legacy's `destinations` table fr
   (17,489 of 17,522) and from 99.4 % to 99.7 % for OSM public transport (25,389 of 25,464); the origins
   whose presence of a distance differs from legacy's go to zero. GTFS stops (24,890 of 24,950, S1.7) and
   open space (7,033 of 22,444, S1.6) are unchanged;
-- only the indicators that read destinations moved (16); `legacy_v0` and `v1` are byte for byte what they
+- only the indicators that read destinations moved (16); `legacy_v0` are byte for byte what they
   were, with the same results.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A comparison
 showing that dropping lines or splitting rings loses real destinations in the cities this method is used
-for would argue for keeping them in a reviewed method (`v1`), never in `legacy_v4_16`.
+for would argue for keeping them in a reviewed method, never in `legacy_v4_16`.
 
 ## Areas of open space are made from OSM the way legacy's import presents it
 
-**What we do.** The same methodology field, `destination_osm_model` (`"ghsci"` in `legacy_v0` and `v1`,
+**What we do.** The same methodology field, `destination_osm_model` (`"ghsci"` in `legacy_v0`,
 `"legacy"` in `legacy_v4_16`), now also tells the open-space loader how to read OSM, and a second field,
 `large_open_space_strict`, changes one comparison. The definition of an area of open space (the tag rules, the
 exclusion mask, the `linear_feature` and `acceptable_linear_feature` rules, `within_public`, the 0.001 ha floor) is
@@ -1067,7 +1069,7 @@ the entry points began elsewhere on the ring and legacy's multi-ring and cluster
 
 **The alternative.** Keep ghsci's polygons: one per OSM element, every tag, true circles, touching-only clusters,
 every part of a cut polygon, rings in the order the data arrive. These are easier to defend as a method (a cut
-park is still a park) and a reviewed method (`v1`) would keep them; the parity version exists to say what legacy
+park is still a park) and a reviewed method would keep them; the parity version exists to say what legacy
 says.
 
 **Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver and the loader as
@@ -1092,19 +1094,18 @@ shipped (`harness/s1_6_gate.sh`, report `log/S1.6/pr11`), against legacy's `open
 - distances: the share of sample points whose distance to the nearest public open space (any) equals legacy's goes
   from 31.3 % (7,033 of 22,444) to **83.6 %** (18,786 of 22,458), and the origins whose presence of a distance
   differs from legacy's from 131 to 0. The other four distances are unchanged;
-- 6 indicators moved, all in the distance family; `legacy_v0` and `v1` are byte for byte what they were, with
+- 6 indicators moved, all in the distance family; `legacy_v0` are byte for byte what they were, with
   the same results.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A comparison showing
 that losing a cut park from the area, or counting a 1.5 ha park as not large, misrepresents a city this method is
-used for would argue for keeping ghsci's rules in a reviewed method (`v1`), never in `legacy_v4_16`. Reproducing the
+used for would argue for keeping ghsci's rules in a reviewed method, never in `legacy_v4_16`. Reproducing the
 union ring start would need legacy's overlay, so the 16 % of open-space distances that still differ stay a documented
 floor.
 
 ## A transit stop's headway is counted the way legacy counts it
 
-**What we do.** The methodology field `gtfs_headway_model` is `"gtfs_kit"` in `legacy_v0` and `v1` and
-`"legacy"` in `legacy_v4_16`, and the GTFS loader takes it as `headway_model`. Both read the same feed over the
+**What we do.** The methodology field `gtfs_headway_model` is `"gtfs_kit"` in `legacy_v0` and `"legacy"` in `legacy_v4_16`, and the GTFS loader takes it as `headway_model`. Both read the same feed over the
 same service dates and the same window; what differs is the number a stop is given. gtfs-kit reports the mean
 gap between a stop's consecutive departures in the window. Legacy (`_gtfs_utils.get_hlc_stop_frequency`) does
 not look at gaps:
@@ -1143,7 +1144,7 @@ within 30 minutes differ by 13 (8 only in ghsci, 5 only in legacy) and within 20
 
 **The alternative.** Keep gtfs-kit's gap. It measures what a traveller waits between buses: four departures in the
 first hour and none in the other eleven give a short gap and a long window count, and the count hides the bunching.
-A reviewed method (`v1`) would keep the gap and drop the rounding; legacy does neither, and the parity version
+A reviewed method would keep the gap and drop the rounding; legacy does neither, and the parity version
 exists to say what legacy says.
 
 **Evidence.** Las Palmas 2025 under `legacy_v4_16`, against legacy's `pt_stops_headway` from its reference run:
@@ -1161,7 +1162,7 @@ exists to say what legacy says.
   region have legacy's headway (largest difference 0 minutes), and the stops with a headway, within 30 (707) and
   within 20 minutes (475) are legacy's, stop for stop. The 20 stops of legacy's table that ghsci lacks lie outside
   the buffered region (legacy cut the feed at the bounding box); no indicator reaches them. Two indicators move
-  (the access score for stops within 30 minutes and its population-weighted twin); `legacy_v0` and `v1` are byte
+  (the access score for stops within 30 minutes and its population-weighted twin); `legacy_v0` are byte
   for byte what they were, with the same results.
 
 Not reproduced, on purpose: legacy stops with `sys.exit` when a feed has null departure times and no
@@ -1170,7 +1171,7 @@ interpolation is configured; ghsci fills them from the arrival time (the spec's 
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A comparison
 showing that the count misranks real services in the cities this method is used for (a stop of four departures
-bunched into one hour counted as frequent) would argue for the gap in a reviewed method (`v1`), never in
+bunched into one hour counted as frequent) would argue for the gap in a reviewed method, never in
 `legacy_v4_16`.
 
 *Revisited 2026-10-26.* A `frequencies.txt` entry whose start or end time is not a time (blank, `7h`; GTFS requires
@@ -1205,8 +1206,7 @@ legacy's answer depends on how the feed is written and not on its service:
 
 The headway being averaged only over the dates a stop is served (a stop served one weekday in five is reported with that
 day's headway) is not changed in the counter either: the stop table already carries what tells it apart,
-`service_coverage`, and the methodology field `gtfs_coverage_gate` is what reads it (`v1` sets 0.8, `legacy_v4_16` none);
-a reviewed method sets the gate, not a new counter. No methodology sets `"legacy_corrected"` yet, so no project's
+`service_coverage`; a reviewed method would gate on it, not add a new counter. No methodology sets `"legacy_corrected"` yet, so no project's
 numbers move; the loader's other models, their parameters and fingerprints are as they were.
 
 **Why.** The register of defects and changes of 2026-10-11 (DC-6, DC-7, DC-8, AP-10). Legacy's own function, run on the
@@ -1237,7 +1237,7 @@ Las Palmas feed is.
 (checked against legacy's own function) and what this gives: unpadded hours 27 minutes against 20; no `direction_id` 10 and
 10, every stop flagged; two trips with no `direction_id` among labelled ones 21 and 21, the stops they serve flagged; the
 last stop and a no-pickup stop not counted; twelve stops in any order with text sequence numbers; a blank time; the window
-edges; a stop served one weekday in five has coverage 0.2 and is dropped by the `v1` gate and kept by `legacy_v4_16`. On the
+edges; a stop served one weekday in five has coverage 0.2 and is kept by `legacy_v4_16`. On the
 Las Palmas feeds, written the way legacy expects (padded times, `direction_id` on every trip, no stop flagged): 2023 feed, 8
 of 788 stop headways differ from legacy's, all longer (stops whose arrivals at the end of a trip no longer count), and the
 stops within 20 and 30 minutes are the same sets (448 and 675); 2025 feed, 12 of 837 differ, within 20 minutes 485 to 484 and
@@ -1252,7 +1252,7 @@ the choice of the Cal-ITP per-(route, direction) definition for a reviewed metho
 
 ## An access score is NaN for a category no sample point reaches
 
-**What we do.** The methodology field `absent_category_score` is `"zero"` in `legacy_v0` and `v1` and `"nan"` in
+**What we do.** The methodology field `absent_category_score` is `"zero"` in `legacy_v0` and `"nan"` in
 `legacy_v4_16`. The binary rule itself (1 within 500 m, else 0; an origin that reaches nothing scores 0) is legacy's in
 both models, bit for bit. What `"nan"` adds is legacy's last line of `binary_access_score` (and of `soft_access_score`):
 ```
@@ -1281,7 +1281,7 @@ daily living score then counts the categories that exist instead of treating the
 
 **The alternative.** Keep 0 (`11_INDICATOR_CATALOG.md` decided on it): nobody within 500 m is a true 0 % access, a
 missing value in a report hides the problem, and a daily living score that quietly omits a component is easy to
-misread. A reviewed method (`v1`) should keep 0; legacy does not, and the parity version exists to say what legacy says.
+misread. A reviewed method should keep 0; legacy does not, and the parity version exists to say what legacy says.
 
 **Evidence.** Las Palmas 2025 under `legacy_v4_16`, against legacy's `indicators_sample_points`:
 - **kernel** (`harness/s2_2_scores.py`, report `log/S2.2/pr13/kernel.md`): legacy's distances (`sp_nearest_node_*`, NaN
@@ -1295,7 +1295,7 @@ misread. A reviewed method (`v1`) should keep 0; legacy does not, and the parity
   26,739, 26,736 and 26,733 of the 26,739 shared origins, and every one of the 20 that differ is an origin whose
   distance (ghsci's against legacy's) is on the other side of 500 m, the remainder of the distance differences the
   previous steps documented. Las Palmas reaches every category, so no indicator moves against the run before, and
-  `legacy_v0` and `v1` are byte for byte what they were;
+  `legacy_v0` are byte for byte what they were;
 - **a category nobody reaches** (`harness/s2_2_absent_run.sh`, report `log/S2.2/pr13/absent.md`): the Las Palmas project
   with a convenience category that matches no OSM element. Under `legacy_v4_16` the convenience score is null for all
   26,744 origins, the daily living score is still there for every origin and equals the fresh food and transit scores
@@ -1303,7 +1303,7 @@ misread. A reviewed method (`v1`) should keep 0; legacy does not, and the parity
   daily living score is the same.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A report or an export that
-cannot show a missing score where the category is really absent would argue for keeping 0 in `v1` and for a flag on
+cannot show a missing score where the category is really absent would argue for keeping 0 in a reviewed method and for a flag on
 the null (the lineage reason is already there), never in `legacy_v4_16`.
 
 ## Large open space and frequent service have sample-point distances and scores again
@@ -1321,7 +1321,7 @@ The stop categories still require `pt_stop`, so a project without a GTFS feed le
 D9 was applied per the plan's recommendation on your "proceed with S3.2", which needs them: legacy's grid access is the
 mean of the sample-point scores of each cell, and these are three of its nine columns (S3.2 follows). Until that step
 lands the six indicators are minted and not read. The cost is about a third more stored results: Las Palmas
-585,080 results before, 785,612 after, under `legacy_v0` and `v1` as well.
+585,080 results before, 785,612 after, under `legacy_v0` as well.
 
 **Why.** Legacy computes all eight sample-point distances and scores (`sp_nearest_node_*`, `sp_access_*_score`), and a
 parity check against `indicators_sample_points` needs them; the grid step cannot be exact without them.
@@ -1343,19 +1343,18 @@ in `indicators.disabled`.
   large areas are the unions: of legacy's 25 areas over 1.5 ha, 17 are made of several polygons and 2 of those have
   every ring point where legacy's are, against 8 of 8 for the single polygons (1,294 of 2,103 ring points in all);
 - every distance is a whole number; no existing indicator moves against the run before; the six are the only new ones;
-  `legacy_v0` and `v1` store the same results as before plus the six, all equal within 1e-12.
+  `legacy_v0` store the same results as before plus the six, all equal within 1e-12.
 
 **What would change our mind.** If the stored rows turn out to cost more than they are worth for projects that read
 none of them, the three can move into the grid kernel (the alternative) once S3.2 shows how the grid reads them.
 
 ## The access figure of a grid cell is the share of its sample points that reach the place type
 
-**What we do.** The methodology field `grid_access_from_sample_points` is `False` in `legacy_v0` and `v1` and `True` in
-`legacy_v4_16`. It changes where the nine `pct_access_500m_*_score` grid indicators get their value. Legacy
-(`_12_aggregation`) takes every sample point's access score, groups them by grid cell and writes
-`groupby('grid_id').mean()`, then multiplies every `pct_` column by 100. ghsci's own grid access routes from ONE
-representative point per cell (`legacy_v0`: a point on the surface of the cell clipped to the region, so a value is 0 or
-100) or from every street sample after re-snapping it (`v1`). Under `legacy_v4_16` the grid kernel does what legacy does:
+**What we do.** Under every methodology the nine `pct_access_500m_*_score` grid indicators take their value as legacy
+does (`_12_aggregation`): every sample point's access score, grouped by grid cell, `groupby('grid_id').mean()`, then every
+`pct_` column multiplied by 100. (Until 2026-12-18 `legacy_v0` instead routed from ONE representative point per cell, a
+point on the surface of the cell clipped to the region, so a value was 0 or 100; a methodology field,
+`grid_access_from_sample_points`, chose between the two. The field and the representative-point score are gone.)
 - a cell's value is `mean(scores) * 100`, divided first and scaled after (legacy's order; summing 100s differs in the last
   bit), over the cells that hold at least one sample point; a cell without one has no value;
 - the scores are the sample-point scores themselves: the same shared routing prep, destination field, two-node distance
@@ -1369,7 +1368,7 @@ representative point per cell (`legacy_v0`: a point on the surface of the cell c
   then have nothing to average and have no value either.
 
 The Dijkstra of a category is shared with the sample-point producer through the run's destination-field cache, so the grid
-kernel adds no routing under `legacy_v4_16`. Cell membership (at least 10 % inside the region, S3.1) and the weights of the
+kernel adds no routing. Cell membership (at least 10 % inside the region, S3.1) and the weights of the
 regional shares (the whole integer population, S4.1) are not in this step.
 
 D6 and D8 were applied per the plan's recommendation on your "proceed with S3.2"; the veto stays open until merge.
@@ -1379,9 +1378,9 @@ point per cell Las Palmas gave legacy's value in 2,646 to 2,834 of legacy's 3,06
 city figures were 0.4 to 2.2 points below legacy's.
 
 **The alternative.** Keep one routed point per cell. It is cheap and independent of the sample points (a cell with no
-street still gets a value), and the all-origins support of `v1` already shows the mean over street samples is the better
-estimate of a cell; but it reports only 0 or 100 per cell, which no reader of a legacy map expects, and it cannot be
-checked against legacy by a cell-level comparison. A reviewed method (`v1`) keeps its own.
+street still gets a value); but it reports only 0 or 100 per cell, which no reader of a legacy map expects, and it cannot be
+checked against legacy by a cell-level comparison. It was `legacy_v0`'s rule until one basis everywhere let the access views
+re-score the stored sample-point distances at any threshold.
 
 **Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
 (`harness/s3_2_gate.sh`, report `log/S3.2/pr15`), against `indicators_100m_2025`:
@@ -1395,24 +1394,15 @@ checked against legacy by a cell-level comparison. A reviewed method (`v1`) keep
 - the nine regional shares move from 0.4 to 2.2 points below legacy's to within 0.26 points above it; the rest is the
   weights and membership of S3.1 and S4.1;
 - 18 indicators move against the run before, the nine grid slugs and their nine regional shares and nothing else;
-  `legacy_v0` and `v1` store the same results as before, byte for byte.
+  `legacy_v0` store the same results as before, byte for byte.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A report that needs a value
-for a cell with no sample point (a park, a square) would argue for the routed point in a reviewed method (`v1`), never in
+for a cell with no sample point (a park, a square) would argue for the routed point in a reviewed method, never in
 `legacy_v4_16`.
-
-*Revisited 2026-10-11.* `v1`'s own cell value is also a mean over its street samples, so its
-`pct_access_500m_pt_any_score` is now read the same way: the mean of each sample point's better
-score of the two sources (`sp_access_pt_any_score`), not the better of the two cell means (a cell with one
-point that reaches only a stop of the one source and one that reaches only the other's was 50, and is
-100). With no sample point the grid is one point per cell and the maximum of the two stands. `legacy_v0`
-is unchanged (one point per cell, where the two are equal). The same pass fixed a `v1` crash when a kind of
-place is absent from the area (the rows are the cells', not one per origin).
 
 ## A project that chooses no transit window is measured over legacy's twelve hours
 
-**What we do.** The methodology field `gtfs_default_time_window` is `None` in `legacy_v0` and `v1` and
-`("07:00:00", "19:00:00")` in `legacy_v4_16`. When the first GTFS feed of a project declares no `time_window`, the
+**What we do.** The methodology field `gtfs_default_time_window` is `None` in `legacy_v0` and `("07:00:00", "19:00:00")` in `legacy_v4_16`. When the first GTFS feed of a project declares no `time_window`, the
 resolver sends the methodology's band to the GTFS loader as `{"start": "07:00:00", "end": "19:00:00"}`; a methodology
 with no default sends nothing, and the loader's own default, the weekday AM peak (07:00-10:00), applies as before. The
 settings page shows the same band as the default hours (it reads them from `GET …/gtfs/days`), and a timetable added
@@ -1433,7 +1423,7 @@ chosen, 334 of 817 stop headways equal legacy's (the other 483 are the AM peak's
 differ by 11 (only ghsci) and 17 (only legacy), within 20 minutes by 20 and 1.
 
 **The alternative.** Keep the AM peak as the default. It is a standard bucket (TCQSM) and a short, busy band, and the
-gtfs-kit model is built around it; a reviewed method (`v1`) keeps it. But `legacy_v4_16` exists to say what legacy
+gtfs-kit model is built around it; a reviewed method keeps it. But `legacy_v4_16` exists to say what legacy
 says, and anyone who wants the peak picks it in the window picker or states it in the configuration.
 
 **Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver with the project's GTFS
@@ -1443,14 +1433,14 @@ source stating no window (`harness/s1_7b_gate.sh`, report `log/S1.7/pr16`), agai
 - this commit: 817 of 817 equal (largest difference 0), and the stops within 30 and 20 minutes are legacy's, stop for
   stop (707 and 475);
 - 8 indicators move against the run before, all of the transit frequency family (the two distances and the two scores of
-  a sample point, the two grid and the two city figures); `legacy_v0` and `v1` with no window store the same results as
+  a sample point, the two grid and the two city figures); `legacy_v0` with no window store the same results as
   before, byte for byte.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule.
 
 ## A grid cell is analysed when a tenth of it lies inside the region
 
-**What we do.** The methodology field `grid_cell_min_inside` is `None` in `legacy_v0` and `v1` and `0.1` in
+**What we do.** The methodology field `grid_cell_min_inside` is `None` in `legacy_v0` and `0.1` in
 `legacy_v4_16`. Legacy (`_12_aggregation`) builds its grid summary from the cells with
 `SUM(ST_Area(ST_Intersection(cell, region))) / ST_Area(cell) >= 0.1` that also hold a sample point. A cell under that
 share still touches the region, so it stays in the region's population and area, which sum every cell that touches it
@@ -1482,7 +1472,7 @@ merge. The weights of the regional figures (the whole integer population, S4.1) 
 points (986 of the 379,235 people live in the 171). Those 12 cells had grid values ghsci published and legacy does not,
 and counted, a little, in the city's figures.
 
-**The alternative.** Keep every touching cell, weighted by its share (`legacy_v0`, `v1`): a cell with 5 % inside brings 5 %
+**The alternative.** Keep every touching cell, weighted by its share (`legacy_v0`): a cell with 5 % inside brings 5 %
 of its people, which is the better estimate of the region's figure and needs no threshold. The threshold is legacy's, and
 the parity version exists to say what legacy says.
 
@@ -1499,10 +1489,10 @@ the parity version exists to say what legacy says.
 - 35 indicators move against the run before: the 19 grid indicators and 16 regional figures. The region's population
   (379,235), area and densities do not move. The nine access shares move by at most 0.003 points (the 12 cells weigh
   little); the 0.05 to 0.26 points between them and legacy's is the weighting and the cells' people, S4.1;
-- `legacy_v0` and `v1` store the same results as before, byte for byte.
+- `legacy_v0` store the same results as before, byte for byte.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A report that wants the
-people of a border cell whatever its share would argue for the fractional weight in a reviewed method (`v1`), never in
+people of a border cell whatever its share would argue for the fractional weight in a reviewed method, never in
 `legacy_v4_16`.
 
 ## A region's population-weighted figures weigh each cell as legacy does
@@ -1515,7 +1505,7 @@ have a value, with `w` the cell's population and `m` the share of its people ins
   methodology field `population_border_cells = "whole"` (until now only the region's population and density), and the
   resolver drops the share multiplier from the weighted mean under it;
 - a cell without a value keeps its people in the denominator, and adds nothing to the numerator. New field
-  `regional_mean_missing_cells`: `"leave_out"` in `legacy_v0` and `v1`, `"count_weight"` in `legacy_v4_16`. The aggregate
+  `regional_mean_missing_cells`: `"leave_out"` in `legacy_v0`, `"count_weight"` in `legacy_v4_16`. The aggregate
   takes it as `keep_null_weights` (the port, the DuckDB and Postgres pushdowns and the Python scenario path, which must
   agree to the last bit): a child with no value is validated like any other, so its missing population is an error, and a
   group with no valued child has no row;
@@ -1534,7 +1524,7 @@ S4.1"; the veto stays open until merge.
 **Why.** In Las Palmas the nine access shares were 0.05 to 0.26 points above legacy's and the neighbourhood population
 density 51 people per km² above (18,526.5 against 18,475.6): the weights and the border cells, not the cell values.
 
-**The alternative.** Keep the share of a border cell's people as its weight (`legacy_v0`, `v1`): a regional figure is then
+**The alternative.** Keep the share of a border cell's people as its weight (`legacy_v0`): a regional figure is then
 about the people inside the region, and a border cell's whole population is not. The whole population is legacy's, and
 the cells that have no value dropping out of the denominator makes a regional share a share of the people who were
 measured; legacy's counts everybody. The parity version exists to say what legacy says.
@@ -1551,18 +1541,17 @@ measured; legacy's counts everybody. The parity version exists to say what legac
   points (access) and 0.042 people/km² (density), all of it the cell values (the distance residuals of S1.5 to S2.2);
   before, 0.05 to 0.26 points and 50.9 people/km²;
 - 16 indicators move against the run before, all regional figures; no grid indicator, population, area or density moves.
-  `legacy_v0` and `v1` store the same results as before, byte for byte;
+  `legacy_v0` store the same results as before, byte for byte;
 - the contract tier pins the pushdown on both engines (a valueless child counts only in the denominator, an all-valueless
   group has no row, a valueless child with no population raises only when it counts, SQL and Python agree), and the worker
   test runs the three methodologies through the baseline and the scenario path.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A report that reads the
-regional share as "of the people we could measure" would argue for leaving valueless cells out, in a reviewed method
-(`v1`), never in `legacy_v4_16`.
+regional share as "of the people we could measure" would argue for leaving valueless cells out, in a reviewed method, never in `legacy_v4_16`.
 
 ## A grid cell's area is the planar one, in the grid's CRS
 
-**What we do.** The methodology field `cell_area` is `"geodesic"` in `legacy_v0` and `v1` and `"planar"` in
+**What we do.** The methodology field `cell_area` is `"geodesic"` in `legacy_v0` and `"planar"` in
 `legacy_v4_16`. Legacy (`_04`) sets `area_sqkm = ST_Area(geom) / 10^6` in the project CRS and
 `pop_per_sqkm = pop_est / area_sqkm`; every one of its 10,831 cells is exactly 0.01. ghsci stamped `area_km2` on each
 cell as the area of its footprint on the WGS84 ellipsoid, which divides into `population_per_sqkm` and into the
@@ -1590,7 +1579,7 @@ D15 was applied per the plan's recommendation on your "proceed with S3.5"; the v
 neighbourhood densities, the walkability index and the city figures built on them were all off by it.
 
 **The alternative.** Keep the ellipsoidal area. It is the true area of the cell and does not depend on the projection the
-user picked; for a cell of a UTM lattice, legacy's number is the one that is wrong by 0.075 %. A reviewed method (`v1`)
+user picked; for a cell of a UTM lattice, legacy's number is the one that is wrong by 0.075 %. A reviewed method
 keeps it; the parity version says what legacy says.
 
 **Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
@@ -1601,7 +1590,7 @@ keeps it; the parity version says what legacy says.
   (population) and 3,036 of 3,068 (intersections); the rest is the sample points, S3.3. The city values and the largest
   differences did not move (they are in those few cells);
 - 13 indicators move against the run before, all of the density family and what is built on it; the access, daily living
-  and sample-point count indicators do not. `legacy_v0` and `v1` store the same results as before, byte for byte;
+  and sample-point count indicators do not. `legacy_v0` store the same results as before, byte for byte;
 - 17 of 17 mutants caught.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A user who sets a UTM
@@ -1609,7 +1598,7 @@ keeps it; the parity version says what legacy says.
 
 ## A node, an intersection and a sample point are placed in a cell by its exact box
 
-**What we do.** The methodology field `cell_bounds` is `"footprint"` in `legacy_v0` and `v1` and `"lattice"` in
+**What we do.** The methodology field `cell_bounds` is `"footprint"` in `legacy_v0` and `"lattice"` in
 `legacy_v4_16`. Legacy puts a node in a grid cell (`spatial_join_index_to_gdf`), counts an intersection in one
 (`st_contains(h.geom, i.geom)`) and gives a sample point its `grid_id` against the polygons of its population grid, whose
 corners are the lattice's own floats. ghsci stored each cell in EPSG:4326 and reprojected it back, which moves an edge by
@@ -1657,7 +1646,7 @@ fell in. For the parity version the question is what legacy does.
   (3,051 and 3,054 of 3,060 bit for bit), `grid_sample_point_count` differs in 7 cells, all holding a floor origin (9
   before), and `local_daily_living` differs in one cell, the one with the point at the 500 m threshold;
 - 11 indicators move against the run before, all density family, grid or regional; no sample-point score, population,
-  area or network indicator moves. `legacy_v0` and `v1` store the same results as before, byte for byte;
+  area or network indicator moves. `legacy_v0` store the same results as before, byte for byte;
 - 19 of 19 mutants caught.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. Reproducing the floor
@@ -1697,7 +1686,7 @@ of figures the portal cannot map or export and a parity check that has to recomp
   the count bit for bit, the population as the same whole number;
 - on all 3,971 cells ghsci holds a row for, against legacy's whole population grid (`population_100m_2025`, 10,831
   cells): the same, 3,971 of 3,971 in each of the four (993 of the 3,068 summary cells hold no intersection, and 0);
-- the four are the only new indicators, no existing indicator moves against the run before; `legacy_v0` and `v1` store the
+- the four are the only new indicators, no existing indicator moves against the run before; `legacy_v0` store the
   same results as before plus the four, all equal within 1e-12;
 - 18 of 18 mutants caught.
 
@@ -1743,7 +1732,7 @@ portal, the unweighted ones can be hidden from the picker without changing what 
   The differences are the cell values: 17, 14 and 1 cells differ in the first three (the nine open-space-edge origins of S1.8
   and the sample point on the 500 m threshold) and every cell's walkability differs by at most 2.7e-4 through the mean and
   spread of all the city's points; nothing in the mean itself;
-- the four are the only new indicators and no existing indicator moves against the run before; `legacy_v0` and `v1` store the
+- the four are the only new indicators and no existing indicator moves against the run before; `legacy_v0` store the
   same results as before plus the four, all equal within 1e-12;
 - 15 of 15 mutants caught.
 
@@ -1756,7 +1745,7 @@ of one metric confuse readers in the portal, hide the unweighted ones from the p
 
 ## The study region's area is the planar one, in the metric CRS
 
-**What we do.** The methodology field `region_area` is `"geodesic"` in `legacy_v0` and `v1` and `"planar"` in
+**What we do.** The methodology field `region_area` is `"geodesic"` in `legacy_v0` and `"planar"` in
 `legacy_v4_16`. Legacy (`_04`) takes `area_sqkm = ST_Area(u.geom) / 10^6` of the study region in the project CRS and
 divides by it for the city's `Population per sqkm` (an integer column) and `Intersections per sqkm`. ghsci measured the
 stored polygon on the WGS84 ellipsoid (`region_area_sqkm`, `pop_per_sqkm`, `intersections_per_sqkm`).
@@ -1785,7 +1774,7 @@ integer density hides that, but `intersections_per_sqkm`, `region_population / a
 area do not. In a UTM zone, where the scale is not 1, the gap would be a tenth of a per cent.
 
 **The alternative.** Keep the ellipsoidal area. It is the true area of the region and does not depend on the CRS the
-user picked; for a UTM project, legacy's number is the one that is wrong. A reviewed method (`v1`) keeps it; the parity
+user picked; for a UTM project, legacy's number is the one that is wrong. A reviewed method keeps it; the parity
 version says what legacy says.
 
 **Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
@@ -1795,7 +1784,7 @@ version says what legacy says.
 - `pop_per_sqkm` is legacy's 10,192 (as before); `intersections_per_sqkm` is its own count over the planar area, bit for
   bit; with legacy's count (4,415, S4.4) over ghsci's area it is 118.64888779 against legacy's 118.64888785, the same
   5.05e-10;
-- the area and `intersections_per_sqkm` are the only indicators that move; `legacy_v0` and `v1` store the same results as
+- the area and `intersections_per_sqkm` are the only indicators that move; `legacy_v0` store the same results as
   before, byte for byte;
 - 17 of 17 mutants caught.
 
@@ -1804,8 +1793,7 @@ version says what legacy says.
 
 ## The city's intersection count is the sum of the counts of the cells that touch it
 
-**What we do.** The methodology field `region_intersections` is `"inside"` in `legacy_v0` and `v1` and
-`"touching_cells"` in `legacy_v4_16`. Legacy (`_04`) gives every cell of its population grid `intersection_count` =
+**What we do.** The methodology field `region_intersections` is `"inside"` in `legacy_v0` and `"touching_cells"` in `legacy_v4_16`. Legacy (`_04`) gives every cell of its population grid `intersection_count` =
 the intersections its polygon `st_contains`, and the study region `SUM(p.intersection_count)` over the cells with
 `ST_Intersects(u.geom, p.geom)`, whole, and `intersections_per_sqkm = intersection_count / area_sqkm`. ghsci counted the
 consolidated intersection points inside the region's polygon.
@@ -1827,7 +1815,7 @@ the study area hold 72 more intersections than the area itself (the parts of bou
 city, and legacy applies it to the city's figure.
 
 **The alternative.** Keep the polygon count. It is the number of intersections in the city, the quantity the figure claims
-to be; for the parity version the question is what legacy reports. The reviewed method (`v1`) keeps it.
+to be; for the parity version the question is what legacy reports. The reviewed method keeps it.
 
 **Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
 (`harness/s4_4_gate.sh`, report `log/S4.4/pr24`), against `indicators_region` and `population_100m_2025`:
@@ -1835,14 +1823,14 @@ to be; for the parity version the question is what legacy reports. The reviewed 
   cells exactly (symmetric difference 0), and legacy's own per-cell counts summed over them are 4,415;
 - `intersections_per_sqkm` is its count over the planar area of S4.3 bit for bit, 118.64888779 against legacy's
   118.64888785: 5.05e-10, which is the area (the stored region is a 4326 round trip of legacy's polygon);
-- the count and the density are the only indicators that move; `legacy_v0` and `v1` store the same results as before;
+- the count and the density are the only indicators that move; `legacy_v0` store the same results as before;
 - 14 of 14 mutants caught (one more was an equivalent guard, removed).
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule.
 
 ## The city's sample-point count is the sum of the counts of the cells the analysis keeps
 
-**What we do.** The methodology field `region_sample_points` is `"inside"` in `legacy_v0` and `v1` and `"analysed_cells"`
+**What we do.** The methodology field `region_sample_points` is `"inside"` in `legacy_v0` and `"analysed_cells"`
 in `legacy_v4_16`. Legacy (`_12_aggregation`) joins each sample point to its grid cell, keeps the cells of the grid summary
 (a tenth of their planar area inside the region, S3.1, and at least one sample point) and sets the city's
 `urban_sample_point_count` to the sum of the cells' counts. ghsci counted the sample points inside the region's polygon.
@@ -1868,7 +1856,7 @@ parity version the question is what legacy reports.
   the cells with a point are legacy's 3,068; legacy's own per-cell counts sum to its 26,721;
 - the per-cell counts differ from legacy's in 7 cells, the ones holding an open-space-edge origin of S1.8 (S3.3), whose net
   is the whole difference of one;
-- the count is the only indicator that moves; `legacy_v0` and `v1` store the same results as before;
+- the count is the only indicator that moves; `legacy_v0` store the same results as before;
 - 11 of 11 mutants caught.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. Reproducing the floor origins
@@ -1876,7 +1864,7 @@ needs legacy's GEOS overlay and PROJ build.
 
 ## A frequency-based trip counts every departure under the gtfs-kit headway model
 
-**What we do.** Under `legacy_v0` and `v1` (`gtfs_headway_model = "gtfs_kit"`), the GTFS loader expands every
+**What we do.** Under `legacy_v0` (`gtfs_headway_model = "gtfs_kit"`), the GTFS loader expands every
 `frequencies.txt` entry into one trip per departure (`gtfs_kit.Feed.expand_frequencies`) before counting departures and
 measuring headways. A template trip running every 10 minutes from 07:00 to 08:00 is six departures at each of its stops.
 `legacy_v4_16` is unchanged, and so is the `legacy_corrected` counter: legacy's own rule, the weighted average of
@@ -1988,7 +1976,7 @@ gives no stops, as before. This holds for every headway model.
 
 **Why.** The loader already called such dates "absence of data, not absence of service", yet counted them as days without
 service in the share. A feed ending on a Wednesday, asked about Monday to Friday, gave a stop served in the window every day
-it describes a coverage of 0.6, and the `v1` gate (0.8) dropped it as intermittent (review of 2026-10-15, item 6, reproduced
+it describes a coverage of 0.6, and a coverage gate at 0.8 dropped it as intermittent (review of 2026-10-15, item 6, reproduced
 on a synthetic feed). The MobilityData validator treats a feed whose calendar ends before the analysis as a feed problem
 (`service_window_outside_feed_period`), not as a service pattern. Headways and trip counts do not change: no service runs
 on a date outside the span, so those dates had no rows.
@@ -1999,66 +1987,6 @@ reduced service, and it fails exactly the projects whose timetable expires durin
 **What would change our mind.** Feeds that declare a short calendar but are known to run beyond it (a rolling 7-day
 export), where a date past the span is likely service the export left out; then the right answer is a fresher copy, which
 the Settings page offers.
-
-*Revisited 2026-10-25.* Under `v1` the span is the whole timetable's, read before the `route_types` and `agency_ids`
-filters: a mode whose own calendar ends midweek, in a timetable that runs all week, is not running on the days after,
-which is absence of service (see "Under v1, a stop's service coverage is that of the service its headway reports"
-below). `legacy_v0` and `legacy_v4_16` keep the span of the routes the filters keep.
-
-## Under v1, a stop a trip passes with blank times is given interpolated ones
-
-**What we do.** Under `v1`, a project whose first GTFS feed does not set `interpolate_stop_times` has it set: blank
-`arrival_time` / `departure_time` values are filled linearly between the trip's timed stops before the headways are
-counted (`gtfs_interpolate_stop_times` in the methodology). A value the project sets is used as set. `legacy_v0` and
-`legacy_v4_16` send nothing, so their stops and ingestion keys are as they were; in every methodology the stops left
-without a time are counted in a warning and in the timetable's full check (`untimed_stops_in_area`).
-
-**Why.** The GTFS Reference requires times only at a trip's first and last stop and at timepoints; between them they may
-be blank, and consumers are expected to interpolate (it asks producers who can to give interpolated times with
-`timepoint=0`). gtfs-kit, ArcGIS ("Interpolate blank stop times") and gtfslib interpolate. Without it, the loader's
-in-window count reads departures, so a stop every trip passes untimed had none and vanished from the layer without a word
-(review of 2026-10-15, item 5, reproduced on a synthetic feed: the middle stop of a three-stop line, every 10 minutes,
-dropped). Linear interpolation is what those tools do and is enough for a headway: the gaps between departures at a stop
-come from the gaps between trips, which the interpolation keeps.
-
-**The alternative.** Keep the stops out and say so (what `legacy_v0` and `legacy_v4_16` do now). It is legacy's rule, so
-the legacy versions keep it for parity. Interpolating by `shape_dist_traveled` is what a router needs for arrival times; a
-headway does not.
-
-**What would change our mind.** A feed whose untimed stops are not passed at all (a stop listed but skipped, which GTFS
-writes with `pickup_type` and `drop_off_type` 1, not with blank times); the interpolated departures would then be
-services that do not exist there.
-
-## Under v1, an extended route type counts as its base mode
-
-**What we do.** Under `v1`, a project's `route_types` filter reads a route of an extended type (100-1700, Google's
-extended route types, the HVT table) as its base mode: 100 rail, 200 and 700 bus, 400 metro, 800 trolleybus, 900 tram,
-1000 and 1200 ferry, 1300 aerial lift, 1400 funicular (`gtfs_vocab.base_route_type`, the table the Settings page already
-shows modes by). Air, taxi and miscellaneous services have no base mode and are left out by a filter. Without a filter
-every route counts, as before. `legacy_v0` and `legacy_v4_16` read the codes as they are; legacy's ten modes still leave
-the extended types out, and the loader now says how many routes that is.
-
-**Why.** Swiss and German feeds (Zurich's national SKI feed, DELFI) write most routes with extended types. `route_types`
-names only the ten standard codes, so a `v1` project that measured its buses (`[3]`) on such a feed lost every 700 route,
-and the empty-layer error blamed the days (review of 2026-10-15, item e, reproduced on a synthetic feed). Google Maps
-supports most of the extended table, and OpenTripPlanner maps its transit modes from the codes by range in the same way.
-
-**The alternative.** Let `route_types` take the extended codes themselves. It would make a project list every code an
-operator might use for a bus (700-716, 200-209) to keep its buses, which no one does correctly.
-
-**What would change our mind.** An extended code whose base mode is wrong for accessibility (a 1700 service that is in
-fact a bus), which would argue for reading the route's own mode rather than its code.
-
-*Revisited 2026-10-26.* The table missed three hundreds of Google's list and read one code wrong: suburban railway (300),
-metro (500) and underground (600) had no base mode, so a `v1` filter left their routes out whatever it named, and the
-monorail (405), among the urban railway services (400s), read as metro. Now 300 is rail, 500 and 600 are metro, and 405
-is the monorail (12), as OpenTripPlanner maps them (it reads 300 as rail, 500-699 as subway and 405 as monorail; it also
-reads 400, 403 and 404 as rail, where this table keeps every other 400s code as metro, unchanged). Results move only under
-`v1`, with a `route_types` filter, on a feed with routes of those types: a filter naming rail (2) now keeps the 300 routes;
-one naming metro (1) keeps the 500 and 600 routes and no longer the 405 ones, which a filter naming the monorail (12)
-keeps. `legacy_v0` and `legacy_v4_16` read the codes as they are and never consult the table, nor does a project with no
-filter. The bundled Las Palmas feed has no extended route type, so none of its results moves. The Settings page names the
-modes by the same table (300 rail, 500 and 600 metro, 405 as the monorail, which it shows as rail).
 
 ## The figures to cite come from legacy's own Las Palmas inputs, pinned
 
@@ -2110,70 +2038,6 @@ that certification.
 **What would change our mind.** A certification run whose figures differ from legacy's reference outputs because of the
 clip or the derived region; then the example should carry the whole extract or legacy's own region polygon.
 
-## Under v1, a stop's service coverage is that of the service its headway reports
-
-**What we do.** Under `v1` (`gtfs_coverage_model = "reported_service"`), the GTFS loader measures a stop's
-`service_coverage`, the share of the analysed days with a departure in the window that the `v1` gate (0.8) reads, on the
-service the stop's headway reports:
-- in the direction whose headway is reported: the lowest of the directions' mean headways; of two as low, the better
-  covered. With the directions pooled (a feed that leaves `direction_id` blank on a trip, or `legacy_no_direction_split`),
-  the two together, as before;
-- over the analysed days inside the whole timetable's calendar span, read before the `route_types` and `agency_ids`
-  filters (the dated note on "A stop's service coverage is taken over the dates its timetable describes");
-- not on a single analysed day. One day measured (a stated date, a week of which the timetable describes one day, or the
-  nearest day the day pick gives a timetable with no full week) stores no coverage (`service_coverage` null,
-  `coverage_unmeasured` true), and the gate counts the stop as not frequent. The loader logs it, and the stop's card on
-  the map says "Not counted: measured on one day".
-
-Each stop also stores `coverage_basis_days`, the number of days its share is taken over, and `dates_outside_feed_span`
-counts the days outside the timetable's span. The headway, `headway_p85`, the in-window trip count and the stops emitted do
-not change. `legacy_v0` and `legacy_v4_16` send nothing, so their stops, parameters and ingestion keys are as they were. The
-legacy counters (`headway_model` `legacy` and `legacy_corrected`) keep their own share, and the loader refuses
-`reported_service` with them.
-
-**Why.** The gate counts a stop frequent when its headway is within the cutoff and that service runs on 80 % of the days
-measured. Three readings of the share measured something else. Each is reproduced on a synthetic feed in
-`tests/unit/test_gtfs_coverage_basis.py`, through the parameters the resolver gives a `v1` project and `v1`'s own
-predicate:
-- The headway is the lowest direction's (Conveyal R5 and OpenTripPlanner do the same, and so does legacy), and the days
-  were counted in either direction. A stop served one way every 10 minutes on Mondays only, and the other way hourly every
-  weekday, had a headway of 10 minutes and a coverage of 1.0, so `v1` counted it frequent within 20 minutes. The 10-minute
-  service runs on one day of five: 0.2.
-- On one analysed day every stop with service that day had a share of 1.0, so the gate passed every stop its headway
-  passed. One day says nothing of the regularity the gate is there to check.
-- The span decides which requested days are absence of data rather than of service. It was read after the filters, from
-  the calendars of the kept routes alone. A tram line whose calendar ends on a Wednesday, in a timetable whose buses run all
-  week, measured for its trams from Monday to Friday, read Thursday and Friday as absence of data and the stop as covered
-  (1.0). The timetable describes those days, and the trams do not run on them: 0.6.
-
-**The alternative.**
-- Gate each direction on its own: a stop is frequent when some direction is within the cutoff on 80 % of the days. It is
-  exact where the lowest direction is intermittent and another is frequent every day, which the rule above counts as not
-  frequent. It needs a headway and a coverage per direction on each stop, which the stop record does not carry. On Las
-  Palmas the two readings give the same stops (448 within 20 minutes and 661 within 30, over the example's days).
-- Keep a share of 1.0 on one day, as `legacy_v0` does. It is the reason a day measured passed every stop.
-- Ask for more than two days. Not done: at 80 %, two days already need both.
-
-**Evidence.**
-- `tests/unit/test_gtfs_coverage_basis.py`: the three reproductions, and the week of which the timetable describes one day,
-  fail `v1`'s gate on the code before this change and pass after it. Under `legacy_v0` and `legacy_v4_16` the same stops are
-  stored as before, with no new attribute, and stay frequent.
-- Las Palmas, the bundled 2023 feed: the GTFS parameters the resolver shapes for each methodology, the stops the loader
-  stores and each methodology's two frequent-service predicates. The days are the bundled example's (43 weekdays from 5
-  April to 5 June 2023, 07:00–19:00), the same with no window (the AM peak), its Saturdays (9), one date (19 April), a bus
-  filter, and the directions pooled; the areas are the study region (742 stops) and a box holding every stop (788).
-  - `legacy_v0` and `legacy_v4_16`: 24 configurations, every stop's attributes and both predicates identical. The loader's
-    own records under each headway model (66 configurations, 33,162 records) are identical too.
-  - `v1` over a range: no stop's coverage moves, so neither predicate does. Every stop's coverage is 1.0 before and after:
-    Las Palmas runs the same timetable on every weekday it measures, and in every stop's lowest direction. Each stop gains
-    `coverage_basis_days` (43, or 9 on Saturdays).
-  - `v1` on one date: every stop's coverage goes from 1.0 to unmeasured. The stops counted frequent go from 448 to none
-    within 20 minutes, and from 661 to none within 30 (676 on the box).
-
-**What would change our mind.** A reviewed method that gates each direction on its own headway and coverage, which would
-replace the rule. Or projects that can only be measured on one day (a timetable published for a single day), where a single
-day's service would have to stand for the week.
-
 ## A time's hours are read in one form, with no leading zero beyond two digits
 
 **What we do.** The GTFS loader keeps a time's hours with two digits at least and no leading zero beyond them, in the
@@ -2203,7 +2067,7 @@ never meant to see it. A one-digit hour is a form GTFS allows and legacy GHSCI l
   headways before). A Hypothesis property writes zeros before random hours of a feed and of its window, and no record
   moves under any headway model.
 - What moves: under `legacy_v4_16`, the headways of a project whose window, or whose feed's stop times, write an hour of
-  three or more digits with a leading zero (null before). Under `legacy_v0` and `v1` (the `gtfs_kit` model) no headway or
+  three or more digits with a leading zero (null before). Under `legacy_v0` (the `gtfs_kit` model) no headway or
   count moves; a window written `010:00:00` is stored, and named on each stop (`time_window_start`), as `10:00:00`, so such
   a project's parameters and ingestion key change once.
 - Las Palmas, the bundled 2023 feed: each of its 152,558 stop times writes both its times with a two-digit hour, so the cut
@@ -2218,7 +2082,7 @@ GHSCI reading times another way than as text.
 **What we do.** Every result set records the methodology it was computed under in its `lineage_json`
 (`methodology_identity` in [`methodology.py`](../../src/ghsci/indicators/methodology.py)): the version name, the SHA-256
 of the whole policy (every rule and the name, as canonical JSON) and, for `legacy_v4_16`, a sub-version that counts its
-aligned rules, shown as "25 of 38 aligned". `legacy_v0` and `v1` get the digest too. An aligned rule is how the policy
+aligned rules, shown as "25 of 38 aligned". `legacy_v0` get the digest too. An aligned rule is how the policy
 table already records one: a field where `legacy_v4_16` differs from `legacy_v0`, the base it is built from (see "The
 default method is legacy GHSCI 4.16"); 38 is every rule a policy has. The CSV export of a result carries the label and
 the digest on each row, and the GeoJSON export carries them, with the software versions, in a top-level `result_set`

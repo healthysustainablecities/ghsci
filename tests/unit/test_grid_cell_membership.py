@@ -341,5 +341,5 @@ def test_a_cell_with_no_share_at_all_is_kept_and_the_run_says_so(
 def test_only_legacy_v4_16_analyses_cells_by_their_share_inside() -> None:
     assert {
         v: resolve_methodology(v).grid_cell_min_inside
-        for v in ("legacy_v0", "v1", "legacy_v4_16")
-    } == {"legacy_v0": None, "v1": None, "legacy_v4_16": 0.1}
+        for v in ("legacy_v0", "legacy_v4_16")
+    } == {"legacy_v0": None, "legacy_v4_16": 0.1}

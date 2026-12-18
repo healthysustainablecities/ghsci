@@ -47,8 +47,10 @@ class AccessScoresConfig(BaseModel):
 
     Seeded by field name into every scheduled indicator whose parameters model
     declares the field (``AccessScoreParams`` + ``GridAccessibilityParams`` —
-    the 5 sample-point and 8 grid access scores). ``None`` = no preference:
-    nothing is seeded, defaults apply, existing results stay current."""
+    the 5 sample-point and 8 grid access scores). For ``scoring`` and ``slope``,
+    ``None`` = no preference: nothing is seeded, defaults apply, existing results
+    stay current. ``search_limit_m`` is always seeded (into every slug declaring
+    ``accessibility_distance_m``); its default equals the params' default."""
 
     model_config = _CONFIG
 
@@ -64,6 +66,14 @@ class AccessScoresConfig(BaseModel):
     seedable here: the published slugs encode it by name
     (``pct_access_500m_*``), so changing it globally would make every slug
     lie — override ``threshold_m`` per slug if you must."""
+
+    search_limit_m: int = Field(default=2000, ge=500, le=3000)
+    """How far, in metres, each sample point's walk to the nearest destination
+    is searched (default 2,000 m, 500-3,000 m). Seeded as
+    ``accessibility_distance_m`` into every indicator that declares it, so every
+    access distance is stored out to this one limit and any threshold up to it
+    can be scored. Under ``legacy_v4_16`` it is also the network leg cap. A
+    per-slug ``indicators.overrides`` entry still wins."""
 
 
 class SamplePointsConfig(BaseModel):
@@ -94,7 +104,7 @@ class SamplePointsConfig(BaseModel):
     dedup_coincident: bool = False
     """NOT READ. The methodology decides whether coincident sample points (the
     duplicates emitted where several edges share a start node) are dropped:
-    ``dedup_junctions`` is on in ``v1`` and ``legacy_v4_16`` and off in ``legacy_v0``,
+    ``dedup_junctions`` is on in ``legacy_v4_16`` and off in ``legacy_v0``,
     and the resolver hands it to the sample-point loader as ``dedup_coincident``,
     whatever this says. Kept so that saved configurations stay valid, and because
     honouring an explicit value would let the editor's ``false`` (written by "Restore
@@ -126,7 +136,7 @@ class SamplePointsConfig(BaseModel):
     Measured on the Las Palmas example by running it both ways: turning the gate
     off took the cells carrying sample points from 4,471 to 5,090 of the study
     region's 6,758, so the gate had been costing 619 cells their measurement,
-    leaving each estimated from a single representative point. (A first estimate
+    leaving each with no value. (A first estimate
     put it at 1,345 by counting every cell with less than one resident; that
     over-counts, because about 726 of those contain no street to sample and no
     setting reaches them.)

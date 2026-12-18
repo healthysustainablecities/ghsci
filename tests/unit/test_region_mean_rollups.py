@@ -55,7 +55,6 @@ def test_a_plain_mean_over_the_cities_squares_is_worded_as_one() -> None:
         "per_square",
         "per_cell",
         "per_km_square",
-        "mixed_support",
         "direct",
     }
 

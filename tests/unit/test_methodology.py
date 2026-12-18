@@ -5,48 +5,23 @@ from __future__ import annotations
 import typing
 
 import pytest
+from pydantic import ValidationError
 
 from ghsci.indicators.methodology import (
+    _POLICIES,
     DEFAULT_METHODOLOGY,
     MethodologyPolicy,
     resolve_methodology,
 )
+from ghsci.testing import make_project_config
 
 pytestmark = pytest.mark.unit
 
 
-def test_default_is_legacy_v0_and_reproduces_the_pre_review_pipeline() -> None:
-    policy = resolve_methodology(DEFAULT_METHODOLOGY)
-    assert policy.version == "legacy_v0"
-    # Every science switch OFF: the frozen baseline.
-    assert policy.connector_charging is False
-    assert policy.offset_unit_scaling is False
-    assert policy.max_snap_m is None
-    assert policy.component_min_nodes is None
-    assert policy.edge_intersection_truncation is False
-    assert policy.dedup_junctions is False
-    assert policy.gtfs_coverage_gate is None
-    assert policy.gtfs_coverage_model == "stop"
-    assert policy.entrance_first is False
-    assert policy.all_origin_grid is False
-
-
-def test_v1_switches_every_reviewed_correction_on() -> None:
-    policy = resolve_methodology("v1")
-    assert policy.version == "v1"
-    assert policy.connector_charging is True
-    assert policy.offset_unit_scaling is True
-    assert policy.max_snap_m == 500.0
-    assert policy.component_min_nodes == 20
-    assert policy.edge_intersection_truncation is True
-    assert policy.dedup_junctions is True
-    assert policy.gtfs_coverage_gate == 0.8
-    # The coverage it gates on is that of the service the headway reports.
-    assert policy.gtfs_coverage_model == "reported_service"
-    # Built, tested, and deliberately NOT shipped: v1 keeps the published
-    # open-space model. See docs/architecture/METHODOLOGY_DECISIONS.md.
-    assert policy.entrance_first is False
-    assert policy.all_origin_grid is True
+def test_only_two_methodologies() -> None:
+    assert set(_POLICIES) == {"legacy_v0", "legacy_v4_16"}
+    with pytest.raises(ValidationError):
+        make_project_config(methodology="v1")
 
 
 def test_unknown_version_raises_naming_known_ones() -> None:
@@ -61,8 +36,8 @@ def test_the_stamping_sentinel_is_not_the_product_default() -> None:
     ``DEFAULT_METHODOLOGY`` names the version whose result sets carry NO
     ``methodology`` key, so that pre-versioning rows stayed byte-identical and
     an ABSENT key means ``legacy_v0`` by definition. It is a statement about
-    history and can never move: re-pointing it at ``v1`` would silently
-    reinterpret every result set ever written under v0 as a v1 result, and stop
+    history and can never move: re-pointing it at another version would silently
+    reinterpret every result set ever written under v0 as that version's, and stop
     stamping the version on the rows that actually need it.
 
     ``ProjectConfig.methodology``'s default is a statement about what a NEW
@@ -98,7 +73,7 @@ def test_settings_literal_matches_resolvable_versions() -> None:
         resolvable.add(version)
     # And nothing resolvable is hidden from config: probing the two known
     # names is exact as long as this test names them all.
-    assert literal_versions == {"legacy_v0", "v1", "legacy_v4_16"} == resolvable
+    assert literal_versions == {"legacy_v0", "legacy_v4_16"} == resolvable
 
 
 def test_open_space_entry_geometry_is_tunable_and_published_by_default() -> None:
@@ -109,10 +84,9 @@ def test_open_space_entry_geometry_is_tunable_and_published_by_default() -> None
     Both versions ship the published values. The 30 m gate in particular is
     load-bearing and easy to mistake for slop: a road CENTRELINE never
     coincides with a park boundary, so it is the published allowance for that
-    offset — and v1 deliberately does not move it, or its entrance change and a
-    tolerance change would be inseparable in the comparison.
+    offset.
     """
-    for version in ("legacy_v0", "v1"):
+    for version in ("legacy_v0", "legacy_v4_16"):
         policy = resolve_methodology(version)
         assert policy.open_space_entry_interval_m == 20.0
         assert policy.open_space_network_gate_m == 30.0
@@ -141,13 +115,12 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         "origin_integer_offsets": True,
         "origin_open_space_surface": "all_areas",
         "snap_to_self_loops": True,
-        "destination_leg_cap_m": 500.0,
+        "destination_leg_capped": True,
         "destination_osm_model": "legacy",
         "large_open_space_strict": True,
         "gtfs_headway_model": "legacy",
         "gtfs_default_time_window": ("07:00:00", "19:00:00"),
         "absent_category_score": "nan",
-        "grid_access_from_sample_points": True,
         "grid_cell_min_inside": 0.1,
         "regional_mean_missing_cells": "count_weight",
         "region_sample_points": "analysed_cells",
@@ -156,41 +129,32 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         "cell_area": "planar",
         "cell_bounds": "lattice",
     }
-    assert resolve_methodology("v1").population_border_cells == "share"
-    assert resolve_methodology("v1").gtfs_extended_route_types == "base_mode"
-    assert resolve_methodology("legacy_v0").gtfs_extended_route_types == "as_is"
-    # ghsci's own street-network build and intersection rule in every other version.
-    for version in ("legacy_v0", "v1"):
-        policy = resolve_methodology(version)
-        assert policy.network_construction == "bidirectional"
-        assert policy.network_dangle_prune_fraction is None
-        assert policy.intersection_candidates == "stored_street_count"
-    assert resolve_methodology("legacy_v0").region_buffer_quad_segs == 16
-    assert resolve_methodology("v1").region_buffer_quad_segs == 16
-    # Origins on every street, at the exact distance, in every other version.
-    for version in ("legacy_v0", "v1"):
-        policy = resolve_methodology(version)
-        assert policy.origin_excluded_highways == ()
-        assert policy.origin_integer_offsets is False
-        assert policy.origin_open_space_surface == "public"
-        assert policy.snap_to_self_loops is False
-        assert policy.destination_leg_cap_m is None
-        assert policy.destination_osm_model == "ghsci"
-        assert policy.large_open_space_strict is False
-        assert policy.gtfs_headway_model == "gtfs_kit"
-        assert policy.gtfs_default_time_window is None
-        assert policy.gtfs_interpolate_stop_times is (version == "v1")
-        assert policy.absent_category_score == "zero"
-        assert policy.grid_cell_min_inside is None
-        assert policy.regional_mean_missing_cells == "leave_out"
-        assert policy.cell_area == "geodesic"
-        assert policy.cell_bounds == "footprint"
-        assert policy.grid_access_from_sample_points is False
+    # ghsci's own street-network build and intersection rule under legacy_v0.
+    policy = resolve_methodology("legacy_v0")
+    assert policy.network_construction == "bidirectional"
+    assert policy.network_dangle_prune_fraction is None
+    assert policy.intersection_candidates == "stored_street_count"
+    assert policy.region_buffer_quad_segs == 16
+    # Origins on every street, at the exact distance.
+    assert policy.origin_excluded_highways == ()
+    assert policy.origin_integer_offsets is False
+    assert policy.origin_open_space_surface == "public"
+    assert policy.snap_to_self_loops is False
+    assert policy.destination_leg_capped is False
+    assert policy.destination_osm_model == "ghsci"
+    assert policy.large_open_space_strict is False
+    assert policy.gtfs_headway_model == "gtfs_kit"
+    assert policy.gtfs_default_time_window is None
+    assert policy.absent_category_score == "zero"
+    assert policy.grid_cell_min_inside is None
+    assert policy.regional_mean_missing_cells == "leave_out"
+    assert policy.cell_area == "geodesic"
+    assert policy.cell_bounds == "footprint"
 
 
 def test_trunk_origins_are_excluded_only_where_the_network_records_highways() -> None:
     """The exclusion reads the ``highway`` column, which only the legacy fold writes."""
-    for version in ("legacy_v0", "v1", "legacy_v4_16"):
+    for version in ("legacy_v0", "legacy_v4_16"):
         policy = resolve_methodology(version)
         if policy.origin_excluded_highways:
             assert policy.network_construction == "legacy_directed_fold", version
@@ -199,7 +163,7 @@ def test_trunk_origins_are_excluded_only_where_the_network_records_highways() ->
 def test_no_policy_row_prunes_or_recounts_without_the_fold() -> None:
     """Dead ends are dropped from the folded graph and the intersection recount reads
     its degrees, so neither means anything on ghsci's own bidirectional build."""
-    for version in ("legacy_v0", "v1", "legacy_v4_16"):
+    for version in ("legacy_v0", "legacy_v4_16"):
         policy = resolve_methodology(version)
         folded = policy.network_construction == "legacy_directed_fold"
         if policy.network_dangle_prune_fraction is not None:
@@ -212,7 +176,6 @@ def test_each_preset_sets_grid_point_ownership() -> None:
     """A point on the edge two grid cells share is counted once by default and by
     legacy GHSCI's predicates under ``legacy_v4_16``."""
     assert resolve_methodology("legacy_v0").grid_point_ownership == "one_owner"
-    assert resolve_methodology("v1").grid_point_ownership == "one_owner"
     assert resolve_methodology("legacy_v4_16").grid_point_ownership == (
         "legacy_predicates"
     )

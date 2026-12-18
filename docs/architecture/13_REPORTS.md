@@ -402,7 +402,6 @@ the results and the data already keep, nothing computed again:
 | Public transport timetables | each feed's name, then the hours and days the GTFS run measured (`time_window`, `service_days`) |
 | Population data | the dataset the population run was certified as, with the year of the epoch a fetch read |
 | Analysis grain | the grid's cell size (`aggregation`), with its stated sensitivity: walkability fell 55% in Monaco from 100 m to 250 m cells (METHODOLOGY_DECISIONS.md, decision 2), so cities compare only at one cell size |
-| Public transport coverage gate | on, with its share of the analysed days, or off (the methodology's `gtfs_coverage_gate`) |
 | Green space and urban heat inputs | what those runs recorded in `details_json`: the year and Sentinel-2 scene count, the hot season and both scene counts, the zone map's version, WorldPop's release and year, and GRDI's version. Only with such a run |
 | Data credits and licences | the attribution registry (below) |
 

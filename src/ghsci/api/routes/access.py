@@ -2,7 +2,9 @@
 walking distance to ``key`` read at the reader's threshold, scoring and statistic,
 per region or per custom area of one file (``ghsci.indicators.access_views``).
 
-Computed per request and never stored. The route alone decides whether the request
+Computed per request and never stored as an indicator; the squares' share at the
+view's threshold is a value raster written once and kept (``view_raster_key``). The
+route alone decides whether the request
 is the published method: the view it builds from the query (a parameter left out is
 the published one's) equals the published view. Only then is it read as published
 and answered with ``exploratory: false``; a client cannot say so itself.
@@ -11,6 +13,7 @@ and answered with ``exploratory: false``; a client cannot say so itself.
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -24,29 +27,26 @@ from ghsci.api.project_db import ensure_project_readable, open_project_backend_o
 from ghsci.api.vocabulary import LocaleDep, translate
 from ghsci.indicators._input_cache import RunScopedInputCache
 from ghsci.indicators.access_views import (
-    VIEWS_UNAVAILABLE_KEY,
-    VIEWS_UNAVAILABLE_REASON,
     AccessView,
     BeyondHorizonError,
     area_view,
-    methodology_of,
     published_view,
     region_view,
     search_horizon,
-    views_available,
 )
 from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.builtins.custom_areas import area_slug
 from ghsci.indicators.builtins.destinations import (
     access_share_slug,
-    grid_distance_slug,
+    destination_names,
 )
 from ghsci.indicators.registry import indicator_registry
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
+from ghsci.launch.run_launcher import resolve_paths
+from ghsci.orchestration.rasters import view_raster_key
 from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
-from ghsci.storage.grid_layers import result_set_values
-from ghsci.storage.ids import FeatureId
+from ghsci.storage.ids import FeatureId, ProjectId
 
 router = APIRouter(prefix="/api/v1/projects", tags=["access"])
 
@@ -77,22 +77,25 @@ class AccessViewResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     key: str
+    destination: str
+    """The destination in the reader's language, after "the nearest" ("bar")."""
+    destination_indefinite: str
+    """The same with its article, after "within 500 m of" ("a bar")."""
     unit: str
     published: AccessView
     """The published method's view, read from its result sets."""
     exploratory: bool
     """False only when the request is the published view: its figures are the
     stored ones."""
-    views_available: bool
-    reason: str | None
-    """Why views cannot be read here, in the reader's language; then ``groups`` are
-    the published figures, whatever the request."""
     horizon_m: float
     """The search horizon: the largest threshold a view can ask for, and what a
     median of ``None`` is beyond."""
     area_files: list[AreaFile]
     """The custom-area files a unit can name."""
     groups: list[AccessViewGroup]
+    raster_key: str | None
+    """The key of the squares' share at the view's threshold and scoring, served by
+    the raster routes (``/rasters/{key}.json``); ``None`` for an area file's view."""
 
 
 @lru_cache(maxsize=4)
@@ -159,20 +162,15 @@ async def get_access_view(
     published result sets. ``exploratory`` is false only for the published view,
     whose figures are the stored ones.
 
-    Under a methodology that scores the grid from more than the representative
-    point (``legacy_v4_16``, ``v1``) views cannot be read: ``views_available`` is
-    false, ``reason`` says why, and ``groups`` hold the published figures.
-
     - 400 ``request_validation_failed`` for a threshold under 50 m or a bad unit.
     - 404 ``not_found`` for an unknown project, destination or area file.
-    - 409 ``precondition_failed`` before the analysis has published ``key``'s access.
-    - 422 for a threshold beyond the search horizon (named in the detail).
+    - 409 ``precondition_failed`` before the analysis has published ``key``'s access,
+      or when the published snapshot holds no per-point distances.
+    - 422 for a threshold that is not a multiple of 50 m, or beyond the search
+      horizon (named in the detail).
     """
     ensure_project_readable(request, project_id)
-    if not (
-        access_share_slug(key) in indicator_registry
-        and grid_distance_slug(key) in indicator_registry
-    ):
+    if access_share_slug(key) not in indicator_registry:
         raise NotFoundError("unknown destination", context={"key": key})
     built = published_snapshot(get_control_plane(request), project_id)
     if built is None:
@@ -183,8 +181,9 @@ async def get_access_view(
     config = project_config_from_stored_json(built[1].config_json)
     network_mode = config.street_network.profile
     area_name = config.custom_areas.original_filename if config.custom_areas else None
-    # The squares, people and shares change only with a data preparation.
-    cache = _inputs(project_id, built[0].output.phase_run_id)
+    # The points, squares, people and shares change only with a data preparation.
+    generation = built[0].output.phase_run_id
+    cache = _inputs(project_id, generation)
     area_file = unit.removeprefix("area:") if unit != "region" else None
     slug = (
         access_share_slug(key)
@@ -193,6 +192,7 @@ async def get_access_view(
     )
 
     def _read() -> AccessViewResponse:
+        per_point = _per_point_file(request, project_id, generation)
         backend = open_project_backend_or_404(request, project_id)
         sets = backend.indicator_result.current_succeeded_sets_by_slug(
             network_mode=network_mode
@@ -203,7 +203,6 @@ async def get_access_view(
                 context={"project_id": str(project_id), "indicator_slug": slug},
             )
         published = published_view(backend, key, network_mode=network_mode)
-        available, _ = views_available(methodology_of(sets[slug]))
         groups = _groups(backend, area_file)
         horizon = search_horizon(backend, key, network_mode=network_mode)
         area_files = [
@@ -218,10 +217,12 @@ async def get_access_view(
             )
         ]
         view = _request_view(published, threshold_m, scoring, slope, statistic)
-        if not available:
-            values = result_set_values(backend, sets[slug], include_nulls=True)
-            return _answer(
-                published, values, groups, horizon, area_files, available=False
+        # A client's threshold only: the published one is any per-slug override.
+        if threshold_m is not None and (threshold_m % 50 or threshold_m > horizon):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"the threshold must be a multiple of 50 m up to the search "
+                f"horizon, {horizon:g} m",
             )
         is_published = view == published
         try:
@@ -231,6 +232,7 @@ async def get_access_view(
                     key,
                     view,
                     network_mode=network_mode,
+                    per_point=per_point,
                     published=is_published,
                     input_cache=cache,
                 )
@@ -241,6 +243,7 @@ async def get_access_view(
                     area_file,
                     view,
                     network_mode=network_mode,
+                    per_point=per_point,
                     published=is_published,
                     input_cache=cache,
                 )
@@ -248,36 +251,29 @@ async def get_access_view(
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
             ) from exc
-        return _answer(
-            published,
-            values,
-            groups,
-            horizon,
-            area_files,
-            exploratory=not is_published,
-        )
-
-    def _answer(
-        published: AccessView,
-        values: dict[FeatureId, float | None],
-        groups: dict[FeatureId, str | None],
-        horizon: float,
-        area_files: list[AreaFile],
-        *,
-        exploratory: bool = False,
-        available: bool = True,
-    ) -> AccessViewResponse:
+        raster_key = None
+        if area_file is None:
+            shares = view.model_copy(update={"statistic": "share_within"})
+            raster_key = view_raster_key(
+                backend,
+                resolve_paths(request, ProjectId(project_id)).artifact_root,
+                key,
+                shares,
+                network_mode=network_mode,
+                per_point=per_point,
+                published=shares == published,
+                input_cache=cache,
+            )
+        noun, indefinite = destination_names(key)
         return AccessViewResponse(
             key=key,
+            destination=translate(locale, f"destination.{key}.noun", noun),
+            destination_indefinite=translate(
+                locale, f"destination.{key}.indefinite", indefinite
+            ),
             unit=unit,
             published=published,
-            exploratory=exploratory,
-            views_available=available,
-            reason=(
-                None
-                if available
-                else translate(locale, VIEWS_UNAVAILABLE_KEY, VIEWS_UNAVAILABLE_REASON)
-            ),
+            exploratory=not is_published,
             horizon_m=horizon,
             area_files=area_files,
             groups=[
@@ -285,9 +281,37 @@ async def get_access_view(
                 for fid, name in groups.items()
                 if fid in values
             ],
+            raster_key=raster_key,
         )
 
     return await get_db_gate(request).run(_read, label="access:view")
+
+
+def _per_point_file(request: Request, project_id: UUID, generation: str) -> Path:
+    """The published generation snapshot's per-point file, where the sample-point
+    distances are stored; 409 when it has none."""
+    from ghsci.analytics.snapshots import (
+        SnapshotNotFoundError,
+        open_generation_snapshot,
+    )
+    from ghsci.api.legacy_export import per_point_unavailable
+    from ghsci.spatial.snapshots import SAMPLE_POINT_RESULTS_NAME
+
+    try:
+        snapshot = open_generation_snapshot(
+            resolve_paths(request, ProjectId(project_id)).artifact_root, generation
+        )
+    except SnapshotNotFoundError as exc:
+        raise PreconditionFailedError(
+            f"no published snapshot: {exc}", context={"project_id": str(project_id)}
+        ) from exc
+    reason = per_point_unavailable(snapshot)
+    if reason is not None:
+        raise PreconditionFailedError(
+            f"no per-point results: {reason}",
+            context={"project_id": str(project_id)},
+        )
+    return snapshot.directory / SAMPLE_POINT_RESULTS_NAME
 
 
 def _groups(backend: Any, area_file: str | None) -> dict[FeatureId, str | None]:

@@ -20,7 +20,7 @@ from ghsci.catalog.attribution import Credit
 from ghsci.indicators.custom_area_terms import AreasShortfall
 from ghsci.settings.reporting import ReportingConfig
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 _CONFIG = ConfigDict(extra="forbid", frozen=True)
 
@@ -255,9 +255,6 @@ class ReportAbout(BaseModel):
     year (``GHS-POP R2023A, 2025``); None when the raster is no product."""
     grain_m: float | None = None
     """The grid cell size in metres; None for the population raster's own pixels."""
-    coverage_gate: float | None = None
-    """The share of the analysed days a stop needs service on to count as
-    frequent (the methodology's ``gtfs_coverage_gate``); None when it has none."""
     imagery: ReportImagery | None = None
     """None for a project with no green space or urban heat run."""
     credits: list[Credit] = Field(default_factory=list)

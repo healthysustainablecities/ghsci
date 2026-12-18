@@ -89,7 +89,7 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     ),
     # --- Methodology --------------------------------------------------------
     "methodology": (
-        "Science version: legacy_v0 (default, GHSCI) / legacy_v4_16 (legacy GHSCI) / v1 (reviewed)."
+        "Science version: legacy_v0 (default, GHSCI) / legacy_v4_16 (legacy GHSCI)."
     ),
     # --- Documentation ------------------------------------------------------
     "documentation": "Authorship / contact metadata (optional).",

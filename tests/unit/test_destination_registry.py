@@ -72,3 +72,11 @@ def test_food_and_drink_get_the_full_access_family() -> None:
             f"pop_pct_access_500m_{key}_score",
             f"area_pop_pct_access_500m_{key}_score",
         } <= slugs
+
+
+def test_no_grid_distance_slugs() -> None:
+    assert not [
+        s.slug
+        for s in indicator_registry.all_specs()
+        if s.slug.startswith("grid_distance_")
+    ]

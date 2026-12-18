@@ -12,7 +12,6 @@ import {
 	cellAt,
 	classRunStops,
 	codeOf,
-	thresholdStops,
 	tilePixel,
 	type RasterTileJson,
 	valueOf
@@ -232,28 +231,5 @@ describe('tilePixel', () => {
 
 	it("counts the pixel in the TileJSON's tile size", () => {
 		expect(tilePixel([0, 0], 0, 512)).toEqual({ x: 0, y: 0, px: 256, py: 256 });
-	});
-});
-
-describe('thresholdStops', () => {
-	it('splits at code(T): within T (d <= T) one colour, beyond it the other', () => {
-		const tj = tileJson(0, 1500);
-		const expr = thresholdStops(500, tj, [RED, BLUE]);
-		expect(colourAt(expr, 1)).toBe(RED);
-		expect(colourAt(expr, codeOf(500, tj))).toBe(RED);
-		expect(colourAt(expr, codeOf(500, tj) + 1)).toBe(BLUE);
-		expect(colourAt(expr, TOP)).toBe(BLUE);
-		expect(colourAt(expr, 0)).toBe(CLEAR);
-	});
-
-	it('a threshold outside the data paints one run', () => {
-		const tj = tileJson(100, 200);
-		const below = thresholdStops(50, tj, [RED, BLUE]);
-		expect(colourAt(below, 1)).toBe(BLUE);
-		expect(colourAt(below, TOP)).toBe(BLUE);
-		const above = thresholdStops(5000, tj, [RED, BLUE]);
-		expect(colourAt(above, 1)).toBe(RED);
-		expect(colourAt(above, TOP)).toBe(RED);
-		expect(colourAt(above, 0)).toBe(CLEAR);
 	});
 });

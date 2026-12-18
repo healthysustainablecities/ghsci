@@ -285,3 +285,17 @@ def test_packaged_poi_categories_follow_the_reader_an_operator_s_keep_theirs(
     ]
     assert "poi_category.restaurant" in vocabulary.english()
     assert vocabulary.localized_layer_names(layers, BASE_LOCALE) is layers
+
+
+@pytest.mark.parametrize("tag", [BASE_LOCALE, "es"])
+def test_every_access_destination_is_named_in_every_language(tag: str) -> None:
+    """The access view names its destination: every key it accepts (the routed
+    destinations and ``pt_any``) has both forms in English and in each catalogue."""
+    from ghsci.indicators.builtins.destinations import ROUTED
+
+    words = (
+        vocabulary.english() if tag == BASE_LOCALE else vocabulary._translations(tag)  # noqa: SLF001
+    )
+    for key in (*(d.key for d in ROUTED), "pt_any"):
+        for form in ("noun", "indefinite"):
+            assert words.get(f"destination.{key}.{form}"), (tag, key, form)

@@ -128,14 +128,6 @@ class NetworkLoaderParams(BaseModel):
     profile: NetworkProfile = "ghsci_pedestrian"
     retain_all: bool = False
     connection_threshold: PositiveInt | None = None
-    component_min_nodes: PositiveInt | None = None
-    """Methodology v1: retain every weak component with at least this many
-    nodes at the final stage (``None`` = legacy largest-only). Resolver-owned
-    from ``ProjectConfig.methodology``; the explicit ``connection_threshold``
-    knob still applies afterwards."""
-    edge_intersection_truncation: bool = False
-    """Methodology v1: AOI truncation keeps edges whose geometry intersects the
-    region, with boundary nodes, instead of both-endpoints-inside."""
     target_crs: str | None = None
     apply_osmnx_simplify: bool = True
     builder_backend: NetworkBuilderBackend = "columnar_v1"
@@ -151,23 +143,6 @@ class NetworkLoaderParams(BaseModel):
     owned from ``MethodologyPolicy.network_construction``."""
 
     @model_validator(mode="after")
-    def _legacy_fold_shape(self) -> Self:
-        if self.legacy_fold is None:
-            return self
-        # Either builder folds, to the same network. The fold takes any travel mode,
-        # simplification and component threshold: legacy GHSCI's own network is the
-        # fold with the defaults (``ghsci_pedestrian``, the only profile that mirrors
-        # legacy's tag filter; simplified; no threshold), and other settings build a
-        # different network because the project asked for one. It has no v1 shape:
-        # legacy keeps the largest component and cuts by node.
-        if self.component_min_nodes is not None or self.edge_intersection_truncation:
-            raise ValueError(
-                "legacy_fold builds the legacy network shape; component_min_nodes / "
-                "edge_intersection_truncation (methodology v1) do not apply to it"
-            )
-        return self
-
-    @model_validator(mode="after")
     def _fallback_requires_columnar(self) -> Self:
         if (
             self.fallback_to_legacy_on_compatibility_error
@@ -176,20 +151,6 @@ class NetworkLoaderParams(BaseModel):
             raise ValueError(
                 "fallback_to_legacy_on_compatibility_error requires "
                 "builder_backend='columnar_v1'"
-            )
-        return self
-
-    @model_validator(mode="after")
-    def _v1_shape_requires_columnar(self) -> Self:
-        # The legacy OSMnx builder cannot express either policy; silently
-        # building the v0 shape under a v1 methodology would be exactly the
-        # kind of quiet science drift the versioning exists to prevent.
-        if self.builder_backend != "columnar_v1" and (
-            self.component_min_nodes is not None or self.edge_intersection_truncation
-        ):
-            raise ValueError(
-                "component_min_nodes / edge_intersection_truncation (methodology "
-                "v1 network shape) require builder_backend='columnar_v1'"
             )
         return self
 
@@ -280,10 +241,6 @@ def _network_artifact_key(
             "simplify": params.apply_osmnx_simplify,
             "retain_all": params.retain_all,
             "connection_threshold": params.connection_threshold,
-            # v1 shape policies are part of the artifact's scientific
-            # identity: a v1 project must never reuse a cached v0 network.
-            "component_min_nodes": params.component_min_nodes,
-            "edge_intersection_truncation": params.edge_intersection_truncation,
         },
         "builder_backend": params.builder_backend,
         "fallback_to_legacy_on_compatibility_error": (
@@ -1093,8 +1050,6 @@ class NetworkLoader:
                     simplify=params.apply_osmnx_simplify,
                     retain_all=params.retain_all,
                     connection_threshold=params.connection_threshold,
-                    component_min_nodes=params.component_min_nodes,
-                    edge_intersection_truncation=params.edge_intersection_truncation,
                 ),
             )
         except (ColumnarNetworkBuildError, OsmPbfNetworkReadError) as exc:

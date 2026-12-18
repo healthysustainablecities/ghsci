@@ -2,7 +2,7 @@
   "$defs": {
     "AccessScoresConfig": {
       "additionalProperties": false,
-      "description": "One scoring decision for ALL access scores (\u00a7 module docstring).\n\nSeeded by field name into every scheduled indicator whose parameters model\ndeclares the field (``AccessScoreParams`` + ``GridAccessibilityParams`` \u2014\nthe 5 sample-point and 8 grid access scores). ``None`` = no preference:\nnothing is seeded, defaults apply, existing results stay current.",
+      "description": "One scoring decision for ALL access scores (\u00a7 module docstring).\n\nSeeded by field name into every scheduled indicator whose parameters model\ndeclares the field (``AccessScoreParams`` + ``GridAccessibilityParams`` \u2014\nthe 5 sample-point and 8 grid access scores). For ``scoring`` and ``slope``,\n``None`` = no preference: nothing is seeded, defaults apply, existing results\nstay current. ``search_limit_m`` is always seeded (into every slug declaring\n``accessibility_distance_m``); its default equals the params' default.",
       "properties": {
         "scoring": {
           "anyOf": [
@@ -20,6 +20,14 @@
           "default": null,
           "description": "Access-score method. ``binary`` (the published GHSCI 1000-city / legacy\nv0 method, and the catalog default): 1 within the threshold distance, 0\nbeyond. ``soft_threshold``: the Higgs et al. 2019 sigmoid \u2014 continuous,\n0.5 at the threshold. Omitted: catalog defaults (binary) apply.",
           "title": "Scoring"
+        },
+        "search_limit_m": {
+          "default": 2000,
+          "description": "How far, in metres, each sample point's walk to the nearest destination\nis searched (default 2,000 m, 500-3,000 m). Seeded as\n``accessibility_distance_m`` into every indicator that declares it, so every\naccess distance is stored out to this one limit and any threshold up to it\ncan be scored. Under ``legacy_v4_16`` it is also the network leg cap. A\nper-slug ``indicators.overrides`` entry still wins.",
+          "maximum": 3000,
+          "minimum": 500,
+          "title": "Search Limit M",
+          "type": "integer"
         },
         "slope": {
           "anyOf": [
@@ -1329,7 +1337,7 @@
         },
         "dedup_coincident": {
           "default": false,
-          "description": "NOT READ. The methodology decides whether coincident sample points (the\nduplicates emitted where several edges share a start node) are dropped:\n``dedup_junctions`` is on in ``v1`` and ``legacy_v4_16`` and off in ``legacy_v0``,\nand the resolver hands it to the sample-point loader as ``dedup_coincident``,\nwhatever this says. Kept so that saved configurations stay valid, and because\nhonouring an explicit value would let the editor's ``false`` (written by \"Restore\ndefault settings\") switch the dedup off under a methodology that has it.",
+          "description": "NOT READ. The methodology decides whether coincident sample points (the\nduplicates emitted where several edges share a start node) are dropped:\n``dedup_junctions`` is on in ``legacy_v4_16`` and off in ``legacy_v0``,\nand the resolver hands it to the sample-point loader as ``dedup_coincident``,\nwhatever this says. Kept so that saved configurations stay valid, and because\nhonouring an explicit value would let the editor's ``false`` (written by \"Restore\ndefault settings\") switch the dedup off under a methodology that has it.",
           "title": "Dedup Coincident",
           "type": "boolean"
         },
@@ -1353,7 +1361,7 @@
             "on_missing": "keep",
             "value": null
           },
-          "description": "Drop pedestrian samples whose containing grid cell holds fewer than\n``value`` people.\n\n**Off by default.** Accessibility is a property of a location, not of the\npeople standing on it: whether a transit stop is within a 500 m walk of a\nstreet does not depend on how many residents that cell holds. Population\nbelongs one step later, as the weight in the population-weighted aggregates,\nwhere an empty cell already contributes nothing. Sampling only where someone\nlives was GHSCI v0 parity plus compute economy, and it cost the measurement\nits meaning in exactly the places a planner asks about \u2014 the edge of the\nbuilt-up area, a new development, a cell that is about to be housed.\nMeasured on the Las Palmas example by running it both ways: turning the gate\noff took the cells carrying sample points from 4,471 to 5,090 of the study\nregion's 6,758, so the gate had been costing 619 cells their measurement,\nleaving each estimated from a single representative point. (A first estimate\nput it at 1,345 by counting every cell with less than one resident; that\nover-counts, because about 726 of those contain no street to sample and no\nsetting reaches them.)\n\nThe published walkability contract needs it ON, so the packaged Las Palmas\nexample opts in explicitly alongside the other v0 parity filters\n(``clip_to_grid_cells``, ``dedup_coincident``, ``exclude_open_space``).\nEnable it on any project reproducing published GHSCI v0 numbers.\n\n``on_missing`` controls origins with no population data (outside the grid,\nor a cell with no population): ``\"drop\"`` when enabled, set ``\"keep\"`` to\ninclude them. Advanced setting.",
+          "description": "Drop pedestrian samples whose containing grid cell holds fewer than\n``value`` people.\n\n**Off by default.** Accessibility is a property of a location, not of the\npeople standing on it: whether a transit stop is within a 500 m walk of a\nstreet does not depend on how many residents that cell holds. Population\nbelongs one step later, as the weight in the population-weighted aggregates,\nwhere an empty cell already contributes nothing. Sampling only where someone\nlives was GHSCI v0 parity plus compute economy, and it cost the measurement\nits meaning in exactly the places a planner asks about \u2014 the edge of the\nbuilt-up area, a new development, a cell that is about to be housed.\nMeasured on the Las Palmas example by running it both ways: turning the gate\noff took the cells carrying sample points from 4,471 to 5,090 of the study\nregion's 6,758, so the gate had been costing 619 cells their measurement,\nleaving each with no value. (A first estimate\nput it at 1,345 by counting every cell with less than one resident; that\nover-counts, because about 726 of those contain no street to sample and no\nsetting reaches them.)\n\nThe published walkability contract needs it ON, so the packaged Las Palmas\nexample opts in explicitly alongside the other v0 parity filters\n(``clip_to_grid_cells``, ``dedup_coincident``, ``exclude_open_space``).\nEnable it on any project reproducing published GHSCI v0 numbers.\n\n``on_missing`` controls origins with no population data (outside the grid,\nor a cell with no population): ``\"drop\"`` when enabled, set ``\"keep\"`` to\ninclude them. Advanced setting.",
           "x-ui": {
             "advanced": true
           }
@@ -1585,6 +1593,7 @@
       "$ref": "#/$defs/AccessScoresConfig",
       "default": {
         "scoring": null,
+        "search_limit_m": 2000,
         "slope": null
       },
       "description": "Project-level access-score method (``scoring`` + optional ``slope``),\nseeded into every access-score indicator (sample-point and grid families)\nunder per-slug ``indicators.overrides``. Omitted = catalog defaults\n(binary, the published GHSCI method)."
@@ -1701,10 +1710,9 @@
     },
     "methodology": {
       "default": "legacy_v0",
-      "description": "Science-methodology version for every derived layer and indicator.\n``legacy_v0`` (default) is the GHSCI method, ghsci's pre-review pipeline:\nevery grid value counts toward a boundary by the share of the cell inside\nit, so custom areas that tile the region add up to it (ADR 0021). It was the\ndefault until 2026-10 and is again from 2026-11.\n``legacy_v4_16`` (opt-in, for parity) reproduces legacy GHSCI\n(global-indicators 4.16) rule by rule, starting from ``legacy_v0``; so far\nthe region's population counts border cells whole, its density is a whole\nnumber, its acquisition buffer has 8 segments per quarter circle, its\nstreet network is built\nthe way legacy built it (a directed OSMnx read folded into one edge per\nstreet, with short dead ends dropped), its intersections are the nodes\nwith at least two streets left after that, and its walking sample points\nare placed as legacy places them (one where several streets meet, none on\ntrunk roads, distances to the end nodes as legacy stores them, and, when\nsample points are kept out of open space, out of every area of open space\nlegacy builds, public or not), and destinations can attach to a street that\nstarts and ends at one node, and distances to the nearest destination are\nmeasured as legacy measures them, destinations and areas of open space\nare made from OSM the way legacy's import presents it, a transit stop's\nheadway is counted as legacy counts it, an access score is NaN for a\ncategory no sample point reaches, and a grid cell's access is the mean of\nits sample points' scores, all as in legacy. Its custom areas do not add\nup to the region.\n``v1`` switches on the\nreviewed corrections (symmetric charged connectors with a snap cap, offset\nunit scaling, small-component retention, edge-intersection AOI truncation,\njunction dedup, GTFS service-coverage gating, all-origins grid support; the\nentrance-first open-space model is built and tested but off in every version).\nChanging it mints NEW indicator result\nsets \u2014 every version but ``legacy_v0`` is stamped into ``parameters_json``\n\u2014 so the versions' results coexist and old ones are superseded, never\nmutated.\nResolved to per-behavior switches in ``ghsci.indicators.methodology``.",
+      "description": "Science-methodology version for every derived layer and indicator.\n``legacy_v0`` (default) is the GHSCI method, ghsci's pre-review pipeline:\nevery grid value counts toward a boundary by the share of the cell inside\nit, so custom areas that tile the region add up to it (ADR 0021). It was the\ndefault until 2026-10 and is again from 2026-11.\n``legacy_v4_16`` (opt-in, for parity) reproduces legacy GHSCI\n(global-indicators 4.16) rule by rule, starting from ``legacy_v0``; so far\nthe region's population counts border cells whole, its density is a whole\nnumber, its acquisition buffer has 8 segments per quarter circle, its\nstreet network is built\nthe way legacy built it (a directed OSMnx read folded into one edge per\nstreet, with short dead ends dropped), its intersections are the nodes\nwith at least two streets left after that, and its walking sample points\nare placed as legacy places them (one where several streets meet, none on\ntrunk roads, distances to the end nodes as legacy stores them, and, when\nsample points are kept out of open space, out of every area of open space\nlegacy builds, public or not), and destinations can attach to a street that\nstarts and ends at one node, and distances to the nearest destination are\nmeasured as legacy measures them, destinations and areas of open space\nare made from OSM the way legacy's import presents it, a transit stop's\nheadway is counted as legacy counts it, an access score is NaN for a\ncategory no sample point reaches, and a grid cell's access is the mean of\nits sample points' scores, all as in legacy. Its custom areas do not add\nup to the region.\nChanging it mints NEW indicator result\nsets \u2014 every version but ``legacy_v0`` is stamped into ``parameters_json``\n\u2014 so the versions' results coexist and old ones are superseded, never\nmutated.\nResolved to per-behavior switches in ``ghsci.indicators.methodology``.",
       "enum": [
         "legacy_v0",
-        "v1",
         "legacy_v4_16"
       ],
       "title": "Methodology",

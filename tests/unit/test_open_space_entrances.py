@@ -1,4 +1,4 @@
-"""Methodology v1 entrance-first open-space access: a park is entered where
+"""Entrance-first open-space access: a park is entered where
 routable edges cross its boundary; only a polygon no edge crosses falls back
 to the sampled boundary, and the fallback is flagged. legacy_v0 keeps the
 20 m sampled boundary bit-for-bit."""
@@ -24,8 +24,8 @@ from ghsci.indicators.methodology import resolve_methodology
 pytestmark = pytest.mark.unit
 
 V0 = resolve_methodology("legacy_v0")
-V1 = replace(resolve_methodology("v1"), entrance_first=True)
-"""No SHIPPED methodology enables entrance-first — v1 keeps the published
+V1 = replace(resolve_methodology("legacy_v0"), entrance_first=True)
+"""No SHIPPED methodology enables entrance-first — every version keeps the published
 open-space model (see docs/architecture/METHODOLOGY_DECISIONS.md). The
 behaviour is implemented and stays covered here against an explicitly
 constructed policy, so it is ready if the entrance question is revisited with

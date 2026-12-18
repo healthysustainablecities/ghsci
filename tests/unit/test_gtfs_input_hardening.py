@@ -445,7 +445,6 @@ MODELS = [
     {},
     {"headway_model": "legacy"},
     {"headway_model": "legacy_corrected"},
-    {"coverage_model": "reported_service"},
     {"legacy_no_direction_split": True},
 ]
 

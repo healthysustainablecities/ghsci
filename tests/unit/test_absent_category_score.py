@@ -93,7 +93,7 @@ def test_a_category_nobody_reaches_says_why_it_is_null() -> None:
 
 def test_every_other_methodology_scores_those_origins_zero() -> None:
     assert _score(OWN, CASES["none_reached"]["distances"]) == [0.0] * 6
-    for version in ("legacy_v0", "v1", "legacy_v4_16"):
+    for version in ("legacy_v0", "legacy_v4_16"):
         assert resolve_methodology(version).absent_category_score == (
             "nan" if version == "legacy_v4_16" else "zero"
         )

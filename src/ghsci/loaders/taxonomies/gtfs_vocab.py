@@ -295,46 +295,12 @@ RouteType = Literal[
 ]
 """GTFS spec ``route_type`` values a project can select. A feed may also use the
 extended types (100-1700, Google's HVT table; Swiss and German feeds do): legacy
-has no mode for them, and under ``v1`` each counts as its base mode
-(:func:`base_route_type`)."""
-
-#: The base ``route_type`` of each hundred of Google's extended route types, as the
-#: Settings page reads them (``modesOf`` in ``svelte/src/lib/api/gtfs.ts``): railway
-#: (100), coach (200), suburban railway (300), urban railway (400), metro (500),
-#: underground (600), bus (700), trolleybus (800), tram (900), water transport (1000),
-#: ferry (1200), aerial lift (1300), funicular (1400). Air (1100), taxi (1500), self
-#: drive (1600) and miscellaneous (1700) have none.
-_EXTENDED_BASE = {
-    1: 2,
-    2: 3,
-    3: 2,
-    4: 1,
-    5: 1,
-    6: 1,
-    7: 3,
-    8: 11,
-    9: 0,
-    10: 4,
-    12: 4,
-    13: 6,
-    14: 7,
-}
-#: The extended types whose base is not their hundred's: the urban railway's monorail.
-_EXTENDED_OWN = {405: 12}
-
-
-def base_route_type(route_type: int) -> int | None:
-    """``route_type`` itself below 100; an extended one's base type, or None."""
-    if route_type < 100:
-        return route_type
-    return _EXTENDED_OWN.get(route_type, _EXTENDED_BASE.get(route_type // 100))
-
+has no mode for them, so a ``route_types`` filter leaves them out."""
 
 __all__ = [
     "DAYS_OF_WEEK",
     "WEEKDAYS",
     "DayOfWeek",
-    "base_route_type",
     "RouteType",
     "TCQSMTimeWindow",
     "resolve_service_days",

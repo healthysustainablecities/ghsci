@@ -1,25 +1,24 @@
 """Access views: a threshold, a scoring and a statistic chosen when the reader asks.
 
-The measurement is stored (``grid_distance_<key>_m``, the walking distance from each
-cell's representative street point); a view reads it at the reader's threshold and
-aggregates it to the city or to a custom-area file on request, never stored as an
-indicator. It calls the functions the published figures are made by: ``score_array``
-scores each cell as ``pct_access_500m_<key>_score`` does (``element_wise_max`` takes
-the better source of ``pt_any``, as its kernel does), the city mean is
+The measurement is stored per sample point (``sp_distance_<key>_m``, in the published
+generation snapshot's per-point file, where the run writes its sample-grain values);
+a view scores it at the reader's threshold, averages it per square and aggregates it
+to the city or to a custom-area file on request, never stored as an indicator. It
+calls the functions the published figures are made by: ``score_array`` scores each
+point as ``sp_access_<key>_score`` does, a square is the mean of its points' scores
+times 100 as ``pct_access_500m_<key>_score`` takes it (``cell_means``, each point in
+the square its stored containment edge names: the file's ``grid_id``), ``pt_any``
+takes each point's better source before averaging as its kernel does, the city mean is
 ``grouped_population_weighted_mean`` over the resolver's members, people, shares and
 null rule (``InputResolver.population_weighting``), and the area means are the area
-kernel's own (``area_weighting_rules``, ``area_weighted_means``). So the published view,
-its parameters read from the published result sets' ``parameters_json``, is the stored
-figure, under any override.
+kernel's own (``area_weighting_rules``, ``area_weighted_means``). So the published
+view, its parameters read from the published result sets' ``parameters_json``, is the
+stored figure, under any override and either methodology.
 
-A cell no destination is in reach of has no distance and a published score of 0: the
-share counts its people as without access. The median of a group whose middle person
-is beyond the search horizon is ``None`` ("> horizon"): a reached distance can exceed
-the horizon by the origin's leg, so that is decided by the horizon, not by the null.
-
-Views need the published grid value to be the representative point's score
-(``views_available``): under a methodology that scores the grid from sample points, or
-from every origin, or caps the snap, the distance and the city share differ in support.
+A point no destination is in reach of has no distance and a score of 0: the share
+counts it as without access. A category no point reaches leaves every square without a
+value where the methodology's ``absent_category_score`` is ``"nan"``. The median of a
+group whose middle person is beyond the search horizon is ``None`` ("> horizon").
 """
 
 from __future__ import annotations
@@ -29,18 +28,18 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from itertools import accumulate
+from pathlib import Path
 from typing import Any, Literal, NamedTuple, Self
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ghsci.indicators._analysed_cells import analysed_cell_ids
 from ghsci.indicators._input_cache import RunScopedInputCache
 from ghsci.indicators._input_resolver import InputResolver
 from ghsci.indicators._result_writer import snap_to_bounds
 from ghsci.indicators._weights import validated_multiplier, validated_population_weight
-from ghsci.indicators.builtins._kernels import (
-    element_wise_max,
-    grouped_population_weighted_mean,
-)
+from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
 from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.builtins.access_scores import score_array
 from ghsci.indicators.builtins.custom_areas import (
@@ -50,30 +49,22 @@ from ghsci.indicators.builtins.custom_areas import (
 )
 from ghsci.indicators.builtins.destinations import (
     access_share_slug,
+    distance_slug,
     grid_access_slug,
-    grid_distance_slug,
+    score_slug,
 )
+from ghsci.indicators.builtins.grid_accessibility import cell_means
 from ghsci.indicators.idl import IndicatorResultInput
 from ghsci.indicators.methodology import (
     DEFAULT_METHODOLOGY,
     MethodologyPolicy,
     resolve_methodology,
 )
-from ghsci.indicators.metrics import mixed_support
 from ghsci.indicators.registry import indicator_registry
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
-from ghsci.storage.grid_layers import result_set_values
 from ghsci.storage.ids import FeatureId
 from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
 from ghsci.storage.scenario_overlay import grid_values
-
-VIEWS_UNAVAILABLE_KEY = "access.views_unavailable"
-"""The reason's key in the API's catalogues (``src/ghsci/i18n/app``)."""
-VIEWS_UNAVAILABLE_REASON = (
-    "This project's method scores each map square from more than its one "
-    "representative point, so the walking distance cannot be re-read at another "
-    "threshold."
-)
 
 
 class _Square(NamedTuple):
@@ -120,53 +111,82 @@ class AccessView(BaseModel):
 
 @dataclass(frozen=True)
 class Source:
-    """One destination's walking distance per cell, as published."""
+    """One destination's scoring, as published."""
 
-    distances: Mapping[FeatureId, float | None]
     params: AccessScoreParams
-    """Its grid score's stored scoring parameters."""
+    """The stored scoring parameters its published figure was made with."""
     horizon: float
 
 
-def views_available(methodology: MethodologyPolicy) -> tuple[bool, str | None]:
-    """Whether views can be read under ``methodology``, and why not. The same rule
-    as the card's mixed-support note (``metrics.mixed_support``)."""
-    if mixed_support(methodology):
-        return False, VIEWS_UNAVAILABLE_REASON
-    return True, None
+@dataclass(frozen=True)
+class PointCells:
+    """The squares the sample points fall in, by their stored containment edges."""
+
+    cells: Sequence[FeatureId]
+    covering: Any
+    """Per point, its square's index in ``cells``, ``-1`` for a point in none."""
 
 
 def cell_values(
     view: AccessView,
     sources: Sequence[Source],
-    nearest: Mapping[FeatureId, float | None],
+    point_distances: Sequence[Any],
+    point_cells: PointCells,
     *,
     published: bool = False,
+    absent_category_score: Literal["zero", "nan"] = "zero",
 ) -> dict[FeatureId, float | None]:
-    """Each cell's value under ``view``: its score 0-100 for ``share_within``, the
-    better of ``sources`` as ``grid_access_pt_any`` takes it; its ``nearest`` distance
-    for ``median_distance``.
+    """Each square's value under ``view``, over the squares holding a sample point:
+    for ``share_within`` the grid score's own ``cell_means`` of its points' scores;
+    for ``median_distance`` its points' median nearest distance (``None`` where none
+    is reached). ``point_distances`` are each source's distances, aligned with
+    ``point_cells.covering`` (NaN: none in reach).
+
+    Each point takes the better of ``sources`` before the mean, as
+    ``sp_access_pt_any_score`` does. Under ``absent_category_score="nan"`` a source
+    no point reaches is left out, as its all-null score column is; with none left,
+    one source's squares have no value (``None``), and ``pt_any``'s no entry.
 
     ``published``: each source at its own stored parameters, the published method
     (differs from ``view`` only for ``pt_any`` whose GTFS score has its own). Else all
-    at the view's, where the better score is the nearest one's. Never the client's to
-    set: the caller decides it (``published_view``)."""
+    at the view's. Never the client's to set: the caller decides it
+    (``published_view``)."""
+    import numpy as np
+
+    covering, cells = point_cells.covering, point_cells.cells
+    inside = covering >= 0
     if view.statistic == "median_distance":
-        return dict(nearest)
-    scored: dict[str, Any] = {}
-    for position, source in enumerate(sources):
-        if not source.distances:  # absent, as the kernel leaves it out
+        in_cell = covering[inside]
+        counts = np.bincount(in_cell, minlength=len(cells))
+        nearest = np.full(len(covering), np.inf)
+        for d in point_distances:
+            nearest = np.fmin(nearest, np.where(np.isfinite(d), d, np.inf))
+        order = np.argsort(in_cell, kind="stable")
+        groups = np.split(nearest[inside][order], np.cumsum(counts)[:-1])
+        medians = {
+            cells[p]: float(np.median(groups[p]))
+            for p in np.flatnonzero(counts).tolist()
+        }
+        return {fid: m if math.isfinite(m) else None for fid, m in medians.items()}
+    best = None
+    for source, d in zip(sources, point_distances, strict=True):
+        # The kernel's all-null column: a single destination's is judged over the
+        # points in a square (``_sample_point_rows``), ``pt_any``'s sources over
+        # every point (``sp_access_<source>_score``).
+        support = d[inside] if len(sources) == 1 else d
+        if absent_category_score == "nan" and not np.isfinite(support).any():
             continue
-        params = source.params if published else view.score_params()
-        d = list(source.distances.values())  # None -> NaN -> 0
-        scores = 100.0 * score_array(_array(d), params)
-        scored[str(position)] = dict(
-            zip(source.distances, scores.tolist(), strict=True)
-        )
-    if len(scored) <= 1:
-        return dict(next(iter(scored.values()), {}))
-    best = element_wise_max(scored)
-    return dict(zip(best.feature_ids, best.values, strict=True))
+        scores = score_array(d, source.params if published else view.score_params())
+        best = scores if best is None else np.where(scores > best, scores, best)
+    if best is None and len(sources) > 1:
+        return {}
+    means, _ = cell_means(
+        np.zeros(len(covering)) if best is None else best,
+        covering,
+        len(cells),
+        absent=best is None,
+    )
+    return {cells[p]: value for p, value in means.items()}
 
 
 def _array(values: Sequence[float | None]) -> Any:
@@ -310,15 +330,6 @@ def methodology_of(result_set: IndicatorResultSetRow) -> MethodologyPolicy:
     )
 
 
-def _policy(result_set: IndicatorResultSetRow) -> MethodologyPolicy:
-    """``methodology_of(result_set)``, refused when views do not apply to it."""
-    policy = methodology_of(result_set)
-    available, reason = views_available(policy)
-    if not available:
-        raise PreconditionFailedError(reason or VIEWS_UNAVAILABLE_REASON)
-    return policy
-
-
 def _source_keys(key: str, sets: Mapping[str, IndicatorResultSetRow]) -> list[str]:
     """The destinations ``key``'s score is the better of: itself, or for ``pt_any``
     its sources that were computed."""
@@ -327,39 +338,77 @@ def _source_keys(key: str, sets: Mapping[str, IndicatorResultSetRow]) -> list[st
     return [
         source
         for source in _PT_SOURCES
-        if source == _PT_SOURCES[0] or grid_distance_slug(source) in sets
+        if source == _PT_SOURCES[0] or distance_slug(source) in sets
     ]
 
 
+def read_points(
+    per_point: Path, result_sets: Mapping[str, IndicatorResultSetRow]
+) -> tuple[PointCells, list[Any]]:
+    """The sample points' squares (the file's ``grid_id``: their stored containment
+    edges) and, per slug of ``result_sets``, their values (NaN where none), from the
+    published per-point file. 409 unless the file holds each slug for that very
+    result set: an analysis run rewrites the file in place."""
+    import numpy as np
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    held = pq.read_schema(per_point).metadata or {}
+    for slug, result_set in result_sets.items():
+        if held.get(slug.encode()) != str(result_set.id).encode():
+            raise PreconditionFailedError(
+                f"the published per-point results do not hold the current {slug!r}: "
+                "run the analysis",
+                context={"indicator_slug": slug},
+            )
+    table = pq.read_table(per_point, columns=["grid_id", *result_sets])
+    squares = pc.dictionary_encode(table["grid_id"]).combine_chunks()
+    covering = pc.fill_null(squares.indices, -1).to_numpy().astype(np.int64)
+    cells = [FeatureId(UUID(c)) for c in squares.dictionary.to_pylist()]
+    values = [
+        pc.fill_null(table[slug].cast("float64"), math.nan).to_numpy()
+        for slug in result_sets
+    ]
+    return PointCells(cells, covering), values
+
+
 def _measure(
-    backend: Any, sets: Mapping[str, IndicatorResultSetRow], key: str
-) -> tuple[list[Source], dict[FeatureId, float | None], float]:
-    """``key``'s sources, its nearest distance per cell (``pt_any``'s is stored as
-    the nearer of its sources') and its search horizon (the farther of its
-    sources')."""
+    sets: Mapping[str, IndicatorResultSetRow],
+    key: str,
+    per_point: Path,
+    input_cache: RunScopedInputCache | None,
+) -> tuple[list[Source], list[Any], PointCells, float]:
+    """``key``'s sources, their per-point distances, the points' squares and its
+    search horizon (the farther of its sources'). A source's parameters are the
+    ones its published figure scored with: the grid score's, or for ``pt_any``
+    each source's sample-point score's."""
     sources = []
+    distance_sets = {}
     for source_key in _source_keys(key, sets):
-        distance_set = _published(sets, grid_distance_slug(source_key))
-        params = _published(sets, grid_access_slug(source_key)).parameters_json
+        slug = distance_slug(source_key)
+        scored = grid_access_slug(key) if key != "pt_any" else score_slug(source_key)
+        params = _published(sets, scored).parameters_json
+        distance_sets[slug] = _published(sets, slug)
         sources.append(
             Source(
-                distances=result_set_values(backend, distance_set, include_nulls=True),
                 params=AccessScoreParams(
                     scoring=params["scoring"],
                     threshold_m=params["threshold_m"],
                     slope=params["slope"],
                 ),
-                horizon=_horizon(distance_set),
+                horizon=_horizon(distance_sets[slug]),
             )
         )
-    nearest = (
-        sources[0].distances
-        if key != "pt_any"
-        else result_set_values(
-            backend, _published(sets, grid_distance_slug(key)), include_nulls=True
-        )
+    load = partial(read_points, per_point, distance_sets)
+    memo = (
+        "access_view_points",
+        str(per_point),
+        tuple((slug, str(rs.id)) for slug, rs in distance_sets.items()),
     )
-    return sources, dict(nearest), max(source.horizon for source in sources)
+    point_cells, distances = (
+        load() if input_cache is None else input_cache.get_or_load(memo, load)
+    )
+    return sources, distances, point_cells, max(s.horizon for s in sources)
 
 
 def _horizon(distance_set: IndicatorResultSetRow) -> float:
@@ -370,12 +419,85 @@ def search_horizon(
     project_backend: Any, key: str, *, network_mode: str | None
 ) -> float:
     """``key``'s search horizon (the farther of its sources'): the largest threshold
-    a view can ask for."""
+    a view can ask for, and the walking leg's cap under ``legacy_v4_16``."""
     sets = _current(project_backend, network_mode)
     return max(
-        _horizon(_published(sets, grid_distance_slug(source)))
+        _horizon(_published(sets, distance_slug(source)))
         for source in _source_keys(key, sets)
     )
+
+
+def _cell_values(
+    backend: Any,
+    sets: Mapping[str, IndicatorResultSetRow],
+    key: str,
+    view: AccessView,
+    policy: MethodologyPolicy,
+    per_point: Path,
+    published: bool,
+    input_cache: RunScopedInputCache | None,
+) -> tuple[dict[FeatureId, float | None], float]:
+    """``cell_values`` of ``key`` under ``view`` over the squares the methodology
+    analyses (the worker's ``grid_cell_min_inside`` rule, by its own helper), and
+    its search horizon."""
+    sources, distances, point_cells, horizon = _measure(
+        sets, key, per_point, input_cache
+    )
+    values = cell_values(
+        view,
+        sources,
+        distances,
+        point_cells,
+        published=published,
+        absent_category_score=policy.absent_category_score,
+    )
+    min_inside = policy.grid_cell_min_inside
+    if min_inside is not None:
+
+        def load() -> frozenset[str]:
+            return analysed_cell_ids(backend, min_inside=min_inside, scenario_id=None)
+
+        analysed = (
+            load()
+            if input_cache is None
+            else input_cache.get_or_load(
+                ("access_view_analysed_cells", str(per_point), min_inside), load
+            )
+        )
+        values = {fid: v for fid, v in values.items() if str(fid) in analysed}
+    return values, horizon
+
+
+def distance_set_ids(
+    project_backend: Any, key: str, *, network_mode: str | None
+) -> list[str]:
+    """The ids of the published distance result sets ``key``'s views are read from:
+    what a view's figures stand on, as a cache key."""
+    sets = _current(project_backend, network_mode)
+    return [
+        str(_published(sets, distance_slug(source)).id)
+        for source in _source_keys(key, sets)
+    ]
+
+
+def square_values(
+    project_backend: Any,
+    key: str,
+    view: AccessView,
+    *,
+    network_mode: str | None,
+    per_point: Path,
+    published: bool = False,
+    input_cache: RunScopedInputCache | None = None,
+) -> dict[FeatureId, float | None]:
+    """``view`` of ``key`` per square the methodology analyses (``cell_values``),
+    as ``region_view`` reads them before aggregating."""
+    sets = _current(project_backend, network_mode)
+    policy = methodology_of(_published(sets, access_share_slug(key)))
+    values, _ = _cell_values(
+        project_backend, sets, key, view, policy, per_point, published, input_cache
+    )
+    return values
 
 
 def published_view(
@@ -403,16 +525,21 @@ def region_view(
     view: AccessView,
     *,
     network_mode: str | None,
+    per_point: Path,
     published: bool = False,
     input_cache: RunScopedInputCache | None = None,
 ) -> dict[FeatureId, float | None]:
     """``view`` of ``key`` per region, weighted as ``pop_pct_access_500m_<key>_score``
-    (``published``: see ``cell_values``). ``input_cache`` keeps the canonical reads
-    (members, people, shares) for the next view while the data stays the same."""
+    (``published``: see ``cell_values``), from the published per-point file
+    ``per_point``. ``input_cache`` keeps the canonical reads (points and their
+    squares, distances, members, people, shares) for the next view while the data
+    stays the same."""
     sets = _current(project_backend, network_mode)
     slug = access_share_slug(key)
-    policy = _policy(_published(sets, slug))
-    sources, nearest, horizon = _measure(project_backend, sets, key)
+    policy = methodology_of(_published(sets, slug))
+    values, horizon = _cell_values(
+        project_backend, sets, key, view, policy, per_point, published, input_cache
+    )
     spec = indicator_registry.get_spec(slug)
     alias = next(
         alias
@@ -430,7 +557,7 @@ def region_view(
         slug,
         aggregate_view(
             weighting.members,
-            cell_values(view, sources, nearest, published=published),
+            values,
             weighting.weights,
             weighting.multipliers,
             view=view,
@@ -448,6 +575,7 @@ def area_view(
     view: AccessView,
     *,
     network_mode: str | None,
+    per_point: Path,
     published: bool = False,
     input_cache: RunScopedInputCache | None = None,
 ) -> dict[FeatureId, float | None]:
@@ -457,7 +585,8 @@ def area_view(
     ``input_cache``: see ``region_view``, here the areas' cell shares)."""
     sets = _current(project_backend, network_mode)
     slug = area_slug(access_share_slug(key))
-    rules = area_weighting_rules(_policy(_published(sets, slug)))
+    policy = methodology_of(_published(sets, slug))
+    rules = area_weighting_rules(policy)
     features = project_backend.feature
 
     def read_shares() -> dict[Any, dict[Any, float]]:
@@ -483,13 +612,15 @@ def area_view(
         if input_cache is None
         else input_cache.get_or_load(memo_key, read_shares)
     )
-    sources, nearest, horizon = _measure(project_backend, sets, key)
+    values, horizon = _cell_values(
+        project_backend, sets, key, view, policy, per_point, published, input_cache
+    )
     return _as_stored(
         view,
         slug,
         area_weighted_means(
             shares,
-            cell_values(view, sources, nearest, published=published),
+            values,
             grid_values(project_backend, "population_total", include_nulls=True),
             keep_null_weights=rules.keep_null_weights,
             aggregate=partial(aggregate_view, view=view, horizon=horizon),
@@ -498,17 +629,18 @@ def area_view(
 
 
 __all__ = [
-    "VIEWS_UNAVAILABLE_KEY",
-    "VIEWS_UNAVAILABLE_REASON",
     "AccessView",
     "BeyondHorizonError",
+    "PointCells",
     "Source",
     "aggregate_view",
     "area_view",
     "cell_values",
+    "distance_set_ids",
     "methodology_of",
     "published_view",
+    "read_points",
     "region_view",
     "search_horizon",
-    "views_available",
+    "square_values",
 ]

@@ -172,7 +172,7 @@ def test_the_legacy_methodology_reads_the_stamped_area_and_says_where_it_was_mea
     }
 
 
-@pytest.mark.parametrize("version", ["legacy_v0", "v1", None])
+@pytest.mark.parametrize("version", ["legacy_v0", None])
 def test_every_other_methodology_measures_on_the_ellipsoid_whatever_is_stamped(
     version: str | None,
 ) -> None:

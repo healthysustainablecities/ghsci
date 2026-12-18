@@ -678,7 +678,6 @@ def test_the_about_page_states_what_the_results_and_the_generation_record(
     assert (about.timetables.start, about.timetables.end) == ("07:00", "19:00")
     assert about.timetables.days == [0, 1, 2, 3, 4]
     assert about.grain_m == 100.0  # the example's legacy grid
-    assert about.coverage_gate is None  # legacy_v4_16 has none
     assert [c.role for c in about.credits] == ["osm", "population", "gtfs"]
     assert about.credits[1].doi == "10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE"
 

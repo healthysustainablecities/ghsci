@@ -2,22 +2,24 @@
 
 ## Decision
 
-Generic accessibility is computed on the analysis grid, independently of
-population. Population is an extensive attribute allocated onto that grid and
-is used only when a grid result is aggregated to a region.
+Accessibility is measured at the pedestrian street sample points and reported
+on the analysis grid, independently of population: a grid cell's access score is
+100 × the mean of the access scores of the sample points in it, under every
+methodology (legacy GHSCI's `_12_aggregation`). Population is an extensive
+attribute allocated onto that grid and is used only when a grid result is
+aggregated to a region.
 
-Pedestrian street samples are a separate, specialised support retained for the
-published walkability method. They are not the origin support for generic
-accessibility. The grid support is mode-neutral; each deployed travel mode must
-still supply a routing graph and connector policy that honour its direction,
-access, impedance, and transfer rules.
+Each deployed travel
+mode must supply a routing graph and connector policy that honour its
+direction, access, impedance, and transfer rules.
 
 This separation follows four invariants:
 
 1. **Spatial support is stable.** A change of population product cannot create,
    remove, or move an accessibility origin.
-2. **Every AOI grid cell is analysed.** Zero population, missing population,
-   and distance from a street are analytical states, not row filters.
+2. **Every AOI grid cell that holds a sample point is analysed.** Zero or
+   missing population is an analytical state, not a row filter; a cell without
+   a sample point has no value, never a zero.
 3. **Travel mode changes routing, not geography.** The grid-cell identity is
    shared; a mode-qualified graph and connector policy determine the cost. The
    current public catalog uses the pedestrian network; directional cycling,
@@ -26,9 +28,8 @@ This separation follows four invariants:
 4. **Population weights summaries only.** A regional accessibility mean uses
    `population_total × analysis_region_overlap_fraction` (the share of the cell's
    people its source pixels put inside the region); a grid result does not read
-   population. A grid cell whose access could not be measured (no usable street
-   origin, under `v1`) has no value, so it is left out of the regional mean rather
-   than counted as residents without access.
+   population. A grid cell whose access could not be measured has no value, so it
+   is left out of the regional mean rather than counted as residents without access.
 
 The high-resolution/aggregate split is consistent with Liu et al., *A
 Generalized Framework for Measuring Pedestrian Accessibility around the World
@@ -45,29 +46,22 @@ analysis region
     ↓                                       │
 population raster ─ fractional allocation  │
                                             │
-grid geometry ─ in-memory AOI origin        │
-    ↓                                       │
-mode-specific nearest-edge connector        │
+street sample points                       │
     ↓                                       │
 shared bounded multi-source shortest path   │
     ↓                                       │
-grid accessibility result (all cells)       │
+sample-point access scores                  │
+    ↓                                       │
+grid accessibility = mean per cell × 100    │
     ↓                                       │
 regional weighted mean ← population × overlap
 ```
-
-The origin is `point_on_surface(grid_cell ∩ analysis_region)`. It is derived in
-memory and never written as a feature. The connector projects this point to the
-nearest routable edge and charges both the off-network straight-line leg and
-the along-edge distance to either endpoint. Destination snapping retains the
-published GHSCI convention; origin and destination connector semantics are
-therefore deliberately separate and documented in code.
 
 ## Module boundaries
 
 | Responsibility | Module |
 |---|---|
-| Population-independent grid origins and fused route-and-score indicators | `indicators/builtins/grid_accessibility.py` |
+| Grid access (the mean of each cell's sample-point scores) | `indicators/builtins/grid_accessibility.py` |
 | Shared graph, edge index, connector and shortest-path algorithms | `indicators/builtins/_accessibility_core.py` |
 | Shared network-artifact preparation and pedestrian metrics | `indicators/builtins/accessibility.py` |
 | Destination declarations and typed parameters | `indicators/builtins/_accessibility_config.py` |
@@ -89,25 +83,23 @@ their boundary; no value depends on the numbering
 
 ## Result semantics
 
-- A reachable grid origin is scored from its finite network distance.
-- A destination category absent from the AOI scores zero with lineage reason
-  `no_destination_in_aoi`.
-- A destination present but unreachable within the search radius scores zero
-  with lineage reason `beyond_max_distance`.
-- Distance and scoring are fused in one indicator, avoiding a redundant
-  city-scale intermediate result set. Consequently
-  the published `pct_access_*` grid layers contain every analysed cell and do
-  not render analytical gaps as transparent holes.
+- A cell's value is 100 × the mean of its sample points' scores; a sample point
+  beyond the search radius scores zero.
+- A cell without a sample point has no value, never a zero.
+- A destination category no sample point reaches scores zero in every cell, or
+  has no value where the methodology's `absent_category_score` is `"nan"`
+  (`legacy_v4_16`); the lineage names `no_destination_in_aoi` or
+  `category_unreachable_everywhere`.
 - A genuinely missing/not-computed result remains distinct from zero access.
 
 ## Scientific and engineering gates
 
 Changes to this pipeline must demonstrate all of the following:
 
-1. Grid origin IDs and coordinates are unchanged when population values or the
+1. Origin IDs and coordinates are unchanged when population values or the
    population source change.
-2. The number of grid access rows equals the number of AOI grid cells for every
-   scheduled destination family.
+2. The number of grid access rows equals the number of grid cells that hold a
+   sample point for every scheduled destination family.
 3. Connector unit tests charge the perpendicular and along-edge legs exactly.
 4. Regional results equal an independent
    `Σ(value × population × overlap) / Σ(population × overlap)` calculation.
@@ -120,6 +112,9 @@ Changes to this pipeline must demonstrate all of the following:
    city-scale budget without an explicit architecture decision.
 
 ### Turin reference measurement (2026-08-31)
+
+Historical: measured when the grid score routed from one representative point
+per cell, before every methodology took the sample-point mean.
 
 The archived Turin project provides a migration-scale check on the same local
 machine and network artifact:
@@ -151,13 +146,10 @@ assumes the missing half will misread the result.
 - **Two methodology versions**, selected per project by `methodology`.
   `legacy_v0` reproduces the published pipeline exactly and is frozen by
   parity fixtures (the sweep baseline in `tests/sweep` is superseded, not a
-  comparison oracle). `v1` applies the reviewed
-  corrections: symmetric charged connectors with a snap cap, offsets converted
-  into the routing metric, small-component retention, edge-intersection AOI
-  truncation, junction dedup, GTFS service-coverage gating and all-origins
-  grid support (the entrance-first open-space model is built and tested but off
-  in every version). Changing the version mints new result
-  sets rather than mutating old ones.
+  comparison oracle). `legacy_v4_16` reproduces legacy GHSCI 4.16 rule by rule
+  (the entrance-first open-space model is built and tested but off in both
+  versions). Changing the version mints new result sets rather than mutating old
+  ones.
 - **Directed distance routing** for cycling and driving: one-way arcs are kept,
   destination-seeded searches run on the transpose, and a mid-edge snap cannot
   be approached against the arrow. This engine exists but is **not reachable**:
@@ -206,8 +198,7 @@ publishing for those modes at all.
 - **No turn restrictions or junction penalties.** A directed route may make a
   turn a vehicle legally cannot.
 - **No barrier data.** Fences, walls, waterways and gated parcels are not
-  modelled. The connector snap cap is a bounded proxy: it refuses an
-  implausibly long hop onto the network, but it cannot tell a 20 m walk across
+  modelled: a destination's hop onto the network cannot tell a 20 m walk across
   grass from a 20 m walk through a wall.
 - **Open-space entrances are inferred, not mapped.** The methodologies sample
   the boundary of an area every 20 m and keep the points within 30 m of a street;

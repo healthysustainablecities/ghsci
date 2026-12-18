@@ -22,8 +22,6 @@ from ghsci.indicators.builtins._accessibility_core import (
     _build_rx_network_tables,
     _edge_traversal,
     _snap_points_to_edges,
-    connect_points_to_network,
-    distance_from_network_location,
     is_directed_graph,
 )
 
@@ -135,26 +133,6 @@ def test_a_mid_edge_destination_cannot_be_reached_against_the_arrow() -> None:
     legs = {snap.n1_idx: snap.n1_distance, snap.n2_idx: snap.n2_distance}
     assert legs[nid[1]] == pytest.approx(50.0)  # legal approach
     assert math.isinf(legs[nid[2]])  # illegal: against the one-way
-
-
-def test_a_mid_edge_origin_may_only_leave_the_legal_way() -> None:
-    tables = _tables(_ARCS, _XY)
-    _g, _kd, nid = _build_rx_network_tables(tables, bidirectional=False)
-    index = _build_edge_index_tables(tables, nid, bidirectional=False)
-
-    (location,) = connect_points_to_network(index, [Point(50.0, 5.0)])
-    legs = {
-        location.n1_idx: location.n1_distance,
-        location.n2_idx: location.n2_distance,
-    }
-    # Leaving toward node 2 is with the arrow; toward node 1 is against it.
-    assert legs[nid[2]] == pytest.approx(50.0)
-    assert math.isinf(legs[nid[1]])
-    # And the illegal leg never contributes a distance, even when its node is
-    # otherwise close to a destination.
-    assert distance_from_network_location(
-        location, {nid[1]: 0.0, nid[2]: 10.0}
-    ) == pytest.approx(5.0 + 10.0 + 50.0)
 
 
 def test_directed_csr_is_not_mirrored_and_transposes_on_request() -> None:

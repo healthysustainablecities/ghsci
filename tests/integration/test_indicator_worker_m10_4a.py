@@ -1526,12 +1526,12 @@ def test_methodology_stamps_only_non_default_versions(
     # Same default run: reused, no new result set.
     assert worker.run_indicator("m10test_policy_probe").id == rs_v0.id
 
-    rs_v1 = worker.run_indicator("m10test_policy_probe", methodology="v1")
-    assert rs_v1.id != rs_v0.id
-    assert (rs_v1.parameters_json or {})["methodology"] == "v1"
-    assert rs_v1.input_fingerprint != rs_v0.input_fingerprint
-    assert seen_policies[-1].version == "v1"
-    assert seen_policies[-1].connector_charging is True
+    rs_legacy = worker.run_indicator("m10test_policy_probe", methodology="legacy_v4_16")
+    assert rs_legacy.id != rs_v0.id
+    assert (rs_legacy.parameters_json or {})["methodology"] == "legacy_v4_16"
+    assert rs_legacy.input_fingerprint != rs_v0.input_fingerprint
+    assert seen_policies[-1].version == "legacy_v4_16"
+    assert seen_policies[-1].dedup_junctions is True
 
-    # v0 rerun after v1 still lands on the original v0 result set.
+    # v0 rerun after legacy_v4_16 still lands on the original v0 result set.
     assert worker.run_indicator("m10test_policy_probe").id == rs_v0.id
