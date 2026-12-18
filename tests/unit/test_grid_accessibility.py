@@ -40,8 +40,9 @@ def test_grid_accessibility_specs_take_no_population_input() -> None:
     """No population input, ever: these are PURE accessibility scores and
     population weighting belongs to the regional rollups.
 
-    ``sample_points`` is present but OPTIONAL — a cell's score is the mean of the
-    scores of its sample points. It is population-independent spatial support, not
+    ``sample_points`` (and ``sample_point_cells``, each point's stored square) are
+    present but OPTIONAL — a cell's score is the mean of the scores of its sample
+    points. It is population-independent spatial support, not
     a population input, and being optional means it never gates schedulability."""
     for declaration in ROUTED:
         score = indicator_registry.get_spec(grid_access_slug(declaration.key))
@@ -51,10 +52,12 @@ def test_grid_accessibility_specs_take_no_population_input() -> None:
             "grid_cells",
             "destinations",
             "sample_points",
+            "sample_point_cells",
             # only a destination that requires an observation reads it
             *(["destination_flags"] if declaration.required_observation else []),
         }
         assert score.inputs["sample_points"].required is False
+        assert score.inputs["sample_point_cells"].required is False
         assert not any("population" in alias for alias in score.inputs)
 
 
