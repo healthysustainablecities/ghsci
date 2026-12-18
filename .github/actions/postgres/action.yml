@@ -1,0 +1,68 @@
+name: A Postgres cluster of the job's own
+description: >-
+  Installs the PostgreSQL major production runs, with PostGIS, and starts a
+  throwaway cluster for this job: a superuser, the two restricted runtime
+  roles, and a ghsci_test database with PostGIS. Exports
+  GHSCI_TEST_POSTGRES_DSN; the restricted roles' DSNs are outputs.
+
+# Every Postgres leg gets a cluster of its own. On GitHub-hosted runners the
+# machine is the job's and is thrown away with it, so there is nothing to share
+# and nothing to clean up. No TCP: the socket sits in a directory only the
+# runner user can enter.
+#
+# Not durable (fsync, synchronous_commit and full_page_writes off): the cluster
+# dies with the job, so nothing in it is worth flushing.
+inputs:
+  version:
+    description: The PostgreSQL major production runs (docs/DEPLOY.md).
+    default: "17"
+outputs:
+  dsn:
+    description: The superuser DSN (also exported as GHSCI_TEST_POSTGRES_DSN).
+    value: ${{ steps.pg.outputs.dsn }}
+  app_dsn:
+    description: The restricted application role.
+    value: ${{ steps.pg.outputs.app_dsn }}
+  maintenance_dsn:
+    description: The restricted maintenance role.
+    value: ${{ steps.pg.outputs.maintenance_dsn }}
+runs:
+  using: composite
+  steps:
+    - name: Install PostgreSQL and PostGIS (PGDG)
+      shell: bash
+      env:
+        PG_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        sudo apt-get install -y -qq postgresql-common >/dev/null
+        # The package would create and start a cluster of its own; this job
+        # starts its own below.
+        echo 'create_main_cluster = false' | sudo tee -a /etc/postgresql-common/createcluster.conf >/dev/null
+        sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+        sudo apt-get install -y -qq "postgresql-$PG_VERSION" "postgresql-$PG_VERSION-postgis-3" >/dev/null
+
+    - name: Start the cluster
+      id: pg
+      shell: bash
+      env:
+        PG_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        bin="/usr/lib/postgresql/$PG_VERSION/bin"
+        sock="$RUNNER_TEMP/pg-socket"
+        mkdir -m 700 "$sock"
+        "$bin/initdb" --pgdata "$RUNNER_TEMP/pg" --username postgres --encoding UTF8 \
+          --auth-local trust --auth-host reject >/dev/null
+        "$bin/pg_ctl" --pgdata "$RUNNER_TEMP/pg" --log "$RUNNER_TEMP/pg.log" --wait start \
+          -o "-c listen_addresses='' -c unix_socket_directories=$sock -c fsync=off -c synchronous_commit=off -c full_page_writes=off"
+        psql() { "$bin/psql" -h "$sock" -U postgres -v ON_ERROR_STOP=1 -q "$@"; }
+        psql -c "CREATE DATABASE ghsci_test"
+        psql -d ghsci_test -c "CREATE EXTENSION postgis"
+        psql -d ghsci_test -tAc "SELECT 'PostgreSQL ' || current_setting('server_version') || ', PostGIS ' || postgis_lib_version()"
+        psql -c "CREATE ROLE ghsci_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+        psql -c "CREATE ROLE ghsci_maintenance LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+        echo "GHSCI_TEST_POSTGRES_DSN=postgresql://postgres@/ghsci_test?host=$sock" >> "$GITHUB_ENV"
+        echo "dsn=postgresql://postgres@/ghsci_test?host=$sock" >> "$GITHUB_OUTPUT"
+        echo "app_dsn=postgresql://ghsci_app@/ghsci_test?host=$sock" >> "$GITHUB_OUTPUT"
+        echo "maintenance_dsn=postgresql://ghsci_maintenance@/ghsci_test?host=$sock" >> "$GITHUB_OUTPUT"

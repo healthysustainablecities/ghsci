@@ -1,6 +1,8 @@
 # 10. CI compute is self-hosted, and the deploy gate does not depend on CI
 
-- **Status:** Proposed — 2026-09-08
+- **Status:** Superseded by [ADR 0029](0029-ci-on-github-hosted-runners.md)
+  (CI on GitHub-hosted runners once the repository is public). Decision 2, that
+  the deploy gate does not depend on CI availability, stands in ADR 0013.
 - **Date:** 2026-09-08
 - **Deciders:** Rossano (owner)
 - **Related:** ADR 0006 (production readiness), `docs/DEPLOY.md` (runner

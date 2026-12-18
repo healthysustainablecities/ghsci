@@ -8,12 +8,7 @@ name: Container image
 # describes, which no health check sees), the API must report this commit and
 # be ready, and the SPA must be served.
 #
-# Rootless podman on the CI runners, never docker: they share the production
-# host, and the docker group is root on it (ADR 0010). Podman builds and runs as
-# the unprivileged runner user, inside its own user namespace. It needs a
-# one-time root step on the host (docs/DEPLOY.md); the repository variable
-# GHSCI_CI_PODMAN=1 records that it is done, and until then the job is skipped
-# rather than red on every PR that touches an input.
+# Podman from the runner image, rootless.
 #
 # On the inputs that can break the image while CI stays green, and weekly: its
 # apt packages are not pinned, so they move without a commit.
@@ -43,7 +38,7 @@ on:
       - "svelte/.npmrc"
       - ".github/workflows/container.yml"
   schedule:
-    # 04:00 UTC Sundays, after the nightly run has left the box.
+    # 04:00 UTC Sundays.
     - cron: "0 4 * * 0"
   workflow_dispatch:
 
@@ -58,8 +53,7 @@ permissions:
 jobs:
   image:
     name: Build and smoke-run the image (rootless podman)
-    if: vars.GHSCI_CI_PODMAN == '1'
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       IMAGE: localhost/ghsci-ci:${{ github.run_id }}-${{ github.run_attempt }}
@@ -69,16 +63,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Use the host's podman, rootless
+      - name: Podman, rootless
         run: |
-          command -v podman >/dev/null || {
-            echo "::error::no podman on this runner's PATH; the one-time host step is in docs/DEPLOY.md"
-            exit 1
-          }
-          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true || {
-            echo "::error::podman is not rootless for this user; docs/DEPLOY.md"
-            exit 1
-          }
+          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
           podman --version
 
       # Docker format, not OCI: OCI images have no HEALTHCHECK, and podman drops
@@ -124,11 +111,3 @@ jobs:
       - name: Container log
         if: failure()
         run: podman logs "$CONTAINER" 2>&1 | tail -200 || true
-
-      # The runner's disk is the production host's: nothing from this run stays.
-      - name: Remove the container and the image
-        if: always()
-        run: |
-          podman rm -f "$CONTAINER" >/dev/null 2>&1 || true
-          podman rmi -f "$IMAGE" >/dev/null 2>&1 || true
-          podman image prune -f >/dev/null

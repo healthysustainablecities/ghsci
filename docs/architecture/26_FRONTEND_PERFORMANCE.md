@@ -241,7 +241,7 @@ fixture identity, commit, runtime and trial count are not comparable.
 ### Timing qualification
 
 The durations above are judged by `svelte/tests/e2e/qualification`, run nightly by
-`frontend-qualification.yml` on the self-hosted runner and on demand. Each run:
+`frontend-qualification.yml` on a GitHub-hosted runner and on demand. Each run:
 
 - uses a grid of 224 × 224 cells of 100 m (50,176 cells) that the deterministic
   fixture generates at load (`GHSCI_GRID_SIDE`, `GHSCI_GRID_CELL_M`,

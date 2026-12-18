@@ -5,7 +5,7 @@ description: >-
 
 # What ships: the hash-locked pins release.sh installs (uv.lock, rendered with
 # its hashes and the server extra, plus the test extra), into a FRESH venv —
-# setup-python's interpreter persists between jobs on a self-hosted runner and
+# setup-python's interpreter persisted between jobs on the self-hosted runners and
 # accumulates whatever any branch put in it (the nightly's OAuth tests failed
 # there for days inside httpx while passing locally). Then an EMPTY HOME for
 # every later step, so nothing an earlier run cached (DuckDB extensions above
@@ -37,5 +37,4 @@ runs:
         "$V/uv" pip check --python "$V/python"
         echo "$V" >> "$GITHUB_PATH"
         mkdir -p "$RUNNER_TEMP/home"
-        echo "PGPASSFILE=$HOME/.pgpass" >> "$GITHUB_ENV"
         echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"

@@ -2,8 +2,8 @@ name: Frontend qualification
 
 # The timing qualification (docs/architecture/26_FRONTEND_PERFORMANCE.md, browser
 # budgets): metric switches on a generated grid, judged over five trials. The
-# durations it judges mean something only as a distribution on a known machine,
-# so it runs nightly on the self-hosted runner rather than on every PR.
+# durations it judges mean something only as a distribution, so it runs nightly
+# rather than on every PR.
 on:
   schedule:
     - cron: "17 2 * * *"
@@ -19,11 +19,12 @@ concurrency:
 
 env:
   PYTHON_VERSION: "3.12"
+  NODE_VERSION: "24" # as ci.yml
 
 jobs:
   qualify:
     name: timing qualification
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
       run:
@@ -33,15 +34,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # The host's own Node, as in ci.yml's frontend jobs: the binary that builds
-      # production is the one qualified.
-      - name: Use the host's Node
-        run: |
-          command -v node >/dev/null || {
-            echo "::error::no node on this runner's PATH — install Node system-wide on the box (docs/DEPLOY.md)"
-            exit 1
-          }
-          echo "node $(node --version) at $(command -v node), npm $(npm --version)"
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -59,7 +55,7 @@ jobs:
         run: npm ci
 
       - name: Install Playwright Chromium
-        run: npx playwright install chromium
+        run: npx playwright install --with-deps chromium
 
       # A metro grid (224 × 224 cells of 100 m), which the fixture generates as
       # value rasters at load; on a fixed port outside the ephemeral range CI's

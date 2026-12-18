@@ -45,7 +45,7 @@ _PIPELINE = (
     "pyproject.toml",
     "uv.lock",
     "Makefile",
-    ".github/actions/install-locked/",
+    ".github/actions/",
 )
 _DELIVERY = (
     "src/ghsci/api/",

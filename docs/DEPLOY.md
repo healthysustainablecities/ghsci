@@ -347,266 +347,56 @@ two includes (TLS via the `*.hpc4ai`
 wildcard or `certbot --nginx -d ghsci.hpc4ai.unito.it`); then set up the
 [pull deploy](#pull-deploy-adr-0013).
 
-### The CI runners — four of them, deliberately unprivileged
+### CI runs on GitHub-hosted runners
 
-GitHub-hosted minutes are not funded (see
-[ADR 0010](adr/0010-self-hosted-ci-compute.md)), so CI runs on our own hardware
-too. CI executes whatever is on the branch, so its runners (label `ghsci-ci`)
-run as their own user, `ghsci-ci`: no sudo, and no access to `/opt/ghsci`, which
-the service user `ghsci` owns. They run `ci.yml`, `indicator-cert.yml`,
-`nightly.yml`, `frontend-qualification.yml`, `network-smoke.yml` and
-`ops-status.yml`. Production itself has no runner: it pulls its deploys
+Every workflow runs on `ubuntu-latest` ([ADR 0029](adr/0029-ci-on-github-hosted-runners.md)):
+a fresh machine per job, thrown away after it. Nothing CI runs touches this box,
+and the box runs no runner. Production pulls its deploys
 ([ADR 0013](adr/0013-pull-deploy-promoted-ref.md)), so no workflow on any branch
 can reach it.
 
-"No sudo" is a rule those workflows must honour, not just a provisioning fact:
-nothing in them may `sudo` or `apt-get`. Tools come from the job's own package
-channel (`pip install shellcheck-py`, `npx playwright install chromium` —
-never `--with-deps`) or from what the box already has (`nginx`,
-`systemd-analyze`, `java` for veraPDF), and anything that genuinely needs root is a
-one-time host step done by hand — Chromium's system libraries, for instance:
-`npx playwright install-deps chromium` as root, once. A workflow that reaches
-for `sudo` fails on the password prompt and reads as a red check on every
-branch, which is exactly what happened to the frontend and deploy-config checks
-until they were rewritten this way.
+What a job needs, it sets up itself: Python from `actions/setup-python`, Node
+from `actions/setup-node` (the major in `ci.yml`'s `NODE_VERSION`, kept equal to
+the box's, which `release.sh` builds with), Chromium with its system libraries
+(`npx playwright install --with-deps`), and a throwaway PostgreSQL + PostGIS
+cluster from `.github/actions/postgres` (the major production runs). `nginx`,
+`systemd-analyze`, `java` and `podman` come from the runner image.
 
-**Four runners, not one.** CI's jobs run in parallel; a single runner ran them
-one after another, behind whatever else was queued: about 24 minutes of jobs per
-pull request, and hours of queue in a burst. Each runner gets its own name and directory, all as the one
-unprivileged user, and `install-ci-runner.sh` puts each in `ci.slice`:
-`CPUWeight=20` against production's 100, first in line for the OOM killer, and
-temp files on its own volume. The slice is also memory- and task-capped, all
-runners together: `MemoryHigh=32G`, `MemoryMax=40G`, `TasksMax=8192` by default.
-Override them with `GHSCI_CI_MEMORY_HIGH`, `GHSCI_CI_MEMORY_MAX` and
-`GHSCI_CI_TASKS_MAX` when installing. Re-running the installer rewrites
-`/etc/systemd/system/ci.slice`; follow it with `systemctl daemon-reload`.
-Deprioritising alone was not enough: the OOM killer chooses only once the box is
-already out of memory. A CI runner that fills a disk takes production down with
-it, so the directories go on the big volume, not the root disk: the runners, and
-the HOME their jobs see (`GHSCI_CI_HOME`), where npm's, pip's and Playwright's
-caches live. Each job also caps pytest-xdist at `GHSCI_CI_TEST_WORKERS` (8 by
-default), so four jobs share the 16 cores instead of starting 16 workers each:
+**Upgrading Postgres or Node on the box** means moving the version in
+`.github/actions/postgres/action.yml` or `NODE_VERSION` in the same change.
+
+The repository must stay **public** for this to cost nothing: hosted minutes on
+a private repository come out of the organization's Free allowance, which CI
+alone would use up in about nine days.
+
+#### Removing the old self-hosted runners (once, after the switch)
+
+Until 2026-12 CI ran on four self-hosted runners on this box (user `ghsci-ci`,
+`ci.slice`, a `ghsci_cert` database in production's cluster). After the first
+green `main` run on hosted runners, take them off, as root on the box:
 
 ```bash
-df -h / /mnt/work      # want real headroom, not a few GB
-sudo install -d -m 0750 -o ghsci-ci -g ghsci-ci /mnt/work/ghsci-ci   # once the user exists
-for n in 1 2 3 4; do   # one fresh token per runner; each expires in an hour
-  sudo GHSCI_CI_RUNNER_NAME=ghsci-ci-$n GHSCI_CI_RUNNER_DIR=/mnt/work/ghsci-ci/runner-$n \
-    GHSCI_CI_HOME=/mnt/work/ghsci-ci/home \
-    deploy/install-ci-runner.sh "$(gh api -X POST repos/healthysustainablecities/ghsci/actions/runners/registration-token --jq .token)"
+# A removal token, from a machine with gh signed in as an admin:
+#   gh api -X POST repos/healthysustainablecities/ghsci/actions/runners/remove-token --jq .token
+TOKEN=<removal-token>
+for d in /mnt/work/ghsci-ci/runner-*; do
+  ( cd "$d" && ./svc.sh stop && ./svc.sh uninstall \
+    && sudo -u ghsci-ci ./config.sh remove --token "$TOKEN" )
 done
+rm -f /etc/systemd/system/ci.slice && systemctl daemon-reload
+sudo -u postgres psql -p 5433 -c 'DROP DATABASE ghsci_cert' -c 'DROP ROLE ghsci_ci'
+userdel ghsci-ci && rm -rf /mnt/work/ghsci-ci
 ```
 
-The installer copies `~/.pgpass` from the user's passwd home into `GHSCI_CI_HOME`
-the first time, so the Postgres legs keep working.
-
-The script refuses to install CI as the `ghsci` service user or onto an account
-that has sudo. (`gh` is only for minting the token: mint it on a workstation and
-paste it if the box has no `gh`.)
-
-Moving from the original single runner (`ghsci-ci` in `/opt/actions-runner-ci`,
-which is also `ghsci-ci`'s passwd home, on the root disk): install the four
-above first — they pick up the queue while it finishes its job — then retire it
-once it is idle and move the passwd home to the big volume, so nothing of CI's
-is left on the root disk:
+Then delete the repository variables the runners used:
 
 ```bash
-cd /opt/actions-runner-ci && sudo ./svc.sh stop && sudo ./svc.sh uninstall
-sudo -u ghsci-ci ./config.sh remove --token "$(gh api -X POST repos/healthysustainablecities/ghsci/actions/runners/remove-token --jq .token)"
-cd / && sudo rm -rf /opt/actions-runner-ci
+gh variable delete CI_RUNNER_LABELS --repo healthysustainablecities/ghsci
+gh variable delete GHSCI_CI_POSTGRES_DSN --repo healthysustainablecities/ghsci
 ```
 
-`usermod` refuses to move a home while any process of that user runs, and the
-four new runners all run as `ghsci-ci`. So move it while CI is idle — stopping a
-busy runner cancels its job — and name the units: `ubuntu` cannot list the
-runner directories, so a glob over them expands to nothing. The runners restart
-even if `usermod` fails:
-
-```bash
-SVCS="$(echo actions.runner.healthysustainablecities-ghsci.ghsci-ci-{1,2,3,4}.service)"
-sudo systemctl stop $SVCS && sudo ls -l /mnt/work/ghsci-ci/home/.pgpass \
-  && sudo usermod -d /mnt/work/ghsci-ci/home ghsci-ci   # .pgpass is already there
-sudo systemctl start $SVCS
-getent passwd ghsci-ci   # the home field reads /mnt/work/ghsci-ci/home
-```
-
-CI's Postgres legs — Tier 3's contract tests in the contract job, and the
-nightly indicator certification — exercise the adapter the server edition
-actually runs, so they need a live Postgres. Give CI its own role and database
-on the existing cluster (**not** Docker; see ADR 0010 on why a container runtime
-does not belong on this host):
-
-```sql
-CREATE ROLE ghsci_ci LOGIN PASSWORD '<choose one>';
-CREATE DATABASE ghsci_cert OWNER ghsci_ci;
--- Migration 0006's body runs CREATE ROLE ghsci_app unconditionally, and
--- Postgres checks privilege BEFORE existence — so a migrator without
--- CREATEROLE used to get insufficient_privilege (42501) even here, where the
--- role already exists, because 0006 catches only duplicate_object and
--- unique_violation. 0006 is checksum-locked history and cannot be edited, so
--- the bootstrap runner drops that block when the role is already provisioned.
--- Provisioning it once per cluster is therefore all CI needs; ghsci_ci does
--- NOT need CREATEROLE. If ghsci_ci was already granted it, revoking is safe.
-CREATE ROLE ghsci_app NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS LOGIN;
-```
-
-Then, in the `ghsci_cert` database (`\c ghsci_cert`, or `psql -d ghsci_cert`):
-
-```sql
-CREATE EXTENSION IF NOT EXISTS postgis;
-```
-
-Keep the password on the machine, in the runner user's `~/.pgpass`, so it never
-enters GitHub at all:
-
-```bash
-sudo -u ghsci-ci sh -c 'umask 077; echo "127.0.0.1:5433:ghsci_cert:ghsci_ci:<password>" > ~/.pgpass'
-```
-
-Then record the passwordless, loopback DSN as a repository **variable** — it
-carries no secret, only an address:
-
-```bash
-gh variable set GHSCI_CI_POSTGRES_DSN --repo healthysustainablecities/ghsci \
-  --body 'postgresql://ghsci_ci@127.0.0.1:5433/ghsci_cert'
-```
-
-Unset, CI's Python jobs fail before their first test, by design: they set
-`GHSCI_REQUIRE_POSTGRES=1`, so an unset variable or a stopped cluster cannot
-turn the server edition's legs into skips under a green check. Off CI the legs
-still skip. Tier 4 + 5 do not use this database: their legs create databases and
-act as the app role, so the contract job starts a cluster of its own for them,
-socket-only, in the job's temp directory. Contract tests bootstrap uniquely-named schemas
-per test and drop their own, so parallel runners do not collide; the
-certification's fixture schema has a fixed name, so its steps take a host-wide
-lock. Four python jobs at once open 4 × 8 xdist workers' worth of connections
-(one job measured 13 at 16 workers), so cap the role well below
-`max_connections` (100), leaving production's share untouched:
-
-```sql
-ALTER ROLE ghsci_ci CONNECTION LIMIT 48;
-``` A Melbourne certification
-writes real data, so check `df -h` first.
-
-CI uses the **host's own Node**, not a downloaded one. Install it system-wide so
-every runner user and the service user `ghsci`, which builds releases, resolve the same `node`. The CI log prints
-which one it found. That binary is the one `release.sh` builds production with,
-so CI cannot test a different toolchain from the one that ships, and upgrading
-Node is one package upgrade here.
-
-Confirm the runners came up; `CI_RUNNER_LABELS` (`["self-hosted","ghsci-ci"]`)
-already routes every CI job to the pool:
-
-```bash
-gh api repos/healthysustainablecities/ghsci/actions/runners --jq '.runners[]|{name,status,busy,labels:[.labels[].name]}'
-```
-
-**One light runner** keeps ci.yml's two short jobs, `changes` (which jobs a
-change reaches) and `promote`, from queueing behind the test jobs: without it
-each run waits for the pool twice. Register a fifth runner the same way, with
-`GHSCI_CI_RUNNER_LABEL=ghsci-ci-light` (its own name and directory), then route
-those two jobs to it; nothing else runs there:
-
-```bash
-gh variable set CI_LIGHT_RUNNER_LABELS --repo healthysustainablecities/ghsci \
-  --body '["self-hosted","ghsci-ci-light"]'
-```
-
-Until the variable is set, both jobs use the pool.
-
-**CI is the only code gate** ([ADR 0010](adr/0010-self-hosted-ci-compute.md),
-amended 2026-10-05). `ci.yml`'s `promote` job moves `production` — the only ref
-the box deploys — to a `main` commit only after every check in the same run has
-passed on it, and only forward, so a re-run of an old run can never roll
-production back. A `main` run in progress is never cancelled; only one waits
-behind it, because a newer run replaces a still-pending one. CI does not re-run
-on PR title or description edits. **After retargeting a PR onto `main`, close
-and reopen it** to run CI against `main`. `release.sh` checks only the artifact:
-the locked install, a wheel that imports without its source tree, a smoke-tested
-server. CI's python job installs the same locks into a fresh venv and runs with
-an empty `HOME`, so it is at least as cold as the box the release is built on —
-a warm `~/.duckdb` once let CI pass a bug the deploy box caught (#480). To deploy
-or roll back by hand, use `deploy.sh <sha>` ([below](#pull-deploy-adr-0013)).
-
-The service user builds releases but runs no tests, so it needs no Postgres
-credential: if an earlier setup gave `ghsci` a `~/.pgpass` line for
-`ghsci_cert`, remove it.
-
-**What the GitHub plan still leaves open.** On a private repository on the Free
-plan, rulesets and branch protection are unavailable (the API answers "Upgrade
-to GitHub Pro or make this repository public"). So a PR with a red check can
-still be merged, and anyone who can push can push `main` or `production`
-directly. `promote` keeps a red `main` from deploying; nothing yet keeps it from
-being merged. Once the organisation is on Team, or the repository is public, add
-one ruleset:
-
-- on `main`: require the four `ci.yml` checks, a merge queue and signed commits,
-  and block force pushes and deletion, with no bypass;
-- on `production`: restrict updates to the GitHub Actions app, which `promote`
-  pushes as, and block force pushes and deletion.
-
-CODEOWNERS waits for a second maintainer. With one, it requests no review
-(GitHub never asks a PR's author), so it would add a file and no check.
-
-The same plan keeps four supply-chain features off. Switch each on with it:
-
-- artifact attestations (SLSA build provenance) for releases. These need a public
-  repository or GitHub Enterprise Cloud, and an Actions build to attest:
-  releases are built on the box (`release.sh`), so the build moves first;
-- code scanning with CodeQL, and secret scanning with push protection (GitHub
-  Advanced Security on a private repository);
-- private vulnerability reporting and a published OpenSSF Scorecard (public
-  repositories only). `SECURITY.md` names the email channel meanwhile.
-
-**Supply chain.** CI's contract job runs `make audit`
-(`scripts/audit_dependencies.py`): uv.lock's server and test extras and
-`build-requirements.lock.txt` against PyPI's advisories, from their hashes. Any
-known vulnerability fails it. Fix one by moving the package to its first fixed
-version: security fixes skip Dependabot's cooldown, and the smallest fixed version
-takes the least new code. Or accept it, for at most 90 days and with a reason, in
-`.github/vulnerability-allowlist.toml`; it fails again the day it expires. The
-`python` job, which every change runs, scans the tree with gitleaks
-(`.gitleaks.toml`). Each release keeps
-`sbom/python.cdx.json`, `sbom/frontend.cdx.json` and `sbom/SHA256SUMS`, written by
-`deploy/sbom.sh` from the same locks.
-
-To move gitleaks to a new version, take the layer that holds `usr/bin/gitleaks` (the
-largest) from the image's linux/amd64 manifest, and set `LAYER`, `VERSION` and `DEST`
-in ci.yml's "Install gitleaks" step:
-
-```bash
-tag=v8.30.1; repo=zricethezav/gitleaks
-token=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$repo:pull" | jq -r .token)
-index=$(curl -s -H "Authorization: Bearer $token" \
-  -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
-  "https://registry-1.docker.io/v2/$repo/manifests/$tag" | jq -r '.manifests[] | select(.platform.architecture=="amd64") | .digest')
-curl -s -H "Authorization: Bearer $token" \
-  -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
-  "https://registry-1.docker.io/v2/$repo/manifests/$index" | jq -r '.layers | max_by(.size) | .digest'
-```
-
-**The container image check (optional, rootless podman).** `container.yml`
-builds the optional image and smoke-runs it when one of its inputs changes, and
-weekly. It runs only once the repository variable `GHSCI_CI_PODMAN` is `1`, and
-is skipped until then. Rootless podman is not the Docker that ADR 0010 rejects.
-It has no daemon and no privileged group, and it builds and runs as `ghsci-ci`
-inside a user namespace, so a container gets no right on the host that the
-runner user lacks. It is still the owner's call, because it adds the setuid
-`newuidmap`/`newgidmap` helpers and a subordinate ID range to the box. As root,
-once, with a range no other line of `/etc/subuid` uses:
-
-```bash
-sudo apt-get install -y podman uidmap slirp4netns
-sudo usermod --add-subuids 200000-265535 --add-subgids 200000-265535 ghsci-ci
-sudo -u ghsci-ci podman info --format '{{.Host.Security.Rootless}}'   # true
-gh variable set GHSCI_CI_PODMAN --repo healthysustainablecities/ghsci --body 1
-```
-
-Do not enable lingering for `ghsci-ci`. A user systemd instance would move the
-containers into its own slice, out of `ci.slice` and its memory caps. Watch the
-first run with `systemd-cgls` to confirm the build stays inside `ci.slice`.
-Podman keeps images under the runner user's HOME, on the big volume, and the
-workflow removes each run's image.
+`gh api repos/healthysustainablecities/ghsci/actions/runners --jq .total_count`
+must print 0.
 
 **Verify outbound egress** (HPC often restricts it): the DuckDB **spatial extension** downloads on first run —
 a blocked box won't start the API; geocoding + population/OSM data-fetch also need egress. Pre-seed or
@@ -725,8 +515,8 @@ It runs whenever one of those workflows finishes on `main`, and every 15 minutes
 for the deploy check (GitHub delays and drops scheduled runs under load, so the
 schedule alone fired a few times a day). It opens the issue when the thing goes
 red, comments when the evidence changes, and closes it when it is green again. It is the only workflow allowed to write
-issues. It runs on the CI runners on this box, so it cannot report the box
-itself being down. The heartbeats and the probes from outside do that, and the
+issues. It runs on GitHub's runners, but its schedule is too irregular to page
+on the box itself being down. The heartbeats and the probes from outside do that, and the
 issues reach people through GitHub's own Slack, Teams or email routing
 ([Alerting](#alerting)).
 
@@ -1079,8 +869,7 @@ pgBackRest, Litestream and rclone read, for one process at a time.
    - room for roughly the cluster size × 3 (eight weeks of compressed fulls and
      differentials) plus two weeks of WAL, and for every grid file ever made. Measure first:
      `sudo du -sh /var/lib/postgresql/17/main` and
-     `sudo du -sch /mnt/work/ghsci/data/artifacts/*/grid`. CI's `ghsci_cert` database is in
-     the same cluster, so it is backed up too.
+     `sudo du -sch /mnt/work/ghsci/data/artifacts/*/grid`.
 2. **An access key** for that bucket only (list, get, put, delete), ideally only
    for the prefix in `backup.env`.
 3. **Two passphrases**, each from `openssl rand -base64 48`: one for the Postgres
@@ -1215,8 +1004,7 @@ keep its `latest.json` with the release checklist.
 
 ### Restoring the database
 
-Every restore below **stops the API** and replaces the cluster's data, including
-CI's `ghsci_cert` (which is harmless). `--delta` restores in place and only rewrites
+Every restore below **stops the API** and replaces the cluster's data. `--delta` restores in place and only rewrites
 what differs, which is fastest and needs no second copy of the data. If the disk
 has room to keep the broken state, move the data directory aside instead and drop
 `--delta`. Anything written after the restore target is lost: tell users which
@@ -1320,8 +1108,8 @@ such as a new `UNIQUE` or `CHECK`, so review those by hand.
 ## Alerting
 
 Nothing on this box can report the box being down. The watchdog and the frontend
-monitor write to journald, and `ops-status.yml` runs on CI runners on the same
-host (its 15-minute schedule fired only 5–8 times a day). Alerting therefore has
+monitor write to journald, and `ops-status.yml`'s 15-minute schedule fires only a
+few times a day (GitHub delays and drops scheduled runs). Alerting therefore has
 two halves: a **dead man's switch** that the box pings, and **probes from
 outside**. Both are off until configured, and neither puts a secret in the
 repository.
@@ -1443,7 +1231,7 @@ on GitHub, so GitHub can route them while the box is down:
   Issues) and filters on `[ops]` in the subject.
 
 None of these needs a secret or a workflow. A workflow that posted to a webhook
-would run on this box's runners and go down with it, which is why it is not the
+would need the webhook's secret in the repository, which is why it is not the
 route.
 
 ### Verifying it: stopping the box raises an alert within 5 minutes
