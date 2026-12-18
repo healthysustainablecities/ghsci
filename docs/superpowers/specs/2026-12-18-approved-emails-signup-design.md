@@ -89,11 +89,16 @@ auth_pending_signup(
   expires_at       TEXT NOT NULL,      -- created_at + 24 h
   consumed_at      TEXT
 )
-UNIQUE INDEX on (email_normalized) WHERE consumed_at IS NULL
+INDEX on (email_normalized)
 ```
 
-A new request for the same address **replaces** the pending row (latest
-password wins; the older link stops working). Expired and consumed rows are
+Up to **3 live links per address** sit side by side (adversarial review: with
+one live row, anyone who knew an approved address could post Create account
+for it and kill the colleague's link). A 4th request deletes the oldest live
+row in the same transaction (`add_pending_signup`); a confirm uses one link
+and consumes the address's other live rows in the same transaction, so the
+rest stop working. Each row keeps its own password hash, so a link only
+confirms with the password typed for it. Expired and consumed rows are
 swept by the existing sweep. Repository methods go on `IdentityRepository`
 (Protocol) and the SQLite adapter, inside `transaction()`.
 
@@ -105,7 +110,8 @@ Always answers **202 `{"status":"accepted"}`**, whatever happens. Steps:
 1. If mail is not configured (`mail.mode != "smtp"`) → 404, first, like
    `access_requests_enabled=false` in `request_access` (the UI hides the tab).
 2. Charge the rate limit: per client IP and global (own policy name `signup`,
-   access-request values), then per address.
+   access-request values). Confirmation mails are limited separately and
+   silently (step 5).
 3. Honeypot filled → return.
 4. `validate_new_password(password)` — a weak password is the **one** visible
    error (400, existing password problem), checked **before** anything about
@@ -114,12 +120,20 @@ Always answers **202 `{"status":"accepted"}`**, whatever happens. Steps:
    address — so an approved address costs the same time as any other
    (builder-check finding: hashing only for approved addresses would leak).
    Then, by address:
-   - no account **and** a live member approval → upsert the pending row,
-     schedule the confirmation email in a background task;
-   - no account and **no** live approval → discard the hash and admit an
+   - no account **and** a live member approval **and** the address within
+     `allowed_email_domains` (the same `domain_allowed` rule as OAuth) →
+     charge the mail limits — 3 per hour per (address, client IP), so a
+     stranger typing the address cannot spend the colleague's budget, and 10
+     per address per day over all clients; past either, the same 202, no
+     mail, audit reason `rate_limited` — then add a pending row and schedule
+     the confirmation email in a background task;
+   - no account and **no** usable approval → discard the hash and admit an
      ordinary access request (`admit_access_request`, `note=None`, same
      `max_pending` and enable switch as `POST /auth/access-requests`), so the
-     administrator sees it in Admin → Access requests as today;
+     administrator sees it in Admin → Access requests as today. This charges
+     the access-request per-IP and global limits too (else this route would
+     double that budget), silently: past them the request is dropped and the
+     answer is still the same 202;
    - an account already exists → discard the hash, do nothing.
 6. Return 202. Audit `auth.signup.request` (outcome recorded server-side only).
 
@@ -128,12 +142,15 @@ Always answers **202 `{"status":"accepted"}`**, whatever happens. Steps:
 Body `{token}`. In one `transaction()`:
 
 - resolve the pending row by `hash_token(token)`; it must be unconsumed and
-  unexpired; **the same approval** (`invite_id` on the row) must still be live
+  unexpired (a dead or unknown link is refused **without** any Argon2 work:
+  the token is 256-bit random, so there is no timing oracle to hide, and junk
+  tokens must not hold the Argon2 permits); the address must still be within
+  `allowed_email_domains`; **the same approval** (`invite_id` on the row) must still be live
   — a revoked-then-reissued approval invalidates older links — and no account
   may exist for the address;
 - create the user (`role` from the approval, i.e. member; `password_hash` from
   the row; `email_verified=True`), `redeem_invite(approval, flow_started_at=None)`,
-  mark the row consumed;
+  mark the row consumed together with the address's other live rows;
 - issue a session exactly as `accept_invite` does (`_establish_session`,
   member → `active`), seed the example project as new accounts do.
 
@@ -233,24 +250,33 @@ account"); `docs/errors.md` row for `signup_link_invalid`; CHANGELOG.
 
 ## Decisions marked as mine
 
-- Link lifetime **24 hours**; the pending row is replaced on a new request.
-- Per-address limit 3 confirmation emails per hour; IP/global limits reuse the
-  access-request values.
+- Link lifetime **24 hours**; up to 3 live links per address, the oldest
+  dropped past that, all cancelled by one confirm.
+- Mail limits: 3 confirmation emails per hour per (address, client IP) and 10
+  per address per day (`auth.signup_max_per_address_per_day`); IP/global
+  limits reuse the access-request values.
 - Weak-password error is the only non-uniform response.
 - The colleague message on the admin page mentions both ways in.
 
 ## Tests
 
-- Unit: pending-signup repository (upsert replaces, expiry, consume once).
+- Unit: pending-signup repository (add keeps 3 live and drops the oldest,
+  per address; expiry; consume once and cancels the siblings).
 - E2E signup: approved address → 202 + one mail captured with a token; unknown
   address → same 202, **no** mail, and one pending access request (no note);
   existing member, expired/revoked approval, admin/recovery invitation → same
   202 and **no** mail; access requests disabled → unknown address leaves no
   request; weak password → 400; mail mode manual → 404;
-  honeypot → 202, no mail; rate limits per IP/address.
+  honeypot → 202, no mail; rate limits per IP/address; a request from another
+  IP neither kills the colleague's link nor spends the colleague's mail
+  budget; daily cap; Argon2 saturation → 429; address outside
+  `allowed_email_domains` → access request, no mail; an unknown address
+  spends the access-request budget.
 - E2E confirm: valid token → user created as member with that password,
   invitation accepted, session cookie set, `/me` works, password login works
-  afterwards; reused / expired / replaced token → `signup_link_invalid`;
+  afterwards; reused / expired / dropped token → `signup_link_invalid`; an
+  older link still confirms; a confirm cancels the sibling links; a dead
+  token costs no Argon2; domain no longer allowed → refused;
   approval revoked between request and click → refused; account created via
   Google in between → refused, no duplicate.
 - Timing: the request handler does not call the mail transport inline (assert
