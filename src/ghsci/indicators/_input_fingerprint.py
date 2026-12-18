@@ -29,7 +29,7 @@ from ghsci._hashing import canonical_digest
 from ghsci.indicators._input_resolver import _ResolvedInput
 from ghsci.indicators._values_digest import upstream_identity
 from ghsci.indicators.decorator import IndicatorSpec
-from ghsci.indicators.idl import FeatureAttributeInput
+from ghsci.indicators.idl import FeatureAttributeInput, FeatureInput
 from ghsci.storage.ids import IngestionRunId, ScenarioId
 
 
@@ -261,6 +261,20 @@ def compute_input_fingerprint(
         # it. Shape is also ambiguous at the edges: an empty grouped dict is
         # indistinguishable from an empty projection dict. Handling BOTH attribute
         # shapes by type here means neither can ever reach the shape tests.
+        # A parent map (``FeatureInput(aggregation="parent")`` under a scenario) is
+        # child -> parent ids, which neither the numeric nor the row branch sees:
+        # its items are its identity, so a removed child whose edge survives the
+        # overlay still moves the fingerprint.
+        if isinstance(declared, FeatureInput) and declared.aggregation == "parent":
+            entry["parents"] = sorted(
+                (str(child), str(parent)) for child, parent in resolved.data.items()
+            )
+            if resolved.relationships:
+                entry["relationships"] = sorted(
+                    _relationship_lineage_tuple(r) for r in resolved.relationships
+                )
+            payload["inputs"][alias] = entry
+            continue
         if isinstance(declared, FeatureAttributeInput):
             entry["attribute_values"] = _attribute_fingerprint_items(
                 resolved.data, grouped=declared.grouped_by is not None

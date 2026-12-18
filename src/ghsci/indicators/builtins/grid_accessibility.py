@@ -354,10 +354,10 @@ def grid_access_pt_any(
     inputs: dict[str, Any],
     _params: Any,
 ) -> IndicatorResultBatch:
-    cell_means = inputs.get("sp_pt_any") or {}
+    square_means = inputs.get("sp_pt_any") or {}
     return IndicatorResultBatch(
-        feature_ids=list(cell_means),
-        values=[float(mean) * 100.0 for mean in cell_means.values()],
+        feature_ids=list(square_means),
+        values=[float(mean) * 100.0 for mean in square_means.values()],
     )
 
 

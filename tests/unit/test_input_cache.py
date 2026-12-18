@@ -350,6 +350,101 @@ def test_scenario_feature_count_resolves_to_counts_not_grouped_rows() -> None:
     }
 
 
+def _resolve_parents_under_scenario(
+    points: list[str], edges: list[tuple[str, str]]
+) -> Any:
+    """The grid access score's ``sample_point_cells`` (``aggregation="parent"``)
+    resolved under a scenario whose overlaid sample points are ``points`` and whose
+    overlaid containment edges are ``edges`` (parent, child)."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators._input_resolver import InputResolver
+    from ghsci.storage.ids import ScenarioId
+
+    def _feature(fid: str) -> Any:
+        return SimpleNamespace(id=fid, ingestion_run_id=f"ing-{fid}")
+
+    overlaid = {
+        "sample_point": [_feature(p) for p in points],
+        "grid_cell": [_feature("cell-1"), _feature("cell-2"), _feature("cell-3")],
+    }
+
+    class _Feature:
+        def list_current_features(self, *, feature_type_slug, scenario_id):
+            assert scenario_id is not None, "scenario read must carry the scenario"
+            return overlaid[feature_type_slug]
+
+    class _Relationships:
+        def list_relationships_by_kind(self, *, scenario_id, **_: Any):
+            assert scenario_id is not None
+            return [
+                SimpleNamespace(
+                    id=f"rel-{parent}-{child}",
+                    parent_feature_id=parent,
+                    child_feature_id=child,
+                    derived_from_ingestion_run_id=f"ing-rel-{child}",
+                )
+                for parent, child in edges
+            ]
+
+        def current_parent_by_child(self, **_: Any):
+            raise AssertionError("the baseline SQL map cannot see the overlay")
+
+    backend = SimpleNamespace(
+        feature=_Feature(),
+        feature_relationship=_Relationships(),
+        feature_type=SimpleNamespace(
+            get_by_slug=lambda slug: SimpleNamespace(parent_type_slug="grid_cell")
+        ),
+    )
+    spec = indicator_registry.get_spec("pct_access_500m_bar_score")
+    resolver = InputResolver(backend, registry=indicator_registry)  # type: ignore[arg-type]
+    resolved = resolver._resolve_feature(
+        spec,
+        "sample_point_cells",
+        spec.inputs["sample_point_cells"],  # type: ignore[arg-type]
+        ScenarioId(uuid4()),
+    )
+    return spec, resolved
+
+
+_OVERLAY_EDGES = [
+    ("cell-1", "p1"),
+    ("cell-1", "p2"),
+    ("cell-2", "p3"),
+    ("cell-2", "p4"),
+]
+
+
+def test_scenario_feature_parents_resolve_to_the_effective_map() -> None:
+    """The scenario twin of the parent pushdown, over the count test's overlay:
+    ``p2`` is removed while its edge survives, ``p3`` is added with an edge. The map
+    is what ``current_parent_by_child`` gives on the effective state: each overlaid
+    point to its overlaid edge's square, ``p2`` absent."""
+    _, resolved = _resolve_parents_under_scenario(["p1", "p3", "p4"], _OVERLAY_EDGES)
+    assert resolved.data == {"p1": "cell-1", "p3": "cell-2", "p4": "cell-2"}
+    assert resolved.strategy == "feature_parent_python"
+    assert resolved.database_digests == {}
+    assert len(resolved.relationships) == 4
+
+
+def test_scenario_feature_parents_fingerprint_their_map() -> None:
+    """Removing a point whose edge survives changes no relationship lineage, only
+    the map: the fingerprint must still move."""
+    from ghsci.indicators._input_fingerprint import compute_input_fingerprint
+
+    def fingerprint(points: list[str]) -> str:
+        spec, resolved = _resolve_parents_under_scenario(points, _OVERLAY_EDGES)
+        return compute_input_fingerprint(
+            spec, {}, {"sample_point_cells": resolved}, scenario_id=None
+        )
+
+    assert fingerprint(["p1", "p2", "p3", "p4"]) != fingerprint(["p1", "p3", "p4"])
+    assert fingerprint(["p1", "p3", "p4"]) == fingerprint(["p1", "p3", "p4"])
+
+
 def test_grouped_indicator_result_uses_database_proofs_not_lineage_rows() -> None:
     """All thirteen mean rollups share this resolver path."""
     from types import SimpleNamespace
