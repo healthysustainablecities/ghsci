@@ -10131,6 +10131,20 @@
         "dependency_indicator_slug": null,
         "feature_type_slug": "sample_point",
         "filters_json": {},
+        "input_alias": "sample_point_cells",
+        "input_kind": "feature",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": false
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
         "input_alias": "sample_points",
         "input_kind": "feature",
         "metadata_json": {},
@@ -10174,6 +10188,20 @@
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_point_cells",
+        "input_kind": "feature",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": false
       },
       {
         "asset_role": null,
@@ -10231,6 +10259,20 @@
         "dependency_indicator_slug": null,
         "feature_type_slug": "sample_point",
         "filters_json": {},
+        "input_alias": "sample_point_cells",
+        "input_kind": "feature",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": false
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
         "input_alias": "sample_points",
         "input_kind": "feature",
         "metadata_json": {},
@@ -10274,6 +10316,20 @@
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_point_cells",
+        "input_kind": "feature",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": false
       },
       {
         "asset_role": null,
@@ -10331,6 +10387,20 @@
         "dependency_indicator_slug": null,
         "feature_type_slug": "sample_point",
         "filters_json": {},
+        "input_alias": "sample_point_cells",
+        "input_kind": "feature",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": false
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
         "input_alias": "sample_points",
         "input_kind": "feature",
         "metadata_json": {},
@@ -10374,6 +10444,20 @@
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_point_cells",
+        "input_kind": "feature",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": false
       },
       {
         "asset_role": null,
@@ -10436,6 +10520,20 @@
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_point_cells",
+        "input_kind": "feature",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": false
       },
       {
         "asset_role": null,
@@ -10509,6 +10607,20 @@
         "dependency_indicator_slug": null,
         "feature_type_slug": "sample_point",
         "filters_json": {},
+        "input_alias": "sample_point_cells",
+        "input_kind": "feature",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": false
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
         "input_alias": "sample_points",
         "input_kind": "feature",
         "metadata_json": {},
@@ -10552,6 +10664,20 @@
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_point_cells",
+        "input_kind": "feature",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": false
       },
       {
         "asset_role": null,
@@ -10609,6 +10735,20 @@
         "dependency_indicator_slug": null,
         "feature_type_slug": "sample_point",
         "filters_json": {},
+        "input_alias": "sample_point_cells",
+        "input_kind": "feature",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": false
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
         "input_alias": "sample_points",
         "input_kind": "feature",
         "metadata_json": {},
@@ -10652,6 +10792,20 @@
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_point_cells",
+        "input_kind": "feature",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": false
       },
       {
         "asset_role": null,
@@ -10709,6 +10863,20 @@
         "dependency_indicator_slug": null,
         "feature_type_slug": "sample_point",
         "filters_json": {},
+        "input_alias": "sample_point_cells",
+        "input_kind": "feature",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": false
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
         "input_alias": "sample_points",
         "input_kind": "feature",
         "metadata_json": {},
@@ -10752,6 +10920,20 @@
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_point_cells",
+        "input_kind": "feature",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": false
       },
       {
         "asset_role": null,
@@ -10809,6 +10991,20 @@
         "dependency_indicator_slug": null,
         "feature_type_slug": "sample_point",
         "filters_json": {},
+        "input_alias": "sample_point_cells",
+        "input_kind": "feature",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": false
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
         "input_alias": "sample_points",
         "input_kind": "feature",
         "metadata_json": {},
@@ -10852,6 +11048,20 @@
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_point_cells",
+        "input_kind": "feature",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": false
       },
       {
         "asset_role": null,

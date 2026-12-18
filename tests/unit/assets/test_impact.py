@@ -171,8 +171,7 @@ def test_green_space_reaches_the_indicators_that_read_its_observations() -> None
     moved = _listed(impact(stricter, _built(built), code_version="v1"))
     assert moved[loader_node("greenness")].status == "will_update"
     readers = {n for n in moved if n.startswith("indicator:")}
-    # + the green space's walking distance per grid cell.
-    assert len(readers) == 9
+    assert len(readers) == 8
     assert {moved[n].status for n in readers} == {"will_check"}
 
 

@@ -65,12 +65,12 @@ def test_legacy_v4_16_counts_its_aligned_rules() -> None:
     )
     assert aligned_rules(legacy) == expected
     identity = methodology_identity(legacy)
-    assert identity["sub_version"] == len(expected) == 26
-    assert identity["aligned"] == f"26 of {_RULES} aligned"
-    assert identity["label"] == f"legacy_v4_16 (26 of {_RULES} aligned)"
+    assert identity["sub_version"] == len(expected) == 25
+    assert identity["aligned"] == f"25 of {_RULES} aligned"
+    assert identity["label"] == f"legacy_v4_16 (25 of {_RULES} aligned)"
     # Aligning one more rule moves the sub-version.
     more = replace(legacy, entrance_first=True)
-    assert methodology_identity(more)["sub_version"] == 27
+    assert methodology_identity(more)["sub_version"] == 26
 
 
 def test_only_the_parity_version_has_a_sub_version() -> None:

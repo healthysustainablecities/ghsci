@@ -35,7 +35,7 @@ from tests._support.grid import write_grid, write_layer
 from tests._support.workflow_plane import plane_with_project
 
 _SLUG = "identity_probe"
-_LABEL = f"legacy_v4_16 (26 of {len(fields(MethodologyPolicy)) - 1} aligned)"
+_LABEL = f"legacy_v4_16 (25 of {len(fields(MethodologyPolicy)) - 1} aligned)"
 
 
 @pytest.fixture(autouse=True)
