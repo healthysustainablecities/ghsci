@@ -1,0 +1,188 @@
+import { describe, expect, test } from 'vitest';
+import type { WorkflowPhaseView } from '#lib/components/workflow/model.js';
+import { runStatus, type RunStatusInput } from './runStatus';
+
+const NOW = Date.parse('2026-12-18T10:10:00Z');
+
+function phases(
+	compute: Partial<WorkflowPhaseView>,
+	rest: Partial<WorkflowPhaseView> = { status: 'succeeded', freshness: 'current' }
+): WorkflowPhaseView[] {
+	return [
+		{ key: 'data_preparation', label: '', status: 'succeeded', freshness: 'current', ...rest },
+		{
+			key: 'indicator_computation',
+			label: '',
+			status: 'succeeded',
+			freshness: 'current',
+			...compute
+		},
+		{ key: 'report_generation', label: '', status: 'succeeded', freshness: 'current', ...rest }
+	];
+}
+
+const RUN = { label: 'Run analysis', kind: 'run' } as const;
+const UPDATE = { label: 'Update analysis', kind: 'run' } as const;
+const CANCEL = { label: 'Cancel', kind: 'cancel' } as const;
+const NEVER = phases(
+	{ status: 'not_started', freshness: 'missing' },
+	{ status: 'not_started', freshness: 'missing' }
+);
+const RUNNING = phases(
+	{
+		status: 'running',
+		freshness: 'missing',
+		stepsTotal: 49,
+		stepsDone: 12,
+		startedAt: '2026-12-18T10:00:00Z'
+	},
+	{ status: 'succeeded', freshness: 'current' }
+);
+
+function input(over: Partial<RunStatusInput>): RunStatusInput {
+	return {
+		phases: phases({}),
+		running: false,
+		action: UPDATE,
+		setup: null,
+		notice: null,
+		lastStatus: null,
+		now: NOW,
+		...over
+	};
+}
+
+describe('every state reads one headline, colour, icon and ask', () => {
+	test.each<[string, Partial<RunStatusInput>, string, string, string, string | null]>([
+		[
+			'setup',
+			{ phases: NEVER, action: RUN, setup: { label: 'Region', href: '/settings#region' } },
+			'Setup incomplete',
+			'attention',
+			'dot',
+			'Finish setup'
+		],
+		['never run', { phases: NEVER, action: RUN }, 'Not run yet', 'none', 'dot', 'Run analysis'],
+		[
+			'out of date',
+			{ phases: phases({ freshness: 'stale' }) },
+			'Needs an update',
+			'attention',
+			'dot',
+			'Update analysis'
+		],
+		[
+			'queued',
+			{
+				phases: RUNNING,
+				running: true,
+				action: CANCEL,
+				notice: { kind: 'capacity', text: 'The server is busy.' }
+			},
+			'Waiting for a free slot',
+			'busy',
+			'clock',
+			'Cancel'
+		],
+		[
+			'running',
+			{ phases: RUNNING, running: true, action: CANCEL },
+			'Computing indicators',
+			'busy',
+			'spinner',
+			'Cancel'
+		],
+		[
+			'failed',
+			{ phases: phases({ status: 'failed', freshness: 'failed' }), lastStatus: 'failed' },
+			"Last run didn't finish",
+			'error',
+			'dot',
+			'Run again'
+		],
+		[
+			'partly failed',
+			{ phases: phases({ warningCount: 3 }), lastStatus: 'succeeded' },
+			'Some indicators failed',
+			'attention',
+			'dot',
+			'Run again'
+		],
+		[
+			'cancelled',
+			{ phases: phases({ status: 'cancelled', freshness: 'stale' }), lastStatus: 'cancelled' },
+			'Run cancelled',
+			'none',
+			'dot',
+			'Update analysis'
+		],
+		[
+			'offline',
+			{
+				phases: RUNNING,
+				running: true,
+				action: CANCEL,
+				notice: { kind: 'offline', text: 'Lost contact with the server.' }
+			},
+			'Reconnecting…',
+			'none',
+			'spinner',
+			null
+		],
+		[
+			'up to date',
+			{ action: { label: 'Re-run workflow', kind: 'run' } },
+			'Results ready',
+			'ok',
+			'dot',
+			null
+		]
+	])('%s', (_, over, headline, condition, icon, ask) => {
+		const status = runStatus(input(over));
+		expect({
+			headline: status.headline,
+			condition: status.condition,
+			icon: status.icon,
+			ask: status.ask?.label ?? null
+		}).toEqual({ headline, condition, icon, ask });
+	});
+});
+
+test('setup links to the first missing setting', () => {
+	const status = runStatus(input({ setup: { label: 'Region', href: '/settings#region' } }));
+	expect(status.ask).toEqual({ label: 'Finish setup', kind: 'link', href: '/settings#region' });
+});
+
+test('running says its step count and percent', () => {
+	const status = runStatus(input({ phases: RUNNING, running: true, action: CANCEL }));
+	expect(status.detail).toContain('12 of 49');
+	expect(status.percent).not.toBeNull();
+	expect(status.track).toHaveLength(3);
+});
+
+test('queued has no step count', () => {
+	const status = runStatus(
+		input({
+			phases: RUNNING,
+			running: true,
+			action: CANCEL,
+			notice: { kind: 'capacity', text: 'busy' }
+		})
+	);
+	expect(status.detail).toBeNull();
+});
+
+test('offline offers nothing and locks the summary actions', () => {
+	const status = runStatus(
+		input({ phases: RUNNING, running: true, action: CANCEL, notice: { kind: 'offline', text: '' } })
+	);
+	expect(status.ask).toBeNull();
+	expect(status.actionsLocked).toBe(true);
+	expect(runStatus(input({})).actionsLocked).toBe(false);
+});
+
+test('only a running run is announced', () => {
+	const running = runStatus(input({ phases: RUNNING, running: true, action: CANCEL }));
+	expect(running.announce).toBe(running.headline);
+	expect(runStatus(input({})).announce).toBe('');
+});
