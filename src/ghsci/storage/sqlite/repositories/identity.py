@@ -22,7 +22,6 @@ from uuid import UUID, uuid4
 
 from ghsci.storage.ids import AuthInviteId, AuthUserId
 from ghsci.storage.interfaces.identity import (
-    MAX_LIVE_PENDING_SIGNUPS,
     META_SESSION_GENERATION,
     AccessRequest,
     AccessRequestAdmission,
@@ -1633,39 +1632,22 @@ class SqliteIdentityRepository:
     # --- pending sign-ups ----------------------------------------------
 
     def add_pending_signup(self, signup: PendingSignup) -> None:
-        with atomic(self._con):
-            # Keep the newest MAX-1 live links for the address, so this one
-            # makes MAX; older and dead unconsumed rows go.
-            execute(
-                self._con,
-                "DELETE FROM auth_pending_signup "
-                "WHERE email_normalized = ? AND consumed_at IS NULL "
-                "AND id NOT IN (SELECT id FROM auth_pending_signup "
-                "WHERE email_normalized = ? AND consumed_at IS NULL "
-                "AND expires_at > ? ORDER BY created_at DESC, rowid DESC LIMIT ?)",
-                (
-                    signup.email_normalized,
-                    signup.email_normalized,
-                    to_timestamp_text(signup.created_at),
-                    MAX_LIVE_PENDING_SIGNUPS - 1,
-                ),
-            )
-            execute(
-                self._con,
-                "INSERT INTO auth_pending_signup (id, email_normalized, invite_id, "
-                "password_hash, token_hash, created_at, expires_at, consumed_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    signup.id,
-                    signup.email_normalized,
-                    to_uuid_text(signup.invite_id),
-                    signup.password_hash,
-                    signup.token_hash,
-                    to_timestamp_text(signup.created_at),
-                    to_timestamp_text(signup.expires_at),
-                    to_timestamp_text(signup.consumed_at),
-                ),
-            )
+        execute(
+            self._con,
+            "INSERT INTO auth_pending_signup (id, email_normalized, invite_id, "
+            "password_hash, token_hash, created_at, expires_at, consumed_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                signup.id,
+                signup.email_normalized,
+                to_uuid_text(signup.invite_id),
+                signup.password_hash,
+                signup.token_hash,
+                to_timestamp_text(signup.created_at),
+                to_timestamp_text(signup.expires_at),
+                to_timestamp_text(signup.consumed_at),
+            ),
+        )
 
     def get_pending_signup_by_token_hash(self, token_hash: str) -> PendingSignup | None:
         row = fetch_one(

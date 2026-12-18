@@ -101,13 +101,11 @@ class AuthRuntime:
     #: everything it is given, so a failure-count limiter would never fire.
     limiter_access_requests: RequestRateLimiter
     limiter_access_requests_global: RequestRateLimiter
-    #: ``POST /auth/signup``: per IP and deployment-wide at the access-request
-    #: values (own buckets), plus confirmation mails per (address, client)
-    #: per hour and per address per day.
-    limiter_signup: RequestRateLimiter
-    limiter_signup_global: RequestRateLimiter
+    #: ``POST /auth/signup`` confirmation mails: per (address, client) per
+    #: hour, and per address over every client per hour. The request itself
+    #: is charged to the access-request limiters above.
     limiter_signup_address: RequestRateLimiter
-    limiter_signup_address_daily: RequestRateLimiter
+    limiter_signup_address_all: RequestRateLimiter
     #: Wrong passwords on ``POST /auth/signup/confirm``, keyed by the link's
     #: token hash: a failure count, since a guess is the expensive thing.
     limiter_signup_confirm: LoginRateLimiter
@@ -207,11 +205,9 @@ def build_auth_runtime(
         limiter_access_requests_global=per_hour(
             auth.access_request_max_per_hour, one_key=True
         ),
-        limiter_signup=per_hour(auth.access_request_max_per_ip_per_hour),
-        limiter_signup_global=per_hour(auth.access_request_max_per_hour, one_key=True),
         limiter_signup_address=per_hour(auth.signup_max_per_address_per_hour),
-        limiter_signup_address_daily=RequestRateLimiter(
-            max_requests=auth.signup_max_per_address_per_day, window_s=86400
+        limiter_signup_address_all=per_hour(
+            auth.signup_max_per_address_all_sources_per_hour
         ),
         limiter_signup_confirm=sign_in_failures(_SIGNUP_CONFIRM_MAX_FAILURES),
         limiter_invite_mint=per_hour(auth.invite_mint_max_per_address_per_hour),

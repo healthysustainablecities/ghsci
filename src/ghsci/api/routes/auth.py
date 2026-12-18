@@ -1267,10 +1267,13 @@ def signup(
         charge(
             request,
             now,
-            policy="signup",
-            limiter=runtime.limiter_signup,
+            # The access-request buckets, charged once whatever the address:
+            # a sign-up may become an access request, and a charge on that
+            # branch only would show in the quota which addresses are approved.
+            policy="access-requests",
+            limiter=runtime.limiter_access_requests,
             key=client_source(request),
-            global_limiter=runtime.limiter_signup_global,
+            global_limiter=runtime.limiter_access_requests_global,
         )
     if body.company:
         _log.info("sign-up discarded (honeypot)", extra={"event": "honeypot"})
@@ -1300,12 +1303,12 @@ def signup(
                 email, runtime.settings.allowed_email_domains
             ):
                 # Keyed on (address, client) so a stranger typing the address
-                # cannot spend the colleague's budget; the daily cap bounds
-                # the sum over clients.
+                # cannot spend the colleague's budget; the all-sources ceiling
+                # bounds how hard one mailbox can be flooded.
                 if not _silently_charged(
                     now,
                     (runtime.limiter_signup_address, f"{email}|{source}"),
-                    (runtime.limiter_signup_address_daily, email),
+                    (runtime.limiter_signup_address_all, email),
                 ):
                     outcome = "rate_limited"
                 else:
@@ -1325,27 +1328,17 @@ def signup(
                     )
             elif runtime.settings.access_requests_enabled:
                 approval = None  # out of the allowed domains: not an approval
-                # An access request filed from here spends the access-request
-                # budget too, or this route would double it. Silently: a 429
-                # only on this branch would say the address is not approved.
-                if not _silently_charged(
-                    now,
-                    (runtime.limiter_access_requests, source),
-                    (runtime.limiter_access_requests_global, "*"),
-                ):
-                    outcome = "rate_limited"
-                else:
-                    outcome = "requested"
-                    repo.admit_access_request(
-                        AccessRequest(
-                            id=str(new_row_id()),
-                            email=body.email,
-                            email_normalized=email,
-                            note=None,
-                            created_at=now,
-                        ),
-                        max_pending=runtime.settings.access_request_max_pending,
-                    )
+                outcome = "requested"
+                repo.admit_access_request(
+                    AccessRequest(
+                        id=str(new_row_id()),
+                        email=body.email,
+                        email_normalized=email,
+                        note=None,
+                        created_at=now,
+                    ),
+                    max_pending=runtime.settings.access_request_max_pending,
+                )
             else:
                 approval = None
                 outcome = "ignored"

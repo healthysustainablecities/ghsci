@@ -160,10 +160,6 @@ class AuthInvite(BaseModel):
     rotation_count: int = 0
 
 
-#: Live confirmation links one address may hold at once (§4.5).
-MAX_LIVE_PENDING_SIGNUPS = 3
-
-
 @dataclass(frozen=True)
 class PendingSignup:
     """A create-account request awaiting its emailed confirmation click.
@@ -905,10 +901,9 @@ class IdentityRepository(Protocol):
     # -- pending sign-ups (approved-emails create-account) ---------------
 
     def add_pending_signup(self, signup: PendingSignup) -> None:
-        """Store this sign-up beside the address's other live ones, keeping at
-        most ``MAX_LIVE_PENDING_SIGNUPS``: past it the oldest is deleted, in
-        the same transaction. Older links keep working, so a request typed by
-        someone else does not kill the colleague's link."""
+        """Store this sign-up beside the address's other live ones. Nothing is
+        replaced or evicted, so a request typed by someone else never kills the
+        colleague's link; the route's mail limits bound how many rows exist."""
         ...
 
     def get_pending_signup_by_token_hash(

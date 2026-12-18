@@ -23,8 +23,8 @@ CREATE TABLE auth_pending_signup (
     consumed_at       TEXT
 ) STRICT;
 
--- Up to 3 live links per address side by side (the repository drops the
--- oldest past that), so a request from someone else does not kill the
--- colleague's link; confirming one consumes them all.
+-- Several live links per address side by side, never evicted, so a request
+-- from someone else does not kill the colleague's link (the mail limits bound
+-- how many there are); confirming one consumes them all.
 CREATE INDEX ix_auth_pending_signup_email
     ON auth_pending_signup (email_normalized);

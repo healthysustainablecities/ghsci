@@ -50,24 +50,13 @@ def _later(s: PendingSignup, minutes: int) -> PendingSignup:
     return replace(s, created_at=_T0 + timedelta(minutes=minutes))
 
 
-def test_add_keeps_three_live_and_drops_the_oldest(repo: IdentityRepository) -> None:
-    rows = [_later(_signup(f"t{i}"), i) for i in range(4)]
-    for row in rows[:3]:
+def test_add_never_evicts(repo: IdentityRepository) -> None:
+    rows = [_later(_signup(f"t{i}"), i) for i in range(5)]
+    for row in rows:
         repo.add_pending_signup(row)
-    assert all(repo.get_pending_signup_by_token_hash(r.token_hash) for r in rows[:3])
 
-    repo.add_pending_signup(rows[3])
-
-    assert repo.get_pending_signup_by_token_hash("t0") is None
-    for row in rows[1:]:
+    for row in rows:
         assert repo.get_pending_signup_by_token_hash(row.token_hash) == row
-
-
-def test_add_cap_is_per_address(repo: IdentityRepository) -> None:
-    for i in range(3):
-        repo.add_pending_signup(_later(_signup(f"a{i}"), i))
-    repo.add_pending_signup(_signup("b0", email="bob@example.org"))
-    assert repo.get_pending_signup_by_token_hash("a0") is not None
 
 
 def test_consume_cancels_siblings(repo: IdentityRepository) -> None:

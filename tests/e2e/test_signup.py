@@ -387,19 +387,21 @@ def test_attacker_cannot_exhaust_victims_mail_quota(portal: Portal) -> None:
     )
 
 
-def test_fourth_live_link_drops_the_oldest(portal: Portal) -> None:
+def test_links_from_many_sources_all_stay_live(portal: Portal) -> None:
+    """No eviction: requests typed by others never push the colleague's link
+    out. Only a confirm cancels the siblings."""
     portal.approve("ada@x.it")
-    for _ in range(3):
-        _accepted(portal.signup("ada@x.it"))
-    _accepted(portal.signup_from("6.6.6.6", "ada@x.it"))
-    tokens = [portal.token(i) for i in range(4)]
+    for n in range(5):
+        _accepted(portal.signup_from(f"10.0.0.{n}", "ada@x.it"))
+    tokens = [portal.token(i) for i in range(5)]
 
     with portal.admin.store.repository() as repo:
-        live = [repo.get_pending_signup_by_token_hash(hash_token(t)) for t in tokens]
-    assert live[0] is None
-    assert all(row is not None and row.consumed_at is None for row in live[1:])
-    _invalid_link(portal.confirm(tokens[0]))
-    assert portal.confirm(tokens[1]).status_code == 200
+        rows = [repo.get_pending_signup_by_token_hash(hash_token(t)) for t in tokens]
+    assert all(row is not None and row.consumed_at is None for row in rows)
+    assert portal.confirm(tokens[0]).status_code == 200
+    with portal.admin.store.repository() as repo:
+        rows = [repo.get_pending_signup_by_token_hash(hash_token(t)) for t in tokens]
+    assert all(row is not None and row.consumed_at is not None for row in rows)
 
 
 def test_confirm_cancels_sibling_links(portal: Portal) -> None:
@@ -415,13 +417,13 @@ def test_confirm_cancels_sibling_links(portal: Portal) -> None:
     assert sibling is not None and sibling.consumed_at is not None
 
 
-def test_daily_cap_per_address(portal: Portal) -> None:
+def test_all_sources_ceiling_per_address(portal: Portal) -> None:
     portal.approve("ada@x.it")
 
-    for n in range(11):
+    for n in range(21):
         _accepted(portal.signup_from(f"10.0.0.{n}", "ada@x.it"))
 
-    assert len(portal.mail.sent) == 10
+    assert len(portal.mail.sent) == 20
 
 
 def test_reissued_approval_kills_old_link(portal: Portal) -> None:
@@ -568,16 +570,26 @@ def test_confirm_outside_allowed_domains_refused(portal: Portal) -> None:
     assert portal.users("ada@x.it") == 0
 
 
-def test_unknown_address_charges_access_request_budget(
-    make_portal: Callable[..., Portal],
+def test_signup_spends_one_access_request_unit_whatever_the_address(
+    portal: Portal,
 ) -> None:
-    portal = make_portal(access_request_max_per_ip_per_hour=2)
-    for email in ("a@x.it", "b@x.it"):
-        queued = portal.visitor.post(
-            "/api/v1/auth/access-requests", json={"email": email}
+    """One up-front charge on the access-request buckets for every /signup, so
+    the access-request quota cannot tell an approved address from another."""
+    portal.approve("ada@x.it")
+    runtime = portal.app.state.auth_runtime  # type: ignore[attr-defined]
+
+    def remaining() -> tuple[int, int]:
+        now = datetime.now(UTC)
+        return (
+            runtime.limiter_access_requests.state("testclient", now).remaining,
+            runtime.limiter_access_requests_global.state("*", now).remaining,
         )
-        assert queued.status_code == 202, queued.text
 
-    _accepted(portal.signup("c@x.it"))
+    before = remaining()
+    _accepted(portal.signup("ada@x.it"))
+    approved = remaining()
+    _accepted(portal.signup("stranger@x.it"))
+    unknown = remaining()
 
-    assert sorted(i["email"] for i in _queue(portal)) == ["a@x.it", "b@x.it"]
+    assert [b - a for a, b in zip(approved, before, strict=True)] == [1, 1]
+    assert [b - a for a, b in zip(unknown, approved, strict=True)] == [1, 1]
