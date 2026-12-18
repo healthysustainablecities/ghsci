@@ -660,9 +660,9 @@ def _leg_capped_distances(
     pool = ThreadPoolExecutor(workers, thread_name_prefix="leg-cap-search")
     try:
         # One cancellation check per finished chunk, as in reached_cell_means.
-        for field in pool.map(search, chunks):
+        for reached in pool.map(search, chunks):
             raise_if_aborted()
-            np.minimum(out, field, out=out)
+            np.minimum(out, reached, out=out)
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
     return _read_only(np.rint(out[layout.rank]))
