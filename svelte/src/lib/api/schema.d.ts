@@ -321,11 +321,12 @@ export interface paths {
          * @description PUBLIC. Create an account with an email and a password (§4.5).
          *
          *     **Always the same 202**, except a weak password (400, checked before
-         *     anything about the address). An address with a live member approval and
-         *     no account is mailed a confirmation link — from a background task, so
-         *     the response time does not depend on it; any other unknown address
-         *     becomes an ordinary access request; an existing account gets nothing.
-         *     The password is hashed whatever the address, for the same reason.
+         *     anything is counted or looked up). The handler only counts the request,
+         *     hashes the password and schedules the rest; a background task then looks
+         *     the address up: one with a live member approval and no account is mailed
+         *     a confirmation link, any other unknown address becomes an ordinary access
+         *     request, and an existing account gets nothing. So neither the response
+         *     nor its timing depends on the address.
          */
         post: operations["signup"];
         delete?: never;

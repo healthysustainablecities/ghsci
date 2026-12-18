@@ -254,7 +254,7 @@ def test_per_address_limit_silently_stops_mail(portal: Portal) -> None:
 
 
 def test_ip_limit_429(make_portal: Callable[..., Portal]) -> None:
-    portal = make_portal(access_request_max_per_ip_per_hour=2)
+    portal = make_portal(signup_max_per_ip_per_hour=2)
 
     _accepted(portal.signup("a@x.it"))
     _accepted(portal.signup("b@x.it"))
@@ -289,7 +289,7 @@ def test_mail_sent_from_background_task(
 
     _accepted(portal.signup("ada@x.it"))
 
-    assert scheduled == [auth_routes._send_signup_mail]
+    assert scheduled == [auth_routes._complete_signup]
     assert len(portal.mail.sent) == 1
 
 
@@ -570,19 +570,21 @@ def test_confirm_outside_allowed_domains_refused(portal: Portal) -> None:
     assert portal.users("ada@x.it") == 0
 
 
-def test_signup_spends_one_access_request_unit_whatever_the_address(
+def test_signup_spends_one_unit_whatever_the_address(
     portal: Portal,
 ) -> None:
-    """One up-front charge on the access-request buckets for every /signup, so
-    the access-request quota cannot tell an approved address from another."""
+    """One up-front charge for every /signup — its own per-IP bucket and the
+    shared access-request ceiling — so the quota cannot tell an approved
+    address from another."""
     portal.approve("ada@x.it")
     runtime = portal.app.state.auth_runtime  # type: ignore[attr-defined]
 
-    def remaining() -> tuple[int, int]:
+    def remaining() -> tuple[int, int, int]:
         now = datetime.now(UTC)
         return (
-            runtime.limiter_access_requests.state("testclient", now).remaining,
+            runtime.limiter_signup_ip.state("testclient", now).remaining,
             runtime.limiter_access_requests_global.state("*", now).remaining,
+            runtime.limiter_access_requests.state("testclient", now).remaining,
         )
 
     before = remaining()
@@ -591,5 +593,131 @@ def test_signup_spends_one_access_request_unit_whatever_the_address(
     _accepted(portal.signup("stranger@x.it"))
     unknown = remaining()
 
-    assert [b - a for a, b in zip(approved, before, strict=True)] == [1, 1]
-    assert [b - a for a, b in zip(unknown, approved, strict=True)] == [1, 1]
+    assert [b - a for a, b in zip(approved, before, strict=True)] == [1, 1, 0]
+    assert [b - a for a, b in zip(unknown, approved, strict=True)] == [1, 1, 0]
+
+
+# --- round-3 adversarial-review fixes -----------------------------------
+
+_ACCESS = "/api/v1/auth/access-requests"
+
+
+def _quota_fields(response: Any) -> tuple[str, str]:
+    """The RateLimit fields, minus the reset times (a clock, not the address)."""
+    return (
+        response.headers.get("ratelimit-policy", ""),
+        re.sub(r";t=\d+", "", response.headers.get("ratelimit", "")),
+    )
+
+
+def test_rate_limit_fields_match_for_approved_and_unknown(portal: Portal) -> None:
+    """Fresh clients, one per address: the same fields on /signup and on
+    /auth/access-requests, whether the address is approved or not."""
+    portal.approve("ada@x.it")
+
+    def post(host: str, path: str, body: dict[str, Any]) -> Any:
+        client = TestClient(
+            portal.app, raise_server_exceptions=False, client=(host, 50000)
+        )
+        response = client.post(path, json=body)
+        _accepted(response)
+        return response
+
+    for path, extra in ((_SIGNUP, {"password": _PASSWORD}), (_ACCESS, {})):
+        approved = post(f"10.0.{len(path)}.1", path, {"email": "ada@x.it", **extra})
+        unknown = post(f"10.0.{len(path)}.2", path, {"email": "who@x.it", **extra})
+        assert _quota_fields(approved) == _quota_fields(unknown)
+        assert _quota_fields(approved)[0], path
+
+
+def test_weak_password_spends_no_quota(make_portal: Callable[..., Portal]) -> None:
+    """A colleague behind a shared address mistyping a weak password must not
+    use up the sign-up quota for everyone behind it."""
+    portal = make_portal(signup_max_per_ip_per_hour=1)
+
+    for _ in range(3):
+        assert portal.signup("a@x.it", password="short").status_code == 400
+    _accepted(portal.signup("a@x.it"))
+    assert portal.signup("a@x.it").status_code == 429
+
+
+def test_signup_has_its_own_per_ip_bucket(make_portal: Callable[..., Portal]) -> None:
+    portal = make_portal(access_request_max_per_ip_per_hour=1)
+
+    for _ in range(3):
+        _accepted(portal.signup("a@x.it"))
+    _accepted(portal.visitor.post(_ACCESS, json={"email": "b@x.it"}))
+    assert portal.visitor.post(_ACCESS, json={"email": "c@x.it"}).status_code == 429
+
+
+def test_nfd_password_signs_up_confirms_and_logs_in(portal: Portal) -> None:
+    nfc = "café correct horse battery"
+    nfd = "café correct horse battery"
+    portal.approve("ada@x.it")
+    _accepted(portal.signup("ada@x.it", password=nfd))
+
+    assert portal.confirm(portal.token(), password=nfd).status_code == 200
+    for typed in (nfc, nfd):
+        login = TestClient(portal.app).post(
+            "/api/v1/auth/login", json={"email": "ada@x.it", "password": typed}
+        )
+        assert login.status_code == 200, login.text
+
+
+@pytest.mark.parametrize("address", ["ada@x.it", "who@x.it", "member"])
+def test_handler_writes_nothing_itself(
+    portal: Portal, monkeypatch: pytest.MonkeyPatch, address: str
+) -> None:
+    """The address lookup and every write happen in the background task, so
+    no answer's timing depends on whether (or what) the database wrote."""
+    portal.approve("ada@x.it")
+    if address == "member":
+        _accepted(portal.signup("ada@x.it"))
+        assert portal.confirm(portal.token()).status_code == 200
+        address = "ada@x.it"
+    store = portal.app.state.auth_runtime.store  # type: ignore[attr-defined]
+    opened: list[str] = []
+    original_repository = store.repository
+    monkeypatch.setattr(
+        store,
+        "repository",
+        lambda *a, **k: opened.append("repo") or original_repository(*a, **k),
+    )
+    at_schedule: list[tuple[Callable[..., Any], int]] = []
+    original = BackgroundTasks.add_task
+
+    def spy(self: BackgroundTasks, func: Callable[..., Any], *a: Any, **k: Any) -> None:
+        at_schedule.append((func, len(opened)))
+        original(self, func, *a, **k)
+
+    monkeypatch.setattr(BackgroundTasks, "add_task", spy)
+
+    _accepted(portal.signup(address))
+
+    assert at_schedule == [(auth_routes._complete_signup, 0)]
+    assert opened  # the task did the work
+
+
+def test_junk_tokens_leave_no_limiter_entry(portal: Portal) -> None:
+    runtime = portal.app.state.auth_runtime  # type: ignore[attr-defined]
+
+    for i in range(5):
+        _invalid_link(portal.confirm(f"junk-{i}"))
+
+    assert len(runtime.limiter_signup_confirm._buckets) == 0
+
+
+def test_background_audit_keeps_request_id(
+    portal: Portal, caplog: pytest.LogCaptureFixture
+) -> None:
+    portal.approve("ada@x.it")
+
+    with caplog.at_level("INFO", logger="ghsci.auth.audit"):
+        response = portal.signup("ada@x.it")
+
+    _accepted(response)
+    records = [r.audit for r in caplog.records if hasattr(r, "audit")]
+    by_event = {r["event"]: r for r in records}
+    assert by_event["auth.signup.request"]["reason"] == "pending"
+    assert by_event["auth.signup.request"]["request_id"]
+    assert by_event["auth.signup.mail"]["request_id"]

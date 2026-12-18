@@ -1191,38 +1191,6 @@ class SignupConfirmBody(BaseModel):
     password: str
 
 
-def _send_signup_mail(
-    runtime: AuthRuntime,
-    request: Request,
-    *,
-    email: str,
-    raw_token: str,
-    invite_id: str,
-    expires_at: datetime,
-) -> None:
-    """Background task: mail the confirmation link, then audit what happened.
-
-    Runs after the response is sent, so the answer's timing is the same
-    whether or not the address is approved. ``deliver`` never raises."""
-
-    report = runtime.invitations.deliver(
-        Invitation(
-            email=email,
-            invite_url=signup_confirm_url(runtime.settings, raw_token),
-            purpose="signup_confirmation",
-            expires_at=expires_at,
-        )
-    )
-    audit(
-        "auth.signup.mail",
-        outcome="failure" if report.outcome == "relay_failed" else "success",
-        request=request,
-        target_id=invite_id,
-        delivery=report.outcome,
-        reason=report.error,
-    )
-
-
 def _silently_charged(now: datetime, *charges: tuple[RequestRateLimiter, str]) -> bool:
     """Charge each (limiter, key) in turn; False at the first refusal, with
     the later ones left uncharged. For limits that must not show as a 429."""
@@ -1235,57 +1203,26 @@ def _silently_charged(now: datetime, *charges: tuple[RequestRateLimiter, str]) -
     return True
 
 
-@router.post(
-    "/signup",
-    status_code=202,
-    responses={**problem_responses(400, 404, 503), **rate_limited(202)},
-)
-def signup(
-    body: SignupBody,
+def _complete_signup(
+    runtime: AuthRuntime,
     request: Request,
-    response: Response,
-    background: BackgroundTasks,
-) -> dict[str, str]:
-    """PUBLIC. Create an account with an email and a password (§4.5).
+    *,
+    email: str,
+    email_as_typed: str,
+    source: str,
+    password_hash: str,
+    now: datetime,
+) -> None:
+    """Background task: everything a sign-up does that depends on the address.
 
-    **Always the same 202**, except a weak password (400, checked before
-    anything about the address). An address with a live member approval and
-    no account is mailed a confirmation link — from a background task, so
-    the response time does not depend on it; any other unknown address
-    becomes an ordinary access request; an existing account gets nothing.
-    The password is hashed whatever the address, for the same reason.
-    """
-
-    runtime = require_auth_runtime(request)
-    if not runtime.signup_enabled:
-        raise ApiRouteNotFoundError("sign-up is not available")
-
-    now = utcnow()
-    no_store(response)
-    accepted = {"status": "accepted"}
-    with translate_auth_errors():
-        charge(
-            request,
-            now,
-            # The access-request buckets, charged once whatever the address:
-            # a sign-up may become an access request, and a charge on that
-            # branch only would show in the quota which addresses are approved.
-            policy="access-requests",
-            limiter=runtime.limiter_access_requests,
-            key=client_source(request),
-            global_limiter=runtime.limiter_access_requests_global,
-        )
-    if body.company:
-        _log.info("sign-up discarded (honeypot)", extra={"event": "honeypot"})
-        return accepted
-    with translate_auth_errors():
-        password = validate_new_password(body.password)
-        # Inside the translation: a saturated Argon2 pool is a 429, not a 500.
-        password_hash = runtime.passwords.hash(password)
-    email = normalize_email(body.email)
-    source = client_source(request)
+    The lookup, the write (a pending sign-up, an access request, or none) and
+    the mail all run after the response is sent, so the answer's timing says
+    nothing about which branch was taken — a database write with a full fsync
+    is as visible as a mail. ``deliver`` never raises."""
 
     approval: AuthInvite | None = None
+    raw_token = ""
+    expires_at = now + _SIGNUP_TTL
     with runtime.store.repository() as repo:
         with repo.transaction():
             if repo.get_user_by_email(email) is not None:
@@ -1314,7 +1251,6 @@ def signup(
                 else:
                     outcome = "pending"
                     raw_token = new_token()
-                    expires_at = now + _SIGNUP_TTL
                     repo.add_pending_signup(
                         PendingSignup(
                             id=str(new_row_id()),
@@ -1332,7 +1268,7 @@ def signup(
                 repo.admit_access_request(
                     AccessRequest(
                         id=str(new_row_id()),
-                        email=body.email,
+                        email=email_as_typed,
                         email_normalized=email,
                         note=None,
                         created_at=now,
@@ -1343,24 +1279,94 @@ def signup(
                 approval = None
                 outcome = "ignored"
 
-    if outcome == "pending":
-        assert approval is not None
-        # Scheduled only after the transaction committed: the link must work
-        # by the time it arrives.
-        background.add_task(
-            _send_signup_mail,
-            runtime,
-            request,
-            email=email,
-            raw_token=raw_token,
-            invite_id=str(approval.id),
-            expires_at=expires_at,
-        )
     audit(
         "auth.signup.request",
         request=request,
         target_id=str(approval.id) if approval is not None else None,
         reason=outcome,
+    )
+    if outcome != "pending":
+        return
+    assert approval is not None
+    # Mailed only after the transaction committed: the link must work by the
+    # time it arrives.
+    report = runtime.invitations.deliver(
+        Invitation(
+            email=email,
+            invite_url=signup_confirm_url(runtime.settings, raw_token),
+            purpose="signup_confirmation",
+            expires_at=expires_at,
+        )
+    )
+    audit(
+        "auth.signup.mail",
+        outcome="failure" if report.outcome == "relay_failed" else "success",
+        request=request,
+        target_id=str(approval.id),
+        delivery=report.outcome,
+        reason=report.error,
+    )
+
+
+@router.post(
+    "/signup",
+    status_code=202,
+    responses={**problem_responses(400, 404, 503), **rate_limited(202)},
+)
+def signup(
+    body: SignupBody,
+    request: Request,
+    response: Response,
+    background: BackgroundTasks,
+) -> dict[str, str]:
+    """PUBLIC. Create an account with an email and a password (§4.5).
+
+    **Always the same 202**, except a weak password (400, checked before
+    anything is counted or looked up). The handler only counts the request,
+    hashes the password and schedules the rest; a background task then looks
+    the address up: one with a live member approval and no account is mailed
+    a confirmation link, any other unknown address becomes an ordinary access
+    request, and an existing account gets nothing. So neither the response
+    nor its timing depends on the address.
+    """
+
+    runtime = require_auth_runtime(request)
+    if not runtime.signup_enabled:
+        raise ApiRouteNotFoundError("sign-up is not available")
+
+    now = utcnow()
+    no_store(response)
+    accepted = {"status": "accepted"}
+    source = client_source(request)
+    with translate_auth_errors():
+        # Before the charge: a mistyped weak password must not spend the
+        # quota of everyone behind the same NAT address.
+        password = validate_new_password(body.password)
+        charge(
+            request,
+            now,
+            # Charged once whatever the address, to buckets shared by every
+            # address alike, so the quota says nothing about the address.
+            policy="signup",
+            limiter=runtime.limiter_signup_ip,
+            key=source,
+            global_limiter=runtime.limiter_access_requests_global,
+        )
+    if body.company:
+        _log.info("sign-up discarded (honeypot)", extra={"event": "honeypot"})
+        return accepted
+    with translate_auth_errors():
+        # Inside the translation: a saturated Argon2 pool is a 429, not a 500.
+        password_hash = runtime.passwords.hash(password)
+    background.add_task(
+        _complete_signup,
+        runtime,
+        request,
+        email=normalize_email(body.email),
+        email_as_typed=body.email,
+        source=source,
+        password_hash=password_hash,
+        now=now,
     )
     return accepted
 
@@ -1388,7 +1394,6 @@ def confirm_signup(
     try:
         with translate_auth_errors():
             _count_public_auth_request(runtime, request, now)
-            runtime.limiter_signup_confirm.reserve(token_hash, now)
             with runtime.store.repository() as repo:
                 # Argon2 outside the write transaction; the transaction below
                 # re-reads the row, so a link used meanwhile still fails there.
@@ -1402,6 +1407,10 @@ def confirm_signup(
                     # so there is no timing oracle to hide, and junk tokens
                     # must not hold the Argon2 permits.
                     raise SignupLinkInvalidProblem()
+                # Only for a live link: reserving first let a stream of junk
+                # tokens fill the limiter's key cache and push real links'
+                # failure counts out of it.
+                runtime.limiter_signup_confirm.reserve(token_hash, now)
                 if not runtime.passwords.verify(checked.password_hash, body.password):
                     runtime.limiter_signup_confirm.record_failure(token_hash, now)
                     raise SignupLinkInvalidProblem()

@@ -748,7 +748,7 @@
           "auth"
         ],
         "summary": "Signup",
-        "description": "PUBLIC. Create an account with an email and a password (\u00a74.5).\n\n**Always the same 202**, except a weak password (400, checked before\nanything about the address). An address with a live member approval and\nno account is mailed a confirmation link \u2014 from a background task, so\nthe response time does not depend on it; any other unknown address\nbecomes an ordinary access request; an existing account gets nothing.\nThe password is hashed whatever the address, for the same reason.",
+        "description": "PUBLIC. Create an account with an email and a password (\u00a74.5).\n\n**Always the same 202**, except a weak password (400, checked before\nanything is counted or looked up). The handler only counts the request,\nhashes the password and schedules the rest; a background task then looks\nthe address up: one with a live member approval and no account is mailed\na confirmation link, any other unknown address becomes an ordinary access\nrequest, and an existing account gets nothing. So neither the response\nnor its timing depends on the address.",
         "operationId": "signup",
         "requestBody": {
           "content": {

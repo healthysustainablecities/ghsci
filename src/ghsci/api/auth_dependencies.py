@@ -101,9 +101,11 @@ class AuthRuntime:
     #: everything it is given, so a failure-count limiter would never fire.
     limiter_access_requests: RequestRateLimiter
     limiter_access_requests_global: RequestRateLimiter
+    #: ``POST /auth/signup`` requests per client address; the deployment-wide
+    #: ceiling is ``limiter_access_requests_global``, shared with the form.
+    limiter_signup_ip: RequestRateLimiter
     #: ``POST /auth/signup`` confirmation mails: per (address, client) per
-    #: hour, and per address over every client per hour. The request itself
-    #: is charged to the access-request limiters above.
+    #: hour, and per address over every client per hour.
     limiter_signup_address: RequestRateLimiter
     limiter_signup_address_all: RequestRateLimiter
     #: Wrong passwords on ``POST /auth/signup/confirm``, keyed by the link's
@@ -205,6 +207,7 @@ def build_auth_runtime(
         limiter_access_requests_global=per_hour(
             auth.access_request_max_per_hour, one_key=True
         ),
+        limiter_signup_ip=per_hour(auth.signup_max_per_ip_per_hour),
         limiter_signup_address=per_hour(auth.signup_max_per_address_per_hour),
         limiter_signup_address_all=per_hour(
             auth.signup_max_per_address_all_sources_per_hour
