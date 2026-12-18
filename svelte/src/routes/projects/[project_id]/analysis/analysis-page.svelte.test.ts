@@ -162,190 +162,209 @@ function wireGet(
 		areaSummary?: Record<string, unknown>;
 		/** GET /city-summary's figures. */
 		cityFigures?: { slug: string; value: number }[];
+		/** GET /access/{key}/view, from its query. */
+		accessView?: (query: { threshold_m?: number; unit?: string }) => Record<string, unknown>;
 	} = {}
 ) {
 	const resultsStatus = opts.resultsStatus ?? 'current';
 	const resultsReasonCodes = opts.resultsReasonCodes ?? [];
-	get.mockImplementation((path: string, _init?: { params?: { path?: Record<string, string> } }) => {
-		if (path.endsWith('/workspace')) {
-			if (opts.layersError) {
+	get.mockImplementation(
+		(
+			path: string,
+			init?: { params?: { path?: Record<string, string>; query?: Record<string, unknown> } }
+		) => {
+			if (path.endsWith('/workspace')) {
+				if (opts.layersError) {
+					return Promise.resolve({
+						data: undefined,
+						error: { detail: 'boom' },
+						response: { status: 500 }
+					});
+				}
+				const artifactStatus = (status: string) =>
+					status === 'current'
+						? 'available'
+						: status === 'running'
+							? 'updating'
+							: status === 'stale' || status === 'failed'
+								? status
+								: 'absent';
+				const descriptors = (opts.indicators ?? [])
+					.filter((item) => item.computed && item.result_set_id)
+					.map((item) => ({
+						slug: item.slug,
+						name: item.name,
+						description: item.description ?? null,
+						category: item.category ?? null,
+						result_grain: item.result_grain,
+						computation_kind: item.computation_kind,
+						value_type: item.value_type,
+						unit: item.unit ?? null,
+						aggregation_method: item.aggregation_method ?? null,
+						result_set_id: item.result_set_id,
+						completed_at: item.completed_at ?? null,
+						network_mode: item.network_mode ?? 'walking',
+						// The server names the raster by the result set; `null` until written.
+						raster_url:
+							item.raster_url === undefined
+								? `/r/${item.slug}/${item.result_set_id}.json`
+								: item.raster_url
+					}));
+				const mapStatus =
+					opts.mapLayersStatus ??
+					(resultsStatus === 'current' || resultsStatus === 'running' ? 'current' : 'stale');
+				const workflowRunning = opts.workflow?.status === 'running' || resultsStatus === 'running';
+				const actions = workflowRunning
+					? ['view_progress', 'cancel_workflow']
+					: resultsStatus === 'failed'
+						? ['inspect_failure', 'retry_workflow']
+						: resultsStatus === 'current'
+							? ['rerun_workflow']
+							: resultsStatus === 'stale' || resultsStatus === 'incomplete'
+								? ['update_workflow']
+								: ['run_workflow'];
 				return Promise.resolve({
-					data: undefined,
-					error: { detail: 'boom' },
-					response: { status: 500 }
+					data: {
+						schema_version: 1,
+						project_id: 'p1',
+						condition: resultsStatus,
+						reason_codes: resultsReasonCodes,
+						active_workflow_id: null,
+						failed_phase_run_id: null,
+						readiness: { configured: true, runnable: true, blockers: [] },
+						phases: [],
+						actions,
+						prepared_layers: {
+							status: artifactStatus(mapStatus),
+							generation: m.version,
+							reason_codes: [],
+							items: m.layers
+						},
+						map_indicators: {
+							status: artifactStatus(resultsStatus),
+							reason_codes: resultsReasonCodes,
+							items: descriptors.filter((item) => item.result_grain === 'grid_cell')
+						},
+						city_indicators: {
+							status: artifactStatus(resultsStatus),
+							reason_codes: resultsReasonCodes,
+							items: descriptors.filter((item) => item.result_grain === 'region')
+						},
+						area_indicators: {
+							status: artifactStatus(resultsStatus),
+							reason_codes: resultsReasonCodes,
+							items: descriptors.filter((item) => item.result_grain === 'custom_area')
+						},
+						reports: opts.reports ?? { status: 'absent', items: [] }
+					},
+					error: undefined
 				});
 			}
-			const artifactStatus = (status: string) =>
-				status === 'current'
-					? 'available'
-					: status === 'running'
-						? 'updating'
-						: status === 'stale' || status === 'failed'
-							? status
-							: 'absent';
-			const descriptors = (opts.indicators ?? [])
-				.filter((item) => item.computed && item.result_set_id)
-				.map((item) => ({
-					slug: item.slug,
-					name: item.name,
-					description: item.description ?? null,
-					category: item.category ?? null,
-					result_grain: item.result_grain,
-					computation_kind: item.computation_kind,
-					value_type: item.value_type,
-					unit: item.unit ?? null,
-					aggregation_method: item.aggregation_method ?? null,
-					result_set_id: item.result_set_id,
-					completed_at: item.completed_at ?? null,
-					network_mode: item.network_mode ?? 'walking',
-					// The server names the raster by the result set; `null` until written.
-					raster_url:
-						item.raster_url === undefined
-							? `/r/${item.slug}/${item.result_set_id}.json`
-							: item.raster_url
-				}));
-			const mapStatus =
-				opts.mapLayersStatus ??
-				(resultsStatus === 'current' || resultsStatus === 'running' ? 'current' : 'stale');
-			const workflowRunning = opts.workflow?.status === 'running' || resultsStatus === 'running';
-			const actions = workflowRunning
-				? ['view_progress', 'cancel_workflow']
-				: resultsStatus === 'failed'
-					? ['inspect_failure', 'retry_workflow']
-					: resultsStatus === 'current'
-						? ['rerun_workflow']
-						: resultsStatus === 'stale' || resultsStatus === 'incomplete'
-							? ['update_workflow']
-							: ['run_workflow'];
-			return Promise.resolve({
-				data: {
-					schema_version: 1,
-					project_id: 'p1',
-					condition: resultsStatus,
-					reason_codes: resultsReasonCodes,
-					active_workflow_id: null,
-					failed_phase_run_id: null,
-					readiness: { configured: true, runnable: true, blockers: [] },
-					phases: [],
-					actions,
-					prepared_layers: {
-						status: artifactStatus(mapStatus),
-						generation: m.version,
-						reason_codes: [],
-						items: m.layers
-					},
-					map_indicators: {
-						status: artifactStatus(resultsStatus),
-						reason_codes: resultsReasonCodes,
-						items: descriptors.filter((item) => item.result_grain === 'grid_cell')
-					},
-					city_indicators: {
-						status: artifactStatus(resultsStatus),
-						reason_codes: resultsReasonCodes,
-						items: descriptors.filter((item) => item.result_grain === 'region')
-					},
-					area_indicators: {
-						status: artifactStatus(resultsStatus),
-						reason_codes: resultsReasonCodes,
-						items: descriptors.filter((item) => item.result_grain === 'custom_area')
-					},
-					reports: opts.reports ?? { status: 'absent', items: [] }
-				},
-				error: undefined
-			});
-		}
-		if (path.endsWith('/layers')) {
-			return opts.layersError
-				? Promise.resolve({ data: undefined, error: { detail: 'boom' }, response: { status: 500 } })
-				: Promise.resolve({ data: m, error: undefined });
-		}
-		if (path.endsWith('/analysis/state')) {
-			if (opts.analysisStateError) {
+			if (path.endsWith('/layers')) {
+				return opts.layersError
+					? Promise.resolve({
+							data: undefined,
+							error: { detail: 'boom' },
+							response: { status: 500 }
+						})
+					: Promise.resolve({ data: m, error: undefined });
+			}
+			if (path.endsWith('/analysis/state')) {
+				if (opts.analysisStateError) {
+					return Promise.resolve({
+						data: undefined,
+						error: { detail: 'boom' },
+						response: { status: 500 }
+					});
+				}
+				const comp = (status: string) => ({ status, run_id: null, reason_codes: [] });
 				return Promise.resolve({
-					data: undefined,
-					error: { detail: 'boom' },
-					response: { status: 500 }
+					data: {
+						project_id: 'p1',
+						map_layers: comp(
+							opts.mapLayersStatus ??
+								(resultsStatus === 'current' || resultsStatus === 'running' ? 'current' : 'stale')
+						),
+						indicators: { ...comp(resultsStatus), affected: opts.indicatorsAffected ?? [] },
+						results: { ...comp(resultsStatus), reason_codes: resultsReasonCodes },
+						overall_status: resultsStatus,
+						reasons: [],
+						active_run_id: null
+					},
+					error: undefined
 				});
 			}
-			const comp = (status: string) => ({ status, run_id: null, reason_codes: [] });
-			return Promise.resolve({
-				data: {
-					project_id: 'p1',
-					map_layers: comp(
-						opts.mapLayersStatus ??
-							(resultsStatus === 'current' || resultsStatus === 'running' ? 'current' : 'stale')
-					),
-					indicators: { ...comp(resultsStatus), affected: opts.indicatorsAffected ?? [] },
-					results: { ...comp(resultsStatus), reason_codes: resultsReasonCodes },
-					overall_status: resultsStatus,
-					reasons: [],
-					active_run_id: null
-				},
-				error: undefined
-			});
+			if (path.endsWith('/workflow-state')) {
+				return Promise.resolve({ data: opts.workflow ?? null, error: undefined });
+			}
+			// The per-run detail (task rows) is the same workflow with its tasks.
+			if (path === '/api/v1/workflow-runs/{workflow_run_id}') {
+				return Promise.resolve({ data: opts.workflow ?? null, error: undefined });
+			}
+			// The indicator catalog+status listing (NOT the /indicator-results values path).
+			if (path.endsWith('/indicators')) {
+				return Promise.resolve({
+					data: { items: opts.indicators ?? [], ingested: true, network_mode: 'walking' },
+					error: undefined
+				});
+			}
+			// The published metric catalog the picker reads.
+			if (path.endsWith('/catalog/metrics')) {
+				const families =
+					opts.families ??
+					(opts.indicators ?? []).map((it) => ({
+						key: it.slug as string,
+						label: it.name as string,
+						summary: `What ${it.name} measures.`,
+						unit_label: 'units',
+						topic: 'access',
+						topic_label: 'Access to destinations',
+						grains: [
+							{
+								grain: it.result_grain as string,
+								slug: it.slug as string,
+								label: it.result_grain === 'region' ? 'Whole city' : 'Map grid',
+								unit_label: 'units',
+								basis_note:
+									it.result_grain === 'region'
+										? 'Averaged across the whole city, weighted by where people live.'
+										: 'Averaged across the sample points inside each map square.'
+							}
+						]
+					}));
+				return Promise.resolve({ data: { items: families }, error: undefined });
+			}
+			if (path.endsWith('/area-summary')) {
+				return Promise.resolve({ data: opts.areaSummary, error: undefined });
+			}
+			if (path.endsWith('/access/{key}/view') && opts.accessView) {
+				return Promise.resolve({
+					data: opts.accessView(init?.params?.query ?? {}),
+					response: { status: 200 },
+					error: undefined
+				});
+			}
+			if (path.endsWith('/city-summary')) {
+				return Promise.resolve({ data: { figures: opts.cityFigures ?? [] }, error: undefined });
+			}
+			// The /values columns transport is mocked at the module seam below, not here.
+			// Run progress — the chain effect waits on a TERMINAL status here.
+			if (path === '/api/v1/runs/{run_id}/tasks') {
+				return Promise.resolve({ data: { items: [] }, error: undefined });
+			}
+			if (path === '/api/v1/runs/{run_id}') {
+				return Promise.resolve({
+					data: { id: 'r1', status: opts.runStatus ?? 'running', task_counts: null },
+					error: undefined
+				});
+			}
+			if (path.includes('/geojson'))
+				return Promise.resolve({ data: gridGeojson, error: undefined });
+			if (path.includes('/region'))
+				return Promise.resolve({ data: { bbox: [0, 0, 1, 1] }, error: undefined });
+			return Promise.resolve({ data: undefined, error: undefined });
 		}
-		if (path.endsWith('/workflow-state')) {
-			return Promise.resolve({ data: opts.workflow ?? null, error: undefined });
-		}
-		// The per-run detail (task rows) is the same workflow with its tasks.
-		if (path === '/api/v1/workflow-runs/{workflow_run_id}') {
-			return Promise.resolve({ data: opts.workflow ?? null, error: undefined });
-		}
-		// The indicator catalog+status listing (NOT the /indicator-results values path).
-		if (path.endsWith('/indicators')) {
-			return Promise.resolve({
-				data: { items: opts.indicators ?? [], ingested: true, network_mode: 'walking' },
-				error: undefined
-			});
-		}
-		// The published metric catalog the picker reads.
-		if (path.endsWith('/catalog/metrics')) {
-			const families =
-				opts.families ??
-				(opts.indicators ?? []).map((it) => ({
-					key: it.slug as string,
-					label: it.name as string,
-					summary: `What ${it.name} measures.`,
-					unit_label: 'units',
-					topic: 'access',
-					topic_label: 'Access to destinations',
-					grains: [
-						{
-							grain: it.result_grain as string,
-							slug: it.slug as string,
-							label: it.result_grain === 'region' ? 'Whole city' : 'Map grid',
-							unit_label: 'units',
-							basis_note:
-								it.result_grain === 'region'
-									? 'Averaged across the whole city, weighted by where people live.'
-									: 'Averaged across the sample points inside each map square.'
-						}
-					]
-				}));
-			return Promise.resolve({ data: { items: families }, error: undefined });
-		}
-		if (path.endsWith('/area-summary')) {
-			return Promise.resolve({ data: opts.areaSummary, error: undefined });
-		}
-		if (path.endsWith('/city-summary')) {
-			return Promise.resolve({ data: { figures: opts.cityFigures ?? [] }, error: undefined });
-		}
-		// The /values columns transport is mocked at the module seam below, not here.
-		// Run progress — the chain effect waits on a TERMINAL status here.
-		if (path === '/api/v1/runs/{run_id}/tasks') {
-			return Promise.resolve({ data: { items: [] }, error: undefined });
-		}
-		if (path === '/api/v1/runs/{run_id}') {
-			return Promise.resolve({
-				data: { id: 'r1', status: opts.runStatus ?? 'running', task_counts: null },
-				error: undefined
-			});
-		}
-		if (path.includes('/geojson')) return Promise.resolve({ data: gridGeojson, error: undefined });
-		if (path.includes('/region'))
-			return Promise.resolve({ data: { bbox: [0, 0, 1, 1] }, error: undefined });
-		return Promise.resolve({ data: undefined, error: undefined });
-	});
+	);
 
 	// The bounded distribution, here simply the sorted values.
 	const toSummary = (rsid: string, record: Record<string, number>) => {
@@ -2082,4 +2101,137 @@ test('a run the host cannot start yet says so, instead of spinning silently', as
 	// The number is the point: "waiting" alone is not actionable, and the person
 	// looking at this screen is usually the one who can free the disk.
 	await expect.element(screen.getByText(/23\.1 GB free/)).toBeInTheDocument();
+});
+
+// Access to a bar: its squares, its city figure and its areas. Every view answers
+// with the threshold asked for (the published 500 m without one), so the figures
+// say which distance they were read at.
+function wireAccess() {
+	const grid = 'pct_access_500m_bar_score';
+	const areaSlug = 'area_pop_pct_access_500m_bar_score';
+	const accessView = (query: { threshold_m?: number; unit?: string }) => {
+		const threshold = query.threshold_m ?? 500;
+		const unit = query.unit ?? 'region';
+		return {
+			key: 'bar',
+			unit,
+			published: { threshold_m: 500, scoring: 'binary', statistic: 'share_within' },
+			exploratory: threshold !== 500,
+			horizon_m: 2000,
+			area_files: [{ source_id: 'f1', name: 'areas.gpkg' }],
+			groups:
+				unit === 'region'
+					? [{ feature_id: 'r', name: null, value: threshold / 10 }]
+					: [
+							{ feature_id: 'a', name: 'North', value: threshold / 20 },
+							{ feature_id: 'b', name: 'South', value: 1 }
+						],
+			raster_key: unit === 'region' ? `view-${threshold}` : null
+		};
+	};
+	const area = (id: string, name: string) => ({
+		type: 'Feature',
+		id,
+		geometry: null,
+		properties: { name, [areaSlug]: 7, area_population: 1000, analysed_share: 1 }
+	});
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [
+			{ ...densityItem, slug: grid, name: 'Bar access', category: 'access', unit: '%' },
+			{
+				...densityItem,
+				slug: areaSlug,
+				name: 'Bar access per area',
+				result_grain: 'custom_area',
+				result_set_id: 'rs-area'
+			}
+		],
+		families: [
+			{
+				key: 'sp_access_bar_score',
+				label: 'Access to a bar',
+				summary: 'A bar within a 500 m walk.',
+				unit_label: '% with access',
+				topic: 'access',
+				topic_label: 'Access to destinations',
+				grains: [
+					{
+						grain: 'grid_cell',
+						slug: grid,
+						label: 'Map grid',
+						unit_label: 'Average access score of the street points (%)',
+						basis_note: ''
+					}
+				]
+			}
+		],
+		values: { c0: 10, c1: 20 },
+		accessView,
+		areaSummary: {
+			type: 'FeatureCollection',
+			file_overlaps: false,
+			adds_up_to_region: true,
+			shortfall: null,
+			areas_population: 2000,
+			region_population: 2000,
+			indicators: [
+				{
+					slug: areaSlug,
+					name: 'Bar access per area',
+					unit: '%',
+					copy_slug: grid,
+					region_slug: null
+				}
+			],
+			features: [area('a', 'North'), area('b', 'South')]
+		}
+	});
+}
+
+const viewCalls = () =>
+	get.mock.calls
+		.filter((call) => String(call[0]).endsWith('/access/{key}/view'))
+		.map((call) => call[1]?.params?.query);
+
+test('paints the square map from the view raster_key at the chosen threshold', async () => {
+	localStorage.setItem('ghsci:access-threshold:p1:bar', '800');
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+	const raster = '/api/v1/projects/p1/rasters/view-800.json';
+
+	await expect.element(map).toHaveAttribute('data-staged-url', raster);
+	await screen.getByRole('button', { name: 'staged tiles loaded' }).click();
+	await expect.element(map).toHaveAttribute('data-raster-url', raster);
+	// The city figure at 800 m is the readout.
+	await expect.element(screen.getByRole('button', { name: '80.0 %' })).toBeVisible();
+	await expect.element(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '800');
+});
+
+test('legend reads "People within 800 m of a bar" with a 0–100 % bar and nothing else', async () => {
+	localStorage.setItem('ghsci:access-threshold:p1:bar', '800');
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	const legend = screen.getByTestId('results-legend');
+
+	await expect.element(legend.getByText('People within 800 m of a bar')).toBeVisible();
+	await expect.element(legend.getByText('0 %', { exact: true })).toBeVisible();
+	await expect.element(legend.getByText('100 %', { exact: true })).toBeVisible();
+	expect(legend.getByRole('table').query()).toBeNull();
+	expect(legend.getByRole('button', { name: /classes/i }).query()).toBeNull();
+});
+
+test('area files follow the threshold', async () => {
+	localStorage.setItem('ghsci:access-threshold:p1:bar', '800');
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
+
+	await screen.getByTestId('rail-icon-areas').click();
+	await screen.getByRole('combobox').selectOptions('Access to a bar');
+
+	await expect.poll(viewCalls).toContainEqual({ threshold_m: 800, unit: 'area:f1' });
+	// North holds the view's figure at 800 m (40), not the stored 7.
+	const north = screen.getByRole('row', { name: /North/ });
+	await expect.element(north.getByRole('cell', { name: '40', exact: true })).toBeVisible();
 });

@@ -13,8 +13,13 @@
 	import { createAnalysisWorkflowController } from '#lib/analysis/workflowController.svelte.js';
 	import { createAnalysisResultsController } from '#lib/analysis/resultsController.svelte.js';
 	import { createAnalysisLayersController } from '#lib/analysis/layersController.svelte.js';
+	import {
+		accessThreshold,
+		MIN_THRESHOLD_M,
+		type AccessThreshold
+	} from '#lib/analysis/accessThreshold.svelte.js';
 	import AnalysisRail from '#lib/components/analysis/AnalysisRail.svelte';
-	import AccessExplore from '#lib/components/analysis/AccessExplore.svelte';
+	import MapRangeControl from '#lib/components/map/MapRangeControl.svelte';
 	import { RenderFailure } from '#lib/components/ui/render-failure/index.js';
 	import * as msg from '#lib/paraglide/messages.js';
 	import RunFailure from '#lib/components/analysis/RunFailure.svelte';
@@ -44,7 +49,7 @@
 	import { analysisPanels } from '#lib/stores/analysisPanels.svelte.js';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
-	import { formatHeadline } from '#lib/utils.js';
+	import { formatHeadline, formatNumber } from '#lib/utils.js';
 
 	const projectId = () => projectStore.id;
 	const projectWorkspace = projectWorkspaceQuery(projectId);
@@ -143,16 +148,102 @@
 			: measures[0].slug;
 		analysisPanels.setActivePanel('areas');
 	});
-	// --- an access card's Explore ---------------------------------------------
-	// Its square map is the published `pct_access_500m_<key>_score`.
-	const accessKey = $derived(
+	// --- access at the reader's walking distance ---------------------------------
+	// An access metric on the map (its squares, or the areas' twin) is read at the
+	// distance the one-row control holds: the city figure, the squares (a value
+	// raster the view writes, painted like the published one) and the areas.
+	const gridAccessKey = $derived(
 		/^pct_access_500m_(.+)_score$/.exec(results.paintedMetric?.paint.item.slug ?? '')?.[1] ?? null
 	);
+	const areaAccessKey = $derived(
+		/^area_pop_pct_access_500m_(.+)_score$/.exec(areaSlug ?? '')?.[1] ?? null
+	);
+	const accessKey = $derived(areaSlug ? areaAccessKey : gridAccessKey);
+	let access = $state<AccessThreshold | null>(null);
+	$effect(() => {
+		const id = projectStore.id;
+		const key = accessKey;
+		const areas = areaAccessKey !== null;
+		if (!id || !key) {
+			access = null;
+			return;
+		}
+		const store = accessThreshold(id, key, areas);
+		access = store;
+		return () => store.dispose();
+	});
+	const cityShare = $derived(access?.view?.groups[0]?.value);
+	const shareText = (value: number) =>
+		`${formatNumber(value, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`;
+	const metres = (value: number) => `${formatNumber(value)} m`;
+	const areaMeasureLabel = $derived(measures.find((item) => item.slug === areaSlug)?.label);
+	// "Access to a bar": "a bar" in the legend, "bar" after "the nearest".
+	const destination = $derived(
+		/^Access to (.+)$/.exec((areaSlug ? areaMeasureLabel : paintedLabel) ?? '')?.[1] ?? ''
+	);
 
-	const areaMeasure = $derived(measures.find((item) => item.slug === areaSlug) ?? null);
-	const rows = $derived(areaRows(areaSummary.data, areaMeasure?.slug ?? null));
-	const areaFrame = $derived.by<AreaFrame | null>(() => {
+	// The squares at the distance: the view's raster replaces the published one's
+	// address only. The next one loads unseen and shows once its tiles are in.
+	const viewUrl = $derived(
+		!areaSlug && gridAccessKey && access?.view?.raster_key
+			? `/api/v1/projects/${projectStore.id}/rasters/${access.view.raster_key}.json`
+			: null
+	);
+	let shownViewUrl = $state<string | null>(null);
+	$effect(() => {
+		const url = viewUrl;
+		if (!url) {
+			shownViewUrl = null;
+			return;
+		}
+		const timer = setTimeout(() => (shownViewUrl = url), 2_500);
+		return () => clearTimeout(timer);
+	});
+	const paintFrame = $derived(
+		results.paintFrame && shownViewUrl
+			? { ...results.paintFrame, rasterUrl: shownViewUrl }
+			: results.paintFrame
+	);
+	const stagedFrame = $derived(
+		results.stagedFrame ??
+			(results.paintFrame && viewUrl && viewUrl !== paintFrame?.rasterUrl
+				? { ...results.paintFrame, rasterUrl: viewUrl }
+				: null)
+	);
+	const tilesReady = (url: string) => {
+		if (url === viewUrl) shownViewUrl = url;
+		else results.tilesReady(url);
+	};
+
+	const areaMeasure = $derived.by(() => {
+		const measure = measures.find((item) => item.slug === areaSlug) ?? null;
+		// The areas of an access metric read against the city at the same distance.
+		return measure && areaAccessKey && cityShare !== undefined
+			? { ...measure, cityValue: cityShare }
+			: measure;
+	});
+	// The areas of an access metric hold the view's figures at the distance.
+	const shownAreaSummary = $derived.by(() => {
 		const summary = areaSummary.data;
+		const groups = access?.areaView?.groups;
+		const slug = areaSlug;
+		if (!summary || !groups || !slug || !areaAccessKey) return summary;
+		const values = new Map(groups.map((group) => [group.feature_id, group.value]));
+		return {
+			...summary,
+			features: summary.features.map((feature) => {
+				// No value at this distance: absent, as the summary has it.
+				const properties = { ...(feature.properties as Record<string, unknown>) };
+				const value = values.get(String(feature.id));
+				if (value == null) delete properties[slug];
+				else properties[slug] = value;
+				return { ...feature, properties };
+			})
+		};
+	});
+	const rows = $derived(areaRows(shownAreaSummary, areaMeasure?.slug ?? null));
+	const areaFrame = $derived.by<AreaFrame | null>(() => {
+		const summary = shownAreaSummary;
 		if (!summary || !areaMeasure) return null;
 		const ramp = (classes: number) => paletteRamp(prefsStore.prefs.palette, classes);
 		return { summary, measure: areaMeasure, scale: areaScale(rows, areaMeasure.unit, ramp) };
@@ -418,9 +509,9 @@
 				<svelte:boundary onerror={(e) => console.error('results map failed to render', e)}>
 					<ResultsMap
 						projectId={projectStore.id}
-						frame={results.paintFrame}
-						staged={results.stagedFrame}
-						onTilesReady={results.tilesReady}
+						frame={paintFrame}
+						staged={stagedFrame}
+						onTilesReady={tilesReady}
 						grain="grid_cell"
 						metricLabel={paintedLabel}
 						metricUnit={paintedUnit}
@@ -458,7 +549,7 @@
 				<!-- Why the map paints nothing for the chosen indicator, when it cannot yet:
 					 its raster file is not written. A chip at the top of the map, clear of
 					 the city, gone as soon as the file is. There is nothing to do but wait. -->
-				{#if results.paintFrame && !results.paintFrame.rasterUrl && !areaFrame && results.indicatorVisible && !switching}
+				{#if paintFrame && !paintFrame.rasterUrl && !areaFrame && results.indicatorVisible && !switching}
 					<p
 						role="status"
 						data-testid="map-blocked"
@@ -477,6 +568,33 @@
 						<TriangleAlert class="text-destructive size-4" aria-hidden="true" />
 						{msg.map_failed()}
 					</p>
+				{/if}
+				<!-- The walking distance an access metric is read at, while one is painted. -->
+				{#if access?.view && access.value != null && (areaFrame || (frame && !areaSlug))}
+					{@const store = access}
+					<MapRangeControl
+						value={access.value}
+						min={MIN_THRESHOLD_M}
+						max={access.view.horizon_m}
+						step={50}
+						stops={[400, 800, 1200, 1600, 2000]}
+						format={(v) => `${v} m · ${Math.round(v / 80)} min`}
+						readout={cityShare === undefined
+							? null
+							: cityShare === null
+								? '—'
+								: shareText(cityShare)}
+						explanation={cityShare == null
+							? null
+							: msg.access_threshold_explanation({
+									share: `<b>${shareText(cityShare)}</b>`,
+									distance: `<b>${metres(access.value)}</b>`,
+									minutes: Math.round(access.value / 80),
+									destination: destination.replace(/^(a|an) /, '')
+								})}
+						onCommit={(v) => store.set(v)}
+						ariaLabel={msg.access_view_threshold({ distance: formatNumber(access.value) })}
+					/>
 				{/if}
 				<!-- Floating legend over the map (Felt/Kepler style). Shown once a frame is
 						 painted; describes that committed frame (paintedLabel) and dims in sync
@@ -511,20 +629,20 @@
 							{scale}
 							classes={results.classes}
 							counting={results.classesPending}
-							label={paintedLabel}
-							about={painted && {
-								summary: painted.summary,
-								detail: `${painted.paint.unitLabel} · ${painted.paint.grainLabel}`,
-								basis: painted.paint.basisNote
-							}}
+							label={gridAccessKey && access?.value != null
+								? msg.access_threshold_legend({ distance: metres(access.value), destination })
+								: paintedLabel}
+							shareBar={gridAccessKey !== null}
+							about={painted && !gridAccessKey
+								? {
+										summary: painted.summary,
+										detail: `${painted.paint.unitLabel} · ${painted.paint.grainLabel}`,
+										basis: painted.paint.basisNote
+									}
+								: null}
 							visible={results.indicatorVisible}
 							onToggleVisible={() => results.setIndicatorVisible(!results.indicatorVisible)}
 						/>
-						{#if accessKey && projectStore.id}
-							{#key accessKey}
-								<AccessExplore projectId={projectStore.id} {accessKey} />
-							{/key}
-						{/if}
 					</div>
 				{/if}
 			</div>

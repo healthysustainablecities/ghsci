@@ -1,6 +1,5 @@
-// Explore on an access card: the reader's own threshold, scoring, statistic and
-// unit. Every figure comes from the access view endpoint (the server scores and
-// weights; nothing is computed here).
+// Requests where only the latest answers: the access view at the walking distance
+// the reader is exploring (`accessThreshold.svelte.ts`).
 
 export type Settled<R> = { ok: R } | { error: unknown };
 

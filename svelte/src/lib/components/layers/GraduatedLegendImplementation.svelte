@@ -30,7 +30,8 @@
 		visible = true,
 		onToggleVisible,
 		countLabel = null,
-		reference = null
+		reference = null,
+		shareBar = false
 	}: {
 		scale: ChoroplethScale;
 		/** Each class's cells and people; null until counted, or if they cannot be. */
@@ -46,6 +47,8 @@
 		countLabel?: string | null;
 		/** A figure to read the classes against, such as the whole city's. */
 		reference?: string | null;
+		/** A share of 0–100 %: the title and the colour bar, without the class table. */
+		shareBar?: boolean;
 	} = $props();
 
 	const rows = $derived(legendClasses(scale, classes));
@@ -86,20 +89,32 @@
 				{#if visible}<Eye class="size-3.5" />{:else}<EyeOff class="size-3.5" />{/if}
 			</button>
 		{/if}
-		<button
-			type="button"
-			aria-expanded={expanded}
-			aria-label={expanded ? m.legend_classes_hide() : m.legend_classes_show()}
-			title={expanded ? m.legend_classes_hide() : m.legend_classes_show()}
-			onclick={() => (expanded = !expanded)}
-			class={iconButton}
-		>
-			{#if expanded}<ChevronDown class="size-3.5" />{:else}<ChevronUp class="size-3.5" />{/if}
-		</button>
+		{#if !shareBar}
+			<button
+				type="button"
+				aria-expanded={expanded}
+				aria-label={expanded ? m.legend_classes_hide() : m.legend_classes_show()}
+				title={expanded ? m.legend_classes_hide() : m.legend_classes_show()}
+				onclick={() => (expanded = !expanded)}
+				class={iconButton}
+			>
+				{#if expanded}<ChevronDown class="size-3.5" />{:else}<ChevronUp class="size-3.5" />{/if}
+			</button>
+		{/if}
 	</div>
 	<!-- Class colours, in order — identical to the map's `step` ramp. Faded while
 		 the layer is hidden, when they key nothing on screen. -->
-	{#if !expanded}
+	{#if shareBar}
+		<div class={['space-y-1 transition-opacity', !visible && 'opacity-40']}>
+			<div class="flex h-2 overflow-hidden rounded-sm border" aria-hidden="true">
+				<PaletteSwatches colors={scale.colors} layout="flex" />
+			</div>
+			<div class="text-muted-foreground flex justify-between text-2xs tabular-nums">
+				<span>0 %</span>
+				<span>100 %</span>
+			</div>
+		</div>
+	{:else if !expanded}
 		<div class={['space-y-1 transition-opacity', !visible && 'opacity-40']} aria-hidden="true">
 			<div class="flex h-2 overflow-hidden rounded-sm border">
 				<PaletteSwatches colors={scale.colors} layout="flex" />
@@ -110,54 +125,56 @@
 			</div>
 		</div>
 	{/if}
-	<table
-		class={[
-			'w-full text-2xs tabular-nums transition-opacity',
-			!visible && 'opacity-40',
-			!expanded && 'sr-only'
-		]}
-		aria-label={m.legend_table_label({ label })}
-		aria-busy={counting}
-	>
-		<thead class="text-muted-foreground text-2xs">
-			<tr>
-				<th scope="col" class="pb-0.5 text-left font-medium">{m.legend_column_value()}</th>
-				<th scope="col" class="pb-0.5 text-right font-medium">
-					{countLabel ?? m.legend_column_cells()}
-				</th>
-				<th scope="col" class="pb-0.5 pl-2 text-right font-medium">{m.legend_column_people()}</th>
-			</tr>
-		</thead>
-		<tbody>
-			{#each rows as row, index (index)}
-				{@const low = 'low' in row ? formatHeadline(row.low) : ''}
-				{@const high = 'high' in row ? formatHeadline(row.high) : ''}
+	{#if !shareBar}
+		<table
+			class={[
+				'w-full text-2xs tabular-nums transition-opacity',
+				!visible && 'opacity-40',
+				!expanded && 'sr-only'
+			]}
+			aria-label={m.legend_table_label({ label })}
+			aria-busy={counting}
+		>
+			<thead class="text-muted-foreground text-2xs">
 				<tr>
-					<th scope="row" class="py-px text-left font-normal">
-						<span class="flex items-center gap-1.5">
-							<span
-								class="border-border size-2.5 shrink-0 rounded-[2px] border"
-								style:background-color={row.color}
-								aria-hidden="true"
-							></span>
-							{#if 'text' in row}
-								{row.text}
-							{:else if low === high}
-								{low}
-							{:else}
-								<span aria-hidden="true">{low}–{high}</span>
-								<span class="sr-only">{m.legend_range({ low, high })}</span>
-							{/if}
-						</span>
+					<th scope="col" class="pb-0.5 text-left font-medium">{m.legend_column_value()}</th>
+					<th scope="col" class="pb-0.5 text-right font-medium">
+						{countLabel ?? m.legend_column_cells()}
 					</th>
-					<td class="py-px text-right">
-						{'cells' in row && row.cells !== null ? compact(row.cells) : ''}
-					</td>
-					<td class="py-px pl-2 text-right">{'share' in row ? shareText(row.share) : ''}</td>
+					<th scope="col" class="pb-0.5 pl-2 text-right font-medium">{m.legend_column_people()}</th>
 				</tr>
-			{/each}
-		</tbody>
-	</table>
+			</thead>
+			<tbody>
+				{#each rows as row, index (index)}
+					{@const low = 'low' in row ? formatHeadline(row.low) : ''}
+					{@const high = 'high' in row ? formatHeadline(row.high) : ''}
+					<tr>
+						<th scope="row" class="py-px text-left font-normal">
+							<span class="flex items-center gap-1.5">
+								<span
+									class="border-border size-2.5 shrink-0 rounded-[2px] border"
+									style:background-color={row.color}
+									aria-hidden="true"
+								></span>
+								{#if 'text' in row}
+									{row.text}
+								{:else if low === high}
+									{low}
+								{:else}
+									<span aria-hidden="true">{low}–{high}</span>
+									<span class="sr-only">{m.legend_range({ low, high })}</span>
+								{/if}
+							</span>
+						</th>
+						<td class="py-px text-right">
+							{'cells' in row && row.cells !== null ? compact(row.cells) : ''}
+						</td>
+						<td class="py-px pl-2 text-right">{'share' in row ? shareText(row.share) : ''}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	{/if}
 	{#if reference}
 		<p class="text-muted-foreground text-2xs tabular-nums">{reference}</p>
 	{/if}
