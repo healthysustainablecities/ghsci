@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci_changes import _FRONTEND, classify
+from scripts.ci_changes import _FRONTEND, classify, reuse
 
 pytestmark = pytest.mark.unit
 
@@ -96,3 +96,37 @@ def test_every_file_the_web_app_reads_outside_svelte_is_frontend() -> None:
                 outside.add(target.relative_to(_ROOT).as_posix())
     assert outside, "the scan must see the reads it exists for"
     assert not {p for p in outside if not p.startswith(_FRONTEND)}
+
+
+_ALL = {"python": True, "backend": True, "frontend": True, "pipeline": True}
+_PASSED = dict.fromkeys(
+    ("python", "contract", "frontend-checks", "frontend-build"), "success"
+)
+
+
+def test_a_pr_pass_on_the_same_tree_skips_every_job_on_main() -> None:
+    verdict = {"tree": "t", "pipeline": True, "results": _PASSED}
+    assert reuse(_ALL, verdict, "t") == {
+        **_ALL,
+        **dict.fromkeys(("python", "backend", "frontend"), False),
+    }
+
+
+def test_another_tree_reuses_nothing() -> None:
+    verdict = {"tree": "other", "pipeline": True, "results": _PASSED}
+    assert reuse(_ALL, verdict, "t") == _ALL
+
+
+def test_a_job_that_did_not_pass_runs_and_both_frontend_jobs_must_pass() -> None:
+    results = {**_PASSED, "contract": "failure", "frontend-build": "skipped"}
+    verdict = {"tree": "t", "pipeline": True, "results": results}
+    assert reuse(_ALL, verdict, "t") == {**_ALL, "python": False}
+
+
+def test_a_pr_run_without_the_pipeline_tests_covers_only_the_frontend() -> None:
+    """Main's diff against production can reach the computation when the PR's
+    diff against its base did not; the same tree then needs the pipeline tests."""
+    verdict = {"tree": "t", "pipeline": False, "results": _PASSED}
+    assert reuse(_ALL, verdict, "t") == {**_ALL, "frontend": False}
+    no_pipeline = {**_ALL, "pipeline": False}
+    assert reuse(no_pipeline, verdict, "t") == dict.fromkeys(_ALL, False)
