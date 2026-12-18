@@ -109,3 +109,12 @@ def test_hmac_differs_under_two_secrets() -> None:
     assert hmac_value("secret-one", "203.0.113.7") == hmac_value(
         "secret-one", "203.0.113.7"
     )
+
+
+def test_verify_and_hash_compare_after_nfc(service: PasswordService) -> None:
+    # validate_new_password stores the NFC form; a client that composes the
+    # same visible password as NFD must still sign in (and re-hash to NFC).
+    nfc = "café correct horse battery"
+    nfd = "café correct horse battery"
+    assert service.verify(service.hash(nfc), nfd)
+    assert service.verify(service.hash(nfd), nfc)
