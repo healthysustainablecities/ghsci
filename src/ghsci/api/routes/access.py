@@ -24,6 +24,7 @@ from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.map_generation import published_snapshot
 from ghsci.api.openapi import problem_responses
 from ghsci.api.project_db import ensure_project_readable, open_project_backend_or_404
+from ghsci.api.vocabulary import LocaleDep, translate
 from ghsci.indicators._input_cache import RunScopedInputCache
 from ghsci.indicators.access_views import (
     AccessView,
@@ -35,7 +36,10 @@ from ghsci.indicators.access_views import (
 )
 from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.builtins.custom_areas import area_slug
-from ghsci.indicators.builtins.destinations import access_share_slug
+from ghsci.indicators.builtins.destinations import (
+    access_share_slug,
+    destination_names,
+)
 from ghsci.indicators.registry import indicator_registry
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.launch.run_launcher import resolve_paths
@@ -73,6 +77,10 @@ class AccessViewResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     key: str
+    destination: str
+    """The destination in the reader's language, after "the nearest" ("bar")."""
+    destination_indefinite: str
+    """The same with its article, after "within 500 m of" ("a bar")."""
     unit: str
     published: AccessView
     """The published method's view, read from its result sets."""
@@ -133,6 +141,7 @@ async def get_access_view(
     project_id: UUID,
     key: str,
     request: Request,
+    locale: LocaleDep,
     unit: Annotated[
         str,
         Query(
@@ -255,8 +264,13 @@ async def get_access_view(
                 published=shares == published,
                 input_cache=cache,
             )
+        noun, indefinite = destination_names(key)
         return AccessViewResponse(
             key=key,
+            destination=translate(locale, f"destination.{key}.noun", noun),
+            destination_indefinite=translate(
+                locale, f"destination.{key}.indefinite", indefinite
+            ),
             unit=unit,
             published=published,
             exploratory=not is_published,

@@ -2830,6 +2830,10 @@ export interface components {
         AccessViewResponse: {
             /** Key */
             key: string;
+            /** Destination */
+            destination: string;
+            /** Destination Indefinite */
+            destination_indefinite: string;
             /** Unit */
             unit: string;
             published: components["schemas"]["AccessView"];
@@ -9404,6 +9408,8 @@ export interface operations {
                 scoring?: ("binary" | "soft_threshold") | null;
                 slope?: number | null;
                 statistic?: ("share_within" | "median_distance") | null;
+                /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
+                lang?: string | null;
             };
             header?: never;
             path: {

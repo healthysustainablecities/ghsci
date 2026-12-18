@@ -2114,6 +2114,8 @@ function wireAccess() {
 		const unit = query.unit ?? 'region';
 		return {
 			key: 'bar',
+			destination: 'bar',
+			destination_indefinite: 'a bar',
 			unit,
 			published: { threshold_m: 500, scoring: 'binary', statistic: 'share_within' },
 			exploratory: threshold !== 500,
@@ -2126,7 +2128,7 @@ function wireAccess() {
 							{ feature_id: 'a', name: 'North', value: threshold / 20 },
 							{ feature_id: 'b', name: 'South', value: 1 }
 						],
-			raster_key: unit === 'region' ? `view-${threshold}` : null
+			raster_key: unit === 'region' && threshold !== 1500 ? `view-${threshold}` : null
 		};
 	};
 	const area = (id: string, name: string) => ({
@@ -2234,4 +2236,15 @@ test('area files follow the threshold', async () => {
 	// North holds the view's figure at 800 m (40), not the stored 7.
 	const north = screen.getByRole('row', { name: /North/ });
 	await expect.element(north.getByRole('cell', { name: '40', exact: true })).toBeVisible();
+});
+
+test('a view without a raster paints nothing, not the published squares', async () => {
+	// 1500 m: the fake view has no raster there.
+	localStorage.setItem('ghsci:access-threshold:p1:bar', '1500');
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	const legend = screen.getByTestId('results-legend');
+	await expect.element(legend.getByText('People within 1,500 m of a bar')).toBeVisible();
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-raster-url', '');
+	expect(screen.getByTestId('map-blocked').query()).toBeNull();
 });

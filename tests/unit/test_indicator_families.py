@@ -93,6 +93,8 @@ def test_one_row_generates_every_member_of_its_families() -> None:
         key="pharmacy",
         access=Access(
             phrase="pharmacy",
+            noun="pharmacy",
+            indefinite="a pharmacy",
             label="Access to a pharmacy",
             summary="A pharmacy within a 500 m walk.",
         ),

@@ -207,7 +207,7 @@ def _spec(**kw: Any) -> Destination:
         type_slug="poi",
         predicate_kind="all",
         criterion="",
-        access=Access(phrase="x", label="x", summary="x"),
+        access=Access(phrase="x", noun="x", indefinite="x", label="x", summary="x"),
     )
     base.update(kw)
     return Destination(**base)  # type: ignore[arg-type]

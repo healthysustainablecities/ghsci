@@ -220,9 +220,10 @@ def _accessibility_kernel(
     yield from _sample_point_rows(ctx, inputs, params, dest)
 
 
-_GRID_UNIT_LABEL = "% of street points with access"
-"""A square's value is the mean of its sample points' access scores: the share of
-its street points with access (binary scoring), not a share of residents."""
+_GRID_UNIT_LABEL = "Average access score of the street points (%)"
+"""A square's value is the mean of its sample points' access scores × 100: under
+binary scoring the share of its street points with access, under soft scoring
+their mean score; never a share of residents."""
 
 
 def _destination_inputs(dest: Destination) -> dict[str, Any]:

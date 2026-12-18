@@ -29,7 +29,10 @@ def _grains(key: str) -> dict[str, object]:
 def test_map_is_square_score_and_city_is_share(key: str) -> None:
     grains = _grains(key)
     assert grains["grid_cell"].slug == grid_access_slug(key)
-    assert grains["grid_cell"].unit_label == "% of street points with access"
+    assert (
+        grains["grid_cell"].unit_label
+        == "Average access score of the street points (%)"
+    )
     assert grains["region"].slug == access_share_slug(key)
     assert grains["region"].unit_label == "% with access"
 

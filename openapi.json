@@ -6089,6 +6089,24 @@
               ],
               "title": "Statistic"
             }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language.",
+              "title": "Lang"
+            },
+            "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language."
           }
         ],
         "responses": {
@@ -7934,6 +7952,14 @@
             "type": "string",
             "title": "Key"
           },
+          "destination": {
+            "type": "string",
+            "title": "Destination"
+          },
+          "destination_indefinite": {
+            "type": "string",
+            "title": "Destination Indefinite"
+          },
           "unit": {
             "type": "string",
             "title": "Unit"
@@ -7979,6 +8005,8 @@
         "type": "object",
         "required": [
           "key",
+          "destination",
+          "destination_indefinite",
           "unit",
           "published",
           "exploratory",

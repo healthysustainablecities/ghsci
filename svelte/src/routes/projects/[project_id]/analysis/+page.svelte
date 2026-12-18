@@ -50,6 +50,9 @@
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { formatHeadline, formatNumber } from '#lib/utils.js';
+	import { useQueryClient } from '@tanstack/svelte-query';
+	import { useRasterTileJson } from '#lib/api/layers.js';
+	import { queryKeys } from '#lib/api/queryKeys.js';
 
 	const projectId = () => projectStore.id;
 	const projectWorkspace = projectWorkspaceQuery(projectId);
@@ -172,35 +175,53 @@
 		access = store;
 		return () => store.dispose();
 	});
-	const cityShare = $derived(access?.view?.groups[0]?.value);
+	// What is on screen is the latest answer, read at its own distance. The readout
+	// and its sentence speak only for the distance the control holds: while that is
+	// still being read they wait, so a new distance never shows an old share.
+	const answer = $derived(access?.answer ?? null);
+	const cityShare = $derived(access?.current?.view.groups[0]?.value);
 	const shareText = (value: number) =>
 		`${formatNumber(value, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`;
 	const metres = (value: number) => `${formatNumber(value)} m`;
-	const areaMeasureLabel = $derived(measures.find((item) => item.slug === areaSlug)?.label);
-	// "Access to a bar": "a bar" in the legend, "bar" after "the nearest".
-	const destination = $derived(
-		/^Access to (.+)$/.exec((areaSlug ? areaMeasureLabel : paintedLabel) ?? '')?.[1] ?? ''
+	const minutes = (value: number) => Math.round(value / 80);
+	/** The legend's title at the answered distance. */
+	const accessTitle = $derived(
+		answer &&
+			msg.access_threshold_legend({
+				distance: metres(answer.threshold),
+				destination: answer.view.destination_indefinite
+			})
 	);
 
-	// The squares at the distance: the view's raster replaces the published one's
-	// address only. The next one loads unseen and shows once its tiles are in.
+	// The squares at the distance: once a view answers, it is the map — its raster,
+	// painted like the published one (only the address changes), or nothing when it
+	// has none. The next raster loads unseen and shows once its tiles are in.
+	const viewActive = $derived(!areaSlug && gridAccessKey !== null && answer !== null);
 	const viewUrl = $derived(
-		!areaSlug && gridAccessKey && access?.view?.raster_key
-			? `/api/v1/projects/${projectStore.id}/rasters/${access.view.raster_key}.json`
+		viewActive && answer?.view.raster_key
+			? `/api/v1/projects/${projectStore.id}/rasters/${answer.view.raster_key}.json`
 			: null
 	);
-	let shownViewUrl = $state<string | null>(null);
+	/** The view raster committed to the map, per destination. */
+	let committed = $state<{ key: string; url: string | null } | null>(null);
+	const shownViewUrl = $derived(
+		viewActive && committed?.key === gridAccessKey ? committed.url : undefined
+	);
+	const commit = (url: string | null) => {
+		if (gridAccessKey) committed = { key: gridAccessKey, url };
+	};
 	$effect(() => {
 		const url = viewUrl;
+		if (!viewActive) return;
 		if (!url) {
-			shownViewUrl = null;
+			commit(null);
 			return;
 		}
-		const timer = setTimeout(() => (shownViewUrl = url), 2_500);
+		const timer = setTimeout(() => commit(url), 2_500);
 		return () => clearTimeout(timer);
 	});
 	const paintFrame = $derived(
-		results.paintFrame && shownViewUrl
+		results.paintFrame && shownViewUrl !== undefined
 			? { ...results.paintFrame, rasterUrl: shownViewUrl }
 			: results.paintFrame
 	);
@@ -211,21 +232,39 @@
 				: null)
 	);
 	const tilesReady = (url: string) => {
-		if (url === viewUrl) shownViewUrl = url;
+		if (url === viewUrl) commit(url);
 		else results.tilesReady(url);
 	};
+	// The server prunes old view rasters: one gone is read again, once per address.
+	const viewTileJson = useRasterTileJson(() => viewUrl);
+	const queryClient = useQueryClient();
+	const retried: string[] = []; // not reactive: read only by the effect below
+	let retrying: string | null = null;
+	$effect(() => {
+		const url = viewUrl;
+		if (!url || !viewTileJson.failed || retried.includes(url)) return;
+		retried.push(url);
+		retrying = url;
+		access?.refresh();
+	});
+	$effect(() => {
+		void answer;
+		if (retrying && retrying === viewUrl) {
+			void queryClient.resetQueries({ queryKey: queryKeys.rasterTileJson(retrying) });
+			retrying = null;
+		}
+	});
 
 	const areaMeasure = $derived.by(() => {
 		const measure = measures.find((item) => item.slug === areaSlug) ?? null;
-		// The areas of an access metric read against the city at the same distance.
-		return measure && areaAccessKey && cityShare !== undefined
-			? { ...measure, cityValue: cityShare }
-			: measure;
+		if (!measure || !areaAccessKey || !answer) return measure;
+		// The areas of an access metric read against the city at the answered distance.
+		return { ...measure, cityValue: answer.view.groups[0]?.value ?? null };
 	});
 	// The areas of an access metric hold the view's figures at the distance.
 	const shownAreaSummary = $derived.by(() => {
 		const summary = areaSummary.data;
-		const groups = access?.areaView?.groups;
+		const groups = answer?.areaGroups;
 		const slug = areaSlug;
 		if (!summary || !groups || !slug || !areaAccessKey) return summary;
 		const values = new Map(groups.map((group) => [group.feature_id, group.value]));
@@ -549,7 +588,7 @@
 				<!-- Why the map paints nothing for the chosen indicator, when it cannot yet:
 					 its raster file is not written. A chip at the top of the map, clear of
 					 the city, gone as soon as the file is. There is nothing to do but wait. -->
-				{#if paintFrame && !paintFrame.rasterUrl && !areaFrame && results.indicatorVisible && !switching}
+				{#if paintFrame && !paintFrame.rasterUrl && !viewActive && !areaFrame && results.indicatorVisible && !switching}
 					<p
 						role="status"
 						data-testid="map-blocked"
@@ -570,15 +609,15 @@
 					</p>
 				{/if}
 				<!-- The walking distance an access metric is read at, while one is painted. -->
-				{#if access?.view && access.value != null && (areaFrame || (frame && !areaSlug))}
+				{#if access && answer && access.value != null && (areaFrame || (frame && !areaSlug))}
 					{@const store = access}
 					<MapRangeControl
 						value={access.value}
 						min={MIN_THRESHOLD_M}
-						max={access.view.horizon_m}
+						max={answer.view.horizon_m}
 						step={50}
 						stops={[400, 800, 1200, 1600, 2000]}
-						format={(v) => `${v} m · ${Math.round(v / 80)} min`}
+						format={(v) => `${metres(v)} · ${minutes(v)} min`}
 						readout={cityShare === undefined
 							? null
 							: cityShare === null
@@ -589,8 +628,8 @@
 							: msg.access_threshold_explanation({
 									share: `<b>${shareText(cityShare)}</b>`,
 									distance: `<b>${metres(access.value)}</b>`,
-									minutes: Math.round(access.value / 80),
-									destination: destination.replace(/^(a|an) /, '')
+									minutes: minutes(access.value),
+									destination: answer.view.destination
 								})}
 						onCommit={(v) => store.set(v)}
 						ariaLabel={msg.access_view_threshold({ distance: formatNumber(access.value) })}
@@ -611,7 +650,7 @@
 							<GraduatedLegend
 								scale={areaFrame.scale}
 								classes={areaTally(rows, areaFrame.scale)}
-								label={areaFrame.measure.label}
+								label={(areaAccessKey && accessTitle) || areaFrame.measure.label}
 								countLabel={msg.legend_column_areas()}
 								reference={areaReference}
 							/>
@@ -629,9 +668,7 @@
 							{scale}
 							classes={results.classes}
 							counting={results.classesPending}
-							label={gridAccessKey && access?.value != null
-								? msg.access_threshold_legend({ distance: metres(access.value), destination })
-								: paintedLabel}
+							label={(gridAccessKey && accessTitle) || paintedLabel}
 							shareBar={gridAccessKey !== null}
 							about={painted && !gridAccessKey
 								? {
