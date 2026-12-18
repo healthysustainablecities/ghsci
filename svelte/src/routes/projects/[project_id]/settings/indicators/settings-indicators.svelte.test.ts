@@ -141,6 +141,9 @@ test('the search limit writes config.access_scores.search_limit_m, within 500-30
 	await input.fill('9000');
 	(input.element() as HTMLInputElement).dispatchEvent(new Event('change', { bubbles: true }));
 	await expect.poll(() => projectStore.config.access_scores?.search_limit_m).toBe(3000);
+	await input.fill('1234.5');
+	(input.element() as HTMLInputElement).dispatchEvent(new Event('change', { bubbles: true }));
+	await expect.poll(() => projectStore.config.access_scores?.search_limit_m).toBe(1200);
 });
 
 test('resetting the scoring method keeps the search limit', async () => {

@@ -53,8 +53,10 @@
 
 	function setSearchLimit(value: number) {
 		const next = { ...projectStore.config.access_scores };
-		// Clamped to the backend's 500-3000 m, so a typed value never fails the run.
-		if (Number.isFinite(value)) next.search_limit_m = Math.min(3000, Math.max(500, value));
+		// Rounded to the 100 m step (the backend field is an int) and clamped to its
+		// 500-3000 m, so a typed value never fails the run.
+		if (Number.isFinite(value))
+			next.search_limit_m = Math.min(3000, Math.max(500, Math.round(value / 100) * 100));
 		else delete next.search_limit_m;
 		setAccessScores(next);
 	}
