@@ -27,15 +27,31 @@ test('makes no request on load', async () => {
 	expect(location.hash).toBe('');
 });
 
-test('the button posts the token, welcomes, and goes home', async () => {
+test('asks for the password chosen at sign-up', async () => {
+	const screen = await render(Page);
+	const field = screen.getByLabelText('Enter the password you chose');
+	await expect.element(field).toHaveAttribute('type', 'password');
+	await expect.element(field).toHaveAttribute('autocomplete', 'current-password');
+	await expect.element(field).toBeRequired();
+});
+
+test('an empty password sends nothing', async () => {
+	const screen = await render(Page);
+	await screen.getByRole('button', { name: 'Confirm my account' }).click();
+	await expect.element(screen.getByText('Enter your password.')).toBeVisible();
+	expect(mocks.post).not.toHaveBeenCalled();
+});
+
+test('the button posts the token and password, welcomes, and goes home', async () => {
 	mocks.post.mockResolvedValue({
 		data: { email: 'ada@example.org', mfa_required: false },
 		response: { status: 200 }
 	});
 	const screen = await render(Page);
+	await screen.getByLabelText('Enter the password you chose').fill('my-long-passphrase-1');
 	await screen.getByRole('button', { name: 'Confirm my account' }).click();
 	expect(mocks.post).toHaveBeenCalledWith('/api/v1/auth/signup/confirm', {
-		body: { token: 'abc123' }
+		body: { token: 'abc123', password: 'my-long-passphrase-1' }
 	});
 	await expect.poll(() => mocks.goto.mock.calls).toEqual([['/']]);
 	expect(mocks.success).toHaveBeenCalledWith('Welcome to GHSCI', {
@@ -43,20 +59,34 @@ test('the button posts the token, welcomes, and goes home', async () => {
 	});
 });
 
-test('404 shows the invalid-link copy with both links', async () => {
+test('an MFA-pending account goes to /login without the signed-in toast', async () => {
+	mocks.post.mockResolvedValue({
+		data: { email: 'ada@example.org', mfa_required: true },
+		response: { status: 200 }
+	});
+	const screen = await render(Page);
+	await screen.getByLabelText('Enter the password you chose').fill('my-long-passphrase-1');
+	await screen.getByRole('button', { name: 'Confirm my account' }).click();
+	await expect.poll(() => mocks.goto.mock.calls).toEqual([['/login']]);
+	expect(mocks.success).not.toHaveBeenCalled();
+});
+
+test('404 keeps the form, so a mistyped password can be retried, and links out', async () => {
 	mocks.post.mockResolvedValue({
 		error: { status: 404, detail: 'x' },
 		response: { status: 404 }
 	});
 	const screen = await render(Page);
+	await screen.getByLabelText('Enter the password you chose').fill('my-long-passphrase-1');
 	await screen.getByRole('button', { name: 'Confirm my account' }).click();
 	await expect
 		.element(
 			screen.getByText(
-				'This link has expired or was already used. If you already confirmed, sign in with your email and password. Otherwise, create your account again.'
+				"The password doesn't match the one you chose, or this link has expired or was already used. If you already confirmed, sign in with your email and password. Otherwise, create your account again."
 			)
 		)
 		.toBeVisible();
+	await expect.element(screen.getByRole('button', { name: 'Confirm my account' })).toBeVisible();
 	await expect
 		.element(screen.getByRole('link', { name: 'Sign in' }))
 		.toHaveAttribute('href', '/login');

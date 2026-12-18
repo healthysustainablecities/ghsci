@@ -97,3 +97,16 @@ test('signup=false (or a failed lookup) keeps Request access', async () => {
 		.element(screen.getByRole('button', { name: 'Create account' }))
 		.not.toBeInTheDocument();
 });
+
+test('the second tab clicked before the lookup resolves follows the answer', async () => {
+	const { api } = await import('#lib/api/client.js');
+	let answer: (value: unknown) => void = () => {};
+	vi.mocked(api.GET).mockReturnValue(new Promise((resolve) => (answer = resolve)) as never);
+	current.url = new URL('http://localhost/login');
+	const screen = await render(LoginPage);
+	await screen.getByRole('button', { name: 'Request access' }).click();
+
+	answer({ data: { providers: [], signup: true } });
+
+	await expect.element(screen.getByLabelText('Choose a password')).toBeVisible();
+});
