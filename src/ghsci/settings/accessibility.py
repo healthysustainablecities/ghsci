@@ -136,7 +136,7 @@ class SamplePointsConfig(BaseModel):
     Measured on the Las Palmas example by running it both ways: turning the gate
     off took the cells carrying sample points from 4,471 to 5,090 of the study
     region's 6,758, so the gate had been costing 619 cells their measurement,
-    leaving each estimated from a single representative point. (A first estimate
+    leaving each with no value. (A first estimate
     put it at 1,345 by counting every cell with less than one resident; that
     over-counts, because about 726 of those contain no street to sample and no
     setting reaches them.)

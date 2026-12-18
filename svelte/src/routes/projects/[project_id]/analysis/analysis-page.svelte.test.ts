@@ -2106,7 +2106,7 @@ test('a run the host cannot start yet says so, instead of spinning silently', as
 // Access to a bar: its squares, its city figure and its areas. Every view answers
 // with the threshold asked for (the published 500 m without one), so the figures
 // say which distance they were read at.
-function wireAccess() {
+function wireAccess(scoring = 'binary') {
 	const grid = 'pct_access_500m_bar_score';
 	const areaSlug = 'area_pop_pct_access_500m_bar_score';
 	const accessView = (query: { threshold_m?: number; unit?: string }) => {
@@ -2117,7 +2117,7 @@ function wireAccess() {
 			destination: 'bar',
 			destination_indefinite: 'a bar',
 			unit,
-			published: { threshold_m: 500, scoring: 'binary', statistic: 'share_within' },
+			published: { threshold_m: 500, scoring, statistic: 'share_within' },
 			exploratory: threshold !== 500,
 			horizon_m: 2000,
 			area_files: [{ source_id: 'f1', name: 'areas.gpkg' }],
@@ -2247,4 +2247,14 @@ test('a view without a raster paints nothing, not the published squares, and say
 	await expect.element(legend.getByText('People within 1,500 m of a bar')).toBeVisible();
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-raster-url', '');
 	await expect.element(screen.getByTestId('map-blocked')).toBeVisible();
+	// Below the threshold control, not under it.
+	expect(screen.getByTestId('map-blocked').element().parentElement!.className).toContain('top-16');
+});
+
+test('under soft scoring the readout explains nothing, as a plain figure', async () => {
+	// "% of residents within X" holds only for binary scoring.
+	wireAccess('soft');
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText('50.0 %', { exact: true })).toBeVisible();
+	expect(screen.getByRole('button', { name: '50.0 %' }).query()).toBeNull();
 });

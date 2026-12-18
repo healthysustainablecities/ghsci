@@ -31,7 +31,8 @@
 		format: (v: number) => string;
 		/** null while loading. */
 		readout: string | null;
-		/** One sentence; `<b>` is the only markup kept, everything else is escaped. */
+		/** One sentence; `<b>` is the only markup kept, everything else is escaped.
+		 *  Empty or null: the readout is plain text. */
 		explanation: string | null;
 		onCommit: (v: number) => void;
 		ariaLabel: string;
@@ -117,7 +118,7 @@
 	<span class="border-l pl-3 tabular-nums">
 		{#if readout === null}
 			<Spinner class="text-muted-foreground" />
-		{:else}
+		{:else if explanationHtml}
 			<Popover.Root>
 				<Popover.Trigger
 					type="button"
@@ -127,14 +128,15 @@
 				>
 					{readout}
 				</Popover.Trigger>
-				{#if explanationHtml}
-					<Popover.Content sideOffset={8} class="w-72 p-3 text-sm leading-relaxed">
-						<!-- Escaped above; only <b> survives. -->
-						<!-- eslint-disable-next-line svelte/no-at-html-tags -->
-						<p class="text-muted-foreground [&_b]:text-foreground">{@html explanationHtml}</p>
-					</Popover.Content>
-				{/if}
+				<Popover.Content sideOffset={8} class="w-72 p-3 text-sm leading-relaxed">
+					<!-- Escaped above; only <b> survives. -->
+					<!-- eslint-disable-next-line svelte/no-at-html-tags -->
+					<p class="text-muted-foreground [&_b]:text-foreground">{@html explanationHtml}</p>
+				</Popover.Content>
 			</Popover.Root>
+		{:else}
+			<!-- Nothing to explain: plain text, not a button that opens nothing. -->
+			<span class="font-medium">{readout}</span>
 		{/if}
 	</span>
 </div>

@@ -542,7 +542,7 @@ def distances_from_snaps(
             if current is None or offset < current:
                 seed_offsets[node_idx] = offset
 
-    if getattr(policy, "destination_leg_capped", False):
+    if policy is not None and policy.destination_leg_capped:
         return _leg_capped_distances(rx_graph, seed_offsets, node_count, max_distance_m)
 
     from scipy.sparse import csr_matrix

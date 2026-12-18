@@ -125,6 +125,14 @@ describe('MapRangeControl', () => {
 		await expect.poll(content).not.toBeNull();
 	});
 
+	it('renders the readout as plain text when there is nothing to explain', async () => {
+		await setup({ explanation: '' });
+		expect(document.querySelector('[data-slot="popover-trigger"]')).toBeNull();
+		const control = document.querySelector<HTMLElement>('[data-slot="map-range-control"]')!;
+		expect(control.querySelector('button')).toBeNull();
+		expect(control.textContent).toContain('26.5 %');
+	});
+
 	it('shows no label, icon or marker besides value and readout', async () => {
 		await setup();
 		const control = document.querySelector<HTMLElement>('[data-slot="map-range-control"]')!;

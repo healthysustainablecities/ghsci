@@ -287,6 +287,13 @@
 		const ramp = (classes: number) => paletteRamp(prefsStore.prefs.palette, classes);
 		return { summary, measure: areaMeasure, scale: areaScale(rows, areaMeasure.unit, ramp) };
 	});
+	/** The threshold control is on the map: an access metric is painted. */
+	const showAccessControl = $derived(
+		access !== null &&
+			answer !== null &&
+			access.value != null &&
+			(!!areaFrame || (!!frame && !areaSlug))
+	);
 	const areaReference = $derived(
 		areaMeasure?.cityValue != null
 			? msg.legend_city_reference({
@@ -585,31 +592,8 @@
 						<LoadingState message="Loading…" />
 					</div>
 				{/if}
-				<!-- Why the map paints nothing for the chosen indicator, when it cannot yet:
-					 its raster file is not written. A chip at the top of the map, clear of
-					 the city, gone as soon as the file is. There is nothing to do but wait. -->
-				{#if paintFrame && !paintFrame.rasterUrl && !areaFrame && results.indicatorVisible && !switching}
-					<p
-						role="status"
-						data-testid="map-blocked"
-						class="bg-background/90 absolute top-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
-					>
-						<Clock class="text-muted-foreground size-4" aria-hidden="true" />
-						{msg.map_not_yet()}
-					</p>
-				{/if}
-				{#if results.failed && !areaFrame && results.indicatorVisible}
-					<p
-						role="alert"
-						data-testid="map-failed"
-						class="bg-background/90 absolute top-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
-					>
-						<TriangleAlert class="text-destructive size-4" aria-hidden="true" />
-						{msg.map_failed()}
-					</p>
-				{/if}
 				<!-- The walking distance an access metric is read at, while one is painted. -->
-				{#if access && answer && access.value != null && (areaFrame || (frame && !areaSlug))}
+				{#if showAccessControl && access && answer && access.value != null}
 					{@const store = access}
 					<MapRangeControl
 						value={access.value}
@@ -623,7 +607,7 @@
 							: cityShare === null
 								? '—'
 								: shareText(cityShare)}
-						explanation={cityShare == null
+						explanation={cityShare == null || answer.view.published.scoring !== 'binary'
 							? null
 							: msg.access_threshold_explanation({
 									share: `<b>${shareText(cityShare)}</b>`,
@@ -634,16 +618,49 @@
 						onCommit={(v) => store.set(v)}
 						ariaLabel={msg.access_view_threshold({ distance: formatNumber(access.value) })}
 					/>
-					{#if access.failed}
+				{/if}
+				<!-- The map's status chips, stacked at the top of the map, clear of the city,
+					 and below the threshold control while it is shown, so it never covers
+					 them and they never cover each other. -->
+				<div
+					class={[
+						'pointer-events-none absolute left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-2',
+						showAccessControl ? 'top-16 max-sm:top-14' : 'top-4'
+					]}
+				>
+					<!-- Why the map paints nothing for the chosen indicator, when it cannot yet:
+						 its raster file is not written. Gone as soon as the file is. There is
+						 nothing to do but wait. -->
+					{#if paintFrame && !paintFrame.rasterUrl && !areaFrame && results.indicatorVisible && !switching}
+						<p
+							role="status"
+							data-testid="map-blocked"
+							class="bg-background/90 flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
+						>
+							<Clock class="text-muted-foreground size-4" aria-hidden="true" />
+							{msg.map_not_yet()}
+						</p>
+					{/if}
+					{#if results.failed && !areaFrame && results.indicatorVisible}
+						<p
+							role="alert"
+							data-testid="map-failed"
+							class="bg-background/90 flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
+						>
+							<TriangleAlert class="text-destructive size-4" aria-hidden="true" />
+							{msg.map_failed()}
+						</p>
+					{/if}
+					{#if showAccessControl && access?.failed}
 						<p
 							role="alert"
 							data-testid="access-failed"
-							class="bg-background/90 text-destructive absolute top-16 left-1/2 z-10 -translate-x-1/2 rounded-full border px-3 py-1 text-xs whitespace-nowrap shadow-md max-sm:top-14"
+							class="bg-background/90 text-destructive rounded-full border px-3 py-1 text-xs whitespace-nowrap shadow-md"
 						>
 							{msg.access_threshold_failed()}
 						</p>
 					{/if}
-				{/if}
+				</div>
 				<!-- Floating legend over the map (Felt/Kepler style). Shown once a frame is
 						 painted; describes that committed frame (paintedLabel) and dims in sync
 						 with the map while a newer metric is loading. It carries the layer's ⓘ

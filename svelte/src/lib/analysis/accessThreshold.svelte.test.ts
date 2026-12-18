@@ -53,6 +53,17 @@ it('starts at the published threshold and remembers per project', async () => {
 	await vi.waitFor(() => expect(rasterOf(other)).toBe('view-500'));
 });
 
+it('starts at an off-grid published threshold exactly', async () => {
+	fetchAccessView.mockImplementation((_p: string, _k: string, query: AccessViewQuery) => {
+		const answered = view(query.threshold_m ?? 480, query.unit);
+		return Promise.resolve({ ...answered, published: { ...answered.published, threshold_m: 480 } });
+	});
+	const store = accessThreshold('p1', 'bar');
+	await vi.waitFor(() => expect(rasterOf(store)).toBe('view-480'));
+	expect(store.value).toBe(480);
+	expect(fetchAccessView).toHaveBeenCalledTimes(1);
+});
+
 it('clamps a stored threshold to the search limit', async () => {
 	localStorage.setItem('ghsci:access-threshold:p1:bar', '2600');
 	fetchAccessView.mockImplementation(answer);

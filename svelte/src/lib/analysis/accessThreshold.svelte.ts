@@ -59,7 +59,8 @@ export function accessThreshold(projectId: string, key: string, areas = false) {
 			let threshold = result.ok.threshold;
 			if (threshold === null) {
 				threshold = region.published.threshold_m;
-				const start = clamp(stored ?? threshold, region.horizon_m);
+				// The published threshold exactly; only a stored one is snapped.
+				const start = stored === null ? threshold : clamp(stored, region.horizon_m);
 				value = start;
 				if (start !== threshold) {
 					loader.request(start);
