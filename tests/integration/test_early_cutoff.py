@@ -401,7 +401,7 @@ def test_a_consumer_whose_methodology_changed_recomputes(project: _Project) -> N
     project.run()
     digests = {slug: _digest(project.result_set(slug)) for slug in _PRODUCERS}
 
-    assert _reused(project.run(methodology="v1")) == set()
+    assert _reused(project.run(methodology="legacy_v4_16")) == set()
     for slug in _PRODUCERS:
         assert _digest(project.result_set(slug)) == digests[slug]
 

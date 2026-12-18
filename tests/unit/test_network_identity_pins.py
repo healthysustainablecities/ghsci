@@ -107,7 +107,7 @@ _NETWORK_DEFAULT_DUMP: dict[str, Any] = {
                 "component_min_nodes": 20,
                 "edge_intersection_truncation": True,
             },
-            id="v1-shape",
+            id="component-shape",
         ),
         pytest.param(
             {"builder_backend": "legacy_osmnx_xml"},
@@ -209,7 +209,7 @@ _ARTIFACT_MANIFEST_KEYS = [
                 "retain_all": False,
                 "simplify": True,
             },
-            id="v1-shape",
+            id="component-shape",
         ),
     ],
 )
@@ -352,9 +352,7 @@ def test_sentinel_and_meta_key_sets_are_pinned(
 _NETWORK_PARAMS: dict[str, Any] = {
     "apply_osmnx_simplify": True,
     "builder_backend": "columnar_v1",
-    "component_min_nodes": None,
     "connection_threshold": None,
-    "edge_intersection_truncation": False,
     "fallback_to_legacy_on_compatibility_error": False,
     "profile": "ghsci_pedestrian",
     "region_record_ref": "project_region",
@@ -397,17 +395,6 @@ _RESOLVED_ROWS: dict[str, dict[str, dict[str, Any]]] = {
         "poi": _POI_PARAMS,
         "open_space": _OPEN_SPACE_PARAMS,
     },
-    "v1": {
-        "network": {
-            **_NETWORK_PARAMS,
-            "component_min_nodes": 20,
-            "edge_intersection_truncation": True,
-        },
-        "region": _REGION_PARAMS,
-        "sample_points": {**_SAMPLE_PARAMS, "dedup_coincident": True},
-        "poi": _POI_PARAMS,
-        "open_space": _OPEN_SPACE_PARAMS,
-    },
     # Updated by the step that aligns a rule; no other row may change. The folded
     # network asks for the OSMnx builder, and only then carries ``legacy_fold``.
     "legacy_v4_16": {
@@ -438,7 +425,7 @@ def project_backend(tmp_path: Path) -> Iterator[Any]:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("methodology", ["legacy_v0", "v1", "legacy_v4_16"])
+@pytest.mark.parametrize("methodology", ["legacy_v0", "legacy_v4_16"])
 def test_resolver_loader_params_are_pinned(
     project_backend: Any, methodology: str
 ) -> None:

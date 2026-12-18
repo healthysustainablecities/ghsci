@@ -129,13 +129,12 @@ class NetworkLoaderParams(BaseModel):
     retain_all: bool = False
     connection_threshold: PositiveInt | None = None
     component_min_nodes: PositiveInt | None = None
-    """Methodology v1: retain every weak component with at least this many
-    nodes at the final stage (``None`` = legacy largest-only). Resolver-owned
-    from ``ProjectConfig.methodology``; the explicit ``connection_threshold``
-    knob still applies afterwards."""
+    """Retain every weak component with at least this many nodes at the final
+    stage (``None`` = legacy largest-only). No methodology sets it; the explicit
+    ``connection_threshold`` knob still applies afterwards."""
     edge_intersection_truncation: bool = False
-    """Methodology v1: AOI truncation keeps edges whose geometry intersects the
-    region, with boundary nodes, instead of both-endpoints-inside."""
+    """AOI truncation keeps edges whose geometry intersects the region, with
+    boundary nodes, instead of both-endpoints-inside. No methodology sets it."""
     target_crs: str | None = None
     apply_osmnx_simplify: bool = True
     builder_backend: NetworkBuilderBackend = "columnar_v1"
@@ -158,12 +157,12 @@ class NetworkLoaderParams(BaseModel):
         # simplification and component threshold: legacy GHSCI's own network is the
         # fold with the defaults (``ghsci_pedestrian``, the only profile that mirrors
         # legacy's tag filter; simplified; no threshold), and other settings build a
-        # different network because the project asked for one. It has no v1 shape:
-        # legacy keeps the largest component and cuts by node.
+        # different network because the project asked for one. Legacy keeps the
+        # largest component and cuts by node.
         if self.component_min_nodes is not None or self.edge_intersection_truncation:
             raise ValueError(
                 "legacy_fold builds the legacy network shape; component_min_nodes / "
-                "edge_intersection_truncation (methodology v1) do not apply to it"
+                "edge_intersection_truncation do not apply to it"
             )
         return self
 
@@ -180,16 +179,15 @@ class NetworkLoaderParams(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _v1_shape_requires_columnar(self) -> Self:
+    def _component_shape_requires_columnar(self) -> Self:
         # The legacy OSMnx builder cannot express either policy; silently
-        # building the v0 shape under a v1 methodology would be exactly the
-        # kind of quiet science drift the versioning exists to prevent.
+        # building the default shape instead would be quiet science drift.
         if self.builder_backend != "columnar_v1" and (
             self.component_min_nodes is not None or self.edge_intersection_truncation
         ):
             raise ValueError(
-                "component_min_nodes / edge_intersection_truncation (methodology "
-                "v1 network shape) require builder_backend='columnar_v1'"
+                "component_min_nodes / edge_intersection_truncation "
+                "require builder_backend='columnar_v1'"
             )
         return self
 

@@ -10,7 +10,6 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.indicators import indicator_registry
-from ghsci.indicators.methodology import resolve_methodology
 from ghsci.indicators.metrics import indicator_outputs
 from ghsci.indicators.planner import catalog_execution_order
 from ghsci.settings import StreetNetworkConfig
@@ -81,11 +80,6 @@ class IndicatorListResponse(BaseModel):
     methodology: str | None = None
     """The methodology the last successful ingest was built with; None before
     any ingest. Two projects' results compare only under the same one."""
-    gtfs_coverage_gate: float | None = None
-    """The share of the analysed days with in-window service a transit stop needs
-    for the frequent-service indicators under ``methodology`` (its
-    ``gtfs_coverage_gate``); None when it has none, or before any ingest. The map's
-    stop card applies it, so its label states what those indicators count."""
 
 
 def _draft_profile_or_default(draft: dict[str, object] | None) -> str:
@@ -200,9 +194,6 @@ def build_indicator_list(
         ingested=ingested,
         network_mode=network_mode,
         methodology=methodology,
-        gtfs_coverage_gate=(
-            resolve_methodology(methodology).gtfs_coverage_gate if methodology else None
-        ),
     )
 
 

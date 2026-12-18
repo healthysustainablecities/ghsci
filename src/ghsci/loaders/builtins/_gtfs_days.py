@@ -75,7 +75,7 @@ class RouteFilter(NamedTuple):
     route_types: frozenset[int] | None = None
     agency_ids: frozenset[str] | None = None
     base_mode: bool = False
-    """An extended route type (100-1700) is read as its base mode (``v1``)."""
+    """An extended route type (100-1700) is read as its base mode."""
 
     @classmethod
     def of(

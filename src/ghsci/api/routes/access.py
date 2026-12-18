@@ -160,7 +160,7 @@ async def get_access_view(
     whose figures are the stored ones.
 
     Under a methodology that scores the grid from more than the representative
-    point (``legacy_v4_16``, ``v1``) views cannot be read: ``views_available`` is
+    point (``legacy_v4_16``) views cannot be read: ``views_available`` is
     false, ``reason`` says why, and ``groups`` hold the published figures.
 
     - 400 ``request_validation_failed`` for a threshold under 50 m or a bad unit.

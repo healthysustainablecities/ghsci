@@ -18,7 +18,7 @@ from typing import Any
 from ghsci.catalog.attribution import osm_replication_timestamp, read_credits, run_of
 from ghsci.catalog.resolution import resolve_source_selection
 from ghsci.imagery import lcz
-from ghsci.indicators.methodology import recorded_methodology, resolve_methodology
+from ghsci.indicators.methodology import recorded_methodology
 from ghsci.loaders.builtins._layer_roles import LANDSAT_HOT_SEASON, S2_HOT_SEASON
 from ghsci.reports.context import (
     ReportAbout,
@@ -67,7 +67,6 @@ def about_figures(
         timetables=_timetables(run("gtfs")) if project.sources.gtfs else None,
         population=_population(run("population"), project),
         grain_m=_grain_m(project),
-        coverage_gate=resolve_methodology(project.methodology).gtfs_coverage_gate,
         imagery=_imagery(project_backend, data_generation),
         credits=read_credits(
             project_backend, data_generation=data_generation, project=project

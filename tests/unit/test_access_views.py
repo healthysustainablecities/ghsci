@@ -86,13 +86,12 @@ def test_a_threshold_past_the_horizon_is_refused() -> None:
 
 def test_views_are_available_only_on_the_representative_point() -> None:
     assert views_available(resolve_methodology("legacy_v0")) == (True, None)
-    for version in ("legacy_v4_16", "v1"):
-        policy = resolve_methodology(version)
-        available, reason = views_available(policy)
-        assert not available
-        assert reason
-        # One rule: the card's mixed-support note is on exactly when views are off.
-        assert mixed_support(policy)
+    policy = resolve_methodology("legacy_v4_16")
+    available, reason = views_available(policy)
+    assert not available
+    assert reason
+    # One rule: the card's mixed-support note is on exactly when views are off.
+    assert mixed_support(policy)
     assert not mixed_support(resolve_methodology("legacy_v0"))
 
 

@@ -182,7 +182,7 @@ def test_equal_destination_lists_share_one_search(
     assert len(searches) == 1
 
 
-@pytest.mark.parametrize("methodology", ["legacy_v4_16", "v1"])
+@pytest.mark.parametrize("methodology", ["legacy_v0", "legacy_v4_16"])
 def test_representative_origin_under_every_methodology(
     tmp_path: Path, methodology: str
 ) -> None:
@@ -197,21 +197,6 @@ def test_representative_origin_under_every_methodology(
     )
     assert [r.feature_id for r in rows] == [c.id for c in inputs["grid_cells"]]
     assert {r.lineage_json["origin"] for r in rows} == {"representative_point"}
-
-
-def test_origin_cache_key_separates_supports(tmp_path: Path) -> None:
-    inputs = _inputs(tmp_path, [_poi(370)])
-    ctx = _ctx("v1", RunScopedArtifactCache())
-
-    street = _prepare_grid_routing(ctx, inputs)
-    representative = _prepare_grid_routing(ctx, inputs, origin_support="representative")
-
-    assert street is not None and representative is not None
-    assert street.origin_support == "street_samples" and len(street.origins) == 4
-    assert representative.origin_support == "representative_point"
-    assert [fid for fid, _ in representative.origins] == [
-        c.id for c in inputs["grid_cells"]
-    ]
 
 
 def test_pt_any_distance_is_the_min_with_nulls() -> None:
@@ -295,7 +280,7 @@ def _routed_set_keys(tmp_path: Path, methodology: str) -> set[tuple[str, Hashabl
     return cache.keys
 
 
-@pytest.mark.parametrize("methodology", ["legacy_v0", "legacy_v4_16", "v1"])
+@pytest.mark.parametrize("methodology", ["legacy_v0", "legacy_v4_16"])
 def test_routed_set_fits_the_run_scoped_cache(tmp_path: Path, methodology: str) -> None:
     """FIFO eviction mid-run would repeat a destination's search. Every shared entry
     one routed compute run creates fits the phase cache's default bound."""

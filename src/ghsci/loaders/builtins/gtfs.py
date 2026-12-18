@@ -330,8 +330,7 @@ class GtfsLoaderParams(BaseModel):
     measured on a single analysed day (``None``, with ``coverage_unmeasured``: one day's
     share says nothing of the others). It also stores ``coverage_basis_days``, the number of
     days the share is taken over. Measured for the ``gtfs_kit`` headway model; the legacy
-    counters keep their own share. The resolver sets it from ``gtfs_coverage_model`` of the
-    methodology."""
+    counters keep their own share. No methodology sets it."""
 
     extended_route_types: Literal["as_is", "base_mode"] = Field(
         default="as_is", exclude_if=lambda value: value == "as_is"
@@ -339,9 +338,9 @@ class GtfsLoaderParams(BaseModel):
     """How ``route_types`` reads an extended route type (100-1700, Google's HVT table,
     used by Swiss and German feeds). ``"as_is"``: as its own code, which no
     ``route_types`` value names, so a filter leaves it out. ``"base_mode"``: as its base
-    mode (``gtfs_vocab.base_route_type``: 700 a bus, 900 a tram). The resolver sets it
-    from ``gtfs_extended_route_types`` of the methodology, with a ``route_types`` filter
-    only (without one every route counts in either reading)."""
+    mode (``gtfs_vocab.base_route_type``: 700 a bus, 900 a tram). No methodology sets it;
+    it only matters with a ``route_types`` filter (without one every route counts in either
+    reading)."""
 
     feed_dates: dict[str, FeedDates] | None = Field(
         default=None, exclude_if=lambda value: value is None
@@ -695,8 +694,7 @@ class _StopRecord(BaseModel):
     service (1.0 for a single-date reduction; see ``coverage_model`` for how
     ``"reported_service"`` measures it). ``headway_min`` alone averages
     over SERVED dates only, so a stop served two days in ten looked exactly as
-    frequent as one served daily; methodology v1 gates frequent-service
-    predicates on this too. ``None`` on records from a pre-coverage cache, and when
+    frequent as one served daily. ``None`` on records from a pre-coverage cache, and when
     ``coverage_unmeasured``."""
     coverage_basis_days: int | None = None
     """How many analysis dates ``service_coverage`` is a share of: the requested dates
@@ -1323,7 +1321,7 @@ class GtfsLoader:
                     _LOG.warning(
                         "GTFS feed %s: routes of an extended route type (100-1700) "
                         "not counted: %d. Legacy GHSCI has a mode only for the ten "
-                        "standard types; under v1 they count as their base mode.",
+                        "standard types.",
                         feed_path,
                         extended,
                     )

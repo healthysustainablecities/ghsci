@@ -643,7 +643,7 @@ def _shape_osm_chain(
                 )
             backend, fallback = LEGACY_FOLD_BACKEND, False
     # ``policy`` (the project's science version) decides the loader-side shape
-    # policies (component retention, AOI truncation, junction dedup).
+    # policies (junction dedup, the legacy fold).
     # Resolver-owned keys, spread after the typed sections so they always win.
     params_by_role["network"] = {
         "feature_type_id": str(ft["network"]),
@@ -657,8 +657,6 @@ def _shape_osm_chain(
         "apply_osmnx_simplify": sn.simplify,
         "retain_all": sn.retain_all,
         "connection_threshold": sn.connection_threshold,
-        "component_min_nodes": policy.component_min_nodes,
-        "edge_intersection_truncation": policy.edge_intersection_truncation,
         # A deployment rollout override is resolved at execution time. It is
         # present in the ordinary loader params, so manifests/cache identity
         # remain truthful and a rollback cannot reuse candidate artifacts.
@@ -969,28 +967,10 @@ def _shape_osm_chain(
     if "time_window" not in gtfs_params and policy.gtfs_default_time_window:
         start, end = policy.gtfs_default_time_window
         gtfs_params["time_window"] = {"start": start, "end": end}
-    # Blank stop times interpolated where the methodology asks and the project does not
-    # choose; nothing is sent otherwise, so other projects' ingestion keys stay as they were.
-    if (
-        policy.gtfs_interpolate_stop_times
-        and "interpolate_stop_times" not in gtfs_params
-    ):
-        gtfs_params["interpolate_stop_times"] = True
-    # An extended route type read as its base mode where the methodology asks; only a
-    # route_types filter reads it, so other projects' ingestion keys stay as they were.
-    if (
-        policy.gtfs_extended_route_types != "as_is"
-        and gtfs_params.get("route_types") is not None
-    ):
-        gtfs_params["extended_route_types"] = policy.gtfs_extended_route_types
     # Headways counted the way legacy counts them, only under a methodology that asks, so
     # every other project's params (and so its ingestion key) stay as they were.
     if policy.gtfs_headway_model != "gtfs_kit":
         gtfs_params["headway_model"] = policy.gtfs_headway_model
-    # Coverage measured on the service the headway reports where the methodology asks;
-    # nothing is sent otherwise, so other projects' ingestion keys stay as they were.
-    if policy.gtfs_coverage_model != "stop":
-        gtfs_params["coverage_model"] = policy.gtfs_coverage_model
     params_by_role["gtfs"] = gtfs_params
     loader_classes.append(GtfsLoader)
 

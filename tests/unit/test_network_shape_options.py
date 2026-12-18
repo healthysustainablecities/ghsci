@@ -1,4 +1,4 @@
-"""Methodology v1 network shape: edge-intersection AOI truncation and
+"""Network shape options: edge-intersection AOI truncation and
 size-threshold component retention — on a toy table where legacy_v0's
 both-endpoints-inside truncation severs a crossing street and its
 largest-only pass deletes a real detached neighbourhood.

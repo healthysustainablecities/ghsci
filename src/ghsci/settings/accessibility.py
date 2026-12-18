@@ -94,7 +94,7 @@ class SamplePointsConfig(BaseModel):
     dedup_coincident: bool = False
     """NOT READ. The methodology decides whether coincident sample points (the
     duplicates emitted where several edges share a start node) are dropped:
-    ``dedup_junctions`` is on in ``v1`` and ``legacy_v4_16`` and off in ``legacy_v0``,
+    ``dedup_junctions`` is on in ``legacy_v4_16`` and off in ``legacy_v0``,
     and the resolver hands it to the sample-point loader as ``dedup_coincident``,
     whatever this says. Kept so that saved configurations stay valid, and because
     honouring an explicit value would let the editor's ``false`` (written by "Restore

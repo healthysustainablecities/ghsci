@@ -460,16 +460,12 @@ async def _project(
             is_default=True,
         ),
         headway_model=policy.gtfs_headway_model,
-        interpolate=bool(
-            policy.gtfs_interpolate_stop_times
-            if first.get("interpolate_stop_times") is None
-            else first["interpolate_stop_times"]
-        ),
+        interpolate=bool(first.get("interpolate_stop_times")),
         routes=RouteFilter.of(
             route_types=first.get("route_types"),
             agency_ids=first.get("agency_ids"),
             headway_model=policy.gtfs_headway_model,
-            extended_route_types=policy.gtfs_extended_route_types,
+            extended_route_types="as_is",
         ),
         around=anchor(year, (area.bounds[1] + area.bounds[3]) / 2),
         link_queries=link_queries,

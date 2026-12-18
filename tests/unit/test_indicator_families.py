@@ -178,7 +178,6 @@ def test_a_ratio_rounds_only_where_its_methodology_asks() -> None:
             "legacy_v4_16",
             (float(round(exact)), {"rounding": "whole_number_half_to_even"}),
         ),
-        ("v1", (exact, {})),
         ("legacy_v0", (exact, {})),
     ):
         ctx = SimpleNamespace(methodology=resolve_methodology(version))

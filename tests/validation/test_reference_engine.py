@@ -29,14 +29,12 @@ from ghsci.indicators.builtins._accessibility_core import (
     _batch_nearest_distance,
     _build_edge_index_tables,
     _build_rx_network_tables,
-    _snap_points_to_edges,
 )
 from ghsci.indicators.methodology import resolve_methodology
 
 pytestmark = pytest.mark.validation
 
 V0 = resolve_methodology("legacy_v0")
-V1 = resolve_methodology("v1")
 
 #: A metric CRS is not needed: the tables carry planar coordinates and an
 #: explicit ``length``, and the engine routes on ``length``. Using planar
@@ -161,10 +159,9 @@ def _engine_distances(tables, destinations: list[Point], *, cutoff: float, polic
     return {idx_to_nid[i]: value for i, value in by_index.items() if i in idx_to_nid}
 
 
-@pytest.mark.parametrize("policy_name", ["legacy_v0", "v1"])
-def test_destinations_at_nodes_match_the_reference(policy_name: str) -> None:
+def test_destinations_at_nodes_match_the_reference() -> None:
     """The simplest case, where offsets are zero and only the search matters."""
-    policy = resolve_methodology(policy_name)
+    policy = V0
     tables, xy = _grid_tables(5, 5)
     destinations = [Point(*xy[0]), Point(*xy[24])]
 
@@ -174,21 +171,18 @@ def test_destinations_at_nodes_match_the_reference(policy_name: str) -> None:
         xy,
         destinations,
         cutoff=1000.0,
-        charge_connector=policy.connector_charging,
+        charge_connector=False,
     )
     assert set(engine) == set(reference)
     for node, value in reference.items():
         assert engine[node] == pytest.approx(value, abs=1e-6), node
 
 
-@pytest.mark.parametrize("policy_name", ["legacy_v0", "v1"])
-def test_mid_edge_and_off_network_destinations_match_the_reference(
-    policy_name: str,
-) -> None:
+def test_mid_edge_and_off_network_destinations_match_the_reference() -> None:
     """The case that actually exercises the seeding: destinations that project
-    part-way along an edge, some of them off the network entirely (so the
-    perpendicular connector is what the two methodologies disagree about)."""
-    policy = resolve_methodology(policy_name)
+    part-way along an edge, some of them off the network entirely (whose
+    perpendicular connector is not charged)."""
+    policy = V0
     random = _rng()
     tables, _xy = _grid_tables(5, 5)
 
@@ -203,24 +197,17 @@ def test_mid_edge_and_off_network_destinations_match_the_reference(
             _xy,
             destinations,
             cutoff=800.0,
-            charge_connector=policy.connector_charging,
+            charge_connector=False,
         )
         assert set(engine) == set(reference), destinations
         for node, value in reference.items():
             assert engine[node] == pytest.approx(value, abs=1e-6), (node, destinations)
 
 
-@pytest.mark.parametrize("policy_name", ["legacy_v0", "v1"])
-def test_offsets_are_converted_into_the_routing_metric(policy_name: str) -> None:
-    """The unit fix, on a network where the two metrics genuinely differ.
-
-    Every other case here uses a grid whose stored ``length`` equals its planar
-    geometry, so the scaling is a no-op and would pass whether or not it
-    worked. Here the routing metric is 1.15x the planar one — the real
-    geodesic/projected mismatch, exaggerated — so v0 (planar offsets against
-    geodesic weights) and v1 (converted offsets) must give different answers,
-    and each must match its own reference."""
-    policy = resolve_methodology(policy_name)
+def test_planar_offsets_against_routing_weights_match_the_reference() -> None:
+    """On a network whose routing metric is 1.15x the planar one, offsets stay
+    planar against the routing weights, as the reference says."""
+    policy = V0
     tables, xy = _grid_tables(5, 5, length_scale=1.15)
     destinations = [Point(150.0, 30.0), Point(310.0, 210.0)]
 
@@ -230,58 +217,12 @@ def test_offsets_are_converted_into_the_routing_metric(policy_name: str) -> None
         xy,
         destinations,
         cutoff=1500.0,
-        charge_connector=policy.connector_charging,
-        scale_offsets=policy.offset_unit_scaling,
+        charge_connector=False,
+        scale_offsets=False,
     )
     assert set(engine) == set(reference)
     for node, value in reference.items():
         assert engine[node] == pytest.approx(value, abs=1e-6), node
-
-
-def test_scaling_actually_moves_the_numbers() -> None:
-    """Guards the test above from being vacuous: if the scale were ignored,
-    the two methodologies would agree once the connector is accounted for."""
-    tables, _xy = _grid_tables(5, 5, length_scale=1.15)
-    destination = [Point(150.0, 0.0)]  # ON the network, so no connector at all
-    v0 = _engine_distances(tables, destination, cutoff=1500.0, policy=V0)
-    v1 = _engine_distances(tables, destination, cutoff=1500.0, policy=V1)
-    differing = [node for node in v0 if abs(v0[node] - v1[node]) > 1e-6]
-    assert differing, "unit scaling changed nothing on a network where it must"
-
-
-def test_the_connector_is_the_only_difference_between_the_methodologies() -> None:
-    """v1 charges the perpendicular hop and v0 does not, so every reachable
-    node must be at least as far under v1 — and exactly the connector further
-    when one destination dominates."""
-    tables, _xy = _grid_tables(4, 4)
-    far_off_network = [Point(150.0, 40.0)]  # 40 m from the y=0 street
-
-    v0 = _engine_distances(tables, far_off_network, cutoff=2000.0, policy=V0)
-    v1 = _engine_distances(tables, far_off_network, cutoff=2000.0, policy=V1)
-    assert set(v0) == set(v1)
-    for node in v0:
-        assert v1[node] >= v0[node] - 1e-9
-        assert v1[node] - v0[node] == pytest.approx(40.0, abs=1e-6)
-
-
-def test_the_snap_cap_removes_exactly_the_unreachable_destinations() -> None:
-    """A destination beyond the cap must not seed the search at all — the
-    remaining distances must equal a run where it was never supplied."""
-    tables, xy = _grid_tables(4, 4)
-    near = Point(150.0, 10.0)
-    beyond_cap = Point(150.0, 40_000.0)
-
-    both = _engine_distances(tables, [near, beyond_cap], cutoff=2000.0, policy=V1)
-    only_near = _engine_distances(tables, [near], cutoff=2000.0, policy=V1)
-    assert both == only_near
-
-    snaps = _snap_points_to_edges(_index_for(tables), [near, beyond_cap], V1)
-    assert snaps[0] is not None and snaps[1] is None
-
-
-def _index_for(tables):
-    _graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
-    return _build_edge_index_tables(tables, nid_to_idx)
 
 
 def _rng() -> random.Random:

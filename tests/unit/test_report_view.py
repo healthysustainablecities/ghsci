@@ -388,9 +388,6 @@ def test_the_about_page_states_how_the_figures_were_made() -> None:
             "walkability fell by 55% from 100 m to 250 m cells. Compare cities only "
             "at the same cell size."
         ),
-        "Public transport coverage gate": (
-            "Off: a stop served on only some of the analysed days can count as frequent"
-        ),
     }
 
 
@@ -417,7 +414,7 @@ def test_the_about_page_credits_each_source_as_its_licence_asks() -> None:
 
 
 def test_the_about_page_is_in_the_reports_language() -> None:
-    about = _about("es", coverage_gate=0.8, grain_m=None, osm_replication=None)
+    about = _about("es", grain_m=None, osm_replication=None)
     assert about["title"] == "Acerca de estas cifras"
     items = {i["label"]: i["body"] for i in about["items"]}  # type: ignore[attr-defined]
     assert items["Fecha de replicación de OpenStreetMap"] == "No consta"
@@ -426,10 +423,6 @@ def test_the_about_page_is_in_the_reports_language() -> None:
     )
     assert items["Unidad espacial de análisis"].startswith(
         "Los propios píxeles del ráster de población. Las cifras cambian"
-    )
-    assert items["Umbral de cobertura del transporte público"] == (
-        "Activado: una parada cuenta como frecuente solo si tiene servicio en al "
-        "menos el 80\xa0% de los días analizados"
     )
     assert about["credits"][-1].startswith(  # type: ignore[index]
         "Interurban buses. Licencia no indicada."

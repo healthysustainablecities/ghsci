@@ -204,28 +204,26 @@ def test_a_category_nobody_reaches_scores_zero_when_the_methodology_says_zero(
 def test_the_other_methodologies_keep_their_own_grid_access(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``legacy_v0`` routes from a representative point per cell and ``v1`` from every
-    street sample: neither reads the sample points' scores, so neither calls the routing
-    prep of the sample-point producers."""
+    """``legacy_v0`` routes from a representative point per cell: it does not read the
+    sample points' scores, so it does not call the routing prep of the sample-point
+    producers."""
 
     def refuse(*_a: Any, **_k: Any) -> None:
         raise AssertionError("the sample-point routing prep must not run")
 
     monkeypatch.setattr(module, "_prepare_routing", refuse)
     monkeypatch.setattr(module, "_prepare_grid_routing", lambda *_a: None)
-    for version in ("legacy_v0", "v1"):
-        assert not resolve_methodology(version).grid_access_from_sample_points
-        rows = list(
-            _accessibility_kernel(
-                SimpleNamespace(
-                    methodology=resolve_methodology(version), shared_artifacts=None
-                ),
-                {"destinations": []},
-                GridAccessibilityParams(),
-                SPEC,
-            )
+    policy = resolve_methodology("legacy_v0")
+    assert not policy.grid_access_from_sample_points
+    rows = list(
+        _accessibility_kernel(
+            SimpleNamespace(methodology=policy, shared_artifacts=None),
+            {"destinations": []},
+            GridAccessibilityParams(),
+            SPEC,
         )
-        assert rows == []
+    )
+    assert rows == []
 
 
 def test_public_transport_is_the_mean_of_the_per_point_maximum_not_the_maximum_of_two_means() -> (
@@ -260,25 +258,3 @@ def test_public_transport_is_the_mean_of_the_per_point_maximum_not_the_maximum_o
         cell_a: 50.0,
         cell_b: 100.0,
     }
-
-
-def test_the_all_origins_grid_of_v1_reads_the_per_point_maximum_too() -> None:
-    """v1's cell is a mean over its street samples, so its transit figure is the mean of
-    the points' maxima: [1, 0] on the one source and [0, 1] on the other is 100, not 50.
-    With no sample point the grid is one point per cell and the maximum of the two stands."""
-    cell = uuid4()
-    v1 = SimpleNamespace(methodology=resolve_methodology("v1"))
-    with_points = grid_access_pt_any(
-        v1,
-        {"osm": {cell: 50.0}, "gtfs": {cell: 50.0}, "sp_pt_any": {cell: 1.0}},
-        None,
-    )
-    assert dict(zip(with_points.feature_ids, with_points.values, strict=True)) == {
-        cell: 100.0
-    }
-    without_points = grid_access_pt_any(
-        v1, {"osm": {cell: 100.0}, "gtfs": {cell: 0.0}}, None
-    )
-    assert dict(
-        zip(without_points.feature_ids, without_points.values, strict=True)
-    ) == {cell: 100.0}

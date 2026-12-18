@@ -477,13 +477,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--deadline-s", type=float, default=DEFAULT_DEADLINE_S)
     parser.add_argument(
         "--methodology",
-        choices=["legacy_v0", "v1", "legacy_v4_16"],
+        choices=["legacy_v0", "legacy_v4_16"],
         default=None,
         help=(
             "override ProjectConfig.methodology for every case. Deliberately "
             "not a variant: a variant changes the case key and therefore the "
             "project and every feature id, leaving two arms with nothing to "
-            "align on. As an override both arms share one project, so a v0->v1 "
+            "align on. As an override both arms share one project, so a "
             "diff compares methodologies rather than two unrelated ingests. "
             "Pair it with --force, and send the two arms to the same "
             "GHSCI_SWEEP_DIR."

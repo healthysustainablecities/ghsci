@@ -929,11 +929,6 @@ def _about(
         fine=cat.unit(fine, "length-meter"),
         coarse=cat.unit(coarse, "length-meter"),
     )
-    gate = (
-        cat.t("about_coverage_gate_on", share=cat.percent(100 * about.coverage_gate, 0))
-        if about.coverage_gate is not None
-        else cat.t("about_coverage_gate_off")
-    )
     items = [
         ("about_method", "\n".join(methods) or not_recorded),
         ("about_software", "\n".join(software) or not_recorded),
@@ -941,7 +936,6 @@ def _about(
         ("about_timetables", timetables),
         ("about_population", about.population or not_recorded),
         ("about_grain", f"{grain}. {sensitivity}"),
-        ("about_coverage_gate", gate),
     ]
     if areas is not None:
         items.append(("about_areas", _areas_note(cat, areas, not_recorded)))

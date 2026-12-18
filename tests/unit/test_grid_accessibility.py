@@ -223,9 +223,9 @@ def test_grid_accessibility_specs_take_no_population_input() -> None:
     """No population input, ever: these are PURE accessibility scores and
     population weighting belongs to the regional rollups.
 
-    ``sample_points`` is present but OPTIONAL — the methodology-v1 all-origins
-    support scores every on-network sample point and aggregates to cells, while
-    a project without that layer keeps the representative-point support. It is
+    ``sample_points`` is present but OPTIONAL — ``grid_access_from_sample_points``
+    averages the scores of each cell's sample points, while a project without that
+    layer keeps the representative-point support. It is
     population-independent spatial support, not a population input, and being
     optional means it never gates schedulability."""
     for declaration in ROUTED:

@@ -153,11 +153,11 @@ def test_science_version_and_open_space_invalidate_what_they_change() -> None:
     and neither was hashed, so switching them left both phases "current"."""
     base_map, base_indicators = _digests()
 
-    v1_map, v1_indicators = _digests(methodology="v1")
-    assert (v1_map, v1_indicators) != (base_map, base_indicators)
-    assert v1_map != base_map, "the science version rewrites the network"
+    legacy_map, legacy_indicators = _digests(methodology="legacy_v4_16")
+    assert (legacy_map, legacy_indicators) != (base_map, base_indicators)
+    assert legacy_map != base_map, "the science version rewrites the network"
 
-    assert v1_indicators != base_indicators, "and every indicator's rules"
+    assert legacy_indicators != base_indicators, "and every indicator's rules"
 
     open_map, open_indicators = _digests(
         open_space=OpenSpaceConfig(threshold=Threshold(enabled=True, value=5000.0))

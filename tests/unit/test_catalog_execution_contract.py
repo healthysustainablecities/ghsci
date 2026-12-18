@@ -211,8 +211,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
             counts[strategy] = counts.get(strategy, 0) + 1
     # Direct grid accessibility replaces nine relational mean rollups. Each of the
     # 15 routed destinations reads network + grid + region + destination +
-    # the optional sample-point support (methodology v1's all-origins
-    # aggregation); pt_any reads the two already-pushed-down result maps.
+    # the optional sample-point support (``grid_access_from_sample_points``);
+    # pt_any reads the two already-pushed-down result maps.
     # Weight and coverage multiplier aliases are consumed by aggregation and
     # not resolved alone.
     #

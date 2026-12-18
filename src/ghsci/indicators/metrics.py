@@ -263,11 +263,7 @@ def mixed_support(methodology: MethodologyPolicy | None) -> bool:
 
     The one rule: the card's basis note says so, and the access views
     (``access_views.views_available``) are off, exactly when this holds."""
-    return methodology is not None and (
-        methodology.grid_access_from_sample_points
-        or methodology.all_origin_grid
-        or methodology.max_snap_m is not None
-    )
+    return methodology is not None and methodology.grid_access_from_sample_points
 
 
 def published_metrics(

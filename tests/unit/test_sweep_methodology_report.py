@@ -150,7 +150,7 @@ def test_the_caption_says_what_the_two_arms_actually_are(tmp_path: Path) -> None
     v1 = _arm(tmp_path / "b.jsonl", [_ind("pop_walkability", "region", 2.0, "n")])
     for path, grid in ((v0, 100.0), (v1, 250.0)):
         record = json.loads(path.read_text())
-        record["methodology"] = "v1"
+        record["methodology"] = "legacy_v4_16"
         record["grid_size_m"] = grid
         path.write_text(json.dumps(record) + "\n")
 
@@ -180,13 +180,13 @@ def test_a_case_record_accepts_every_field_the_driver_writes() -> None:
         case_key="monaco/baseline",
         region_key="monaco",
         variant="baseline",
-        methodology="v1",
+        methodology="legacy_v4_16",
         grid_size_m=250.0,
         project_id="p",
         started_at="2026-09-03T00:00:00+00:00",
     )
 
-    assert record.methodology == "v1"
+    assert record.methodology == "legacy_v4_16"
     assert record.grid_size_m == 250.0
     # Round-trips as JSONL, which is how an arm is actually stored.
     assert CaseRecord.model_validate_json(record.model_dump_json()) == record

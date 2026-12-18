@@ -2544,7 +2544,7 @@
       "applies_to": [],
       "category": "access",
       "computation_kind": "composite",
-      "description": "Per-cell maximum of the OSM and GTFS public-transport access scores (same 0\u2013100 score scale as its inputs; see their descriptions for the binary/soft-threshold semantics). Projects without GTFS use OSM alone. Where a cell's value is a mean over its sample points (methodology v1 and legacy_v4_16) it is the mean of each point's maximum of the two, not the maximum of the two means.",
+      "description": "Per-cell maximum of the OSM and GTFS public-transport access scores (same 0\u2013100 score scale as its inputs; see their descriptions for the binary/soft-threshold semantics). Projects without GTFS use OSM alone. Where a cell's value is a mean over its sample points (legacy_v4_16) it is the mean of each point's maximum of the two, not the maximum of the two means.",
       "materializations_json": {
         "kinds": []
       },

@@ -1,26 +1,13 @@
-"""Tier 1 — under v1 a stop's service coverage measures the service its headway reports.
+"""Tier 1 — a stop's service coverage, as the GTFS loader stores and reduces it.
 
-v1's frequent-service predicates count a stop whose headway is within the cutoff only
-when it has service in the hours on 80 % of the analysed days (``gtfs_coverage_gate``).
-Three readings of that share did not measure the service the headway reports:
-
-- the headway is the lowest direction's, and the days were counted in either direction,
-  so a direction every 10 minutes on Mondays only, at a stop served hourly the other way
-  every day, was covered five days in five;
-- a single analysed day gave every stop with service that day a share of 1.0;
-- the feed's calendar span, past which a date is absence of data rather than of
-  service, was read after the route and agency filters, so a mode whose own calendar
-  ends midweek was covered on the days it still ran.
-
-Each stop is measured here with the GTFS params the resolver gives a project of that
-methodology (``_shape_apply_args``, which needs no project database), and gated with the
-methodology's own predicate.
+The legacy methodologies store the share of the analysed days with service in either
+direction (1.0 on a single day). The loader's ``reported_service`` model, which measures
+the direction whose headway is reported, needs the ``gtfs_kit`` headway model.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -156,78 +143,6 @@ def _every_weekday(tmp_path: Path, *, end: int = 20261231) -> Path:
 
 
 # ---------------------------------------------------------------------
-# The reproductions: each stop passed v1's gate.
-# ---------------------------------------------------------------------
-
-
-def test_v1_gates_on_the_coverage_of_the_direction_whose_headway_is_reported(
-    tmp_path: Path,
-) -> None:
-    """B's headway is the Monday direction's, 10 minutes. Counted in either direction
-    it had service in the hours on five days of five (the hourly one), and v1 counted it
-    frequent; the direction it reports runs on one of them."""
-    b = _stops("v1", _two_way(tmp_path), tmp_path, **WEEK)["B"]
-    assert not _frequent(b, "v1", "20")
-    assert not _frequent(b, "v1", "30")
-    assert b.attributes_json["headway_min"] == 10.0
-    assert b.attributes_json["service_coverage"] == pytest.approx(0.2)
-    assert b.attributes_json["coverage_basis_days"] == 5
-    assert b.attributes_json["coverage_unmeasured"] is False
-
-
-@pytest.mark.parametrize(
-    ("days", "end"),
-    [
-        ({"representative_date": "20260105"}, 20261231),
-        # The week asked for, of a timetable whose calendar ends on its Monday.
-        (WEEK, 20260105),
-    ],
-    ids=["one_date", "calendar_ends_on_the_first_day"],
-)
-def test_v1_does_not_count_a_stop_frequent_on_one_day_measured(
-    tmp_path: Path, days: dict[str, Any], end: int
-) -> None:
-    """Every 10 minutes on the one day measured: a share of one day says nothing of the
-    other days, so the coverage is not measured and v1 counts no frequent service."""
-    a = _stops("v1", _every_weekday(tmp_path, end=end), tmp_path, **days)["A"]
-    assert not _frequent(a, "v1", "20")
-    assert not _frequent(a, "v1", "30")
-    assert a.attributes_json["headway_min"] == 10.0
-    assert a.attributes_json["service_coverage"] is None
-    assert a.attributes_json["coverage_unmeasured"] is True
-    assert a.attributes_json["coverage_basis_days"] == 1
-
-
-def test_v1_takes_the_feeds_calendar_span_before_the_route_filter(
-    tmp_path: Path,
-) -> None:
-    """Trams (route type 0) every 10 minutes until Wednesday 7 January, when their
-    calendar ends; buses every weekday all year. A project measuring the trams: the
-    timetable describes the whole week, and the trams run on three days of its five.
-    Read after the filter, the span was the trams' own and Thursday and Friday were
-    absence of data, so the stop was covered."""
-    tram_trips, tram_times = _line(
-        "t", ["T1", "T2"], EVERY_10, route="T", service="TRAM"
-    )
-    bus_trips, bus_times = _line("b", ["B1", "B2"], EVERY_10, route="R", service="WK")
-    feed = _feed(
-        tram_trips + bus_trips,
-        tram_times + bus_times,
-        calendar=[
-            _calendar("TRAM", end=20260107, **MON_TO_FRI),
-            _calendar("WK", **MON_TO_FRI),
-        ],
-        route_types={"T": 0},
-    )
-    path = _zipped(feed, tmp_path / "tram_and_bus.zip")
-    t1 = _stops("v1", path, tmp_path, route_types=[0], **WEEK)["T1"]
-    assert not _frequent(t1, "v1")
-    assert t1.attributes_json["service_coverage"] == pytest.approx(0.6)
-    assert t1.attributes_json["dates_outside_feed_span"] == 0
-    assert t1.attributes_json["coverage_basis_days"] == 5
-
-
-# ---------------------------------------------------------------------
 # What stays as it was.
 # ---------------------------------------------------------------------
 
@@ -254,64 +169,6 @@ def test_the_legacy_methodologies_store_the_coverage_they_did(
     assert one_day.attributes_json["service_coverage"] == pytest.approx(1.0)
     assert NEW_ATTRIBUTES.isdisjoint(one_day.attributes_json)
     assert _frequent(one_day, methodology)
-
-
-def test_v1_keeps_a_stop_frequent_every_day_in_the_direction_it_reports(
-    tmp_path: Path,
-) -> None:
-    a = _stops("v1", _every_weekday(tmp_path), tmp_path, **WEEK)["A"]
-    assert _frequent(a, "v1")
-    assert a.attributes_json["service_coverage"] == pytest.approx(1.0)
-    assert a.attributes_json["coverage_basis_days"] == 5
-
-
-def test_v1_pooled_directions_are_covered_on_the_days_either_runs(
-    tmp_path: Path,
-) -> None:
-    """Pooled (the project's choice, or a feed with blank direction ids), the reported
-    headway is the two directions' together, and so are its days."""
-    b = _stops(
-        "v1", _two_way(tmp_path), tmp_path, legacy_no_direction_split=True, **WEEK
-    )["B"]
-    assert b.attributes_json["split_directions"] is False
-    assert b.attributes_json["service_coverage"] == pytest.approx(1.0)
-
-
-def test_the_gate_counts_no_stop_whose_coverage_is_unmeasured() -> None:
-    unmeasured = SimpleNamespace(
-        attributes_json={
-            "headway_min": 10.0,
-            "service_coverage": None,
-            "coverage_unmeasured": True,
-        }
-    )
-    assert _frequent(unmeasured, "v1") is False
-    assert _frequent(unmeasured, "legacy_v0") is True
-    assert _frequent(unmeasured, "legacy_v4_16") is True
-    # A record from before coverage existed still passes on its headway (unchanged).
-    assert _frequent(SimpleNamespace(attributes_json={"headway_min": 10.0}), "v1")
-
-
-@pytest.mark.parametrize(
-    ("methodology", "expected"),
-    [
-        ("legacy_v0", {}),
-        ("v1", {"coverage_model": "reported_service"}),
-        ("legacy_v4_16", {}),
-    ],
-)
-def test_the_coverage_model_reaches_the_loader_only_under_v1(
-    tmp_path: Path, methodology: str, expected: dict[str, str]
-) -> None:
-    """A key added to every project's GTFS params would change every project's
-    ingestion key."""
-    feed = tmp_path / "feed.zip"
-    feed.write_bytes(b"fake-gtfs-zip")
-    params = _resolved(methodology, feed, representative_date="20260105")
-    assert {k: v for k, v in params.items() if k == "coverage_model"} == expected
-    assert "coverage_model" not in GtfsLoaderParams.model_validate(
-        {**params, "coverage_model": "stop"}
-    ).model_dump(exclude_none=True)
 
 
 def test_the_reported_service_coverage_is_measured_for_the_gtfs_kit_headway_only() -> (

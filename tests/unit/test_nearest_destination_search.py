@@ -23,7 +23,6 @@ from ghsci.indicators.builtins._accessibility_core import (
     _build_edge_index_tables,
     _build_rx_network_tables,
     _DestSnap,
-    _edge_scale,
     _edge_traversal,
     _EdgeIndex,
     _snap_points_to_edges,
@@ -105,11 +104,7 @@ def _rustworkx_super_source_search(
     and a Python-visitor bounded Dijkstra from it."""
     import rustworkx as rx
 
-    snaps = [
-        snap
-        for snap in _snap_points_to_edges(edge_index, destinations, policy)
-        if snap is not None
-    ]
+    snaps = _snap_points_to_edges(edge_index, destinations)
     if not snaps:
         return {}
     seeds: dict[int, float] = {}
@@ -137,13 +132,12 @@ def _rustworkx_super_source_search(
 
 
 @pytest.mark.parametrize("bidirectional", [True, False], ids=["symmetric", "directed"])
-@pytest.mark.parametrize("policy_name", ["legacy_v0", "v1"])
 def test_scipy_search_matches_the_rustworkx_super_source_search(
-    bidirectional: bool, policy_name: str
+    bidirectional: bool,
 ) -> None:
     """Same reached set, same distances, bit for bit — including a radius set
     exactly to a reached distance, where an exclusive bound would drop it."""
-    policy = resolve_methodology(policy_name)
+    policy = resolve_methodology("legacy_v0")
     tables = _random_network(seed=11)
     graph, _kdtree, nid = _build_rx_network_tables(tables, bidirectional=bidirectional)
     index = _build_edge_index_tables(tables, nid, bidirectional=bidirectional)
@@ -168,13 +162,8 @@ def test_scipy_search_matches_the_rustworkx_super_source_search(
     assert any(value == boundary for value in actual.values())
 
 
-def _snap_one_destination_at_a_time(
-    index: _EdgeIndex, points: list[Any], policy: Any
-) -> list[Any]:
+def _snap_one_destination_at_a_time(index: _EdgeIndex, points: list[Any]) -> list[Any]:
     """The per-destination loop ``_snap_points_to_edges`` replaced (oracle)."""
-    charge = bool(policy is not None and policy.connector_charging)
-    scale_units = bool(policy is not None and policy.offset_unit_scaling)
-    cap = policy.max_snap_m if policy is not None else None
     out: list[Any] = []
     for point, position in zip(
         points, np.atleast_1d(index.tree.nearest(points)), strict=True
@@ -184,20 +173,6 @@ def _snap_one_destination_at_a_time(
         n1, n2 = index.endpoints[i]
         along = max(0.0, float(geometry.project(point)))
         n1_off, n2_off = along, max(0.0, index.lengths[i] - along)
-        connector = (
-            float(point.distance(geometry.interpolate(along)))
-            if charge or cap is not None
-            else 0.0
-        )
-        if cap is not None and connector > cap:
-            out.append(None)
-            continue
-        if scale_units:
-            n1_off *= _edge_scale(index, i)
-            n2_off *= _edge_scale(index, i)
-        if charge:
-            n1_off += connector
-            n2_off += connector
         forward_ok, backward_ok = _edge_traversal(index, i)
         out.append(
             _DestSnap(
@@ -211,23 +186,19 @@ def _snap_one_destination_at_a_time(
 
 
 @pytest.mark.parametrize("bidirectional", [True, False], ids=["symmetric", "directed"])
-@pytest.mark.parametrize("policy_name", ["legacy_v0", "v1"])
 def test_batched_destination_snap_matches_the_per_destination_loop(
-    bidirectional: bool, policy_name: str
+    bidirectional: bool,
 ) -> None:
-    policy = resolve_methodology(policy_name)
     tables = _random_network(seed=3)
     _graph, _kdtree, nid = _build_rx_network_tables(tables, bidirectional=bidirectional)
     index = _build_edge_index_tables(tables, nid, bidirectional=bidirectional)
     rng = np.random.default_rng(8)
-    points = [
-        Point(xy) for xy in rng.uniform(-900, 2_000, size=(1_500, 2))
-    ]  # some beyond the v1 cap
+    points = [Point(xy) for xy in rng.uniform(-900, 2_000, size=(1_500, 2))]
     points += [Point(c) for g in index.geoms[:40] for c in g.coords]
 
-    assert _snap_points_to_edges(
-        index, points, policy
-    ) == _snap_one_destination_at_a_time(index, points, policy)
+    assert _snap_points_to_edges(index, points) == _snap_one_destination_at_a_time(
+        index, points
+    )
 
 
 def test_one_search_per_category_serves_every_producer(

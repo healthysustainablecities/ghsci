@@ -295,8 +295,8 @@ RouteType = Literal[
 ]
 """GTFS spec ``route_type`` values a project can select. A feed may also use the
 extended types (100-1700, Google's HVT table; Swiss and German feeds do): legacy
-has no mode for them, and under ``v1`` each counts as its base mode
-(:func:`base_route_type`)."""
+has no mode for them; with ``extended_route_types="base_mode"`` each counts as its
+base mode (:func:`base_route_type`)."""
 
 #: The base ``route_type`` of each hundred of Google's extended route types, as the
 #: Settings page reads them (``modesOf`` in ``svelte/src/lib/api/gtfs.ts``): railway

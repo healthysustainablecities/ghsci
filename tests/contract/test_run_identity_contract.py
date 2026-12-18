@@ -160,7 +160,7 @@ def test_two_results_with_one_label_and_different_rules_differ_in_their_export(
     assert a["result_set"]["software"]["numpy"]
 
 
-@pytest.mark.parametrize("version", ["legacy_v0", "v1", "legacy_v4_16"])
+@pytest.mark.parametrize("version", ["legacy_v0", "legacy_v4_16"])
 def test_every_result_set_names_its_policy_and_software(
     seeded: tuple[Any, ProjectFixture], tmp_path: Path, version: str
 ) -> None:
