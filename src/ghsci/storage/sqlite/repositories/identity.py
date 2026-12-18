@@ -44,6 +44,7 @@ from ghsci.storage.interfaces.identity import (
     OAuthAccount,
     OAuthProvider,
     OAuthTransaction,
+    PendingSignup,
     PersonalAccessToken,
     TooManyAccessTokensError,
     TotpCredential,
@@ -1257,6 +1258,12 @@ class SqliteIdentityRepository:
                 "OR consumed_at IS NOT NULL",
                 (now_text,),
             )
+            removed += execute(
+                self._con,
+                "DELETE FROM auth_pending_signup WHERE expires_at < ? "
+                "OR consumed_at IS NOT NULL",
+                (now_text,),
+            )
         return removed
 
     # --- personal access tokens (§4.10) ------------------------------
@@ -1621,6 +1628,65 @@ class SqliteIdentityRepository:
                 (flow_id,),
             )
         return None if row is None else _to_invite_flow(row)
+
+    # --- pending sign-ups ----------------------------------------------
+
+    def upsert_pending_signup(self, signup: PendingSignup) -> None:
+        with atomic(self._con):
+            execute(
+                self._con,
+                "DELETE FROM auth_pending_signup "
+                "WHERE email_normalized = ? AND consumed_at IS NULL",
+                (signup.email_normalized,),
+            )
+            execute(
+                self._con,
+                "INSERT INTO auth_pending_signup (id, email_normalized, invite_id, "
+                "password_hash, token_hash, created_at, expires_at, consumed_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    signup.id,
+                    signup.email_normalized,
+                    to_uuid_text(signup.invite_id),
+                    signup.password_hash,
+                    signup.token_hash,
+                    to_timestamp_text(signup.created_at),
+                    to_timestamp_text(signup.expires_at),
+                    to_timestamp_text(signup.consumed_at),
+                ),
+            )
+
+    def get_pending_signup_by_token_hash(self, token_hash: str) -> PendingSignup | None:
+        row = fetch_one(
+            self._con,
+            "SELECT id, email_normalized, invite_id, password_hash, token_hash, "
+            "created_at, expires_at, consumed_at FROM auth_pending_signup "
+            "WHERE token_hash = ?",
+            (token_hash,),
+        )
+        if row is None:
+            return None
+        return PendingSignup(
+            id=row["id"],
+            email_normalized=row["email_normalized"],
+            invite_id=AuthInviteId(UUID(row["invite_id"])),
+            password_hash=row["password_hash"],
+            token_hash=row["token_hash"],
+            created_at=require_timestamp(row["created_at"], column="created_at"),
+            expires_at=require_timestamp(row["expires_at"], column="expires_at"),
+            consumed_at=from_timestamp_text(row["consumed_at"]),
+        )
+
+    def consume_pending_signup(self, signup_id: str, *, at: datetime) -> bool:
+        return (
+            execute(
+                self._con,
+                "UPDATE auth_pending_signup SET consumed_at = ? "
+                "WHERE id = ? AND consumed_at IS NULL",
+                (to_timestamp_text(at), signup_id),
+            )
+            == 1
+        )
 
     # --- what an account can download about itself ---------------------
 

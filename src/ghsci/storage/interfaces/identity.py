@@ -25,6 +25,7 @@ join the outer transaction.
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Protocol
 
@@ -157,6 +158,24 @@ class AuthInvite(BaseModel):
     #: Monotonic, so it doubles as the compare-and-swap version protecting
     #: concurrent resends and overtaken deliveries from each other.
     rotation_count: int = 0
+
+
+@dataclass(frozen=True)
+class PendingSignup:
+    """A create-account request awaiting its emailed confirmation click.
+
+    Holds hashes only: the password's Argon2id hash and the token's digest.
+    ``invite_id`` is the one approval this sign-up may redeem.
+    """
+
+    id: str
+    email_normalized: str
+    invite_id: AuthInviteId
+    password_hash: str
+    token_hash: str
+    created_at: datetime
+    expires_at: datetime
+    consumed_at: datetime | None = None
 
 
 AccessRequestStatus = Literal["pending", "invited", "dismissed"]
@@ -738,7 +757,7 @@ class IdentityRepository(Protocol):
 
     def sweep_expired(self, now: datetime) -> int:
         """Delete expired/consumed sessions, OAuth transactions and invite
-        flows. Runs on the periodic loop; returns rows removed."""
+        flows and pending sign-ups. Runs on the periodic loop; returns rows removed."""
         ...
 
     # -- personal access tokens (§4.10) ----------------------------------
@@ -877,6 +896,21 @@ class IdentityRepository(Protocol):
 
     def consume_invite_flow(self, flow_id: str, *, now: datetime) -> InviteFlow | None:
         """Atomically consume, same contract as the OAuth transaction."""
+        ...
+
+    # -- pending sign-ups (approved-emails create-account) ---------------
+
+    def upsert_pending_signup(self, signup: PendingSignup) -> None:
+        """Replace any unconsumed sign-up for the address with this one, in one
+        transaction: the older link stops working."""
+        ...
+
+    def get_pending_signup_by_token_hash(
+        self, token_hash: str
+    ) -> PendingSignup | None: ...
+
+    def consume_pending_signup(self, signup_id: str, *, at: datetime) -> bool:
+        """True iff this call consumed it (exactly one racing caller wins)."""
         ...
 
     # -- what an account can download about itself -----------------------

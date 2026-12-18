@@ -1,0 +1,28 @@
+-- Pending self-service sign-ups (approved-emails create-account flow).
+--
+-- One row per address awaiting its confirmation click: the Argon2id hash of
+-- the password typed at request time, the hash of the emailed token, and the
+-- approval (`invite_id`) it will redeem. Nothing here is a credential: the
+-- password is hashed and the token is stored only as a hash.
+--
+-- A NEW TABLE in a new file (see 0004). `invite_id` is deliberately not a
+-- foreign key: the confirm path checks the approval's state itself and answers
+-- one uniform "link invalid" for every way it can be wrong.
+--
+-- Same conventions as 0001: STRICT, UTC ISO-8601 timestamps with six
+-- fractional digits.
+
+CREATE TABLE auth_pending_signup (
+    id                TEXT NOT NULL PRIMARY KEY,
+    email_normalized  TEXT NOT NULL,
+    invite_id         TEXT NOT NULL,
+    password_hash     TEXT NOT NULL,
+    token_hash        TEXT NOT NULL UNIQUE,
+    created_at        TEXT NOT NULL,
+    expires_at        TEXT NOT NULL,
+    consumed_at       TEXT
+) STRICT;
+
+-- At most one live request per address: a new one replaces the old.
+CREATE UNIQUE INDEX ux_auth_pending_signup_live
+    ON auth_pending_signup (email_normalized) WHERE consumed_at IS NULL;
