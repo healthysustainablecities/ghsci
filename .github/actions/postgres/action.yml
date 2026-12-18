@@ -10,8 +10,9 @@ description: >-
 # and nothing to clean up. No TCP: the socket sits in a directory only the
 # runner user can enter.
 #
-# Not durable (fsync, synchronous_commit and full_page_writes off): the cluster
-# dies with the job, so nothing in it is worth flushing.
+# Not durable (fsync, synchronous_commit and full_page_writes off; PostgreSQL
+# docs, "Non-Durable Settings"): the cluster dies with the job, so nothing in
+# it is worth flushing.
 inputs:
   version:
     description: The PostgreSQL major production runs (docs/DEPLOY.md).

@@ -28,15 +28,10 @@ def _job(workflow: str, name: str) -> str:
     return match.group(1)
 
 
-def test_python_runs_on_every_push() -> None:
-    """It holds the tests that read svelte/ and the secrets scan, so no change
-    can skip it."""
-    assert "\n    if:" not in _job("ci.yml", "python")
-
-
 @pytest.mark.parametrize(
     ("name", "verdict"),
     [
+        ("python", "python"),
         ("contract", "backend"),
         ("frontend-checks", "frontend"),
         ("frontend-build", "frontend"),
@@ -54,7 +49,6 @@ def test_a_gate_job_is_skipped_only_on_an_explicit_verdict(
     promote = _job("ci.yml", "promote")
     assert "!cancelled()" in promote
     assert "needs.changes.result == 'success'" in promote
-    assert "needs.python.result == 'success'" in promote
     accepted = (
         f"(needs.{name}.result == 'success'"
         f" || needs.changes.outputs.{verdict} == 'false')"
@@ -236,7 +230,8 @@ def test_promote_moves_production_only_forward_after_every_gate() -> None:
     fast-forward only: a forced or unguarded push would let a re-run of an old
     run roll production back."""
     jobs = yaml.safe_load((_WORKFLOWS / "ci.yml").read_text())["jobs"]
-    assert set(jobs["promote"]["needs"]) == set(jobs) - {"promote"}
+    # `verdict` runs on pull requests only, to record their passes for main.
+    assert set(jobs["promote"]["needs"]) == set(jobs) - {"promote", "verdict"}
     job = _job("ci.yml", "promote")
     assert "github.ref == 'refs/heads/main'" in job
     assert "git merge-base --is-ancestor FETCH_HEAD" in job

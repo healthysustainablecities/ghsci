@@ -166,3 +166,20 @@ def test_routes_without_a_quota_send_no_fields(client: TestClient) -> None:
     response = client.get("/api/v1/health")
     assert "ratelimit" not in response.headers
     assert "ratelimit-policy" not in response.headers
+
+
+def test_one_ipv6_64_shares_one_access_request_quota(tmp_path: Path) -> None:
+    app = build_documentation_app(tmp_path)
+
+    def remaining(host: str) -> int:
+        with TestClient(app, client=(host, 50000)) as peer:
+            response = peer.post(
+                "/api/v1/auth/access-requests", json={"email": "ada@example.org"}
+            )
+        return _fields(response)[1]["access-requests"]["r"]
+
+    assert remaining("2001:db8:1:2::1") == 4
+    # Another address in the same /64 is the same sender.
+    assert remaining("2001:db8:1:2:ffff::9") == 3
+    # The next /64 is not.
+    assert remaining("2001:db8:1:3::1") == 4
