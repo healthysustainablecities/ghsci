@@ -159,12 +159,37 @@ the invitation row (that row tracks the administrator's link). The SMTP
 transport is reused; the `Invitation`-shaped API gets a sibling message type
 rather than overloading invitation delivery.
 
-A second message kind next to the invitation: subject "Confirm your GHSCI
-account", body as in the mockup, URL `/signup/confirm#token=<raw>` (token in the
+A second message kind next to the invitation (wording in §4a), URL `/signup/confirm#token=<raw>` (token in the
 fragment like invitations, never logged). Same SMTP delivery, same retry-once,
 same "token never enters a log" rules. `GET /api/v1/auth/providers` gains
 `signup: bool` (true when mail mode is `smtp`), so the page shows **Create
 account** only when it can work.
+
+### 4a. Confirmation email and welcome copy (owner: professional, modelled on widespread apps)
+
+Modelled on the verification emails of GitHub, Slack and Notion: one heading,
+one sentence, one button, a fallback link, expiry, an "ignore it" line, and a
+footer saying why it arrived. Sent as **multipart**: a plain-text part (always)
+and a simple HTML part with a button. The HTML part has **no images and no
+remote resources** (inline styles only), so it keeps `mail.py`'s rule that
+nothing in a mail can report an open; this is a deliberate change from the
+plain-text-only invitations, which stay as they are.
+
+- Subject: `Confirm your email address for GHSCI`
+- Heading: `Confirm your email address`
+- Body: `Thanks for creating a GHSCI account. To finish setting it up, confirm
+  that {email} is your email address.`
+- Button: `Confirm email address` (→ `/signup/confirm#token=…`)
+- `This link expires in 24 hours and can be used once.`
+- `Button not working? Copy this link into your browser:` + URL
+- `If you didn't create a GHSCI account, you can ignore this email. No account
+  will be created.`
+- Footer: `GHSCI · Global Healthy and Sustainable City Indicators · {host}` /
+  `You received this email because {email} was used to create an account.`
+- Plain-text part: the same sentences in the same order, URL on its own line.
+
+Welcome after **Confirm my account**: a toast titled `Welcome to GHSCI`, with
+the description `Your account is ready. You're signed in as {email}.`
 
 ### 5. Pages (SvelteKit)
 
@@ -180,7 +205,7 @@ account** only when it can work.
   "Confirm my account"** — it never POSTs on load (owner decision: mail link
   scanners, e.g. Microsoft Safe Links, open links and run scripts, and must not
   use up the token). Pressing the button POSTs the token; on success go to `/`
-  with a one-time "Account confirmed. Welcome." notice; on failure show the
+  with the welcome toast (§4a); on failure show the
   `signup_link_invalid` message with links to Sign in and Create account.
 - Admin → Invitations colleague message becomes "Sign in at {origin} with the
   email address this message was sent to — with Google, or by creating an

@@ -27,7 +27,8 @@
 - Login page shows exactly two tabs: **Sign in** + **Create account** when `signup=true`, **Sign in** + **Request access** when `signup=false`.
 - Create-account hint copy: "Invited? You'll get an email to confirm. Not invited yet? An administrator will review your request."
 - Check-your-email copy: "If {email} can join this portal, we've sent it a link to confirm your account. Otherwise an administrator will review your request."
-- Success notice copy: "Account confirmed. Welcome."
+- Welcome toast: title "Welcome to GHSCI", description "Your account is ready. You're signed in as {email}."
+- Confirmation email wording: exactly spec §4a (subject, heading, body, button, expiry, fallback, ignore line, footer).
 
 ## Review Focus
 
@@ -71,9 +72,9 @@
 - Produces:
   - `Invitation.purpose` accepts `"signup_confirmation"`.
   - `signup_confirm_url(settings: AuthSettings, raw: str) -> str` → `{prefix}/signup/confirm#token={raw}` (same prefix rule as `invite_url`; export in `__all__`).
-  - `_render` for `signup_confirmation`: opening "Someone created a {public_name} account for this address.", action "To finish and sign in, open this link:", then the URL, expiry line as today, and closing "If this wasn't you, ignore this email: nothing happens." SMTP subject for this purpose: "Confirm your {public_name} account".
+  - For `signup_confirmation` the SMTP message is **multipart/alternative**: plain-text part + HTML part (`message.add_alternative(html, subtype="html")`), wording exactly spec §4a, `{public_name}` where the spec says GHSCI, `{host}` from `public_base_url`. HTML: inline styles, one table-free centred block, a button-styled `<a>`, **no `<img>`, no external CSS/fonts/URLs other than the confirm link**; all interpolated values `html.escape`d. Subject "Confirm your email address for {public_name}". Expiry stated as "24 hours", not a timestamp. Other purposes unchanged (plain text).
 
-- [ ] **Step 1: Failing tests** — `test_signup_confirm_url_uses_fragment`, `test_render_signup_confirmation_wording` (asserts the three sentences and the URL), `test_smtp_subject_for_signup_confirmation` (using the existing fake-SMTP seam in `test_mail.py`).
+- [ ] **Step 1: Failing tests** — `test_signup_confirm_url_uses_fragment`, `test_render_signup_confirmation_wording` (every §4a sentence in both parts, URL in both), `test_signup_html_has_no_remote_resources` (no `<img`, no `src=`, exactly one `http` URL = the confirm link), `test_signup_html_escapes_email`, `test_invitation_mail_still_plain_text`, `test_smtp_subject_for_signup_confirmation` (using the existing fake-SMTP seam in `test_mail.py`).
 - [ ] **Step 2: Run** `.venv/bin/pytest tests/unit/auth/test_mail.py -v` → new tests FAIL.
 - [ ] **Step 3: Implement** in `mail.py`.
 - [ ] **Step 4: Run** → PASS.
@@ -128,7 +129,7 @@ Background mail task: builds `Invitation(email, signup_confirm_url(...), purpose
 - [ ] **Step 1: Failing tests**:
   - CreateAccountForm: renders Email, "Choose a password", "At least 15 characters.", Create account button and the hint copy; empty/invalid email or <15 chars → inline error, no request; 202 → Check-your-email panel with the email in the text; 400 → shows the server password problem.
   - Login page: `signup=true` → tabs "Sign in" and "Create account", no "Request access"; `signup=false` → "Sign in" and "Request access".
-  - Confirm page: **no fetch on mount** (assert fetch mock not called); button POSTs `{token}` read from `location.hash`; 200 → `toast.success("Account confirmed. Welcome.")` then `goto('/')`; 404 → `signup_link_invalid` copy with links to Sign in and Create account; missing token → same failure copy, button absent.
+  - Confirm page: **no fetch on mount** (assert fetch mock not called); button POSTs `{token}` read from `location.hash`; 200 → `toast.success("Welcome to GHSCI", {description: "Your account is ready. You're signed in as <email>."})` then `goto('/')`; 404 → `signup_link_invalid` copy with links to Sign in and Create account; missing token → same failure copy, button absent.
   - ApproveEmailsForm: message reads "Sign in at {origin} with the email address this message was sent to — with Google, or by creating an account with that address."
 - [ ] **Step 2: Run** `cd svelte && npx vitest run <those files>` → FAIL.
 - [ ] **Step 3: Implement** the form, the tab switch (state `panel: 'sign-in' | 'create-account' | 'request-access'`, second tab chosen by `providers.signup`), the confirm page (clear the hash from the URL after reading, as `/invite` does), the success notice as a `toast.success` (the app's existing sonner toast, as `svelte/src/lib/admin/issuedInvites.svelte.ts` uses) fired before `goto('/')`, messages.
