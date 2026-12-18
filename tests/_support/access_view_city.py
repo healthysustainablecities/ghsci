@@ -160,13 +160,20 @@ def access_city(tmp: Path, **seed: Any) -> Iterator[AccessCity]:
 
 
 def seed_access_city(
-    pb: Any, *, squares: int, columns: int, areas: int, distance: bool = True
+    pb: Any,
+    *,
+    squares: int,
+    columns: int,
+    areas: int,
+    distance: bool = True,
+    threshold_m: int = 500,
 ) -> tuple[str, dict[FeatureId, FeatureId], dict[FeatureId, float | None] | None]:
     """One region of ``squares`` squares in rows of ``columns``, ``areas`` areas of
     equal runs of squares, one sample point at each square's centre, and the
     published result sets of ``bar`` at the GHSCI method (``distance=False``: all
     but its walking distance). Returns the area file's id, each square's point and
-    its distance (``None`` without one)."""
+    its distance (``None`` without one). ``threshold_m``: the published grid
+    score's."""
     now = datetime.now(UTC)
     run = ingestion_run(pb)
     source = grid_source(pb)
@@ -288,7 +295,7 @@ def seed_access_city(
                 distance_set.id, status="succeeded", completed_at=datetime.now(UTC)
             )
         )
-    params = {"scoring": "binary", "threshold_m": 500, "slope": 5.0}
+    params = {"scoring": "binary", "threshold_m": threshold_m, "slope": 5.0}
     for slug, parameters in (
         (grid_access_slug(KEY), params),
         (access_share_slug(KEY), {}),

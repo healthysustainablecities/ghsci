@@ -123,20 +123,32 @@ def raster_files(artifact_root: Path, key: str) -> RasterFiles | None:
         )
         return files if files.value.is_file() else None
     if view := _VIEW_KEY.fullmatch(key):
-        files = RasterFiles(_view_path(artifact_root, view[1]))
-        return files if files.value.is_file() else None
+        path = _view_path(artifact_root, view[1])
+        # A view's file is named by the view, not by its layer digest: unchecked.
+        return _files(
+            artifact_root, _read_record(path.with_suffix(".json")), path, check=False
+        )
     if not _GRID_KEY.fullmatch(key):
         return None
     record = _read_record(_record_path(artifact_root, key))
-    if record is None:
+    value = None if record is None else _layer_path(artifact_root, record.value)
+    return _files(artifact_root, record, value, check=True)
+
+
+def _files(
+    artifact_root: Path, record: _Record | None, value: Path | None, *, check: bool
+) -> RasterFiles | None:
+    """What ``record`` draws, its values read from ``value``; ``None`` when a file is
+    not there. ``check``: the tile route checks each layer against its digest."""
+    if record is None or value is None:
         return None
     people = record.people and _layer_path(artifact_root, record.people)
     files = RasterFiles(
-        _layer_path(artifact_root, record.value),
+        value,
         rule=record.rule,
         scope=_mask_path(artifact_root, record.scope),
         people=people or None,
-        grid=record.grid,
+        grid=record.grid if check else None,
     )
     needed = filter(None, (files.value, files.scope, files.people))
     return files if all(path.is_file() for path in needed) else None
@@ -225,44 +237,68 @@ def view_raster_key(
     per_point: Path,
     published: bool = False,
     input_cache: RunScopedInputCache | None = None,
-) -> str:
+) -> str | None:
     """The key of the square raster of ``view`` of ``key`` (``square_values``, its
-    arguments), written on the grid's lattice beside the published
-    ``pct_access_500m_<key>_score`` raster, on its squares, unless it is there. Named
-    by the distances it reads and the view, so it is written once; the newest
-    ``VIEW_RASTERS_KEPT`` stay. Drawn ``nearest``."""
+    arguments), drawn as the published ``pct_access_500m_<key>_score`` raster is: on
+    the grid's lattice, its scope and its block rule (people-weighted for a
+    ``weighted_mean``). Written once, named by the grid, the distances it reads and
+    the view; the newest ``VIEW_RASTERS_KEPT`` stay. ``None`` with no grid, or no
+    population to weight by."""
     from ghsci.indicators.access_views import distance_set_ids, square_values
+    from ghsci.indicators.builtins.destinations import grid_access_slug
 
+    grid = _Grid.read(project_backend)
+    if grid is None:
+        return None
+    definition = project_backend.indicator_catalog.get(grid_access_slug(key))
     digest = tagged_digest(
         "access_view_raster",
         RASTER_FORMAT_VERSION,
+        grid.digest,
         distance_set_ids(project_backend, key, network_mode=network_mode),
         key,
         view.model_dump(),
         published,
     )
+    record = grid.record(
+        digest, block_rule(definition.unit, definition.aggregation_method)
+    )
+    if record is None:
+        return None
+    raster_key = f"view-{digest}"
     path = _view_path(artifact_root, digest)
-    try:
-        os.utime(path)  # read again: the newest to keep
-    except FileNotFoundError:
-        values = square_values(
-            project_backend,
-            key,
-            view,
-            network_mode=network_mode,
-            per_point=per_point,
-            published=published,
-            input_cache=input_cache,
+    if raster_files(artifact_root, raster_key) is not None:
+        try:
+            os.utime(path)  # read again: the newest to keep
+            return raster_key
+        except FileNotFoundError:  # pruned meanwhile: written again
+            pass
+    values = square_values(
+        project_backend,
+        key,
+        view,
+        network_mode=network_mode,
+        per_point=per_point,
+        published=published,
+        input_cache=input_cache,
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    project_backend.grid_layers.write_file(
+        path,
+        list(values),
+        np.array([math.nan if v is None else v for v in values.values()]),
+    )
+    mask = _mask_path(artifact_root, grid.scope)
+    if not mask.is_file():
+        write_mask_file(
+            mask,
+            *project_backend.grid_layers.mask(
+                reporting_scope_feature_ids(project_backend, GRID)
+            ),
         )
-        scope = reporting_scope_feature_ids(project_backend, GRID)
-        ids = [fid for fid in values if scope is None or fid in scope]
-        figures = [values[fid] for fid in ids]
-        path.parent.mkdir(parents=True, exist_ok=True)
-        project_backend.grid_layers.write_file(
-            path, ids, np.array([math.nan if v is None else v for v in figures])
-        )
-        _prune_views(path.parent)
-    return f"view-{digest}"
+    _write_record(path.with_suffix(".json"), record)
+    _prune_views(path.parent)
+    return raster_key
 
 
 def _prune_views(directory: Path) -> None:
@@ -277,6 +313,7 @@ def _prune_views(directory: Path) -> None:
     views = sorted(directory.glob("*.tif"), key=mtime, reverse=True)
     for path in views[VIEW_RASTERS_KEPT:]:
         path.unlink(missing_ok=True)
+        path.with_suffix(".json").unlink(missing_ok=True)
 
 
 def _write_record(path: Path, record: _Record) -> None:

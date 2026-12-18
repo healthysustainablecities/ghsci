@@ -208,7 +208,8 @@ async def get_access_view(
             )
         ]
         view = _request_view(published, threshold_m, scoring, slope, statistic)
-        if view.threshold_m % 50 or view.threshold_m > horizon:
+        # A client's threshold only: the published one is any per-slug override.
+        if threshold_m is not None and (threshold_m % 50 or threshold_m > horizon):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"the threshold must be a multiple of 50 m up to the search "

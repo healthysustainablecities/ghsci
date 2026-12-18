@@ -30,10 +30,15 @@ from ghsci.api import create_app
 from ghsci.indicators._metric_labels import BASIS_NOTES
 from ghsci.indicators.access_views import AccessView, square_values
 from ghsci.indicators.builtins.custom_areas import area_slug
-from ghsci.indicators.builtins.destinations import access_share_slug, distance_slug
+from ghsci.indicators.builtins.destinations import (
+    access_share_slug,
+    distance_slug,
+    grid_access_slug,
+)
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.orchestration import rasters
 from ghsci.settings.deployment import DeploymentConfig
+from ghsci.storage.interfaces.feature import block_rule
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support.access_view_city import KEY as SEEDED_KEY
 from tests._support.access_view_city import AccessCity, access_city
@@ -106,6 +111,9 @@ def city(
             (tmp / "data" / "artifacts" / str(record.id)).symlink_to(tmp / "artifacts")
             per_point = per_point_file(tmp)
             generation = per_point.parent
+            # The deployment's artifact root holds the grid layers, as in production.
+            [grid_dir] = (tmp / "backend" / "artifacts").glob("*/grid")
+            (tmp / "artifacts" / "grid").symlink_to(grid_dir)
             (generation.parent / phase_run_id).symlink_to(generation)
             publish_data_preparation(
                 plane,
@@ -361,7 +369,7 @@ def test_view_raster_matches_cell_values(city: City) -> None:
     body = _ok(city, "convenience", threshold_m=800)
     assert _ok(city, "convenience", unit=f"area:{city.file_id}")["raster_key"] is None
     files = rasters.raster_files(city.root, body["raster_key"])
-    assert files is not None and files.rule == "nearest"
+    assert files is not None and files.rule == "weighted"
     with rasterio.open(files.value) as src:
         value = src.read(1)
     index = city.project.grid_layers._need_index()
@@ -377,12 +385,7 @@ def test_view_raster_matches_cell_values(city: City) -> None:
         network_mode=city.network_mode,
         per_point=city.per_point,
     )
-    scope = reporting_scope_feature_ids(city.project, "grid_cell")
-    expected = {
-        fid: v
-        for fid, v in expected.items()
-        if v is not None and (scope is None or fid in scope)
-    }
+    expected = {fid: v for fid, v in expected.items() if v is not None}
     assert drawn and drawn == pytest.approx(expected, abs=1e-6)
     tilejson = city.client.get(
         f"/api/v1/projects/{city.project_id}/rasters/{body['raster_key']}.json"
@@ -401,3 +404,42 @@ def test_view_raster_is_reused_and_pruned(
     monkeypatch.setattr(rasters, "VIEW_RASTERS_KEPT", 3)
     keys = [_view_key(city, t) for t in (1000, 1050, 1100, 1150)]
     assert {p.stem for p in _views(city)} == {k.removeprefix("view-") for k in keys[1:]}
+
+
+def test_view_raster_blocks_like_the_published_map(city: City) -> None:
+    """At the published threshold the view's raster is the published one: the same
+    squares, scope, block rule and people, so it looks the same at every zoom."""
+    result_set = city.current[grid_access_slug("convenience")]
+    definition = city.project.indicator_catalog.get(result_set.indicator_slug)
+    rule = block_rule(definition.unit, definition.aggregation_method)
+    assert rule == "weighted"
+    rasters.publish_rasters(city.project, city.root)
+    [published_key] = rasters.grid_raster_keys(
+        city.project, [(result_set, rule)]
+    ).values()
+    published = rasters.raster_files(city.root, published_key)
+    view = rasters.raster_files(city.root, _ok(city, "convenience")["raster_key"])
+    assert published is not None and view is not None
+    assert (view.rule, view.people, view.scope) == (
+        published.rule,
+        published.people,
+        published.scope,
+    )
+    with rasterio.open(published.value) as a, rasterio.open(view.value) as b:
+        assert a.transform == b.transform and a.shape == b.shape
+        np.testing.assert_allclose(b.read(1), a.read(1), atol=1e-9, equal_nan=True)
+
+
+def test_published_threshold_off_step_is_not_422(tmp_path: Path) -> None:
+    """A per-slug override off the 50 m step is the published view, never refused;
+    a client asking for it by name is."""
+    with access_city(
+        tmp_path, squares=200, columns=20, areas=2, threshold_m=525
+    ) as city:
+        url = f"/api/v1/projects/{city.project_id}/access/{SEEDED_KEY}/view"
+        response = city.client.get(url)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["published"]["threshold_m"] == 525
+        assert body["exploratory"] is False
+        assert city.client.get(url, params={"threshold_m": 525}).status_code == 422
