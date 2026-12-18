@@ -380,6 +380,7 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
         RoutePolicy.PROJECT_READ,
     ),
     ("POST", "/api/v1/projects/{project_id}/workflow-runs", RoutePolicy.PROJECT_WRITE),
+    ("GET", "/api/v1/projects/{project_id}/workflow-runs", RoutePolicy.PROJECT_READ),
     ("GET", "/api/v1/projects/{project_id}/workflow-state", RoutePolicy.PROJECT_READ),
     ("POST", "/api/v1/regions/place/resolve", RoutePolicy.AUTHENTICATED),
     ("POST", "/api/v1/regions/place/search", RoutePolicy.AUTHENTICATED),

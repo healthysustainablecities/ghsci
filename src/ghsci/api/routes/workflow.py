@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Request, Response, status
+from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from ghsci._hashing import canonical_json
@@ -359,6 +359,53 @@ async def get_project_workflow_state(
     # most frequent request, and as a bare sync handler it competed for the
     # shared threadpool the gate exists to protect.
     return await gate.run(read, label="workflow:project-state")
+
+
+class WorkflowRunListResponse(BaseModel):
+    """A project's run history, newest first."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[WorkflowStateResponse]
+
+
+@router.get("/{project_id}/workflow-runs", response_model=WorkflowRunListResponse)
+async def list_project_workflow_runs(
+    project_id: str,
+    request: Request,
+    gate: DbGateDep,
+    limit: int = Query(20, ge=1, le=100),
+) -> WorkflowRunListResponse:
+    """The project's workflows, newest first, each as its summary poll shows it.
+
+    Task counts per phase, no task rows: a client opens one run's rows through
+    ``GET /workflow-runs/{id}``, the same as for the current run.
+    """
+
+    def read() -> WorkflowRunListResponse:
+        project_pid = ProjectId(UUID(project_id))
+        plane = get_control_plane(request)
+        plane.project_config.get_project(project_pid)
+        registry = request.app.state.phase_registry
+        engine = getattr(request.app.state, "workflow_engine", None)
+        lifecycle = get_backend(request).project_lifecycle
+        return WorkflowRunListResponse(
+            items=[
+                _workflow_state_response(
+                    workflow=workflow,
+                    plane=plane,
+                    registry=registry,
+                    engine=engine,
+                    include_tasks=False,
+                    lifecycle=lifecycle,
+                )
+                for workflow in plane.workflow.list_workflows(
+                    project_id, "", limit=limit
+                )
+            ]
+        )
+
+    return await gate.run(read, label="workflow:run-history")
 
 
 @router.post(

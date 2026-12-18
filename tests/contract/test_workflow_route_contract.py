@@ -255,6 +255,33 @@ def test_project_state_reattaches_to_the_active_workflow(
     assert state.json()["workflow_run_id"] == created["workflow_run_id"]
 
 
+def test_run_history_lists_every_run_newest_first(
+    app: FastAPI, client: TestClient, project: str
+) -> None:
+    first = _post(client, project).json()
+    # The fake launcher runs nothing, so end the first run by hand.
+    app.state.control_plane.workflow.set_workflow_status(
+        first["workflow_run_id"], status="failed", completed_at=datetime.now(UTC)
+    )
+    second = _post(client, project).json()
+
+    history = client.get(f"/api/v1/projects/{project}/workflow-runs")
+    one = client.get(f"/api/v1/projects/{project}/workflow-runs", params={"limit": 1})
+
+    assert history.status_code == 200
+    items = history.json()["items"]
+    assert [i["workflow_run_id"] for i in items] == [
+        second["workflow_run_id"],
+        first["workflow_run_id"],
+    ]
+    # The newest row is the same answer the summary poll gives.
+    summary = client.get(f"/api/v1/projects/{project}/workflow-state").json()
+    assert items[0]["workflow_run_id"] == summary["workflow_run_id"]
+    assert [i["workflow_run_id"] for i in one.json()["items"]] == [
+        second["workflow_run_id"]
+    ]
+
+
 def test_workflow_pins_and_mirrors_one_immutable_snapshot(
     app: FastAPI, client: TestClient, project: str
 ) -> None:
