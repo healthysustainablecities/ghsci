@@ -8,6 +8,7 @@
 	import { api } from '#lib/api/client.js';
 	import { oauthFailureMessage } from '#lib/auth/oauthErrors.js';
 	import ProviderButtons from '#lib/components/auth/ProviderButtons.svelte';
+	import CreateAccountForm from '#lib/components/auth/CreateAccountForm.svelte';
 	import RequestAccessForm from '#lib/components/auth/RequestAccessForm.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
@@ -35,14 +36,25 @@
 
 	// The landing page has two jobs: sign in the people who have an account, and
 	// tell everybody else what this is and how to get one. `panel` is which of
-	// the two the visitor is looking at.
-	let panel = $state<'sign-in' | 'request-access'>('sign-in');
+	// the two the visitor is looking at. The second tab's CONTENT follows
+	// `signup` at render time, so a click before /providers answers still
+	// lands on the right form.
+	let panel = $state<'sign-in' | 'other'>('sign-in');
+	// Mail works → the second tab is Create account; otherwise Request access.
+	// A failed lookup behaves as signup=false.
+	let signup = $state(false);
 
 	// Arriving already mid-challenge — e.g. straight from accepting an invite,
 	// which leaves a pending_mfa session in the cookie jar. Skip the password
 	// step rather than making the user retype what they just set.
 	onMount(() => {
 		if (authStore.phase === 'pending_mfa') void beginTotp();
+		void api.GET('/api/v1/auth/providers').then(({ data }) => {
+			signup = data?.signup === true;
+			if (signup && page.url.searchParams.get('tab') === 'create-account') {
+				panel = 'other';
+			}
+		});
 	});
 
 	// Arriving from a FAILED OAuth callback. The server redirects here with a
@@ -153,12 +165,12 @@
 				</button>
 				<button
 					type="button"
-					class={panel === 'request-access'
+					class={panel !== 'sign-in'
 						? 'bg-background rounded-md py-1.5 font-medium shadow-sm'
 						: 'text-muted-foreground hover:text-foreground rounded-md py-1.5'}
-					onclick={() => (panel = 'request-access')}
+					onclick={() => (panel = 'other')}
 				>
-					Request access
+					{signup ? 'Create account' : 'Request access'}
 				</button>
 			</div>
 		{/if}
@@ -178,8 +190,12 @@
 			{/if}
 		{/if}
 
-		{#if step === 'password' && panel === 'request-access'}
-			<RequestAccessForm />
+		{#if step === 'password' && panel === 'other'}
+			{#if signup}
+				<CreateAccountForm />
+			{:else}
+				<RequestAccessForm />
+			{/if}
 		{:else if step === 'password'}
 			<ProviderButtons next={nextTarget()} divider={{ label: 'or' }} />
 			<form class="space-y-4" onsubmit={submitPassword}>

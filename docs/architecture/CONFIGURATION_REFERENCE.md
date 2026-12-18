@@ -1097,6 +1097,9 @@ chose. See `21_MULTI_USER.md` for the design these implement.
 | `GHSCI_AUTH__ACCESS_REQUEST_MAX_PENDING` | `auth.access_request_max_pending` — queue capacity; over it, submissions are accepted and dropped rather than answered differently |
 | `GHSCI_AUTH__ACCESS_REQUEST_MAX_PER_IP_PER_HOUR` | `auth.access_request_max_per_ip_per_hour` |
 | `GHSCI_AUTH__ACCESS_REQUEST_MAX_PER_HOUR` | `auth.access_request_max_per_hour` — the global counter, which is the one that matters under a botnet: per-IP alone is defeated by using more IPs |
+| `GHSCI_AUTH__SIGNUP_MAX_PER_IP_PER_HOUR` | `auth.signup_max_per_ip_per_hour` — Create account requests per client IP per hour (20), counted for every address alike (a weak-password 400 is not counted); the deployment-wide ceiling is `auth.access_request_max_per_hour`, shared with Request access. An unknown address typed into Create account becomes an access request, so one IP can file up to this many an hour that way |
+| `GHSCI_AUTH__SIGNUP_MAX_PER_ADDRESS_PER_HOUR` | `auth.signup_max_per_address_per_hour` — confirmation emails Create account sends one address per hour from one client IP (3); past it the same 202 and no mail. Create account needs `mail.mode=smtp` and `auth.public_base_url` |
+| `GHSCI_AUTH__SIGNUP_MAX_PER_ADDRESS_ALL_SOURCES_PER_HOUR` | `auth.signup_max_per_address_all_sources_per_hour` — confirmation emails Create account sends one address per hour from every client together (20), the ceiling on flooding one mailbox; past it the same 202 and no mail |
 | `GHSCI_AUTH__ACCESS_REQUEST_RETENTION_DAYS` | `auth.access_request_retention_days` — handled rows only; pending ones are the queue, not litter |
 | `GHSCI_AUTH__DATA_EXPORT_MAX_PER_ACCOUNT_PER_HOUR` | `auth.data_export_max_per_account_per_hour` — how often one account may download its own data |
 | `GHSCI_AUTH__DATA_EXPORT_MAX_PER_HOUR` | `auth.data_export_max_per_hour` — the global counter for the same |

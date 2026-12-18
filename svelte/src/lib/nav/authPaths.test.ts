@@ -32,4 +32,10 @@ describe('auth routes', () => {
 		expect(isAuthPath('/privacy')).toBe(true);
 		expect(isAuthPath('/privacypolicy')).toBe(false);
 	});
+
+	test('the sign-up confirmation is reachable signed out', () => {
+		// Its token rides in the fragment: a redirect to /login would lose it.
+		expect(isAuthPath('/signup/confirm')).toBe(true);
+		expect(isAuthPath('/signups')).toBe(false);
+	});
 });

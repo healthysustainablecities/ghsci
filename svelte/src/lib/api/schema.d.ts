@@ -307,6 +307,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/signup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Signup
+         * @description PUBLIC. Create an account with an email and a password (§4.5).
+         *
+         *     **Always the same 202**, except a weak password (400, checked before
+         *     anything is counted or looked up). The handler only counts the request,
+         *     hashes the password and schedules the rest; a background task then looks
+         *     the address up: one with a live member approval and no account is mailed
+         *     a confirmation link, any other unknown address becomes an ordinary access
+         *     request, and an existing account gets nothing. So neither the response
+         *     nor its timing depends on the address.
+         */
+        post: operations["signup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/signup/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Signup
+         * @description PUBLIC. Turn a confirmation link into a member account and a session,
+         *     in one transaction (§4.5). The password chosen at sign-up must match; a
+         *     wrong one does not use up the link, and is limited per link. Every refusal
+         *     is ``signup_link_invalid``.
+         */
+        post: operations["confirm_signup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/tokens": {
         parameters: {
             query?: never;
@@ -5080,6 +5131,11 @@ export interface components {
         ProvidersResponse: {
             /** Providers */
             providers: string[];
+            /**
+             * Signup
+             * @default false
+             */
+            signup: boolean;
         };
         /**
          * PublishedGrain
@@ -5456,6 +5512,28 @@ export interface components {
             start: string;
             /** End */
             end: string;
+        };
+        /**
+         * SignupBody
+         * @description Create account: an address and the password it will sign in with.
+         */
+        SignupBody: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            /** Password */
+            password: string;
+            /** Company */
+            company?: string | null;
+        };
+        /** SignupConfirmBody */
+        SignupConfirmBody: {
+            /** Token */
+            token: string;
+            /** Password */
+            password: string;
         };
         /** SkippedArea */
         SkippedArea: {
@@ -6987,6 +7065,72 @@ export interface operations {
                     "application/json": {
                         [key: string]: string;
                     };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    signup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignupBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    confirm_signup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignupConfirmBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ghsci__api__routes__auth__UserOut"];
                 };
             };
             400: components["responses"]["BadRequest"];

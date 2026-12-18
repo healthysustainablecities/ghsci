@@ -46,7 +46,7 @@
 	let copied = $state(false);
 
 	const message = $derived(
-		`Sign in at ${location.origin} with the email address this message was sent to.`
+		`Sign in at ${location.origin} with the email address this message was sent to — with Google, or by creating an account with that address.`
 	);
 	const summary = $derived.by(() => {
 		const counts: Record<string, number> = {};
