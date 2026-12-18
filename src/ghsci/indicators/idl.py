@@ -84,12 +84,16 @@ class FeatureInput(_InputCommon):
     """
     attribute_keys: tuple[str, ...] = ()
     """Attributes a ``"points"`` projection carries, as JSON value text."""
-    aggregation: Literal["count"] | None = None
-    """Database-side aggregation for direct containment groups.
+    aggregation: Literal["count", "parent"] | None = None
+    """Database-side aggregation for direct containment groups; both require
+    ``grouped_by``.
 
-    ``"count"`` requires ``grouped_by`` and resolves to
-    ``dict[parent_feature_id, int]``.  It exists for kernels that need only the
-    number of children, avoiding a full child-row and relationship materialisation.
+    ``"count"`` resolves to ``dict[parent_feature_id, int]``: for kernels that need
+    only the number of children, avoiding a full child-row and relationship
+    materialisation. ``"parent"`` resolves to ``dict[child_feature_id,
+    parent_feature_id]``, each child's stored containment edge (the lowest parent
+    if it has several; a child without one is absent): for kernels that group
+    children they read in another projection.
     """
 
     @model_validator(mode="after")

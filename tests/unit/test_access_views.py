@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from pydantic import ValidationError
 
@@ -16,13 +20,13 @@ from ghsci.indicators.access_views import (
     _as_stored,
     aggregate_view,
     cell_values,
-    read_point_cells,
+    read_points,
 )
 from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.builtins.grid_accessibility import GridAccessibilityParams
 from ghsci.indicators.methodology import resolve_methodology
-from ghsci.storage.interfaces.feature import PointFeatures
-from tests.unit.test_grid_access_scores import CELL_A, CELL_B, CELL_EMPTY, INF, _run
+from ghsci.storage.errors import PreconditionFailedError
+from tests.unit.test_grid_access_scores import INF, _run, containment
 
 pytestmark = pytest.mark.unit
 
@@ -35,7 +39,7 @@ METHODOLOGIES = ["legacy_v0", "legacy_v4_16"]
 
 def _one_per_cell(cells: list[str]) -> PointCells:
     """One sample point in each of ``cells``."""
-    return PointCells(cells, cells, np.arange(len(cells)))  # type: ignore[arg-type]
+    return PointCells(cells, np.arange(len(cells)))  # type: ignore[arg-type]
 
 
 def _distances(values: Any) -> Any:
@@ -111,44 +115,38 @@ def _cells(*points_per_cell: int) -> PointCells:
     last point in no square."""
     covering = [c for c, n in enumerate(points_per_cell) for _ in range(n)] + [-1]
     cells = [f"c{c}" for c in range(len(points_per_cell))]
-    ids = [f"p{i}" for i in range(len(covering))]
-    return PointCells(ids, cells, np.array(covering))  # type: ignore[arg-type]
+    return PointCells(cells, np.array(covering))  # type: ignore[arg-type]
 
 
-def _backend(
-    ids: list[str], points_xy: list[tuple[float, float]], cells: list[Any]
+def _per_point(
+    path: Path, ids: list[Any], cells: dict[Any, Any], distances: list[float]
 ) -> Any:
-    """A project backend holding these sample points (in EPSG:4326, the network's
-    CRS here), squares and the network sentinel naming that CRS."""
-    points = PointFeatures(
-        ids=ids,  # type: ignore[arg-type]
-        ingestion_run_ids=[],
-        x=np.array([x for x, _ in points_xy]),
-        y=np.array([y for _, y in points_xy]),
-        attributes={},
-    )
-    sentinel = SimpleNamespace(
-        type_slug="network", attributes_json={"target_crs": "EPSG:4326"}
-    )
-    return SimpleNamespace(
-        feature=SimpleNamespace(
-            list_current_point_features=lambda **_: points,
-            list_current_spatial_features=lambda **_: cells,
-            list_current_features=lambda **_: [sentinel],
-        )
-    )
+    """A per-point file as the snapshot writes it: ``feature_id``, ``grid_id`` (the
+    stored containment edge) and the distance column, its result set's id in the
+    schema metadata. Returns that result set."""
+    result_set = SimpleNamespace(id=uuid4())
+    table = pa.table(
+        {
+            "feature_id": [str(i) for i in ids],
+            "grid_id": [str(cells[i]) if i in cells else None for i in ids],
+            "sp_distance_convenience_m": [None if d == INF else d for d in distances],
+        }
+    ).replace_schema_metadata({"sp_distance_convenience_m": str(result_set.id)})
+    pq.write_table(table, path)
+    return result_set
 
 
 @pytest.mark.parametrize("methodology", METHODOLOGIES)
 def test_published_view_reproduces_stored_figure(
-    monkeypatch: pytest.MonkeyPatch, methodology: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, methodology: str
 ) -> None:
     """At the stored parameters, each square is the grid score's own figure: the
-    kernel run on a hand-built extract, then the view over the same points, read
-    into their squares by ``read_point_cells``. (The city and area figures are the
-    existing kernels over these squares: ``test_access_view_exactness``.)"""
+    kernel run on a hand-built extract, then the view over the same points read
+    back from a per-point file by ``read_points``, both grouping by the stored
+    containment edge. (The city and area figures are the existing kernels over these
+    squares: ``test_access_view_exactness``.)"""
     points_xy = [(0.2, 0.5), (0.4, 0.5), (1.2, 0.5), (1.5, 0.5), (1.8, 0.5), (9, 9)]
-    ids = [f"p{i}" for i in range(len(points_xy))]
+    ids = [uuid4() for _ in points_xy]
     policy = resolve_methodology(methodology)
     reached = [500.0, 380.0, 450.0, 700.0, 120.0, 0.0]
     for distances, params in (
@@ -161,7 +159,17 @@ def test_published_view_reproduces_stored_figure(
         ([INF] * 6, GridAccessibilityParams()),
     ):
         stored = _run(
-            monkeypatch, distances, policy=policy, params=params, points_xy=points_xy
+            monkeypatch,
+            distances,
+            policy=policy,
+            params=params,
+            points_xy=points_xy,
+            ids=ids,
+        )
+        path = tmp_path / "points.parquet"
+        result_set = _per_point(path, ids, containment(ids, points_xy), distances)
+        point_cells, [point_distances] = read_points(
+            path, {"sp_distance_convenience_m": result_set}
         )
         view = AccessView(
             threshold_m=params.threshold_m,
@@ -172,12 +180,22 @@ def test_published_view_reproduces_stored_figure(
         values = cell_values(
             view,
             [Source(params, 2000.0)],
-            [_distances([None if d == INF else d for d in distances])],
-            read_point_cells(_backend(ids, points_xy, [CELL_A, CELL_B, CELL_EMPTY])),
+            [point_distances],
+            point_cells,
             published=True,
             absent_category_score=policy.absent_category_score,
         )
         assert values == {fid: row.value for fid, row in stored.items()}
+
+
+def test_a_per_point_file_of_another_result_set_is_refused(tmp_path: Path) -> None:
+    """An analysis run rewrites the file in place: a view must not read distances
+    of a result set other than the published one."""
+    path = tmp_path / "points.parquet"
+    ids = [uuid4()]
+    _per_point(path, ids, {}, [100.0])
+    with pytest.raises(PreconditionFailedError, match="current"):
+        read_points(path, {"sp_distance_convenience_m": SimpleNamespace(id=uuid4())})
 
 
 @pytest.mark.parametrize("methodology", METHODOLOGIES)

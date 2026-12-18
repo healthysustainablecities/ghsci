@@ -53,6 +53,26 @@ CELL_A, CELL_B, CELL_EMPTY = (
 POINTS = [(0.2, 0.5), (0.4, 0.5), (1.2, 0.5), (1.5, 0.5), (1.8, 0.5), (9.0, 9.0)]
 
 
+def containment(ids: list[Any], points_xy: list[tuple[float, float]]) -> dict[Any, Any]:
+    """Each point's stored containment edge, as the sample-point loader writes it:
+    the first of cells A, B, C covering it."""
+    return {
+        point: cell.id
+        for point, xy in zip(ids, points_xy, strict=True)
+        for cell in [
+            next(
+                (
+                    c
+                    for c in (CELL_A, CELL_B, CELL_EMPTY)
+                    if shapely.from_wkb(c.geometry_wkb_hex).covers(shapely.Point(xy))
+                ),
+                None,
+            )
+        ]
+        if cell is not None
+    }
+
+
 def _run(
     monkeypatch: pytest.MonkeyPatch,
     distances: list[float],
@@ -62,10 +82,11 @@ def _run(
     params: GridAccessibilityParams | None = None,
     endpoints: dict[int, tuple[int, int, float, float]] | None = None,
     points_xy: list[tuple[float, float]] = POINTS,
+    ids: list[Any] | None = None,
 ) -> dict[Any, Any]:
     """The rows of the kernel for sample points ``points_xy`` whose snapped nodes are at ``distances``."""
     n = len(points_xy)
-    ids = [uuid4() for _ in range(n)]
+    ids = ids or [uuid4() for _ in range(n)]
     n1, n2 = np.full(n, -1), np.full(n, -1)
     d1, d2 = np.zeros(n), np.zeros(n)
     has = np.zeros(n, dtype=bool)
@@ -107,6 +128,7 @@ def _run(
         {
             "grid_cells": [CELL_A, CELL_B, CELL_EMPTY],
             "sample_points": points,
+            "sample_point_cells": containment(ids, points_xy),
             "destinations": [],
         },
         params or GridAccessibilityParams(),

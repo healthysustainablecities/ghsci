@@ -6,9 +6,9 @@ a view scores it at the reader's threshold, averages it per square and aggregate
 to the city or to a custom-area file on request, never stored as an indicator. It
 calls the functions the published figures are made by: ``score_array`` scores each
 point as ``sp_access_<key>_score`` does, a square is the mean of its points' scores
-times 100 as ``pct_access_500m_<key>_score`` takes it (each point in the first square
-covering it, ``_covering_cell_index``), ``pt_any`` takes each point's better source
-before averaging as its kernel does, the city mean is
+times 100 as ``pct_access_500m_<key>_score`` takes it (``cell_means``, each point in
+the square its stored containment edge names: the file's ``grid_id``), ``pt_any``
+takes each point's better source before averaging as its kernel does, the city mean is
 ``grouped_population_weighted_mean`` over the resolver's members, people, shares and
 null rule (``InputResolver.population_weighting``), and the area means are the area
 kernel's own (``area_weighting_rules``, ``area_weighted_means``). So the published
@@ -30,6 +30,7 @@ from functools import partial
 from itertools import accumulate
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, Self
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -38,10 +39,8 @@ from ghsci.indicators._input_cache import RunScopedInputCache
 from ghsci.indicators._input_resolver import InputResolver
 from ghsci.indicators._result_writer import snap_to_bounds
 from ghsci.indicators._weights import validated_multiplier, validated_population_weight
-from ghsci.indicators.builtins._accessibility_config import _CURATED_CRS
 from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
 from ghsci.indicators.builtins._params import AccessScoreParams
-from ghsci.indicators.builtins._spatial_ops import network_crs
 from ghsci.indicators.builtins.access_scores import score_array
 from ghsci.indicators.builtins.custom_areas import (
     area_slug,
@@ -54,7 +53,7 @@ from ghsci.indicators.builtins.destinations import (
     grid_access_slug,
     score_slug,
 )
-from ghsci.indicators.builtins.grid_accessibility import _covering_cell_index
+from ghsci.indicators.builtins.grid_accessibility import cell_means
 from ghsci.indicators.idl import IndicatorResultInput
 from ghsci.indicators.methodology import (
     DEFAULT_METHODOLOGY,
@@ -62,7 +61,6 @@ from ghsci.indicators.methodology import (
     resolve_methodology,
 )
 from ghsci.indicators.registry import indicator_registry
-from ghsci.spatial.geo import reproject_many
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import FeatureId
 from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
@@ -122,16 +120,11 @@ class Source:
 
 @dataclass(frozen=True)
 class PointCells:
-    """The sample points in the order the grid score reads them, and the square
-    each falls in."""
+    """The squares the sample points fall in, by their stored containment edges."""
 
-    ids: Sequence[str]
-    """Each point's feature id, as the per-point file keys it."""
     cells: Sequence[FeatureId]
-    """The squares, in the order the grid score reads them."""
     covering: Any
-    """Per point, the index in ``cells`` of the first square covering it
-    (``_covering_cell_index``), ``-1`` outside every square."""
+    """Per point, its square's index in ``cells``, ``-1`` for a point in none."""
 
 
 def cell_values(
@@ -144,10 +137,10 @@ def cell_values(
     absent_category_score: Literal["zero", "nan"] = "zero",
 ) -> dict[FeatureId, float | None]:
     """Each square's value under ``view``, over the squares holding a sample point:
-    for ``share_within`` the mean of its points' scores times 100, as
-    ``pct_access_500m_<key>_score``; for ``median_distance`` its points' median
-    nearest distance (``None`` where none is reached). ``point_distances`` are each
-    source's distances, aligned with ``point_cells.ids`` (NaN: none in reach).
+    for ``share_within`` the grid score's own ``cell_means`` of its points' scores;
+    for ``median_distance`` its points' median nearest distance (``None`` where none
+    is reached). ``point_distances`` are each source's distances, aligned with
+    ``point_cells.covering`` (NaN: none in reach).
 
     Each point takes the better of ``sources`` before the mean, as
     ``sp_access_pt_any_score`` does. Under ``absent_category_score="nan"`` a source
@@ -160,18 +153,20 @@ def cell_values(
     (``published_view``)."""
     import numpy as np
 
-    covering = point_cells.covering
+    covering, cells = point_cells.covering, point_cells.cells
     inside = covering >= 0
-    in_cell = covering[inside]
-    counts = np.bincount(in_cell, minlength=len(point_cells.cells))
-    held = np.flatnonzero(counts).tolist()
     if view.statistic == "median_distance":
+        in_cell = covering[inside]
+        counts = np.bincount(in_cell, minlength=len(cells))
         nearest = np.full(len(covering), np.inf)
         for d in point_distances:
             nearest = np.fmin(nearest, np.where(np.isfinite(d), d, np.inf))
         order = np.argsort(in_cell, kind="stable")
         groups = np.split(nearest[inside][order], np.cumsum(counts)[:-1])
-        medians = {point_cells.cells[p]: float(np.median(groups[p])) for p in held}
+        medians = {
+            cells[p]: float(np.median(groups[p]))
+            for p in np.flatnonzero(counts).tolist()
+        }
         return {fid: m if math.isfinite(m) else None for fid, m in medians.items()}
     best = None
     for source, d in zip(sources, point_distances, strict=True):
@@ -183,12 +178,15 @@ def cell_values(
             continue
         scores = score_array(d, source.params if published else view.score_params())
         best = scores if best is None else np.where(scores > best, scores, best)
-    if best is None:
-        if len(sources) > 1:
-            return {}
-        return dict.fromkeys((point_cells.cells[p] for p in held), None)
-    sums = np.bincount(in_cell, weights=best[inside], minlength=len(counts))
-    return {point_cells.cells[p]: float(sums[p] / counts[p] * 100.0) for p in held}
+    if best is None and len(sources) > 1:
+        return {}
+    means, _ = cell_means(
+        np.zeros(len(covering)) if best is None else best,
+        covering,
+        len(cells),
+        absent=best is None,
+    )
+    return {cells[p]: value for p, value in means.items()}
 
 
 def _array(values: Sequence[float | None]) -> Any:
@@ -344,58 +342,37 @@ def _source_keys(key: str, sets: Mapping[str, IndicatorResultSetRow]) -> list[st
     ]
 
 
-def read_point_cells(project_backend: Any) -> PointCells:
-    """The sample points and the square each falls in, as the grid score assigns
-    them: reprojected from the network's CRS, where they are stored, and placed by
-    ``_covering_cell_index`` among the squares in the order the grid score reads
-    them."""
+def read_points(
+    per_point: Path, result_sets: Mapping[str, IndicatorResultSetRow]
+) -> tuple[PointCells, list[Any]]:
+    """The sample points' squares (the file's ``grid_id``: their stored containment
+    edges) and, per slug of ``result_sets``, their values (NaN where none), from the
+    published per-point file. 409 unless the file holds each slug for that very
+    result set: an analysis run rewrites the file in place."""
     import numpy as np
-    import shapely
-
-    features = project_backend.feature
-    points = features.list_current_point_features(feature_type_slug="sample_point")
-    cells = [
-        cell
-        for cell in features.list_current_spatial_features(
-            feature_type_slug="grid_cell"
-        )
-        if cell.type_slug == "grid_cell"
-    ]
-    crs = network_crs(
-        {"network": features.list_current_features(feature_type_slug="network")}
-    )
-    ids = [str(fid) for fid in points.ids]
-    if crs is None or not ids or not cells:
-        return PointCells(ids, [], np.full(len(ids), -1, dtype=np.int64))
-    covering = _covering_cell_index(
-        reproject_many(
-            shapely.points(points.x, points.y), src_crs=crs, dst_crs=_CURATED_CRS
-        ),
-        shapely.from_wkb([bytes.fromhex(c.geometry_wkb_hex) for c in cells]),
-    )
-    return PointCells(ids, [cell.id for cell in cells], covering)
-
-
-def read_point_distances(per_point: Path, slug: str, ids: Sequence[str]) -> Any:
-    """``slug``'s per-point values in the published per-point file, aligned with
-    ``ids`` (NaN where it has none)."""
-    import numpy as np
+    import pyarrow.compute as pc
     import pyarrow.parquet as pq
 
-    if slug not in pq.read_schema(per_point).names:
-        raise PreconditionFailedError(
-            f"the published per-point results hold no {slug!r}: run the analysis",
-            context={"indicator_slug": slug},
-        )
-    table = pq.read_table(per_point, columns=["feature_id", slug])
-    values = dict(
-        zip(table["feature_id"].to_pylist(), table[slug].to_pylist(), strict=True)
-    )
-    return np.array([values.get(i) for i in ids], dtype=np.float64)
+    held = pq.read_schema(per_point).metadata or {}
+    for slug, result_set in result_sets.items():
+        if held.get(slug.encode()) != str(result_set.id).encode():
+            raise PreconditionFailedError(
+                f"the published per-point results do not hold the current {slug!r}: "
+                "run the analysis",
+                context={"indicator_slug": slug},
+            )
+    table = pq.read_table(per_point, columns=["grid_id", *result_sets])
+    squares = pc.dictionary_encode(table["grid_id"]).combine_chunks()
+    covering = pc.fill_null(squares.indices, -1).to_numpy().astype(np.int64)
+    cells = [FeatureId(UUID(c)) for c in squares.dictionary.to_pylist()]
+    values = [
+        pc.fill_null(table[slug].cast("float64"), math.nan).to_numpy()
+        for slug in result_sets
+    ]
+    return PointCells(cells, covering), values
 
 
 def _measure(
-    backend: Any,
     sets: Mapping[str, IndicatorResultSetRow],
     key: str,
     per_point: Path,
@@ -405,19 +382,13 @@ def _measure(
     search horizon (the farther of its sources'). A source's parameters are the
     ones its published figure scored with: the grid score's, or for ``pt_any``
     each source's sample-point score's."""
-
-    def cached(memo: tuple[Any, ...], load: Any) -> Any:
-        return load() if input_cache is None else input_cache.get_or_load(memo, load)
-
-    point_cells: PointCells = cached(
-        ("access_view_point_cells", str(per_point)),
-        partial(read_point_cells, backend),
-    )
-    sources, distances = [], []
+    sources = []
+    distance_sets = {}
     for source_key in _source_keys(key, sets):
         slug = distance_slug(source_key)
         scored = grid_access_slug(key) if key != "pt_any" else score_slug(source_key)
         params = _published(sets, scored).parameters_json
+        distance_sets[slug] = _published(sets, slug)
         sources.append(
             Source(
                 params=AccessScoreParams(
@@ -425,15 +396,18 @@ def _measure(
                     threshold_m=params["threshold_m"],
                     slope=params["slope"],
                 ),
-                horizon=_horizon(_published(sets, slug)),
+                horizon=_horizon(distance_sets[slug]),
             )
         )
-        distances.append(
-            cached(
-                ("access_view_point_distances", str(per_point), slug),
-                partial(read_point_distances, per_point, slug, point_cells.ids),
-            )
-        )
+    load = partial(read_points, per_point, distance_sets)
+    memo = (
+        "access_view_points",
+        str(per_point),
+        tuple((slug, str(rs.id)) for slug, rs in distance_sets.items()),
+    )
+    point_cells, distances = (
+        load() if input_cache is None else input_cache.get_or_load(memo, load)
+    )
     return sources, distances, point_cells, max(s.horizon for s in sources)
 
 
@@ -467,7 +441,7 @@ def _cell_values(
     analyses (the worker's ``grid_cell_min_inside`` rule, by its own helper), and
     its search horizon."""
     sources, distances, point_cells, horizon = _measure(
-        backend, sets, key, per_point, input_cache
+        sets, key, per_point, input_cache
     )
     values = cell_values(
         view,
@@ -632,8 +606,7 @@ __all__ = [
     "cell_values",
     "methodology_of",
     "published_view",
-    "read_point_cells",
-    "read_point_distances",
+    "read_points",
     "region_view",
     "search_horizon",
 ]

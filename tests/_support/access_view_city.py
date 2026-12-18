@@ -76,6 +76,9 @@ class AccessCity:
                 phase_run_id,
                 self.points,
                 self.distances,
+                self.project.indicator_result.current_succeeded_sets_by_slug(
+                    network_mode=MODE
+                )[distance_slug(KEY)].id,
             )
         publish_data_preparation(
             self.plane,
@@ -91,8 +94,10 @@ def _write_per_point(
     generation: str,
     points: dict[FeatureId, FeatureId],
     distances: dict[FeatureId, float | None],
+    distance_set_id: Any,
 ) -> None:
-    """A generation snapshot of the per-point file alone."""
+    """A generation snapshot of the per-point file alone, naming the result set its
+    distances are as the snapshot writer does (schema metadata)."""
     directory = root / generation
     directory.mkdir(parents=True)
     pq.write_table(
@@ -102,7 +107,7 @@ def _write_per_point(
                 "grid_id": pa.array([str(c) for c in distances]),
                 distance_slug(KEY): pa.array(list(distances.values()), pa.float64()),
             }
-        ),
+        ).replace_schema_metadata({distance_slug(KEY): str(distance_set_id)}),
         directory / SAMPLE_POINT_RESULTS_NAME,
     )
     (directory / MANIFEST_NAME).write_text(

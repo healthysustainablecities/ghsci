@@ -11,16 +11,14 @@ destination preparation, and bounded multi-source shortest-path engine.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Self
 
-import shapely
 from pydantic import PositiveFloat, model_validator
 
 from ghsci._abort import raise_if_aborted
 from ghsci.indicators._metric_labels import MetricLabel, Topic
 from ghsci.indicators.builtins._accessibility_config import (
-    _CURATED_CRS,
     SAMPLE_POINT_KEYS,
 )
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
@@ -49,7 +47,6 @@ from ghsci.indicators.idl import (
     IndicatorResultInput,
     IndicatorResultRow,
 )
-from ghsci.spatial.geo import reproject_many
 from ghsci.storage.interfaces.feature import PointFeatures
 from ghsci.storage.interfaces.observation import QualityFlag
 
@@ -82,32 +79,40 @@ class GridAccessibilityParams(AccessScoreParams):
         return self
 
 
-def _covering_cell_index(points: Any, cell_geoms: Any) -> Any:
-    """For each point, the LOWEST index of a cell covering it, ``-1`` when
-    none does — the same contract (and STRtree prefilter + ``covers`` verify)
-    the sample-point loader's containment kernel uses."""
+def cell_means(
+    scores: Any, cell_index: Any, n_cells: int, *, absent: bool
+) -> tuple[dict[int, float | None], Any]:
+    """The grid access of each cell holding a sample point, and every cell's point
+    count: the mean of its points' ``scores`` times 100 (legacy's order: mean first,
+    then scale), ``None`` for each when ``absent`` (a category no point reaches under
+    ``absent_category_score="nan"``). ``cell_index`` is each point's cell position,
+    ``-1`` for a point in none. The one aggregation of the stored grid score and the
+    access views."""
     import numpy as np
 
-    out = np.full(len(points), -1, dtype=np.int64)
-    if len(cell_geoms) == 0 or len(points) == 0:
-        return out
-    tree = shapely.STRtree(cell_geoms)
-    # ``covered_by``, not ``within``: shapely applies the predicate as
-    # ``input.predicate(tree_geometry)``, and ``within`` excludes a point lying
-    # ON a cell boundary — the exact rejection that once dropped ~30 % of
-    # points at 30 m spacing (see the loader's containment kernel). Returns
-    # ``(input_indices, tree_indices)`` — points, then cells.
-    point_idx, cell_idx = tree.query(points, predicate="covered_by")
-    if point_idx.size == 0:
-        return out
-    # Lowest cell index wins for a point on a shared boundary, so a re-run
-    # resolves it identically regardless of tree ordering.
-    order = np.lexsort((cell_idx, point_idx))
-    points_sorted = point_idx[order]
-    cells_sorted = cell_idx[order]
-    first = np.concatenate([[True], points_sorted[1:] != points_sorted[:-1]])
-    out[points_sorted[first]] = cells_sorted[first]
-    return out
+    inside = cell_index >= 0
+    in_cell = cell_index[inside]
+    counts = np.bincount(in_cell, minlength=n_cells)
+    held = np.flatnonzero(counts).tolist()
+    if absent:
+        return dict.fromkeys(held), counts
+    sums = np.bincount(in_cell, weights=scores[inside], minlength=n_cells)
+    return {p: float(sums[p] / counts[p] * 100.0) for p in held}, counts
+
+
+def cell_positions(
+    point_ids: Any, parents: Mapping[Any, Any], cell_ids: Sequence[Any]
+) -> Any:
+    """Each point's position in ``cell_ids`` by its stored containment edge
+    (``parents``: point -> cell), ``-1`` for a point with none among them."""
+    import numpy as np
+
+    position = {cell: i for i, cell in enumerate(cell_ids)}
+    return np.fromiter(
+        (position.get(parents.get(p), -1) for p in point_ids),
+        dtype=np.int64,
+        count=len(point_ids),
+    )
 
 
 def _sample_point_rows(
@@ -123,7 +128,8 @@ def _sample_point_rows(
     the same destination field, the same two-node distance and the same
     :func:`score_array`, so a cell's value is the mean of the stored
     ``sp_access_<key>_score`` of its points, not a second measurement. A point belongs
-    to the first cell that covers it, as the sample-point loader assigns it. The mean is
+    to the cell its stored containment edge names (``sample_point_cells``), the one rule
+    the ``pt_any`` grid score and the access views group by too. The mean is
     taken first and scaled after (``mean * 100``: legacy's order, which differs from
     summing 100s in the last bit).
 
@@ -137,10 +143,8 @@ def _sample_point_rows(
     sample_points = inputs.get("sample_points")
     if prep is None or not cells or not isinstance(sample_points, PointFeatures):
         return
-    points = shapely.points(sample_points.x, sample_points.y)
-    covering = _covering_cell_index(
-        reproject_many(points, src_crs=prep.net_crs, dst_crs=_CURATED_CRS),
-        shapely.from_wkb([bytes.fromhex(c.geometry_wkb_hex) for c in cells]),
+    covering = cell_positions(
+        sample_points.ids, inputs.get("sample_point_cells") or {}, [c.id for c in cells]
     )
     if list(prep.samples.ids) != list(sample_points.ids):
         raise ValueError("the routing prep and the sample points disagree on the order")
@@ -162,53 +166,48 @@ def _sample_point_rows(
     distance = (
         _sample_distances(field.distances, prep.samples, two_node=True)
         if field.found
-        else np.full(len(points), np.inf)
+        else np.full(len(sample_points.ids), np.inf)
     )
-    in_cell = covering[inside]
-    n_cells = len(cells)
-    counts = np.bincount(in_cell, minlength=n_cells)
     absent = ctx.methodology.absent_category_score == "nan" and not bool(
         np.isfinite(distance[inside]).any()
     )
-    if absent:
-        for position in np.flatnonzero(counts).tolist():
-            if position % 4096 == 0:
-                raise_if_aborted()
-            yield IndicatorResultRow(
-                feature_id=cells[position].id,
-                value=None,
-                quality_flag="null",
-                lineage_json={
-                    "reason": (
-                        "category_unreachable_everywhere"
-                        if field.found
-                        else "no_destination_in_aoi"
-                    ),
-                    "origin_support": "sample_point_scores",
-                },
-            )
-        return
-
-    sums = np.bincount(
-        in_cell, weights=score_array(distance, params)[inside], minlength=n_cells
+    means, counts = cell_means(
+        score_array(distance, params), covering, len(cells), absent=absent
     )
-    stats = field.stats
-    quality: QualityFlag = "low_coverage" if _entry_model_all_fallback(stats) else "ok"
-    lineage = {
-        "destination": dest.key,
-        "origin_support": "sample_point_scores",
-        "aggregation": "mean_of_sample_point_scores_times_100",
-        "max_distance_m": params.accessibility_distance_m,
-        **_entry_model_lineage(stats),
-    }
-    for i, position in enumerate(np.flatnonzero(counts).tolist()):
+    if absent:
+        lineage: dict[str, Any] = {
+            "reason": (
+                "category_unreachable_everywhere"
+                if field.found
+                else "no_destination_in_aoi"
+            ),
+            "origin_support": "sample_point_scores",
+        }
+    else:
+        lineage = {
+            "destination": dest.key,
+            "origin_support": "sample_point_scores",
+            "aggregation": "mean_of_sample_point_scores_times_100",
+            "max_distance_m": params.accessibility_distance_m,
+            **_entry_model_lineage(field.stats),
+        }
+    quality: QualityFlag = (
+        "null"
+        if absent
+        else "low_coverage"
+        if _entry_model_all_fallback(field.stats)
+        else "ok"
+    )
+    for i, (position, value) in enumerate(means.items()):
         if i % 4096 == 0:
             raise_if_aborted()
         yield IndicatorResultRow(
             feature_id=cells[position].id,
-            value=float(sums[position] / counts[position] * 100.0),
+            value=value,
             quality_flag=quality,
-            lineage_json={**lineage, "origins": int(counts[position])},
+            lineage_json=(
+                lineage if absent else {**lineage, "origins": int(counts[position])}
+            ),
         )
 
 
@@ -294,6 +293,13 @@ def _build_accessibility(
                     required=False,
                     projection="points",
                     attribute_keys=SAMPLE_POINT_KEYS,
+                ),
+                # Each point's square: its stored containment edge.
+                "sample_point_cells": FeatureInput(
+                    feature_type_slug="sample_point",
+                    grouped_by="grid_cell",
+                    aggregation="parent",
+                    required=False,
                 ),
             },
             parameters=GridAccessibilityParams,

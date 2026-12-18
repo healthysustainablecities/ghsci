@@ -127,6 +127,9 @@ class _RelationshipRepo:
     def count_current_children_by_parent(self, **_: Any) -> dict[Any, int]:
         return {}
 
+    def current_parent_by_child(self, **_: Any) -> dict[Any, Any]:
+        return {}
+
     def list_relationship_lineage_by_kind(self, **_: Any) -> list[Any]:
         return []
 
@@ -339,6 +342,10 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         "observation_values_pushdown": 71,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
+        # The grid access scores group their sample points by the stored
+        # containment edge, read as one child -> parent map (one per routed grid
+        # score): a new pushdown, nothing demoted.
+        "feature_parent_pushdown": 15,
     }, (
         "catalog input-resolution strategies changed. A demotion (a *_pushdown "
         "count falling, a *_rows_* count rising) is a silent performance "

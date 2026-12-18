@@ -167,7 +167,6 @@ async def get_access_view(
     # The points, squares, people and shares change only with a data preparation.
     generation = built[0].output.phase_run_id
     cache = _inputs(project_id, generation)
-    per_point = _per_point_file(request, project_id, generation)
     area_file = unit.removeprefix("area:") if unit != "region" else None
     slug = (
         access_share_slug(key)
@@ -176,6 +175,7 @@ async def get_access_view(
     )
 
     def _read() -> AccessViewResponse:
+        per_point = _per_point_file(request, project_id, generation)
         backend = open_project_backend_or_404(request, project_id)
         sets = backend.indicator_result.current_succeeded_sets_by_slug(
             network_mode=network_mode

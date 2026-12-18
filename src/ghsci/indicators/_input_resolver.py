@@ -544,6 +544,8 @@ class InputResolver:
             return _ResolvedInput(
                 data=rows, database_digests=digests, strategy=strategy
             )
+        if input_obj.aggregation == "parent":
+            return self._feature_parents(spec, alias, input_obj, scenario_id)
         if input_obj.aggregation == "count":
             assert input_obj.grouped_by is not None
             self._validate_direct_grouping(
@@ -589,6 +591,58 @@ class InputResolver:
             upstream_rs=None,
             scenario_id=scenario_id,
             kind="feature",
+        )
+
+    def _feature_parents(
+        self,
+        spec: IndicatorSpec,
+        alias: str,
+        input_obj: FeatureInput,
+        scenario_id: ScenarioId | None,
+    ) -> _ResolvedInput:
+        """``dict[child, parent]``: each child's containment edge to its parent of
+        ``grouped_by``. The baseline reads the same predicate the count pushdown
+        does (``current_parent_by_child``); a scenario intersects its overlaid
+        children with its overlaid edges, as ``_scenario_feature_counts`` does."""
+        child, parent = input_obj.feature_type_slug, input_obj.grouped_by
+        assert parent is not None
+        self._validate_direct_grouping(
+            alias=alias,
+            indicator_slug=spec.slug,
+            child_type_slug=child,
+            parent_type_slug=parent,
+        )
+        if scenario_id is None:
+            parents = self._cached(
+                ("feature_parents", child, parent),
+                lambda: self._backend.feature_relationship.current_parent_by_child(
+                    relationship_kind="spatial_containment",
+                    child_type_slug=child,
+                    parent_type_slug=parent,
+                ),
+            )
+            return _ResolvedInput(
+                data=parents,
+                strategy="feature_parent_pushdown",
+                database_digests={
+                    "features": self._feature_digest(child),
+                    "relationships": self._relationship_digest(child),
+                    "parents": self._feature_digest(parent),
+                },
+            )
+        rows = self._current_features(child, scenario_id)
+        grouped, relationships = self._group_rows_by_parent(
+            rows,
+            child_type_slug=child,
+            parent_type_slug=parent,
+            scenario_id=scenario_id,
+        )
+        found: dict[Any, Any] = {}
+        for parent_id in sorted(grouped):  # the lowest parent wins, as the baseline
+            for row in grouped[parent_id]:
+                found.setdefault(row.id, parent_id)
+        return _ResolvedInput(
+            data=found, relationships=relationships, strategy="feature_parent_python"
         )
 
     def _scenario_feature_counts(
