@@ -67,7 +67,7 @@ class AccessScoresConfig(BaseModel):
     (``pct_access_500m_*``), so changing it globally would make every slug
     lie — override ``threshold_m`` per slug if you must."""
 
-    search_limit_m: int = Field(2000, ge=500, le=3000)
+    search_limit_m: int = Field(default=2000, ge=500, le=3000)
     """How far, in metres, each sample point's walk to the nearest destination
     is searched (default 2,000 m, 500-3,000 m). Seeded as
     ``accessibility_distance_m`` into every indicator that declares it, so every
