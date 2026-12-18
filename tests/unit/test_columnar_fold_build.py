@@ -246,7 +246,8 @@ def test_the_stage_telemetry_is_complete(tmp_path: Path) -> None:
 
 def _bundled_city(tmp: Path) -> tuple[Path, Any]:
     pbf = (
-        Path(__file__).parents[2] / "src/ghsci/loaders/data/las_palmas_osm_20230221.pbf"
+        Path(__file__).parents[2]
+        / "src/ghsci/loaders/data/las_palmas_2025_osm_20260728.pbf"
     )
     return pbf, shapely.box(-15.465, 28.105, -15.405, 28.145)
 

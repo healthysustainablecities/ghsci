@@ -187,7 +187,6 @@ def test_bundled_example_assets_ship_and_resolve() -> None:
     (guards renames; a wheel-build check would be the full guarantee)."""
     from ghsci.bundled_data import (
         LAS_PALMAS_GTFS_ZIP,
-        LAS_PALMAS_OSM_PBF,
         LAS_PALMAS_POP_TIF,
         LAS_PALMAS_REGION_GEOJSON,
         bundled_data_path,
@@ -195,7 +194,6 @@ def test_bundled_example_assets_ship_and_resolve() -> None:
 
     for name in (
         LAS_PALMAS_REGION_GEOJSON,
-        LAS_PALMAS_OSM_PBF,
         LAS_PALMAS_POP_TIF,
         LAS_PALMAS_GTFS_ZIP,
     ):

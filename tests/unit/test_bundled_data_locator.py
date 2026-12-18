@@ -47,7 +47,7 @@ def test_non_locator_values_pass_through_unchanged() -> None:
         f"{PACKAGE_LOCATOR_PREFIX}nope.tif",
         f"{PACKAGE_LOCATOR_PREFIX}",
         # a shipped file outside the example's input set is NOT locator-addressable
-        f"{PACKAGE_LOCATOR_PREFIX}las_palmas_osm_20230221.pbf",
+        f"{PACKAGE_LOCATOR_PREFIX}country_boundaries_ne_10m.parquet",
     ],
 )
 def test_malformed_or_unlisted_locator_errors_instead_of_passthrough(
@@ -62,7 +62,7 @@ def test_malformed_or_unlisted_locator_errors_instead_of_passthrough(
 @pytest.mark.unit
 def test_locator_factory_rejects_non_allowlisted_names() -> None:
     with pytest.raises(ValueError):
-        bundled_data_locator("las_palmas_osm_20230221.pbf")
+        bundled_data_locator("country_boundaries_ne_10m.parquet")
 
 
 @pytest.mark.unit
