@@ -16,14 +16,14 @@ const base = {
 
 const setup = async (over: Partial<typeof base> = {}) => {
 	const onCommit = vi.fn();
-	await render(MapRangeControl, { ...base, ...over, onCommit });
+	const screen = await render(MapRangeControl, { ...base, ...over, onCommit });
 	const thumb = document.querySelector<HTMLElement>('[role="slider"]')!;
 	const root = document.querySelector<HTMLElement>('[data-slot="slider"]')!;
 	// No stylesheet in the test page, so the track has no layout: give it one
 	// where 1 px is 1 m above `min`.
 	const { min, max } = { ...base, ...over };
 	vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, max - min, 10));
-	return { onCommit, thumb, root };
+	return { onCommit, thumb, root, screen };
 };
 
 /** clientX on the (mocked) slider track for metre value `v`. */
@@ -133,5 +133,41 @@ describe('MapRangeControl', () => {
 		// Track children: the slider plus one dot per stop, nothing else.
 		const dots = control.querySelectorAll('[data-stop]');
 		expect(dots).toHaveLength(5);
+	});
+
+	it('commits a drag back to a value the parent replaced', async () => {
+		const { onCommit, root, screen } = await setup({ step: 10 });
+		drag(root, [1300]);
+		release(root, 1300);
+		expect(onCommit).toHaveBeenLastCalledWith(1300);
+		// The parent restores another value (e.g. from localStorage)...
+		await screen.rerender({ value: 600 });
+		// ...and dragging back to 1300 must still be sent.
+		drag(root, [1300]);
+		release(root, 1300);
+		expect(onCommit).toHaveBeenCalledTimes(2);
+		expect(onCommit).toHaveBeenLastCalledWith(1300);
+	});
+
+	it('a cancelled drag does not snap the next keyboard step', async () => {
+		const { onCommit, root, thumb } = await setup({ value: 700 });
+		pointer('pointerdown', root, xFor(700));
+		document.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true }));
+		thumb.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+		// 750 is within 80 m of the 800 stop: a stuck drag flag would snap it.
+		expect(onCommit).toHaveBeenLastCalledWith(750);
+		await expect.poll(() => thumb.getAttribute('aria-valuenow')).toBe('750');
+	});
+
+	it('closes an unpinned explanation when the mouse leaves', async () => {
+		await setup();
+		const trigger = document.querySelector<HTMLButtonElement>('[data-slot="popover-trigger"]')!;
+		const content = () => document.querySelector('[data-slot="popover-content"]');
+		trigger.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+		await expect.poll(content).not.toBeNull();
+		trigger.dispatchEvent(
+			new PointerEvent('pointerleave', { pointerType: 'mouse', clientX: 2000, clientY: 2000 })
+		);
+		await expect.poll(content, { timeout: 2000 }).toBeNull();
 	});
 });

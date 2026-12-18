@@ -53,20 +53,29 @@
 
 	let dragging = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	let lastCommitted: number | undefined;
+	/** The value the debounce already sent during the current drag, so the
+	 *  release does not send it twice. Reset per drag: a value from an earlier
+	 *  drag (or one the parent set since) must not swallow a commit. */
+	let sentThisDrag: number | undefined;
 
 	function commit(v: number) {
 		clearTimeout(timer);
-		if (v === lastCommitted) return;
-		lastCommitted = v;
 		onCommit(v);
+	}
+
+	function startDrag() {
+		dragging = true;
+		sentThisDrag = undefined;
 	}
 
 	function onValueChange(v: number) {
 		// Keyboard steps commit on their own, through onValueCommit.
 		if (!dragging) return;
 		clearTimeout(timer);
-		timer = setTimeout(() => commit(v), DEBOUNCE_MS);
+		timer = setTimeout(() => {
+			sentThisDrag = v;
+			commit(v);
+		}, DEBOUNCE_MS);
 	}
 
 	function onValueCommit(v: number) {
@@ -76,6 +85,7 @@
 			// otherwise snap straight back and never get past it.
 			v = shownStops.find((s) => Math.abs(s - v) <= SNAP_M) ?? v;
 			value = v;
+			if (v === sentThisDrag) return clearTimeout(timer);
 		}
 		commit(v);
 	}
@@ -83,14 +93,16 @@
 	$effect(() => () => clearTimeout(timer));
 </script>
 
+<!-- Window listeners run after bits-ui's document ones, so a normal release has
+     already snapped and committed; this only clears a drag that ended without
+     one (a cancelled touch), which would otherwise snap the next keyboard step. -->
+<svelte:window onpointerup={() => (dragging = false)} onpointercancel={() => (dragging = false)} />
+
 <div
 	data-slot="map-range-control"
 	class="bg-card text-card-foreground absolute top-4 left-1/2 z-10 flex h-10 w-[26rem] -translate-x-1/2 items-center gap-3 rounded-full border px-4 text-sm whitespace-nowrap shadow-md max-sm:inset-x-2 max-sm:top-2 max-sm:w-auto max-sm:translate-x-0"
 >
-	<div
-		class="relative flex min-w-12 flex-1 items-center"
-		onpointerdowncapture={() => (dragging = true)}
-	>
+	<div class="relative flex min-w-12 flex-1 items-center" onpointerdowncapture={startDrag}>
 		<Slider bind:value {min} {max} {step} {ariaLabel} {onValueChange} {onValueCommit} />
 		{#each shownStops as s (s)}
 			<span
