@@ -137,9 +137,11 @@ Body `{token}`. In one `transaction()`:
 - issue a session exactly as `accept_invite` does (`_establish_session`,
   member → `active`), seed the example project as new accounts do.
 
-Any failure → one 404-shaped problem `signup_link_invalid`: "This link has
-expired or was already used. If you already confirmed, sign in with your email
-and password. Otherwise, create your account again." (covers a mail scanner,
+Any failure → one 404-shaped problem `signup_link_invalid`: "The password
+doesn't match the one you chose, or this link has expired or was already used.
+If you already confirmed, sign in with your email and password. Otherwise,
+create your account again." (one fixed string for every cause, so it never
+says which one failed; wording widened when the password step was added) (covers a mail scanner,
 double click or Google sign-in having got there first). Audit
 `auth.signup.confirm` with `target_id` = invite id.
 
