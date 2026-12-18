@@ -35,6 +35,16 @@ re-sends from a background loop has no actor and no request id for the audit
 record, and a deployment that fixes its SMTP config would emit a burst of
 stale invitations. One in-request retry catches the transient case; anything
 that survives it is a state an administrator can see and press Resend on.
+
+**The sign-up confirmation is the one exception on two counts.** It is
+multipart — a plain-text part and an HTML part with a button, inline styles
+only and no images or remote resources, so nothing in it can report an open —
+and it is the one message sent from a background task
+(``routes/auth._send_signup_mail``) rather than in the request. That is
+deliberate: ``POST /auth/signup`` answers the same 202 for every address, and
+sending inline would make the response time say whether the address is
+approved. The task writes its own ``auth.signup.mail`` audit record, so a
+failed send is still visible; the colleague simply asks again.
 """
 
 from __future__ import annotations

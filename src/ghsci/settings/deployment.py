@@ -963,6 +963,14 @@ class AuthSettings(BaseModel):
     botnet: per-IP alone is defeated by using more IPs. Both count EVERY
     request, duplicates and honeypot hits included."""
 
+    signup_max_per_address_per_hour: int = 3
+    """Confirmation emails one address can be sent per hour by
+    ``POST /auth/signup``. Past it the request still answers the same 202 and
+    sends nothing: a visible 429 keyed on an address the caller typed would
+    tell them nothing they could use, and the address owner gets no flood. The
+    per-IP and global sign-up limits reuse the two values above, in buckets of
+    their own."""
+
     access_request_retention_days: int = 90
     """How long a handled (invited/dismissed) request is kept. Pending rows are
     never swept — an unanswered request is the queue, not litter."""

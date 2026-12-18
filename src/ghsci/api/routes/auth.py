@@ -22,7 +22,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -42,6 +42,7 @@ from ghsci.api.auth_errors import (
     AuthUnavailableProblem,
     InvalidInviteAcceptProblem,
     InvalidInviteProblem,
+    SignupLinkInvalidProblem,
     TotpAlreadyEnrolledProblem,
     no_store,
     translate_auth_errors,
@@ -64,15 +65,17 @@ from ghsci.auth.cookies import (
     session_cookie,
 )
 from ghsci.auth.emails import normalize_email
-from ghsci.auth.errors import InvalidCredentialsError
+from ghsci.auth.errors import InvalidCredentialsError, RateLimitedError
 from ghsci.auth.linking import (
     CreateFromInvite,
     LinkContext,
     LinkToExisting,
     LoginExisting,
     Refuse,
+    approval_is_usable,
     decide,
 )
+from ghsci.auth.mail import Invitation, signup_confirm_url
 from ghsci.auth.oauth import OAuthFlowError
 from ghsci.auth.passwords import hash_token, new_token, validate_new_password
 from ghsci.auth.sessions import utcnow
@@ -85,7 +88,9 @@ from ghsci.storage.interfaces.identity import (
     IdentityRepository,
     InviteFlow,
     OAuthAccount,
+    PendingSignup,
     SessionState,
+    UnknownInviteError,
 )
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -734,6 +739,9 @@ class ProvidersResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     providers: list[str]
+    #: Whether Create account can work here (mail is configured, §4.5); the
+    #: login page offers Request access instead when it cannot.
+    signup: bool = False
 
 
 def _validated_next(raw: str | None) -> str | None:
@@ -789,9 +797,12 @@ def list_providers(request: Request, response: Response) -> ProvidersResponse:
 
     runtime = get_auth_runtime(request)
     no_store(response)
-    if runtime is None or runtime.oauth is None:
+    if runtime is None:
         return ProvidersResponse(providers=[])
-    return ProvidersResponse(providers=runtime.oauth.configured_providers())
+    return ProvidersResponse(
+        providers=runtime.oauth.configured_providers() if runtime.oauth else [],
+        signup=runtime.signup_enabled,
+    )
 
 
 @router.get(
@@ -1150,3 +1161,269 @@ def request_access(
             )
             return accepted
     return accepted
+
+
+# --- Create account (§4.5) -------------------------------------------
+
+#: How long a sign-up confirmation link works.
+_SIGNUP_TTL = timedelta(hours=24)
+
+
+class SignupBody(BaseModel):
+    """Create account: an address and the password it will sign in with."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+    password: str
+    #: Honeypot, as on the access-request form.
+    company: str | None = Field(default=None, max_length=200)
+
+
+class SignupConfirmBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: str
+
+
+def _send_signup_mail(
+    runtime: AuthRuntime,
+    request: Request,
+    *,
+    email: str,
+    raw_token: str,
+    invite_id: str,
+    expires_at: datetime,
+) -> None:
+    """Background task: mail the confirmation link, then audit what happened.
+
+    Runs after the response is sent, so the answer's timing is the same
+    whether or not the address is approved. ``deliver`` never raises."""
+
+    report = runtime.invitations.deliver(
+        Invitation(
+            email=email,
+            invite_url=signup_confirm_url(runtime.settings, raw_token),
+            purpose="signup_confirmation",
+            expires_at=expires_at,
+        )
+    )
+    audit(
+        "auth.signup.mail",
+        outcome="failure" if report.outcome == "relay_failed" else "success",
+        request=request,
+        target_id=invite_id,
+        delivery=report.outcome,
+        reason=report.error,
+    )
+
+
+@router.post(
+    "/signup",
+    status_code=202,
+    responses={**problem_responses(400, 404, 503), **rate_limited(202)},
+)
+def signup(
+    body: SignupBody,
+    request: Request,
+    response: Response,
+    background: BackgroundTasks,
+) -> dict[str, str]:
+    """PUBLIC. Create an account with an email and a password (§4.5).
+
+    **Always the same 202**, except a weak password (400, checked before
+    anything about the address). An address with a live member approval and
+    no account is mailed a confirmation link — from a background task, so
+    the response time does not depend on it; any other unknown address
+    becomes an ordinary access request; an existing account gets nothing.
+    The password is hashed whatever the address, for the same reason.
+    """
+
+    runtime = require_auth_runtime(request)
+    if not runtime.signup_enabled:
+        raise ApiRouteNotFoundError("sign-up is not available")
+
+    now = utcnow()
+    no_store(response)
+    accepted = {"status": "accepted"}
+    with translate_auth_errors():
+        charge(
+            request,
+            now,
+            policy="signup",
+            limiter=runtime.limiter_signup,
+            key=client_source(request),
+            global_limiter=runtime.limiter_signup_global,
+        )
+    if body.company:
+        _log.info("sign-up discarded (honeypot)", extra={"event": "honeypot"})
+        return accepted
+    with translate_auth_errors():
+        password = validate_new_password(body.password)
+    password_hash = runtime.passwords.hash(password)
+    email = normalize_email(body.email)
+
+    approval: AuthInvite | None = None
+    with runtime.store.repository() as repo:
+        with repo.transaction():
+            if repo.get_user_by_email(email) is not None:
+                outcome = "ignored"
+            elif (
+                approval := next(
+                    (
+                        i
+                        for i in repo.list_invites_for_email(email)
+                        if approval_is_usable(i, email, now)
+                    ),
+                    None,
+                )
+            ) is not None:
+                try:
+                    runtime.limiter_signup_address.record(email, now)
+                except RateLimitedError:
+                    outcome = "rate_limited"
+                else:
+                    outcome = "pending"
+                    raw_token = new_token()
+                    expires_at = now + _SIGNUP_TTL
+                    repo.upsert_pending_signup(
+                        PendingSignup(
+                            id=str(new_row_id()),
+                            email_normalized=email,
+                            invite_id=approval.id,
+                            password_hash=password_hash,
+                            token_hash=hash_token(raw_token),
+                            created_at=now,
+                            expires_at=expires_at,
+                        )
+                    )
+            elif runtime.settings.access_requests_enabled:
+                outcome = "requested"
+                repo.admit_access_request(
+                    AccessRequest(
+                        id=str(new_row_id()),
+                        email=body.email,
+                        email_normalized=email,
+                        note=None,
+                        created_at=now,
+                    ),
+                    max_pending=runtime.settings.access_request_max_pending,
+                )
+            else:
+                outcome = "ignored"
+
+    if outcome == "pending":
+        assert approval is not None
+        # Scheduled only after the transaction committed: the link must work
+        # by the time it arrives.
+        background.add_task(
+            _send_signup_mail,
+            runtime,
+            request,
+            email=email,
+            raw_token=raw_token,
+            invite_id=str(approval.id),
+            expires_at=expires_at,
+        )
+    audit(
+        "auth.signup.request",
+        request=request,
+        target_id=str(approval.id) if approval is not None else None,
+        reason=outcome,
+    )
+    return accepted
+
+
+@router.post(
+    "/signup/confirm",
+    response_model=UserOut,
+    responses={**problem_responses(404, 503), **rate_limited()},
+)
+def confirm_signup(
+    body: SignupConfirmBody,
+    request: Request,
+    response: Response,
+    identity: OptionalIdentityDep,
+) -> UserOut:
+    """PUBLIC. Turn a confirmation link into a member account and a session,
+    in one transaction (§4.5). Every refusal is ``signup_link_invalid``."""
+
+    runtime = require_auth_runtime(request)
+    now = utcnow()
+    invite_id: str | None = None
+    try:
+        with translate_auth_errors():
+            _count_public_auth_request(runtime, request, now)
+            with runtime.store.repository() as repo:
+                with repo.transaction():
+                    pending = repo.get_pending_signup_by_token_hash(
+                        hash_token(body.token)
+                    )
+                    if (
+                        pending is None
+                        or pending.consumed_at is not None
+                        or pending.expires_at <= now
+                    ):
+                        raise SignupLinkInvalidProblem()
+                    invite_id = str(pending.invite_id)
+                    email = pending.email_normalized
+                    # The very approval the link was minted for: a revoked and
+                    # re-issued approval is a different row, so it does not count.
+                    try:
+                        approval = repo.get_invite(pending.invite_id)
+                    except UnknownInviteError as exc:  # swept since
+                        raise SignupLinkInvalidProblem() from exc
+                    if (
+                        not approval_is_usable(approval, email, now)
+                        or repo.get_user_by_email(email) is not None
+                    ):
+                        raise SignupLinkInvalidProblem()
+                    user = repo.create_user(
+                        user_id=AuthUserId(new_row_id()),
+                        email=email,
+                        email_normalized=email,
+                        # Clicking the mailed link proves the address.
+                        email_verified=True,
+                        display_name=None,
+                        password_hash=pending.password_hash,
+                        role=approval.role,
+                        created_at=now,
+                    )
+                    if not repo.consume_pending_signup(
+                        pending.id, at=now
+                    ) or not repo.redeem_invite(
+                        approval.id,
+                        accepted_user_id=user.id,
+                        at=now,
+                        flow_started_at=None,
+                    ):
+                        raise SignupLinkInvalidProblem()
+                    repo.record_login(user.id, now)
+                    state = _session_state_for(user)
+                    _establish_session(
+                        runtime,
+                        repo,
+                        response,
+                        user,
+                        old=identity,
+                        now=now,
+                        request=request,
+                        state=state,
+                    )
+    except SignupLinkInvalidProblem:
+        audit(
+            "auth.signup.confirm",
+            outcome="failure",
+            request=request,
+            target_id=invite_id,
+        )
+        raise
+    _seed_example_for_new_account(request, str(user.id))
+    audit(
+        "auth.signup.confirm",
+        request=request,
+        actor_id=str(user.id),
+        target_id=invite_id,
+    )
+    no_store(response)
+    return _user_out(user, mfa_required=state == "pending_mfa")

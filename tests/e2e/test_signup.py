@@ -1,0 +1,371 @@
+"""Tier 5 — an approved address creates its own account (§4.5).
+
+``POST /auth/signup`` answers one 202 whatever the address, and mails a
+confirmation link only to an address with a live member approval and no
+account. ``POST /auth/signup/confirm`` turns that link into a member account
+and a session.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from fastapi import BackgroundTasks
+from fastapi.testclient import TestClient
+
+import ghsci.api.routes.auth as auth_routes
+from ghsci.auth.mail import DeliveryReport, Invitation
+from ghsci.storage.ids import AuthUserId, new_row_id
+from tests.e2e import test_admin_approvals as approvals
+
+pytestmark = pytest.mark.e2e
+
+# The approvals module's fixture, reused: an enforced app with a signed-in,
+# TOTP-confirmed administrator.
+make_admin = approvals.make_admin
+
+_SIGNUP = "/api/v1/auth/signup"
+_CONFIRM = "/api/v1/auth/signup/confirm"
+_PASSWORD = "a-brand-new-passphrase-77"
+
+
+class Recording:
+    def __init__(self) -> None:
+        self.sent: list[Invitation] = []
+
+    def deliver(self, invitation: Invitation) -> DeliveryReport:
+        self.sent.append(invitation)
+        return DeliveryReport("relay_sent")
+
+
+class Portal:
+    """The administrator plus an anonymous browser on the same app."""
+
+    def __init__(self, admin: approvals.Admin, mail: Recording) -> None:
+        self.admin = admin
+        self.mail = mail
+        self.app = admin.client.app
+        self.visitor = TestClient(self.app, raise_server_exceptions=False)
+
+    def approve(self, email: str) -> str:
+        assert self.admin.outcomes([email]) == [(email, "approved")]
+        (row,) = [
+            i
+            for i in self.admin.invites(email)
+            if i["accepted_at"] is None and i["revoked_at"] is None
+        ]
+        return str(row["id"])
+
+    def revoke(self, invite_id: str) -> None:
+        deleted = self.admin.client.delete(f"/api/v1/admin/invites/{invite_id}")
+        assert deleted.status_code == 204, deleted.text
+
+    def signup(self, email: str, password: str = _PASSWORD, **body: Any) -> Any:
+        return self.visitor.post(
+            _SIGNUP, json={"email": email, "password": password, **body}
+        )
+
+    def token(self, index: int = -1) -> str:
+        match = re.search(r"#token=([A-Za-z0-9_\-]+)", self.mail.sent[index].invite_url)
+        assert match
+        return match.group(1)
+
+    def confirm(self, token: str, client: TestClient | None = None) -> Any:
+        return (client or TestClient(self.app, raise_server_exceptions=False)).post(
+            _CONFIRM, json={"token": token}
+        )
+
+    def users(self, email: str) -> int:
+        with self.admin.store.repository() as repo:
+            return 0 if repo.get_user_by_email(email) is None else 1
+
+
+@pytest.fixture
+def make_portal(make_admin: Callable[..., approvals.Admin]) -> Callable[..., Portal]:
+    def build(*, signup_enabled: bool = True, **settings: Any) -> Portal:
+        admin = make_admin(**settings)
+        mail = Recording()
+        state = admin.client.app.state  # type: ignore[attr-defined]
+        state.auth_runtime = replace(
+            state.auth_runtime, signup_enabled=signup_enabled, invitations=mail
+        )
+        return Portal(admin, mail)
+
+    return build
+
+
+@pytest.fixture
+def portal(make_portal: Callable[..., Portal]) -> Portal:
+    return make_portal()
+
+
+def _accepted(response: Any) -> None:
+    assert response.status_code == 202, response.text
+    assert response.json() == {"status": "accepted"}
+
+
+def _invalid_link(response: Any) -> None:
+    assert response.status_code == 404, response.text
+    assert response.json()["code"] == "signup_link_invalid"
+
+
+def _queue(portal: Portal) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = portal.admin.client.get(
+        "/api/v1/admin/access-requests"
+    ).json()["items"]
+    return items
+
+
+# --- POST /auth/signup ------------------------------------------------
+
+
+def test_approved_address_gets_one_mail(portal: Portal) -> None:
+    portal.approve("ada@x.it")
+
+    _accepted(portal.signup("ada@x.it"))
+
+    (mail,) = portal.mail.sent
+    assert mail.purpose == "signup_confirmation"
+    assert mail.email == "ada@x.it"
+    assert "/signup/confirm#token=" in mail.invite_url
+    assert _queue(portal) == []
+
+
+def test_unknown_address_becomes_access_request(portal: Portal) -> None:
+    _accepted(portal.signup("stranger@x.it"))
+
+    assert portal.mail.sent == []
+    (item,) = _queue(portal)
+    assert item["email"] == "stranger@x.it"
+    assert item["note"] is None
+
+
+def test_unknown_address_with_requests_disabled_leaves_nothing(
+    make_portal: Callable[..., Portal],
+) -> None:
+    portal = make_portal(access_requests_enabled=False)
+
+    _accepted(portal.signup("stranger@x.it"))
+
+    assert portal.mail.sent == []
+    with portal.admin.store.repository() as repo:
+        assert repo.list_access_requests_for_email("stranger@x.it") == []
+
+
+def test_existing_member_gets_nothing(portal: Portal) -> None:
+    _accepted(portal.signup("boss@x.it"))
+
+    assert portal.mail.sent == []
+    assert _queue(portal) == []
+
+
+@pytest.mark.parametrize(
+    ("role", "purpose"), [("admin", "invite"), ("member", "account_recovery")]
+)
+def test_admin_or_recovery_invite_gets_nothing(
+    portal: Portal, role: Any, purpose: Any
+) -> None:
+    portal.admin.seed_invite("ada@x.it", role=role, purpose=purpose)
+
+    _accepted(portal.signup("ada@x.it"))
+
+    assert portal.mail.sent == []
+
+
+def test_expired_or_revoked_approval_gets_nothing(portal: Portal) -> None:
+    portal.admin.seed_invite("old@x.it", expired=True)
+    revoked = portal.approve("gone@x.it")
+    portal.revoke(revoked)
+
+    _accepted(portal.signup("old@x.it"))
+    _accepted(portal.signup("gone@x.it"))
+
+    assert portal.mail.sent == []
+
+
+def test_weak_password_is_400(portal: Portal) -> None:
+    portal.approve("ada@x.it")
+
+    response = portal.signup("ada@x.it", password="short")
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "password_policy"
+    assert portal.mail.sent == []
+
+
+def test_signup_disabled_is_404(make_portal: Callable[..., Portal]) -> None:
+    portal = make_portal(signup_enabled=False)
+
+    assert portal.signup("ada@x.it").status_code == 404
+
+
+def test_signup_disabled_by_default(make_admin: Callable[..., Any]) -> None:
+    """Mail mode ``manual`` (the default) leaves sign-up off."""
+    admin = make_admin()
+    anonymous = TestClient(admin.client.app, raise_server_exceptions=False)
+
+    response = anonymous.post(_SIGNUP, json={"email": "a@x.it", "password": _PASSWORD})
+
+    assert response.status_code == 404
+
+
+def test_honeypot_no_mail(portal: Portal) -> None:
+    portal.approve("ada@x.it")
+
+    _accepted(portal.signup("ada@x.it", company="Acme"))
+
+    assert portal.mail.sent == []
+
+
+def test_per_address_limit_silently_stops_mail(portal: Portal) -> None:
+    portal.approve("ada@x.it")
+
+    for _ in range(4):
+        _accepted(portal.signup("ada@x.it"))
+
+    assert len(portal.mail.sent) == 3
+    # The fourth did not replace the pending row: the third link still works.
+    assert portal.confirm(portal.token()).status_code == 200
+
+
+def test_ip_limit_429(make_portal: Callable[..., Portal]) -> None:
+    portal = make_portal(access_request_max_per_ip_per_hour=2)
+
+    _accepted(portal.signup("a@x.it"))
+    _accepted(portal.signup("b@x.it"))
+    response = portal.signup("c@x.it")
+
+    assert response.status_code == 429
+    assert response.json()["code"] == "rate_limited"
+
+
+def test_signup_normalizes_email(portal: Portal) -> None:
+    portal.approve("ada@example.org")
+
+    _accepted(portal.signup(" Ada@Example.org "))
+
+    (mail,) = portal.mail.sent
+    assert mail.email == "ada@example.org"
+    assert portal.confirm(portal.token()).json()["email"] == "ada@example.org"
+
+
+def test_mail_sent_from_background_task(
+    portal: Portal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scheduled: list[Callable[..., Any]] = []
+    original = BackgroundTasks.add_task
+
+    def spy(self: BackgroundTasks, func: Callable[..., Any], *a: Any, **k: Any) -> None:
+        scheduled.append(func)
+        original(self, func, *a, **k)
+
+    monkeypatch.setattr(BackgroundTasks, "add_task", spy)
+    portal.approve("ada@x.it")
+
+    _accepted(portal.signup("ada@x.it"))
+
+    assert scheduled == [auth_routes._send_signup_mail]
+    assert len(portal.mail.sent) == 1
+
+
+def test_providers_reports_signup_flag(portal: Portal) -> None:
+    assert portal.visitor.get("/api/v1/auth/providers").json()["signup"] is True
+
+    state = portal.app.state  # type: ignore[attr-defined]
+    state.auth_runtime = replace(state.auth_runtime, signup_enabled=False)
+    assert portal.visitor.get("/api/v1/auth/providers").json()["signup"] is False
+
+
+# --- POST /auth/signup/confirm ----------------------------------------
+
+
+def test_confirm_creates_member_and_signs_in(portal: Portal) -> None:
+    invite_id = portal.approve("ada@x.it")
+    _accepted(portal.signup("ada@x.it"))
+    browser = TestClient(portal.app, raise_server_exceptions=False)
+
+    response = portal.confirm(portal.token(), browser)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["role"] == "member"
+    assert response.json()["mfa_required"] is False
+    assert response.headers["cache-control"] == "no-store"
+    assert "ghsci_session" in response.headers["set-cookie"]
+    me = browser.get("/api/v1/auth/me")
+    assert me.status_code == 200 and me.json()["email"] == "ada@x.it"
+    (row,) = [i for i in portal.admin.invites("ada@x.it") if i["id"] == invite_id]
+    assert row["accepted_at"] is not None
+    login = TestClient(portal.app).post(
+        "/api/v1/auth/login", json={"email": "ada@x.it", "password": _PASSWORD}
+    )
+    assert login.status_code == 200
+
+
+def test_confirm_twice(portal: Portal) -> None:
+    portal.approve("ada@x.it")
+    _accepted(portal.signup("ada@x.it"))
+
+    assert portal.confirm(portal.token()).status_code == 200
+    _invalid_link(portal.confirm(portal.token()))
+    assert portal.users("ada@x.it") == 1
+
+
+def test_unknown_token_refused(portal: Portal) -> None:
+    _invalid_link(portal.confirm("not-a-token"))
+
+
+def test_expired_link_refused(portal: Portal, monkeypatch: pytest.MonkeyPatch) -> None:
+    portal.approve("ada@x.it")
+    _accepted(portal.signup("ada@x.it"))
+    later = datetime.now(UTC) + timedelta(hours=24, minutes=1)
+    monkeypatch.setattr(auth_routes, "utcnow", lambda: later)
+
+    _invalid_link(portal.confirm(portal.token()))
+    assert portal.users("ada@x.it") == 0
+
+
+def test_older_link_dead_after_new_request(portal: Portal) -> None:
+    portal.approve("ada@x.it")
+    _accepted(portal.signup("ada@x.it"))
+    first = portal.token()
+    _accepted(portal.signup("ada@x.it"))
+
+    _invalid_link(portal.confirm(first))
+    assert portal.confirm(portal.token()).status_code == 200
+
+
+def test_reissued_approval_kills_old_link(portal: Portal) -> None:
+    first = portal.approve("ada@x.it")
+    _accepted(portal.signup("ada@x.it"))
+    old = portal.token()
+    portal.revoke(first)
+    portal.approve("ada@x.it")
+
+    _invalid_link(portal.confirm(old))
+    assert portal.users("ada@x.it") == 0
+
+
+def test_confirm_after_google_account_refused(portal: Portal) -> None:
+    portal.approve("ada@x.it")
+    _accepted(portal.signup("ada@x.it"))
+    with portal.admin.store.repository() as repo:
+        repo.create_user(
+            user_id=AuthUserId(new_row_id()),
+            email="ada@x.it",
+            email_normalized="ada@x.it",
+            email_verified=True,
+            display_name=None,
+            password_hash=None,
+            role="member",
+            created_at=datetime.now(UTC),
+        )
+
+    _invalid_link(portal.confirm(portal.token()))
+    with portal.admin.store.repository() as repo:
+        users = [u for u in repo.list_users() if u.email_normalized == "ada@x.it"]
+    assert len(users) == 1

@@ -101,6 +101,11 @@ class AuthRuntime:
     #: everything it is given, so a failure-count limiter would never fire.
     limiter_access_requests: RequestRateLimiter
     limiter_access_requests_global: RequestRateLimiter
+    #: ``POST /auth/signup``: per IP and deployment-wide at the access-request
+    #: values (own buckets), plus confirmation mails per address.
+    limiter_signup: RequestRateLimiter
+    limiter_signup_global: RequestRateLimiter
+    limiter_signup_address: RequestRateLimiter
     #: Charged by every route that MINTS an invite token — create, convert and
     #: resend — keyed on the address, so a revoke/create/resend loop cannot
     #: reset it. Requests, not failures: minting succeeds, so a failure-count
@@ -129,6 +134,10 @@ class AuthRuntime:
     #: How an invite reaches its recipient. Never ``None``: "manual" is a real
     #: answer, so there is no absent case for a caller to forget to handle.
     invitations: InvitationDelivery = field(default_factory=ManualInvitationDelivery)
+    #: Create account works only when mail can carry its confirmation link
+    #: (``mail.mode == "smtp"``); otherwise the route is a 404 and the login
+    #: page offers Request access instead.
+    signup_enabled: bool = False
 
     def record_sign_in_failure(self, email: str, source: str, now: datetime) -> None:
         """A failed password or code counts against the account's budget and the
@@ -189,6 +198,9 @@ def build_auth_runtime(
         limiter_access_requests_global=per_hour(
             auth.access_request_max_per_hour, one_key=True
         ),
+        limiter_signup=per_hour(auth.access_request_max_per_ip_per_hour),
+        limiter_signup_global=per_hour(auth.access_request_max_per_hour, one_key=True),
+        limiter_signup_address=per_hour(auth.signup_max_per_address_per_hour),
         limiter_invite_mint=per_hour(auth.invite_mint_max_per_address_per_hour),
         limiter_invite_mint_global=per_hour(
             auth.invite_mint_max_per_hour, one_key=True
@@ -212,6 +224,7 @@ def build_auth_runtime(
         limiter_token_denial_audit=RequestRateLimiter(max_requests=1, window_s=60),
         oauth=oauth,
         invitations=build_invitation_delivery(mail or MailSettings()),
+        signup_enabled=mail is not None and mail.mode == "smtp",
     )
 
 

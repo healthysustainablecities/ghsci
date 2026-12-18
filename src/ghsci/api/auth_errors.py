@@ -197,6 +197,21 @@ class InvalidInviteAcceptProblem(InvalidInviteProblem):
     problem_title = "Invite token invalid"
 
 
+class SignupLinkInvalidProblem(ProblemError):
+    """Every refused sign-up confirmation, one shape: unknown, used, replaced
+    or expired link, an approval no longer live, or an account that already
+    exists for the address (§4.5) — so the endpoint is not an oracle."""
+
+    http_status = 404
+    problem_code = "signup_link_invalid"
+    problem_title = "Sign-up link not valid"
+    problem_detail = (
+        "This link has expired or was already used. If you already confirmed, "
+        "sign in with your email and password. Otherwise, create your account "
+        "again."
+    )
+
+
 class NotPermittedProblem(ProblemError):
     http_status = 403
     problem_code = "not_permitted"

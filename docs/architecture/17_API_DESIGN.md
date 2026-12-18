@@ -434,8 +434,9 @@ RateLimit: "access-requests";r=4;t=3598
 | Policy | Routes | Counted per | Quota (default) |
 |---|---|---|---|
 | `sign-in` | `POST /api/v1/auth/login`, `POST /api/v1/auth/totp/verify` | client address | failed attempts: `login_rate_limit_source_attempts` per `login_rate_limit_window_s` (50 per 15 min), then backoff |
-| `public-auth` | invite probe and accept, both OAuth legs | client address | `public_auth_max_per_ip_per_hour` (120 an hour) |
+| `public-auth` | invite probe and accept, sign-up confirm, both OAuth legs | client address | `public_auth_max_per_ip_per_hour` (120 an hour) |
 | `access-requests` | `POST /api/v1/auth/access-requests` | client address | `access_request_max_per_ip_per_hour` (5 an hour) |
+| `signup` | `POST /api/v1/auth/signup` | client address | `access_request_max_per_ip_per_hour` (5 an hour), its own bucket; confirmation mails are also capped at `signup_max_per_address_per_hour` (3) per address, silently: past it the same 202 and no mail |
 | `invite-mint` | create an invite, issue a new link, invite from an access request | invited address | `invite_mint_max_per_address_per_hour` (5 an hour) |
 | `gtfs-checks` | a feed's check, its earlier copies, the timetable days | user | 600 per 10 min |
 | `gtfs-downloads`, `gtfs-links` | `POST …/gtfs/downloads` (`gtfs-links` for a pasted link) | user | 30 an hour, of which 10 links |
