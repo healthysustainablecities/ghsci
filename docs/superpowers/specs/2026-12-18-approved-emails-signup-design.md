@@ -27,7 +27,8 @@ per person.
 ## Non-goals
 
 - Password reset for existing accounts (stays a re-invite, §4.5).
-- Sign-up for addresses that are not approved (they keep **Request access**).
+- Accounts for addresses that are not approved: their submission becomes an
+  ordinary access request for the administrator (see §2), nothing more.
 - Microsoft sign-in.
 
 ## Anti-goals
@@ -44,6 +45,10 @@ per person.
   page has a single **Confirm my account** button that signs in (no auto-confirm
   on page load, because of mail link scanners).
 - Reuse what exists.
+- **One tab for everyone (option A of three mocked):** the sign-in page has
+  **Sign in** and **Create account** only; "Request access" is folded into
+  Create account, and its optional note is dropped. The system decides from the
+  approval list, so nobody can pick the wrong path.
 
 ## Approaches considered
 
@@ -108,8 +113,14 @@ Always answers **202 `{"status":"accepted"}`**, whatever happens. Steps:
 5. **Always hash the password** (Argon2id, existing hasher), whatever the
    address — so an approved address costs the same time as any other
    (builder-check finding: hashing only for approved addresses would leak).
-   Then: no account **and** a live member approval → upsert the pending row,
-   schedule the email in a background task. Otherwise discard the hash.
+   Then, by address:
+   - no account **and** a live member approval → upsert the pending row,
+     schedule the confirmation email in a background task;
+   - no account and **no** live approval → discard the hash and admit an
+     ordinary access request (`admit_access_request`, `note=None`, same
+     `max_pending` and enable switch as `POST /auth/access-requests`), so the
+     administrator sees it in Admin → Access requests as today;
+   - an account already exists → discard the hash, do nothing.
 6. Return 202. Audit `auth.signup.request` (outcome recorded server-side only).
 
 ### 3. `POST /api/v1/auth/signup/confirm` (public)
@@ -157,9 +168,14 @@ account** only when it can work.
 
 ### 5. Pages (SvelteKit)
 
-- `/login`: a third tab **Create account** (email, password with "At least 15
-  characters.", Create account button, the existing hint line). After submit:
-  the **Check your email** panel (mockup screen 2). Weak password → inline error.
+- `/login`: two tabs, **Sign in** and **Create account** (email, password with
+  "At least 15 characters.", Create account button, and the line "Invited?
+  You'll get an email to confirm. Not invited yet? An administrator will review
+  your request."). After submit: the **Check your email** panel, whose text
+  covers both cases. Weak password → inline error.
+- When sign-up is unavailable (`signup=false`, mail not configured), the second
+  tab is today's **Request access** form instead, unchanged — so strangers can
+  still ask when mail is off. The page never shows both.
 - `/signup/confirm`: reads the fragment token and shows **one button,
   "Confirm my account"** — it never POSTs on load (owner decision: mail link
   scanners, e.g. Microsoft Safe Links, open links and run scripts, and must not
@@ -188,8 +204,10 @@ account"); `docs/errors.md` row for `signup_link_invalid`; CHANGELOG.
 
 - Unit: pending-signup repository (upsert replaces, expiry, consume once).
 - E2E signup: approved address → 202 + one mail captured with a token; unknown
-  address, existing member, expired/revoked approval, admin/recovery invitation
-  → same 202 and **no** mail; weak password → 400; mail mode manual → 404;
+  address → same 202, **no** mail, and one pending access request (no note);
+  existing member, expired/revoked approval, admin/recovery invitation → same
+  202 and **no** mail; access requests disabled → unknown address leaves no
+  request; weak password → 400; mail mode manual → 404;
   honeypot → 202, no mail; rate limits per IP/address.
 - E2E confirm: valid token → user created as member with that password,
   invitation accepted, session cookie set, `/me` works, password login works
@@ -198,6 +216,7 @@ account"); `docs/errors.md` row for `signup_link_invalid`; CHANGELOG.
   Google in between → refused, no duplicate.
 - Timing: the request handler does not call the mail transport inline (assert
   the send happens in the background task).
-- Frontend: tab hidden when `signup=false`; Check-your-email panel; confirm page
+- Frontend: two tabs only; Create account when `signup=true`, Request access
+  when `signup=false`, never both; Check-your-email panel; confirm page
   makes **no request on load**, POSTs only on the button, success and failure
   states.
