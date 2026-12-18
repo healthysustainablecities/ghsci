@@ -3,9 +3,9 @@
 The property, over drawn pairs of settings that differ in one section: every
 loader a run would key differently (its params as the reuse key takes them, or
 what names its source) and every indicator whose effective params or travel
-mode moved is listed ``will_update``; everything downstream of those is listed,
-and so is whatever read a loader the draft takes away (its run key hashes its
-upstreams); and a node that is none of these is not listed at all. Then the cases a user meets.
+mode moved is listed ``will_update``; everything downstream of those is
+listed, and so is whatever read a loader the draft takes away (its run key
+hashes its upstreams); and a node that is none of these is not listed at all. Then the cases a user meets.
 """
 
 from __future__ import annotations
@@ -56,6 +56,24 @@ def _listed(result: dict[str, list[Any]]) -> dict[str, Any]:
     return {a.node: a for items in result.values() for a in items}
 
 
+def _loaders_reading(roles: set[str]) -> set[str]:
+    """Every loader that reads one of ``roles``, transitively, by the upstreams
+    the loaders declare (required or optional)."""
+    from ghsci.loaders import loader_registry
+
+    reads = {
+        spec.integration_role: {*spec.upstream_loaders, *spec.optional_upstream_loaders}
+        for _, spec in loader_registry.all_specs()
+    }
+    found: set[str] = set()
+    frontier = set(roles)
+    while frontier:
+        new = {r for r, ups in reads.items() if ups & frontier} - found
+        found |= new
+        frontier = new
+    return found
+
+
 @given(_pairs())
 # Custom areas taken away: the greenness loader read them, so it is listed.
 @example(
@@ -89,11 +107,9 @@ def test_the_preview_lists_exactly_what_a_run_would_redo(
     for node in redo & set(graph.parents):
         assert listed[node].status == "will_update", node
     downstream = graph.descendants(redo)
-    gone = before_keys.keys() - after_keys.keys()
-    if gone:
-        downstream |= project_graph(built).descendants(
-            loader_node(r) for r in gone
-        ) & set(graph.parents)
+    readers = _loaders_reading(before_keys.keys() - after_keys.keys())
+    downstream |= graph.descendants(loader_node(r) for r in readers)
+    downstream |= {loader_node(r) for r in readers} & set(graph.parents)
     assert downstream <= set(listed)
     report_moved = (
         listed.get(REPORT) is not None and listed[REPORT].status == "will_update"
