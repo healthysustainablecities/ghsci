@@ -1,0 +1,203 @@
+# Approved emails: create an account with email and password
+
+Date: 2026-12-18 · Status: draft, builder-checked, awaiting owner approval · Builds on
+`2026-12-17-approved-emails-sign-in-design.md` (PR #1015, merged).
+
+## Intent
+
+PR #1015 lets an approved colleague sign in with Google or GitHub. Colleagues
+whose address is neither (Microsoft 365 universities, ordinary providers) still
+need a per-person link from the administrator. The owner wants them in with no
+work from the administrator and no waiting:
+
+> The colleague opens the portal, types their email and a password once, clicks
+> the confirmation email, and is signed in.
+
+The owner's approval is the list already pasted into **Approve emails**; nothing
+per person.
+
+## Goals
+
+- **Create account** on the sign-in page: email + password, once.
+- A confirmation email to that address; clicking its link creates the account
+  **and signs the colleague in** on that browser.
+- Only addresses with a live member approval can finish. No administrator
+  action per person.
+
+## Non-goals
+
+- Password reset for existing accounts (stays a re-invite, §4.5).
+- Sign-up for addresses that are not approved (they keep **Request access**).
+- Microsoft sign-in.
+
+## Anti-goals
+
+- Anyone can create an account for an address they do not control.
+- The form reveals which addresses are approved (enumeration).
+- The portal becomes a mail cannon at arbitrary addresses.
+
+## Owner decisions (from the conversation)
+
+- Email confirmation required (owner chose it over "password only, no email
+  check", which would let anyone who knows an approved address claim it).
+- Password typed together with the email, before the click; the confirmation
+  page has a single **Confirm my account** button that signs in (no auto-confirm
+  on page load, because of mail link scanners).
+- Reuse what exists.
+
+## Approaches considered
+
+| | Approach | Trade-off | Verdict |
+|---|---|---|---|
+| 1 | Request-access form mails the existing invitation link; password chosen after the click | Least code, but the colleague picks the password after the click, which is not the flow the owner asked for | Rejected by owner |
+| 2 | **Create account form (email + password) → pending sign-up → confirmation link signs in** | One small table and two endpoints; reuses approvals, password rules, mail delivery, rate limiters, session issuing | **Chosen** |
+| 3 | Password only, no email check | No mail server needed; an approved address can be claimed by whoever knows it | Rejected by owner |
+
+## Changed security stance (must be recorded)
+
+`21_MULTI_USER.md` §4.5 says there will be no "unauthenticated email-sending
+primitive keyed on an attacker-supplied address". This feature is one, bounded:
+
+- mail goes **only** to an address with a live member approval (`auth_invite`,
+  `role=member`, `purpose=invite`, unaccepted, unrevoked, unexpired) and no
+  account yet; any other address gets the same response and no mail;
+- rate-limited per client IP, per address and deployment-wide;
+- the response is identical for every input, and the mail is sent **after** the
+  response (background task), so timing does not reveal approval either.
+
+So an attacker can at most make an approved colleague receive a few
+confirmation emails an hour. §4.5 is updated to say this, citing the owner's
+decision.
+
+## Design
+
+### 1. Data (`migrations/v1/auth/0007_pending_signup.sql`)
+
+```
+auth_pending_signup(
+  id               TEXT PRIMARY KEY,
+  email_normalized TEXT NOT NULL,
+  invite_id        TEXT NOT NULL,      -- the approval it will redeem
+  password_hash    TEXT NOT NULL,      -- hashed at request time, same hasher as today
+  token_hash       TEXT NOT NULL UNIQUE,
+  created_at       TEXT NOT NULL,
+  expires_at       TEXT NOT NULL,      -- created_at + 24 h
+  consumed_at      TEXT
+)
+UNIQUE INDEX on (email_normalized) WHERE consumed_at IS NULL
+```
+
+A new request for the same address **replaces** the pending row (latest
+password wins; the older link stops working). Expired and consumed rows are
+swept by the existing sweep. Repository methods go on `IdentityRepository`
+(Protocol) and the SQLite adapter, inside `transaction()`.
+
+### 2. `POST /api/v1/auth/signup` (public)
+
+Body `{email, password, company}` (`company` = the existing honeypot field).
+Always answers **202 `{"status":"accepted"}`**, whatever happens. Steps:
+
+1. If mail is not configured (`mail.mode != "smtp"`) → 404, first, like
+   `access_requests_enabled=false` in `request_access` (the UI hides the tab).
+2. Charge the rate limit: per client IP and global (own policy name `signup`,
+   access-request values), then per address.
+3. Honeypot filled → return.
+4. `validate_new_password(password)` — a weak password is the **one** visible
+   error (400, existing password problem), checked **before** anything about
+   the address, so it reveals nothing.
+5. **Always hash the password** (Argon2id, existing hasher), whatever the
+   address — so an approved address costs the same time as any other
+   (builder-check finding: hashing only for approved addresses would leak).
+   Then: no account **and** a live member approval → upsert the pending row,
+   schedule the email in a background task. Otherwise discard the hash.
+6. Return 202. Audit `auth.signup.request` (outcome recorded server-side only).
+
+### 3. `POST /api/v1/auth/signup/confirm` (public)
+
+Body `{token}`. In one `transaction()`:
+
+- resolve the pending row by `hash_token(token)`; it must be unconsumed and
+  unexpired; **the same approval** (`invite_id` on the row) must still be live
+  — a revoked-then-reissued approval invalidates older links — and no account
+  may exist for the address;
+- create the user (`role` from the approval, i.e. member; `password_hash` from
+  the row; `email_verified=True`), `redeem_invite(approval, flow_started_at=None)`,
+  mark the row consumed;
+- issue a session exactly as `accept_invite` does (`_establish_session`,
+  member → `active`), seed the example project as new accounts do.
+
+Any failure → one 404-shaped problem `signup_link_invalid`: "This link has
+expired or was already used. If you already confirmed, sign in with your email
+and password. Otherwise, create your account again." (covers a mail scanner,
+double click or Google sign-in having got there first). Audit
+`auth.signup.confirm` with `target_id` = invite id.
+
+If an account already exists for the address at confirm time (the colleague
+used Google meanwhile), the link fails with the same problem; the colleague
+signs in normally.
+
+### 4. Mail (`auth/mail.py`)
+
+**Sending from a background task** is a deliberate exception to `mail.py`'s
+in-request rule, needed so the response time does not depend on approval. The
+background task carries the request id and writes the audit record
+`auth.signup.mail` (outcome sent / relay_failed, target = invite id) itself; a
+failed send is therefore visible to the administrator in the audit log, and the
+colleague simply creates the account again. Delivery state is not written to
+the invitation row (that row tracks the administrator's link). The SMTP
+transport is reused; the `Invitation`-shaped API gets a sibling message type
+rather than overloading invitation delivery.
+
+A second message kind next to the invitation: subject "Confirm your GHSCI
+account", body as in the mockup, URL `/signup/confirm#token=<raw>` (token in the
+fragment like invitations, never logged). Same SMTP delivery, same retry-once,
+same "token never enters a log" rules. `GET /api/v1/auth/providers` gains
+`signup: bool` (true when mail mode is `smtp`), so the page shows **Create
+account** only when it can work.
+
+### 5. Pages (SvelteKit)
+
+- `/login`: a third tab **Create account** (email, password with "At least 15
+  characters.", Create account button, the existing hint line). After submit:
+  the **Check your email** panel (mockup screen 2). Weak password → inline error.
+- `/signup/confirm`: reads the fragment token and shows **one button,
+  "Confirm my account"** — it never POSTs on load (owner decision: mail link
+  scanners, e.g. Microsoft Safe Links, open links and run scripts, and must not
+  use up the token). Pressing the button POSTs the token; on success go to `/`
+  with a one-time "Account confirmed. Welcome." notice; on failure show the
+  `signup_link_invalid` message with links to Sign in and Create account.
+- Admin → Invitations colleague message becomes "Sign in at {origin} with the
+  email address this message was sent to — with Google, or by creating an
+  account with that address." (exact copy left to the builder, same meaning).
+
+### 6. Docs
+
+`21_MULTI_USER.md` §4.5 (the changed stance above, the bounds, the owner's
+decision), §9.4 route list, §12 runbook ("mail must be configured for Create
+account"); `docs/errors.md` row for `signup_link_invalid`; CHANGELOG.
+
+## Decisions marked as mine
+
+- Link lifetime **24 hours**; the pending row is replaced on a new request.
+- Per-address limit 3 confirmation emails per hour; IP/global limits reuse the
+  access-request values.
+- Weak-password error is the only non-uniform response.
+- The colleague message on the admin page mentions both ways in.
+
+## Tests
+
+- Unit: pending-signup repository (upsert replaces, expiry, consume once).
+- E2E signup: approved address → 202 + one mail captured with a token; unknown
+  address, existing member, expired/revoked approval, admin/recovery invitation
+  → same 202 and **no** mail; weak password → 400; mail mode manual → 404;
+  honeypot → 202, no mail; rate limits per IP/address.
+- E2E confirm: valid token → user created as member with that password,
+  invitation accepted, session cookie set, `/me` works, password login works
+  afterwards; reused / expired / replaced token → `signup_link_invalid`;
+  approval revoked between request and click → refused; account created via
+  Google in between → refused, no duplicate.
+- Timing: the request handler does not call the mail transport inline (assert
+  the send happens in the background task).
+- Frontend: tab hidden when `signup=false`; Check-your-email panel; confirm page
+  makes **no request on load**, POSTs only on the button, success and failure
+  states.
