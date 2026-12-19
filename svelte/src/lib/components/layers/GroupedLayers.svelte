@@ -14,7 +14,7 @@
 	import { coveredBy, nextShown } from './surfaces';
 	import { poiCategoryColor } from './poiCategories';
 	import * as m from '#lib/paraglide/messages.js';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { Checkbox, CheckMark } from '#lib/components/ui/checkbox/index.js';
 	import GroupedList, { type ListGroup } from '#lib/components/ui/grouped-list/GroupedList.svelte';
 	import { formatNumber } from '#lib/utils.js';
 
@@ -91,12 +91,7 @@
 		{@const renderAs = CATALOG_BY_SLUG[layer.type_slug]?.renderAs ?? 'circle'}
 		<div class="group flex min-w-0 flex-1 flex-col" data-testid={`layer-row-${layer.type_slug}`}>
 			<div class="flex items-center gap-3">
-				<Checkbox
-					checked={layer.visible}
-					tabindex={-1}
-					aria-hidden="true"
-					class="pointer-events-none"
-				/>
+				<CheckMark checked={layer.visible} />
 				<span class="flex min-w-0 flex-1 items-center gap-2">
 					<LayerSymbol
 						{renderAs}

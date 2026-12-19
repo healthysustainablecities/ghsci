@@ -5,7 +5,7 @@
 	// button stay pinned underneath. What is ticked lives in `createDownloads`.
 	import { Download, FileText } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { CheckMark } from '#lib/components/ui/checkbox/index.js';
 	import HelpHint from '#lib/components/ui/help-hint/HelpHint.svelte';
 	import { Segmented } from '#lib/components/ui/segmented/index.js';
 	import GroupedList, { type ListGroup } from '#lib/components/ui/grouped-list/GroupedList.svelte';
@@ -147,11 +147,7 @@
 				</Button>
 			{/if}
 		{:else if row.kind === 'metric'}
-			<Checkbox
-				checked={dl.metricKeys.has(row.metric.key)}
-				tabindex={-1}
-				aria-label={row.metric.label}
-			/>
+			<CheckMark checked={dl.metricKeys.has(row.metric.key)} />
 			<span class="min-w-0 flex-1 truncate" title={row.metric.label}>
 				{shortLabel(row.metric.label)}
 			</span>
@@ -159,11 +155,7 @@
 				<span class="text-muted-foreground shrink-0 text-xs">{msg.download_on_map()}</span>
 			{/if}
 		{:else if row.kind === 'layer'}
-			<Checkbox
-				checked={dl.layerSlugs.has(row.layer.type_slug)}
-				tabindex={-1}
-				aria-label={row.layer.name}
-			/>
+			<CheckMark checked={dl.layerSlugs.has(row.layer.type_slug)} />
 			<span class="min-w-0 flex-1 truncate">{row.layer.name}</span>
 			<span class="text-muted-foreground shrink-0 text-xs tabular-nums">
 				{formatNumber(row.layer.count)}
