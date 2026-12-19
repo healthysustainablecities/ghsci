@@ -58,6 +58,9 @@ from tests._support.github_annotations import (  # noqa: E402, F401
     pytest_sessionfinish,
 )
 
+# Each test file's seconds, for the shard weights (tests/_support/shard_times.py).
+pytest_plugins = ["tests._support.shard_times"]
+
 _TIER_BY_DIRECTORY = {
     "decorator": "decorator",
     "unit": "unit",
@@ -109,24 +112,35 @@ def pytest_collection_modifyitems(
 #
 # GHSCI_TEST_SHARD=i/n keeps the i-th of n parts of the collected tests (ci.yml
 # runs each Python tier on several runners). After `-m` has deselected what this
-# run leaves out, so the parts are even in the tests that run. Whole files, so a module's expensive
-# fixtures are built in one shard only; the largest files first, each to the
-# part with the fewest tests so far, so the parts come out about even. Every
-# xdist worker computes the same parts from the same collection.
+# run leaves out, so the parts are even in the tests that run. Whole files, so a
+# module's expensive fixtures are built in one shard only; the heaviest files
+# first, each to the lightest part so far. A file weighs its seconds in
+# tests/shard_weights.json (`make shard-weights` refreshes it from a CI run); a
+# file not in it weighs its test count times the seconds per test of the files
+# that are. Every xdist worker computes the same parts from the same collection.
+
+_SHARD_WEIGHTS = _TESTS_ROOT / "shard_weights.json"
 
 
-def shard_files(counts: dict[str, int], parts: int) -> dict[str, int]:
-    """Each file's part (0-based): largest first, to the lightest part."""
-    load = [0] * parts
+def shard_files(
+    counts: dict[str, int], parts: int, seconds: dict[str, float] | None = None
+) -> dict[str, int]:
+    """Each file's part (0-based): heaviest first, to the lightest part."""
+    seconds = {p: s for p, s in (seconds or {}).items() if p in counts}
+    known = sum(counts[p] for p in seconds)
+    per_test = sum(seconds.values()) / known if known else 1.0
+    weight = {p: seconds.get(p, counts[p] * per_test) for p in counts}
+    load = [0.0] * parts
     assigned: dict[str, int] = {}
-    for path in sorted(counts, key=lambda p: (-counts[p], p)):
+    for path in sorted(counts, key=lambda p: (-weight[p], p)):
         part = load.index(min(load))
         assigned[path] = part
-        load[part] += counts[path]
+        load[part] += weight[path]
     return assigned
 
 
 def _keep_this_shard(config: pytest.Config, items: list[pytest.Item]) -> None:
+    import json
     import os
     from collections import Counter
 
@@ -136,7 +150,9 @@ def _keep_this_shard(config: pytest.Config, items: list[pytest.Item]) -> None:
     index, parts = (int(n) for n in shard.split("/"))
     if not 1 <= index <= parts:
         raise pytest.UsageError(f"GHSCI_TEST_SHARD={shard}: want i/n with 1 <= i <= n")
-    assigned = shard_files(Counter(item.nodeid.split("::")[0] for item in items), parts)
+    seconds = json.loads(_SHARD_WEIGHTS.read_text()) if _SHARD_WEIGHTS.exists() else {}
+    counts = Counter(item.nodeid.split("::")[0] for item in items)
+    assigned = shard_files(counts, parts, seconds)
     keep: list[pytest.Item] = []
     drop: list[pytest.Item] = []
     for item in items:
@@ -194,6 +210,11 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
     if hasattr(session.config, "workerinput"):
         return
+    # DuckDB's spatial extension, fetched once before the workers exist: each
+    # would otherwise download it into the same (on CI, empty) HOME at once.
+    from ghsci.storage.duckdb.connection import preinstall_spatial
+
+    preinstall_spatial()
     if os.environ.get("GHSCI_REQUIRE_POSTGRES"):
         from tests._support.backends import postgres_requirement_unmet
 

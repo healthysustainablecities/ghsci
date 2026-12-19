@@ -2,7 +2,7 @@
 # Tier model: 1 (decorator) + 2 (unit) + 3 (contract) + 4 (integration)
 # + 5 (e2e) + 6 (data-quality, runtime).
 
-.PHONY: help
+.PHONY: help shard-weights
 .PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e test-reports
 .PHONY: test-fast test-pre-merge test-all test-scaling test-perf test-perf-compare test-perf-certify test-perf-certify-compare
 .PHONY: lint type-check install-dev py shell build-previews reset-data rebaseline clean-test-schemas
@@ -154,6 +154,16 @@ test-e2e:
 # it in four shards (GHSCI_TEST_SHARD=i/n, tests/conftest.py).
 test-integration-e2e:
 	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "(e2e or integration) and not network$(SLOW_FILTER)$(PIPELINE_FILTER)" tests/e2e tests/integration $(PYTEST_ARGS)
+
+# GHSCI_TEST_SHARD splits files by their seconds in tests/shard_weights.json.
+# Refresh it from a green CI run when the shards drift apart:
+#   make shard-weights RUN=<run id>   (gh run list --workflow ci.yml)
+shard-weights:
+	@test -n "$(RUN)" || { echo "usage: make shard-weights RUN=<ci run id>"; exit 2; }
+	rm -rf .shard-times
+	gh run download $(RUN) --pattern 'shard-times-*' --dir .shard-times
+	$(PY) scripts/shard_weights.py .shard-times tests/shard_weights.json
+	rm -rf .shard-times
 
 test-perf:
 	@mkdir -p reports/benchmarks
