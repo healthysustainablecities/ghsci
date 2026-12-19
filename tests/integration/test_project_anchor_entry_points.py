@@ -17,6 +17,7 @@ from ghsci.storage.ids import ProjectId
 from ghsci.templates import PROJECT_TEMPLATES
 from tests._support.backends import (
     POSTGRES_DSN_ENV,
+    _unique_schema,
     open_backend,
     postgres_anchor,
 )
@@ -96,7 +97,7 @@ def test_the_upload_migration_anchors_the_projects_it_rewrites(
             "storage": {
                 "backend": "postgres",
                 "dsn": dsn,
-                "schema_name": f"ghsci_mig_{uuid4().hex[:12]}",
+                "schema_name": _unique_schema(tmp_path),
                 "data_dir": str(data),
                 "uploads_dir": str(data / "uploads"),
             },
@@ -142,7 +143,7 @@ def test_adopt_unowned_anchors_the_projects_it_adopts(tmp_path: Path) -> None:
             "storage": {
                 "backend": "postgres",
                 "dsn": dsn,
-                "schema_name": f"ghsci_adopt_{uuid4().hex[:12]}",
+                "schema_name": _unique_schema(tmp_path),
                 "data_dir": str(tmp_path / "data"),
             },
         }

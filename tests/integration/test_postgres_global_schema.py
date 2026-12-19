@@ -20,7 +20,7 @@ import pytest
 pytest.importorskip("psycopg", reason="the server extra is not installed")
 import psycopg  # noqa: E402
 
-from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
+from tests._support.backends import POSTGRES_DSN_ENV, _unique_schema  # noqa: E402
 
 _DDL = (
     Path(__file__).resolve().parents[2]
@@ -34,7 +34,7 @@ def schema(tmp_path: Any) -> Any:
     dsn = os.environ.get(POSTGRES_DSN_ENV)
     if not dsn:
         pytest.skip(f"{POSTGRES_DSN_ENV} is not set")
-    name = "ghsci_ddl_" + str(abs(hash(str(tmp_path))))[:12]
+    name = _unique_schema(tmp_path)
     with psycopg.connect(dsn, autocommit=True) as conn:
         conn.execute(f'CREATE SCHEMA "{name}"')
         try:

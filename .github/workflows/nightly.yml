@@ -61,9 +61,16 @@ jobs:
       # ledger, the server-edition worker) SKIP without a DSN (tests/conftest.py),
       # and Postgres is the edition production runs.
       - name: A Postgres cluster of the job's own
+        id: pg
         uses: ./.github/actions/postgres
 
+      # The restricted-role tests skip without these logins, as ci.yml's do.
       - name: Tier 4 + 5 (loader integration, apply smoke / E2E)
+        env:
+          GHSCI_TEST_POSTGRES_APP_DSN: ${{ steps.pg.outputs.app_dsn }}
+          GHSCI_REQUIRE_POSTGRES_APP_DSN: "1"
+          GHSCI_TEST_POSTGRES_MAINTENANCE_DSN: ${{ steps.pg.outputs.maintenance_dsn }}
+          GHSCI_REQUIRE_POSTGRES_MAINTENANCE_DSN: "1"
         run: make test-integration-e2e
 
   python-next:

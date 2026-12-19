@@ -4,7 +4,6 @@ the loaders are small ones."""
 
 from __future__ import annotations
 
-import hashlib
 import os
 import subprocess
 import sys
@@ -31,7 +30,7 @@ from ghsci.spatial.snapshots import published_result_sets
 from ghsci.storage import grid_layers
 from ghsci.storage.ids import IndicatorResultGenerationId, ProjectId
 from ghsci.testing import make_population_source, make_project_config
-from tests._support.backends import POSTGRES_DSN_ENV
+from tests._support.backends import POSTGRES_DSN_ENV, _unique_schema
 from tests._support.grid import grid_batch, grid_source, layer_write
 from tests._support.progress import plane_progress
 from tests._support.stub_chain import (
@@ -67,7 +66,7 @@ class Server:
     def __init__(self, kind: str, home: Path) -> None:
         self.kind, self.home = kind, home
         storage = {"data_dir": str(home), "uploads_dir": str(home / "uploads")}
-        self.schema = "ghsci_gap_" + hashlib.sha256(str(home).encode()).hexdigest()[:16]
+        self.schema = _unique_schema(home)
         if kind == "postgres":
             storage |= {
                 "backend": "postgres",

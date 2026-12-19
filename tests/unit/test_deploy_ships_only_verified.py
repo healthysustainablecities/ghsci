@@ -127,11 +127,15 @@ def test_tiers_4_and_5_gate_every_push() -> None:
     of the job's own, with the restricted runtime roles they act as."""
     contract = _job("ci.yml", "contract")
     assert "make test-integration-e2e" in contract
-    assert "uses: ./.github/actions/postgres" in contract
-    assert "GHSCI_TEST_POSTGRES_APP_DSN: ${{ steps.pg.outputs.app_dsn }}" in contract
     nightly = _job("nightly.yml", "e2e")
     assert 'GHSCI_REQUIRE_POSTGRES: "1"' in nightly
-    assert "uses: ./.github/actions/postgres" in nightly
+    # Without the role logins those tests skip, so each is required as well.
+    for job in (contract, nightly):
+        assert "uses: ./.github/actions/postgres" in job
+        for role in ("app", "maintenance"):
+            key = f"GHSCI_TEST_POSTGRES_{role.upper()}_DSN"
+            assert f"{key}: ${{{{ steps.pg.outputs.{role}_dsn }}}}" in job
+            assert f'GHSCI_REQUIRE_POSTGRES_{role.upper()}_DSN: "1"' in job
 
 
 @pytest.mark.parametrize(

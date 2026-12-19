@@ -195,6 +195,8 @@ test = [
 # Folded from pytest.ini (single config surface). Tier model: 15_TESTING.md.
 testpaths = ["tests"]
 addopts = "-ra --strict-markers --tb=short"
+# pytest-asyncio warns on every run until this is set; "function" is its default.
+asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["src", "."]
 # A passing test's tmp_path is deleted when the test ends, and a passing
 # session's base directory with it. pytest's default keeps the last three

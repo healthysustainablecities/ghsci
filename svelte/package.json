@@ -16,7 +16,7 @@
 		"lint": "prettier --check . && eslint --max-warnings=0 --concurrency=4 .",
 		"i18n": "node scripts/i18n.mjs",
 		"test:unit": "vitest",
-		"test": "npm run test:unit -- --run",
+		"test": "npm run test:unit -- --run && node --test 'scripts/*.test.mjs'",
 		"test:e2e": "playwright test",
 		"test:e2e:live": "GHSCI_E2E_MODE=live playwright test",
 		"test:e2e:qualification": "GHSCI_E2E_MODE=qualification playwright test",
