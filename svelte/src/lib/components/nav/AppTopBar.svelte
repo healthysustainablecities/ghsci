@@ -17,16 +17,19 @@
 	import { isWorkflowTerminal, projectWorkflowStateQuery } from '#lib/api/workflow.js';
 	import HelpMenu from '#lib/components/nav/HelpMenu.svelte';
 	import AccountMenu from '#lib/components/nav/AccountMenu.svelte';
+	import RunStatusChip from '#lib/components/workflow/RunStatusChip.svelte';
 	import { projectPath, projectRouteOf } from '#lib/nav/paths.js';
 	import {
 		activeProjectSection,
 		projectSectionHref,
-		projectSectionStatesWorkflow,
 		projectSwitchHref
 	} from '#lib/nav/sections.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { cn } from '#lib/utils.js';
 	import { workflowActivity } from '#lib/workflow/activity.svelte.js';
+	import { createGlobalRunStatus } from '#lib/workflow/globalRunStatus.svelte.js';
+	import { runStatusSource } from '#lib/workflow/runStatusSource.svelte.js';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { ChevronDown, FolderOpen, Settings, SlidersHorizontal, X } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
@@ -91,16 +94,20 @@
 		}
 	});
 
-	// The badge exists so a background run is followable from routes that do not
-	// state it themselves. Analysis owns progress; the Overview now states the run
-	// as its own condition, so on both the badge would be a second telling of one
-	// fact on one screen.
+	// The run's status chip, on every project page but the Overview, which states
+	// the run as its own condition. A page that owns the run (Analysis) registers
+	// a source with its real actions; elsewhere a read-only one routes them there.
+	// On a phone it shrinks to its dot, and on Analysis the map's pill carries it.
 	const activeSection = $derived(activeProjectSection(page.url.pathname, projectStore.id));
-	const showRunBadge = $derived(
-		workflowActivity.running && !projectSectionStatesWorkflow(page.url.pathname, projectStore.id)
+	const globalRun = createGlobalRunStatus(() => projectStore.id || null);
+	const runSource = $derived(runStatusSource.current ?? globalRun);
+	const wide = new MediaQuery('min-width: 40rem', true);
+	const showChip = $derived(
+		!!projectStore.id &&
+			activeSection !== 'overview' &&
+			(wide.current || activeSection !== 'analysis')
 	);
-	// The run's capsule and its signals load the first time a run is seen, and
-	// the signals stay: they have to see the run end. Every page's first download
+	// The run's signals load the first time a run is seen, and they stay: they have to see the run end. Every page's first download
 	// carries this bar, and most visits see no run at all.
 	let signals = $state(false);
 	$effect(() => {
@@ -177,27 +184,22 @@
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
 
+		{#if showChip}
+			<RunStatusChip
+				source={runSource}
+				variant={wide.current ? 'popover' : 'sheet'}
+				dotOnly={!wide.current}
+				class="min-w-0"
+			/>
+		{/if}
+
 		<!-- Analysis and Data are intentionally reached from the project Overview. -->
 	{/if}
 
-	<!-- Right cluster: global utilities plus a cross-route background-activity
-		 indicator. Page-level commands stay with the surface that owns them. -->
+	<!-- Right cluster: global utilities. Page-level commands stay with the
+		 surface that owns them. -->
 	<div class="ml-auto flex items-center gap-3" data-testid="utility-actions">
 		{#if projectStore.id}
-			{#if showRunBadge}
-				<!-- Shown on routes that DON'T state the run, so a background run is
-					 followable from anywhere; it opens the same run card as the
-					 Analysis page's phone sheet. -->
-				{#await import('#lib/components/nav/RunIndicator.svelte') then { default: RunIndicator }}
-					<RunIndicator
-						projectName={projectStore.config.name}
-						data-testid="run-badge"
-						onOpenAnalysis={() => goto(projectSectionHref(projectStore.id, 'analysis'))}
-					/>
-				{:catch}
-					<!-- A chunk gone with a deploy: the badge is a convenience, the page works. -->
-				{/await}
-			{/if}
 			<a
 				href={projectSectionHref(projectStore.id, 'settings')}
 				aria-label={m.topbar_settings()}

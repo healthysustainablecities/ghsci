@@ -126,6 +126,19 @@ test('a run that ends in a hidden tab keeps a tick in the title and says so on r
 	await expect.poll(() => document.title).toBe('Settings — GHSCI');
 });
 
+test('a watched run that ends well toasts "Run complete" with a Run log action', async () => {
+	render(RunSignals);
+	workflowActivity.state = RUNNING;
+	await expect.poll(() => document.title).toBe('(50%) Settings — GHSCI');
+	workflowActivity.state = DONE;
+	await expect.poll(() => toast.success.mock.calls.length).toBe(1);
+	const [text, options] = toast.success.mock.calls[0];
+	expect(text).toBe('Run complete · Results are up to date');
+	expect(options.action.label).toBe('Run log');
+	options.action.onClick();
+	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis?panel=workflow');
+});
+
 test('seen as it ends on a page that does not show the run, a toast says it', async () => {
 	render(RunSignals);
 	workflowActivity.state = RUNNING;

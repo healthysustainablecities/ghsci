@@ -577,7 +577,7 @@ test('out-of-date results → the workflow bar says what the run would update', 
 
 test('incomplete setup → the run is blocked and the page says which section is missing', async () => {
 	// Arriving here incomplete is a real path: a deep link, a bookmark, or the top
-	// bar's run badge. The button used to be enabled and the request went out for
+	// bar's run chip. The button used to be enabled and the request went out for
 	// the backend to reject, with nothing on screen naming the gap.
 	projectStore.config = { ...projectStore.config, region: { kind: 'place' } };
 	wireGet(manifest({ has_data: false }), { indicators: [], resultsStatus: 'missing' });
