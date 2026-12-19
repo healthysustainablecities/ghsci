@@ -19,11 +19,8 @@ import type { Topic } from '#lib/components/indicators/families.js';
 import type { WorkflowBarAction } from '#lib/components/workflow/model.js';
 import { getProjectReadiness } from '#lib/settings/readiness.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
-import {
-	affectedLine,
-	runCommandLabel,
-	runLabel as statusLabel
-} from '#lib/workflow/vocabulary.js';
+import { isRunActive, runAffected } from '#lib/workflow/runStatus.js';
+import { runCommandLabel, runLabel as statusLabel } from '#lib/workflow/vocabulary.js';
 import { useQueryClient } from '@tanstack/svelte-query';
 import { untrack } from 'svelte';
 import { SvelteMap, SvelteSet, SvelteURL } from 'svelte/reactivity';
@@ -53,20 +50,8 @@ export function createAnalysisWorkflowController(options: {
 	const stateKnown = $derived(analysis !== undefined);
 	const isCurrent = $derived(analysis?.overall_status === 'current');
 	const runLabel = $derived(runCommandLabel(analysis?.overall_status));
-	// What the next run would update and check, from the parts that are out of date.
-	const affected = $derived(
-		affectedLine(
-			analysis
-				? [analysis.map_layers, analysis.indicators, analysis.reports].flatMap(
-						(component) => component?.affected ?? []
-					)
-				: []
-		)
-	);
-	const running = $derived(
-		analysis?.overall_status === 'running' ||
-			!!(projectWorkflow.data && !isWorkflowTerminal(projectWorkflow.data.status))
-	);
+	const affected = $derived(runAffected(analysis));
+	const running = $derived(isRunActive(analysis, projectWorkflow.data));
 	const actions = $derived(new SvelteSet(options.workspace()?.actions ?? []));
 	const canLaunch = $derived(
 		['run_workflow', 'update_workflow', 'rerun_workflow', 'retry_workflow'].some((action) =>

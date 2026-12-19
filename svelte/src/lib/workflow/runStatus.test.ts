@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { WorkflowPhaseView } from '#lib/components/workflow/model.js';
-import { runStatus, type RunStatusInput } from './runStatus';
+import { isRunActive, runAffected, runStatus, type RunStatusInput } from './runStatus';
 
 const NOW = Date.parse('2026-12-18T10:10:00Z');
 
@@ -220,4 +220,33 @@ test('only a running run is announced', () => {
 	const running = runStatus(input({ phases: RUNNING, running: true, action: CANCEL }));
 	expect(running.announce).toBe(running.headline);
 	expect(runStatus(input({})).announce).toBe('');
+});
+
+describe('run rules shared by the Analysis controller and the global source', () => {
+	const component = (status: string, affected: unknown[] = []) => ({ status, affected });
+	const analysis = (overall: string, indicatorsAffected: unknown[] = []) =>
+		({
+			map_layers: component('current'),
+			indicators: component('stale', indicatorsAffected),
+			reports: component('current'),
+			overall_status: overall
+		}) as unknown as Parameters<typeof runAffected>[0];
+	const workflow = (status: string) =>
+		({ workflow_run_id: 'wf', status }) as unknown as Parameters<typeof isRunActive>[1];
+
+	test('a run is active while the analysis says running or the workflow has not ended', () => {
+		expect(isRunActive(analysis('running'), null)).toBe(true);
+		expect(isRunActive(analysis('stale'), workflow('running'))).toBe(true);
+		expect(isRunActive(analysis('stale'), workflow('pending'))).toBe(true);
+		expect(isRunActive(analysis('current'), workflow('succeeded'))).toBe(false);
+		expect(isRunActive(undefined, null)).toBe(false);
+	});
+
+	test('the affected line reads every component of the analysis', () => {
+		const nodes = [
+			{ node: 'indicator:a', kind: 'indicator', status: 'will_update', reason_codes: [] }
+		];
+		expect(runAffected(analysis('stale', nodes))).toMatch(/1 indicator/);
+		expect(runAffected(undefined)).toBe('');
+	});
 });

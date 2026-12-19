@@ -274,6 +274,7 @@ test('a run that ends while on Data flips the chip to rest with no remount', asy
 	const client = new QueryClient();
 	const screen = await render(AppTopBarHarness, { client });
 	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
+	const node = chip(screen).element();
 	workflowResponse = {
 		...RUNNING_WORKFLOW,
 		status: 'succeeded',
@@ -287,7 +288,22 @@ test('a run that ends while on Data flips the chip to rest with no remount', asy
 	};
 	await client.invalidateQueries();
 	await expect.element(chip(screen)).toMatchTextContent(/Results ready/);
+	expect(chip(screen).element()).toBe(node);
 	expect(screen.getByRole('button', { name: 'Cancel' }).query()).toBeNull();
+});
+
+test('a run that starts while on Data flips the chip to running with no remount', async () => {
+	await page.viewport(1280, 800);
+	pageState.url.pathname = '/projects/p1/data';
+	const client = new QueryClient();
+	const screen = await render(AppTopBarHarness, { client });
+	await expect.element(chip(screen)).toMatchTextContent(/Results ready/);
+	const node = chip(screen).element();
+	workflowResponse = RUNNING_WORKFLOW;
+	await client.invalidateQueries();
+	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
+	expect(chip(screen).element()).toBe(node);
+	await expect.element(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
 });
 
 test('offline mid-run the chip says Reconnecting and offers nothing', async () => {
@@ -318,8 +334,11 @@ test('on a phone the chip is a dot that opens the summary sheet; on Analysis the
 		.toBeInTheDocument();
 });
 
-test('on a phone the Analysis page shows no top-bar chip', async () => {
-	await page.viewport(414, 896);
+test.each([
+	['desktop', 1280, 800],
+	['phone', 414, 896]
+])('on Analysis (%s) the top bar shows no chip: one live region for the run', async (_, w, h) => {
+	await page.viewport(w, h);
 	pageState.url.pathname = '/projects/p1/analysis';
 	workflowResponse = RUNNING_WORKFLOW;
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });

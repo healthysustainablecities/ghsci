@@ -93,14 +93,15 @@
 	}
 
 	function tell(ended: Ended, away: boolean): void {
-		const href = projectSectionHref(projectStore.id, 'analysis');
+		// The run log; it opens on the failed phase when there is one.
+		const log = `${projectSectionHref(projectStore.id, 'analysis')}?panel=workflow`;
 		if (ended.ok)
 			toast.success(away ? m.run_away_ready({ time: ended.took }) : m.run_toast_complete(), {
-				action: { label: m.run_log_title(), onClick: () => void goto(`${href}?panel=workflow`) }
+				action: { label: m.run_log_title(), onClick: () => void goto(log) }
 			});
 		else
 			toast.error(away ? m.run_away_stopped() : m.run_stopped(), {
-				action: { label: m.run_see_why(), onClick: () => void goto(href) }
+				action: { label: m.run_see_why(), onClick: () => void goto(log) }
 			});
 	}
 

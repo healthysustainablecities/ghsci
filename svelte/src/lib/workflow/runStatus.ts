@@ -1,11 +1,37 @@
 // The run in every state, read once: the words, colour, icon and the one action
 // the run-status chip shows, and the rows its summary lists. Pure: the source
 // supplies `now`; the chip owns only the "run complete" announcement.
+import { isWorkflowTerminal } from '#lib/api/workflow.js';
+import type { components } from '#lib/api/schema.js';
 import type { WorkflowBarAction, WorkflowPhaseView } from '#lib/components/workflow/model.js';
 import { barTrack, runView, type TrackCell } from '#lib/components/workflow/runView.js';
 import * as m from '#lib/paraglide/messages.js';
 import { runProgress } from './progress';
-import { runCommandLabel, type Condition } from './vocabulary';
+import { affectedLine, runCommandLabel, type Condition } from './vocabulary';
+
+type Analysis = components['schemas']['AnalysisState'];
+type Workflow = components['schemas']['WorkflowStateResponse'];
+
+/** A run is going: the analysis says so, or the workflow has not ended. */
+export function isRunActive(
+	analysis: Analysis | null | undefined,
+	workflow: Workflow | null | undefined
+): boolean {
+	return (
+		analysis?.overall_status === 'running' || !!(workflow && !isWorkflowTerminal(workflow.status))
+	);
+}
+
+/** What the next run would update and check, from the parts that are out of date. */
+export function runAffected(analysis: Analysis | null | undefined): string {
+	return affectedLine(
+		analysis
+			? [analysis.map_layers, analysis.indicators, analysis.reports].flatMap(
+					(component) => component?.affected ?? []
+				)
+			: []
+	);
+}
 
 export type RunNotice = { kind: 'capacity' | 'offline'; text: string };
 

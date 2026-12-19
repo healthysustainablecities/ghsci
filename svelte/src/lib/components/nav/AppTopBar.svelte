@@ -103,12 +103,13 @@
 	const runSource = $derived(runStatusSource.current ?? globalRun);
 	const wide = new MediaQuery('min-width: 40rem', true);
 	const showChip = $derived(
-		!!projectStore.id &&
-			activeSection !== 'overview' &&
-			(wide.current || activeSection !== 'analysis')
+		// Not on Analysis yet: its WorkflowStatusBar still holds the run's live
+		// region. Task 12 turns the chip on there when it deletes that bar.
+		!!projectStore.id && activeSection !== 'overview' && activeSection !== 'analysis'
 	);
-	// The run's signals load the first time a run is seen, and they stay: they have to see the run end. Every page's first download
-	// carries this bar, and most visits see no run at all.
+	// The run's signals load the first time a run is seen, and they stay: they
+	// have to see the run end. Every page's first download carries this bar, and
+	// most visits see no run at all.
 	let signals = $state(false);
 	$effect(() => {
 		if (workflowActivity.running) signals = true;

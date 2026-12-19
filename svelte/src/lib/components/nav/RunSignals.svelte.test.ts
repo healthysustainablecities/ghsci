@@ -146,6 +146,9 @@ test('seen as it ends on a page that does not show the run, a toast says it', as
 	workflowActivity.state = { ...DONE, status: 'failed' };
 	await expect.poll(() => toast.error.mock.calls.length).toBe(1);
 	expect(toast.error.mock.calls[0][0]).toBe('The analysis stopped.');
+	// "See why" opens the run log, on the failed phase.
+	toast.error.mock.calls[0][1].action.onClick();
+	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis?panel=workflow');
 });
 
 test('on the page that shows the run, its end is left to that page', async () => {

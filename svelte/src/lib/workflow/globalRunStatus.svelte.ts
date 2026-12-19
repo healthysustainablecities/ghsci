@@ -23,8 +23,8 @@ import { projectStore } from '#lib/stores/project.svelte.js';
 import { useQueryClient } from '@tanstack/svelte-query';
 import { toast } from 'svelte-sonner';
 import { clock } from './clock.svelte';
-import type { RunNotice, RunStatusSource } from './runStatus';
-import { affectedLine, runCommandLabel } from './vocabulary';
+import { isRunActive, runAffected, type RunNotice, type RunStatusSource } from './runStatus';
+import { runCommandLabel } from './vocabulary';
 
 // The summary's rows are phases, not steps: no catalog to name them.
 const NO_CATALOG: ReadonlyMap<string, IndicatorCatalogEntry> = new Map();
@@ -36,7 +36,7 @@ export function createGlobalRunStatus(projectId: () => string | null): RunStatus
 	const workflow = $derived(workflowState.data ?? null);
 	const analysis = $derived(analysisState.data);
 	const active = $derived(workflow && !isWorkflowTerminal(workflow.status) ? workflow : null);
-	const running = $derived(analysis?.overall_status === 'running' || !!active);
+	const running = $derived(isRunActive(analysis, workflow));
 	const readiness = $derived(getProjectReadiness(projectStore.config));
 	const phases = $derived(
 		buildAnalysisWorkflowView({
@@ -57,6 +57,8 @@ export function createGlobalRunStatus(projectId: () => string | null): RunStatus
 				: null
 			: { label: runCommandLabel(analysis?.overall_status), kind: 'run' }
 	);
+	// Either poll failing means the server is not answering: the analysis state
+	// alone failing would otherwise read as a confident "Not run yet".
 	const notice = $derived<RunNotice | null>(
 		workflowState.isError || analysisState.isError
 			? { kind: 'offline', text: m.run_notice_offline() }
@@ -107,13 +109,7 @@ export function createGlobalRunStatus(projectId: () => string | null): RunStatus
 			return clock.now;
 		},
 		get affected() {
-			return affectedLine(
-				analysis
-					? [analysis.map_layers, analysis.indicators, analysis.reports].flatMap(
-							(component) => component?.affected ?? []
-						)
-					: []
-			);
+			return runAffected(analysis);
 		},
 		onAction: () => (action?.kind === 'cancel' ? cancel() : goto(analysisHref('autorun=1'))),
 		onOpenLog: () => void goto(analysisHref('panel=workflow'))
