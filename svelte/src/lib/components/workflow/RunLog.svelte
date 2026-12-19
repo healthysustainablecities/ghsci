@@ -11,47 +11,38 @@
 	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
-	import { statusCondition } from '#lib/workflow/vocabulary.js';
-	import { phaseState, runDuration, type WorkflowPhaseView } from './model';
+	import { getLocale } from '#lib/paraglide/runtime.js';
+	import { runLabel, statusCondition } from '#lib/workflow/vocabulary.js';
+	import { formatElapsed, phaseState, runDuration, type WorkflowPhaseView } from './model';
 	import WorkflowInspectorImplementation from './WorkflowInspectorImplementation.svelte';
 
-	const RESULT: Record<string, () => string> = {
-		succeeded: m.run_result_completed,
-		failed: m.run_result_failed,
-		cancelled: m.run_result_cancelled,
-		running: m.run_result_running,
-		pending: m.run_result_queued
-	};
 	const KIND: Record<string, () => string> = {
 		required: m.run_scope_update,
 		phase_only: m.run_scope_phase,
 		through_descendants: m.run_scope_onward
 	};
 
-	/** A run's start, and how long its phases took from first start to last end. */
-	function times(run: HistoryRun) {
-		const phases = run.phases ?? [];
-		const start = phases
-			.map((p) => p.started_at)
-			.filter(Boolean)
-			.sort()[0];
-		const end = phases
-			.map((p) => p.completed_at)
-			.filter(Boolean)
-			.sort()
-			.at(-1);
-		return {
-			when: start
-				? new Date(start).toLocaleString(undefined, {
-						day: 'numeric',
-						month: 'short',
-						hour: '2-digit',
-						minute: '2-digit'
-					})
-				: '—',
-			took: start ? runDuration({ startedAt: start, completedAt: end }, Date.now()) : null
-		};
+	const stamp = (ms: number) =>
+		new Date(ms).toLocaleString(getLocale(), {
+			day: 'numeric',
+			month: 'short',
+			hour: '2-digit',
+			minute: '2-digit'
+		});
+	/** A run's first start and, once every started phase has ended, how long it
+	 *  took. A phase still running leaves the duration out: the result word says so. */
+	function span(phases: ReadonlyArray<{ start?: string | null; end?: string | null }>) {
+		const starts = phases.flatMap((p) => (p.start ? [Date.parse(p.start)] : []));
+		const ends = phases.flatMap((p) => (p.end ? [Date.parse(p.end)] : []));
+		const start = starts.length ? Math.min(...starts) : NaN;
+		if (Number.isNaN(start)) return { start: null, when: '—', took: null };
+		const open = phases.some((p) => p.start && !p.end);
+		const took =
+			open || !ends.length ? null : formatElapsed(new Date(start).toISOString(), Math.max(...ends));
+		return { start, when: stamp(start), took };
 	}
+	const times = (run: HistoryRun) =>
+		span((run.phases ?? []).map((p) => ({ start: p.started_at, end: p.completed_at })));
 
 	let {
 		phases,
@@ -87,10 +78,7 @@
 	// Phone: earlier runs fold away so the steps stay near the top.
 	let showEarlier = $state(false);
 	const started = $derived(
-		phases
-			.map((p) => p.startedAt ?? '')
-			.filter(Boolean)
-			.sort()[0]
+		span(phases.map((p) => ({ start: p.startedAt, end: p.completedAt }))).start
 	);
 </script>
 
@@ -108,9 +96,7 @@
 		<div class="min-w-0">
 			<h2 class="text-base font-semibold">{m.run_log_title()}</h2>
 			<p class="text-muted-foreground truncate text-xs">
-				{summary}{started
-					? ` · ${m.run_log_started({ time: new Date(started).toLocaleString() })}`
-					: ''}
+				{summary}{started ? ` · ${m.run_log_started({ time: stamp(started) })}` : ''}
 			</p>
 		</div>
 	</header>
@@ -172,19 +158,24 @@
 				{/each}
 			</ul>
 
+			<p
+				class="text-muted-foreground mt-4 px-2 pb-1 text-[0.6875rem] font-medium tracking-wide uppercase max-sm:hidden"
+			>
+				{m.run_log_earlier_count({ count: earlier.length })}
+			</p>
 			<button
 				type="button"
-				class="text-muted-foreground mt-4 flex w-full items-center px-2 pb-1 text-[0.6875rem] font-medium tracking-wide uppercase sm:pointer-events-none"
+				class="text-muted-foreground mt-4 flex w-full items-center px-2 pb-1 text-[0.6875rem] font-medium tracking-wide uppercase sm:hidden"
 				aria-expanded={showEarlier}
 				onclick={() => (showEarlier = !showEarlier)}
 			>
 				<span class="flex-1 text-left">{m.run_log_earlier_count({ count: earlier.length })}</span>
 				<ChevronDown
-					class="size-3.5 transition-transform sm:hidden {showEarlier ? 'rotate-180' : ''}"
+					class="size-3.5 transition-transform {showEarlier ? 'rotate-180' : ''}"
 					aria-hidden="true"
 				/>
 			</button>
-			<div class={showEarlier ? '' : 'max-sm:hidden'}>
+			<div data-testid="earlier-runs" class={showEarlier ? '' : 'max-sm:hidden'}>
 				{#if history === null}
 					<p class="text-muted-foreground px-2 text-xs">{m.run_log_no_history()}</p>
 				{:else if !earlier.length}
@@ -211,9 +202,7 @@
 									<span class="min-w-0 flex-1">
 										<span class="block truncate">{t.when}</span>
 										<span class="text-muted-foreground block text-xs">
-											{[RESULT[r.status]?.() ?? r.status, KIND[r.scope]?.() ?? r.scope, t.took]
-												.filter(Boolean)
-												.join(' · ')}
+											{[runLabel(r.status), KIND[r.scope]?.(), t.took].filter(Boolean).join(' · ')}
 										</span>
 									</span>
 								</button>

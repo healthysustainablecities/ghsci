@@ -65,10 +65,23 @@ test('earlier runs: excludes the current, shows result, kind, duration; picking 
 		onSelectRun
 	});
 	await expect.element(page.getByRole('button', { name: 'Earlier runs (2)' })).toBeVisible();
-	await expect.element(page.getByText('Failed · One phase · 12m')).toBeVisible();
+	await expect.element(page.getByText('Stopped · One phase · 12m')).toBeVisible();
 	await expect.element(page.getByText('Cancelled · Update · 12m')).toBeVisible();
-	await page.getByRole('button', { name: /Failed · One phase/ }).click();
+	await page.getByRole('button', { name: /Stopped · One phase/ }).click();
 	expect(onSelectRun).toHaveBeenCalledWith('a');
+});
+
+test('a run still going shows no duration; one without times shows none and does not crash', async () => {
+	const going = run('g', 'running');
+	going.phases = [
+		...(going.phases ?? []),
+		{ phase_key: 'indicator_computation', started_at: '2026-12-10T10:13:00Z' }
+	] as HistoryRun['phases'];
+	const bare = { ...run('n', 'pending'), phases: [] };
+	render(RunLog, { ...base, phases: ALL_OK, history: [going, bare] });
+	await expect.element(page.getByText('Running · Update', { exact: true })).toBeInTheDocument();
+	await expect.element(page.getByText('Queued · Update', { exact: true })).toBeInTheDocument();
+	await expect.element(page.getByText('—')).toBeInTheDocument();
 });
 
 test('Back to latest clears the selection', async () => {
@@ -96,14 +109,14 @@ test('phone: earlier runs fold behind a toggle', async () => {
 	// The test page loads no stylesheet, so the fold is asserted by its class.
 	const fold = () =>
 		page
-			.getByText(/Failed · Update/)
+			.getByText(/Stopped · Update/)
 			.element()
 			.closest('div');
 	await expect.element(toggle).toHaveAttribute('aria-expanded', 'false');
-	expect(fold()?.className).toContain('max-sm:hidden');
+	expect(fold().className).toContain('max-sm:hidden');
 	await toggle.click();
 	await expect.element(toggle).toHaveAttribute('aria-expanded', 'true');
-	expect(fold()?.className).not.toContain('max-sm:hidden');
+	expect(fold().className).not.toContain('max-sm:hidden');
 });
 
 test('Escape closes', async () => {
