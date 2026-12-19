@@ -21,6 +21,17 @@ export type RunStatusInput = {
 	now: number;
 };
 
+/** What the run-status chip reads: the run, plus what its controls do. */
+export type RunStatusSource = RunStatusInput & {
+	/** The "what the next run updates" line. */
+	affected: string;
+	/** Runs or cancels. */
+	onAction?: () => void | Promise<void>;
+	onCheckForUpdates?: () => void | Promise<void>;
+	onPhaseAction?: (phaseKey: string) => void | Promise<void>;
+	onOpenLog: () => void;
+};
+
 export type RunAsk =
 	| (WorkflowBarAction & { href?: undefined })
 	| { label: 'Finish setup'; kind: 'link'; href: string };
