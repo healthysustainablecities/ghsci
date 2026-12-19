@@ -2,35 +2,61 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from pydantic import ValidationError
 
 from ghsci.indicators.access_views import (
     AccessView,
+    PointCells,
     Source,
     _as_stored,
     aggregate_view,
     cell_values,
-    views_available,
+    read_points,
 )
-from ghsci.indicators.builtins._kernels import element_wise_max
 from ghsci.indicators.builtins._params import AccessScoreParams
-from ghsci.indicators.builtins.grid_accessibility import GridAccessibilityParams, _score
+from ghsci.indicators.builtins.grid_accessibility import GridAccessibilityParams
 from ghsci.indicators.methodology import resolve_methodology
-from ghsci.indicators.metrics import mixed_support
+from ghsci.storage.errors import PreconditionFailedError
+from tests.unit.test_grid_access_scores import INF, _run, containment
 
 pytestmark = pytest.mark.unit
 
 _SHARE = AccessView(threshold_m=500, scoring="binary", statistic="share_within")
 _MEDIAN = AccessView(threshold_m=500, scoring="binary", statistic="median_distance")
+_BINARY = AccessScoreParams(scoring="binary", threshold_m=500)
+
+METHODOLOGIES = ["legacy_v0", "legacy_v4_16"]
+
+
+def _one_per_cell(cells: list[str]) -> PointCells:
+    """One sample point in each of ``cells``."""
+    return PointCells(cells, np.arange(len(cells)))  # type: ignore[arg-type]
+
+
+def _distances(values: Any) -> Any:
+    return np.array([np.nan if d is None else d for d in values], dtype=np.float64)
 
 
 def _one_group(view: AccessView, distances: dict[str, float | None]) -> float | None:
-    """The view of one group whose cells all hold one person, wholly inside."""
-    source = Source(distances, view.score_params(), 1500.0)
+    """The view of one group whose cells all hold one person, wholly inside, and
+    one sample point each."""
     [value] = aggregate_view(
         {"g": list(distances)},
-        cell_values(view, [source], distances),
+        cell_values(
+            view,
+            [Source(view.score_params(), 1500.0)],
+            [_distances(distances.values())],
+            _one_per_cell(list(distances)),
+        ),
         dict.fromkeys(distances, 1.0),
         dict.fromkeys(distances, 1.0),
         view=view,
@@ -84,65 +110,187 @@ def test_a_threshold_past_the_horizon_is_refused() -> None:
         _one_group(view, {"a": 100.0})
 
 
-def test_views_are_available_only_on_the_representative_point() -> None:
-    assert views_available(resolve_methodology("legacy_v0")) == (True, None)
-    for version in ("legacy_v4_16", "v1"):
-        policy = resolve_methodology(version)
-        available, reason = views_available(policy)
-        assert not available
-        assert reason
-        # One rule: the card's mixed-support note is on exactly when views are off.
-        assert mixed_support(policy)
-    assert not mixed_support(resolve_methodology("legacy_v0"))
+def _cells(*points_per_cell: int) -> PointCells:
+    """Squares ``c0, c1, ...`` holding that many points each, in order, and one
+    last point in no square."""
+    covering = [c for c, n in enumerate(points_per_cell) for _ in range(n)] + [-1]
+    cells = [f"c{c}" for c in range(len(points_per_cell))]
+    return PointCells(cells, np.array(covering))  # type: ignore[arg-type]
 
 
-_OSM = {"a": 380.0, "b": 460.0, "c": None, "d": 700.0, "e": 120.0}
-_GTFS = {"a": 420.0, "b": 300.0, "c": 440.0, "d": None, "e": 900.0}
-_OSM_PARAMS = AccessScoreParams(scoring="soft_threshold", threshold_m=400, slope=5.0)
-_GTFS_PARAMS = AccessScoreParams(scoring="binary", threshold_m=450)
-
-
-def _kernel_pt_any() -> dict[str, float]:
-    """``grid_access_pt_any`` on the representative point: the better of the two
-    sources' grid scores, each at its own parameters."""
-    scored = {
-        alias: {
-            fid: _score(d, GridAccessibilityParams(**params.model_dump()))
-            if d is not None
-            else 0.0
-            for fid, d in distances.items()
+def _per_point(
+    path: Path, ids: list[Any], cells: dict[Any, Any], distances: list[float]
+) -> Any:
+    """A per-point file as the snapshot writes it: ``feature_id``, ``grid_id`` (the
+    stored containment edge) and the distance column, its result set's id in the
+    schema metadata. Returns that result set."""
+    result_set = SimpleNamespace(id=uuid4())
+    table = pa.table(
+        {
+            "feature_id": [str(i) for i in ids],
+            "grid_id": [str(cells[i]) if i in cells else None for i in ids],
+            "sp_distance_convenience_m": [None if d == INF else d for d in distances],
         }
-        for alias, distances, params in (
-            ("osm", _OSM, _OSM_PARAMS),
-            ("gtfs", _GTFS, _GTFS_PARAMS),
+    ).replace_schema_metadata({"sp_distance_convenience_m": str(result_set.id)})
+    pq.write_table(table, path)
+    return result_set
+
+
+@pytest.mark.parametrize("methodology", METHODOLOGIES)
+def test_published_view_reproduces_stored_figure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, methodology: str
+) -> None:
+    """At the stored parameters, each square is the grid score's own figure: the
+    kernel run on a hand-built extract, then the view over the same points read
+    back from a per-point file by ``read_points``, both grouping by the stored
+    containment edge. (The city and area figures are the existing kernels over these
+    squares: ``test_access_view_exactness``.)"""
+    points_xy = [(0.2, 0.5), (0.4, 0.5), (1.2, 0.5), (1.5, 0.5), (1.8, 0.5), (9, 9)]
+    ids = [uuid4() for _ in points_xy]
+    policy = resolve_methodology(methodology)
+    reached = [500.0, 380.0, 450.0, 700.0, 120.0, 0.0]
+    for distances, params in (
+        ([100.0, 700.0, 100.0, 499.0, INF, 50.0], GridAccessibilityParams()),
+        (reached, GridAccessibilityParams()),
+        (
+            reached,
+            GridAccessibilityParams(scoring="soft_threshold", threshold_m=400),
+        ),
+        ([INF] * 6, GridAccessibilityParams()),
+    ):
+        stored = _run(
+            monkeypatch,
+            distances,
+            policy=policy,
+            params=params,
+            points_xy=points_xy,
+            ids=ids,
         )
-    }
-    best = element_wise_max(scored)  # type: ignore[arg-type]
-    return dict(zip(best.feature_ids, best.values, strict=True))
+        path = tmp_path / "points.parquet"
+        result_set = _per_point(path, ids, containment(ids, points_xy), distances)
+        point_cells, [point_distances] = read_points(
+            path, {"sp_distance_convenience_m": result_set}
+        )
+        view = AccessView(
+            threshold_m=params.threshold_m,
+            scoring=params.scoring,
+            slope=params.slope if params.scoring == "soft_threshold" else None,
+            statistic="share_within",
+        )
+        values = cell_values(
+            view,
+            [Source(params, 2000.0)],
+            [point_distances],
+            point_cells,
+            published=True,
+            absent_category_score=policy.absent_category_score,
+        )
+        assert values == {fid: row.value for fid, row in stored.items()}
 
 
-def test_pt_any_published_is_the_kernels_better_source_at_each_own_params() -> None:
-    nearest = {
-        fid: min((d for d in (_OSM[fid], _GTFS[fid]) if d is not None), default=None)
-        for fid in _OSM
-    }
-    view = AccessView(
-        threshold_m=400,
-        scoring="soft_threshold",
-        slope=5.0,
-        statistic="share_within",
+def test_a_per_point_file_of_another_result_set_is_refused(tmp_path: Path) -> None:
+    """An analysis run rewrites the file in place: a view must not read distances
+    of a result set other than the published one."""
+    path = tmp_path / "points.parquet"
+    ids = [uuid4()]
+    _per_point(path, ids, {}, [100.0])
+    with pytest.raises(PreconditionFailedError, match="current"):
+        read_points(path, {"sp_distance_convenience_m": SimpleNamespace(id=uuid4())})
+
+
+@pytest.mark.parametrize("methodology", METHODOLOGIES)
+def test_view_moves_with_threshold(methodology: str) -> None:
+    policy = resolve_methodology(methodology)
+    distances = [_distances([100.0, 350.0, 800.0, None, 1400.0, 90.0])]
+    cells = _cells(2, 3)
+
+    def at(threshold_m: int) -> dict[Any, float | None]:
+        view = AccessView(
+            threshold_m=threshold_m, scoring="binary", statistic="share_within"
+        )
+        return cell_values(
+            view,
+            [Source(_BINARY, 2000.0)],
+            distances,
+            cells,
+            absent_category_score=policy.absent_category_score,
+        )
+
+    low, high = at(300), at(1500)
+    assert low == {"c0": 50.0, "c1": 0.0}
+    assert high == {"c0": 100.0, "c1": 2 / 3 * 100.0}
+
+
+@pytest.mark.parametrize("methodology", METHODOLOGIES)
+def test_view_absent_category_follows_methodology(methodology: str) -> None:
+    """A destination no point reaches: no value under ``legacy_v4_16``'s nan rule,
+    0 under ``legacy_v0``, at any threshold, as the stored figure."""
+    rule = resolve_methodology(methodology).absent_category_score
+    for threshold_m in (500, 1500):
+        view = AccessView(
+            threshold_m=threshold_m, scoring="binary", statistic="share_within"
+        )
+        values = cell_values(
+            view,
+            [Source(_BINARY, 2000.0)],
+            [_distances([None] * 6)],
+            _cells(2, 3),
+            absent_category_score=rule,
+        )
+        expected = None if methodology == "legacy_v4_16" else 0.0
+        assert values == {"c0": expected, "c1": expected}
+
+
+@pytest.mark.parametrize("methodology", METHODOLOGIES)
+def test_view_pt_any_takes_nearer_source(methodology: str) -> None:
+    """A point 400 m from an OpenStreetMap stop and 700 m from a GTFS one scores 1
+    at 500 m: each point takes its better source before the square's mean, not the
+    better of two square means."""
+    rule = resolve_methodology(methodology).absent_category_score
+    sources = [Source(_BINARY, 2000.0), Source(_BINARY, 2000.0)]
+    osm = _distances([400.0, 900.0, None])
+    gtfs = _distances([700.0, 300.0, None])
+    values = cell_values(
+        _SHARE, sources, [osm, gtfs], _cells(2), absent_category_score=rule
     )
+    assert values == {"c0": 100.0}  # each source's own square mean is 50
+    # A source no point reaches is left out (nan rule) or scores 0: the other
+    # decides alone either way.
+    alone = cell_values(
+        _SHARE,
+        sources,
+        [osm, _distances([None] * 3)],
+        _cells(2),
+        absent_category_score=rule,
+    )
+    assert alone == {"c0": 50.0}
+
+
+def test_pt_any_published_scores_each_source_at_its_own_params() -> None:
+    """Published, each source keeps its stored parameters; at the reader's, both
+    take the view's, and the nearer source decides."""
+    osm = _distances([380.0, 460.0, None, 700.0, 120.0])
+    gtfs = _distances([420.0, 300.0, 440.0, None, 900.0])
     sources = [
-        Source(_OSM, _OSM_PARAMS, 1500.0),
-        Source(_GTFS, _GTFS_PARAMS, 1500.0),
+        Source(AccessScoreParams(scoring="binary", threshold_m=400), 1500.0),
+        Source(AccessScoreParams(scoring="binary", threshold_m=450), 1500.0),
     ]
-    published = cell_values(view, sources, nearest, published=True)
-    assert published == _kernel_pt_any()
-    # At the reader's own parameters both sources take them: the nearer one wins,
-    # which is not the published figure when GTFS has its own.
-    chosen = cell_values(view, sources, nearest)
-    assert chosen == cell_values(view, [Source(nearest, _OSM_PARAMS, 1500.0)], nearest)
-    assert chosen != published
+    cells = _one_per_cell(["a", "b", "c", "d", "e"])
+    view = AccessView(threshold_m=400, scoring="binary", statistic="share_within")
+    published = cell_values(view, sources, [osm, gtfs], cells, published=True)
+    assert published == {"a": 100.0, "b": 100.0, "c": 100.0, "d": 0.0, "e": 100.0}
+    chosen = cell_values(view, sources, [osm, gtfs], cells)
+    assert chosen == {"a": 100.0, "b": 100.0, "c": 0.0, "d": 0.0, "e": 100.0}
+
+
+def test_the_median_is_each_squares_points_median() -> None:
+    values = cell_values(
+        _MEDIAN,
+        [Source(_BINARY, 2000.0)],
+        [_distances([100.0, 300.0, 200.0, None, None, 5.0])],
+        _cells(3, 2),
+    )
+    assert values == {"c0": 200.0, "c1": None}
 
 
 def test_the_client_cannot_ask_for_the_published_method() -> None:

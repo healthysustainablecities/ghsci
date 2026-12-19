@@ -200,13 +200,10 @@
 	"about_grain_cells": "Celdas de cuadrícula de {size}",
 	"about_grain_pixels": "Los propios píxeles del ráster de población",
 	"about_grain_sensitivity": "Las cifras cambian con el tamaño de celda: en Mónaco, la caminabilidad bajó un {percent} entre celdas de {fine} y de {coarse}. Compare ciudades solo con el mismo tamaño de celda.",
-	"about_coverage_gate": "Umbral de cobertura del transporte público",
 	"about_imagery": "Datos de espacio verde y calor urbano",
 	"about_imagery_green": "Sentinel-2 L2A {year}: {scenes} imágenes",
 	"about_imagery_heat": "{start} a {end}: Landsat 8, {landsat} imágenes; Sentinel-2 L2A, {sentinel2} imágenes",
 	"about_imagery_inputs": "Zonas climáticas locales: {zones}; estructura por edades de WorldPop: {ages}; SHDI e IMR: {deprivation}",
-	"about_coverage_gate_on": "Activado: una parada cuenta como frecuente solo si tiene servicio en al menos el {share} de los días analizados",
-	"about_coverage_gate_off": "Desactivado: una parada con servicio solo algunos de los días analizados puede contar como frecuente",
 	"about_areas": "Áreas",
 	"about_areas_add_up": [
 		{

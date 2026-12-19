@@ -8,9 +8,8 @@ computed here: a column is a stored result renamed (:data:`LEGACY_COLUMNS`).
 
 The grid and the region read the snapshot's long results table, the sample
 points its ``sample_point`` layer joined on ``feature_id`` with the per-point
-file. The grid reads ``pct_access_500m_*``, the published figures, never the
-``grid_distance_*`` measurement. A slug the project did not compute (no GTFS,
-say) is an empty column, as legacy writes one.
+file. The grid reads ``pct_access_500m_*``, the published figures. A slug the
+project did not compute (no GTFS, say) is an empty column, as legacy writes one.
 """
 
 from __future__ import annotations

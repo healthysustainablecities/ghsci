@@ -25,7 +25,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.loaders.taxonomies.gtfs_vocab import DAYS_OF_WEEK, DayOfWeek, base_route_type
+from ghsci.loaders.taxonomies.gtfs_vocab import DAYS_OF_WEEK, DayOfWeek
 
 REDUCED = 0.8
 """A date with fewer trips than this share of its weekday's usual is reduced."""
@@ -74,8 +74,6 @@ class RouteFilter(NamedTuple):
 
     route_types: frozenset[int] | None = None
     agency_ids: frozenset[str] | None = None
-    base_mode: bool = False
-    """An extended route type (100-1700) is read as its base mode (``v1``)."""
 
     @classmethod
     def of(
@@ -84,7 +82,6 @@ class RouteFilter(NamedTuple):
         route_types: Iterable[int] | None,
         agency_ids: Iterable[str] | None,
         headway_model: str,
-        extended_route_types: str,
     ) -> RouteFilter:
         from ghsci.loaders.builtins._gtfs_legacy_headway import LEGACY_MODE_ROUTE_TYPES
 
@@ -93,7 +90,6 @@ class RouteFilter(NamedTuple):
         return cls(
             None if route_types is None else frozenset(route_types),
             None if agency_ids is None else frozenset(agency_ids),
-            extended_route_types == "base_mode",
         )
 
     @property
@@ -108,7 +104,6 @@ class RouteFilter(NamedTuple):
             (
                 None if self.route_types is None else sorted(self.route_types),
                 None if self.agency_ids is None else sorted(self.agency_ids),
-                self.base_mode,
             )
         )
 
@@ -130,8 +125,6 @@ class RouteFilter(NamedTuple):
                     kind: int | None = int(route_type)
                 except (TypeError, ValueError):
                     kind = None
-                if kind is not None and self.base_mode:
-                    kind = base_route_type(kind)
                 if kind not in self.route_types:
                     continue
             if self.agency_ids is not None:

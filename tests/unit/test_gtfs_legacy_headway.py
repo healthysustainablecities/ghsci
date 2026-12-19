@@ -231,5 +231,5 @@ def test_the_parameter_is_left_out_of_the_dump_while_it_is_the_default() -> None
 def test_only_legacy_v4_16_asks_for_legacys_headways() -> None:
     assert {
         v: resolve_methodology(v).gtfs_headway_model
-        for v in ("legacy_v0", "v1", "legacy_v4_16")
-    } == {"legacy_v0": "gtfs_kit", "v1": "gtfs_kit", "legacy_v4_16": "legacy"}
+        for v in ("legacy_v0", "legacy_v4_16")
+    } == {"legacy_v0": "gtfs_kit", "legacy_v4_16": "legacy"}

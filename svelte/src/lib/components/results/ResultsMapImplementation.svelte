@@ -43,10 +43,7 @@
 		visible = true,
 		manifestLayers = [],
 		manifestVersion = null,
-		coverageGate = null,
-		areas = null,
-		threshold = null,
-		onThresholdApplied
+		areas = null
 
 		/** The committed frame: the raster carrying its values and how to class them.
 		 *  `null` before the first metric loads. */
@@ -90,15 +87,8 @@
 		visible?: boolean;
 		manifestLayers?: (LayerManifestEntry & { visible: boolean })[];
 		manifestVersion?: string | null;
-		/** The built methodology's transit coverage gate: a stop's card states what the
-		 *  frequent-service indicators count. */
-		coverageGate?: number | null;
 		/** The user's areas, coloured by a measure, over everything else. */
 		areas?: AreaFrame | null;
-		/** A distance threshold to paint the surface at (Explore on an access card). */
-		threshold?: number | null;
-		/** Whether the map paints `threshold` now (zoomed in far enough). */
-		onThresholdApplied?: (applied: boolean) => void;
 	} = $props();
 
 	// The key the tooltip reads the hovered value from.
@@ -195,11 +185,7 @@
 				}
 			]);
 		}
-		return new Map([
-			...entries,
-			...rasterHover,
-			...manifestHoverLayers(manifestLayers, coverageGate)
-		]);
+		return new Map([...entries, ...rasterHover, ...manifestHoverLayers(manifestLayers)]);
 	});
 </script>
 
@@ -249,8 +235,6 @@
 			tooltip={tooltipDescriptor}
 			hover={shown ? rasterHover : undefined}
 			onReady={shown ? undefined : onTilesReady}
-			threshold={shown ? threshold : null}
-			onThresholdApplied={shown ? onThresholdApplied : undefined}
 		/>
 	{/each}
 

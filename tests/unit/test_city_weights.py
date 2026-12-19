@@ -74,19 +74,11 @@ def test_border_cells_weigh_all_their_people_only_where_the_methodology_counts_t
 ):
     assert _multiplier(None) == "analysis_region_overlap_fraction"
     assert _multiplier(OWN) == "analysis_region_overlap_fraction"
-    assert _multiplier(resolve_methodology("v1")) == "analysis_region_overlap_fraction"
     assert _multiplier(LEGACY) is None
 
 
 def test_valueless_cells_keep_their_people_only_under_legacy() -> None:
-    assert [
-        _keeps_null_weights(p) for p in (None, OWN, resolve_methodology("v1"), LEGACY)
-    ] == [
-        False,
-        False,
-        False,
-        True,
-    ]
+    assert [_keeps_null_weights(p) for p in (None, OWN, LEGACY)] == [False, False, True]
 
 
 # ---------------------------------------------------------------------------

@@ -5,9 +5,11 @@
 // chrome above the sign-in form. The accessibility statement is here too: it
 // must be readable by someone who cannot sign in. So is /privacy, for the
 // reason it is public on the server: the request-access form links it for
-// people who have no account to sign in with.
+// people who have no account to sign in with. And /signup (its /confirm page):
+// the confirmation link's token rides in the URL fragment, which a redirect to
+// /login would drop.
 
-const AUTH_PATHS = ['/login', '/invite', '/accessibility', '/privacy'] as const;
+const AUTH_PATHS = ['/login', '/invite', '/signup', '/accessibility', '/privacy'] as const;
 
 export function isAuthPath(pathname: string): boolean {
 	return AUTH_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));

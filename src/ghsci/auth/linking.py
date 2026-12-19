@@ -137,7 +137,7 @@ def _invite_is_live(invite: AuthInvite, now: datetime) -> bool:
     )
 
 
-def _approval_is_usable(approval: AuthInvite, email: str, now: datetime) -> bool:
+def approval_is_usable(approval: AuthInvite, email: str, now: datetime) -> bool:
     # Only ever a plain member invitation: an approval must not mint an admin
     # or redeem an account-recovery invite by address alone.
     return (
@@ -187,7 +187,7 @@ def decide(
     ):
         return CreateFromInvite(invite.id, email)
     approval = context.approval
-    if approval is not None and _approval_is_usable(approval, email, now):
+    if approval is not None and approval_is_usable(approval, email, now):
         return CreateFromInvite(approval.id, email, via_approval=True)
     if invite is None:
         return Refuse(

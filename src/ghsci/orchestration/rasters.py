@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import errno
 import logging
+import math
+import os
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Annotated, NamedTuple
+from typing import TYPE_CHECKING, Annotated, NamedTuple
 from uuid import UUID
 
 import numpy as np
@@ -38,6 +40,10 @@ from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.feature import BlockRule, block_rule
 from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
 
+if TYPE_CHECKING:
+    from ghsci.indicators._input_cache import RunScopedInputCache
+    from ghsci.indicators.access_views import AccessView
+
 #: Bump whenever the record, the encoding or the block rule changes: every key moves.
 RASTER_FORMAT_VERSION = 3
 
@@ -50,6 +56,10 @@ _MASK_SUFFIX = ".scope.tif"
 _LAYER_KEY = re.compile(r"[0-9a-f]{16,64}")
 #: A composite band's key (``composite_raster_key``); its one group is the band.
 COMPOSITE_KEY = re.compile(rf"{_LAYER_KEY.pattern}\.v[0-9]+\.b([1-9][0-9]?)")
+#: An access view's square raster (``view_raster_key``); its one group is its digest.
+_VIEW_KEY = re.compile(r"view-([0-9a-f]{64})")
+#: The access view rasters a project keeps, the newest by mtime.
+VIEW_RASTERS_KEPT = 64
 
 _log = logging.getLogger(__name__)
 
@@ -112,18 +122,33 @@ def raster_files(artifact_root: Path, key: str) -> RasterFiles | None:
             rasters_dir(artifact_root) / f"{key}.tif", band=int(composite[1])
         )
         return files if files.value.is_file() else None
+    if view := _VIEW_KEY.fullmatch(key):
+        path = _view_path(artifact_root, view[1])
+        # A view's file is named by the view, not by its layer digest: unchecked.
+        return _files(
+            artifact_root, _read_record(path.with_suffix(".json")), path, check=False
+        )
     if not _GRID_KEY.fullmatch(key):
         return None
     record = _read_record(_record_path(artifact_root, key))
-    if record is None:
+    value = None if record is None else _layer_path(artifact_root, record.value)
+    return _files(artifact_root, record, value, check=True)
+
+
+def _files(
+    artifact_root: Path, record: _Record | None, value: Path | None, *, check: bool
+) -> RasterFiles | None:
+    """What ``record`` draws, its values read from ``value``; ``None`` when a file is
+    not there. ``check``: the tile route checks each layer against its digest."""
+    if record is None or value is None:
         return None
     people = record.people and _layer_path(artifact_root, record.people)
     files = RasterFiles(
-        _layer_path(artifact_root, record.value),
+        value,
         rule=record.rule,
         scope=_mask_path(artifact_root, record.scope),
         people=people or None,
-        grid=record.grid,
+        grid=record.grid if check else None,
     )
     needed = filter(None, (files.value, files.scope, files.people))
     return files if all(path.is_file() for path in needed) else None
@@ -196,6 +221,99 @@ def grid_raster_keys(
         for result_set, rule in results
         if (record := grid.record(result_set.grid_layer_digest, rule)) is not None
     }
+
+
+def _view_path(artifact_root: Path, digest: str) -> Path:
+    return rasters_dir(artifact_root) / "views" / f"{digest}.tif"
+
+
+def view_raster_key(
+    project_backend: ProjectBackend,
+    artifact_root: Path,
+    key: str,
+    view: AccessView,
+    *,
+    network_mode: str | None,
+    per_point: Path,
+    published: bool = False,
+    input_cache: RunScopedInputCache | None = None,
+) -> str | None:
+    """The key of the square raster of ``view`` of ``key`` (``square_values``, its
+    arguments), drawn as the published ``pct_access_500m_<key>_score`` raster is: on
+    the grid's lattice, its scope and its block rule (people-weighted for a
+    ``weighted_mean``). Written once, named by the grid, the distances it reads and
+    the view; the newest ``VIEW_RASTERS_KEPT`` stay. ``None`` with no grid, or no
+    population to weight by."""
+    from ghsci.indicators.access_views import distance_set_ids, square_values
+    from ghsci.indicators.builtins.destinations import grid_access_slug
+
+    grid = _Grid.read(project_backend)
+    if grid is None:
+        return None
+    definition = project_backend.indicator_catalog.get(grid_access_slug(key))
+    digest = tagged_digest(
+        "access_view_raster",
+        RASTER_FORMAT_VERSION,
+        grid.digest,
+        distance_set_ids(project_backend, key, network_mode=network_mode),
+        key,
+        view.model_dump(),
+        published,
+    )
+    record = grid.record(
+        digest, block_rule(definition.unit, definition.aggregation_method)
+    )
+    if record is None:
+        return None
+    raster_key = f"view-{digest}"
+    path = _view_path(artifact_root, digest)
+    if raster_files(artifact_root, raster_key) is not None:
+        try:
+            os.utime(path)  # read again: the newest to keep
+            return raster_key
+        except FileNotFoundError:  # pruned meanwhile: written again
+            pass
+    values = square_values(
+        project_backend,
+        key,
+        view,
+        network_mode=network_mode,
+        per_point=per_point,
+        published=published,
+        input_cache=input_cache,
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    project_backend.grid_layers.write_file(
+        path,
+        list(values),
+        np.array([math.nan if v is None else v for v in values.values()]),
+    )
+    mask = _mask_path(artifact_root, grid.scope)
+    if not mask.is_file():
+        write_mask_file(
+            mask,
+            *project_backend.grid_layers.mask(
+                reporting_scope_feature_ids(project_backend, GRID)
+            ),
+        )
+    _write_record(path.with_suffix(".json"), record)
+    _prune_views(path.parent)
+    return raster_key
+
+
+def _prune_views(directory: Path) -> None:
+    """Keep the newest ``VIEW_RASTERS_KEPT``; another prune may remove one first."""
+
+    def mtime(path: Path) -> float:
+        try:
+            return path.stat().st_mtime
+        except FileNotFoundError:
+            return -math.inf
+
+    views = sorted(directory.glob("*.tif"), key=mtime, reverse=True)
+    for path in views[VIEW_RASTERS_KEPT:]:
+        path.unlink(missing_ok=True)
+        path.with_suffix(".json").unlink(missing_ok=True)
 
 
 def _write_record(path: Path, record: _Record) -> None:
@@ -442,6 +560,7 @@ def _remove(path: Path, dry_run: bool) -> int:
 
 __all__ = [
     "COMPOSITE_KEY",
+    "VIEW_RASTERS_KEPT",
     "RASTER_FORMAT_VERSION",
     "RasterKeys",
     "attribute_raster_key",
@@ -457,4 +576,5 @@ __all__ = [
     "raster_files",
     "rasters_dir",
     "recorded_layers",
+    "view_raster_key",
 ]

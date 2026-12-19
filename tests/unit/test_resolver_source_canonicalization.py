@@ -152,7 +152,7 @@ def test_gtfs_params_canonicalized_and_wired(
 @pytest.mark.unit
 @pytest.mark.parametrize(
     ("methodology", "expected"),
-    [("legacy_v0", {}), ("v1", {}), ("legacy_v4_16", {"headway_model": "legacy"})],
+    [("legacy_v0", {}), ("legacy_v4_16", {"headway_model": "legacy"})],
 )
 def test_gtfs_headway_model_reaches_the_loader_only_under_a_methodology_that_asks(
     project_backend: Any, tmp_path: Path, methodology: str, expected: dict[str, str]
@@ -173,22 +173,21 @@ def test_gtfs_headway_model_reaches_the_loader_only_under_a_methodology_that_ask
 @pytest.mark.parametrize(
     ("methodology", "chosen", "expected"),
     [
-        ("v1", None, {"interpolate_stop_times": True}),
-        ("v1", False, {"interpolate_stop_times": False}),
         ("legacy_v0", None, {}),
+        ("legacy_v0", False, {"interpolate_stop_times": False}),
         ("legacy_v4_16", None, {}),
         ("legacy_v4_16", True, {"interpolate_stop_times": True}),
     ],
 )
-def test_blank_stop_times_are_interpolated_under_v1_unless_the_project_chooses(
+def test_blank_stop_times_are_interpolated_only_when_the_project_chooses(
     project_backend: Any,
     tmp_path: Path,
     methodology: str,
     chosen: bool | None,
     expected: dict[str, bool],
 ) -> None:
-    """v1 fills the times GTFS allows to be blank between timepoints; a project's own
-    choice wins, and the other methodologies send nothing (their keys stay)."""
+    """A project's own choice reaches the loader; without one nothing is sent, so
+    the ingestion keys stay as they were."""
     params: dict[str, Any] = {}
     if chosen is not None:
         params["interpolate_stop_times"] = chosen
@@ -206,46 +205,11 @@ def test_blank_stop_times_are_interpolated_under_v1_unless_the_project_chooses(
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    ("methodology", "route_types", "expected"),
-    [
-        ("v1", [3], {"extended_route_types": "base_mode"}),
-        ("v1", None, {}),
-        ("legacy_v0", [3], {}),
-        ("legacy_v4_16", [3], {}),
-    ],
-)
-def test_extended_route_types_read_as_base_modes_only_under_v1_with_a_filter(
-    project_backend: Any,
-    tmp_path: Path,
-    methodology: str,
-    route_types: list[int] | None,
-    expected: dict[str, str],
-) -> None:
-    """Only a route_types filter reads an extended type, so the param is sent with one
-    and every other project's ingestion key stays as it was."""
-    params: dict[str, Any] = {}
-    if route_types is not None:
-        params["route_types"] = route_types
-    cfg = make_project_config(
-        osm=make_osm_source(),
-        population=_uploaded_pop(),
-        methodology=methodology,
-        gtfs=[_feed(tmp_path, **params)],
-    )
-    gtfs_params = resolve_apply_args(cfg, project_backend).params_by_role["gtfs"]
-    assert {
-        k: v for k, v in gtfs_params.items() if k == "extended_route_types"
-    } == expected
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
     ("methodology", "window", "expected"),
     [
         # no window chosen: legacy's twelve hours, nothing at all elsewhere
         ("legacy_v4_16", None, {"start": "07:00:00", "end": "19:00:00"}),
         ("legacy_v0", None, None),
-        ("v1", None, None),
         # a window the project chooses is used as chosen, the AM peak included
         ("legacy_v4_16", "weekday_am_peak", "weekday_am_peak"),
         ("legacy_v4_16", "saturday_daytime", "saturday_daytime"),
@@ -481,7 +445,7 @@ def test_resample_m_reaches_the_loader_with_the_projects_metric_crs(
 @pytest.mark.unit
 @pytest.mark.parametrize(
     ("methodology", "expected"),
-    [("legacy_v0", False), ("v1", False), ("legacy_v4_16", True)],
+    [("legacy_v0", False), ("legacy_v4_16", True)],
 )
 def test_the_grid_loader_stamps_the_planar_share_only_under_a_methodology_that_asks(
     project_backend: Any, methodology: str, expected: bool

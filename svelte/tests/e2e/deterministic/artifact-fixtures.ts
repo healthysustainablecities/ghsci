@@ -685,7 +685,8 @@ export async function installArtifactFixture(
 		// The sign-in page's provider buttons: a deployment with password sign-in only.
 		if (path === '/api/v1/auth/providers') {
 			return json(route, {
-				providers: []
+				providers: [],
+				signup: false
 			} satisfies components['schemas']['ProvidersResponse']);
 		}
 		if (path === '/api/v1/projects') {

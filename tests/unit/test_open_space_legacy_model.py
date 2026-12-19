@@ -502,7 +502,7 @@ def test_large_means_more_than_one_and_a_half_hectares_under_the_legacy_methodol
         type_slug="open_space",
         predicate_kind="area_ha_ge",
         criterion="1.5",
-        access=Access(phrase="x", label="x", summary="x"),
+        access=Access(phrase="x", noun="x", indefinite="x", label="x", summary="x"),
     )
 
     def feat(area: float) -> Any:

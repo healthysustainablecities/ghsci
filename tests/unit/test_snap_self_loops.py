@@ -124,13 +124,11 @@ def test_the_two_indexes_are_cached_apart_and_the_default_key_is_unchanged() -> 
     ]
 
 
-def test_both_routing_preparations_hand_the_methodologys_choice_to_the_index(
+def test_the_routing_preparation_hands_the_methodologys_choice_to_the_index(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The sample-point producers (``_shared_routing_prep``) and the grid producers
-    (``_prepare_grid_routing``) each build the routing substrate; each must pass the
-    methodology's ``snap_to_self_loops`` on."""
-    import ghsci.indicators.builtins.grid_accessibility as grid_accessibility
+    """The sample-point producers' routing preparation (``_shared_routing_prep``)
+    passes the methodology's ``snap_to_self_loops`` on; the grid score reuses it."""
     import ghsci.spatial.network_io as network_io
 
     seen: list[tuple[str, bool]] = []
@@ -139,7 +137,6 @@ def test_both_routing_preparations_hand_the_methodologys_choice_to_the_index(
         seen.append(("spy", self_loops))
 
     monkeypatch.setattr(accessibility, "shared_network_routing", spy)
-    monkeypatch.setattr(grid_accessibility, "shared_network_routing", spy)
     monkeypatch.setattr(
         network_io, "load_network_tables_from_feature", lambda *_a, **_k: None
     )
@@ -149,8 +146,4 @@ def test_both_routing_preparations_hand_the_methodologys_choice_to_the_index(
     for version in ("legacy_v0", "legacy_v4_16"):
         policy = resolve_methodology(version)
         accessibility._shared_routing_prep(sentinel, None, [], None, policy=policy)
-        grid_accessibility._prepare_grid_routing(
-            SimpleNamespace(shared_artifacts=None, methodology=policy),
-            {"network": [sentinel]},
-        )
-    assert seen == [("spy", False), ("spy", False), ("spy", True), ("spy", True)]
+    assert seen == [("spy", False), ("spy", True)]

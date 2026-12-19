@@ -34,9 +34,9 @@ _RULES = len(fields(MethodologyPolicy)) - 1  # every field but ``version``
 def test_every_methodology_has_a_policy_digest_legacy_v0_included() -> None:
     digests = {
         version: policy_sha256(resolve_methodology(version))
-        for version in ("legacy_v0", "v1", "legacy_v4_16")
+        for version in ("legacy_v0", "legacy_v4_16")
     }
-    assert len(set(digests.values())) == 3
+    assert len(set(digests.values())) == 2
     for version, digest in digests.items():
         assert len(digest) == 64
         assert methodology_identity(resolve_methodology(version))["policy_sha256"] == (
@@ -47,7 +47,7 @@ def test_every_methodology_has_a_policy_digest_legacy_v0_included() -> None:
 def test_one_rule_moves_the_digest_and_not_the_label() -> None:
     """The defect: a label shared by two rule sets. The digest tells them apart."""
     before = resolve_methodology("legacy_v4_16")
-    after = replace(before, destination_leg_cap_m=600.0)
+    after = replace(before, region_buffer_quad_segs=12)
     assert after.version == before.version
     assert policy_sha256(after) != policy_sha256(before)
     assert methodology_identity(after)["label"] == methodology_identity(before)["label"]
@@ -65,21 +65,20 @@ def test_legacy_v4_16_counts_its_aligned_rules() -> None:
     )
     assert aligned_rules(legacy) == expected
     identity = methodology_identity(legacy)
-    assert identity["sub_version"] == len(expected) == 26
-    assert identity["aligned"] == f"26 of {_RULES} aligned"
-    assert identity["label"] == f"legacy_v4_16 (26 of {_RULES} aligned)"
+    assert identity["sub_version"] == len(expected) == 25
+    assert identity["aligned"] == f"25 of {_RULES} aligned"
+    assert identity["label"] == f"legacy_v4_16 (25 of {_RULES} aligned)"
     # Aligning one more rule moves the sub-version.
-    more = replace(legacy, gtfs_coverage_gate=0.5)
-    assert methodology_identity(more)["sub_version"] == 27
+    more = replace(legacy, entrance_first=True)
+    assert methodology_identity(more)["sub_version"] == 26
 
 
-@pytest.mark.parametrize("version", ["legacy_v0", "v1"])
-def test_only_the_parity_version_has_a_sub_version(version: str) -> None:
-    policy = resolve_methodology(version)
+def test_only_the_parity_version_has_a_sub_version() -> None:
+    policy = resolve_methodology("legacy_v0")
     assert aligned_rules(policy) == ()
     assert methodology_identity(policy) == {
-        "version": version,
-        "label": version,
+        "version": "legacy_v0",
+        "label": "legacy_v0",
         "policy_sha256": policy_sha256(policy),
     }
 

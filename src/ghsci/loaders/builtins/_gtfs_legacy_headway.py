@@ -40,7 +40,7 @@ that depend on how a feed is WRITTEN, not on its service, put right, and a third
 One more legacy rule is not changed here because the stop table already carries what it needs:
 the headway is averaged over the dates the stop is served, so a stop served one weekday in five
 is reported with that day's headway. Its ``service_coverage`` (the share of the requested dates
-with service) is stored, and the methodology's ``gtfs_coverage_gate`` is what reads it.
+with service) is stored.
 """
 
 from __future__ import annotations

@@ -102,6 +102,16 @@ class AuthRuntime:
     #: everything it is given, so a failure-count limiter would never fire.
     limiter_access_requests: RequestRateLimiter
     limiter_access_requests_global: RequestRateLimiter
+    #: ``POST /auth/signup`` requests per client address; the deployment-wide
+    #: ceiling is ``limiter_access_requests_global``, shared with the form.
+    limiter_signup_ip: RequestRateLimiter
+    #: ``POST /auth/signup`` confirmation mails: per (address, client) per
+    #: hour, and per address over every client per hour.
+    limiter_signup_address: RequestRateLimiter
+    limiter_signup_address_all: RequestRateLimiter
+    #: Wrong passwords on ``POST /auth/signup/confirm``, keyed by the link's
+    #: token hash: a failure count, since a guess is the expensive thing.
+    limiter_signup_confirm: LoginRateLimiter
     #: Charged by every route that MINTS an invite token — create, convert and
     #: resend — keyed on the address, so a revoke/create/resend loop cannot
     #: reset it. Requests, not failures: minting succeeds, so a failure-count
@@ -130,12 +140,20 @@ class AuthRuntime:
     #: How an invite reaches its recipient. Never ``None``: "manual" is a real
     #: answer, so there is no absent case for a caller to forget to handle.
     invitations: InvitationDelivery = field(default_factory=ManualInvitationDelivery)
+    #: Create account works only when mail can carry its confirmation link
+    #: (``mail.mode == "smtp"``); otherwise the route is a 404 and the login
+    #: page offers Request access instead.
+    signup_enabled: bool = False
 
     def record_sign_in_failure(self, email: str, source: str, now: datetime) -> None:
         """A failed password or code counts against the account's budget and the
         source's. Each route reserves both first, in the order it answers 429."""
         self.limiter_account.record_failure(email, now)
         self.limiter_source.record_failure(source, now)
+
+
+#: Wrong passwords one confirmation link may take before it backs off.
+_SIGNUP_CONFIRM_MAX_FAILURES = 5
 
 
 def build_auth_runtime(
@@ -190,6 +208,12 @@ def build_auth_runtime(
         limiter_access_requests_global=per_hour(
             auth.access_request_max_per_hour, one_key=True
         ),
+        limiter_signup_ip=per_hour(auth.signup_max_per_ip_per_hour),
+        limiter_signup_address=per_hour(auth.signup_max_per_address_per_hour),
+        limiter_signup_address_all=per_hour(
+            auth.signup_max_per_address_all_sources_per_hour
+        ),
+        limiter_signup_confirm=sign_in_failures(_SIGNUP_CONFIRM_MAX_FAILURES),
         limiter_invite_mint=per_hour(auth.invite_mint_max_per_address_per_hour),
         limiter_invite_mint_global=per_hour(
             auth.invite_mint_max_per_hour, one_key=True
@@ -213,6 +237,13 @@ def build_auth_runtime(
         limiter_token_denial_audit=RequestRateLimiter(max_requests=1, window_s=60),
         oauth=oauth,
         invitations=build_invitation_delivery(mail or MailSettings()),
+        # The mailed link must be absolute: without public_base_url it would
+        # be a bare path no mail client can open.
+        signup_enabled=(
+            mail is not None
+            and mail.mode == "smtp"
+            and auth.public_base_url is not None
+        ),
     )
 
 

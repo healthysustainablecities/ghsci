@@ -33,7 +33,7 @@ export type ProjectDraftConfig = {
 	// default, the GHSCI method; legacy_v4_16 = legacy GHSCI 4.16, for parity).
 	// No setting of its own: the Aggregation editor's grid choice writes it
 	// (legacy GHSCI's grid = legacy_v4_16) and gates plain raster pixels on it.
-	methodology?: 'legacy_v0' | 'v1' | 'legacy_v4_16';
+	methodology?: 'legacy_v0' | 'legacy_v4_16';
 	country?: {
 		code: string;
 	} | null;
@@ -168,6 +168,7 @@ interface CustomAreasCfg {
 interface AccessScoresCfg {
 	scoring?: 'binary' | 'soft_threshold' | null;
 	slope?: number | null;
+	search_limit_m?: number;
 }
 
 // Population VALUE knobs (the dataset SOURCE is `sources.population`; the

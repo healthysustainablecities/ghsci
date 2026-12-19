@@ -68,7 +68,6 @@ def test_legacy_sums_the_grids_counts_and_the_others_count_the_points_in_the_pol
 ):
     (own,) = _count("legacy_v0")
     assert own.value == 3 and own.lineage_json == {"clip": "unbuffered_analysis_region"}
-    assert _count("v1")[0].value == 3
     assert _count(None)[0].value == 3
     (legacy,) = _count("legacy_v4_16")
     assert legacy.value == 12

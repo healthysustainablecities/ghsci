@@ -487,12 +487,12 @@ def test_finished_downloads_are_forgotten_beyond_a_limit(
 
 
 def test_the_default_hours_are_the_methods(client: TestClient) -> None:
-    """legacy_v4_16 measures legacy's 07:00-19:00; v1 has no default band, so the
-    loader's weekday morning peak applies."""
+    """legacy_v4_16 measures legacy's 07:00-19:00; legacy_v0 has no default band,
+    so the loader's weekday morning peak applies."""
     pid = _project(
         client,
         region={"kind": "bounds", "bbox": MILAN},
-        methodology="v1",
+        methodology="legacy_v0",
     )
     body = client.get(f"/api/v1/projects/{pid}/gtfs/days").json()
     assert body["default_hours"] == {

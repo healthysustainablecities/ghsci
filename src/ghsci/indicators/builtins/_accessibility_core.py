@@ -179,29 +179,6 @@ class _DestSnap:
 
 
 @dataclass(frozen=True)
-class NetworkLocation:
-    """A mode-neutral origin connected to its nearest routable edge.
-
-    ``connector_distance`` is the off-network straight-line leg from the
-    analytical origin to the projected edge location.  The two endpoint
-    offsets then place that location on the graph without collapsing it to an
-    intersection.  Keeping these costs separate makes the connector policy
-    explicit and reusable by travel-mode-specific routing policies.
-    """
-
-    n1_idx: int
-    n2_idx: int
-    n1_distance: float
-    n2_distance: float
-    connector_distance: float
-    unconnected: bool = False
-    """The connector exceeds the methodology's ``max_snap_m``: the origin has
-    no defensible walk onto the network, so it must surface as an explicit
-    low-confidence state rather than a distance charged across whatever lies
-    between it and the street."""
-
-
-@dataclass(frozen=True)
 class _EdgeIndex:
     """An STRtree over the network's edge GEOMETRIES, plus each edge's endpoint node
     indices and length. Backs the destination edge-snap and the entry-point proximity
@@ -216,16 +193,6 @@ class _EdgeIndex:
     pedestrian index) reads as legal everywhere."""
     backward_ok: list[bool] = field(default_factory=list)
     """Whether traversal n2 → n1 is legal on each edge."""
-    scales: list[float] = field(default_factory=list)
-    """Per-edge ``routing_length / planar_length`` — the factor that converts a
-    PLANAR along-edge offset (``geom.project``) into the GEODESIC metric the
-    edge weights use. Empty (legacy/test indexes) reads as 1.0 everywhere. Only
-    consulted when the methodology's ``offset_unit_scaling`` is on; the v0
-    path keeps its documented ±3.7 % unit mix bit-for-bit."""
-
-
-def _edge_scale(edge_index: _EdgeIndex, i: int) -> float:
-    return edge_index.scales[i] if i < len(edge_index.scales) else 1.0
 
 
 def _edge_traversal(edge_index: _EdgeIndex, i: int) -> tuple[bool, bool]:
@@ -260,7 +227,7 @@ def _build_edge_index_tables(
 
     # Array operations over the tables, not a Python loop over their rows: on
     # London's 1.69M edge rows the row loop took 14.0 s and this 0.8 s, for
-    # identical geometries, endpoints, lengths and scales.
+    # identical geometries, endpoints and lengths.
     node_ids = tables.nodes["osmid"].tolist()
     node_xy = tables.nodes[["x", "y"]].to_numpy(dtype=float).reshape(-1, 2)
     # Coordinates are looked up by id as the loop's {id: xy} dict did: the last
@@ -280,7 +247,6 @@ def _build_edge_index_tables(
     )
     tails, heads = tails[kept], heads[kept]
     u_xy, v_xy = node_xy[u_row[kept]], node_xy[v_row[kept]]
-    routing_lengths = _routing_lengths(edges["length"])[kept]
     geoms = np.asarray(edges["geometry"].to_numpy(), dtype=object)[kept]
     straight = (shapely.get_type_id(geoms) != 1) | (shapely.length(geoms) == 0)
     if straight.any():
@@ -299,11 +265,6 @@ def _build_edge_index_tables(
     n1 = np.where(swap, heads, tails)
     n2 = np.where(swap, tails, heads)
     planar = shapely.length(geoms)
-    scales = np.where(
-        (routing_lengths > 0.0) & (planar > 0.0),
-        routing_lengths / np.where(planar > 0.0, planar, 1.0),
-        1.0,
-    )
     forward_ok: list[bool] = []
     backward_ok: list[bool] = []
     if not bidirectional:
@@ -331,13 +292,7 @@ def _build_edge_index_tables(
         forward_ok = (forward[emit] > 0).tolist()
         backward_ok = (backward[emit] > 0).tolist()
         rows = first_rows[emit]
-        geoms, n1, n2, planar, scales = (
-            geoms[rows],
-            n1[rows],
-            n2[rows],
-            planar[rows],
-            scales[rows],
-        )
+        geoms, n1, n2, planar = geoms[rows], n1[rows], n2[rows], planar[rows]
     geom_list = geoms.tolist()
     # The endpoint tuples hold the int objects already in ``nid_to_idx``, as the
     # loop's did: fresh ints from ``tolist`` held 3.4M objects (+103 MiB on
@@ -355,7 +310,6 @@ def _build_edge_index_tables(
         geoms=geom_list,
         endpoints=endpoints,
         lengths=planar.tolist(),
-        scales=scales.tolist(),
         forward_ok=forward_ok,
         backward_ok=backward_ok,
     )
@@ -364,32 +318,19 @@ def _build_edge_index_tables(
 def _snap_points_to_edges(
     edge_index: _EdgeIndex,
     points: list[shapely.geometry.Point],
-    policy: Any = None,
-) -> list[_DestSnap | None]:
+) -> list[_DestSnap]:
     """Snap each destination to its nearest network EDGE, returning the edge's two
     endpoint nodes and the along-edge walk from each to the projection point.
 
-    ``legacy_v0`` (``policy`` None or all switches off) is the legacy/pgRouting
-    model (``ghsci.add_nearest_node_associations``: ``ST_ClosestPoint`` on the
-    nearest edge by ``<->``, offsets via ``ST_LineSubstring``): the perpendicular
-    hop from the destination onto the line (legacy's ``match_point_distance``)
-    is NOT charged — only the walk ALONG the street — and offsets stay planar
-    against geodesic edge weights.
-
-    ``v1`` corrects both: with ``connector_charging`` the perpendicular hop is
-    added to BOTH endpoint seeds (a destination costs the same last leg an
-    origin does — the journey is symmetric), with ``offset_unit_scaling`` the
-    along-edge offsets are converted into the edge-weight metric, and with
-    ``max_snap_m`` a destination whose connector exceeds the cap returns
-    ``None`` instead of being teleported across water, fences or parcels; the
-    caller counts those into lineage."""
+    This is the legacy/pgRouting model (``ghsci.add_nearest_node_associations``:
+    ``ST_ClosestPoint`` on the nearest edge by ``<->``, offsets via
+    ``ST_LineSubstring``): the perpendicular hop from the destination onto the
+    line (legacy's ``match_point_distance``) is NOT charged — only the walk ALONG
+    the street — and offsets stay planar against geodesic edge weights."""
     if edge_index.tree is None or not points:
         return []
     import numpy as np
 
-    charge = bool(policy is not None and policy.connector_charging)
-    scale_units = bool(policy is not None and policy.offset_unit_scaling)
-    cap = policy.max_snap_m if policy is not None else None
     nearest = np.atleast_1d(edge_index.tree.nearest(points))
     # One GEOS call per operation over the whole batch, the same operations
     # the per-destination loop made, so every offset is bit-identical. Open
@@ -399,31 +340,11 @@ def _snap_points_to_edges(
     edges = np.asarray(edge_index.geoms, dtype=object)[nearest]
     alongs = np.fmax(0.0, shapely.line_locate_point(edges, targets))
     far_offsets = np.fmax(0.0, np.asarray(edge_index.lengths)[nearest] - alongs)
-    connectors = (
-        shapely.distance(targets, shapely.line_interpolate_point(edges, alongs))
-        if charge or cap is not None
-        else np.zeros(len(targets))
-    )
-    snaps: list[_DestSnap | None] = []
-    for i, along, n2_off, connector in zip(
-        nearest.tolist(),
-        alongs.tolist(),
-        far_offsets.tolist(),
-        connectors.tolist(),
-        strict=True,
+    snaps: list[_DestSnap] = []
+    for i, n1_off, n2_off in zip(
+        nearest.tolist(), alongs.tolist(), far_offsets.tolist(), strict=True
     ):
         n1, n2 = edge_index.endpoints[i]
-        n1_off = along
-        if cap is not None and connector > cap:
-            snaps.append(None)
-            continue
-        if scale_units:
-            k = _edge_scale(edge_index, i)
-            n1_off *= k
-            n2_off *= k
-        if charge:
-            n1_off += connector
-            n2_off += connector
         # One-way legality for a MID-EDGE destination. Reaching it from n1
         # means travelling the n1→n2 way; from n2, the n2→n1 way. Seeding an
         # illegal endpoint would let the search arrive against the arrow — the
@@ -440,87 +361,6 @@ def _snap_points_to_edges(
             )
         )
     return snaps
-
-
-def connect_points_to_network(
-    edge_index: _EdgeIndex,
-    points: list[shapely.geometry.Point],
-    policy: Any = None,
-) -> list[NetworkLocation]:
-    """Connect analytical origins to their nearest routable edge.
-
-    An origin connector is part of the journey and is always charged (under
-    ``v1`` destinations are charged the same way, so the journey is symmetric).
-    With ``offset_unit_scaling`` the along-edge offsets are converted into the
-    edge-weight metric; with ``max_snap_m`` an origin whose connector exceeds
-    the cap is returned ``unconnected=True`` so the caller can surface an
-    explicit low-confidence state instead of a distance charged across
-    whatever separates the origin from the street. The result contains no
-    feature or population state, so callers can derive origins in memory from
-    any stable spatial support.
-    """
-    if edge_index.tree is None or not points:
-        return []
-    import numpy as np
-
-    scale_units = bool(policy is not None and policy.offset_unit_scaling)
-    cap = policy.max_snap_m if policy is not None else None
-    nearest = np.atleast_1d(edge_index.tree.nearest(points))
-    # The same three GEOS operations the per-origin loop made (project,
-    # interpolate, distance), each issued once over the whole batch, so every
-    # offset is bit-identical: 160,824 London origins went from 0.96 s to
-    # 0.22 s. ``fmax`` mirrors the builtin ``max(0.0, x)`` it replaces,
-    # including for a NaN ``x``.
-    origins = np.asarray(points, dtype=object)
-    edges = np.asarray(edge_index.geoms, dtype=object)[nearest]
-    along = np.fmax(0.0, shapely.line_locate_point(edges, origins))
-    connectors = shapely.distance(origins, shapely.line_interpolate_point(edges, along))
-    n1_offsets = along
-    n2_offsets = np.fmax(0.0, np.asarray(edge_index.lengths)[nearest] - along)
-    if scale_units:
-        scales = np.array([_edge_scale(edge_index, int(i)) for i in nearest])
-        n1_offsets = n1_offsets * scales
-        n2_offsets = n2_offsets * scales
-    locations: list[NetworkLocation] = []
-    for edge_position, n1_off, n2_off, connector in zip(
-        nearest.tolist(),
-        n1_offsets.tolist(),
-        n2_offsets.tolist(),
-        connectors.tolist(),
-        strict=True,
-    ):
-        n1, n2 = edge_index.endpoints[edge_position]
-        # Mirror of the destination rule, from the other end: LEAVING the
-        # projection toward n1 travels the n2→n1 way, toward n2 the n1→n2 way.
-        forward_ok, backward_ok = _edge_traversal(edge_index, edge_position)
-        locations.append(
-            NetworkLocation(
-                n1_idx=n1,
-                n2_idx=n2,
-                n1_distance=n1_off if backward_ok else math.inf,
-                n2_distance=n2_off if forward_ok else math.inf,
-                connector_distance=connector,
-                unconnected=bool(cap is not None and connector > cap),
-            )
-        )
-    return locations
-
-
-def distance_from_network_location(
-    location: NetworkLocation,
-    node_distances: Mapping[int, float],
-) -> float | None:
-    """Shortest destination distance from a connected analytical origin."""
-    candidates: list[float] = []
-    n1_distance = node_distances.get(location.n1_idx)
-    if n1_distance is not None and not math.isinf(location.n1_distance):
-        candidates.append(n1_distance + location.n1_distance)
-    n2_distance = node_distances.get(location.n2_idx)
-    if n2_distance is not None and not math.isinf(location.n2_distance):
-        candidates.append(n2_distance + location.n2_distance)
-    if not candidates:
-        return None
-    return location.connector_distance + min(candidates)
 
 
 def _points_near_network(
@@ -586,7 +426,6 @@ def _batch_nearest_distance(
     destinations: list[shapely.geometry.Point],
     max_distance_m: float,
     policy: Any = None,
-    stats: dict[str, int] | None = None,
 ) -> dict[int, float]:
     """``{node: distance}`` for every node within reach of a destination: the
     mapping form of :func:`nearest_destination_distances`, for callers that look
@@ -598,7 +437,6 @@ def _batch_nearest_distance(
             destinations=destinations,
             max_distance_m=max_distance_m,
             policy=policy,
-            stats=stats,
         )
     )
 
@@ -618,7 +456,6 @@ def nearest_destination_distances(
     destinations: list[shapely.geometry.Point],
     max_distance_m: float,
     policy: Any = None,
-    stats: dict[str, int] | None = None,
 ) -> Any:
     """Multi-source Dijkstra to the nearest destination, **charging the last leg**.
 
@@ -652,13 +489,14 @@ def nearest_destination_distances(
     ``max_distance_m`` now bounds ``offset + network_distance``, whereas legacy bounds
     ``pgr_drivingDistance`` on the network distance ALONE and adds the offset afterwards —
     so v2's effective reach from a destination is ``max_distance_m − offset``. Score-neutral
-    for any ``max_distance_m >= threshold_m`` (shipped: 1500 vs 500): everything v2 prunes
+    for any ``max_distance_m >= threshold_m`` (shipped: 2000 vs 500): everything v2 prunes
     had a legacy value ``> max_distance_m >= threshold_m``, which scores 0 either way, as
     does the NULL. It is observable only in raw ``sp_distance_*_m`` values inside the band
     ``(max_distance_m, max_distance_m + offset]``, which no rollup consumes.
 
-    A methodology with ``destination_leg_cap_m`` (``legacy_v4_16``) takes legacy's model
-    instead, exactly (``_leg_capped_distances``): the cap bounds the network leg alone,
+    A methodology with ``destination_leg_capped`` (``legacy_v4_16``) takes legacy's model
+    instead, exactly (``_leg_capped_distances``): ``max_distance_m`` caps the network leg
+    alone,
     the offset is a whole number added after it, and every node's distance is rounded to
     whole metres.
 
@@ -670,15 +508,9 @@ def nearest_destination_distances(
     with identical reached sets and distances. ``limit`` is inclusive, as the
     visitor's ``distance > cutoff`` pruning was.
 
-    ``policy`` (a ``MethodologyPolicy``) governs how destinations snap — see
-    ``_snap_points_to_edges``; destinations it rejects (connector beyond
-    ``max_snap_m``) are counted into ``stats["unsnapped_destinations"]`` when a
-    dict is supplied, so the caller can put the count into lineage."""
+    Destinations snap as ``_snap_points_to_edges`` describes."""
 
-    snapped = _snap_points_to_edges(edge_index, destinations, policy)
-    snaps = [snap for snap in snapped if snap is not None]
-    if stats is not None:
-        stats["unsnapped_destinations"] = len(snapped) - len(snaps)
+    snaps = _snap_points_to_edges(edge_index, destinations)
     return distances_from_snaps(rx_graph, snaps, max_distance_m, policy)
 
 
@@ -710,9 +542,8 @@ def distances_from_snaps(
             if current is None or offset < current:
                 seed_offsets[node_idx] = offset
 
-    leg_cap = getattr(policy, "destination_leg_cap_m", None)
-    if leg_cap is not None:
-        return _leg_capped_distances(rx_graph, seed_offsets, node_count, leg_cap)
+    if policy is not None and policy.destination_leg_capped:
+        return _leg_capped_distances(rx_graph, seed_offsets, node_count, max_distance_m)
 
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import dijkstra
@@ -829,9 +660,9 @@ def _leg_capped_distances(
     pool = ThreadPoolExecutor(workers, thread_name_prefix="leg-cap-search")
     try:
         # One cancellation check per finished chunk, as in reached_cell_means.
-        for field in pool.map(search, chunks):
+        for reached in pool.map(search, chunks):
             raise_if_aborted()
-            np.minimum(out, field, out=out)
+            np.minimum(out, reached, out=out)
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
     return _read_only(np.rint(out[layout.rank]))
@@ -1340,7 +1171,6 @@ def _reproject(geom: BaseGeometry, *, src_crs: str, dst_crs: str) -> Any:
 
 
 __all__ = [
-    "NetworkLocation",
     "_DestSnap",
     "_EdgeIndex",
     "_SPEndpoints",
@@ -1354,8 +1184,6 @@ __all__ = [
     "_reachable_nodes",
     "_reproject",
     "_snap_points_to_edges",
-    "connect_points_to_network",
-    "distance_from_network_location",
     "nearest_destination_distances",
     "reached_distances",
 ]

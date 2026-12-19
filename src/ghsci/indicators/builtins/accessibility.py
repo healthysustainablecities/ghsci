@@ -323,12 +323,7 @@ def _shared_routing_prep(
             return None
         sp_node_ids = tuple(_map_sample_points_to_nodes(routing.kdtree, sample_points))
         sp_endpoints = FrozenDict(
-            _load_sample_point_endpoints(
-                sample_points,
-                routing.nid_to_idx,
-                rx_graph=routing.rx_template,
-                policy=policy,
-            )
+            _load_sample_point_endpoints(sample_points, routing.nid_to_idx)
         )
         return _SharedRoutingPrep(
             rx_template=routing.rx_template,
@@ -426,32 +421,9 @@ def _map_sample_points_to_nodes(
     return list(zip(sample_points.ids, np.atleast_1d(nodes).tolist(), strict=True))
 
 
-def _endpoint_unit_scale(
-    rx_graph: Any, n1_idx: int | None, n2_idx: int | None, planar_sum: float
-) -> float:
-    """``edge_weight / (n1_off + n2_off)`` for a persisted sample point — the
-    sum of its two planar offsets IS the planar edge length, and the folded
-    graph's weight is that edge's geodesic length (parallel edges fold to the
-    shortest, so this is the min-length edge's scale — acceptable, documented).
-    Degenerate cases pin to 1.0: loop edges (sampled by the loader, skipped by
-    the graph build), an endpoint missing from the graph, no folded edge
-    between the two, or a zero offset sum."""
-    if rx_graph is None or n1_idx is None or n2_idx is None or n1_idx == n2_idx:
-        return 1.0
-    if planar_sum <= 0.0:
-        return 1.0
-    try:
-        weight = float(rx_graph.get_edge_data(n1_idx, n2_idx))
-    except Exception:  # noqa: BLE001 - rustworkx raises its own NoEdge error
-        return 1.0
-    return weight / planar_sum if weight > 0.0 else 1.0
-
-
 def _load_sample_point_endpoints(
     sample_points: PointFeatures,
     nid_to_idx: dict[Any, int],
-    rx_graph: Any = None,
-    policy: Any = None,
 ) -> dict[Any, _SPEndpoints]:
     """``{sample_point_id: _SPEndpoints}`` from the ``n1``/``n2``/``*_distance``
     keys SamplePointLoader stores in ``attributes_json`` (street-sample-points
@@ -460,12 +432,8 @@ def _load_sample_point_endpoints(
     for them. The stored node ids are strings (``str(osmid)``); ``nid_to_idx`` is
     keyed by the graph's native node id, so we match on string form.
 
-    The persisted offsets are PLANAR metres. Under a methodology with
-    ``offset_unit_scaling`` they are rescaled at load into the geodesic
-    edge-weight metric (see ``_endpoint_unit_scale``); ``legacy_v0`` keeps them
-    as stored, bit-for-bit."""
+    The persisted offsets are PLANAR metres, kept as stored."""
     idx_by_str = {str(nid): idx for nid, idx in nid_to_idx.items()}
-    rescale = bool(policy is not None and policy.offset_unit_scaling)
     attributes = sample_points.attributes
     out: dict[Any, _SPEndpoints] = {}
     for feature_id, n1, n2, n1_text, n2_text in zip(
@@ -478,19 +446,11 @@ def _load_sample_point_endpoints(
     ):
         if n1 is None or n2 is None:
             continue
-        n1_idx = idx_by_str.get(n1)
-        n2_idx = idx_by_str.get(n2)
-        n1_off = 0.0 if n1_text is None else float(n1_text)
-        n2_off = 0.0 if n2_text is None else float(n2_text)
-        if rescale:
-            k = _endpoint_unit_scale(rx_graph, n1_idx, n2_idx, n1_off + n2_off)
-            n1_off *= k
-            n2_off *= k
         out[feature_id] = _SPEndpoints(
-            n1_idx=n1_idx,
-            n2_idx=n2_idx,
-            n1_distance=n1_off,
-            n2_distance=n2_off,
+            n1_idx=idx_by_str.get(n1),
+            n2_idx=idx_by_str.get(n2),
+            n1_distance=0.0 if n1_text is None else float(n1_text),
+            n2_distance=0.0 if n2_text is None else float(n2_text),
         )
     return out
 
@@ -713,16 +673,7 @@ def destination_rows(inputs: dict[str, Any], dest: Destination) -> list[Any]:
 
 
 def _matches_predicate(feat: Any, dest: Destination, policy: Any = None) -> bool:
-    """Apply the destination spec's predicate against ``attributes_json``.
-
-    Under a methodology with ``gtfs_coverage_gate`` the frequent-service
-    predicates also require the stop's ``service_coverage`` (share of requested
-    analysis dates with in-window service) to reach the gate — a stop served two
-    days in ten used to pass on its served-days headway alone. A stop measured on a
-    single day (``coverage_unmeasured``: a share of one day says nothing of the others)
-    does not reach it. A stop whose record predates the coverage attribute (``None``,
-    no ``coverage_unmeasured``) passes on headway only and is left to the loader's
-    re-derive to fill in; the gate never invents a coverage it cannot read."""
+    """Apply the destination spec's predicate against ``attributes_json``."""
     attrs = getattr(feat, "attributes_json", {}) or {}
     if dest.predicate_kind == "all":
         return True
@@ -746,19 +697,9 @@ def _matches_predicate(feat: Any, dest: Destination, policy: Any = None) -> bool
         if hw is None:
             return False
         try:
-            frequent = float(hw) <= float(dest.criterion)
+            return float(hw) <= float(dest.criterion)
         except (TypeError, ValueError):
             return False
-        gate = getattr(policy, "gtfs_coverage_gate", None)
-        coverage = attrs.get("service_coverage")
-        if frequent and gate is not None and attrs.get("coverage_unmeasured") is True:
-            return False
-        if frequent and gate is not None and coverage is not None:
-            try:
-                return float(coverage) >= float(gate)
-            except (TypeError, ValueError):
-                return False
-        return frequent
     raise ValueError(f"unknown predicate_kind {dest.predicate_kind!r}")
 
 
@@ -813,7 +754,6 @@ def _distance_kernel(
 
     import numpy as np
 
-    unsnapped = stats.get("unsnapped_destinations", 0)
     distance = _sample_distances(
         field.distances,
         samples,
@@ -827,7 +767,6 @@ def _distance_kernel(
             "category": dest.criterion or dest.predicate_kind,
             "max_distance_m": params.accessibility_distance_m,
             "snap": params.sample_point_snap,
-            **({"unsnapped_destinations": unsnapped} if unsnapped else {}),
             **entry_lineage,
         },
         # A destination exists in the AOI but none is reachable from this
@@ -944,7 +883,6 @@ def nearest_destination_field(
             destinations=destinations,
             max_distance_m=max_distance_m,
             policy=policy,
-            stats=stats,
         )
         return DestinationField(True, distances, MappingProxyType(stats))
 

@@ -87,7 +87,7 @@ def test_a_green_space_is_green_and_at_least_one_hectare() -> None:
     assert eligible == [green_small, green_one]
     # legacy's test is aos_ha_public >= 1, under every methodology (the 1.5 ha
     # large open space is ``>`` under legacy_v4_16)
-    for version in ("legacy_v0", "v1", "legacy_v4_16"):
+    for version in ("legacy_v0", "legacy_v4_16"):
         policy = resolve_methodology(version)
         kept = [r for r in eligible if _matches_predicate(r, LPUGS, policy)]
         assert kept == [green_one], version

@@ -220,9 +220,9 @@ def english() -> dict[str, str]:
         GRAIN_LABELS,
         Topic,
     )
-    from ghsci.indicators.access_views import (
-        VIEWS_UNAVAILABLE_KEY,
-        VIEWS_UNAVAILABLE_REASON,
+    from ghsci.indicators.builtins.destinations import (
+        DESTINATIONS,
+        destination_names,
     )
     from ghsci.indicators.metrics import metric_publications
     from ghsci.loaders.builtins.poi import builtin_category_labels
@@ -236,6 +236,10 @@ def english() -> dict[str, str]:
         words[f"metric.{key}.unit_label"] = copy.unit_label
         if copy.grid_unit_label:
             words[f"metric.{key}.grid_unit_label"] = copy.grid_unit_label
+    for key in (*(d.key for d in DESTINATIONS), "pt_any"):
+        noun, indefinite = destination_names(key)
+        words[f"destination.{key}.noun"] = noun
+        words[f"destination.{key}.indefinite"] = indefinite
     words.update({f"topic.{topic.value}": topic.label for topic in Topic})
     words.update({f"grain.{key}": label for key, label in GRAIN_LABELS.items()})
     words.update({f"basis.{key}": note for key, note in BASIS_NOTES.items()})
@@ -275,7 +279,6 @@ def english() -> dict[str, str]:
         if error.problem_detail is not None:
             words[error.detail_key()] = error.problem_detail
     words["region.grid_cell_warning"] = GRID_CELL_WARNING
-    words[VIEWS_UNAVAILABLE_KEY] = VIEWS_UNAVAILABLE_REASON
     for key, _, text in _form_fields(ProjectConfig.model_json_schema()):
         words[key] = text
     return words

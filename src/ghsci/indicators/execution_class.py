@@ -47,6 +47,8 @@ InputStrategy = Literal[
     "feature_points_materialized",
     "feature_count_pushdown",
     "feature_count_python",
+    "feature_parent_pushdown",
+    "feature_parent_python",
     "feature_rows_flat",
     "feature_rows_grouped",
     # ObservationInput

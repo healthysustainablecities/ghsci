@@ -381,8 +381,8 @@ def _polygon_wkb_hex(x0: float, y0: float, x1: float, y1: float) -> str:
 # Synthetic CRS: the seed lays everything out in the unit square [0,1] and
 # treats it as a planar metric space. Edge weights use a fixed realistic
 # pedestrian segment length (decoupled from the huge synthetic geographic
-# scale) so the 1500 m / 1000 m cutoffs reach a realistic neighbourhood —
-# the Dijkstra does representative work. Distances aren't semantically
+# scale) so the 2000 m search limit / 1000 m cutoffs reach a realistic
+# neighbourhood — the Dijkstra does representative work. Distances aren't semantically
 # meaningful — the benchmark measures compute footprint, not value parity.
 _SYNTH_CRS = "EPSG:4326"
 _SYNTH_EDGE_M = 100.0  # nominal street-segment length per lattice edge

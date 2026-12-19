@@ -62,7 +62,7 @@ _SECTIONS: dict[str, st.SearchStrategy[Any]] = {
         [_BASE.region, RegionFromBounds(bbox=(0.0, 0.0, 0.4, 0.3))]
     ),
     "target_year": st.sampled_from([_BASE.target_year, 2020]),
-    "methodology": st.sampled_from(["legacy_v0", "v1", "legacy_v4_16"]),
+    "methodology": st.sampled_from(["legacy_v0", "legacy_v4_16"]),
     "sample_points": st.sampled_from(
         [SamplePointsConfig(), SamplePointsConfig(interval_m=50.0)]
     ),

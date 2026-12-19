@@ -194,18 +194,6 @@
       "additionalProperties": false,
       "description": "What the \"About these figures\" page states: how the figures were made,\nfrom what, at what grain, and who to credit for the data.",
       "properties": {
-        "coverage_gate": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Coverage Gate"
-        },
         "credits": {
           "items": {
             "$ref": "#/$defs/Credit"
@@ -1235,7 +1223,7 @@
       "$ref": "#/$defs/ReportingConfig"
     },
     "schema_version": {
-      "default": 9,
+      "default": 10,
       "title": "Schema Version",
       "type": "integer"
     },

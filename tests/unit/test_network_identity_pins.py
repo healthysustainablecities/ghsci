@@ -1,8 +1,8 @@
 """Tier 2 — identity pins for the street-network build.
 
 Nothing in this file tests a feature. It pins what a change to the network
-build, the intersection rule or the region buffer must NOT move for the default
-(``legacy_v0``) and ``v1`` methodologies:
+build, the intersection rule or the region buffer must NOT move for the
+``legacy_v0`` (default) and ``legacy_v4_16`` methodologies:
 
 - the validated ``NetworkLoaderParams`` / ``RegionLoaderParams`` dumps, which are
   hashed into the ingestion key and persisted as ``parameters_json``;
@@ -83,9 +83,7 @@ TARGET_CRS = "EPSG:32633"
 _NETWORK_DEFAULT_DUMP: dict[str, Any] = {
     "apply_osmnx_simplify": True,
     "builder_backend": "columnar_v1",
-    "component_min_nodes": None,
     "connection_threshold": None,
-    "edge_intersection_truncation": False,
     "fallback_to_legacy_on_compatibility_error": False,
     "feature_type_id": FEATURE_TYPE_ID,
     "profile": "ghsci_pedestrian",
@@ -100,15 +98,6 @@ _NETWORK_DEFAULT_DUMP: dict[str, Any] = {
     ("overrides", "expected"),
     [
         pytest.param({}, _NETWORK_DEFAULT_DUMP, id="default"),
-        pytest.param(
-            {"component_min_nodes": 20, "edge_intersection_truncation": True},
-            {
-                **_NETWORK_DEFAULT_DUMP,
-                "component_min_nodes": 20,
-                "edge_intersection_truncation": True,
-            },
-            id="v1-shape",
-        ),
         pytest.param(
             {"builder_backend": "legacy_osmnx_xml"},
             {**_NETWORK_DEFAULT_DUMP, "builder_backend": "legacy_osmnx_xml"},
@@ -177,11 +166,9 @@ _ARTIFACT_MANIFEST_KEYS = [
     [
         pytest.param(
             {},
-            "1b3ccac306d13ae53a932ce6b1c437bf6ad0c09ec5b8ac399cb487cb6a992910",
+            "a2bc215c8dc2a30837eb8ff4fe8907fef22dddf03c041cbbb783eea833adaf96",
             {
-                "component_min_nodes": None,
                 "connection_threshold": None,
-                "edge_intersection_truncation": False,
                 "retain_all": False,
                 "simplify": True,
             },
@@ -189,27 +176,13 @@ _ARTIFACT_MANIFEST_KEYS = [
         ),
         pytest.param(
             {"builder_backend": "legacy_osmnx_xml"},
-            "6d99554a6b9a25970f4f00f50b379582461694fcbae8fadf7d4909998a1d6777",
+            "150c0556862d89a1f570c527a9924a24f5a6b56a8dfb87d3f022cc3a3e90d19a",
             {
-                "component_min_nodes": None,
                 "connection_threshold": None,
-                "edge_intersection_truncation": False,
                 "retain_all": False,
                 "simplify": True,
             },
             id="osmnx-backend",
-        ),
-        pytest.param(
-            {"component_min_nodes": 20, "edge_intersection_truncation": True},
-            "0fdc7d69193c538a10806132c5aa69b963ddfc423e87a93dbe0e2e45b17ce425",
-            {
-                "component_min_nodes": 20,
-                "connection_threshold": None,
-                "edge_intersection_truncation": True,
-                "retain_all": False,
-                "simplify": True,
-            },
-            id="v1-shape",
         ),
     ],
 )
@@ -352,9 +325,7 @@ def test_sentinel_and_meta_key_sets_are_pinned(
 _NETWORK_PARAMS: dict[str, Any] = {
     "apply_osmnx_simplify": True,
     "builder_backend": "columnar_v1",
-    "component_min_nodes": None,
     "connection_threshold": None,
-    "edge_intersection_truncation": False,
     "fallback_to_legacy_on_compatibility_error": False,
     "profile": "ghsci_pedestrian",
     "region_record_ref": "project_region",
@@ -397,17 +368,6 @@ _RESOLVED_ROWS: dict[str, dict[str, dict[str, Any]]] = {
         "poi": _POI_PARAMS,
         "open_space": _OPEN_SPACE_PARAMS,
     },
-    "v1": {
-        "network": {
-            **_NETWORK_PARAMS,
-            "component_min_nodes": 20,
-            "edge_intersection_truncation": True,
-        },
-        "region": _REGION_PARAMS,
-        "sample_points": {**_SAMPLE_PARAMS, "dedup_coincident": True},
-        "poi": _POI_PARAMS,
-        "open_space": _OPEN_SPACE_PARAMS,
-    },
     # Updated by the step that aligns a rule; no other row may change. The folded
     # network asks for the OSMnx builder, and only then carries ``legacy_fold``.
     "legacy_v4_16": {
@@ -438,7 +398,7 @@ def project_backend(tmp_path: Path) -> Iterator[Any]:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("methodology", ["legacy_v0", "v1", "legacy_v4_16"])
+@pytest.mark.parametrize("methodology", ["legacy_v0", "legacy_v4_16"])
 def test_resolver_loader_params_are_pinned(
     project_backend: Any, methodology: str
 ) -> None:

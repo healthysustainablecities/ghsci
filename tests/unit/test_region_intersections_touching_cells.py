@@ -108,7 +108,6 @@ def test_ghsci_counts_the_points_inside_the_region_and_legacy_those_in_the_cells
 ) -> None:
     _network(monkeypatch)
     assert _count("legacy_v0").value == 2  # A's and B's inside the region
-    assert _count("v1").value == 2
     legacy = _count("legacy_v4_16")
     assert legacy.value == 3  # ... and B's outside it; C does not touch the region
     assert legacy.lineage_json["intersections"] == "cells_touching_region"

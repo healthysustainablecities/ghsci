@@ -55,7 +55,7 @@ def _register_unweighted_region() -> None:
 @pytest.mark.parametrize(
     "scenario", [False, True], ids=["baseline_sql", "scenario_python"]
 )
-@pytest.mark.parametrize("methodology", ["legacy_v0", "v1", "legacy_v4_16"])
+@pytest.mark.parametrize("methodology", ["legacy_v0", "legacy_v4_16"])
 def test_the_unweighted_regional_mean_counts_every_cell_with_a_value_once(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

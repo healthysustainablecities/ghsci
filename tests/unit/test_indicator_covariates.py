@@ -613,12 +613,11 @@ def test_legacy_methodology_counts_border_cells_whole() -> None:
     )
     # The density is a ratio of stored results: its only lineage is the rounding.
     assert legacy_density.lineage_json == {"rounding": "whole_number_half_to_even"}
-    for version in ("legacy_v0", "v1"):
-        (share,) = compute_region_population(_ctx(version), inputs, None)
-        (density,) = compute_pop_per_sqkm(_ctx(version), inputs, None)
-        assert share.value == pytest.approx(1300.0)
-        assert density.value == pytest.approx(1300.0 / area)
-        assert "rounding" not in density.lineage_json
+    (share,) = compute_region_population(_ctx("legacy_v0"), inputs, None)
+    (density,) = compute_pop_per_sqkm(_ctx("legacy_v0"), inputs, None)
+    assert share.value == pytest.approx(1300.0)
+    assert density.value == pytest.approx(1300.0 / area)
+    assert "rounding" not in density.lineage_json
 
 
 def test_whole_border_cells_count_a_touching_cell_whose_people_live_outside() -> None:

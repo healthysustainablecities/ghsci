@@ -18,7 +18,6 @@ from shapely.geometry import box
 
 from ghsci.api.errors import GtfsDaysInvalid
 from ghsci.api.routes import gtfs as routes
-from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins._gtfs_days import RouteFilter
 from ghsci.loaders.builtins._gtfs_fetch import GtfsFetchSpec
 from ghsci.loaders.taxonomies.gtfs_vocab import DayOfWeek, TimeWindow
@@ -63,7 +62,6 @@ def _project(
             route_types=None,
             agency_ids=None,
             headway_model="gtfs_kit",
-            extended_route_types="as_is",
         ),
         around=date(2025, 5, 5),
         link_queries={},
@@ -118,14 +116,8 @@ def test_days_of_its_own_the_hours_do_not_measure_fail_the_check(
         )
 
 
-def test_switching_method_changes_the_download_id_through_interpolation() -> None:
-    # legacy_v0 and v1 measure with the same headway model; only v1 interpolates.
-    old, new = resolve_methodology("legacy_v0"), resolve_methodology("v1")
-    assert old.gtfs_headway_model == new.gtfs_headway_model
-    assert old.gtfs_interpolate_stop_times != new.gtfs_interpolate_stop_times
+def test_interpolation_changes_the_download_id() -> None:
     entries = [{"fetch": _fetch("mdb-a")}]
     assert routes._check_inputs(
-        _project(entries, interpolate=bool(old.gtfs_interpolate_stop_times))
-    ) != routes._check_inputs(
-        _project(entries, interpolate=bool(new.gtfs_interpolate_stop_times))
-    )
+        _project(entries, interpolate=False)
+    ) != routes._check_inputs(_project(entries, interpolate=True))

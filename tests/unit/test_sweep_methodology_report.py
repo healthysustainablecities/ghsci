@@ -1,4 +1,4 @@
-"""The v0 → v1 report: what moved, by how much, and blamed on what."""
+"""The methodology comparison report: what moved between two arms, and by how much."""
 
 from __future__ import annotations
 
@@ -50,16 +50,16 @@ def test_a_region_indicator_reports_its_exact_percentage_change(tmp_path: Path) 
     where zero means zero. This test used to assert a percentage on
     ``pop_walkability``, which is a z-score sum — encoding the very mistake
     ``has_meaningful_zero`` now prevents."""
-    v0 = _arm(
-        tmp_path / "v0.jsonl",
+    before = _arm(
+        tmp_path / "before.jsonl",
         [_ind("pop_pct_access_500m_convenience_score", "region", 40.0, "a" * 8)],
     )
-    v1 = _arm(
-        tmp_path / "v1.jsonl",
+    after = _arm(
+        tmp_path / "after.jsonl",
         [_ind("pop_pct_access_500m_convenience_score", "region", 30.0, "b" * 8)],
     )
 
-    report = render(v0, v1)
+    report = render(before, after)
 
     assert "-25.00%" in report
     assert "1 published (case, indicator) pairs moved" in report
@@ -69,10 +69,10 @@ def test_an_unchanged_digest_is_reported_as_bit_identical(tmp_path: Path) -> Non
     """Equal digests mean the surface did not move at all — the claim a flip
     needs, and one that min/max alone cannot make."""
     same = _ind("region_area_sqkm", "region", 79.8, "c" * 8)
-    v0 = _arm(tmp_path / "v0.jsonl", [same])
-    v1 = _arm(tmp_path / "v1.jsonl", [dict(same)])
+    before = _arm(tmp_path / "before.jsonl", [same])
+    after = _arm(tmp_path / "after.jsonl", [dict(same)])
 
-    report = render(v0, v1)
+    report = render(before, after)
 
     assert "0 published (case, indicator) pairs moved; 1 are bit-identical" in report
     assert "region_area_sqkm" in report
@@ -83,23 +83,25 @@ def test_compute_intermediates_are_not_reported_as_published_movement(
 ) -> None:
     """Sample grain is not a portal object and no longer even persists rows;
     counting it as a published change would inflate the flip's blast radius."""
-    v0 = _arm(
-        tmp_path / "v0.jsonl", [_ind("sp_walkability_index", "sample_point", 1.0, "d")]
+    before = _arm(
+        tmp_path / "before.jsonl",
+        [_ind("sp_walkability_index", "sample_point", 1.0, "d")],
     )
-    v1 = _arm(
-        tmp_path / "v1.jsonl", [_ind("sp_walkability_index", "sample_point", 2.0, "e")]
+    after = _arm(
+        tmp_path / "after.jsonl",
+        [_ind("sp_walkability_index", "sample_point", 2.0, "e")],
     )
 
-    report = render(v0, v1)
+    report = render(before, after)
 
     assert "0 published (case, indicator) pairs moved" in report
 
 
-def test_the_largest_mover_leads_and_names_its_cause(tmp_path: Path) -> None:
+def test_the_largest_mover_leads(tmp_path: Path) -> None:
     """A flip is a decision about the biggest moves, so they are ranked ahead
-    of the per-city tables and each carries the change that produced it."""
-    v0 = _arm(
-        tmp_path / "v0.jsonl",
+    of the per-city tables."""
+    before = _arm(
+        tmp_path / "before.jsonl",
         [
             _ind(
                 "pop_pct_access_500m_public_open_space_large_score", "region", 48.0, "f"
@@ -107,8 +109,8 @@ def test_the_largest_mover_leads_and_names_its_cause(tmp_path: Path) -> None:
             _ind("pop_pct_access_500m_convenience_score", "region", 89.0, "h"),
         ],
     )
-    v1 = _arm(
-        tmp_path / "v1.jsonl",
+    after = _arm(
+        tmp_path / "after.jsonl",
         [
             _ind(
                 "pop_pct_access_500m_public_open_space_large_score", "region", 24.0, "g"
@@ -117,44 +119,28 @@ def test_the_largest_mover_leads_and_names_its_cause(tmp_path: Path) -> None:
         ],
     )
 
-    report = render(v0, v1)
+    report = render(before, after)
     ratio = report.split("### Ratio-scale indicators")[1].split("###")[0]
     open_space = ratio.index("public_open_space_large")
     convenience = ratio.index("convenience")
 
     assert open_space < convenience, "the 50% move must rank above the 1% one"
-    assert "PR9 entrance-first" in ratio
-
-
-def test_an_unknown_indicator_is_admitted_rather_than_guessed(tmp_path: Path) -> None:
-    """The attribution table used to end with a catch-all, so an indicator
-    nobody had considered came out confidently blamed on the connector and
-    network-shape changes — and ``region_area_sqkm`` moving has nothing to do
-    with connectors. A wrong cause stated plainly is worse than an admission,
-    because the reader stops looking."""
-    v0 = _arm(tmp_path / "v0.jsonl", [_ind("region_area_sqkm", "region", 79.8, "j")])
-    v1 = _arm(tmp_path / "v1.jsonl", [_ind("region_area_sqkm", "region", 80.9, "k")])
-
-    report = render(v0, v1)
-
-    assert "UNATTRIBUTED" in report
-    assert "symmetric connectors" not in report
 
 
 def test_the_caption_says_what_the_two_arms_actually_are(tmp_path: Path) -> None:
-    """The same generator serves the resolution question, where BOTH arms are
-    v1 and only the cell size differs. Labelling by position printed
-    "legacy_v0 vs v1" over a comparison that was nothing of the sort — a
-    caption that quietly misattributes the whole table."""
-    v0 = _arm(tmp_path / "a.jsonl", [_ind("pop_walkability", "region", 1.0, "m")])
-    v1 = _arm(tmp_path / "b.jsonl", [_ind("pop_walkability", "region", 2.0, "n")])
-    for path, grid in ((v0, 100.0), (v1, 250.0)):
+    """The same generator serves the resolution question, where BOTH arms run
+    one methodology and only the cell size differs. Labelling by position
+    printed two methodologies over a comparison that was nothing of the sort —
+    a caption that quietly misattributes the whole table."""
+    before = _arm(tmp_path / "a.jsonl", [_ind("pop_walkability", "region", 1.0, "m")])
+    after = _arm(tmp_path / "b.jsonl", [_ind("pop_walkability", "region", 2.0, "n")])
+    for path, grid in ((before, 100.0), (after, 250.0)):
         record = json.loads(path.read_text())
-        record["methodology"] = "v1"
+        record["methodology"] = "legacy_v4_16"
         record["grid_size_m"] = grid
         path.write_text(json.dumps(record) + "\n")
 
-    caption = render(v0, v1).splitlines()[1]
+    caption = render(before, after).splitlines()[1]
 
     assert "100.0 m cells" in caption
     assert "250.0 m cells" in caption
@@ -180,13 +166,13 @@ def test_a_case_record_accepts_every_field_the_driver_writes() -> None:
         case_key="monaco/baseline",
         region_key="monaco",
         variant="baseline",
-        methodology="v1",
+        methodology="legacy_v4_16",
         grid_size_m=250.0,
         project_id="p",
         started_at="2026-09-03T00:00:00+00:00",
     )
 
-    assert record.methodology == "v1"
+    assert record.methodology == "legacy_v4_16"
     assert record.grid_size_m == 250.0
     # Round-trips as JSONL, which is how an arm is actually stored.
     assert CaseRecord.model_validate_json(record.model_dump_json()) == record
@@ -201,24 +187,24 @@ def test_an_index_score_is_not_ranked_by_percentage(tmp_path: Path) -> None:
     absolute shift of 0.026 index units, about a sixtieth of the index's
     spread. As a percentage that is +40 %, which topped the largest-movers
     table above real changes twenty times its size, and drove a wrong claim
-    about how much v1 moves walkability.
+    about how much a methodology moves walkability.
     """
-    v0 = _arm(
-        tmp_path / "v0.jsonl",
+    before = _arm(
+        tmp_path / "before.jsonl",
         [
             _ind("pop_walkability", "region", -0.063, "p"),
             _ind("pop_pct_access_500m_convenience_score", "region", 89.2, "r"),
         ],
     )
-    v1 = _arm(
-        tmp_path / "v1.jsonl",
+    after = _arm(
+        tmp_path / "after.jsonl",
         [
             _ind("pop_walkability", "region", -0.038, "q"),
             _ind("pop_pct_access_500m_convenience_score", "region", 88.8, "s"),
         ],
     )
 
-    report = render(v0, v1)
+    report = render(before, after)
 
     # The index reports an absolute shift, never a percentage.
     assert "+0.025" in report or "+0.026" in report

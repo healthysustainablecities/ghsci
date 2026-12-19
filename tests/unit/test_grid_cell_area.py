@@ -237,9 +237,8 @@ def test_a_density_is_the_people_over_the_stamped_area_and_says_which_area_it_is
 
 def test_only_legacy_v4_16_measures_a_cell_in_its_grids_crs() -> None:
     assert {
-        v: resolve_methodology(v).cell_area for v in ("legacy_v0", "v1", "legacy_v4_16")
+        v: resolve_methodology(v).cell_area for v in ("legacy_v0", "legacy_v4_16")
     } == {
         "legacy_v0": "geodesic",
-        "v1": "geodesic",
         "legacy_v4_16": "planar",
     }

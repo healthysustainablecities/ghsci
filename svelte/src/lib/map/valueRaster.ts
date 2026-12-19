@@ -43,21 +43,6 @@ export function classRunStops(
 	return relief(runs);
 }
 
-/** A distance read at a threshold `thresholdM`: codes up to `codeOf(T)` (within T,
- *  as the binary score's `d <= T`) take `within`, the rest `beyond`; code 0 is
- *  transparent. A paint change, never a request. */
-export function thresholdStops(
-	thresholdM: number,
-	tj: RasterTileJson,
-	[within, beyond]: [string, string]
-): ExpressionSpecification {
-	const split = Math.min(TOP_CODE, Math.max(0, codeOf(thresholdM, tj)));
-	const runs: [number, number, string][] = [[0, 0, CLEAR]];
-	if (split >= 1) runs.push([1, split, within]);
-	if (split < TOP_CODE) runs.push([split + 1, TOP_CODE, beyond]);
-	return relief(runs);
-}
-
 /** Constant colour runs `[lo, hi, colour]` over ascending codes, as stops. */
 function relief(runs: [number, number, string][]): ExpressionSpecification {
 	const stops = runs.flatMap(([lo, hi, colour]) =>

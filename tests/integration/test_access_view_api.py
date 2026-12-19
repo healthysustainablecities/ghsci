@@ -9,9 +9,8 @@ searched to 600 m only), computed, published, then read through the route:
   ignored, as every route ignores one);
 - a threshold beyond the search horizon is 422, an unknown destination or area file
   404, an access not computed 409;
-- under ``legacy_v4_16`` views are unavailable: the reason in the reader's language,
-  the published figures, and the city summary's basis note says the map and the
-  share use different points (``metrics.mixed_support``, the same rule).
+- all of it under ``legacy_v0`` and ``legacy_v4_16`` alike: the views read the
+  per-point distances of the published generation snapshot.
 """
 
 from __future__ import annotations
@@ -20,24 +19,28 @@ import dataclasses
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
+import numpy as np
 import pytest
+import rasterio
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
-from ghsci.api.vocabulary import translate
 from ghsci.indicators._metric_labels import BASIS_NOTES
-from ghsci.indicators.access_views import VIEWS_UNAVAILABLE_REASON
+from ghsci.indicators.access_views import AccessView, square_values
 from ghsci.indicators.builtins.custom_areas import area_slug
 from ghsci.indicators.builtins.destinations import (
     access_share_slug,
-    grid_distance_slug,
+    distance_slug,
+    grid_access_slug,
 )
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
-from ghsci.settings.deployment import DeploymentConfig, I18nSettings
+from ghsci.orchestration import rasters
+from ghsci.settings.deployment import DeploymentConfig
+from ghsci.storage.interfaces.feature import block_rule
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support.access_view_city import KEY as SEEDED_KEY
-from tests._support.access_view_city import MODE as SEEDED_MODE
 from tests._support.access_view_city import AccessCity, access_city
 from tests._support.backends import open_backend
 from tests._support.grid import write_layer
@@ -49,12 +52,12 @@ from tests.integration.test_access_view_exactness import (
     HORIZON,
     SHORT,
 )
-from tests.integration.test_custom_areas_add_up import run_city
+from tests.integration.test_custom_areas_add_up import per_point_file, run_city
 
 pytestmark = [pytest.mark.integration, pytest.mark.pipeline]
 
 KEYS = (SHORT, "convenience")
-"""``bar``, searched to 600 m, and ``convenience`` at the default 1500 m."""
+"""``bar``, searched to 600 m, and ``convenience`` at the default 2000 m."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -65,6 +68,10 @@ class City:
     project: Any
     current: dict[str, Any]
     file_id: str
+    network_mode: str | None
+    root: Path
+    """The project's artifact root."""
+    per_point: Path
 
 
 @pytest.fixture(scope="module", params=["legacy_v0", "legacy_v4_16"])
@@ -79,11 +86,11 @@ def city(
         for slug in (
             access_share_slug(key),
             area_slug(access_share_slug(key)),
-            grid_distance_slug(key),
+            distance_slug(key),
         )
     ]
     with isolate_loaders(), open_backend("duckdb", tmp / "backend") as backend:
-        project, current, _ = run_city(
+        project, current, network_mode = run_city(
             backend,
             tmp,
             methodology,
@@ -91,21 +98,39 @@ def city(
             areas=AREAS,
             categories=CATEGORIES,
             indicator_overrides=HORIZON,
+            snapshots=True,
         )
         plane = SqliteControlPlane(tmp / "control.sqlite")
         try:
             [record] = plane.project_config.list_projects()
             [snapshot] = plane.project_config.list_snapshots(record.id)
+            # The run's generation snapshot is the published data preparation's,
+            # where the deployment looks for the project's artifacts.
+            phase_run_id = str(uuid4())
+            (tmp / "data" / "artifacts").mkdir(parents=True)
+            (tmp / "data" / "artifacts" / str(record.id)).symlink_to(tmp / "artifacts")
+            per_point = per_point_file(tmp)
+            generation = per_point.parent
+            # The deployment's artifact root holds the grid layers, as in production.
+            [grid_dir] = (tmp / "backend" / "artifacts").glob("*/grid")
+            (tmp / "artifacts" / "grid").symlink_to(grid_dir)
+            (generation.parent / phase_run_id).symlink_to(generation)
             publish_data_preparation(
-                plane, str(record.id), config_snapshot_id=str(snapshot.id)
+                plane,
+                str(record.id),
+                config_snapshot_id=str(snapshot.id),
+                phase_run_id=phase_run_id,
             )
             [area] = project.feature.list_current_features(
                 feature_type_slug="custom_area", limit=1
             )
             app = create_app(backend, control_plane=plane)
             # Spanish is a preview language: offered where a deployment lists it.
-            app.state.deployment = DeploymentConfig(
-                i18n=I18nSettings(preview_languages=["es"])
+            app.state.deployment = DeploymentConfig.model_validate(
+                {
+                    "i18n": {"preview_languages": ["es"]},
+                    "storage": {"data_dir": str(tmp / "data")},
+                }
             )
             client = TestClient(app)
             yield City(
@@ -115,6 +140,9 @@ def city(
                 project,
                 current,
                 str(area.source_id),
+                network_mode,
+                tmp / "artifacts",
+                per_point,
             )
         finally:
             plane.close()
@@ -184,10 +212,6 @@ def test_another_threshold_is_exploratory(city: City) -> None:
         body = _ok(city, "convenience", unit=unit, threshold_m=800)
         stored = _stored(city, _slug("convenience", unit), unit)
         assert set(_figures(body)) == set(stored)
-        if city.methodology == "legacy_v4_16":
-            assert body["exploratory"] is False
-            assert _figures(body) == stored
-            continue
         assert body["exploratory"] is True
         # a farther threshold reaches at least as many people
         assert all(
@@ -197,16 +221,12 @@ def test_another_threshold_is_exploratory(city: City) -> None:
 
 
 def test_the_client_cannot_claim_the_published_method(city: City) -> None:
-    if city.methodology == "legacy_v4_16":
-        pytest.skip("no views to claim")
     body = _ok(city, SHORT, threshold_m=400, published="true")
     assert body["exploratory"] is True
     assert _figures(body) != _stored(city, access_share_slug(SHORT), "region")
 
 
 def test_the_median_distance(city: City) -> None:
-    if city.methodology == "legacy_v4_16":
-        pytest.skip("no views")
     body = _ok(city, "convenience", statistic="median_distance")
     assert body["exploratory"] is True
     values = [v for v in _figures(body).values() if v is not None]
@@ -214,8 +234,6 @@ def test_the_median_distance(city: City) -> None:
 
 
 def test_a_soft_view_without_a_slope_takes_the_default(city: City) -> None:
-    if city.methodology == "legacy_v4_16":
-        pytest.skip("no views")
     implicit = _ok(city, SHORT, scoring="soft_threshold")
     explicit = _ok(city, SHORT, scoring="soft_threshold", slope=5)
     assert implicit["exploratory"] is True
@@ -223,8 +241,6 @@ def test_a_soft_view_without_a_slope_takes_the_default(city: City) -> None:
 
 
 def test_a_threshold_beyond_the_horizon_is_422(city: City) -> None:
-    if city.methodology == "legacy_v4_16":
-        pytest.skip("no views: the published figures, whatever the threshold")
     response = _get(city, SHORT, threshold_m=800)
     assert response.status_code == 422
     assert response.headers["content-type"].startswith("application/problem+json")
@@ -242,27 +258,11 @@ def test_errors(city: City) -> None:
     assert response.json()["code"] == "precondition_failed"
 
 
-def test_views_are_unavailable_under_a_mixed_support_method(city: City) -> None:
-    body = _ok(city, SHORT)
-    if city.methodology == "legacy_v0":
-        assert body["views_available"] is True and body["reason"] is None
-        return
-    assert body["views_available"] is False
-    assert body["reason"] == VIEWS_UNAVAILABLE_REASON
-    spanish = city.client.get(
-        f"/api/v1/projects/{city.project_id}/access/{SHORT}/view",
-        headers={"Accept-Language": "es"},
-    ).json()["reason"]
-    assert spanish == translate("es", "access.views_unavailable", "")
-    assert spanish and spanish != VIEWS_UNAVAILABLE_REASON
-
-
-def test_the_city_summary_says_when_the_supports_differ(city: City) -> None:
+def test_the_city_summary_says_the_share_is_per_person(city: City) -> None:
     response = city.client.get(f"/api/v1/projects/{city.project_id}/city-summary")
     assert response.status_code == 200, response.text
     notes = {f["slug"]: f["basis_note"] for f in response.json()["figures"]}
-    expected = "mixed_support" if city.methodology == "legacy_v4_16" else "per_person"
-    assert notes[access_share_slug(SHORT)] == BASIS_NOTES[expected]
+    assert notes[access_share_slug(SHORT)] == BASIS_NOTES["per_person"]
 
 
 # --- A small city seeded at the repositories: states a run does not reach. ---
@@ -279,9 +279,10 @@ def _region_figure(city: AccessCity) -> float:
     return value
 
 
-def test_a_missing_measurement_is_409_naming_it(tmp_path: Path) -> None:
-    """A project computed before the walking distance existed has its city share but
-    no ``grid_distance_<key>_m``: not an unknown destination, an analysis to run."""
+def test_missing_per_point_distances_are_409(tmp_path: Path) -> None:
+    """A project whose published generation holds no per-point walking distances has
+    its city share but nothing to re-read: not an unknown destination, an analysis
+    to run."""
     with access_city(
         tmp_path, squares=200, columns=20, areas=2, distance=False
     ) as city:
@@ -292,7 +293,7 @@ def test_a_missing_measurement_is_409_naming_it(tmp_path: Path) -> None:
     assert response.headers["content-type"].startswith("application/problem+json")
     body = response.json()
     assert body["code"] == "precondition_failed"
-    assert grid_distance_slug(SEEDED_KEY) in body["detail"]
+    assert "snapshot" in body["detail"]
 
 
 def test_a_new_data_preparation_is_read_afresh(tmp_path: Path) -> None:
@@ -300,12 +301,8 @@ def test_a_new_data_preparation_is_read_afresh(tmp_path: Path) -> None:
     published one, and reads the people again once a new one is published."""
     with access_city(tmp_path, squares=200, columns=20, areas=2) as city:
         before = _region_figure(city)
-        distances = city.project.grid_layers.result_values(
-            city.project.indicator_result.current_succeeded_sets_by_slug(
-                network_mode=SEEDED_MODE
-            )[grid_distance_slug(SEEDED_KEY)],
-            include_nulls=True,
-        )
+        assert city.distances is not None
+        distances = city.distances
         # Everyone moves to the squares within 800 m: the share becomes 100.
         write_layer(
             city.project,
@@ -327,7 +324,134 @@ def test_the_view_names_its_horizon_and_area_files(city: City) -> None:
     horizon) and the area files a unit can name."""
     assert _ok(city, SHORT)["horizon_m"] == 600
     body = _ok(city, "convenience")
-    assert body["horizon_m"] == 1500
+    assert body["horizon_m"] == 2000
     [area_file] = body["area_files"]
     assert area_file["source_id"] == city.file_id
     assert "name" in area_file
+
+
+# --- The square map at the view's threshold: a value raster written on demand. ---
+
+
+def _share(threshold_m: int) -> AccessView:
+    return AccessView(
+        threshold_m=threshold_m, scoring="binary", statistic="share_within"
+    )
+
+
+def _view_key(city: City, threshold_m: int) -> str:
+    return rasters.view_raster_key(
+        city.project,
+        city.root,
+        "convenience",
+        _share(threshold_m),
+        network_mode=city.network_mode,
+        per_point=city.per_point,
+    )
+
+
+def _views(city: City) -> list[Path]:
+    return list((city.root / "rasters" / "views").glob("*.tif"))
+
+
+def test_view_threshold_beyond_limit_is_422(city: City) -> None:
+    assert _ok(city, SHORT)["horizon_m"] == 600
+    assert _get(city, SHORT, threshold_m=650).status_code == 422
+
+
+def test_view_threshold_off_step_is_422(city: City) -> None:
+    response = _get(city, "convenience", threshold_m=525)
+    assert response.status_code == 422
+    assert "multiple of 50" in response.json()["detail"]
+
+
+def test_view_raster_matches_cell_values(city: City) -> None:
+    body = _ok(city, "convenience", threshold_m=800)
+    assert _ok(city, "convenience", unit=f"area:{city.file_id}")["raster_key"] is None
+    files = rasters.raster_files(city.root, body["raster_key"])
+    assert files is not None and files.rule == "weighted"
+    with rasterio.open(files.value) as src:
+        value = src.read(1)
+    index = city.project.grid_layers._need_index()
+    drawn = {
+        fid: float(v)
+        for fid, v in zip(index.ids, value[index.rows, index.cols], strict=True)
+        if not np.isnan(v)
+    }
+    expected = square_values(
+        city.project,
+        "convenience",
+        _share(800),
+        network_mode=city.network_mode,
+        per_point=city.per_point,
+    )
+    expected = {fid: v for fid, v in expected.items() if v is not None}
+    assert drawn and drawn == pytest.approx(expected, abs=1e-6)
+    tilejson = city.client.get(
+        f"/api/v1/projects/{city.project_id}/rasters/{body['raster_key']}.json"
+    )
+    assert tilejson.status_code == 200, tilejson.text
+
+
+def test_view_raster_is_reused_and_pruned(
+    city: City, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = _view_key(city, 700)
+    before = _views(city)
+    assert _view_key(city, 700) == key
+    assert _views(city) == before
+    assert rasters.raster_files(city.root, "view-../x") is None
+    monkeypatch.setattr(rasters, "VIEW_RASTERS_KEPT", 3)
+    keys = [_view_key(city, t) for t in (1000, 1050, 1100, 1150)]
+    assert {p.stem for p in _views(city)} == {k.removeprefix("view-") for k in keys[1:]}
+
+
+def test_view_raster_blocks_like_the_published_map(city: City) -> None:
+    """At the published threshold the view's raster is the published one: the same
+    squares, scope, block rule and people, so it looks the same at every zoom."""
+    result_set = city.current[grid_access_slug("convenience")]
+    definition = city.project.indicator_catalog.get(result_set.indicator_slug)
+    rule = block_rule(definition.unit, definition.aggregation_method)
+    assert rule == "weighted"
+    rasters.publish_rasters(city.project, city.root)
+    [published_key] = rasters.grid_raster_keys(
+        city.project, [(result_set, rule)]
+    ).values()
+    published = rasters.raster_files(city.root, published_key)
+    view = rasters.raster_files(city.root, _ok(city, "convenience")["raster_key"])
+    assert published is not None and view is not None
+    assert (view.rule, view.people, view.scope) == (
+        published.rule,
+        published.people,
+        published.scope,
+    )
+    with rasterio.open(published.value) as a, rasterio.open(view.value) as b:
+        assert a.transform == b.transform and a.shape == b.shape
+        np.testing.assert_allclose(b.read(1), a.read(1), atol=1e-9, equal_nan=True)
+
+
+def test_published_threshold_off_step_is_not_422(tmp_path: Path) -> None:
+    """A per-slug override off the 50 m step is the published view, never refused;
+    a client asking for it by name is."""
+    with access_city(
+        tmp_path, squares=200, columns=20, areas=2, threshold_m=525
+    ) as city:
+        url = f"/api/v1/projects/{city.project_id}/access/{SEEDED_KEY}/view"
+        response = city.client.get(url)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["published"]["threshold_m"] == 525
+        assert body["exploratory"] is False
+        assert city.client.get(url, params={"threshold_m": 525}).status_code == 422
+
+
+def test_the_view_names_its_destination_in_the_reader_s_language(city: City) -> None:
+    english = _ok(city, "convenience")
+    assert english["destination"] == "convenience store"
+    assert english["destination_indefinite"] == "a convenience store"
+    spanish = city.client.get(
+        f"/api/v1/projects/{city.project_id}/access/convenience/view",
+        headers={"Accept-Language": "es"},
+    ).json()
+    assert spanish["destination"] == "tienda de barrio"
+    assert spanish["destination_indefinite"] == "una tienda de barrio"

@@ -186,7 +186,7 @@ def _stored(backend: Any, rs: Any) -> set[str]:
     ("methodology", "expected"),
     [
         ("legacy_v4_16", {"half", "added"}),
-        ("v1", {"half", "sliver", "added"}),
+        ("legacy_v0", {"half", "sliver", "added"}),
     ],
 )
 def test_the_cells_under_the_share_have_no_rows_and_nothing_built_on_them_does(

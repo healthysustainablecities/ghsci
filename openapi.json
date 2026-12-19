@@ -742,6 +742,131 @@
         }
       }
     },
+    "/api/v1/auth/signup": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Signup",
+        "description": "PUBLIC. Create an account with an email and a password (\u00a74.5).\n\n**Always the same 202**, except a weak password (400, checked before\nanything is counted or looked up). The handler only counts the request,\nhashes the password and schedules the rest; a background task then looks\nthe address up: one with a live member approval and no account is mailed\na confirmation link, any other unknown address becomes an ordinary access\nrequest, and an existing account gets nothing. So neither the response\nnor its timing depends on the address.",
+        "operationId": "signup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Signup"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/signup/confirm": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Confirm Signup",
+        "description": "PUBLIC. Turn a confirmation link into a member account and a session,\nin one transaction (\u00a74.5). The password chosen at sign-up must match; a\nwrong one does not use up the link, and is limited per link. Every refusal\nis ``signup_link_invalid``.",
+        "operationId": "confirm_signup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupConfirmBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ghsci__api__routes__auth__UserOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/auth/tokens": {
       "get": {
         "tags": [
@@ -5973,7 +6098,7 @@
           "access"
         ],
         "summary": "Get Access View",
-        "description": "The access to ``key`` (a destination: ``bar``, ``pt_any``, ...) per region or\nper custom area of one file, under the threshold, scoring and statistic asked\nfor: the share of people within reach, or the population-weighted median\nwalking distance. A parameter left out is the published method's, read from the\npublished result sets. ``exploratory`` is false only for the published view,\nwhose figures are the stored ones.\n\nUnder a methodology that scores the grid from more than the representative\npoint (``legacy_v4_16``, ``v1``) views cannot be read: ``views_available`` is\nfalse, ``reason`` says why, and ``groups`` hold the published figures.\n\n- 400 ``request_validation_failed`` for a threshold under 50 m or a bad unit.\n- 404 ``not_found`` for an unknown project, destination or area file.\n- 409 ``precondition_failed`` before the analysis has published ``key``'s access.\n- 422 for a threshold beyond the search horizon (named in the detail).",
+        "description": "The access to ``key`` (a destination: ``bar``, ``pt_any``, ...) per region or\nper custom area of one file, under the threshold, scoring and statistic asked\nfor: the share of people within reach, or the population-weighted median\nwalking distance. A parameter left out is the published method's, read from the\npublished result sets. ``exploratory`` is false only for the published view,\nwhose figures are the stored ones.\n\n- 400 ``request_validation_failed`` for a threshold under 50 m or a bad unit.\n- 404 ``not_found`` for an unknown project, destination or area file.\n- 409 ``precondition_failed`` before the analysis has published ``key``'s access,\n  or when the published snapshot holds no per-point distances.\n- 422 for a threshold that is not a multiple of 50 m, or beyond the search\n  horizon (named in the detail).",
         "operationId": "get_access_view",
         "security": [
           {
@@ -7952,6 +8077,14 @@
             "type": "string",
             "title": "Key"
           },
+          "destination": {
+            "type": "string",
+            "title": "Destination"
+          },
+          "destination_indefinite": {
+            "type": "string",
+            "title": "Destination Indefinite"
+          },
           "unit": {
             "type": "string",
             "title": "Unit"
@@ -7962,21 +8095,6 @@
           "exploratory": {
             "type": "boolean",
             "title": "Exploratory"
-          },
-          "views_available": {
-            "type": "boolean",
-            "title": "Views Available"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
           },
           "horizon_m": {
             "type": "number",
@@ -7995,20 +8113,32 @@
             },
             "type": "array",
             "title": "Groups"
+          },
+          "raster_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raster Key"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "key",
+          "destination",
+          "destination_indefinite",
           "unit",
           "published",
           "exploratory",
-          "views_available",
-          "reason",
           "horizon_m",
           "area_files",
-          "groups"
+          "groups",
+          "raster_key"
         ],
         "title": "AccessViewResponse"
       },
@@ -11851,17 +11981,6 @@
               }
             ],
             "title": "Methodology"
-          },
-          "gtfs_coverage_gate": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gtfs Coverage Gate"
           }
         },
         "additionalProperties": false,
@@ -14183,6 +14302,11 @@
             },
             "type": "array",
             "title": "Providers"
+          },
+          "signup": {
+            "type": "boolean",
+            "title": "Signup",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -15114,6 +15238,58 @@
           "end"
         ],
         "title": "ServiceSpan"
+      },
+      "SignupBody": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "title": "Password"
+          },
+          "company": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "SignupBody",
+        "description": "Create account: an address and the password it will sign in with."
+      },
+      "SignupConfirmBody": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "password": {
+            "type": "string",
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token",
+          "password"
+        ],
+        "title": "SignupConfirmBody"
       },
       "SkippedArea": {
         "properties": {

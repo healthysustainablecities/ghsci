@@ -391,11 +391,11 @@ def test_the_density_producer_places_nodes_by_the_box_only_under_the_methodology
     monkeypatch.setattr(accessibility, "_prepare_routing", lambda *_a, **_k: object())
     monkeypatch.setattr(accessibility, "_density_per_sample", spy)
     params = accessibility.DensityProducerParams()
-    for version in ("legacy_v0", "v1", "legacy_v4_16"):
+    for version in ("legacy_v0", "legacy_v4_16"):
         ctx = SimpleNamespace(
             methodology=resolve_methodology(version), shared_artifacts=None
         )
         accessibility._density_kernel(  # noqa: SLF001
             {"grid_cells": [], "pop": {}}, params, "population", ctx
         )
-    assert seen == [False, False, True]
+    assert seen == [False, True]

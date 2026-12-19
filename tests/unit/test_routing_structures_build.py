@@ -25,16 +25,6 @@ from ghsci.indicators.builtins._accessibility_core import (
 pytestmark = pytest.mark.unit
 
 
-def _unit_scale(routing_length: float, planar_length: float) -> float:
-    """``routing_length / planar_length`` with the degenerate cases pinned to
-    1.0: a zero/missing routing length (loop or synthetic edge) or a zero
-    planar length has no meaningful ratio, and 1.0 keeps that edge's offsets
-    in their planar metric rather than blowing them up or zeroing them."""
-    if routing_length > 0.0 and planar_length > 0.0:
-        return routing_length / planar_length
-    return 1.0
-
-
 def _rx_tables_loop(
     tables: Any, *, bidirectional: bool = True
 ) -> tuple[Any, Any, dict[Any, int]]:
@@ -86,7 +76,6 @@ def _edge_index_loop(
     geoms: list[Any] = []
     endpoints: list[tuple[int, int]] = []
     lengths: list[float] = []
-    scales: list[float] = []
     forward_ok: list[bool] = []
     backward_ok: list[bool] = []
     pair_position: dict[tuple[int, int], int] = {}
@@ -107,7 +96,6 @@ def _edge_index_loop(
             geoms.append(geom)
             endpoints.append((ui, vi))
             lengths.append(float(geom.length))
-            scales.append(_unit_scale(float(row.length or 0.0), float(geom.length)))
             continue
         key = (min(ui, vi), max(ui, vi))
         arc_tail = nid_to_idx.get(row.u)
@@ -117,7 +105,6 @@ def _edge_index_loop(
             geoms.append(geom)
             endpoints.append((ui, vi))
             lengths.append(float(geom.length))
-            scales.append(_unit_scale(float(row.length or 0.0), float(geom.length)))
             forward_ok.append(arc_tail == ui)
             backward_ok.append(arc_tail != ui)
             continue
@@ -131,7 +118,6 @@ def _edge_index_loop(
         geoms=geoms,
         endpoints=endpoints,
         lengths=lengths,
-        scales=scales,
         forward_ok=forward_ok,
         backward_ok=backward_ok,
     )
@@ -216,7 +202,6 @@ def _assert_same_graph(
 def _assert_same_index(expected: _EdgeIndex, actual: _EdgeIndex) -> None:
     assert actual.endpoints == expected.endpoints
     assert np.array_equal(actual.lengths, expected.lengths)
-    assert np.array_equal(actual.scales, expected.scales)
     assert (actual.forward_ok, actual.backward_ok) == (
         expected.forward_ok,
         expected.backward_ok,

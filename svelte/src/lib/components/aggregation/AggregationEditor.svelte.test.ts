@@ -174,15 +174,6 @@ test('the cell size list renders from the grids catalog and writes the lattice n
 	});
 });
 
-test('a parity draft already on raster_pixels keeps its option under v1', async () => {
-	// The group would show nothing selected if the stored choice were missing from
-	// it: the gate must never hide the option out from under the stored draft.
-	projectStore.config.methodology = 'v1';
-	projectStore.config.aggregation = { method: 'raster_pixels' };
-	const screen = await mount();
-	await expect.element(screen.getByRole('radio', { exact: true, name: PIXELS })).toBeChecked();
-});
-
 test('switching the grid removes the other variants keys instead of nulling them', async () => {
 	// The draft is saved verbatim and the backend union is strict: a leftover
 	// `active_grid_name: null` on a fishnet is "Extra inputs are not permitted".
@@ -355,21 +346,17 @@ test('the grid carries the method: Standard ⇄ legacy GHSCI 4.16, Custom ⇄ th
 	await vi.waitFor(() => expect(projectStore.config.methodology).toBe('legacy_v0'));
 });
 
-test('a project on the reviewed method keeps it whatever grid is clicked', async () => {
-	// It is offered nowhere else, so no grid click may drop it.
-	projectStore.config.methodology = 'v1';
-	projectStore.config.aggregation = { method: 'canonical', active_grid_name: 'g1_mollweide_100m' };
+test('offers exactly legacy_v0 and legacy_v4_16', async () => {
+	// The grid is the method picker: every choice lands on one of the two methods.
+	projectStore.config.aggregation = { method: 'metric_regular', grid_size_m: 100 };
 	const screen = await mount();
-	await expect
-		.element(screen.getByText('This project uses the reviewed GHSCI method on this grid.'))
-		.toBeVisible();
-	expectPlainWords(screen.container);
-
-	for (const name of [STANDARD, CUSTOM]) {
+	const offered = new Set<string | undefined>();
+	for (const name of [STANDARD, CUSTOM, FISHNET]) {
 		await screen.getByRole('radio', { exact: true, name }).click();
 		await expect.element(screen.getByRole('radio', { exact: true, name })).toBeChecked();
-		expect(projectStore.config.methodology).toBe('v1');
+		offered.add(projectStore.config.methodology);
 	}
+	expect([...offered].sort()).toEqual(['legacy_v0', 'legacy_v4_16']);
 });
 
 test('the copy stays short: one line per choice, no method essay', async () => {

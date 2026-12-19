@@ -963,6 +963,30 @@ class AuthSettings(BaseModel):
     botnet: per-IP alone is defeated by using more IPs. Both count EVERY
     request, duplicates and honeypot hits included."""
 
+    signup_max_per_ip_per_hour: int = 20
+    """``POST /auth/signup`` requests per client address per hour, counted for
+    every address alike (a weak-password 400 is not counted). Its own bucket,
+    wider than the access-request one, so a department behind one NAT address
+    is not locked out after five tries; the deployment-wide ceiling is the
+    access-request one above, shared with ``POST /auth/access-requests``.
+    Accepted cost: an unknown address typed here still becomes an access
+    request, so one client address can file up to this many an hour this
+    way — bounded by that shared ceiling and the pending-queue cap."""
+
+    signup_max_per_address_per_hour: int = 3
+    """Confirmation emails ``POST /auth/signup`` sends one address per hour
+    **from one client address**: keyed on the (address, source) pair, so
+    someone else typing the colleague's address cannot use up the colleague's
+    own budget. Past it the request still answers the same 202 and sends
+    nothing: a visible 429 keyed on an address the caller typed would say
+    whether it is approved."""
+
+    signup_max_per_address_all_sources_per_hour: int = 20
+    """Confirmation emails one address can be sent per hour from every client
+    address together: the ceiling on mailbox flooding. Denying a colleague
+    their mail then takes this many requests an hour, sustained, from several
+    addresses. Past it the same silent 202."""
+
     access_request_retention_days: int = 90
     """How long a handled (invited/dismissed) request is kept. Pending rows are
     never swept — an unanswered request is the queue, not litter."""

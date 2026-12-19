@@ -189,32 +189,6 @@ def test_bounded_dijkstra_honours_a_bound_abort() -> None:
             _bounded_dijkstra_distances(graph, [a], cutoff=1.5)
 
 
-def test_grid_access_origin_loop_honours_a_bound_abort() -> None:
-    """The post-search scoring loop checks the probe too, so the tail of a
-    metro-scale origin sweep stays responsive."""
-    from ghsci.indicators.builtins import grid_accessibility as ga
-
-    class _Loc:
-        connector_distance = 0.0
-        n1 = 0
-        n2 = 0
-        n1_distance = 0.0
-        n2_distance = 0.0
-
-    routing = ga._GridRoutingContext(
-        rx_graph=None,
-        edge_index=None,
-        origins=(("f1", _Loc()),),
-        network_crs="EPSG:3857",
-    )
-    params = ga.GridAccessibilityParams()
-    spec = ga.ROUTED[0]
-
-    with bind_abort_check(lambda: True):
-        with pytest.raises(IndicatorAbortedError):
-            list(ga._score_rows(routing, {}, params, spec))
-
-
 def test_the_canonical_grid_scan_honours_a_bound_abort(tmp_path: Path) -> None:
     """The LOADER side of the same seam.
 

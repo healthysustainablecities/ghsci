@@ -11,17 +11,20 @@ stops (a stand-in for a GTFS feed), run under:
   assuming 500 m binary, and ``pt_any`` takes the better of two sources each scored
   at its own;
 - ``whole``: the GHSCI method with border cells counted whole and cells without a
-  value kept in the denominator (no shipped methodology pairs these with the
-  representative-point score), so the view drops the multiplier as the rollup does.
+  value kept in the denominator, so the view drops the multiplier as the rollup does;
+- ``legacy_v4_16``: legacy's own method (its 10 % rule, and no value for a category
+  no point reaches).
 
-A cell no destination is in reach of has a null distance and a published score of 0:
-the share counts it as no access, in the denominator, exactly like the rollup.
+A sample point no destination is in reach of has a null distance and a score of 0:
+the share counts it as no access, exactly like the rollup. The views read the
+per-point distances from the run's generation snapshot.
 """
 
 from __future__ import annotations
 
 import dataclasses
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -39,12 +42,17 @@ from ghsci.indicators.builtins.custom_areas import area_slug
 from ghsci.indicators.builtins.destinations import (
     ROUTED,
     access_share_slug,
+    distance_slug,
     grid_access_slug,
-    grid_distance_slug,
 )
 from tests._support.backends import CONTRACT_BACKENDS, open_backend
 from tests._support.stub_chain import isolate_loaders
-from tests.integration.test_custom_areas_add_up import REGION, TILES, run_city
+from tests.integration.test_custom_areas_add_up import (
+    REGION,
+    TILES,
+    per_point_file,
+    run_city,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.pipeline]
 
@@ -74,7 +82,11 @@ AREAS = [
 
 SHORT = "bar"
 """Searched to 600 m only, so some cells reach no bar: a null distance, scored 0."""
-HORIZON = {grid_access_slug(SHORT): {"accessibility_distance_m": 600.0}}
+HORIZON = {
+    slug: {"accessibility_distance_m": 600.0}
+    for slug in (grid_access_slug(SHORT), distance_slug(SHORT))
+}
+"""One search for the score and the per-point distance the views read."""
 SOFT_400 = {
     grid_access_slug(key): {
         "threshold_m": 400,
@@ -83,7 +95,10 @@ SOFT_400 = {
     }
     for key in KEYS
     if key != "pt_any"
-} | {grid_access_slug(GTFS): {"threshold_m": 450, "scoring": "binary"}}
+} | {
+    grid_access_slug(GTFS): {"threshold_m": 450, "scoring": "binary"},
+    distance_slug(SHORT): HORIZON[distance_slug(SHORT)],
+}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -92,6 +107,7 @@ class Run:
     project: Any
     current: dict[str, Any]
     network_mode: str
+    per_point: Path
 
 
 @pytest.fixture(
@@ -99,7 +115,7 @@ class Run:
     params=[
         (backend, variant)
         for backend in CONTRACT_BACKENDS
-        for variant in ("published", "soft_400", "whole")
+        for variant in ("published", "soft_400", "whole", "legacy_v4_16")
     ],
     ids=lambda param: "-".join(param),
 )
@@ -114,7 +130,7 @@ def run(
         for slug in (
             access_share_slug(key),
             area_slug(access_share_slug(key)),
-            grid_distance_slug(key),
+            *([distance_slug(key)] if key != "pt_any" else []),
         )
     ]
     with (
@@ -123,9 +139,8 @@ def run(
         open_backend(backend_kind, tmp / "backend") as backend,
     ):
         if variant == "whole":
-            # Proves a branch no shipped methodology reaches today: the only one
-            # counting border cells whole (legacy_v4_16) has no views. Pinned so
-            # the view keeps dropping the share exactly as the rollup does.
+            # Border cells whole under the GHSCI method otherwise: pinned so the
+            # view keeps dropping the share exactly as the rollup does.
             policies = methodology_module._POLICIES
             patch.setitem(
                 policies,
@@ -139,45 +154,56 @@ def run(
         project, current, network_mode = run_city(
             backend,
             tmp,
-            "legacy_v0",
+            "legacy_v4_16" if variant == "legacy_v4_16" else "legacy_v0",
             slugs=slugs,
             areas=AREAS,
             categories=CATEGORIES,
             indicator_overrides=SOFT_400 if variant == "soft_400" else HORIZON,
             stops=STOPS,
+            snapshots=True,
         )
-        yield Run(variant, project, current, network_mode)
+        yield Run(variant, project, current, network_mode, per_point_file(tmp))
 
 
 def _stored(run: Run, slug: str) -> dict[Any, float]:
     return dict(run.project.indicator_result.list_values_for_set(run.current[slug].id))
 
 
-def _max_error(view: dict[Any, float | None], stored: dict[Any, float]) -> float:
+def _max_error(view: dict[Any, float | None], stored: dict[Any, float | None]) -> float:
     assert set(view) == set(stored)
-    errors = [abs(v - stored[fid]) for fid, v in view.items() if v is not None]
-    assert len(errors) == len(stored)
-    return max(errors)
+    assert {f for f, v in view.items() if v is None} == {
+        f for f, v in stored.items() if v is None
+    }
+    return max(
+        (
+            abs(v - s)
+            for f, v in view.items()
+            if v is not None and (s := stored[f]) is not None
+        ),
+        default=0.0,
+    )
 
 
 def test_the_city_reaches_the_cases_exactness_is_about(run: Run) -> None:
     """Destinations in reach of some cells and not of others, overlapping areas, and
     the variant's rules really in force."""
-    distances = run.project.grid_layers.result_values(
-        run.current[grid_distance_slug(SHORT)], include_nulls=True
-    )
-    assert None in distances.values()
-    assert any(d is not None and d <= 400 for d in distances.values())
+
+    import pyarrow.parquet as pq
+
+    points = pq.read_table(run.per_point).to_pylist()
+
+    def distances(key: str) -> list[float | None]:
+        return [row[distance_slug(key)] for row in points]
+
+    short = distances(SHORT)
+    assert None in short
+    assert any(d is not None and d <= 400 for d in short)
     areas = run.project.feature.list_current_features(feature_type_slug="custom_area")
     assert len(areas) == len(AREAS)
     assert all((a.attributes_json or {}).get("file_overlaps") for a in areas)
-    stops = run.project.grid_layers.result_values(
-        run.current[grid_distance_slug(GTFS)], include_nulls=True
-    )
-    osm = run.project.grid_layers.result_values(
-        run.current[grid_distance_slug("pt_osm_any")], include_nulls=True
-    )
-    assert any(d is not None for d in stops.values())
+    stops = distances(GTFS)
+    osm = distances("pt_osm_any")
+    assert any(d is not None for d in stops)
     assert stops != osm
     policy = methodology_module.resolve_methodology("legacy_v0")
     assert (policy.population_border_cells == "whole") == (run.variant == "whole")
@@ -204,7 +230,12 @@ def test_the_published_view_is_the_published_figure(run: Run, key: str) -> None:
     assert view == expected
 
     region = region_view(
-        run.project, key, view, network_mode=run.network_mode, published=True
+        run.project,
+        key,
+        view,
+        network_mode=run.network_mode,
+        per_point=run.per_point,
+        published=True,
     )
     assert _max_error(region, _stored(run, access_share_slug(key))) <= TOLERANCE
 
@@ -215,8 +246,25 @@ def test_the_published_view_is_the_published_figure(run: Run, key: str) -> None:
         )
     }
     areas = area_view(
-        run.project, key, file_id, view, network_mode=run.network_mode, published=True
+        run.project,
+        key,
+        file_id,
+        view,
+        network_mode=run.network_mode,
+        per_point=run.per_point,
+        published=True,
     )
     stored = _stored(run, area_slug(access_share_slug(key)))
-    assert len(stored) == len(AREAS)
+    # Every area has a figure, but for a category no point reaches under
+    # legacy_v4_16's nan rule: then none has, in the view as in the store.
+    assert len(stored) == (0 if _unreached(run, key) else len(AREAS))
     assert _max_error(areas, stored) <= TOLERANCE
+
+
+def _unreached(run: Run, key: str) -> bool:
+    """Whether ``key``'s squares have no value: a category no point reaches, under
+    a methodology that leaves it so."""
+    values = run.project.grid_layers.result_values(
+        run.current[grid_access_slug(key)], include_nulls=True
+    ).values()
+    return run.variant == "legacy_v4_16" and all(v is None for v in values)

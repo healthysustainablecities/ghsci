@@ -79,6 +79,7 @@ PRELOAD: dict[Phase, tuple[str, ...]] = {
         "osmnx",
         "pandas",
         "pyarrow",
+        "pyarrow.compute",
         "pyarrow.parquet",
         "pydantic",
         "pyproj",

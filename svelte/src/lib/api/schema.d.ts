@@ -307,6 +307,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/signup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Signup
+         * @description PUBLIC. Create an account with an email and a password (§4.5).
+         *
+         *     **Always the same 202**, except a weak password (400, checked before
+         *     anything is counted or looked up). The handler only counts the request,
+         *     hashes the password and schedules the rest; a background task then looks
+         *     the address up: one with a live member approval and no account is mailed
+         *     a confirmation link, any other unknown address becomes an ordinary access
+         *     request, and an existing account gets nothing. So neither the response
+         *     nor its timing depends on the address.
+         */
+        post: operations["signup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/signup/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Signup
+         * @description PUBLIC. Turn a confirmation link into a member account and a session,
+         *     in one transaction (§4.5). The password chosen at sign-up must match; a
+         *     wrong one does not use up the link, and is limited per link. Every refusal
+         *     is ``signup_link_invalid``.
+         */
+        post: operations["confirm_signup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/tokens": {
         parameters: {
             query?: never;
@@ -2229,14 +2280,12 @@ export interface paths {
          *     published result sets. ``exploratory`` is false only for the published view,
          *     whose figures are the stored ones.
          *
-         *     Under a methodology that scores the grid from more than the representative
-         *     point (``legacy_v4_16``, ``v1``) views cannot be read: ``views_available`` is
-         *     false, ``reason`` says why, and ``groups`` hold the published figures.
-         *
          *     - 400 ``request_validation_failed`` for a threshold under 50 m or a bad unit.
          *     - 404 ``not_found`` for an unknown project, destination or area file.
-         *     - 409 ``precondition_failed`` before the analysis has published ``key``'s access.
-         *     - 422 for a threshold beyond the search horizon (named in the detail).
+         *     - 409 ``precondition_failed`` before the analysis has published ``key``'s access,
+         *       or when the published snapshot holds no per-point distances.
+         *     - 422 for a threshold that is not a multiple of 50 m, or beyond the search
+         *       horizon (named in the detail).
          */
         get: operations["get_access_view"];
         put?: never;
@@ -2832,21 +2881,23 @@ export interface components {
         AccessViewResponse: {
             /** Key */
             key: string;
+            /** Destination */
+            destination: string;
+            /** Destination Indefinite */
+            destination_indefinite: string;
             /** Unit */
             unit: string;
             published: components["schemas"]["AccessView"];
             /** Exploratory */
             exploratory: boolean;
-            /** Views Available */
-            views_available: boolean;
-            /** Reason */
-            reason: string | null;
             /** Horizon M */
             horizon_m: number;
             /** Area Files */
             area_files: components["schemas"]["AreaFile"][];
             /** Groups */
             groups: components["schemas"]["AccessViewGroup"][];
+            /** Raster Key */
+            raster_key: string | null;
         };
         /**
          * AccountDeleteBody
@@ -4244,8 +4295,6 @@ export interface components {
             network_mode: string;
             /** Methodology */
             methodology?: string | null;
-            /** Gtfs Coverage Gate */
-            gtfs_coverage_gate?: number | null;
         };
         /**
          * IndicatorValueClassesResponse
@@ -5080,6 +5129,11 @@ export interface components {
         ProvidersResponse: {
             /** Providers */
             providers: string[];
+            /**
+             * Signup
+             * @default false
+             */
+            signup: boolean;
         };
         /**
          * PublishedGrain
@@ -5456,6 +5510,28 @@ export interface components {
             start: string;
             /** End */
             end: string;
+        };
+        /**
+         * SignupBody
+         * @description Create account: an address and the password it will sign in with.
+         */
+        SignupBody: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            /** Password */
+            password: string;
+            /** Company */
+            company?: string | null;
+        };
+        /** SignupConfirmBody */
+        SignupConfirmBody: {
+            /** Token */
+            token: string;
+            /** Password */
+            password: string;
         };
         /** SkippedArea */
         SkippedArea: {
@@ -6987,6 +7063,72 @@ export interface operations {
                     "application/json": {
                         [key: string]: string;
                     };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    signup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignupBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    confirm_signup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignupConfirmBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ghsci__api__routes__auth__UserOut"];
                 };
             };
             400: components["responses"]["BadRequest"];

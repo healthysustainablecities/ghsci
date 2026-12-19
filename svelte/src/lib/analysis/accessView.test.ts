@@ -1,14 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { latestOnly, thresholdPaintAllowed } from './accessView';
-
-describe('thresholdPaintAllowed', () => {
-	it('only at or above the exact zoom', () => {
-		expect(thresholdPaintAllowed(10.99, 11)).toBe(false);
-		expect(thresholdPaintAllowed(11, 11)).toBe(true);
-		expect(thresholdPaintAllowed(13.5, 11)).toBe(true);
-	});
-});
+import { latestOnly } from './accessView';
 
 describe('latestOnly', () => {
 	beforeEach(() => vi.useFakeTimers());

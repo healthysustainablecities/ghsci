@@ -78,11 +78,11 @@ _HORIZON_FIELD = "accessibility_distance_m"
 def _shared_horizon_pairs() -> tuple[tuple[str, str], ...]:
     from ghsci.indicators.builtins.destinations import (
         ROUTED,
+        distance_slug,
         grid_access_slug,
-        grid_distance_slug,
     )
 
-    return tuple((grid_access_slug(d.key), grid_distance_slug(d.key)) for d in ROUTED)
+    return tuple((grid_access_slug(d.key), distance_slug(d.key)) for d in ROUTED)
 
 
 def indicator_params_by_slug(
@@ -125,6 +125,9 @@ def indicator_params_by_slug(
         seed_values["scoring"] = project_config.access_scores.scoring
     if project_config.access_scores.slope is not None:
         seed_values["slope"] = project_config.access_scores.slope
+    # Always seeded: its default (2000) equals every ``accessibility_distance_m``
+    # default, so a default project fingerprints as if nothing were seeded.
+    seed_values[_HORIZON_FIELD] = float(project_config.access_scores.search_limit_m)
 
     seeds: dict[str, dict[str, Any]] = {}
     for slug in slugs:
@@ -135,7 +138,7 @@ def indicator_params_by_slug(
         if hit:
             seeds[slug] = hit
 
-    # A grid score and its walking distance share one search, so one horizon:
+    # A grid score and its sample-point distance share one search, so one horizon:
     # either's override reaches the other; two different overrides are refused.
     for score, distance in _shared_horizon_pairs():
         score_horizon = overrides.get(score, {}).get(_HORIZON_FIELD)

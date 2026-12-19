@@ -91,8 +91,6 @@ BASIS_NOTES: dict[str, str] = {
     "direct": "Measured directly for this area, not averaged from smaller ones.",
     # Urban heat's maps. Its step works on legacy's grid, 1 km squares (100 m for a
     # region under 25 km²), so about a hundred map squares share a value.
-    # A city share beside a distance map whose grid support differs from the share's.
-    "mixed_support": "The map shows the walking distance from one representative point of each map square; the city share is averaged over sample points, so the two use different points.",
     "per_km_square": "Measured on the heat method's grid: 1 km squares, 100 m under 25 km², so neighbouring map squares can share a value.",
 }
 """How a figure was formed, keyed by the basis derived from a slug's declared inputs
