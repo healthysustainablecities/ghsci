@@ -99,6 +99,43 @@ def pytest_collection_modifyitems(
         raise pytest.UsageError(
             "tier marker disagrees with directory:\n  " + "\n  ".join(mismarked)
         )
+    _keep_this_shard(config, items)
+
+
+# --- CI shards ------------------------------------------------------------------
+#
+# GHSCI_TEST_SHARD=i/n keeps the i-th of n parts of the collected tests (ci.yml
+# runs Tier 4 + 5 on three runners). Whole files, so a module's expensive
+# fixtures are built in one shard only; the largest files first, each to the
+# part with the fewest tests so far, so the parts come out about even. Every
+# xdist worker computes the same parts from the same collection.
+
+
+def shard_files(counts: dict[str, int], parts: int) -> dict[str, int]:
+    """Each file's part (0-based): largest first, to the lightest part."""
+    load = [0] * parts
+    assigned: dict[str, int] = {}
+    for path in sorted(counts, key=lambda p: (-counts[p], p)):
+        part = load.index(min(load))
+        assigned[path] = part
+        load[part] += counts[path]
+    return assigned
+
+
+def _keep_this_shard(config: pytest.Config, items: list[pytest.Item]) -> None:
+    import os
+    from collections import Counter
+
+    shard = os.environ.get("GHSCI_TEST_SHARD")
+    if not shard:
+        return
+    index, parts = (int(n) for n in shard.split("/"))
+    if not 1 <= index <= parts:
+        raise pytest.UsageError(f"GHSCI_TEST_SHARD={shard}: want i/n with 1 <= i <= n")
+    assigned = shard_files(Counter(item.nodeid.split("::")[0] for item in items), parts)
+    keep = [i for i in items if assigned[i.nodeid.split("::")[0]] == index - 1]
+    config.hook.pytest_deselected(items=[i for i in items if i not in keep])
+    items[:] = keep
 
 
 # --- local Postgres auto-detection -------------------------------------------

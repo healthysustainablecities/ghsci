@@ -10,10 +10,11 @@ name: CI
 #   then, in parallel, the jobs those files can reach:
 #     python           ALWAYS (on main: unless reused, below). make lint type-check, Tier 1+2; the report PDFs
 #                      against veraPDF (PDF/UA-1, PDF/A-2a); secrets in the tree
-#     contract         backend changed: Tier 3 contracts, DuckDB AND Postgres;
-#                      Tier 4 + 5 (loader integration, apply smoke) on a Postgres
-#                      cluster of the job's own; deploy config (shell scripts,
-#                      workflows, nginx config, systemd units)
+#     contract         backend changed, four runners: Tier 3 contracts, DuckDB AND
+#                      Postgres, with deploy config (shell scripts, workflows,
+#                      nginx config, systemd units); Tier 4 + 5 (loader
+#                      integration, apply smoke) in three shards; each on a
+#                      Postgres cluster of its own
 #     frontend-checks  frontend changed: svelte check, lint, vitest (browser mode)
 #     frontend-build   frontend changed: production build, deterministic journeys,
 #                      build checks, bundle budgets
@@ -314,16 +315,32 @@ jobs:
         run: make lint type-check test-decorator test-unit PYTEST_ARGS="--durations=30"
 
   contract:
-    name: Python — Tier 3-5 (DuckDB + Postgres), deploy config
+    name: Python — ${{ matrix.part }}
     needs: changes
     # Skipped only on an explicit `false`: a change to svelte/ or prose alone.
     if: needs.changes.outputs.backend != 'false'
     runs-on: ubuntu-latest
-    # With the `pipeline` tests, Tier 3 takes five to seven minutes and Tier 4 + 5
-    # about fifteen. A hung test is ended and named after five (PYTEST_TIMEOUT), so
-    # this limit is only for what that cannot end: a job it cuts reports
-    # "cancelled" and no test.
-    timeout-minutes: 40
+    # Four runners side by side: Tier 3 with the deploy config, and Tier 4 + 5 in
+    # three shards (GHSCI_TEST_SHARD, tests/conftest.py). Tier 4 + 5 is some 1,350
+    # tests and no single long one (the longest takes two minutes), so on one
+    # 4-core runner it took 19 minutes; a shard takes about a third. `contract`'s
+    # result is the matrix's: one red part makes it red.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: Tier 3 (DuckDB + Postgres), deploy config
+            shard: ""
+          - part: Tier 4 + 5, shard 1 of 3
+            shard: 1/3
+          - part: Tier 4 + 5, shard 2 of 3
+            shard: 2/3
+          - part: Tier 4 + 5, shard 3 of 3
+            shard: 3/3
+    # Each part takes under ten minutes. A hung test is ended and named after five
+    # (PYTEST_TIMEOUT), so this limit is only for what that cannot end: a job it
+    # cuts reports "cancelled" and no test.
+    timeout-minutes: 25
     env:
       SKIP_PIPELINE: ${{ needs.changes.outputs.pipeline != 'true' && '1' || '' }}
       # As in python: the Postgres leg fails the run without it.
@@ -354,6 +371,7 @@ jobs:
       # staged under the job's own temp dir rather than /etc. Secrets in the tree
       # are python's: it runs on every change, this job does not.
       - name: Parse every script
+        if: matrix.shard == ''
         run: |
           for f in deploy/*.sh deploy/systemd/*.sh; do
             bash -n "$f" || exit 1
@@ -365,6 +383,7 @@ jobs:
       # installed above: hash-checked, and upgraded only by a Dependabot PR of
       # their own, so a linter never goes red for reasons unrelated to the diff.
       - name: shellcheck
+        if: matrix.shard == ''
         run: |
           shellcheck --version
           # SC2086 (unquoted expansions) is deliberate in a few spots where word
@@ -375,6 +394,7 @@ jobs:
       # credentials left on disk, against the policy in .github/zizmor.yml.
       # Offline (no GitHub API), so a GitHub outage cannot hold a deploy.
       - name: zizmor (GitHub Actions security lint)
+        if: matrix.shard == ''
         run: zizmor --offline --config .github/zizmor.yml .github/workflows/ .github/actions/
 
       # Known vulnerabilities in every Python lock against PyPI's advisory feed,
@@ -382,7 +402,7 @@ jobs:
       # (scripts/audit_dependencies.py, .github/vulnerability-allowlist.toml).
       # The npm tree is frontend-checks' `npm audit`.
       - name: Known vulnerabilities in the Python locks (pip-audit)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == '' }}
         run: make audit
 
       # The runner image's nginx, Ubuntu's build as on the box; switch.sh tests
@@ -393,6 +413,7 @@ jobs:
       # [emerg] about it — harmless, but an emergency in a validation log is a
       # false alarm waiting for a reader.
       - name: Find nginx
+        if: matrix.shard == ''
         run: |
           if command -v nginx >/dev/null 2>&1; then
             nginx=$(command -v nginx)
@@ -409,6 +430,7 @@ jobs:
       # ghsci-app.conf depends on it. switch.sh asserts this on the real box;
       # assert it here too so a config that could never load is caught in review.
       - name: nginx must have http_gzip_static_module
+        if: matrix.shard == ''
         run: |
           "$NGINX_BIN" -V 2>&1 | grep -q -- '--with-http_gzip_static_module'
 
@@ -426,6 +448,7 @@ jobs:
       # "[alert] could not open error log file" line is expected and harmless;
       # the exit status is the verdict.
       - name: Validate the app config inside a synthetic vhost
+        if: matrix.shard == ''
         run: |
           W="$RUNNER_TEMP/nginx"
           mkdir -p "$W/tmp" "$W/logs"
@@ -469,6 +492,7 @@ jobs:
       # does not exist on the runner, so failures are surfaced by grepping the
       # diagnostics for syntax-level problems.
       - name: systemd units are well-formed
+        if: matrix.shard == ''
         run: |
           U="$RUNNER_TEMP/units"
           mkdir -p "$U" && cp deploy/systemd/*.service deploy/systemd/*.timer "$U/"
@@ -479,14 +503,15 @@ jobs:
           fi
 
       - name: Tier 3 contracts
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == '' }}
         run: make test-contract PYTEST_ARGS="--durations=30"
 
       # Tier 4 + 5 ran only nightly, so a change that broke them deployed first
       # and went red the next morning.
       - name: Tier 4 + 5 (loader integration, apply smoke / E2E)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard != '' }}
         env:
+          GHSCI_TEST_SHARD: ${{ matrix.shard }}
           GHSCI_TEST_POSTGRES_APP_DSN: ${{ steps.pg.outputs.app_dsn }}
           GHSCI_REQUIRE_POSTGRES_APP_DSN: "1"
           GHSCI_TEST_POSTGRES_MAINTENANCE_DSN: ${{ steps.pg.outputs.maintenance_dsn }}
@@ -678,6 +703,11 @@ jobs:
   # main's `changes` to find when the merge gives main that same tree. Each
   # job's own result, so one red job does not throw away the others' passes;
   # a job skipped here is not a pass, so main runs it.
+  #
+  # It is also the pull request's one required check (the `main` ruleset, with
+  # `changes`): red when any job failed or was cancelled, green when each passed
+  # or was skipped by its paths. One check, because a matrix job skipped by its
+  # paths reports a name no ruleset can require.
   verdict:
     name: Record what passed on this tree
     needs: [changes, python, contract, frontend-checks, frontend-build]
@@ -715,6 +745,15 @@ jobs:
           path: ${{ runner.temp }}/verdict/verdict.json
           retention-days: 14
           overwrite: true
+
+      - name: Every job passed or was not needed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          case " $RESULTS " in
+            *" failure "* | *" cancelled "*) echo "::error::a job failed or was cancelled" && exit 1 ;;
+          esac
 
   # Promotes the commit this run verified: fast-forwards the `production` branch
   # to it, and that is all. The box pulls `production` and deploys it itself

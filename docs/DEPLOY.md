@@ -362,6 +362,16 @@ the box's, which `release.sh` builds with), Chromium with its system libraries
 cluster from `.github/actions/postgres` (the major production runs). `nginx`,
 `systemd-analyze`, `java` and `podman` come from the runner image.
 
+Tier 4 + 5 runs in three shards beside Tier 3 (`GHSCI_TEST_SHARD`,
+`tests/conftest.py`), so a backend change takes about ten minutes, not thirty.
+
+**What `main` requires** (repository ruleset `main`): a pull request, merged by
+squash, never a force-push or a deletion, and two checks: "Which jobs the change
+reaches" and "Record what passed on this tree", which is red when any job failed
+or was cancelled. One aggregate check, because a job a change's paths skip, or a
+matrix job, does not report a name a ruleset can require. The `production`
+ruleset allows only fast-forwards (CI's promote), never a deletion.
+
 **Upgrading Postgres or Node on the box** means moving the version in
 `.github/actions/postgres/action.yml` or `NODE_VERSION` in the same change.
 
