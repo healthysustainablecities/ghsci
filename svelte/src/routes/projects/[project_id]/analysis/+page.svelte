@@ -489,7 +489,8 @@
 			{#if !wide.current}
 				<!-- Phone: the run's dot (its summary sheet) and the painted indicator
 					 (the list's sheet). The top bar hides its chip here, so this dot
-					 holds the run's one live region. -->
+					 holds the run's one live region. With no side panel and the sheet
+					 closed, the indicator button stands in for the tour's panel steps. -->
 				<div class="absolute top-3 right-14 left-3 z-20">
 					<div class="bg-card flex h-11 w-full items-center rounded-xl border shadow-md">
 						<div class="flex h-full shrink-0" data-tour={TOUR_ANCHORS.run}>
@@ -500,16 +501,19 @@
 								class="h-full px-3.5"
 							/>
 						</div>
-						<button
-							type="button"
-							onclick={() => (pickerOpen = true)}
-							class="flex h-full min-w-0 flex-1 items-center gap-2.5 pr-3.5 text-left text-sm font-medium"
-						>
-							<span class="min-w-0 flex-1 truncate">
-								{areaFrame?.measure.label || paintedLabel || msg.analysis_choose_indicator()}
-							</span>
-							<ChevronDown class="text-muted-foreground size-4" aria-hidden="true" />
-						</button>
+						<div class="flex h-full min-w-0 flex-1" data-tour={TOUR_ANCHORS.rail}>
+							<button
+								type="button"
+								onclick={() => (pickerOpen = true)}
+								data-tour={TOUR_ANCHORS.indicator}
+								class="flex h-full min-w-0 flex-1 items-center gap-2.5 pr-3.5 text-left text-sm font-medium"
+							>
+								<span class="min-w-0 flex-1 truncate">
+									{areaFrame?.measure.label || paintedLabel || msg.analysis_choose_indicator()}
+								</span>
+								<ChevronDown class="text-muted-foreground size-4" aria-hidden="true" />
+							</button>
+						</div>
 					</div>
 				</div>
 				<Sheet.Root bind:open={pickerOpen}>

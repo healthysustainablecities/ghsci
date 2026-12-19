@@ -2314,6 +2314,9 @@ test('phone: the map takes the screen, a pill opens the list and the run', async
 	expect(screen.getByTestId('top-bar-chip').query()).toBeNull();
 	// The tour's run step points at the pill's dot here.
 	expect(screen.container.querySelectorAll('[data-tour="analysis-run"]')).toHaveLength(1);
+	// …and its panel steps at the indicator button, with the sheet closed.
+	for (const name of ['analysis-rail', 'analysis-indicator'])
+		expect(screen.container.querySelectorAll(`[data-tour="${name}"]`)).toHaveLength(1);
 	// One live region: the pill's dot.
 	expect(
 		screen.container.querySelectorAll('[role="status"]:not([aria-hidden="true"])')
