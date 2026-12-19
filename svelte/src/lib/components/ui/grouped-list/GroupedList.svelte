@@ -109,9 +109,10 @@
 			</div>
 		{/if}
 
+		<!-- Outside the list: an empty listbox with a paragraph inside breaks ARIA. -->
+		<Command.Empty>{m.grouped_list_empty({ query: search.trim() })}</Command.Empty>
 		<Command.List class="-mx-1 max-h-none min-h-0 flex-1">
 			<Command.Viewport>
-				<Command.Empty>{m.grouped_list_empty({ query: search.trim() })}</Command.Empty>
 				{#each shown as group (group.key)}
 					<CommandPrimitive.Group value={group.key}>
 						<CommandPrimitive.GroupHeading
