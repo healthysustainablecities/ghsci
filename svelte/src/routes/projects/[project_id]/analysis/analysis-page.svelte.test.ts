@@ -488,6 +488,9 @@ beforeEach(() => {
 // re-assert the layout's behaviour, and the leftover copy it replaced was dead code —
 // the layout never renders this page without a project.
 
+/** The indicator list marks the mapped row with a check. */
+const mapped = (row: { query(): Element | null }) => !!row.query()?.querySelector('svg');
+
 test('manifest error → shows a load-failure message', async () => {
 	wireGet(manifest({}), { layersError: true });
 	const screen = await render(Harness, { client: new QueryClient() });
@@ -618,7 +621,7 @@ test('a replacement compute keeps the published generation usable', async () => 
 	expect(screen.getByText(/computing indicators/i).query()).toBeNull();
 	await expect
 		.element(
-			screen.getByTestId('indicators-panel').getByRole('button', { name: 'Population density' })
+			screen.getByTestId('indicators-panel').getByRole('option', { name: 'Population density' })
 		)
 		.toBeEnabled();
 	expect(goto).not.toHaveBeenCalled();
@@ -731,7 +734,7 @@ test('indicators open as soon as the set publishes, while the phase still bakes 
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
 	const panel = screen.getByTestId('indicators-panel');
-	await expect.element(panel.getByRole('button', { name: 'Population density' })).toBeVisible();
+	await expect.element(panel.getByRole('option', { name: 'Population density' })).toBeVisible();
 	expect(panel.getByText('Computing', { exact: true }).query()).toBeNull();
 });
 
@@ -863,10 +866,12 @@ test('the first computed indicator is auto-selected', async () => {
 	const screen = await render(Harness, { client: new QueryClient() });
 	// No count default: the sole computed indicator is auto-selected on load.
 	await expect
-		.element(
-			screen.getByTestId('indicators-panel').getByRole('button', { name: 'Population density' })
+		.poll(() =>
+			mapped(
+				screen.getByTestId('indicators-panel').getByRole('option', { name: 'Population density' })
+			)
 		)
-		.toHaveAttribute('aria-pressed', 'true');
+		.toBe(true);
 	await expect
 		.element(screen.getByTestId('results-map'))
 		.toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
@@ -1012,7 +1017,7 @@ test('a measure moves the map to the areas, and a grid metric moves it back', as
 	await expect.element(screen.getByRole('rowheader', { name: 'North' })).toBeVisible();
 
 	await screen.getByTestId('rail-icon-indicators').click();
-	await screen.getByRole('button', { name: 'Population density' }).click();
+	await screen.getByRole('option', { name: 'Population density' }).click();
 
 	await expect.element(map).toHaveAttribute('data-visible', 'true');
 	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
@@ -1076,10 +1081,12 @@ test('nothing is painted until the values arrive, then they are applied to the m
 	// The metric is auto-selected from the catalog while its values are still in
 	// flight: the list marks it, the map has nothing to paint yet.
 	await expect
-		.element(
-			screen.getByTestId('indicators-panel').getByRole('button', { name: 'Population density' })
+		.poll(() =>
+			mapped(
+				screen.getByTestId('indicators-panel').getByRole('option', { name: 'Population density' })
+			)
 		)
-		.toHaveAttribute('aria-pressed', 'true');
+		.toBe(true);
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-raster-url', '');
 	expect(screen.getByTestId('results-legend').query()).toBeNull();
 
@@ -1151,7 +1158,7 @@ test('switching metrics keeps the previous map frame (dimmed), then swaps atomic
 	analysisPanels.setActivePanel('indicators');
 	await screen
 		.getByTestId('indicators-panel')
-		.getByRole('button', { name: 'Population density' })
+		.getByRole('option', { name: 'Population density' })
 		.click();
 
 	// Consistency: the map keeps painting the PREVIOUS metric, dimmed (not blank).
@@ -1205,7 +1212,7 @@ test('an indicator whose distribution cannot be read says so, and the map stops 
 
 	analysisPanels.setActivePanel('indicators');
 	const panel = screen.getByTestId('indicators-panel');
-	await panel.getByRole('button', { name: 'Population density' }).click();
+	await panel.getByRole('option', { name: 'Population density' }).click();
 
 	// Nothing more is coming, so nothing says it is, and the map does not go on
 	// showing the previous metric under the one the reader chose.
@@ -1215,7 +1222,7 @@ test('an indicator whose distribution cannot be read says so, and the map stops 
 	await expect.element(screen.getByText('Loading…')).not.toBeInTheDocument();
 	await expect.element(screen.getByTestId('results-legend')).not.toBeInTheDocument();
 
-	await panel.getByRole('button', { name: 'Intersection density' }).click();
+	await panel.getByRole('option', { name: 'Intersection density' }).click();
 	await expect.element(map).toHaveAttribute('data-raster-url', painted('intersection_density'));
 	await expect.element(screen.getByTestId('map-failed')).not.toBeInTheDocument();
 });
@@ -1395,12 +1402,10 @@ test('a full re-run repaints the indicator the reader chose, not the first one',
 	const screen = await render(Harness, { client });
 	const panel = screen.getByTestId('indicators-panel');
 	await expect
-		.element(panel.getByRole('button', { name: 'Population density' }))
-		.toHaveAttribute('aria-pressed', 'true');
-	await panel.getByRole('button', { name: 'Walkability' }).click();
-	await expect
-		.element(panel.getByRole('button', { name: 'Walkability' }))
-		.toHaveAttribute('aria-pressed', 'true');
+		.poll(() => mapped(panel.getByRole('option', { name: 'Population density' })))
+		.toBe(true);
+	await panel.getByRole('option', { name: 'Walkability' }).click();
+	await expect.poll(() => mapped(panel.getByRole('option', { name: 'Walkability' }))).toBe(true);
 
 	wireGet(manifest({ has_data: true, data_state: 'running', layers: [gridLayer] }), {
 		indicators: [],
@@ -1413,8 +1418,10 @@ test('a full re-run repaints the indicator the reader chose, not the first one',
 	published('rs-2', 'rs-w2');
 	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
 	await expect
-		.element(screen.getByTestId('indicators-panel').getByRole('button', { name: 'Walkability' }))
-		.toHaveAttribute('aria-pressed', 'true');
+		.poll(() =>
+			mapped(screen.getByTestId('indicators-panel').getByRole('option', { name: 'Walkability' }))
+		)
+		.toBe(true);
 });
 
 test('a run that computed indicators ends on the Indicators tool', async () => {
@@ -1590,7 +1597,7 @@ test('a full re-run never paints the sets it replaces when they come back mid-ru
 	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
 	await expect
 		.element(
-			screen.getByTestId('indicators-panel').getByRole('button', { name: 'Population density' })
+			screen.getByTestId('indicators-panel').getByRole('option', { name: 'Population density' })
 		)
 		.toBeInTheDocument();
 	await new Promise((resolve) => setTimeout(resolve, 300));
@@ -1728,10 +1735,12 @@ test('the indicator surface can be hidden without clearing the selection', async
 	await expect.element(map).toHaveAttribute('data-visible', 'false');
 	await expect.element(legend.getByText('Population density')).toBeVisible();
 	await expect
-		.element(
-			screen.getByTestId('indicators-panel').getByRole('button', { name: 'Population density' })
+		.poll(() =>
+			mapped(
+				screen.getByTestId('indicators-panel').getByRole('option', { name: 'Population density' })
+			)
 		)
-		.toHaveAttribute('aria-pressed', 'true');
+		.toBe(true);
 
 	await legend.getByRole('button', { name: 'Show indicator layer' }).click();
 	await expect.element(map).toHaveAttribute('data-visible', 'true');
