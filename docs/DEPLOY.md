@@ -519,7 +519,9 @@ each of these:
   `frontend-qualification` only after two red runs in a row, since its frame
   counts on this shared, GPU-less box go red on load alone;
 - the deploy: is the public `/api/v1/health` `code_version` the `production`
-  commit, 30 minutes after it was promoted?
+  commit, 30 minutes after the first commit the box has not shipped was
+  promoted? (Counted from the first, so a merge while the box is stuck does not
+  restart the grace and close the issue.)
 
 It runs whenever one of those workflows finishes on `main`, and every 15 minutes
 for the deploy check (GitHub delays and drops scheduled runs under load, so the
