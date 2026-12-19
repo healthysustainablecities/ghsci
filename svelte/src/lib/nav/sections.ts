@@ -9,8 +9,8 @@ type ProjectSection = {
 	path: string;
 	/** Top-level route segment used for boundary-safe active matching. */
 	match: string;
-	/** This destination already states workflow activity and must not duplicate
-	 * the global run badge. */
+	/** This destination states a run's end itself, so the end-of-run toast
+	 * stays away from it. */
 	statesWorkflow: boolean;
 };
 

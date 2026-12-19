@@ -170,7 +170,7 @@ test('the state block summarises both outputs at a glance', async () => {
 	await expect.element(screen.getByText('7 map layers')).toBeInTheDocument();
 	await expect.element(screen.getByText('12 of 55')).toBeInTheDocument();
 	// Both stages read from the ONE shared vocabulary, so a status word here can
-	// never disagree with the same fact on the workflow bar.
+	// never disagree with the same fact on the run chip.
 	await expect.element(screen.getByText('Out of date')).toBeInTheDocument();
 	await expect
 		.element(screen.getByRole('link', { name: /prepared data/i }))
@@ -227,7 +227,7 @@ test('the state block lists setup steps and marks the next one', async () => {
 });
 
 // The Overview states; Analysis acts. No run control, and no progress bar with a
-// second denominator to disagree with the workflow bar's.
+// second denominator to disagree with the run chip's.
 test('the state block neither runs work nor re-reports progress', async () => {
 	const screen = await render(ProjectStateBlock, {
 		title: 'Computing indicators',

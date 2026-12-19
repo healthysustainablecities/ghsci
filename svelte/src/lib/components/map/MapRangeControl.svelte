@@ -5,6 +5,7 @@
 	import { Slider } from '#lib/components/ui/slider/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { cn } from '#lib/utils.js';
 
 	/** Snap reach on release: 1 min on foot. */
 	const SNAP_M = 80;
@@ -18,9 +19,11 @@
 		stops,
 		format,
 		readout,
+		widestReadout = '',
 		explanation,
 		onCommit,
-		ariaLabel
+		ariaLabel,
+		class: className = ''
 	}: {
 		value: number;
 		min: number;
@@ -31,11 +34,16 @@
 		format: (v: number) => string;
 		/** null while loading. */
 		readout: string | null;
+		/** The widest the readout can read (e.g. "100.0 %"): its room is kept so
+		 *  the slider never resizes while the figure changes. */
+		widestReadout?: string;
 		/** One sentence; `<b>` is the only markup kept, everything else is escaped.
 		 *  Empty or null: the readout is plain text. */
 		explanation: string | null;
 		onCommit: (v: number) => void;
 		ariaLabel: string;
+		/** Placement overrides, merged over the default top-centre spot. */
+		class?: string;
 	} = $props();
 
 	const shownStops = $derived(stops.filter((s) => s >= min && s <= max));
@@ -51,6 +59,14 @@
 			.replaceAll('&lt;b&gt;', '<b>')
 			.replaceAll('&lt;/b&gt;', '</b>')
 	);
+
+	// While the next figure is read (readout null), the last one stays, dimmed:
+	// swapping it for a spinner and back made the control flicker as you dragged.
+	let shown = $state<{ readout: string; html: string | undefined } | null>(null);
+	$effect.pre(() => {
+		if (readout !== null) shown = { readout, html: explanationHtml };
+	});
+	const reading = $derived(readout === null);
 
 	let dragging = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -101,7 +117,10 @@
 
 <div
 	data-slot="map-range-control"
-	class="bg-card text-card-foreground absolute top-4 left-1/2 z-10 flex h-10 w-[26rem] -translate-x-1/2 items-center gap-3 rounded-full border px-4 text-sm whitespace-nowrap shadow-md max-sm:inset-x-2 max-sm:top-2 max-sm:w-auto max-sm:translate-x-0"
+	class={cn(
+		'bg-card text-card-foreground absolute top-4 left-1/2 z-10 flex h-10 w-[26rem] -translate-x-1/2 items-center gap-3 rounded-full border px-4 text-sm whitespace-nowrap shadow-md max-sm:inset-x-2 max-sm:top-2 max-sm:w-auto max-sm:translate-x-0',
+		className
+	)}
 >
 	<div class="relative flex min-w-12 flex-1 items-center" onpointerdowncapture={startDrag}>
 		<Slider bind:value {min} {max} {step} {ariaLabel} {onValueChange} {onValueCommit} />
@@ -114,29 +133,51 @@
 			></span>
 		{/each}
 	</div>
-	<span class="tabular-nums">{format(value)}</span>
-	<span class="border-l pl-3 tabular-nums">
-		{#if readout === null}
-			<Spinner class="text-muted-foreground" />
-		{:else if explanationHtml}
-			<Popover.Root>
-				<Popover.Trigger
-					type="button"
-					openOnHover
-					openDelay={0}
-					class="focus-visible:ring-ring rounded font-medium underline decoration-dotted underline-offset-4 outline-hidden focus-visible:ring-2"
-				>
-					{readout}
-				</Popover.Trigger>
-				<Popover.Content sideOffset={8} class="w-72 p-3 text-sm leading-relaxed">
-					<!-- Escaped above; only <b> survives. -->
-					<!-- eslint-disable-next-line svelte/no-at-html-tags -->
-					<p class="text-muted-foreground [&_b]:text-foreground">{@html explanationHtml}</p>
-				</Popover.Content>
-			</Popover.Root>
-		{:else}
-			<!-- Nothing to explain: plain text, not a button that opens nothing. -->
-			<span class="font-medium">{readout}</span>
-		{/if}
+	<!-- Stacked in one cell with its narrowest and widest readings, drawn
+		 invisibly by CSS (so no text or screen-reader output), so its width never
+		 changes as the value does. -->
+	<span class="inline-grid justify-items-end tabular-nums">
+		<span
+			data-sizer={format(min)}
+			class="invisible [grid-area:1/1] before:content-[attr(data-sizer)]"
+		></span>
+		<span
+			data-sizer={format(max)}
+			class="invisible [grid-area:1/1] before:content-[attr(data-sizer)]"
+		></span>
+		<span class="[grid-area:1/1]">{format(value)}</span>
+	</span>
+	<span
+		class="inline-grid justify-items-center border-l pl-3 tabular-nums"
+		aria-busy={reading && shown !== null}
+	>
+		<span
+			data-sizer={widestReadout}
+			class="invisible font-medium [grid-area:1/1] before:content-[attr(data-sizer)]"
+		></span>
+		<span class={['[grid-area:1/1] transition-opacity', reading && 'opacity-50']}>
+			{#if !shown}
+				<Spinner class="text-muted-foreground" />
+			{:else if shown.html}
+				<Popover.Root>
+					<Popover.Trigger
+						type="button"
+						openOnHover
+						openDelay={0}
+						class="focus-visible:ring-ring rounded font-medium underline decoration-dotted underline-offset-4 outline-hidden focus-visible:ring-2"
+					>
+						{shown.readout}
+					</Popover.Trigger>
+					<Popover.Content sideOffset={8} class="w-72 p-3 text-sm leading-relaxed">
+						<!-- Escaped above; only <b> survives. -->
+						<!-- eslint-disable-next-line svelte/no-at-html-tags -->
+						<p class="text-muted-foreground [&_b]:text-foreground">{@html shown.html}</p>
+					</Popover.Content>
+				</Popover.Root>
+			{:else}
+				<!-- Nothing to explain: plain text, not a button that opens nothing. -->
+				<span class="font-medium">{shown.readout}</span>
+			{/if}
+		</span>
 	</span>
 </div>

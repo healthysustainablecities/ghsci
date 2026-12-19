@@ -5,13 +5,14 @@ import { page } from 'vitest/browser';
 
 // The bar calls projectsQuery() → api.GET('/api/v1/projects'); goto() for project
 // management actions; and reads page.url.pathname for the active highlight.
-const { get, put, goto, pageState } = vi.hoisted(() => ({
+const { get, put, post, goto, pageState } = vi.hoisted(() => ({
 	get: vi.fn(),
 	put: vi.fn(),
+	post: vi.fn(),
 	goto: vi.fn(),
 	pageState: { url: { pathname: '/projects/p1/analysis' } }
 }));
-vi.mock('#lib/api/client.js', () => ({ api: { GET: get, PUT: put } }));
+vi.mock('#lib/api/client.js', () => ({ api: { GET: get, PUT: put, POST: post } }));
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/state', () => ({ page: pageState }));
 
@@ -20,6 +21,24 @@ import { projectStore } from '#lib/stores/project.svelte.js';
 import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 
 let workflowResponse: unknown = null;
+let analysisResponse: unknown;
+const component = (status: string) => ({ status, affected: [] });
+const STALE_ANALYSIS = {
+	map_layers: component('current'),
+	indicators: component('stale'),
+	reports: component('unavailable'),
+	results: { ...component('stale'), reason_codes: [] },
+	overall_status: 'stale',
+	reasons: [],
+	active_run_id: null
+};
+const CURRENT_ANALYSIS = {
+	...STALE_ANALYSIS,
+	indicators: component('current'),
+	reports: component('current'),
+	results: { ...component('current'), reason_codes: [] },
+	overall_status: 'current'
+};
 const RUNNING_WORKFLOW = {
 	workflow_run_id: 'wf1',
 	status: 'running',
@@ -49,17 +68,36 @@ const PROJECTS = [
 beforeEach(() => {
 	get.mockReset();
 	put.mockReset();
+	post.mockReset();
 	goto.mockReset();
 	put.mockResolvedValue({ error: undefined, response: { status: 200 } });
 	workflowResponse = null;
+	analysisResponse = CURRENT_ANALYSIS;
 	get.mockImplementation((url: string) => {
+		if (url === '/api/v1/projects/{project_id}/analysis/state')
+			return Promise.resolve({ data: analysisResponse, error: undefined });
 		if (url === '/api/v1/projects/{project_id}/workflow-state')
-			return Promise.resolve({ data: workflowResponse, error: undefined });
+			return workflowResponse === Symbol.for('offline')
+				? Promise.reject(new TypeError('Failed to fetch'))
+				: Promise.resolve({ data: workflowResponse, error: undefined });
 		if (url === '/api/v1/projects') return Promise.resolve({ data: PROJECTS, error: undefined });
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
 	projectStore.id = 'p1';
-	projectStore.config = { ...projectStore.config, name: 'Alpha City', codename: 'alpha' };
+	// Readiness-complete, so the chip states the run rather than the setup.
+	projectStore.config = {
+		...projectStore.config,
+		name: 'Alpha City',
+		codename: 'alpha',
+		country: { code: 'IT' },
+		region: {
+			kind: 'place',
+			query: 'Turin, Italy',
+			country_code: 'IT',
+			osm_type: 'relation',
+			osm_id: 44880
+		}
+	};
 	workflowActivity.state = null;
 	pageState.url.pathname = '/projects/p1/analysis';
 });
@@ -175,33 +213,148 @@ test('no project open → the brand and Preferences, but no section nav', async 
 	expect(screen.getByRole('link', { name: 'Settings' }).query()).toBeNull();
 });
 
-test('the run badge says the run and opens its card, which leads to Analysis', async () => {
-	pageState.url.pathname = '/projects/p1/settings/general';
+const chip = (screen: Awaited<ReturnType<typeof render>>) =>
+	screen.getByRole('button', { name: /Show run status$/ });
+
+test('on Data a running workflow shows the chip with its headline and Cancel', async () => {
+	await page.viewport(1280, 800);
+	pageState.url.pathname = '/projects/p1/data';
 	workflowResponse = RUNNING_WORKFLOW;
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
-	const badge = screen.getByTestId('run-badge');
-	// The run's own count, with no history behind it.
-	await expect.element(badge).toHaveAccessibleName('Computing indicators, 30%. Show the run');
-	await badge.click();
-	// A phone-width window: the card comes up in a sheet.
-	const card = screen.getByRole('dialog', { name: 'Analysis run' });
-	await expect.element(card.getByText('3 of 10 done')).toBeInTheDocument();
-	await card.getByRole('button', { name: 'Open Analysis' }).click();
-	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis');
+	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
+	await expect.element(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
 });
 
-test('on a desktop the run badge opens its card in a popover, with the notify switch', async () => {
+test('on Settings with no run the chip shows the rest state', async () => {
 	await page.viewport(1280, 800);
 	pageState.url.pathname = '/projects/p1/settings/general';
+	analysisResponse = STALE_ANALYSIS;
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
+	await expect.element(chip(screen)).toMatchTextContent(/Needs an update/);
+	await expect.element(screen.getByRole('button', { name: 'Update analysis' })).toBeInTheDocument();
+});
+
+test('the Overview states the run itself: no chip there', async () => {
+	await page.viewport(1280, 800);
+	pageState.url.pathname = '/projects/p1';
 	workflowResponse = RUNNING_WORKFLOW;
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
-	await screen.getByTestId('run-badge').click();
-	const card = screen.getByTestId('run-card');
-	await expect.element(card.getByText('Alpha City · Analysis run')).toBeInTheDocument();
+	await expect.element(screen.getByRole('link', { name: 'Alpha City' })).toBeInTheDocument();
+	expect(chip(screen).query()).toBeNull();
+});
+
+test('away from Analysis the chip’s action and its Log lead to the Analysis page', async () => {
+	await page.viewport(1280, 800);
+	pageState.url.pathname = '/projects/p1/data';
+	analysisResponse = STALE_ANALYSIS;
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
+	await screen.getByRole('button', { name: 'Update analysis' }).click();
+	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis?autorun=1');
+	await chip(screen).click();
+	await screen.getByRole('button', { name: 'Log' }).click();
+	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis?panel=workflow');
+});
+
+test('Cancel on the chip cancels the run from any page', async () => {
+	await page.viewport(1280, 800);
+	pageState.url.pathname = '/projects/p1/data';
+	workflowResponse = RUNNING_WORKFLOW;
+	post.mockResolvedValue({ data: {}, error: undefined });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
+	await screen.getByRole('button', { name: 'Cancel' }).click();
 	await expect
-		.element(card.getByRole('switch', { name: 'Notify me when it finishes' }))
-		.toBeInTheDocument();
-	await card.getByRole('button', { name: 'Open Analysis' }).click();
-	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis');
+		.poll(() => post.mock.calls[0]?.[0])
+		.toBe('/api/v1/workflow-runs/{workflow_run_id}/cancel');
+});
+
+test('a run that ends while on Data flips the chip to rest with no remount', async () => {
+	await page.viewport(1280, 800);
+	pageState.url.pathname = '/projects/p1/data';
+	workflowResponse = RUNNING_WORKFLOW;
+	const client = new QueryClient();
+	const screen = await render(AppTopBarHarness, { client });
+	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
+	const node = chip(screen).element();
+	workflowResponse = {
+		...RUNNING_WORKFLOW,
+		status: 'succeeded',
+		phases: RUNNING_WORKFLOW.phases.map((phase) => ({
+			...phase,
+			status: 'succeeded',
+			steps_done: 10,
+			freshness: 'current',
+			completed_at: '2026-12-18T10:15:00Z'
+		}))
+	};
+	await client.invalidateQueries();
+	await expect.element(chip(screen)).toMatchTextContent(/Results ready/);
+	expect(chip(screen).element()).toBe(node);
+	expect(screen.getByRole('button', { name: 'Cancel' }).query()).toBeNull();
+});
+
+test('a run that starts while on Data flips the chip to running with no remount', async () => {
+	await page.viewport(1280, 800);
+	pageState.url.pathname = '/projects/p1/data';
+	const client = new QueryClient();
+	const screen = await render(AppTopBarHarness, { client });
+	await expect.element(chip(screen)).toMatchTextContent(/Results ready/);
+	const node = chip(screen).element();
+	workflowResponse = RUNNING_WORKFLOW;
+	await client.invalidateQueries();
+	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
+	expect(chip(screen).element()).toBe(node);
+	await expect.element(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+});
+
+test('offline mid-run the chip says Reconnecting and offers nothing', async () => {
+	await page.viewport(1280, 800);
+	pageState.url.pathname = '/projects/p1/data';
+	workflowResponse = RUNNING_WORKFLOW;
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const screen = await render(AppTopBarHarness, { client });
+	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
+	workflowResponse = Symbol.for('offline');
+	await client.invalidateQueries();
+	await expect.element(chip(screen)).toMatchTextContent(/Reconnecting…/);
+	expect(screen.getByRole('button', { name: 'Cancel' }).query()).toBeNull();
+	workflowResponse = RUNNING_WORKFLOW;
+	await client.invalidateQueries();
+	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
+});
+
+test('on a phone the chip is a dot that opens the summary sheet; on Analysis the map carries it', async () => {
 	await page.viewport(414, 896);
+	pageState.url.pathname = '/projects/p1/data';
+	workflowResponse = RUNNING_WORKFLOW;
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
+	await chip(screen).click();
+	await expect.element(screen.getByRole('dialog')).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('dialog').getByRole('button', { name: 'Cancel' }))
+		.toBeInTheDocument();
+});
+
+// One live region for the run on every page: on Analysis the top bar's chip on
+// a wide screen, the map's pill on a phone.
+test('on Analysis the top bar carries the chip on a wide screen', async () => {
+	await page.viewport(1280, 800);
+	pageState.url.pathname = '/projects/p1/analysis';
+	workflowResponse = RUNNING_WORKFLOW;
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
+	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
+	expect(
+		screen.container.querySelectorAll('[role="status"]:not([aria-hidden="true"])')
+	).toHaveLength(1);
+});
+
+test('on Analysis on a phone the top bar shows no chip: the map pill has it', async () => {
+	await page.viewport(414, 896);
+	pageState.url.pathname = '/projects/p1/analysis';
+	workflowResponse = RUNNING_WORKFLOW;
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
+	await expect.element(screen.getByRole('link', { name: 'Alpha City' })).toBeInTheDocument();
+	expect(chip(screen).query()).toBeNull();
+	expect(
+		screen.container.querySelectorAll('[role="status"]:not([aria-hidden="true"])')
+	).toHaveLength(0);
 });

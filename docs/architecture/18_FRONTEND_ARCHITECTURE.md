@@ -215,7 +215,7 @@ instead of waiting for the next tick.
 src/lib/components/
   ui/                     # primitives (button, input, dialog, legend, dropzone, ...)
   map/ layers/ results/   # MapLibre shell, layer catalog + paint, results map + chart
-  analysis/               # analysis workspace rail, panels, indicator picker
+  analysis/               # analysis side panel, indicator list, areas, downloads
   config/ settings/       # schema-driven config forms and settings surfaces
   region/ population/ osm/ gtfs/ network/ country/  # per-source editors
   indicators/ preferences/ project/ workflow/ onboarding/ nav/ auth/ admin/ widgets/

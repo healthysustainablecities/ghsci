@@ -68,6 +68,7 @@ _PROJECTS_READ: Final[tuple[str, ...]] = (
     f"{_PROJECT}/tile-archives/{{type_slug}}.pmtiles",
     f"{_PROJECT}/tiles/{{type_slug}}/{{z}}/{{x}}/{{y}}.mvt",
     f"{_PROJECT}/workflow-state",
+    f"{_PROJECT}/workflow-runs",
     f"{_PROJECT}/workspace",
     "/api/v1/incidents/{incident_id}",
     "/api/v1/runs/{run_id}/diagnostics",

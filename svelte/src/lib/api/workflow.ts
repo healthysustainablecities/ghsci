@@ -7,7 +7,9 @@
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { throwApiProblem } from '#lib/api/submit.js';
+import { problemMessage, throwApiProblem } from '#lib/api/submit.js';
+import * as m from '#lib/paraglide/messages.js';
+import { toast } from 'svelte-sonner';
 import type { components } from '#lib/api/schema.js';
 
 type WorkflowScope = 'required' | 'phase_only' | 'through_descendants';
@@ -66,6 +68,12 @@ export async function cancelWorkflow(workflowRunId: string) {
 	return api.POST('/api/v1/workflow-runs/{workflow_run_id}/cancel', {
 		params: { path: { workflow_run_id: workflowRunId } }
 	});
+}
+
+/** Cancel a run, toasting the server's reason when it refuses. */
+export async function cancelRun(workflowRunId: string): Promise<void> {
+	const { error } = await cancelWorkflow(workflowRunId);
+	if (error) toast.error(problemMessage(error, m.run_cancel_failed()));
 }
 
 /** Active workflow, or the latest completed workflow, for a project.

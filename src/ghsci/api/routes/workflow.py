@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Request, Response, status
+from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from ghsci._hashing import canonical_json
@@ -210,6 +210,38 @@ class CancelWorkflowResponse(BaseModel):
     status: Literal["cancellation_requested", "already_terminal"]
 
 
+def _project_freshness(
+    *,
+    plane: Any,
+    registry: Any,
+    project_id: str,
+    scenario_key: str,
+    lifecycle: ProjectLifecycle | None,
+) -> dict[str, Freshness]:
+    """Each phase's freshness against the project's current draft."""
+    draft = plane.project_config.get_draft(ProjectId(UUID(project_id)))
+    if draft is None:
+        return {}
+    try:
+        config = ProjectConfig.model_validate(draft)
+    except ValidationError:
+        # Partial drafts are first-class (PUT /draft accepts them and
+        # completeness is validated only at apply). Freshness is simply
+        # unanswerable against an incomplete intent — the phases render
+        # 'unavailable' — but the workflow's execution state must keep
+        # flowing: erroring here blanked the status bar and the Cancel
+        # button mid-run the moment a required setting was cleared.
+        return {}
+    return current_freshness(
+        registry=registry,
+        outputs=plane.phase_output,
+        project_id=project_id,
+        scenario_key=scenario_key,
+        desired=compute_fingerprints(config),
+        lifecycle=lifecycle,
+    )
+
+
 def _workflow_state_response(
     *,
     workflow: Any,
@@ -218,29 +250,17 @@ def _workflow_state_response(
     include_tasks: bool,
     lifecycle: ProjectLifecycle | None,
     engine: Any = None,
+    freshness: dict[str, Freshness] | None = None,
 ) -> WorkflowStateResponse:
-    draft = plane.project_config.get_draft(ProjectId(UUID(workflow.project_id)))
-    freshness: dict[str, Freshness] = {}
-    if draft is not None:
-        try:
-            config = ProjectConfig.model_validate(draft)
-        except ValidationError:
-            # Partial drafts are first-class (PUT /draft accepts them and
-            # completeness is validated only at apply). Freshness is simply
-            # unanswerable against an incomplete intent — the phases render
-            # 'unavailable' — but the workflow's execution state must keep
-            # flowing: erroring here blanked the status bar and the Cancel
-            # button mid-run the moment a required setting was cleared.
-            config = None
-        if config is not None:
-            freshness = current_freshness(
-                registry=registry,
-                outputs=plane.phase_output,
-                project_id=workflow.project_id,
-                scenario_key=workflow.scenario_key,
-                desired=compute_fingerprints(config),
-                lifecycle=lifecycle,
-            )
+    # A caller serving many runs of one project computes it once and passes it.
+    if freshness is None:
+        freshness = _project_freshness(
+            plane=plane,
+            registry=registry,
+            project_id=str(workflow.project_id),
+            scenario_key=workflow.scenario_key,
+            lifecycle=lifecycle,
+        )
     stats = plane.workflow.count_task_stats(workflow.id)
     rows = list(plane.workflow.list_phases(workflow.id))
     # A phase-only run plans rows for its own phases and nothing else, so
@@ -359,6 +379,63 @@ async def get_project_workflow_state(
     # most frequent request, and as a bare sync handler it competed for the
     # shared threadpool the gate exists to protect.
     return await gate.run(read, label="workflow:project-state")
+
+
+class WorkflowRunListResponse(BaseModel):
+    """A project's run history, newest first."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[WorkflowStateResponse]
+
+
+@router.get("/{project_id}/workflow-runs", response_model=WorkflowRunListResponse)
+async def list_project_workflow_runs(
+    project_id: str,
+    request: Request,
+    gate: DbGateDep,
+    limit: int = Query(20, ge=1, le=100),
+) -> WorkflowRunListResponse:
+    """The project's workflows, newest first, each as its summary poll shows it.
+
+    Task counts per phase, no task rows: a client opens one run's rows through
+    ``GET /workflow-runs/{id}``, the same as for the current run.
+    """
+
+    def read() -> WorkflowRunListResponse:
+        project_pid = ProjectId(UUID(project_id))
+        plane = get_control_plane(request)
+        plane.project_config.get_project(project_pid)
+        registry = request.app.state.phase_registry
+        engine = getattr(request.app.state, "workflow_engine", None)
+        lifecycle = get_backend(request).project_lifecycle
+        # Every row is the same project and scenario: one draft validation and
+        # one freshness pass for the page, not one per run.
+        freshness = _project_freshness(
+            plane=plane,
+            registry=registry,
+            project_id=project_id,
+            scenario_key="",
+            lifecycle=lifecycle,
+        )
+        return WorkflowRunListResponse(
+            items=[
+                _workflow_state_response(
+                    workflow=workflow,
+                    plane=plane,
+                    registry=registry,
+                    engine=engine,
+                    include_tasks=False,
+                    lifecycle=lifecycle,
+                    freshness=freshness,
+                )
+                for workflow in plane.workflow.list_workflows(
+                    project_id, "", limit=limit
+                )
+            ]
+        )
+
+    return await gate.run(read, label="workflow:run-history")
 
 
 @router.post(

@@ -11,10 +11,13 @@
 	let {
 		label,
 		about,
+		notes = [],
 		class: className = ''
 	}: {
 		label: string;
 		about: { summary: string; detail: string; basis: string };
+		/** Extra lines under the definition, e.g. that the values are out of date. */
+		notes?: string[];
 		/** Placement only, e.g. inline at the end of a name that wraps. */
 		class?: string;
 	} = $props();
@@ -39,5 +42,8 @@
 		{#if about.basis}
 			<p class="text-muted-foreground text-2xs">{about.basis}</p>
 		{/if}
+		{#each notes as note (note)}
+			<p class="text-muted-foreground text-2xs">{note}</p>
+		{/each}
 	</Popover.Content>
 </Popover.Root>

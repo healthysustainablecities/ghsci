@@ -23,6 +23,8 @@
 	import { fitMapToBbox, isValidBbox, type MapBbox } from './mapCamera';
 	import { MapCamera } from './mapCamera.svelte';
 	import { classifyMapError } from './mapErrors';
+	import { applyMapView, MAP_VIEWS, syncBuildings, type MapView } from './mapView';
+	import * as m from '#lib/paraglide/messages.js';
 	import { CATALOG_BY_SLUG } from '#lib/components/layers/layerCatalog.js';
 
 	let {
@@ -42,6 +44,8 @@
 		showFitControl = false,
 		showStyleControl = false,
 		showNavigationControl = false,
+		viewControl = true,
+		controls,
 		class: className = 'h-full w-full',
 		children
 	}: {
@@ -77,6 +81,11 @@
 		/** MapLibre's zoom and compass buttons, beside the credit. An interactive map
 		 *  only; its keyboard handler (arrows pan, + and − zoom) is on either way. */
 		showNavigationControl?: boolean;
+		/** Offer the 2D / Tilted / 3D buildings choice in the Map display menu. An
+		 *  editing map turns it off while the user draws: the map eases back to 2D. */
+		viewControl?: boolean;
+		/** Extra buttons in the left control group, under the built-in ones. */
+		controls?: Snippet;
 		class?: string;
 		children?: Snippet;
 	} = $props();
@@ -90,6 +99,11 @@
 	let userStyle = $state<string | null>(null);
 	const activeStyle = $derived(userStyle ?? defaultBasemapStyleFor(themeStore.resolved).url);
 	const hasContentBounds = $derived(isValidBbox(contentBounds));
+	// The Map display menu is on every interactive map; a preview that only depicts
+	// has it only when asked for the basemap choice.
+	const showMapDisplay = $derived(
+		(showStyleControl || interactive) && (viewControl || showStyleControl)
+	);
 	const veiled = $derived(veilWhileLoading && loading);
 
 	// One-shot keyed framing + reveal-on-settle, shared with every map shell.
@@ -99,6 +113,25 @@
 		camera.sync(map, refit ? contentBounds : null, fitKey, { loading, fit: autoFitOptions });
 	});
 	$effect(() => () => camera.dispose());
+
+	// The view the user picked (session-local, like the basemap). Without the view
+	// control the map is flat, whatever was picked, and eases back when it goes off.
+	let chosenView = $state<MapView>('flat');
+	const view = $derived(viewControl ? chosenView : 'flat');
+	let appliedView: MapView = 'flat';
+	$effect(() => {
+		if (!map) return;
+		const target = map;
+		if (view !== appliedView) {
+			appliedView = view;
+			applyMapView(target, view);
+		}
+		// A new basemap style drops the building layer: put it back on each load.
+		const sync = () => syncBuildings(target, view === 'buildings');
+		sync();
+		target.on('style.load', sync);
+		return () => target.off('style.load', sync);
+	});
 
 	// A basemap that loads again (a style pick, a theme flip) takes its banner away.
 	$effect(() => {
@@ -177,6 +210,20 @@
 	}
 </script>
 
+{#snippet radio(value: string, label: string)}
+	<DropdownMenu.RadioItem
+		{value}
+		class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex h-8 w-full cursor-pointer items-center justify-between rounded-md px-2 text-sm"
+	>
+		{#snippet children({ checked })}
+			<span>{label}</span>
+			{#if checked}
+				<Check class="size-4" />
+			{/if}
+		{/snippet}
+	</DropdownMenu.RadioItem>
+{/snippet}
+
 <div class={cn('relative overflow-hidden', className)}>
 	<!-- `autoloadGlobalCss={false}`: svelte-maplibre-gl injects maplibre's stylesheet
 	     from unpkg unless it finds a `link[href$="/maplibre-gl.css"]`. Ours is bundled
@@ -232,7 +279,7 @@
 		</div>
 	{/if}
 
-	{#if showFitControl || showStyleControl}
+	{#if showFitControl || showMapDisplay || controls}
 		<div
 			class="absolute left-3 top-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-y-1/2 items-center gap-2 sm:max-w-none"
 			aria-label="Map controls"
@@ -254,15 +301,15 @@
 					</Button>
 				{/if}
 
-				{#if showStyleControl}
+				{#if showMapDisplay}
 					<!-- A menu of radio items (bits-ui): focus moves into it on open, the
-						 arrow keys walk the styles, Escape closes it, and focus returns to
+						 arrow keys walk the options, Escape closes it, and focus returns to
 						 this button. It is portalled, so the map's overflow cannot clip it. -->
 					<DropdownMenu.Root>
 						<DropdownMenu.Trigger
 							class="hover:bg-accent hover:text-accent-foreground"
-							aria-label="Change basemap style"
-							title="Change basemap style"
+							aria-label={m.map_display()}
+							title={m.map_display()}
 						>
 							<MapIcon />
 						</DropdownMenu.Trigger>
@@ -270,30 +317,47 @@
 							side="right"
 							align="center"
 							sideOffset={8}
-							class="bg-popover/95 w-36 rounded-lg p-1 shadow-xl shadow-black/30 backdrop-blur"
+							class="bg-popover/95 w-44 rounded-lg p-1 shadow-xl shadow-black/30 backdrop-blur"
 						>
-							<DropdownMenu.RadioGroup
-								value={activeStyle}
-								onValueChange={chooseStyle}
-								aria-label="Basemap style"
-							>
-								{#each OPENFREEMAP_STYLES as option (option.id)}
-									<DropdownMenu.RadioItem
-										value={option.url}
-										class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex h-8 w-full cursor-pointer items-center justify-between rounded-md px-2 text-sm"
+							{#if viewControl}
+								<DropdownMenu.Group>
+									<DropdownMenu.GroupHeading class="text-muted-foreground px-2 py-1 text-xs">
+										{m.map_view()}
+									</DropdownMenu.GroupHeading>
+									<DropdownMenu.RadioGroup
+										aria-label={m.map_view()}
+										value={chosenView}
+										onValueChange={(v) => (chosenView = v as MapView)}
 									>
-										{#snippet children({ checked })}
-											<span>{option.label}</span>
-											{#if checked}
-												<Check class="size-4" />
-											{/if}
-										{/snippet}
-									</DropdownMenu.RadioItem>
-								{/each}
-							</DropdownMenu.RadioGroup>
+										{#each MAP_VIEWS as option (option.value)}
+											{@render radio(option.value, option.label)}
+										{/each}
+									</DropdownMenu.RadioGroup>
+								</DropdownMenu.Group>
+							{/if}
+							{#if viewControl && showStyleControl}
+								<DropdownMenu.Separator />
+							{/if}
+							{#if showStyleControl}
+								<DropdownMenu.Group>
+									<DropdownMenu.GroupHeading class="text-muted-foreground px-2 py-1 text-xs">
+										{m.map_basemap()}
+									</DropdownMenu.GroupHeading>
+									<DropdownMenu.RadioGroup
+										aria-label={m.map_basemap()}
+										value={activeStyle}
+										onValueChange={chooseStyle}
+									>
+										{#each OPENFREEMAP_STYLES as option (option.id)}
+											{@render radio(option.url, option.label)}
+										{/each}
+									</DropdownMenu.RadioGroup>
+								</DropdownMenu.Group>
+							{/if}
 						</DropdownMenu.Content>
 					</DropdownMenu.Root>
 				{/if}
+				{@render controls?.()}
 			</div>
 		</div>
 	{/if}

@@ -29,14 +29,14 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		// immediately. Wait for route settlement explicitly before the fixture runs
 		// its post-test accessibility audit.
 		await expect(page).toHaveTitle('GHSCI — Analysis');
-		// Whole-city results alone paint nothing, so they offer no Indicators tool.
-		await expect(page.getByRole('button', { name: 'Indicators' })).toHaveCount(
-			scenario.hasRenderableResults ? 1 : 0
-		);
+		// Whole-city results alone paint nothing, so the list offers none of them.
+		const options = page.getByRole('complementary', { name: 'Indicators' }).getByRole('option');
+		if (scenario.hasRenderableResults) await expect(options.first()).toBeVisible();
+		else await expect(options).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Input layers' })).toHaveCount(
 			scenario.hasLayers ? 1 : 0
 		);
-		await expect(page.getByRole('button', { name: 'Download' })).toHaveCount(
+		await expect(page.getByRole('button', { name: 'Downloads' })).toHaveCount(
 			scenario.hasLayers || scenario.hasRenderableResults ? 1 : 0
 		);
 	});
@@ -198,6 +198,26 @@ test('a grid indicator paints its classes and hover shows the cell value', async
 	await expect(page.getByTestId('feature-tooltip')).toHaveCount(0);
 });
 
+test("the legend's opacity fades the painted surface", async ({ page }) => {
+	// The map has no basemap here, so a cell's alpha is the surface's own opacity.
+	const at = await openGrid(page);
+	const point = at(gridPoint(SAMPLED[0].col + 0.5, SAMPLED[0].row + 0.5));
+	const alpha = async () => (await pixelsAt(page, [point]))[0][3];
+	const before = await alpha();
+	expect(before).toBeGreaterThan(0);
+
+	await page.getByTestId('results-legend').getByRole('button', { name: 'Layer opacity' }).click();
+	const slider = page.getByRole('slider', { name: 'Layer opacity' });
+	await slider.focus();
+	await page.keyboard.press('Home'); // 10 %, the least
+	await expect(page.getByRole('dialog')).toContainText('10%');
+	await expect.poll(alpha).toBeLessThan(before / 4);
+	expect(await alpha()).toBeGreaterThan(0);
+	await page.keyboard.press('End'); // 100 %
+	await expect.poll(alpha).toBeGreaterThan(before);
+	await page.keyboard.press('Escape');
+});
+
 test('a metric left and chosen again paints again (A→B→A)', async ({ page }, testInfo) => {
 	// A result set's raster is unmounted when another is chosen and mounted again,
 	// under the same source id, when it is chosen back: its tiles must draw again.
@@ -309,10 +329,16 @@ const FRESH_FOOD_SET = '00000000-0000-4000-8000-000000000002';
 const mapIdles = (page: Page) =>
 	page.locator('.maplibregl-map').getAttribute('data-idle-count').then(Number);
 
+/** The list names a row by its short label; the legend and card use the full one. */
+const ROW_LABEL: Record<string, string> = {
+	[FRESH_FOOD]: 'Fresh food',
+	[TRANSIT]: 'Public transport'
+};
+
 async function pickMetric(page: Page, name: string): Promise<void> {
 	await page
 		.getByTestId('indicators-panel')
-		.getByRole('button', { name: new RegExp(name) })
+		.getByRole('option', { name: ROW_LABEL[name] ?? name })
 		.click();
 }
 
@@ -455,11 +481,12 @@ test('a still pointer reads the metric switched to', async ({ page }) => {
 	await expect.poll(() => tooltipValue(page, FRESH_FOOD)).toBe(cell.values.access_to_fresh_food);
 
 	// Chosen from the keyboard, so the pointer never moves: only what is drawn under
-	// it changes, and the card follows.
+	// it changes, and the card follows. The list is a combobox: type to the row,
+	// Enter picks the highlighted option.
 	await page
 		.getByTestId('indicators-panel')
-		.getByRole('button', { name: /Access to public transport/ })
-		.focus();
+		.getByRole('combobox', { name: 'Indicators' })
+		.fill('public transport');
 	await page.keyboard.press('Enter');
 	await expect.poll(() => tooltipValue(page, TRANSIT)).toBe(cell.values.access_to_public_transport);
 });
@@ -557,7 +584,8 @@ for (const ndvi of [false, true])
 			const idles = await mapIdles(page);
 			await page.getByRole('checkbox', { name: 'Show NDVI, year' }).check();
 			await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
-			await page.getByRole('button', { name: 'Indicators' }).click();
+			// Close the layers popover; the list stays in the side panel.
+			await page.keyboard.press('Escape');
 		}
 		const cell = GRID_FIXTURE.cells.find(({ row, col }) => row === 4 && col === 5)!;
 		const point = at(gridPoint(cell.col + 0.5, cell.row + 0.5));
@@ -593,7 +621,8 @@ test('a pinned card closes when the new metric has no value there, over an input
 	const idles = await mapIdles(page);
 	await page.getByRole('checkbox', { name: 'Show NDVI, year' }).check();
 	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
-	await page.getByRole('button', { name: 'Indicators' }).click();
+	// Close the layers popover; the list stays in the side panel.
+	await page.keyboard.press('Escape');
 	const point = at(gridPoint(5.5, 4.5));
 	await page.mouse.click(point.x, point.y);
 	await page.mouse.move(0, 0);
@@ -723,7 +752,6 @@ test('a pinned card being updated is the only card, over a park too', async ({ p
 		await held;
 		await route.fallback();
 	});
-	await page.getByRole('button', { name: 'Indicators' }).click();
 	await pickMetric(page, TRANSIT);
 	await expect(card).toContainText('This value is being updated.');
 	// Back over the same park, beside the pin.
@@ -805,7 +833,7 @@ test('a click pins the card: it stays when the pointer leaves, and Escape or Clo
 test('hover survives a basemap switch', async ({ page }) => {
 	const at = await openGrid(page);
 
-	const trigger = page.getByRole('button', { name: 'Change basemap style' });
+	const trigger = page.getByRole('button', { name: 'Map display' });
 	await trigger.click();
 	await page.getByRole('menuitemradio', { name: 'Bright' }).click();
 	await trigger.click();
@@ -842,7 +870,7 @@ test('switching metric cancels the request for the metric left behind', async ({
 
 	await page
 		.getByTestId('indicators-panel')
-		.getByRole('button', { name: /Access to public transport/ })
+		.getByRole('option', { name: /Public transport/ })
 		.click();
 
 	expect((await abandoned).failure()?.errorText).toBe('net::ERR_ABORTED');
@@ -851,32 +879,23 @@ test('switching metric cancels the request for the metric left behind', async ({
 	await expect(page.getByTestId('results-legend')).toBeVisible();
 });
 
-test('the analysis rail is a toolbar of disclosure buttons', async ({ page }) => {
+test('the side panel drills into Downloads and back; the layers open from the map', async ({
+	page
+}) => {
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 
-	const tools = page.getByRole('toolbar', { name: 'Analysis tools' });
-	await expect(tools).toMatchAriaSnapshot(`
-		- toolbar "Analysis tools":
-		  - button "Indicators" [expanded]
-		  - button "Input layers" [expanded=false]
-		  - button "Download" [expanded=false]
-	`);
-	// The panel is named by the tool that opened it.
-	await expect(page.getByRole('region', { name: 'Indicators' })).toBeVisible();
+	const side = page.getByRole('complementary', { name: 'Indicators' });
+	await expect(side.getByRole('combobox', { name: 'Indicators' })).toBeVisible();
+	await side.getByRole('button', { name: 'Downloads' }).click();
+	await expect(side.getByRole('heading', { name: 'Downloads' })).toBeVisible();
+	await side.getByRole('button', { name: 'Indicators' }).click();
+	await expect(side.getByRole('combobox', { name: 'Indicators' })).toBeVisible();
 
-	// One tab stop: the arrow keys move between the tools, and Enter opens one.
-	await page.getByRole('button', { name: 'Indicators' }).focus();
-	await page.keyboard.press('ArrowDown');
-	await expect(page.getByRole('button', { name: 'Input layers' })).toBeFocused();
-	await page.keyboard.press('Enter');
-	await expect(tools).toMatchAriaSnapshot(`
-		- toolbar "Analysis tools":
-		  - button "Indicators" [expanded=false]
-		  - button "Input layers" [expanded]
-		  - button "Download" [expanded=false]
-	`);
-	await expect(page.getByRole('region', { name: 'Input layers' })).toBeVisible();
+	await page.getByRole('button', { name: 'Input layers' }).click();
+	await expect(
+		page.getByRole('dialog').getByRole('searchbox', { name: 'Map layers' })
+	).toBeVisible();
 });
 
 const REPORT_ID = '00000000-0000-4000-8000-0000000000aa';
@@ -898,7 +917,7 @@ const REPORTS = {
 test('the report downloads from the Download tool', async ({ page }) => {
 	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, reports: REPORTS });
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-	await page.getByRole('button', { name: 'Download' }).click();
+	await page.getByRole('button', { name: 'Downloads' }).click();
 
 	const [download] = await Promise.all([
 		page.waitForEvent('download'),
@@ -914,7 +933,7 @@ test('the report downloads from the Download tool', async ({ page }) => {
 test('the report opens in a new tab to read in the browser', async ({ page }) => {
 	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, reports: REPORTS });
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-	await page.getByRole('button', { name: 'Download' }).click();
+	await page.getByRole('button', { name: 'Downloads' }).click();
 
 	const [tab] = await Promise.all([
 		page.waitForEvent('popup'),
@@ -948,27 +967,32 @@ test('the report downloads from the Overview city summary', async ({ page }) => 
 test('the basemap menu is a keyboard menu of radio items', async ({ page }) => {
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-	const trigger = page.getByRole('button', { name: 'Change basemap style' });
+	const trigger = page.getByRole('button', { name: 'Map display' });
 
 	await trigger.focus();
 	await page.keyboard.press('Enter');
 	const menu = page.getByRole('menu');
-	await expect(menu).toMatchAriaSnapshot(`
-		- menu:
-		  - group "Basemap style":
-		    - menuitemradio "Dark" [checked=false]
-		    - menuitemradio "Positron" [checked]
-		    - menuitemradio "Bright" [checked=false]
-		    - menuitemradio "Liberty" [checked=false]
-		    - menuitemradio "Fiord" [checked=false]
-	`);
+	// Two named groups: the view, then the basemap.
+	await expect(menu.getByRole('group', { name: 'View', exact: true }).first()).toBeVisible();
+	await expect(menu.getByRole('group', { name: 'Basemap', exact: true }).first()).toBeVisible();
+	await expect(menu.getByRole('menuitemradio')).toHaveText([
+		'2D',
+		'Tilted',
+		'3D buildings',
+		'Dark',
+		'Positron',
+		'Bright',
+		'Liberty',
+		'Fiord'
+	]);
+	await expect(page.getByRole('menuitemradio', { name: 'Positron' })).toBeChecked();
 	// The open menu is a state the end-of-test audit never sees.
 	await expectNoViolations(page, 'basemap menu open');
 
-	// Focus enters on the first style; two steps down is Bright.
-	await expect(page.getByRole('menuitemradio', { name: 'Dark' })).toBeFocused();
+	// Focus enters on the first view; five steps down is Bright.
+	await expect(page.getByRole('menuitemradio', { name: '2D' })).toBeFocused();
 	await page.keyboard.press('ArrowDown');
-	await page.keyboard.press('ArrowDown');
+	for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('Enter');
 	await expect(menu).toHaveCount(0);
 	await expect(trigger).toBeFocused();
@@ -1161,10 +1185,9 @@ test.describe('the app language', () => {
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
 		await spanish(ARTIFACT_SCENARIOS.current);
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-		const tools = page.getByRole('toolbar', { name: 'Analysis tools' });
-		await expect(tools.getByRole('button', { name: 'Indicadores' })).toBeVisible();
-		await expect(tools.getByRole('button', { name: 'Capas de entrada' })).toBeVisible();
-		await expect(tools.getByRole('button', { name: 'Descargar' })).toBeVisible();
+		const side = page.getByRole('complementary', { name: 'Indicadores' });
+		await expect(side.getByRole('button', { name: 'Descargas' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Capas de entrada' })).toBeVisible();
 		await expect(page).toHaveTitle('GHSCI — Analysis');
 
 		await page.goto('/preferences');
@@ -1249,7 +1272,7 @@ test('a satellite layer is drawn from its values, keyed, read and covered', asyn
 	if ((await tool.getAttribute('aria-expanded')) !== 'true') await tool.click();
 
 	// by theme: the year's NDVI sits with the open spaces
-	await expect(page.getByRole('heading', { name: 'Green space' })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Green space' })).toBeVisible();
 	const ndvi = page.getByRole('checkbox', { name: 'Show NDVI, year' });
 	await expect(ndvi).not.toBeChecked();
 	await ndvi.check();
@@ -1274,7 +1297,7 @@ test('a satellite layer is drawn from its values, keyed, read and covered', asyn
 	// another basemap keeps the layer: the map takes the new style, and the pixel
 	// is still read
 	const idles = await mapIdles(page);
-	const basemap = page.getByRole('button', { name: 'Change basemap style' });
+	const basemap = page.getByRole('button', { name: 'Map display' });
 	await basemap.click();
 	await page.getByRole('menuitemradio', { name: 'Bright' }).click();
 	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
@@ -1283,10 +1306,13 @@ test('a satellite layer is drawn from its values, keyed, read and covered', asyn
 	await expect(page.getByTestId('feature-tooltip')).toContainText(/NDVI, year/);
 
 	// Population on after it covers it; nothing is switched off
-	await page.getByRole('checkbox', { name: 'Show Population' }).check();
+	// (the layers list closed when the basemap menu opened)
+	if ((await tool.getAttribute('aria-expanded')) !== 'true') await tool.click();
+	const population = page.getByRole('checkbox', { name: 'Show Population' });
+	await population.check();
 	await expect(page.getByTestId('layer-cover-ndvi_year')).toContainText('Covered by Population');
 	await expect(ndvi).toBeChecked();
-	await page.getByRole('checkbox', { name: 'Show Population' }).uncheck();
+	await population.uncheck();
 	await expect(legend).toBeVisible();
 	// (a hidden result's legend is dimmed below the contrast the audit asks: shown
 	// again, as the page was found)
@@ -1295,4 +1321,8 @@ test('a satellite layer is drawn from its values, keyed, read and covered', asyn
 		.getByRole('button', { name: 'Show indicator layer' })
 		.click();
 	await expect(page.getByTestId('layer-cover-ndvi_year')).toContainText('Covered by');
+	// Ends with the list open, a layer shown and its Style menu open, for the
+	// end-of-test audit.
+	await page.getByRole('button', { name: 'Style NDVI, year' }).click();
+	await expect(page.getByRole('radiogroup', { name: 'Choropleth palette' })).toBeVisible();
 });

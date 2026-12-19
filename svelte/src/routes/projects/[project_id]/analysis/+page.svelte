@@ -1,6 +1,10 @@
 <script lang="ts">
-	// Results: a project-scoped, hybrid map + panel view for exploring computed
-	// indicator results. The metric picker switches which indicator the map paints.
+	// Analysis: the map, full height, with the indicator list in a fixed side
+	// panel (Downloads and the user's areas drill in at its foot), the layers in
+	// the map's control group and a minimal legend. The run's state is the top
+	// bar's chip, fed by this page's controller while it is mounted; on a phone a
+	// pill over the map carries it. The run log covers the workspace at
+	// `?panel=workflow`.
 	//
 	// Shows COMPUTED INDICATORS only (no raw-count fallback): the first renderable
 	// indicator is auto-selected and painted from its value raster (ADR 0027),
@@ -9,27 +13,44 @@
 	//
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Clock, TriangleAlert } from '@lucide/svelte';
+	import {
+		ArrowLeft,
+		ChevronDown,
+		Clock,
+		Download,
+		Layers,
+		Shapes,
+		TriangleAlert
+	} from '@lucide/svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { createAnalysisWorkflowController } from '#lib/analysis/workflowController.svelte.js';
 	import { createAnalysisResultsController } from '#lib/analysis/resultsController.svelte.js';
 	import { createAnalysisLayersController } from '#lib/analysis/layersController.svelte.js';
+	// The side panel's views and the layer list load after the map: they carry the
+	// search list, the style controls and the download list, none of which the
+	// first paint needs.
+	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
+	import { buttonVariants } from '#lib/components/ui/button/index.js';
+	import * as Popover from '#lib/components/ui/popover/index.js';
+	import * as Sheet from '#lib/components/ui/sheet/index.js';
+	import RunLog from '#lib/components/workflow/RunLog.svelte';
+	import RunStatusChip from '#lib/components/workflow/RunStatusChip.svelte';
+	import { indicatorMarks } from '#lib/analysis/indicatorMarks.js';
+	import { surfaceOpacity } from '#lib/analysis/surfaceOpacity.svelte.js';
+	import { workflowRunDetailQuery } from '#lib/api/workflow.js';
+	import { runStatusSource } from '#lib/workflow/runStatusSource.svelte.js';
 	import {
 		accessThreshold,
 		MIN_THRESHOLD_M,
 		type AccessThreshold
 	} from '#lib/analysis/accessThreshold.svelte.js';
-	import AnalysisRail from '#lib/components/analysis/AnalysisRail.svelte';
 	import MapRangeControl from '#lib/components/map/MapRangeControl.svelte';
 	import { RenderFailure } from '#lib/components/ui/render-failure/index.js';
 	import * as msg from '#lib/paraglide/messages.js';
 	import RunFailure from '#lib/components/analysis/RunFailure.svelte';
 	import GraduatedLegend from '#lib/components/layers/GraduatedLegend.svelte';
 	import ResultsMap from '#lib/components/results/ResultsMap.svelte';
-	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
-	import WorkflowInspector from '#lib/components/workflow/WorkflowInspector.svelte';
-	import WorkflowStatusBar from '#lib/components/workflow/WorkflowStatusBar.svelte';
-	import { projectPath } from '#lib/nav/paths.js';
 	import { TOUR_ANCHORS, TOUR_RESULTS_ATTR } from '#lib/onboarding/tourAnchors.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 	import { areaSummaryQuery } from '#lib/api/areaSummary.js';
@@ -46,10 +67,9 @@
 	} from '#lib/components/analysis/areaModel.js';
 	import { upcomingTopics } from '#lib/components/analysis/indicatorModel.js';
 	import { paletteRamp } from '#lib/components/layers/palettes.js';
-	import { analysisPanels } from '#lib/stores/analysisPanels.svelte.js';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
-	import { formatHeadline, formatNumber } from '#lib/utils.js';
+	import { cn, formatHeadline, formatNumber, WIDE_SCREEN } from '#lib/utils.js';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { useRasterTileJson } from '#lib/api/layers.js';
 	import { queryKeys } from '#lib/api/queryKeys.js';
@@ -74,6 +94,19 @@
 		}
 	});
 	const analysisState = workflow.analysisState;
+	// The top bar's chip reads this page's controller while it is mounted.
+	$effect(() => {
+		const source = workflow.source;
+		runStatusSource.current = source;
+		return () => {
+			if (runStatusSource.current === source) runStatusSource.current = null;
+		};
+	});
+	// Phone (< sm): the map takes the screen; the list and the run are behind a pill.
+	const wide = new MediaQuery(WIDE_SCREEN, true);
+	// The side panel shows the indicators, or one of its drill-ins.
+	let sideView = $state<'indicators' | 'downloads' | 'areas'>('indicators');
+	let pickerOpen = $state(false);
 
 	const prepared = $derived(projectWorkspace.data?.prepared_layers);
 	// `pipeline_running` is part of readiness, not just `has_data`: during a rebuild
@@ -106,11 +139,16 @@
 	// having to own or duplicate their state. Adding a field here is how a future
 	// panel gets new data — no existing panel's signature changes.
 	// What the indicator panel previews while a run computes: the catalog's
-	// metrics whose grains are among this run's scheduled indicator steps.
+	// metrics whose grains are among this run's scheduled indicator steps. With
+	// nothing published and no run computing (never run, setup incomplete) it
+	// previews the whole catalog, greyed.
 	const indicatorPhase = $derived(
 		workflow.timeline.find((step) => step.key === 'indicator_computation')
 	);
-	const upcomingCatalog = catalogMetricsQuery(() => indicatorPhase?.status === 'running');
+	const indicatorsRunning = $derived(indicatorPhase?.status === 'running');
+	const upcomingCatalog = catalogMetricsQuery(
+		() => indicatorsRunning || results.metrics.length === 0
+	);
 	const scheduledIndicators = $derived(
 		new Set((indicatorPhase?.tasks ?? []).map((task) => task.key))
 	);
@@ -149,7 +187,7 @@
 		areaSlug = measures.some((item) => item.slug === OPENING_MEASURE)
 			? OPENING_MEASURE
 			: measures[0].slug;
-		analysisPanels.setActivePanel('areas');
+		sideView = 'areas';
 	});
 	// --- access at the reader's walking distance ---------------------------------
 	// An access metric on the map (its squares, or the areas' twin) is read at the
@@ -322,10 +360,15 @@
 			return { done, total: phase.stepsTotal };
 		},
 		get upcomingTopics() {
-			return upcomingTopics(upcomingCatalog.data?.items ?? [], scheduledIndicators);
+			return upcomingTopics(
+				upcomingCatalog.data?.items ?? [],
+				indicatorsRunning ? scheduledIndicators : null
+			);
 		},
 		selectFamily(key) {
 			areaSlug = null;
+			// The phone's sheet closes once a pick lands.
+			pickerOpen = false;
 			results.selectFamily(key);
 		},
 		get areaMeasures() {
@@ -391,324 +434,419 @@
 	let due = false;
 	$effect(() => {
 		const now = indicatorsDue;
-		if (due && !now) analysisPanels.setActivePanel('indicators');
+		if (due && !now) sideView = 'indicators';
 		due = now;
 	});
+
+	// --- per-indicator state ------------------------------------------------
+	// Out of date and failed, from server data; failed wins. Looking at an
+	// earlier run in the log changes neither the list nor the legend. While a run
+	// goes the list is plain: the run is about to change both.
+	const marks = $derived(
+		workflow.running
+			? new Map<string, 'stale' | 'failed'>()
+			: indicatorMarks(results.metrics, workflow.staleIndicators, workflow.failedIndicators)
+	);
+	// The old panelAvailability.download rule: something to download.
+	const hasDownloads = $derived(
+		workspace.metrics.length > 0 ||
+			workspace.layers.length > 0 ||
+			workspace.reports.items.length > 0
+	);
+	const selectedMark = $derived(
+		results.selectedFamilyKey ? marks.get(results.selectedFamilyKey) : undefined
+	);
+	const selectedFailed = $derived(selectedMark === 'failed');
+
+	// --- the run log ----------------------------------------------------------
+	let pastRunId = $state<string | null>(null);
+	const pastRun = workflowRunDetailQuery(
+		() => pastRunId,
+		() => !!pastRunId
+	);
+	$effect(() => {
+		if (!workflow.inspectorOpen) pastRunId = null;
+	});
+	const logPhases = $derived(
+		pastRunId && pastRun.data ? workflow.viewOfRun(pastRun.data) : workflow.timeline
+	);
 </script>
 
 <svelte:head><title>GHSCI — Analysis</title></svelte:head>
 
-<div class="flex h-full min-h-0 flex-col">
+<div class="relative flex h-full min-h-0 flex-col">
 	<h1 class="sr-only">{msg.analysis_page_heading()}</h1>
-	<WorkflowStatusBar
-		title="Project workflow"
-		projectName={projectStore.config?.name ?? ''}
-		phases={workflow.timeline}
-		running={workflow.workflowActive}
-		action={workflow.barAction}
-		affected={workflow.affected}
-		detailsOpen={workflow.inspectorOpen}
-		onDetailsToggle={workflow.toggleInspector}
-		onAction={workflow.handleBarAction}
-		onCheckForUpdates={workflow.checkForSourceUpdates}
-		onPhaseAction={workflow.rerunPhase}
-	/>
-
-	{#if projectStore.id && !workflow.readiness.complete}
-		<!-- Not dismissible: this IS the state of the surface, and the run control
-			 above is disabled because of it. Links to the FIRST gap — the same
-			 `missingRequired` order the Overview checklist and the settings footer
-			 walk, so all three name the same next section. -->
-		<div class="shrink-0 px-4 py-3">
-			<InlineMessage
-				variant="warning"
-				title="Setup incomplete"
-				description={`${workflow.readiness.missingRequired.map((s) => s.label).join(', ')} ${
-					workflow.readiness.missingRequired.length === 1 ? 'is' : 'are'
-				} required before the analysis can run.`}
-				actionHref={projectPath(projectStore.id, workflow.readiness.missingRequired[0].href)}
-				actionLabel={`Go to ${workflow.readiness.missingRequired[0].label}`}
-			/>
+	{#if !projectStore.id}
+		<!-- redirecting to the selector -->
+	{:else if projectWorkspace.isPending || analysisState.isPending}
+		<LoadingState message="Loading results…" />
+	{:else if projectWorkspace.isError && !projectWorkspace.data}
+		<!-- Only when there is nothing to show. A poll that fails with results
+			 already on screen keeps them: the chip says it is reconnecting. -->
+		<div class="text-destructive flex h-full items-center justify-center text-sm">
+			Could not load results. Is the backend running?
 		</div>
+	{:else}
+		<!-- The map is the SHELL, not a branch. Nothing — not a run, not a failure,
+			 not an empty project — replaces it, because unmounting MapLibre resets the
+			 camera, re-raises the reveal curtain and re-fits. Every run state, the
+			 failures included, is the chip's to say. -->
+		{@render resultsView()}
+		{#if workflow.inspectorOpen}
+			<RunLog
+				phases={logPhases}
+				history={workflow.history}
+				currentRunId={workflow.lastRun?.id ?? null}
+				selectedRunId={pastRunId}
+				onSelectRun={(id) => (pastRunId = id)}
+				summary={workflow.summary}
+				onClose={workflow.closeInspector}
+			>
+				{#snippet failure()}
+					{#if workflow.failedRunId && !pastRunId}
+						<RunFailure
+							projectId={projectStore.id}
+							runId={workflow.failedRunId}
+							fallbackError={null}
+							onRebuild={workflow.rebuild}
+							rebuilding={workflow.rebuilding}
+							onCheckForUpdates={workflow.checkForSourceUpdates}
+						/>
+					{/if}
+				{/snippet}
+			</RunLog>
+		{/if}
 	{/if}
-
-	<div class="relative flex min-h-0 flex-1 overflow-hidden">
-		<div class="relative min-h-0 min-w-0 flex-1">
-			{#if !projectStore.id}
-				<!-- redirecting to the selector -->
-			{:else if projectWorkspace.isPending || analysisState.isPending}
-				<LoadingState message="Loading results…" />
-			{:else if projectWorkspace.isError && !projectWorkspace.data}
-				<!-- Only when there is nothing to show. A poll that fails with results
-					 already on screen (a deploy restarting the server, a dropped
-					 connection) keeps them: see the reconnecting notice below. -->
-				<div class="text-destructive flex h-full items-center justify-center text-sm">
-					Could not load results. Is the backend running?
-				</div>
-			{:else}
-				<!-- The map is the SHELL, not a branch. Nothing — not a run, not a failure,
-				 not an empty project — replaces it, because unmounting MapLibre resets the
-				 camera, re-raises the reveal curtain and re-fits: the flash and layout jump
-				 this workspace used to show every time a run crossed `viewable`.
-				 Progress reports once, in the workflow bar, with per-task detail behind its
-				 Details inspector. A failure reports as a banner over a live map. -->
-				{@render resultsView()}
-			{/if}
-		</div>
-		<WorkflowInspector
-			open={workflow.inspectorOpen}
-			title="Project workflow"
-			summary={workflow.summary}
-			phases={workflow.timeline}
-			onClose={workflow.closeInspector}
-		>
-			<!-- Diagnostics dock into the SAME inspector rather than opening a second
-				 destination. The inspector stays presentational — it never learns about
-				 projects, run ids or retry handlers; the page owns all of that. -->
-			{#if workflow.failedRunId}
-				<RunFailure
-					projectId={projectStore.id}
-					runId={workflow.failedRunId}
-					fallbackError={null}
-					onRebuild={workflow.rebuild}
-					rebuilding={workflow.rebuilding}
-					onCheckForUpdates={workflow.checkForSourceUpdates}
-				/>
-			{/if}
-		</WorkflowInspector>
-	</div>
 </div>
 
+{#snippet sidePanel()}
+	{#if sideView === 'indicators'}
+		<div class="min-h-0 flex-1 overflow-y-auto p-3">
+			<DeferredComponent
+				load={() => import('#lib/components/analysis/panels/IndicatorsPanel.svelte')}
+				props={{ workspace, marks, muted: !workflow.readiness.complete }}
+				failureTitle="Indicator list failed to load"
+				loadingMessage={msg.indicators_loading()}
+			/>
+		</div>
+		<div class="border-t p-2">
+			{#if workspace.areaRows.length}
+				<button
+					type="button"
+					onclick={() => (sideView = 'areas')}
+					class={cn(buttonVariants({ variant: 'ghost' }), 'w-full justify-start')}
+				>
+					<Shapes class="size-4" aria-hidden="true" />
+					{msg.analysis_tool_areas()}
+				</button>
+			{/if}
+			{#if hasDownloads}
+				<button
+					type="button"
+					onclick={() => (sideView = 'downloads')}
+					class={cn(buttonVariants({ variant: 'ghost' }), 'w-full justify-start')}
+				>
+					<Download class="size-4" aria-hidden="true" />
+					{msg.downloads_label()}
+				</button>
+			{/if}
+		</div>
+	{:else}
+		<div class="flex items-center gap-1 border-b px-2 py-1.5">
+			<button
+				type="button"
+				onclick={() => (sideView = 'indicators')}
+				class={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'gap-1.5')}
+			>
+				<ArrowLeft class="size-4" aria-hidden="true" />
+				{msg.indicator_list_label()}
+			</button>
+			<h2 class="ml-auto pr-2 text-sm font-medium">
+				{sideView === 'areas' ? msg.analysis_tool_areas() : msg.downloads_label()}
+			</h2>
+		</div>
+		<div class="flex min-h-0 flex-1 flex-col overflow-y-auto p-3">
+			{#if sideView === 'areas'}
+				<DeferredComponent
+					load={() => import('#lib/components/analysis/panels/AreasPanel.svelte')}
+					props={{ workspace }}
+					failureTitle="Areas failed to load"
+					loadingMessage={msg.spinner_loading()}
+				/>
+			{:else}
+				<DeferredComponent
+					load={() => import('#lib/components/analysis/panels/GroupedDownloads.svelte')}
+					props={{ workspace }}
+					failureTitle="Downloads failed to load"
+					loadingMessage={msg.spinner_loading()}
+				/>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet layersControl()}
+	{#if workspace.layers.length}
+		<Popover.Root>
+			<Popover.Trigger
+				class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
+				aria-label={msg.analysis_tool_layers()}
+				title={msg.analysis_tool_layers()}
+				data-tour={TOUR_ANCHORS.layers}
+			>
+				<Layers />
+			</Popover.Trigger>
+			<Popover.Content
+				side="right"
+				align="center"
+				sideOffset={8}
+				class="flex max-h-[70vh] w-80 max-w-[calc(100vw-1.5rem)] flex-col p-3"
+			>
+				<DeferredComponent
+					load={() => import('#lib/components/layers/GroupedLayers.svelte')}
+					props={{ layers: workspace.layers, surfaceAbove: workspace.surfaceAbove }}
+					failureTitle="Layers failed to load"
+					loadingMessage={msg.spinner_loading()}
+				/>
+			</Popover.Content>
+		</Popover.Root>
+	{/if}
+{/snippet}
+
 {#snippet resultsView()}
-	<!-- Hybrid layout: linked map on the left, results panel on the right. -->
-	<div class="flex h-full flex-col">
-		<!-- `flex-col-reverse` on a phone, `flex-row` from sm up. The rail is FIRST in
-			 the DOM (it is the navigation, so it should come first for a screen reader
-			 and for tab order), and column-reverse is what puts it visually at the
-			 BOTTOM on a phone without `order` utilities fighting that. -->
-		<div class="flex min-h-0 flex-1 flex-col-reverse sm:flex-row">
-			<!-- The rail renders the panel REGISTRY (lib/analysis/panels.ts) and knows
-				 nothing about any panel. It was ~250 lines of inline markup here with
-				 the section chrome copied three times; adding a fourth panel is now one
-				 registry entry and one component. It is also the responsive shell:
-				 left column at sm+, bottom sheet on a phone, by CSS alone. -->
-			<svelte:boundary onerror={(e) => console.error('analysis rail failed to render', e)}>
-				<AnalysisRail {workspace} />
+	<div class="flex h-full min-h-0">
+		{#if wide.current}
+			<svelte:boundary onerror={(e) => console.error('analysis panel failed to render', e)}>
+				<aside
+					class="bg-card flex min-h-0 w-72 shrink-0 flex-col border-r"
+					aria-label={msg.indicator_list_label()}
+					data-tour={TOUR_ANCHORS.rail}
+				>
+					{@render sidePanel()}
+				</aside>
 				{#snippet failed(error, reset)}
 					<RenderFailure title={msg.boundary_analysis_panel_failed()} {error} {reset} />
 				{/snippet}
 			</svelte:boundary>
+		{/if}
 
-			<div
-				class="relative min-h-0 w-full min-w-0 flex-1"
-				data-tour={TOUR_ANCHORS.map}
-				{...{ [TOUR_RESULTS_ATTR]: pickableMetrics.length > 0 }}
-			>
-				<!-- A failure explains itself WITHOUT taking the surface: the map keeps
-					 working while the banner names what broke and routes to the full
-					 diagnostics in the inspector. InlineMessage sets role/aria-live itself,
-					 which is what replaces the `role="alert"` that RunFailure used to carry
-					 when it owned the page. -->
-				{#if projectWorkspace.isError}
-					<!-- The last poll failed and the map holds the results it had. Says
-						 why nothing moves; gone with the next answer. -->
-					<div class="bg-card absolute inset-x-3 top-3 z-10 rounded-lg shadow-lg">
-						<InlineMessage
-							variant="info"
-							title={msg.analysis_reconnecting()}
-							description={msg.analysis_reconnecting_hint()}
-						/>
-					</div>
-				{:else if workflow.capacityWait}
-					<!-- Sits where the failure banner sits, but reads as a wait rather
-						 than a fault: `info` keeps `role="status"`/`aria-live="polite"`, so
-						 a screen reader is told once, calmly, instead of being interrupted
-						 by an alert for something that is not broken. No dismiss — the
-						 condition is the server's to clear, not the reader's. -->
-					<div class="bg-card absolute inset-x-3 top-3 z-10 rounded-lg shadow-lg">
-						<InlineMessage
-							variant="info"
-							title="Waiting for capacity"
-							description={workflow.capacityWait}
-						/>
-					</div>
-				{:else if workflow.showFailureBanner && !workflow.inspectorOpen}
-					<!-- Not while the inspector is open: the failure card there says the
-						 same thing, with the action. -->
-					<!-- bg-card under the message is load-bearing: InlineMessage's own fill is
-						 a 10% tint, which is legible on a card and unreadable over a basemap.
-						 The opaque layer gives the tint something to composite against. -->
-					<div class="bg-card absolute inset-x-3 top-3 z-10 rounded-lg shadow-lg">
-						<InlineMessage
-							variant="error"
-							title="Analysis stopped"
-							description="The latest run did not finish. Open diagnostics to see the cause and the safe recovery action."
-							actionLabel="View diagnostics"
-							onAction={workflow.openInspector}
-							onDismiss={workflow.dismissFailure}
-						/>
-					</div>
-				{/if}
-				<!-- MapLibre's style/tile edge cases are throw-prone; a boundary keeps a
-					 map failure local (panel + workflow bar stay usable) instead of
-					 blanking the SPA. reset() re-renders the map from current state. -->
-				<svelte:boundary onerror={(e) => console.error('results map failed to render', e)}>
-					<ResultsMap
-						projectId={projectStore.id}
-						frame={paintFrame}
-						staged={stagedFrame}
-						onTilesReady={tilesReady}
-						grain="grid_cell"
-						metricLabel={paintedLabel}
-						metricUnit={paintedUnit}
-						pending={switching}
-						regionBounds={layerState.regionBounds}
-						regionLoading={layerState.regionBoundsLoading}
-						regionFetchable={ready}
-						regionFallback={!layerState.regionInManifest}
-						regionFallbackGeometry={layerState.regionPreviewGeometry}
-						visible={results.indicatorVisible && !areaFrame}
-						areas={areaFrame}
-						manifestLayers={layerState.activeLayers}
-						manifestVersion={prepared?.generation ?? null}
-					/>
-					{#snippet failed(error, reset)}
-						<RenderFailure title={msg.boundary_map_failed()} {error} {reset} />
-					{/snippet}
-				</svelte:boundary>
-
-				<!-- No empty-state text over the basemap. It sat across the middle of the
-					 region, and it duplicated what the workflow bar already states directly
-					 above: which phases have run, which are invalidated, and the button to
-					 run them. The map shows the study area; the bar explains its state. -->
-				<!-- Switching metric. The dimmed choropleth says SOMETHING is happening; this
-					 says what. Plain <LoadingState>, no size override and no styling of our
-					 own, so it is pixel-identical to "Loading map…" / "Loading results…" /
-					 "Opening project…" — one waiting idiom everywhere. Its page variant
-					 centres itself in a full-height box, which is what `inset-0` gives it.
-					 Non-interactive: the previous frame stays painted underneath. -->
-				{#if switching}
-					<div class="pointer-events-none absolute inset-0 z-10">
-						<LoadingState message="Loading…" />
-					</div>
-				{/if}
-				<!-- The walking distance an access metric is read at, while one is painted. -->
-				{#if showAccessControl && access && answer && access.value != null}
-					{@const store = access}
-					<MapRangeControl
-						value={access.value}
-						min={MIN_THRESHOLD_M}
-						max={answer.view.horizon_m}
-						step={50}
-						stops={[400, 800, 1200, 1600, 2000]}
-						format={(v) => `${metres(v)} · ${minutes(v)} min`}
-						readout={cityShare === undefined
-							? null
-							: cityShare === null
-								? '—'
-								: shareText(cityShare)}
-						explanation={cityShare == null || answer.view.published.scoring !== 'binary'
-							? null
-							: msg.access_threshold_explanation({
-									share: `<b>${shareText(cityShare)}</b>`,
-									distance: `<b>${metres(access.value)}</b>`,
-									minutes: minutes(access.value),
-									destination: answer.view.destination
-								})}
-						onCommit={(v) => store.set(v)}
-						ariaLabel={msg.access_view_threshold({ distance: formatNumber(access.value) })}
-					/>
-				{/if}
-				<!-- The map's status chips, stacked at the top of the map, clear of the city,
-					 and below the threshold control while it is shown, so it never covers
-					 them and they never cover each other. -->
-				<div
-					class={[
-						'pointer-events-none absolute left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-2',
-						showAccessControl ? 'top-16 max-sm:top-14' : 'top-4'
-					]}
-				>
-					<!-- Why the map paints nothing for the chosen indicator, when it cannot yet:
-						 its raster file is not written. Gone as soon as the file is. There is
-						 nothing to do but wait. -->
-					{#if paintFrame && !paintFrame.rasterUrl && !areaFrame && results.indicatorVisible && !switching}
-						<p
-							role="status"
-							data-testid="map-blocked"
-							class="bg-background/90 flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
-						>
-							<Clock class="text-muted-foreground size-4" aria-hidden="true" />
-							{msg.map_not_yet()}
-						</p>
-					{/if}
-					{#if results.failed && !areaFrame && results.indicatorVisible}
-						<p
-							role="alert"
-							data-testid="map-failed"
-							class="bg-background/90 flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
-						>
-							<TriangleAlert class="text-destructive size-4" aria-hidden="true" />
-							{msg.map_failed()}
-						</p>
-					{/if}
-					{#if showAccessControl && access?.failed}
-						<p
-							role="alert"
-							data-testid="access-failed"
-							class="bg-background/90 text-destructive rounded-full border px-3 py-1 text-xs whitespace-nowrap shadow-md"
-						>
-							{msg.access_threshold_failed()}
-						</p>
-					{/if}
-				</div>
-				<!-- Floating legend over the map (Felt/Kepler style). Shown once a frame is
-						 painted; describes that committed frame (paintedLabel) and dims in sync
-						 with the map while a newer metric is loading. It carries the layer's ⓘ
-						 and eye, so it stays when the surface is hidden — it is how the surface
-						 comes back. -->
-				{#if areaFrame}
-					<!-- No colours to key when the areas overlap: the map draws outlines. -->
-					{#if !areaFrame.summary.file_overlaps}
-						<div
-							data-testid="areas-legend"
-							class="bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md"
-						>
-							<GraduatedLegend
-								scale={areaFrame.scale}
-								classes={areaTally(rows, areaFrame.scale)}
-								label={(areaAccessKey && accessTitle) || areaFrame.measure.label}
-								countLabel={msg.legend_column_areas()}
-								reference={areaReference}
+		<div
+			class="relative min-h-0 w-full min-w-0 flex-1"
+			data-tour={TOUR_ANCHORS.map}
+			{...{ [TOUR_RESULTS_ATTR]: pickableMetrics.length > 0 }}
+		>
+			{#if !wide.current}
+				<!-- Phone: the run's dot (its summary sheet) and the painted indicator
+					 (the list's sheet). The top bar hides its chip here, so this dot
+					 holds the run's one live region. With no side panel and the sheet
+					 closed, the indicator button stands in for the tour's panel steps. -->
+				<div class="absolute top-3 right-14 left-3 z-20">
+					<div class="bg-card flex h-11 w-full items-center rounded-xl border shadow-md">
+						<div class="flex h-full shrink-0" data-tour={TOUR_ANCHORS.run}>
+							<RunStatusChip
+								source={workflow.source}
+								variant="sheet"
+								dotOnly
+								class="h-full px-3.5"
 							/>
 						</div>
-					{/if}
-				{:else if frame}
-					{@const painted = results.paintedMetric}
-					<!-- Opaque, so its small text keeps its contrast over any map (WCAG 1.4.3). -->
+						<div class="flex h-full min-w-0 flex-1" data-tour={TOUR_ANCHORS.rail}>
+							<button
+								type="button"
+								onclick={() => (pickerOpen = true)}
+								data-tour={TOUR_ANCHORS.indicator}
+								class="flex h-full min-w-0 flex-1 items-center gap-2.5 pr-3.5 text-left text-sm font-medium"
+							>
+								<span class="min-w-0 flex-1 truncate">
+									{areaFrame?.measure.label || paintedLabel || msg.analysis_choose_indicator()}
+								</span>
+								<ChevronDown class="text-muted-foreground size-4" aria-hidden="true" />
+							</button>
+						</div>
+					</div>
+				</div>
+				<Sheet.Root bind:open={pickerOpen}>
+					<Sheet.Content>
+						<Sheet.Title class="sr-only">{msg.indicator_list_label()}</Sheet.Title>
+						<div class="flex h-[75vh] flex-col">
+							{@render sidePanel()}
+						</div>
+					</Sheet.Content>
+				</Sheet.Root>
+			{/if}
+			<!-- MapLibre's style/tile edge cases are throw-prone; a boundary keeps a
+				 map failure local instead of blanking the SPA. reset() re-renders the
+				 map from current state. -->
+			<svelte:boundary onerror={(e) => console.error('results map failed to render', e)}>
+				<ResultsMap
+					projectId={projectStore.id}
+					frame={paintFrame}
+					staged={stagedFrame}
+					onTilesReady={tilesReady}
+					grain="grid_cell"
+					metricLabel={paintedLabel}
+					metricUnit={paintedUnit}
+					pending={switching}
+					regionBounds={layerState.regionBounds}
+					regionLoading={layerState.regionBoundsLoading}
+					regionFetchable={ready}
+					regionFallback={!layerState.regionInManifest}
+					regionFallbackGeometry={layerState.regionPreviewGeometry}
+					visible={results.indicatorVisible && !areaFrame && !selectedFailed}
+					areas={areaFrame}
+					manifestLayers={layerState.activeLayers}
+					manifestVersion={prepared?.generation ?? null}
+					layerOpacity={surfaceOpacity.value}
+					controls={layersControl}
+				/>
+				{#snippet failed(error, reset)}
+					<RenderFailure title={msg.boundary_map_failed()} {error} {reset} />
+				{/snippet}
+			</svelte:boundary>
+
+			<!-- Switching metric: plain <LoadingState>, the one waiting idiom
+				 everywhere. Non-interactive: the previous frame stays painted. -->
+			{#if switching}
+				<div class="pointer-events-none absolute inset-0 z-10">
+					<LoadingState message="Loading…" />
+				</div>
+			{/if}
+			<!-- The walking distance an access metric is read at, while one is painted. -->
+			{#if showAccessControl && access && answer && access.value != null}
+				{@const store = access}
+				<MapRangeControl
+					value={access.value}
+					min={MIN_THRESHOLD_M}
+					max={answer.view.horizon_m}
+					step={50}
+					stops={[400, 800, 1200, 1600, 2000]}
+					format={(v) => `${metres(v)} · ${minutes(v)} min`}
+					readout={cityShare === undefined ? null : cityShare === null ? '—' : shareText(cityShare)}
+					widestReadout={shareText(100)}
+					explanation={cityShare == null || answer.view.published.scoring !== 'binary'
+						? null
+						: msg.access_threshold_explanation({
+								share: `<b>${shareText(cityShare)}</b>`,
+								distance: `<b>${metres(access.value)}</b>`,
+								minutes: minutes(access.value),
+								destination: answer.view.destination
+							})}
+					onCommit={(v) => store.set(v)}
+					class="max-sm:top-16 max-sm:right-14 max-sm:left-3"
+					ariaLabel={msg.access_view_threshold({ distance: formatNumber(access.value) })}
+				/>
+			{/if}
+			<!-- The map's status chips, stacked at the top of the map, clear of the city,
+				 and below the threshold control while it is shown, so it never covers
+				 them and they never cover each other. -->
+			<div
+				class={[
+					'pointer-events-none absolute left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-2',
+					showAccessControl ? 'top-16 max-sm:top-28' : 'top-4 max-sm:top-16'
+				]}
+			>
+				<!-- Why the map paints nothing for the chosen indicator, when it cannot yet:
+					 its raster file is not written. Gone as soon as the file is. There is
+					 nothing to do but wait. -->
+				{#if paintFrame && !paintFrame.rasterUrl && !areaFrame && results.indicatorVisible && !switching}
+					<p
+						role="status"
+						data-testid="map-blocked"
+						class="bg-background/90 flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
+					>
+						<Clock class="text-muted-foreground size-4" aria-hidden="true" />
+						{msg.map_not_yet()}
+					</p>
+				{/if}
+				{#if results.failed && !areaFrame && results.indicatorVisible}
+					<p
+						role="alert"
+						data-testid="map-failed"
+						class="bg-background/90 flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
+					>
+						<TriangleAlert class="text-destructive size-4" aria-hidden="true" />
+						{msg.map_failed()}
+					</p>
+				{/if}
+				{#if showAccessControl && access?.failed}
+					<p
+						role="alert"
+						data-testid="access-failed"
+						class="bg-background/90 text-destructive rounded-full border px-3 py-1 text-xs whitespace-nowrap shadow-md"
+					>
+						{msg.access_threshold_failed()}
+					</p>
+				{/if}
+			</div>
+			<!-- The legend: name, ⓘ, eye, opacity and the colour strip, folded; its
+				 class table one click away. It stays when the surface is hidden: it is
+				 how the surface comes back. -->
+			{#if areaFrame}
+				<!-- No colours to key when the areas overlap: the map draws outlines. -->
+				{#if !areaFrame.summary.file_overlaps}
 					<div
-						data-testid="results-legend"
-						class="bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md transition-opacity"
-						class:opacity-50={switching}
+						data-testid="areas-legend"
+						class="bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md"
 					>
 						<GraduatedLegend
-							{scale}
-							classes={results.classes}
-							counting={results.classesPending}
-							label={(gridAccessKey && accessTitle) || paintedLabel}
-							shareBar={gridAccessKey !== null}
-							about={painted && !gridAccessKey
-								? {
-										summary: painted.summary,
-										detail: `${painted.paint.unitLabel} · ${painted.paint.grainLabel}`,
-										basis: painted.paint.basisNote
-									}
-								: null}
-							visible={results.indicatorVisible}
-							onToggleVisible={() => results.setIndicatorVisible(!results.indicatorVisible)}
+							scale={areaFrame.scale}
+							classes={areaTally(rows, areaFrame.scale)}
+							label={(areaAccessKey && accessTitle) || areaFrame.measure.label}
+							countLabel={msg.legend_column_areas()}
+							reference={areaReference}
+							collapsed
 						/>
 					</div>
 				{/if}
-			</div>
+			{:else if selectedFailed}
+				<!-- The chosen indicator failed: said where its legend would be. The
+					 way to the reason is the log; Run again is the chip's. -->
+				<div
+					data-testid="indicator-failed"
+					class="bg-card text-card-foreground absolute bottom-4 left-4 z-10 flex w-60 items-start gap-2 rounded-lg border p-2.5 text-xs shadow-md"
+				>
+					<TriangleAlert class="text-destructive mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+					<span class="min-w-0 flex-1">
+						<span class="block font-medium">{msg.indicator_failed_title()}</span>
+						<button
+							type="button"
+							class="text-muted-foreground hover:text-foreground underline underline-offset-2"
+							onclick={workflow.openInspector}
+						>
+							{msg.indicator_failed_log()}
+						</button>
+					</span>
+				</div>
+			{:else if frame}
+				{@const painted = results.paintedMetric}
+				<!-- Opaque, so its small text keeps its contrast over any map (WCAG 1.4.3). -->
+				<div
+					data-testid="results-legend"
+					class="bg-card text-card-foreground absolute bottom-4 left-4 z-10 w-60 rounded-lg border p-2.5 shadow-md transition-opacity"
+					class:opacity-50={switching}
+				>
+					<GraduatedLegend
+						{scale}
+						classes={results.classes}
+						counting={results.classesPending}
+						label={(gridAccessKey && accessTitle) || paintedLabel}
+						shareBar={gridAccessKey !== null}
+						about={painted && !gridAccessKey
+							? {
+									summary: painted.summary,
+									detail: `${painted.paint.unitLabel} · ${painted.paint.grainLabel}`,
+									basis: painted.paint.basisNote
+								}
+							: null}
+						visible={results.indicatorVisible}
+						opacity={surfaceOpacity.value}
+						onOpacity={(value) => surfaceOpacity.set(value)}
+						stale={selectedMark === 'stale'}
+						collapsed
+						onToggleVisible={() => results.setIndicatorVisible(!results.indicatorVisible)}
+					/>
+				</div>
+			{/if}
 		</div>
 	</div>
 {/snippet}

@@ -2,7 +2,7 @@
 // per-slug results.
 //
 // One model, one list. The page used to derive "which metrics are pickable" twice —
-// once for the rail's catalog list and once for the map picker, over different item
+// once for the side panel's list and once for the map picker, over different item
 // sets and with different predicates — so a computed non-numeric metric could list
 // in the picker and then silently do nothing when clicked.
 //
@@ -84,11 +84,16 @@ export function buildPickableMetrics(
  *  metrics. Catalog order (topic, then label) is kept. */
 export function upcomingTopics(
 	metrics: readonly PublishedMetric[],
-	scheduled: ReadonlySet<string>
+	/** The run's scheduled steps; null = every metric (the never-run preview). */
+	scheduled: ReadonlySet<string> | null
 ): { topic: string; label: string; count: number }[] {
 	const topics = new Map<string, { topic: string; label: string; count: number }>();
 	for (const metric of metrics) {
-		if (!metric.grains.some((grain) => grain.grain === 'grid_cell' && scheduled.has(grain.slug)))
+		if (
+			!metric.grains.some(
+				(grain) => grain.grain === 'grid_cell' && (!scheduled || scheduled.has(grain.slug))
+			)
+		)
 			continue;
 		const entry = topics.get(metric.topic) ?? {
 			topic: metric.topic,

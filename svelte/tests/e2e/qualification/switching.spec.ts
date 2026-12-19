@@ -75,10 +75,11 @@ const settle = (page: Page) =>
 			)
 	);
 
+/** The list names a row by its short label: the metric's name without "Access to". */
 async function pickMetric(page: Page, metric: string): Promise<void> {
 	await page
 		.getByTestId('indicators-panel')
-		.getByRole('button', { name: new RegExp(metric) })
+		.getByRole('option', { name: new RegExp(metric.replace(/^Access to /i, ''), 'i') })
 		.click();
 }
 

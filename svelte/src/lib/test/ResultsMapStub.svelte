@@ -2,7 +2,9 @@
 	// Test stub for ResultsMap — no MapLibre/WebGL. Exposes what the page tests assert
 	// (the PAINTED frame, whether it's dimmed, the frame staged behind it) as data
 	// attributes, and a button that reports the staged tiles in, as the real map does.
-	// Any other props are accepted + ignored.
+	// It renders the map's extra controls (the layers control), as the real
+	// control group does. Any other props are accepted + ignored.
+	import type { Snippet } from 'svelte';
 	import type { PaintFrame } from '#lib/analysis/resultsController.svelte.js';
 
 	let {
@@ -13,7 +15,9 @@
 		staged = null,
 		onTilesReady,
 		regionLoading = false,
-		visible = true
+		visible = true,
+		layerOpacity = 1,
+		controls
 	}: {
 		pending?: boolean;
 		metricLabel?: string;
@@ -23,6 +27,8 @@
 		onTilesReady?: (url: string) => void;
 		regionLoading?: boolean;
 		visible?: boolean;
+		layerOpacity?: number;
+		controls?: Snippet;
 	} = $props();
 </script>
 
@@ -36,7 +42,9 @@
 	data-region-loading={regionLoading ? 'true' : 'false'}
 	data-staged-url={staged?.rasterUrl ?? ''}
 	data-visible={visible ? 'true' : 'false'}
+	data-opacity={layerOpacity}
 >
+	{@render controls?.()}
 	<button type="button" onclick={() => staged?.rasterUrl && onTilesReady?.(staged.rasterUrl)}>
 		staged tiles loaded
 	</button>

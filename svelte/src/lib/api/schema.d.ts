@@ -890,7 +890,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List Project Workflow Runs
+         * @description The project's workflows, newest first, each as its summary poll shows it.
+         *
+         *     Task counts per phase, no task rows: a client opens one run's rows through
+         *     ``GET /workflow-runs/{id}``, the same as for the current run.
+         */
+        get: operations["list_project_workflow_runs"];
         put?: never;
         /**
          * Create Workflow Run
@@ -6209,6 +6216,14 @@ export interface components {
             termination_reason: string | null;
         };
         /**
+         * WorkflowRunListResponse
+         * @description A project's run history, newest first.
+         */
+        WorkflowRunListResponse: {
+            /** Items */
+            items: components["schemas"]["WorkflowStateResponse"][];
+        };
+        /**
          * WorkflowStateResponse
          * @description What a client polls while a workflow runs.
          *
@@ -7825,6 +7840,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowStateResponse"] | null;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    list_project_workflow_runs: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRunListResponse"];
                 };
             };
             400: components["responses"]["BadRequest"];

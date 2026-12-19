@@ -308,6 +308,12 @@ class WorkflowRepository(Protocol):
         self, project_id: str, scenario_key: str
     ) -> WorkflowRunRow | None: ...
 
+    def list_workflows(
+        self, project_id: str, scenario_key: str, *, limit: int
+    ) -> list[WorkflowRunRow]:
+        """A project's workflows, newest first: the run history."""
+        ...
+
     def list_actor_activity(self) -> list[ActorActivity]:
         """Runs started and last start time, per actor, for the whole plane.
 
