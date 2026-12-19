@@ -73,6 +73,7 @@
 		summary,
 		phases,
 		onClose,
+		embedded = false,
 		children
 	}: {
 		open: boolean;
@@ -80,6 +81,9 @@
 		summary: string;
 		phases: ReadonlyArray<WorkflowPhaseView>;
 		onClose: () => void;
+		/** Only the phase rows: no panel chrome, no header, filling its parent. The
+		 *  run log hosts it. */
+		embedded?: boolean;
 		/** Rendered above the phase list. The caller owns whatever needs project
 		 *  context — failure diagnostics, say — so this component stays
 		 *  presentational and never learns about projects or run ids. */
@@ -108,7 +112,7 @@
 	});
 
 	function handleKeydown(event: KeyboardEvent) {
-		if (open && event.key === 'Escape') onClose();
+		if (open && !embedded && event.key === 'Escape') onClose();
 	}
 </script>
 
@@ -116,28 +120,32 @@
 
 {#if open}
 	<aside
-		id="workflow-inspector"
-		class="bg-card text-card-foreground absolute inset-0 z-30 flex min-h-0 flex-col border-l sm:static sm:w-96 sm:shrink-0"
+		id={embedded ? undefined : 'workflow-inspector'}
+		class={embedded
+			? 'flex min-h-0 flex-1 flex-col'
+			: 'bg-card text-card-foreground absolute inset-0 z-30 flex min-h-0 flex-col border-l sm:static sm:w-96 sm:shrink-0'}
 		aria-label={`${title} details`}
-		data-testid="workflow-inspector"
+		data-testid={embedded ? 'workflow-inspector-embedded' : 'workflow-inspector'}
 	>
-		<header class="flex shrink-0 items-start justify-between gap-4 border-b px-4 py-3">
-			<div class="min-w-0">
-				<h2 class="text-base font-semibold">{title}</h2>
-				<!-- Wraps rather than truncates, so a long summary is never cut mid-word. -->
-				<p class="text-muted-foreground mt-0.5 text-sm">
-					{summary}.
-				</p>
-			</div>
-			<button
-				type="button"
-				class={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }))}
-				aria-label="Close workflow details"
-				onclick={onClose}
-			>
-				<X class="size-4" />
-			</button>
-		</header>
+		{#if !embedded}
+			<header class="flex shrink-0 items-start justify-between gap-4 border-b px-4 py-3">
+				<div class="min-w-0">
+					<h2 class="text-base font-semibold">{title}</h2>
+					<!-- Wraps rather than truncates, so a long summary is never cut mid-word. -->
+					<p class="text-muted-foreground mt-0.5 text-sm">
+						{summary}.
+					</p>
+				</div>
+				<button
+					type="button"
+					class={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }))}
+					aria-label="Close workflow details"
+					onclick={onClose}
+				>
+					<X class="size-4" />
+				</button>
+			</header>
+		{/if}
 
 		<div class="min-h-0 flex-1 overflow-y-auto p-3">
 			{#if children}

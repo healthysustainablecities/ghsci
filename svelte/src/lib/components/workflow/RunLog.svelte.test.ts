@@ -1,0 +1,114 @@
+import { render } from 'vitest-browser-svelte';
+import { beforeEach, expect, test, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+
+import type { HistoryRun } from '#lib/api/runHistory.js';
+import type { WorkflowPhaseView } from './model';
+import RunLog from './RunLog.svelte';
+
+beforeEach(() => page.viewport(1280, 800));
+
+function phases(statuses: [string, string, string]): WorkflowPhaseView[] {
+	const keys = ['data_preparation', 'indicator_computation', 'report_generation'];
+	const labels = ['Prepare data', 'Compute indicators', 'Generate report'];
+	return keys.map((key, i) => ({
+		key,
+		label: labels[i],
+		status: statuses[i],
+		tasks: [{ key: `${key}-t`, label: `${labels[i]} step`, status: statuses[i] }]
+	}));
+}
+const run = (id: string, status: string, scope = 'required'): HistoryRun => ({
+	workflow_run_id: id,
+	status,
+	scope,
+	target_phase: 'report_generation',
+	phases: [
+		{
+			phase_key: 'data_preparation',
+			started_at: '2026-12-10T10:00:00Z',
+			completed_at: '2026-12-10T10:12:00Z'
+		}
+	] as HistoryRun['phases']
+});
+const ALL_OK = phases(['succeeded', 'succeeded', 'succeeded']);
+const base = { summary: 'Update', onClose: () => {}, currentRunId: 'now' };
+
+test('opens on the failed phase', async () => {
+	render(RunLog, { ...base, phases: phases(['succeeded', 'failed', 'cancelled']) });
+	await expect.element(page.getByText('Compute indicators step')).toBeVisible();
+	await expect.element(page.getByText('Prepare data step')).not.toBeInTheDocument();
+});
+
+test('else the running one', async () => {
+	render(RunLog, { ...base, phases: phases(['succeeded', 'running', 'pending']) });
+	await expect.element(page.getByText('Compute indicators step')).toBeVisible();
+});
+
+test('else the last', async () => {
+	render(RunLog, { ...base, phases: ALL_OK });
+	await expect.element(page.getByText('Generate report step')).toBeVisible();
+});
+
+test('picking a phase shows its steps', async () => {
+	render(RunLog, { ...base, phases: ALL_OK });
+	await page.getByRole('button', { name: /Prepare data/ }).click();
+	await expect.element(page.getByText('Prepare data step')).toBeVisible();
+});
+
+test('earlier runs: excludes the current, shows result, kind, duration; picking selects', async () => {
+	const onSelectRun = vi.fn();
+	render(RunLog, {
+		...base,
+		phases: ALL_OK,
+		history: [run('now', 'succeeded'), run('a', 'failed', 'phase_only'), run('b', 'cancelled')],
+		onSelectRun
+	});
+	await expect.element(page.getByRole('button', { name: 'Earlier runs (2)' })).toBeVisible();
+	await expect.element(page.getByText('Failed · One phase · 12m')).toBeVisible();
+	await expect.element(page.getByText('Cancelled · Update · 12m')).toBeVisible();
+	await page.getByRole('button', { name: /Failed · One phase/ }).click();
+	expect(onSelectRun).toHaveBeenCalledWith('a');
+});
+
+test('Back to latest clears the selection', async () => {
+	const onSelectRun = vi.fn();
+	render(RunLog, {
+		...base,
+		phases: ALL_OK,
+		history: [run('a', 'failed')],
+		selectedRunId: 'a',
+		onSelectRun
+	});
+	await page.getByRole('button', { name: 'Back to latest' }).click();
+	expect(onSelectRun).toHaveBeenCalledWith(null);
+});
+
+test('null history says the server has none', async () => {
+	render(RunLog, { ...base, phases: ALL_OK, history: null });
+	await expect.element(page.getByText('No run history on this server')).toBeVisible();
+});
+
+test('phone: earlier runs fold behind a toggle', async () => {
+	await page.viewport(375, 800);
+	render(RunLog, { ...base, phases: ALL_OK, history: [run('a', 'failed')] });
+	const toggle = page.getByRole('button', { name: 'Earlier runs (1)' });
+	// The test page loads no stylesheet, so the fold is asserted by its class.
+	const fold = () =>
+		page
+			.getByText(/Failed · Update/)
+			.element()
+			.closest('div');
+	await expect.element(toggle).toHaveAttribute('aria-expanded', 'false');
+	expect(fold()?.className).toContain('max-sm:hidden');
+	await toggle.click();
+	await expect.element(toggle).toHaveAttribute('aria-expanded', 'true');
+	expect(fold()?.className).not.toContain('max-sm:hidden');
+});
+
+test('Escape closes', async () => {
+	const onClose = vi.fn();
+	render(RunLog, { ...base, onClose, phases: ALL_OK });
+	await userEvent.keyboard('{Escape}');
+	expect(onClose).toHaveBeenCalled();
+});
