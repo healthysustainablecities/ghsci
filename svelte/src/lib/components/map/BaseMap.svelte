@@ -325,6 +325,7 @@
 										{m.map_view()}
 									</DropdownMenu.GroupHeading>
 									<DropdownMenu.RadioGroup
+										aria-label={m.map_view()}
 										value={chosenView}
 										onValueChange={(v) => (chosenView = v as MapView)}
 									>
@@ -342,7 +343,11 @@
 									<DropdownMenu.GroupHeading class="text-muted-foreground px-2 py-1 text-xs">
 										{m.map_basemap()}
 									</DropdownMenu.GroupHeading>
-									<DropdownMenu.RadioGroup value={activeStyle} onValueChange={chooseStyle}>
+									<DropdownMenu.RadioGroup
+										aria-label={m.map_basemap()}
+										value={activeStyle}
+										onValueChange={chooseStyle}
+									>
 										{#each OPENFREEMAP_STYLES as option (option.id)}
 											{@render radio(option.url, option.label)}
 										{/each}

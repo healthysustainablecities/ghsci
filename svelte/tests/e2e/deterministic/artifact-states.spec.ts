@@ -805,7 +805,7 @@ test('a click pins the card: it stays when the pointer leaves, and Escape or Clo
 test('hover survives a basemap switch', async ({ page }) => {
 	const at = await openGrid(page);
 
-	const trigger = page.getByRole('button', { name: 'Change basemap style' });
+	const trigger = page.getByRole('button', { name: 'Map display' });
 	await trigger.click();
 	await page.getByRole('menuitemradio', { name: 'Bright' }).click();
 	await trigger.click();
@@ -948,27 +948,32 @@ test('the report downloads from the Overview city summary', async ({ page }) => 
 test('the basemap menu is a keyboard menu of radio items', async ({ page }) => {
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-	const trigger = page.getByRole('button', { name: 'Change basemap style' });
+	const trigger = page.getByRole('button', { name: 'Map display' });
 
 	await trigger.focus();
 	await page.keyboard.press('Enter');
 	const menu = page.getByRole('menu');
-	await expect(menu).toMatchAriaSnapshot(`
-		- menu:
-		  - group "Basemap style":
-		    - menuitemradio "Dark" [checked=false]
-		    - menuitemradio "Positron" [checked]
-		    - menuitemradio "Bright" [checked=false]
-		    - menuitemradio "Liberty" [checked=false]
-		    - menuitemradio "Fiord" [checked=false]
-	`);
+	// Two named groups: the view, then the basemap.
+	await expect(menu.getByRole('group', { name: 'View', exact: true }).first()).toBeVisible();
+	await expect(menu.getByRole('group', { name: 'Basemap', exact: true }).first()).toBeVisible();
+	await expect(menu.getByRole('menuitemradio')).toHaveText([
+		'2D',
+		'Tilted',
+		'3D buildings',
+		'Dark',
+		'Positron',
+		'Bright',
+		'Liberty',
+		'Fiord'
+	]);
+	await expect(page.getByRole('menuitemradio', { name: 'Positron' })).toBeChecked();
 	// The open menu is a state the end-of-test audit never sees.
 	await expectNoViolations(page, 'basemap menu open');
 
-	// Focus enters on the first style; two steps down is Bright.
-	await expect(page.getByRole('menuitemradio', { name: 'Dark' })).toBeFocused();
+	// Focus enters on the first view; five steps down is Bright.
+	await expect(page.getByRole('menuitemradio', { name: '2D' })).toBeFocused();
 	await page.keyboard.press('ArrowDown');
-	await page.keyboard.press('ArrowDown');
+	for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('Enter');
 	await expect(menu).toHaveCount(0);
 	await expect(trigger).toBeFocused();
@@ -1274,7 +1279,7 @@ test('a satellite layer is drawn from its values, keyed, read and covered', asyn
 	// another basemap keeps the layer: the map takes the new style, and the pixel
 	// is still read
 	const idles = await mapIdles(page);
-	const basemap = page.getByRole('button', { name: 'Change basemap style' });
+	const basemap = page.getByRole('button', { name: 'Map display' });
 	await basemap.click();
 	await page.getByRole('menuitemradio', { name: 'Bright' }).click();
 	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);

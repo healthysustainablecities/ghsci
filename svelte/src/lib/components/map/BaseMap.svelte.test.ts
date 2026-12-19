@@ -42,6 +42,13 @@ test('the menu offers the three views and the basemap', async () => {
 	await expect.element(page.getByRole('menuitemradio', { name: 'Tilted' })).toBeVisible();
 	await expect.element(page.getByRole('menuitemradio', { name: '3D buildings' })).toBeVisible();
 	await expect.element(page.getByRole('menuitemradio', { name: 'Dark' })).toBeVisible();
+	// Each radio group is named, for a screen reader entering it.
+	await expect
+		.element(page.getByRole('group', { name: 'View', exact: true }).first())
+		.toBeVisible();
+	await expect
+		.element(page.getByRole('group', { name: 'Basemap', exact: true }).first())
+		.toBeVisible();
 });
 
 test('choosing Tilted tilts the map', async () => {
