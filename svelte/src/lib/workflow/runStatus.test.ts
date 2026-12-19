@@ -250,3 +250,94 @@ describe('run rules shared by the Analysis controller and the global source', ()
 		expect(runAffected(undefined)).toBe('');
 	});
 });
+
+// Ported from the deleted WorkflowStatusBar: what the summary's phase rows and
+// the chip say, now that both read this one function.
+describe('phase words, durations and the running run (from the old status bar)', () => {
+	const cell = (over: Partial<WorkflowPhaseView>) =>
+		runStatus(input({ phases: phases(over) })).track[1];
+
+	test('a settled phase reports its output, not its run', () => {
+		expect(cell({}).status).toBe('Up to date');
+		expect(cell({ freshness: 'stale' }).status).toBe('Out of date');
+	});
+
+	test('a stopped run outranks the freshness verdict', () => {
+		expect(cell({ status: 'failed', freshness: 'current' }).status).toBe('Stopped');
+	});
+
+	test('a settled phase reports how long it took', () => {
+		expect(
+			cell({ startedAt: '2026-08-04T10:00:00+00:00', completedAt: '2026-08-04T10:04:32+00:00' })
+				.meta
+		).toBe('4m 32s');
+	});
+
+	test('a phase with no server start instant shows no timer', () => {
+		expect(cell({}).meta).not.toMatch(/\d+s$/);
+	});
+
+	// London, 9 min 41 s into the run of 16 Oct 2026.
+	const START = NOW - 581_000;
+	const london: WorkflowPhaseView[] = [
+		{
+			key: 'data_preparation',
+			label: 'Prepare data',
+			status: 'succeeded',
+			freshness: 'current',
+			startedAt: new Date(START + 1_000).toISOString(),
+			completedAt: new Date(START + 444_000).toISOString(),
+			inRun: true
+		},
+		{
+			key: 'indicator_computation',
+			label: 'Compute indicators',
+			status: 'running',
+			freshness: 'stale',
+			stepsTotal: 58,
+			stepsDone: 11,
+			startedAt: new Date(START + 447_000).toISOString(),
+			inRun: true
+		},
+		{
+			key: 'report_generation',
+			label: 'Generate report',
+			status: 'blocked',
+			freshness: 'stale',
+			inRun: true
+		}
+	];
+
+	test('the line, the percent and the count are one number, and no time is predicted', () => {
+		const status = runStatus(input({ phases: london, running: true, action: CANCEL }));
+		// (1 + 11/58 + 0) ÷ 3: the phases are equal shares.
+		expect(status.percent).toBe(40);
+		expect(status.detail).toBe('11 of 58 done');
+		expect(JSON.stringify(status)).not.toMatch(/left|finishing|estimate/i);
+	});
+
+	test('once its steps are done a phase says it is publishing, short of full', () => {
+		const done = london
+			.slice(0, 2)
+			.map((phase) => (phase.status === 'running' ? { ...phase, stepsDone: 58 } : phase));
+		const status = runStatus(input({ phases: done, running: true, action: CANCEL }));
+		expect(status.detail).toBe('Publishing results');
+		expect(status.percent).toBe(99);
+	});
+
+	test('a run being cancelled says so', () => {
+		const cancelling = london.map((phase) =>
+			phase.status === 'running' ? { ...phase, status: 'cancelling' } : phase
+		);
+		const status = runStatus(
+			input({
+				phases: cancelling,
+				running: true,
+				action: { label: 'Cancelling…', kind: 'cancel', disabled: true }
+			})
+		);
+		expect(status.headline).toBe('Cancelling the run');
+		expect(status.announce).toBe('Cancelling the run');
+		expect(status.ask).toMatchObject({ disabled: true });
+	});
+});

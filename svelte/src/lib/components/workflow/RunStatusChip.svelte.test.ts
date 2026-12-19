@@ -276,3 +276,11 @@ test('old step errors on an out-of-date run show the update line, not the red bo
 	await expect.element(dialog.getByText('Settings changed.')).toBeInTheDocument();
 	expect(dialog.getByText('Old error').query()).toBeNull();
 });
+
+// Ported from the deleted WorkflowStatusBar: a run that ended before this chip
+// saw it running (a project switch, a reload) is not celebrated.
+test('the end of a run this chip did not watch is not announced', async () => {
+	const screen = await render(RunChipHarness, { source: source(STATES.ready) });
+	await expect.element(chipButton(screen)).toBeInTheDocument();
+	expect(screen.getByRole('status').element().textContent).toBe('');
+});

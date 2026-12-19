@@ -11,17 +11,17 @@ import {
 // the app. The component tier stubs the map and never produces real CSS, so it is
 // structurally blind to all of them.
 //
-// STILL MISSING, and known: driving the rail's controls — toggling a layer to
+// STILL MISSING, and known: driving the side panel's controls — toggling a layer to
 // prove the result and input surfaces coexist, clicking a catalog row to prove
 // the readout follows the selection. Both were written and neither runs green.
-// The workspace polls run state, so the rail re-renders on a timer and
+// The workspace polls run state, so the panel re-renders on a timer and
 // Playwright's actionability check never settles; `force` gets the click through
 // but the assertions then read stale state. The fix is a test seam that exposes
 // selection without depending on a quiet DOM — not more waiting. Left out rather
 // than committed red.
 
 // `driver-active-element` is NOT a reliable "the current step is here" marker:
-// the steps that wait for the rail to re-render take a code path that never
+// the steps that wait for the page to re-render take a code path that never
 // clears it from the previous target, so two elements can carry it indefinitely.
 // The step's own progress counter is the honest signal, and it is also the one
 // that catches a step being SKIPPED — which is the defect class this guards.
@@ -38,28 +38,18 @@ test.describe('Analysis workspace', () => {
 		await page.goto(`/projects/${project.id}/analysis`);
 		await waitForMapReady(page);
 
-		const rail = page.getByRole('complementary', { name: 'Analysis panel' });
-		const palette = page.getByRole('toolbar', { name: 'Analysis tools' });
-		const railBox = await rail.boundingBox();
-		const paletteBox = await palette.boundingBox();
+		const side = page.getByRole('complementary', { name: 'Indicators' });
+		const sideBox = await side.boundingBox();
 		const mapBox = await page.locator('.maplibregl-map').boundingBox();
-		expect(railBox, 'the analysis rail should be laid out').not.toBeNull();
-		expect(paletteBox, 'the tool palette should be laid out').not.toBeNull();
+		expect(sideBox, 'the side panel should be laid out').not.toBeNull();
 		expect(mapBox, 'the map should be laid out').not.toBeNull();
 
-		// The rail is now TWO fixed columns — a `sm:w-12` tool palette beside a
-		// `sm:w-80` panel — so its total is ~369px, not the single 320px column this
-		// test was written against. Both parts are asserted rather than one looser
-		// bound: the defect is a width utility going missing, and then the offending
-		// column is sized by its content (~30 indicator names). A single "≤ 380"
-		// would still pass if the palette collapsed and the panel doubled.
-		expect(paletteBox!.width, 'the tool palette is a fixed narrow strip').toBeLessThanOrEqual(60);
-		expect(
-			railBox!.width - paletteBox!.width,
-			'the panel column is a fixed 320px, not sized by its content'
-		).toBeLessThanOrEqual(330);
-		// The map takes the rest — the whole point of folding the right column in.
-		expect(mapBox!.width).toBeGreaterThan(railBox!.width * 2);
+		// The side panel is one fixed `w-72` (288px) column. The defect is a width
+		// utility going missing, and then the column is sized by its content
+		// (~30 indicator names).
+		expect(sideBox!.width, 'the side panel is a fixed 288px').toBeLessThanOrEqual(300);
+		// The map takes the rest.
+		expect(mapBox!.width).toBeGreaterThan(sideBox!.width * 2);
 	});
 
 	test('opening the workspace starts no work', async ({ page, project }) => {
@@ -119,13 +109,13 @@ test.describe('Analysis workspace', () => {
 		expect(errors.filter((error) => /Source "region" already exists/i.test(error))).toEqual([]);
 	});
 
-	test('every rail tool is reachable without scrolling', async ({ page, project }) => {
-		// The tool palette shows one contextual panel at a time, so no tool can be
-		// pushed below a stack of expanded fixed sections.
+	test('the layers and downloads are reachable without scrolling', async ({ page, project }) => {
+		// The layers control sits in the map's control group and Downloads at the
+		// foot of the side panel, below the list's own scroll.
 		await page.goto(`/projects/${project.id}/analysis`);
 		await waitForMapReady(page);
 
-		for (const name of ['Indicators', 'Input layers', 'Download']) {
+		for (const name of ['Input layers', 'Downloads']) {
 			await expect(page.getByRole('button', { name })).toBeInViewport();
 		}
 	});
@@ -226,8 +216,9 @@ test.describe('Analysis workspace', () => {
 			return (await r.json()).overall_status as string;
 		}, project.id);
 
+		// Up to date, the chip offers no action of its own: nothing to be dead.
+		if (state === 'current') return;
 		const expected: Record<string, RegExp> = {
-			current: /^Re-run workflow$/,
 			stale: /^Update analysis$/,
 			missing: /^Run analysis$/,
 			failed: /^Run again$/
@@ -243,7 +234,7 @@ test.describe('Analysis workspace', () => {
 	test('the page tour highlights a real element at every step', async ({ page, project }) => {
 		// THE regression this tier exists for here. The tour's third step targeted
 		// `[data-tour="analysis-run"]`, and the run control moved into the workflow
-		// bar and took that anchor with it. The tour's own "skip what is missing"
+		// bar and took that anchor with it (it now sits on the top bar's run chip). The tour's own "skip what is missing"
 		// filter then turned a broken step into an invisible one: it advertised
 		// three steps and silently walked two, for a day, past svelte-check, eslint,
 		// the build and the whole component suite. Nothing that stubs the DOM can
@@ -271,7 +262,7 @@ test.describe('Analysis workspace', () => {
 		for (let step = 1; step <= total; step++) {
 			// Wait on the tour's OWN idea of where it is, rather than counting clicks.
 			// Steps transition through a requestAnimationFrame and two of them wait on
-			// the rail re-rendering, so a blind click loop outruns the popover and
+			// the page re-rendering, so a blind click loop outruns the popover and
 			// lands on a button that has already been re-rendered underneath it.
 			await expect(page.locator('.driver-popover-progress-text')).toHaveText(`${step} of ${total}`);
 
@@ -295,14 +286,8 @@ test.describe('Analysis workspace', () => {
 				/driver-no-interaction/
 			);
 
-			// The Input layers step drives the rail through `analysisPanels.reveal`.
-			// If that id ever stops matching the registry the rail silently stays on
-			// whichever panel was already open, and the copy describes the wrong one.
 			const title = await popover.locator('.driver-popover-title').textContent();
 			titles.push(title ?? '');
-			if (title?.match(/input layers/i)) {
-				await expect(page.getByRole('region', { name: 'Input layers' })).toBeVisible();
-			}
 
 			await page.locator('.driver-popover-next-btn').click();
 		}
@@ -319,17 +304,13 @@ test.describe('Analysis workspace', () => {
 		await expect(page.locator('.driver-overlay')).toHaveCount(0);
 	});
 
-	test('the tour starts no work and hands the rail back as it found it', async ({
+	test('the tour starts no work and leaves the side panel as it found it', async ({
 		page,
 		project
 	}) => {
-		// The tour drives the rail — it opens panels to explain them, via the same
-		// `analysisPanels.reveal` a click on a tool icon uses, which PERSISTS. So an
-		// explanation of the Input layers panel would quietly become the user's new
-		// default panel, on a workspace they had left showing something else.
-		//
+		// The tour only points at things: it opens no panel and starts no run.
 		// Escape rather than walking to Done: abandoning a tour halfway is the case
-		// where forgetting to restore is easiest, and Done is already covered above.
+		// where a stray side effect is easiest to miss.
 		const mutations: string[] = [];
 		await page.route('**/api/v1/**', async (route, request) => {
 			if (request.method() !== 'GET') mutations.push(`${request.method()} ${request.url()}`);
@@ -340,17 +321,15 @@ test.describe('Analysis workspace', () => {
 		await page.goto(`/projects/${project.id}/analysis`);
 		await waitForMapReady(page);
 
-		// Put the rail somewhere non-default first, so "restored" means something
-		// more than "happens to match the defaults".
-		await page.getByRole('button', { name: 'Download' }).click();
-		await expect(page.getByRole('region', { name: 'Download' })).toBeVisible();
-		const railBefore = await page.evaluate(() => localStorage.getItem('ghsci_analysis_panels'));
+		// Put the side panel somewhere non-default first.
+		const side = page.getByRole('complementary', { name: 'Indicators' });
+		await side.getByRole('button', { name: 'Downloads' }).click();
+		await expect(side.getByRole('heading', { name: 'Downloads' })).toBeVisible();
 
 		await page.getByRole('button', { name: 'Help' }).click();
 		await page.getByRole('menuitem', { name: /tour/i }).click();
 		await expect(page.locator('.driver-popover')).toBeVisible();
 
-		// Far enough in to have driven the rail onto a different panel.
 		await page.locator('.driver-popover-next-btn').click();
 		await page.locator('.driver-popover-next-btn').click();
 		await expect(page.locator('.driver-popover-progress-text')).toHaveText(/^3 of /);
@@ -359,37 +338,38 @@ test.describe('Analysis workspace', () => {
 		await expect(page.locator('.driver-popover')).toHaveCount(0);
 		await expect(page.locator('.driver-overlay')).toHaveCount(0);
 
-		await expect
-			.poll(() => page.evaluate(() => localStorage.getItem('ghsci_analysis_panels')))
-			.toBe(railBefore);
-		await expect(page.getByRole('region', { name: 'Download' })).toBeVisible();
+		await expect(side.getByRole('heading', { name: 'Downloads' })).toBeVisible();
 
 		const runs = mutations.filter((m) => /\/(apply|analysis\/run|indicators\/run)/.test(m));
 		expect(runs, 'a tour must never launch a run').toEqual([]);
 	});
 
-	test('the workflow inspector closes from both of its buttons', async ({ page, project }) => {
+	test('the run log closes from its button and from Escape', async ({ page, project }) => {
 		// Regression, and it survived one wrong fix: closing wrote the panel-less URL
 		// with shallow routing's `replaceState`, which updates the address bar and
 		// `page.state` but NOT `page.url` — the value the open/closed derivation reads.
-		// The bar said the panel was gone and the panel stayed put, so Hide details,
-		// the ✕ and Escape (one handler between them) all read as dead. Only a real
+		// The bar said the panel was gone and the panel stayed put, so every way of
+		// closing it read as dead. Only a real
 		// browser shows it: the component tier stubs `$app/navigation` and its
 		// `page.url` is a stand-in that no navigation drives.
-		const inspector = page.getByTestId('workflow-inspector');
+		const log = page.getByRole('region', { name: 'Run log' });
 
 		// A DEEP-LINKED panel — what the project overview's "Inspect the failure"
 		// link opens. No history entry of our own, so closing cannot lean on Back.
 		await page.goto(`/projects/${project.id}/analysis?panel=workflow`);
-		await expect(inspector).toBeVisible();
-		await page.getByRole('button', { name: 'Close workflow details' }).click();
-		await expect(inspector).toBeHidden();
+		await expect(log).toBeVisible();
+		await log.getByRole('button', { name: 'Map' }).click();
+		await expect(log).toBeHidden();
 		await expect(page).toHaveURL(/analysis(?!.*panel=workflow)/);
 
-		// And a LOCALLY opened one, closed from the bar that opened it.
-		await page.getByRole('button', { name: 'Details' }).click();
-		await expect(inspector).toBeVisible();
-		await page.getByRole('button', { name: 'Hide details' }).click();
-		await expect(inspector).toBeHidden();
+		// And a LOCALLY opened one: the chip's summary opens it, Escape closes it.
+		await page.getByRole('button', { name: /Show run status/ }).click();
+		await page
+			.getByRole('dialog', { name: 'Run status' })
+			.getByRole('button', { name: 'Log' })
+			.click();
+		await expect(log).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(log).toBeHidden();
 	});
 });

@@ -14,6 +14,9 @@
 // a project that has never run should not merely be the results tour with holes
 // in it — it is a different story, so it is a different list.
 //
+// Every anchor is on screen without opening anything: the side panel is fixed,
+// and the layers step points at the map's layers control, not at its popover.
+//
 // R2 — READINESS IS READ FROM THE DOM. `HelpMenu` lives in the top bar and has
 // no access to the page's queries, and threading that state up would couple a
 // global menu to one route's internals. The legend renders only inside
@@ -26,35 +29,17 @@
 
 import type { Config, DriveStep } from 'driver.js';
 import * as m from '#lib/paraglide/messages.js';
-import { analysisPanels } from '#lib/stores/analysisPanels.svelte.js';
 import { onboardingStore } from '#lib/stores/onboarding.svelte.js';
 import { TOUR_ANCHORS, TOUR_RESULTS_ATTR, anchor, type TourAnchor } from './tourAnchors';
-
-/** Panel ids from `lib/analysis/panels.ts`. Steps that need a panel open name it
- *  here; the rail is driven to that tool before the step highlights. */
-const INDICATORS_PANEL = 'indicators';
-const LAYERS_PANEL = 'layers';
 
 type StepSpec = {
 	at: TourAnchor;
 	title: string;
 	body: string;
-	/** Expand the rail on this tool before highlighting. */
-	reveal?: string;
 };
 
-/** `reveal()` is a rune write, so the panel lands a microtask later and driver
- *  would otherwise measure an element that does not exist yet. */
-const PANEL_RENDER_MS = 300;
-
-function toDriveStep({ at, title, body, reveal }: StepSpec): DriveStep {
-	const wait = reveal ? PANEL_RENDER_MS : 0;
-	return {
-		element: anchor(at),
-		popover: { title, description: body },
-		...(reveal ? { onHighlightStarted: () => analysisPanels.reveal(reveal) } : {}),
-		...(wait ? { waitForElement: wait } : {})
-	};
+function toDriveStep({ at, title, body }: StepSpec): DriveStep {
+	return { element: anchor(at), popover: { title, description: body } };
 }
 
 /** The project has results on screen: how to read them. */
@@ -67,26 +52,15 @@ function readingSteps(): StepSpec[] {
 		// exists to have removed. It sits inside the map anchor, so it is already
 		// lit up by this step.
 		{ at: TOUR_ANCHORS.map, title: m.tour_map_title(), body: m.tour_map_body() },
-		{
-			at: TOUR_ANCHORS.indicator,
-			title: m.tour_indicator_title(),
-			body: m.tour_indicator_body(),
-			reveal: INDICATORS_PANEL
-		},
-		{
-			at: TOUR_ANCHORS.panel,
-			title: m.tour_layers_title(),
-			body: m.tour_layers_body(),
-			reveal: LAYERS_PANEL
-		},
-		{ at: TOUR_ANCHORS.workflow, title: m.tour_workflow_title(), body: m.tour_workflow_body() }
+		{ at: TOUR_ANCHORS.indicator, title: m.tour_indicator_title(), body: m.tour_indicator_body() },
+		{ at: TOUR_ANCHORS.layers, title: m.tour_layers_title(), body: m.tour_layers_body() },
+		{ at: TOUR_ANCHORS.run, title: m.tour_workflow_title(), body: m.tour_workflow_body() }
 	];
 }
 
 /** Nothing has been computed yet: what has to happen before there is a map. */
 function gettingThereSteps(): StepSpec[] {
 	return [
-		{ at: TOUR_ANCHORS.workflow, title: m.tour_phases_title(), body: m.tour_phases_body() },
 		{ at: TOUR_ANCHORS.run, title: m.tour_run_title(), body: m.tour_run_body() },
 		{ at: TOUR_ANCHORS.rail, title: m.tour_pending_title(), body: m.tour_pending_body() }
 	];
@@ -132,23 +106,16 @@ export async function startAnalysisTour(): Promise<(() => void) | null> {
 	]);
 	await import('./tour.css');
 
-	// Restore the workspace exactly as we found it: a tour must not silently
-	// rearrange someone's panels on its way out.
-	const railBefore = analysisPanels.railOpen;
-	const panelBefore = analysisPanels.activePanelId;
-
 	const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
 	let finished = false;
 
-	/** Hand the workspace back. Idempotent, because it is reachable from driver's
+	/** Mark the tour seen. Idempotent, because it is reachable from driver's
 	 *  own close paths AND from the `stop` the caller holds. */
 	function finish(): void {
 		if (finished) return;
 		finished = true;
 		active = null;
-		analysisPanels.setRailOpen(railBefore);
-		analysisPanels.setActivePanel(panelBefore);
 		onboardingStore.analysisTourSeen = true;
 	}
 
@@ -181,7 +148,7 @@ export async function startAnalysisTour(): Promise<(() => void) | null> {
 		// driver 1.8 it fires only `if (__activeElement && __activeStep)` — internal
 		// state that is populated during a highlight TRANSITION. Close the tour the
 		// ordinary way, from a step that is sitting still, and it never runs. Both
-		// the panel restore below and the seen flag were silently skipped.
+		// the seen flag below was silently skipped.
 		//
 		// `onDestroyStarted` always fires. It is driver's confirm gate, so it also
 		// CANCELS the teardown — calling `destroy()` from inside re-enters with the
@@ -197,7 +164,7 @@ export async function startAnalysisTour(): Promise<(() => void) | null> {
 	d.drive();
 
 	// The caller's teardown (a route change) goes through `destroy()` directly,
-	// which bypasses the gate above — so it restores here rather than relying on
+	// which bypasses the gate above — so it finishes here rather than relying on
 	// a hook it has deliberately skipped.
 	return () => {
 		finish();

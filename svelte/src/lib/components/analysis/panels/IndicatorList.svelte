@@ -31,6 +31,7 @@
 	itemKey={(metric) => metric.key}
 	keywords={(metric) => [metric.label, metric.summary]}
 	onSelect={(metric) => workspace.selectFamily(metric.key)}
+	checked={(metric) => !muted && metric.key === workspace.selectedFamilyKey}
 >
 	{#snippet row(metric)}
 		{@const selected = metric.key === workspace.selectedFamilyKey && !muted}

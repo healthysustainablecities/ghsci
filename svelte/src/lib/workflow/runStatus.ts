@@ -103,10 +103,8 @@ export function runStatus({
 					startedAt: phase.startedAt,
 					completedAt: phase.completedAt,
 					stepsTotal: phase.stepsTotal,
-					stepsDone: phase.stepsDone,
-					stepLabel: phase.tasks?.find((task) => task.status === 'running')?.label
+					stepsDone: phase.stepsDone
 				})),
-				now,
 				{
 					cancelling:
 						phases.some((phase) => phase.status === 'cancelling') ||

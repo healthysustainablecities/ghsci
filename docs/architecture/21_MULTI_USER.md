@@ -899,14 +899,13 @@ Recorded in `docs/adr/0005-single-worker-api-retained.md`.
 | `vitest-setup-client.ts` | its comment documenting the import-time `hydrate()` goes stale |
 | `svelte/tests/e2e/fixtures.ts:17,25` | calls the API with bare `fetch`, no credentials — starts 401ing at phase 2, not phase 3 |
 
-**`resetAllClientState()` must clear six localStorage keys, five in-memory singletons, and the query cache** — every one leaks across users on a shared browser today:
+**`resetAllClientState()` must clear five localStorage keys, four in-memory singletons, and the query cache** — every one leaks across users on a shared browser today:
 
 | Key | Store | Source |
 |---|---|---|
 | `ghsci_current_project_id`, `ghsci_current_project` | `projectStore` | `stores/project/persistence.ts:11-12`, singleton `project.svelte.ts:470` |
 | `ghsci_map_prefs` | `prefsStore` | `preferences.svelte.ts:21`, singleton `:121` |
 | `ghsci_onboarding` | `onboardingStore` | `onboarding.svelte.ts:13`, singleton `:64` |
-| `ghsci_analysis_panels` | `analysisPanels` | `analysisPanels.svelte.ts:10`, singleton `:70` |
 | `ghsci_explore_layers_v2` | module-level | `exploreLayerVisibility.ts:14` |
 | — | `workflowActivity` (in-memory) | `lib/workflow/activity.svelte.ts:25` |
 

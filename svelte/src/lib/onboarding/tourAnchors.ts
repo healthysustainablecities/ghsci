@@ -7,23 +7,21 @@
 //
 // Deliberately NOT `data-testid`: a test rename must not be able to break the
 // tour, and vice versa. A step whose anchor was deleted is what shipped before
-// (the run control moved into the workflow bar and took `analysis-run` with it,
-// silently reducing a 3-step tour to 2), so the names live in one place and the
+// (the run control once moved and took `analysis-run` with it, silently
+// reducing a 3-step tour to 2), so the names live in one place and the
 // e2e walkthrough asserts each one still resolves.
 
 export const TOUR_ANCHORS = {
-	/** The workflow status bar. The one region present in EVERY page state. */
-	workflow: 'analysis-workflow',
-	/** The split run control. Absent while a run is live — the bar shows Cancel. */
+	/** The run-status chip in the app top bar. Present in EVERY page state. */
 	run: 'analysis-run',
-	/** The map column, NOT the workspace wrapper that also contains the rail. */
+	/** The map column, NOT the workspace wrapper that also contains the side panel. */
 	map: 'analysis-map',
-	/** The whole rail: tool strip plus, when open, the panel column. */
+	/** The side panel: the indicator list, and the Downloads drill-in at its foot. */
 	rail: 'analysis-rail',
-	/** The indicator selector above the panel. Exists only while the rail is open. */
+	/** The indicator list inside the side panel. */
 	indicator: 'analysis-indicator',
-	/** The active panel body. Exists only while the rail is open. */
-	panel: 'analysis-panel'
+	/** The layers control in the map's control group. */
+	layers: 'analysis-layers'
 } as const;
 
 /** Set alongside the map anchor: does this project have computed, readable

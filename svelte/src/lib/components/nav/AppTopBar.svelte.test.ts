@@ -334,14 +334,27 @@ test('on a phone the chip is a dot that opens the summary sheet; on Analysis the
 		.toBeInTheDocument();
 });
 
-test.each([
-	['desktop', 1280, 800],
-	['phone', 414, 896]
-])('on Analysis (%s) the top bar shows no chip: one live region for the run', async (_, w, h) => {
-	await page.viewport(w, h);
+// One live region for the run on every page: on Analysis the top bar's chip on
+// a wide screen, the map's pill on a phone.
+test('on Analysis the top bar carries the chip on a wide screen', async () => {
+	await page.viewport(1280, 800);
+	pageState.url.pathname = '/projects/p1/analysis';
+	workflowResponse = RUNNING_WORKFLOW;
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
+	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
+	expect(
+		screen.container.querySelectorAll('[role="status"]:not([aria-hidden="true"])')
+	).toHaveLength(1);
+});
+
+test('on Analysis on a phone the top bar shows no chip: the map pill has it', async () => {
+	await page.viewport(414, 896);
 	pageState.url.pathname = '/projects/p1/analysis';
 	workflowResponse = RUNNING_WORKFLOW;
 	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(screen.getByRole('link', { name: 'Alpha City' })).toBeInTheDocument();
 	expect(chip(screen).query()).toBeNull();
+	expect(
+		screen.container.querySelectorAll('[role="status"]:not([aria-hidden="true"])')
+	).toHaveLength(0);
 });

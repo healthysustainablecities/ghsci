@@ -87,7 +87,7 @@ describe('labels', () => {
 	});
 });
 
-// The Overview and the Analysis workflow bar offer the SAME command, so they must
+// The Overview and the Analysis run chip offer the SAME command, so they must
 // name it with the same words. They did not: the Overview hardcoded "Run the
 // analysis" / "Update the analysis" while the bar said "Run analysis" / "Update
 // analysis", and `incomplete` diverged further still — the Overview called it an

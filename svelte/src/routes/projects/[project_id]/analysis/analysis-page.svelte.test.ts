@@ -41,7 +41,6 @@ vi.mock('#lib/components/results/ResultsMap.svelte', async () => ({
 import Harness from './AnalysisPageTestHarness.svelte';
 import { setUrl } from '../pageMock.svelte';
 import { projectStore } from '#lib/stores/project.svelte.js';
-import { analysisPanels } from '#lib/stores/analysisPanels.svelte.js';
 
 /** Run launches only. The page also POSTs `/regions/preview` for the study-area
  *  overlay — that is a read dressed as a POST, not a run, and counting it made
@@ -162,209 +161,205 @@ function wireGet(
 		areaSummary?: Record<string, unknown>;
 		/** GET /city-summary's figures. */
 		cityFigures?: { slug: string; value: number }[];
-		/** GET /access/{key}/view, from its query. */
-		accessView?: (query: { threshold_m?: number; unit?: string }) => Record<string, unknown>;
+		/** GET /projects/{id}/workflow-runs: the run history, newest first. */
+		history?: Record<string, unknown>[];
+		/** GET /workflow-runs/{id} by id; else the `workflow`. */
+		runDetails?: Record<string, Record<string, unknown>>;
 	} = {}
 ) {
 	const resultsStatus = opts.resultsStatus ?? 'current';
 	const resultsReasonCodes = opts.resultsReasonCodes ?? [];
-	get.mockImplementation(
-		(
-			path: string,
-			init?: { params?: { path?: Record<string, string>; query?: Record<string, unknown> } }
-		) => {
-			if (path.endsWith('/workspace')) {
-				if (opts.layersError) {
-					return Promise.resolve({
-						data: undefined,
-						error: { detail: 'boom' },
-						response: { status: 500 }
-					});
-				}
-				const artifactStatus = (status: string) =>
-					status === 'current'
-						? 'available'
-						: status === 'running'
-							? 'updating'
-							: status === 'stale' || status === 'failed'
-								? status
-								: 'absent';
-				const descriptors = (opts.indicators ?? [])
-					.filter((item) => item.computed && item.result_set_id)
-					.map((item) => ({
-						slug: item.slug,
-						name: item.name,
-						description: item.description ?? null,
-						category: item.category ?? null,
-						result_grain: item.result_grain,
-						computation_kind: item.computation_kind,
-						value_type: item.value_type,
-						unit: item.unit ?? null,
-						aggregation_method: item.aggregation_method ?? null,
-						result_set_id: item.result_set_id,
-						completed_at: item.completed_at ?? null,
-						network_mode: item.network_mode ?? 'walking',
-						// The server names the raster by the result set; `null` until written.
-						raster_url:
-							item.raster_url === undefined
-								? `/r/${item.slug}/${item.result_set_id}.json`
-								: item.raster_url
-					}));
-				const mapStatus =
-					opts.mapLayersStatus ??
-					(resultsStatus === 'current' || resultsStatus === 'running' ? 'current' : 'stale');
-				const workflowRunning = opts.workflow?.status === 'running' || resultsStatus === 'running';
-				const actions = workflowRunning
-					? ['view_progress', 'cancel_workflow']
-					: resultsStatus === 'failed'
-						? ['inspect_failure', 'retry_workflow']
-						: resultsStatus === 'current'
-							? ['rerun_workflow']
-							: resultsStatus === 'stale' || resultsStatus === 'incomplete'
-								? ['update_workflow']
-								: ['run_workflow'];
+	get.mockImplementation((path: string, _init?: { params?: { path?: Record<string, string> } }) => {
+		if (path.endsWith('/workspace')) {
+			if (opts.layersError) {
 				return Promise.resolve({
-					data: {
-						schema_version: 1,
-						project_id: 'p1',
-						condition: resultsStatus,
+					data: undefined,
+					error: { detail: 'boom' },
+					response: { status: 500 }
+				});
+			}
+			const artifactStatus = (status: string) =>
+				status === 'current'
+					? 'available'
+					: status === 'running'
+						? 'updating'
+						: status === 'stale' || status === 'failed'
+							? status
+							: 'absent';
+			const descriptors = (opts.indicators ?? [])
+				.filter((item) => item.computed && item.result_set_id)
+				.map((item) => ({
+					slug: item.slug,
+					name: item.name,
+					description: item.description ?? null,
+					category: item.category ?? null,
+					result_grain: item.result_grain,
+					computation_kind: item.computation_kind,
+					value_type: item.value_type,
+					unit: item.unit ?? null,
+					aggregation_method: item.aggregation_method ?? null,
+					result_set_id: item.result_set_id,
+					completed_at: item.completed_at ?? null,
+					network_mode: item.network_mode ?? 'walking',
+					// The server names the raster by the result set; `null` until written.
+					raster_url:
+						item.raster_url === undefined
+							? `/r/${item.slug}/${item.result_set_id}.json`
+							: item.raster_url
+				}));
+			const mapStatus =
+				opts.mapLayersStatus ??
+				(resultsStatus === 'current' || resultsStatus === 'running' ? 'current' : 'stale');
+			const workflowRunning = opts.workflow?.status === 'running' || resultsStatus === 'running';
+			const actions = workflowRunning
+				? ['view_progress', 'cancel_workflow']
+				: resultsStatus === 'failed'
+					? ['inspect_failure', 'retry_workflow']
+					: resultsStatus === 'current'
+						? ['rerun_workflow']
+						: resultsStatus === 'stale' || resultsStatus === 'incomplete'
+							? ['update_workflow']
+							: ['run_workflow'];
+			return Promise.resolve({
+				data: {
+					schema_version: 1,
+					project_id: 'p1',
+					condition: resultsStatus,
+					reason_codes: resultsReasonCodes,
+					active_workflow_id: null,
+					failed_phase_run_id: null,
+					readiness: { configured: true, runnable: true, blockers: [] },
+					phases: [],
+					actions,
+					prepared_layers: {
+						status: artifactStatus(mapStatus),
+						generation: m.version,
+						reason_codes: [],
+						items: m.layers
+					},
+					map_indicators: {
+						status: artifactStatus(resultsStatus),
 						reason_codes: resultsReasonCodes,
-						active_workflow_id: null,
-						failed_phase_run_id: null,
-						readiness: { configured: true, runnable: true, blockers: [] },
-						phases: [],
-						actions,
-						prepared_layers: {
-							status: artifactStatus(mapStatus),
-							generation: m.version,
-							reason_codes: [],
-							items: m.layers
-						},
-						map_indicators: {
-							status: artifactStatus(resultsStatus),
-							reason_codes: resultsReasonCodes,
-							items: descriptors.filter((item) => item.result_grain === 'grid_cell')
-						},
-						city_indicators: {
-							status: artifactStatus(resultsStatus),
-							reason_codes: resultsReasonCodes,
-							items: descriptors.filter((item) => item.result_grain === 'region')
-						},
-						area_indicators: {
-							status: artifactStatus(resultsStatus),
-							reason_codes: resultsReasonCodes,
-							items: descriptors.filter((item) => item.result_grain === 'custom_area')
-						},
-						reports: opts.reports ?? { status: 'absent', items: [] }
+						items: descriptors.filter((item) => item.result_grain === 'grid_cell')
 					},
-					error: undefined
-				});
-			}
-			if (path.endsWith('/layers')) {
-				return opts.layersError
-					? Promise.resolve({
-							data: undefined,
-							error: { detail: 'boom' },
-							response: { status: 500 }
-						})
-					: Promise.resolve({ data: m, error: undefined });
-			}
-			if (path.endsWith('/analysis/state')) {
-				if (opts.analysisStateError) {
-					return Promise.resolve({
-						data: undefined,
-						error: { detail: 'boom' },
-						response: { status: 500 }
-					});
-				}
-				const comp = (status: string) => ({ status, run_id: null, reason_codes: [] });
-				return Promise.resolve({
-					data: {
-						project_id: 'p1',
-						map_layers: comp(
-							opts.mapLayersStatus ??
-								(resultsStatus === 'current' || resultsStatus === 'running' ? 'current' : 'stale')
-						),
-						indicators: { ...comp(resultsStatus), affected: opts.indicatorsAffected ?? [] },
-						results: { ...comp(resultsStatus), reason_codes: resultsReasonCodes },
-						overall_status: resultsStatus,
-						reasons: [],
-						active_run_id: null
+					city_indicators: {
+						status: artifactStatus(resultsStatus),
+						reason_codes: resultsReasonCodes,
+						items: descriptors.filter((item) => item.result_grain === 'region')
 					},
-					error: undefined
-				});
-			}
-			if (path.endsWith('/workflow-state')) {
-				return Promise.resolve({ data: opts.workflow ?? null, error: undefined });
-			}
-			// The per-run detail (task rows) is the same workflow with its tasks.
-			if (path === '/api/v1/workflow-runs/{workflow_run_id}') {
-				return Promise.resolve({ data: opts.workflow ?? null, error: undefined });
-			}
-			// The indicator catalog+status listing (NOT the /indicator-results values path).
-			if (path.endsWith('/indicators')) {
-				return Promise.resolve({
-					data: { items: opts.indicators ?? [], ingested: true, network_mode: 'walking' },
-					error: undefined
-				});
-			}
-			// The published metric catalog the picker reads.
-			if (path.endsWith('/catalog/metrics')) {
-				const families =
-					opts.families ??
-					(opts.indicators ?? []).map((it) => ({
-						key: it.slug as string,
-						label: it.name as string,
-						summary: `What ${it.name} measures.`,
-						unit_label: 'units',
-						topic: 'access',
-						topic_label: 'Access to destinations',
-						grains: [
-							{
-								grain: it.result_grain as string,
-								slug: it.slug as string,
-								label: it.result_grain === 'region' ? 'Whole city' : 'Map grid',
-								unit_label: 'units',
-								basis_note:
-									it.result_grain === 'region'
-										? 'Averaged across the whole city, weighted by where people live.'
-										: 'Averaged across the sample points inside each map square.'
-							}
-						]
-					}));
-				return Promise.resolve({ data: { items: families }, error: undefined });
-			}
-			if (path.endsWith('/area-summary')) {
-				return Promise.resolve({ data: opts.areaSummary, error: undefined });
-			}
-			if (path.endsWith('/access/{key}/view') && opts.accessView) {
-				return Promise.resolve({
-					data: opts.accessView(init?.params?.query ?? {}),
-					response: { status: 200 },
-					error: undefined
-				});
-			}
-			if (path.endsWith('/city-summary')) {
-				return Promise.resolve({ data: { figures: opts.cityFigures ?? [] }, error: undefined });
-			}
-			// The /values columns transport is mocked at the module seam below, not here.
-			// Run progress — the chain effect waits on a TERMINAL status here.
-			if (path === '/api/v1/runs/{run_id}/tasks') {
-				return Promise.resolve({ data: { items: [] }, error: undefined });
-			}
-			if (path === '/api/v1/runs/{run_id}') {
-				return Promise.resolve({
-					data: { id: 'r1', status: opts.runStatus ?? 'running', task_counts: null },
-					error: undefined
-				});
-			}
-			if (path.includes('/geojson'))
-				return Promise.resolve({ data: gridGeojson, error: undefined });
-			if (path.includes('/region'))
-				return Promise.resolve({ data: { bbox: [0, 0, 1, 1] }, error: undefined });
-			return Promise.resolve({ data: undefined, error: undefined });
+					area_indicators: {
+						status: artifactStatus(resultsStatus),
+						reason_codes: resultsReasonCodes,
+						items: descriptors.filter((item) => item.result_grain === 'custom_area')
+					},
+					reports: opts.reports ?? { status: 'absent', items: [] }
+				},
+				error: undefined
+			});
 		}
-	);
+		if (path.endsWith('/layers')) {
+			return opts.layersError
+				? Promise.resolve({ data: undefined, error: { detail: 'boom' }, response: { status: 500 } })
+				: Promise.resolve({ data: m, error: undefined });
+		}
+		if (path.endsWith('/analysis/state')) {
+			if (opts.analysisStateError) {
+				return Promise.resolve({
+					data: undefined,
+					error: { detail: 'boom' },
+					response: { status: 500 }
+				});
+			}
+			const comp = (status: string) => ({ status, run_id: null, reason_codes: [] });
+			return Promise.resolve({
+				data: {
+					project_id: 'p1',
+					map_layers: comp(
+						opts.mapLayersStatus ??
+							(resultsStatus === 'current' || resultsStatus === 'running' ? 'current' : 'stale')
+					),
+					indicators: { ...comp(resultsStatus), affected: opts.indicatorsAffected ?? [] },
+					results: { ...comp(resultsStatus), reason_codes: resultsReasonCodes },
+					overall_status: resultsStatus,
+					reasons: [],
+					active_run_id: null
+				},
+				error: undefined
+			});
+		}
+		if (path.endsWith('/workflow-state')) {
+			return Promise.resolve({ data: opts.workflow ?? null, error: undefined });
+		}
+		if (path === '/api/v1/projects/{project_id}/workflow-runs') {
+			return Promise.resolve({
+				data: { items: opts.history ?? [] },
+				error: undefined,
+				response: { ok: true }
+			});
+		}
+		// The per-run detail (task rows) is the same workflow with its tasks.
+		if (path === '/api/v1/workflow-runs/{workflow_run_id}') {
+			const id = _init?.params?.path?.workflow_run_id ?? '';
+			return Promise.resolve({
+				data: opts.runDetails?.[id] ?? opts.workflow ?? null,
+				error: undefined
+			});
+		}
+		// The indicator catalog+status listing (NOT the /indicator-results values path).
+		if (path.endsWith('/indicators')) {
+			return Promise.resolve({
+				data: { items: opts.indicators ?? [], ingested: true, network_mode: 'walking' },
+				error: undefined
+			});
+		}
+		// The published metric catalog the picker reads.
+		if (path.endsWith('/catalog/metrics')) {
+			const families =
+				opts.families ??
+				(opts.indicators ?? []).map((it) => ({
+					key: it.slug as string,
+					label: it.name as string,
+					summary: `What ${it.name} measures.`,
+					unit_label: 'units',
+					topic: 'access',
+					topic_label: 'Access to destinations',
+					grains: [
+						{
+							grain: it.result_grain as string,
+							slug: it.slug as string,
+							label: it.result_grain === 'region' ? 'Whole city' : 'Map grid',
+							unit_label: 'units',
+							basis_note:
+								it.result_grain === 'region'
+									? 'Averaged across the whole city, weighted by where people live.'
+									: 'Averaged across the sample points inside each map square.'
+						}
+					]
+				}));
+			return Promise.resolve({ data: { items: families }, error: undefined });
+		}
+		if (path.endsWith('/area-summary')) {
+			return Promise.resolve({ data: opts.areaSummary, error: undefined });
+		}
+		if (path.endsWith('/city-summary')) {
+			return Promise.resolve({ data: { figures: opts.cityFigures ?? [] }, error: undefined });
+		}
+		// The /values columns transport is mocked at the module seam below, not here.
+		// Run progress — the chain effect waits on a TERMINAL status here.
+		if (path === '/api/v1/runs/{run_id}/tasks') {
+			return Promise.resolve({ data: { items: [] }, error: undefined });
+		}
+		if (path === '/api/v1/runs/{run_id}') {
+			return Promise.resolve({
+				data: { id: 'r1', status: opts.runStatus ?? 'running', task_counts: null },
+				error: undefined
+			});
+		}
+		if (path.includes('/geojson')) return Promise.resolve({ data: gridGeojson, error: undefined });
+		if (path.includes('/region'))
+			return Promise.resolve({ data: { bbox: [0, 0, 1, 1] }, error: undefined });
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
 
 	// The bounded distribution, here simply the sorted values.
 	const toSummary = (rsid: string, record: Record<string, number>) => {
@@ -478,8 +473,9 @@ beforeEach(() => {
 			osm_id: 44880
 		}
 	};
-	analysisPanels.setRailOpen(true);
-	analysisPanels.setActivePanel('indicators');
+	// A desktop window: the side panel and the top bar's chip. The phone has its
+	// own test.
+	return page.viewport(1280, 800);
 });
 
 // The "no project open → bounce to the selector" case is NOT tested here any more:
@@ -488,8 +484,14 @@ beforeEach(() => {
 // re-assert the layout's behaviour, and the leftover copy it replaced was dead code —
 // the layout never renders this page without a project.
 
-/** The indicator list marks the mapped row with a check. */
-const mapped = (row: { query(): Element | null }) => !!row.query()?.querySelector('svg');
+/** The indicator list marks the mapped row: aria-checked. */
+const mapped = (row: { query(): Element | null }) =>
+	row.query()?.getAttribute('aria-checked') === 'true';
+/** The top bar's run chip (the harness stands in for the app top bar). */
+const topChip = (screen: Awaited<ReturnType<typeof render>>) => screen.getByTestId('top-bar-chip');
+/** The page itself, without the top bar. */
+const pageArea = (screen: Awaited<ReturnType<typeof render>>) =>
+	screen.getByTestId('analysis-page');
 
 test('manifest error → shows a load-failure message', async () => {
 	wireGet(manifest({}), { layersError: true });
@@ -517,7 +519,9 @@ test('a failed poll keeps the map and its results, and says it is reconnecting',
 		layersError: true
 	});
 	await client.invalidateQueries();
-	await expect.element(screen.getByText('Reconnecting…')).toBeInTheDocument();
+	await expect.element(topChip(screen).getByText('Reconnecting…')).toBeInTheDocument();
+	// The chip says it; the map carries no banner of its own.
+	expect(pageArea(screen).getByText('Reconnecting…').query()).toBeNull();
 	expect(screen.getByText(/could not load results/i).query()).toBeNull();
 	expect(await screen.getByTestId('results-map').element()).toBe(before);
 	await expect.element(screen.getByText('Population density').first()).toBeInTheDocument();
@@ -544,17 +548,12 @@ test('stale results remain inspectable and are marked out of date', async () => 
 	await expect
 		.element(screen.getByTestId('results-map'))
 		.toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
-	// The workflow bar says so; the map legend carries no status text.
-	await expect
-		.element(screen.getByTestId('workflow-status-bar').getByText('Out of date').first())
-		.toBeInTheDocument();
+	// The chip says so.
+	await expect.element(topChip(screen).getByText('Needs an update')).toBeInTheDocument();
 	expect(goto).not.toHaveBeenCalled();
 });
 
-test('out-of-date results → the workflow bar says what the run would update', async () => {
-	// A desktop window: the phone's bar has no room for the line.
-	await page.viewport(1280, 800);
-	onTestFinished(() => page.viewport(414, 896));
+test('out-of-date results → the run summary says what the run would update', async () => {
 	wireGet(manifest({ has_data: true, data_state: 'stale', layers: [gridLayer] }), {
 		indicators: [densityItem],
 		resultsStatus: 'stale',
@@ -569,31 +568,32 @@ test('out-of-date results → the workflow bar says what the run would update', 
 		]
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
-	const workflow = screen.getByTestId('workflow-status-bar');
-	await expect.element(workflow.getByText('Updates: 1 indicator')).toBeInTheDocument();
-	await expect.element(workflow.getByText('Compute indicators')).toBeInTheDocument();
-	await expect.element(workflow.getByText('Out of date').first()).toBeInTheDocument();
 	await expect
-		.element(workflow.getByRole('button', { name: /update analysis/i }))
+		.element(topChip(screen).getByRole('button', { name: /update analysis/i }))
 		.toBeInTheDocument();
+	await topChip(screen)
+		.getByRole('button', { name: /Show run status/ })
+		.click();
+	const summary = screen.getByRole('dialog', { name: 'Run status' });
+	await expect.element(summary.getByText('Updates: 1 indicator')).toBeInTheDocument();
+	await expect.element(summary.getByText('Compute indicators')).toBeInTheDocument();
+	await expect.element(summary.getByText('Out of date').first()).toBeInTheDocument();
 });
 
-test('incomplete setup → the run is blocked and the page says which section is missing', async () => {
+test('incomplete setup → the chip blocks the run and links to the missing section', async () => {
 	// Arriving here incomplete is a real path: a deep link, a bookmark, or the top
 	// bar's run chip. The button used to be enabled and the request went out for
 	// the backend to reject, with nothing on screen naming the gap.
 	projectStore.config = { ...projectStore.config, region: { kind: 'place' } };
 	wireGet(manifest({ has_data: false }), { indicators: [], resultsStatus: 'missing' });
 	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText('Setup incomplete')).toBeInTheDocument();
+	await expect.element(topChip(screen).getByText('Setup incomplete')).toBeInTheDocument();
 	await expect
-		.element(screen.getByRole('link', { name: /go to region/i }))
+		.element(topChip(screen).getByRole('link', { name: 'Finish setup' }))
 		.toHaveAttribute('href', '/projects/p1/settings/region');
-	await expect
-		.element(
-			screen.getByTestId('workflow-status-bar').getByRole('button', { name: /run analysis/i })
-		)
-		.toBeDisabled();
+	expect(screen.getByRole('button', { name: /run analysis/i }).query()).toBeNull();
+	// The chip says it once: no banner on the page.
+	expect(pageArea(screen).getByText('Setup incomplete').query()).toBeNull();
 });
 
 test('nothing ever computed → an unpainted map, still no redirect', async () => {
@@ -602,8 +602,8 @@ test('nothing ever computed → an unpainted map, still no redirect', async () =
 		resultsStatus: 'missing'
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
-	// No overlay text: the map keeps showing the study area and the workflow bar
-	// states what has run. The page must still not bounce the user elsewhere.
+	// No overlay text: the map keeps showing the study area and the chip states
+	// what has run. The page must still not bounce the user elsewhere.
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-raster-url', '');
 	expect(goto).not.toHaveBeenCalled();
 });
@@ -629,10 +629,8 @@ test('a replacement compute keeps the published generation usable', async () => 
 
 test('an indicator run keeps this run’s input layers and previews what is coming', async () => {
 	// Data preparation has published; the indicator phase is computing in a worker.
-	// The rail stays up, and its Indicators panel lists the topics the scheduled
-	// steps will publish into, as plain rows, with the run's one-line count.
-	analysisPanels.setRailOpen(true);
-	analysisPanels.setActivePanel('indicators');
+	// The side panel lists the topics the scheduled steps will publish into, as
+	// plain rows, with the run's one-line count.
 	const task = (slug: string, status: string) => ({
 		id: `t-${slug}`,
 		task_key: slug,
@@ -694,7 +692,7 @@ test('an indicator run keeps this run’s input layers and previews what is comi
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
 
-	const rail = screen.getByRole('complementary', { name: 'Analysis panel' });
+	const rail = screen.getByRole('complementary', { name: 'Indicators' });
 	await expect.element(rail.getByText('Computing', { exact: true })).toBeVisible();
 	expect(rail.getByText('14 of 32').query()).toBeNull();
 	const coming = rail.getByRole('list', { name: 'Indicators being computed' });
@@ -790,7 +788,7 @@ test('a data preparation in progress → the map is mounted before anything is b
 		.toHaveAttribute('data-region-loading', 'false');
 });
 
-test('a failed run → diagnostics ride a banner, not the surface', async () => {
+test('a failed run → the chip says so and offers Run again; the map carries no banner', async () => {
 	wireGet(
 		manifest({
 			has_data: true,
@@ -809,29 +807,29 @@ test('a failed run → diagnostics ride a banner, not the surface', async () => 
 	);
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
-	await expect.element(screen.getByText('Analysis stopped')).toBeInTheDocument();
+	await expect.element(topChip(screen).getByText("Last run didn't finish")).toBeInTheDocument();
 	await expect
-		.element(screen.getByRole('button', { name: /view diagnostics/i }))
+		.element(topChip(screen).getByRole('button', { name: 'Run again' }))
 		.toBeInTheDocument();
+	expect(screen.getByText('Analysis stopped').query()).toBeNull();
 	expect(screen.getByText(/internal database detail/i).query()).toBeNull();
 });
 
-test('with the workflow panel open, the failure is said once, in the panel', async () => {
-	// The banner exists to route to the panel; with the panel open, its failure card
-	// says the same thing with the action, so the banner would only repeat it.
+test('?panel=workflow shows the run log over the map, and ← Map closes it', async () => {
 	setUrl('/projects/p1/analysis?panel=workflow');
-	wireGet(
-		manifest({
-			has_data: true,
-			data_state: 'failed',
-			layers: [gridLayer],
-			last_run: { run_id: 'failed-run', status: 'failed', error: 'boom' }
-		}),
-		{ indicators: [densityItem], resultsStatus: 'failed' }
-	);
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		values: { c0: 1000, c1: 3000 }
+	});
 	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByTestId('workflow-inspector')).toBeInTheDocument();
-	expect(screen.getByText('Analysis stopped').query()).toBeNull();
+	const log = screen.getByRole('region', { name: 'Run log' });
+	await expect.element(log).toBeVisible();
+	// The map stays mounted under it.
+	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
+	await log.getByRole('button', { name: 'Map' }).click();
+	const [url, opts] = goto.mock.calls.at(-1) as [URL, { replace?: boolean }];
+	expect(new URL(url).searchParams.has('panel')).toBe(false);
+	expect(opts.replace).toBe(true);
 });
 
 test('the map element survives a run reaching a terminal state', async () => {
@@ -1005,7 +1003,7 @@ test('a measure moves the map to the areas, and a grid metric moves it back', as
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
 
-	await screen.getByTestId('rail-icon-areas').click();
+	await screen.getByRole('button', { name: 'Areas' }).click();
 	await screen.getByRole('combobox').selectOptions('Population density');
 
 	const map = screen.getByTestId('results-map');
@@ -1016,7 +1014,7 @@ test('a measure moves the map to the areas, and a grid metric moves it back', as
 	await expect.element(legend.getByText('Whole city:', { exact: false })).toBeVisible();
 	await expect.element(screen.getByRole('rowheader', { name: 'North' })).toBeVisible();
 
-	await screen.getByTestId('rail-icon-indicators').click();
+	await screen.getByRole('button', { name: 'Indicators' }).click();
 	await screen.getByRole('option', { name: 'Population density' }).click();
 
 	await expect.element(map).toHaveAttribute('data-visible', 'true');
@@ -1032,7 +1030,7 @@ test('a project reported by areas opens on them, read by walkability', async () 
 	wireAreas();
 	const screen = await render(Harness, { client: new QueryClient() });
 
-	await expect.poll(() => analysisPanels.activePanelId).toBe('areas');
+	await expect.element(screen.getByTestId('areas-panel')).toBeVisible();
 	await expect.element(screen.getByRole('combobox')).toHaveValue('area_pop_all_cities_walkability');
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-visible', 'false');
 });
@@ -1045,7 +1043,7 @@ test("walkability by area reads in the catalog's words, with no whole-city line"
 	wireAreas();
 	const screen = await render(Harness, { client: new QueryClient() });
 
-	await expect.poll(() => analysisPanels.activePanelId).toBe('areas');
+	await expect.element(screen.getByTestId('areas-panel')).toBeVisible();
 	const legend = screen.getByTestId('areas-legend');
 	await expect.element(legend.getByText('Walkability relative to 25 cities')).toBeVisible();
 	await expect.element(screen.getByRole('columnheader', { name: 'relative score' })).toBeVisible();
@@ -1063,7 +1061,8 @@ test('a project reported by the grid opens on the indicators, with no area measu
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
 
-	expect(analysisPanels.activePanelId).toBe('indicators');
+	await expect.element(screen.getByTestId('indicators-panel')).toBeVisible();
+	expect(screen.getByTestId('areas-panel').query()).toBeNull();
 	expect(screen.getByTestId('areas-legend').query()).toBeNull();
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-visible', 'true');
 });
@@ -1155,7 +1154,6 @@ test('switching metrics keeps the previous map frame (dimmed), then swaps atomic
 	await expect.element(map).toHaveAttribute('data-pending', 'false');
 
 	// Switch to the other metric in the Indicators list.
-	analysisPanels.setActivePanel('indicators');
 	await screen
 		.getByTestId('indicators-panel')
 		.getByRole('option', { name: 'Population density' })
@@ -1210,7 +1208,6 @@ test('an indicator whose distribution cannot be read says so, and the map stops 
 	const map = screen.getByTestId('results-map');
 	await expect.element(map).toHaveAttribute('data-raster-url', painted('intersection_density'));
 
-	analysisPanels.setActivePanel('indicators');
 	const panel = screen.getByTestId('indicators-panel');
 	await panel.getByRole('option', { name: 'Population density' }).click();
 
@@ -1356,31 +1353,6 @@ test('a recompute repoints the selected metric at the new result_set (no reload 
 	await expect.element(legend.getByText('7', { exact: true }).first()).toBeVisible();
 });
 
-test('a run that withdraws the chosen tool shows another, and the choice comes back', async () => {
-	// Data preparation withdraws the published indicators while it rebuilds, so the
-	// rail shows the next tool on offer. Showing it must not replace the reader's
-	// choice: the run ended on the Download tool once it had stood in for a while.
-	const client = new QueryClient();
-	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
-		indicators: [],
-		resultsStatus: 'missing',
-		mapLayersStatus: 'current'
-	});
-	const screen = await render(Harness, { client });
-	await expect
-		.element(screen.getByTestId('rail-icon-layers'))
-		.toHaveAttribute('aria-expanded', 'true');
-
-	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
-		indicators: [densityItem]
-	});
-	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
-	await expect
-		.element(screen.getByTestId('rail-icon-indicators'))
-		.toHaveAttribute('aria-expanded', 'true');
-	expect(analysisPanels.activePanelId).toBe('indicators');
-});
-
 test('a full re-run repaints the indicator the reader chose, not the first one', async () => {
 	// Data preparation withdraws every metric while it re-publishes; they come back
 	// under new result_set ids. The pick is the reader's and outlives the gap.
@@ -1413,7 +1385,7 @@ test('a full re-run repaints the indicator the reader chose, not the first one',
 		mapLayersStatus: 'running'
 	});
 	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
-	await expect.element(screen.getByTestId('rail-icon-indicators')).not.toBeInTheDocument();
+	await expect.element(panel.getByRole('option', { name: 'Walkability' })).not.toBeInTheDocument();
 
 	published('rs-2', 'rs-w2');
 	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
@@ -1424,9 +1396,9 @@ test('a full re-run repaints the indicator the reader chose, not the first one',
 		.toBe(true);
 });
 
-test('a run that computed indicators ends on the Indicators tool', async () => {
-	// The reader looked at the input layers while the indicators computed. When they
-	// publish, the rail turns to them: they are what the run was for.
+test('a run that computed indicators ends on the indicator list', async () => {
+	// The reader looked at the downloads while the indicators computed. When they
+	// publish, the side panel turns to them: they are what the run was for.
 	const client = new QueryClient();
 	const phases = (indicatorStatus: string) => [
 		{
@@ -1465,10 +1437,8 @@ test('a run that computed indicators ends on the Indicators tool', async () => {
 		workflow: workflow('running', 'running')
 	});
 	const screen = await render(Harness, { client });
-	await screen.getByTestId('rail-icon-layers').click();
-	await expect
-		.element(screen.getByTestId('rail-icon-layers'))
-		.toHaveAttribute('aria-expanded', 'true');
+	await screen.getByRole('button', { name: 'Downloads' }).click();
+	expect(screen.getByTestId('indicators-panel').query()).toBeNull();
 
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
@@ -1476,14 +1446,12 @@ test('a run that computed indicators ends on the Indicators tool', async () => {
 	});
 	await client.invalidateQueries({ queryKey: ['project-workflow-state', 'p1'] });
 	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
-	await expect
-		.element(screen.getByTestId('rail-icon-indicators'))
-		.toHaveAttribute('aria-expanded', 'true');
+	await expect.element(screen.getByTestId('indicators-panel')).toBeVisible();
 });
 
 test('while data preparation runs, Indicators stays and the report waits for the run', async () => {
-	// A full re-run withdraws the published indicators and input layers. The rail
-	// keeps the Indicators tool, saying what comes next, and the out-of-date report
+	// A full re-run withdraws the published indicators and input layers. The side
+	// panel keeps the indicators, saying what comes next, and the out-of-date report
 	// offers no update the server would refuse: this run makes a new one.
 	const phase = (phase_key: string, position: number, status: string) => ({
 		id: `p-${phase_key}`,
@@ -1525,13 +1493,10 @@ test('while data preparation runs, Indicators stays and the report waits for the
 		}
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
-	const rail = screen.getByRole('complementary', { name: 'Analysis panel' });
-	await expect
-		.element(screen.getByTestId('rail-icon-indicators'))
-		.toHaveAttribute('aria-expanded', 'true');
+	const rail = screen.getByRole('complementary', { name: 'Indicators' });
 	await expect.element(rail.getByText('Preparing data')).toBeVisible();
 
-	await screen.getByTestId('rail-icon-download').click();
+	await rail.getByRole('button', { name: 'Downloads' }).click();
 	await expect.element(rail.getByText('This run will update it.')).toBeVisible();
 	expect(rail.getByRole('button', { name: /report/i }).query()).toBeNull();
 });
@@ -1608,7 +1573,7 @@ test('a full re-run never paints the sets it replaces when they come back mid-ru
 	await expect.element(map).toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
 });
 
-test('a run whose indicators come from cache still ends on the Indicators tool', async () => {
+test('a run whose indicators come from cache still ends on the indicator list', async () => {
 	// Reused results take the indicator phase from queued to done between two polls:
 	// the page never sees it computing. The run queued them, so it ends on them.
 	const client = new QueryClient();
@@ -1633,10 +1598,8 @@ test('a run whose indicators come from cache still ends on the Indicators tool',
 		'running'
 	);
 	const screen = await render(Harness, { client });
-	await screen.getByTestId('rail-icon-download').click();
-	await expect
-		.element(screen.getByTestId('rail-icon-download'))
-		.toHaveAttribute('aria-expanded', 'true');
+	await screen.getByRole('button', { name: 'Downloads' }).click();
+	expect(screen.getByTestId('indicators-panel').query()).toBeNull();
 
 	wire(
 		[
@@ -1647,9 +1610,7 @@ test('a run whose indicators come from cache still ends on the Indicators tool',
 		'succeeded'
 	);
 	await client.invalidateQueries({ queryKey: ['project-workflow-state', 'p1'] });
-	await expect
-		.element(screen.getByTestId('rail-icon-indicators'))
-		.toHaveAttribute('aria-expanded', 'true');
+	await expect.element(screen.getByTestId('indicators-panel')).toBeVisible();
 });
 
 test('a report the run is already making says so, before the workspace catches up', async () => {
@@ -1681,8 +1642,8 @@ test('a report the run is already making says so, before the workspace catches u
 		}
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
-	await screen.getByTestId('rail-icon-download').click();
-	const rail = screen.getByRole('complementary', { name: 'Analysis panel' });
+	await screen.getByRole('button', { name: 'Downloads' }).click();
+	const rail = screen.getByRole('complementary', { name: 'Indicators' });
 	await expect.element(rail.getByText('Being made…')).toBeVisible();
 	expect(rail.getByText(/Out of date/).query()).toBeNull();
 });
@@ -1712,8 +1673,8 @@ test('a whole-city-only result is not offered on the map', async () => {
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-raster-url', '');
 	await expect.element(screen.getByRole('button', { name: 'Input layers' })).toBeInTheDocument();
-	await expect.element(screen.getByRole('button', { name: 'Download' })).toBeInTheDocument();
-	expect(screen.getByRole('button', { name: 'Indicators' }).query()).toBeNull();
+	await expect.element(screen.getByRole('button', { name: 'Downloads' })).toBeInTheDocument();
+	expect(screen.getByTestId('indicators-panel').getByRole('option').query()).toBeNull();
 	expect(screen.getByTestId('results-legend').query()).toBeNull();
 	expect(goto).not.toHaveBeenCalled();
 });
@@ -1761,7 +1722,7 @@ test('the legend explains the painted indicator on demand', async () => {
 		.toBeVisible();
 });
 
-test('the workflow bar keeps data preparation visible after indicators are recomputed', async () => {
+test('the run summary keeps data preparation visible after indicators are recomputed', async () => {
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } },
@@ -1787,7 +1748,10 @@ test('the workflow bar keeps data preparation visible after indicators are recom
 	});
 
 	const screen = await render(Harness, { client: new QueryClient() });
-	const timeline = screen.getByTestId('workflow-status-bar');
+	await topChip(screen)
+		.getByRole('button', { name: /Show run status/ })
+		.click();
+	const timeline = screen.getByRole('dialog', { name: 'Run status' });
 	await expect.element(timeline.getByText('Prepare data')).toBeInTheDocument();
 	await expect.element(timeline.getByText('Compute indicators')).toBeInTheDocument();
 	await expect.element(timeline.getByText('Generate report')).toBeInTheDocument();
@@ -1800,8 +1764,13 @@ test('running data preparation alone does not auto-run descendants', async () =>
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
 
-	await screen.getByRole('button', { name: 'Choose workflow run' }).click();
-	await screen.getByRole('menuitem', { name: /run data preparation/i }).click();
+	await topChip(screen)
+		.getByRole('button', { name: /Show run status/ })
+		.click();
+	await screen
+		.getByRole('dialog', { name: 'Run status' })
+		.getByRole('button', { name: /run data preparation/i })
+		.click();
 
 	await expect.poll(() => runCalls().length).toBe(1);
 	expect(post).toHaveBeenCalledWith('/api/v1/projects/{project_id}/workflow-runs', {
@@ -1824,14 +1793,36 @@ test('running data preparation alone does not auto-run descendants', async () =>
 });
 
 test('checking source updates is explicit and revalidates without forcing downloads', async () => {
+	// Offered once a run has ended.
+	const ended = (phase: ReturnType<typeof runPhase>) => ({
+		...phase,
+		started_at: '2026-12-18T10:00:00Z',
+		completed_at: '2026-12-18T10:05:00Z'
+	});
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
-		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
+		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } },
+		workflow: {
+			workflow_run_id: 'w1',
+			status: 'succeeded',
+			scope: 'required',
+			target_phase: 'report_generation',
+			phases: [
+				ended(runPhase('data_preparation', 100, 'succeeded')),
+				ended(runPhase('indicator_computation', 200, 'succeeded')),
+				ended(runPhase('report_generation', 300, 'succeeded'))
+			]
+		}
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
 
-	await screen.getByRole('button', { name: 'Choose workflow run' }).click();
-	await screen.getByRole('menuitem', { name: /check for source updates/i }).click();
+	await topChip(screen)
+		.getByRole('button', { name: /Show run status/ })
+		.click();
+	await screen
+		.getByRole('dialog', { name: 'Run status' })
+		.getByRole('button', { name: 'Check for updates' })
+		.click();
 
 	await expect.poll(() => runCalls().length).toBe(1);
 	expect(post).toHaveBeenCalledWith('/api/v1/projects/{project_id}/workflow-runs', {
@@ -2078,7 +2069,7 @@ test('an unreadable project state does not swallow the command silently', async 
 test('a run the host cannot start yet says so, instead of spinning silently', async () => {
 	// A capacity deferral changes no phase status by design, so the timeline shows
 	// `pending` and nothing else — identical to a phase nobody has started. Without
-	// this banner the run simply reads as hung, which is exactly how a box sitting
+	// the chip's queued state the run simply reads as hung, which is exactly how a box sitting
 	// just under one worker's scratch budget burned hours of someone's afternoon.
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
@@ -2106,164 +2097,230 @@ test('a run the host cannot start yet says so, instead of spinning silently', as
 
 	const screen = await render(Harness, { client: new QueryClient() });
 
-	await expect.element(screen.getByText('Waiting for capacity')).toBeInTheDocument();
+	await expect
+		.element(topChip(screen).getByRole('button', { name: /^Waiting for a free slot/ }))
+		.toBeInTheDocument();
+	expect(screen.getByText('Waiting for capacity').query()).toBeNull();
 	// The number is the point: "waiting" alone is not actionable, and the person
 	// looking at this screen is usually the one who can free the disk.
-	await expect.element(screen.getByText(/23\.1 GB free/)).toBeInTheDocument();
+	await topChip(screen)
+		.getByRole('button', { name: /Show run status/ })
+		.click();
+	await expect
+		.element(screen.getByRole('dialog', { name: 'Run status' }).getByText(/23\.1 GB free/))
+		.toBeInTheDocument();
 });
 
-// Access to a bar: its squares, its city figure and its areas. Every view answers
-// with the threshold asked for (the published 500 m without one), so the figures
-// say which distance they were read at.
-function wireAccess(scoring = 'binary') {
-	const grid = 'pct_access_500m_bar_score';
-	const areaSlug = 'area_pop_pct_access_500m_bar_score';
-	const accessView = (query: { threshold_m?: number; unit?: string }) => {
-		const threshold = query.threshold_m ?? 500;
-		const unit = query.unit ?? 'region';
-		return {
-			key: 'bar',
-			destination: 'bar',
-			destination_indefinite: 'a bar',
-			unit,
-			published: { threshold_m: 500, scoring, statistic: 'share_within' },
-			exploratory: threshold !== 500,
-			horizon_m: 2000,
-			area_files: [{ source_id: 'f1', name: 'areas.gpkg' }],
-			groups:
-				unit === 'region'
-					? [{ feature_id: 'r', name: null, value: threshold / 10 }]
-					: [
-							{ feature_id: 'a', name: 'North', value: threshold / 20 },
-							{ feature_id: 'b', name: 'South', value: 1 }
-						],
-			raster_key: unit === 'region' && threshold !== 1500 ? `view-${threshold}` : null
-		};
-	};
-	const area = (id: string, name: string) => ({
-		type: 'Feature',
-		id,
-		geometry: null,
-		properties: { name, [areaSlug]: 7, area_population: 1000, analysed_share: 1 }
-	});
+// --- the map-first layout -----------------------------------------------------
+
+test('no rail, no status bar, no Details: a side panel with the list and a Downloads drill-in', async () => {
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
-		indicators: [
-			{ ...densityItem, slug: grid, name: 'Bar access', category: 'access', unit: '%' },
-			{
-				...densityItem,
-				slug: areaSlug,
-				name: 'Bar access per area',
-				result_grain: 'custom_area',
-				result_set_id: 'rs-area'
+		indicators: [densityItem],
+		values: { c0: 1000, c1: 3000 }
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	const side = screen.getByRole('complementary', { name: 'Indicators' });
+	await expect
+		.element(side.getByRole('option', { name: 'Population density' }))
+		.toBeInTheDocument();
+	expect(screen.getByRole('button', { name: 'Details' }).query()).toBeNull();
+	expect(screen.getByTestId('workflow-status-bar').query()).toBeNull();
+	expect(screen.getByRole('progressbar', { name: 'Analysis run' }).query()).toBeNull();
+	expect(screen.container.querySelector('[data-testid^="rail-icon-"]')).toBeNull();
+
+	await side.getByRole('button', { name: 'Downloads' }).click();
+	await expect.element(side.getByRole('heading', { name: 'Downloads' })).toBeVisible();
+	expect(side.getByTestId('indicators-panel').query()).toBeNull();
+	await side.getByRole('button', { name: 'Indicators' }).click();
+	await expect.element(side.getByTestId('indicators-panel')).toBeVisible();
+});
+
+test('the layers open from the map control group, as the grouped list', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		values: { c0: 1000, c1: 3000 }
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	const control = screen.getByTestId('results-map').getByRole('button', { name: 'Input layers' });
+	await control.click();
+	const layers = screen.getByRole('dialog');
+	await expect.element(layers.getByRole('combobox', { name: 'Map layers' })).toBeVisible();
+});
+
+test('the legend starts folded, its opacity is the surface’s', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		values: { c0: 1000, c1: 3000 }
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	const legend = screen.getByTestId('results-legend');
+	await expect
+		.element(legend.getByRole('button', { name: 'Show classes' }))
+		.toHaveAttribute('aria-expanded', 'false');
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-opacity', '0.85');
+});
+
+const indicatorPhase = (status: string, tasks: unknown[] = []) => ({
+	id: 'p-ind',
+	phase_key: 'indicator_computation',
+	position: 200,
+	status,
+	steps_total: 1,
+	steps_done: 1,
+	warning_count: tasks.length ? 1 : 0,
+	in_run: true,
+	freshness: 'current',
+	tasks
+});
+const failedStep = (slug: string) => ({
+	id: `t-${slug}`,
+	task_key: slug,
+	task_kind: 'indicator_compute',
+	node_ref: slug,
+	required: false,
+	status: 'failed',
+	current_attempt_number: 1,
+	error: 'boom'
+});
+
+test('a later data-only run keeps the failed mark; the legend says it and links to the log', async () => {
+	// Review Focus 4: the dots come from the latest run that computed indicators.
+	const dataOnly = {
+		workflow_run_id: 'w2',
+		status: 'succeeded',
+		scope: 'phase_only',
+		target_phase: 'data_preparation',
+		phases: [
+			{ ...indicatorPhase('not_started'), in_run: false },
+			{ ...indicatorPhase('succeeded'), phase_key: 'data_preparation', id: 'p-prep' }
+		]
+	};
+	const indicatorRun = {
+		workflow_run_id: 'w1',
+		status: 'succeeded',
+		scope: 'required',
+		target_phase: 'report_generation',
+		phases: [indicatorPhase('succeeded')]
+	};
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		values: { c0: 1000, c1: 3000 },
+		workflow: dataOnly,
+		history: [dataOnly, indicatorRun],
+		runDetails: {
+			w2: dataOnly,
+			w1: {
+				...indicatorRun,
+				phases: [indicatorPhase('succeeded', [failedStep('population_per_sqkm')])]
 			}
-		],
-		families: [
-			{
-				key: 'sp_access_bar_score',
-				label: 'Access to a bar',
-				summary: 'A bar within a 500 m walk.',
-				unit_label: '% with access',
-				topic: 'access',
-				topic_label: 'Access to destinations',
-				grains: [
-					{
-						grain: 'grid_cell',
-						slug: grid,
-						label: 'Map grid',
-						unit_label: 'Average access score of the street points (%)',
-						basis_note: ''
-					}
-				]
-			}
-		],
-		values: { c0: 10, c1: 20 },
-		accessView,
-		areaSummary: {
-			type: 'FeatureCollection',
-			file_overlaps: false,
-			adds_up_to_region: true,
-			shortfall: null,
-			areas_population: 2000,
-			region_population: 2000,
-			indicators: [
-				{
-					slug: areaSlug,
-					name: 'Bar access per area',
-					unit: '%',
-					copy_slug: grid,
-					region_slug: null
-				}
-			],
-			features: [area('a', 'North'), area('b', 'South')]
 		}
 	});
-}
-
-const viewCalls = () =>
-	get.mock.calls
-		.filter((call) => String(call[0]).endsWith('/access/{key}/view'))
-		.map((call) => call[1]?.params?.query);
-
-test('paints the square map from the view raster_key at the chosen threshold', async () => {
-	localStorage.setItem('ghsci:access-threshold:p1:bar', '800');
-	wireAccess();
 	const screen = await render(Harness, { client: new QueryClient() });
-	const map = screen.getByTestId('results-map');
-	const raster = '/api/v1/projects/p1/rasters/view-800.json';
+	const side = screen.getByRole('complementary', { name: 'Indicators' });
+	await expect.element(side.getByLabelText("Couldn't compute")).toBeInTheDocument();
 
-	await expect.element(map).toHaveAttribute('data-staged-url', raster);
-	await screen.getByRole('button', { name: 'staged tiles loaded' }).click();
-	await expect.element(map).toHaveAttribute('data-raster-url', raster);
-	// The city figure at 800 m is the readout.
-	await expect.element(screen.getByRole('button', { name: '80.0 %' })).toBeVisible();
-	await expect.element(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '800');
+	const card = screen.getByTestId('indicator-failed');
+	await expect.element(card.getByText("Couldn't compute this indicator")).toBeVisible();
+	expect(card.getByRole('button', { name: /run again|retry/i }).query()).toBeNull();
+	expect(screen.getByTestId('results-legend').query()).toBeNull();
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-visible', 'false');
+
+	await card.getByRole('button', { name: 'See why in the log' }).click();
+	const [url] = goto.mock.calls.at(-1) as [URL];
+	expect(new URL(url).searchParams.get('panel')).toBe('workflow');
 });
 
-test('legend reads "People within 800 m of a bar" with a 0–100 % bar and nothing else', async () => {
-	localStorage.setItem('ghsci:access-threshold:p1:bar', '800');
-	wireAccess();
+test('an out-of-date indicator is marked on the list and on the legend', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'stale', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		values: { c0: 1000, c1: 3000 },
+		resultsStatus: 'stale',
+		indicatorsAffected: [
+			{
+				node: 'indicator:population_per_sqkm',
+				kind: 'indicator',
+				status: 'will_update',
+				reason_codes: ['indicator_settings_changed']
+			}
+		]
+	});
 	const screen = await render(Harness, { client: new QueryClient() });
-	const legend = screen.getByTestId('results-legend');
-
-	await expect.element(legend.getByText('People within 800 m of a bar')).toBeVisible();
-	await expect.element(legend.getByText('0 %', { exact: true })).toBeVisible();
-	await expect.element(legend.getByText('100 %', { exact: true })).toBeVisible();
-	expect(legend.getByRole('table').query()).toBeNull();
-	expect(legend.getByRole('button', { name: /classes/i }).query()).toBeNull();
+	const side = screen.getByRole('complementary', { name: 'Indicators' });
+	await expect.element(side.getByLabelText('Out of date')).toBeInTheDocument();
+	await expect
+		.element(screen.getByTestId('results-legend').getByLabelText('Out of date'))
+		.toBeInTheDocument();
 });
 
-test('area files follow the threshold', async () => {
-	localStorage.setItem('ghsci:access-threshold:p1:bar', '800');
-	wireAccess();
-	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
-
-	await screen.getByTestId('rail-icon-areas').click();
-	await screen.getByRole('combobox').selectOptions('Access to a bar');
-
-	await expect.poll(viewCalls).toContainEqual({ threshold_m: 800, unit: 'area:f1' });
-	// North holds the view's figure at 800 m (40), not the stored 7.
-	const north = screen.getByRole('row', { name: /North/ });
-	await expect.element(north.getByRole('cell', { name: '40', exact: true })).toBeVisible();
+test.each<[string, Parameters<typeof wireGet>[1], (() => void)?]>([
+	[
+		'setup incomplete',
+		{ indicators: [], resultsStatus: 'missing' },
+		() => {
+			projectStore.config = { ...projectStore.config, region: { kind: 'place' } };
+		}
+	],
+	['failed', { indicators: [densityItem], resultsStatus: 'failed' }],
+	[
+		'waiting for capacity',
+		{
+			indicators: [densityItem],
+			workflow: {
+				workflow_run_id: 'wq',
+				status: 'running',
+				scope: 'required',
+				target_phase: 'data_preparation',
+				waiting_reason: 'not enough free disk',
+				phases: [{ ...indicatorPhase('pending'), phase_key: 'data_preparation' }]
+			}
+		}
+	],
+	['offline', { indicators: [densityItem], analysisStateError: true }]
+])('%s: the chip says it, and the page carries no banner', async (_, opts, arrange) => {
+	arrange?.();
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), opts);
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const screen = await render(Harness, { client });
+	await expect.element(topChip(screen)).toBeInTheDocument();
+	for (const text of [
+		'Setup incomplete',
+		'Analysis stopped',
+		'Waiting for capacity',
+		'Reconnecting'
+	])
+		expect(pageArea(screen).getByText(text).query()).toBeNull();
 });
 
-test('a view without a raster paints nothing, not the published squares, and says so', async () => {
-	// 1500 m: the fake view has no raster there.
-	localStorage.setItem('ghsci:access-threshold:p1:bar', '1500');
-	wireAccess();
+test('phone: the map takes the screen, a pill opens the list and the run', async () => {
+	await page.viewport(375, 812);
+	onTestFinished(() => page.viewport(1280, 800));
+	const intersections = {
+		...densityItem,
+		slug: 'intersection_density',
+		name: 'Intersection density',
+		result_set_id: 'rs-2'
+	};
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [intersections, densityItem],
+		valuesByRsid: { 'rs-2': { c0: 5, c1: 9 }, 'rs-1': { c0: 1, c1: 2 } }
+	});
 	const screen = await render(Harness, { client: new QueryClient() });
-	const legend = screen.getByTestId('results-legend');
-	await expect.element(legend.getByText('People within 1,500 m of a bar')).toBeVisible();
-	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-raster-url', '');
-	await expect.element(screen.getByTestId('map-blocked')).toBeVisible();
-	// Below the threshold control, not under it.
-	expect(screen.getByTestId('map-blocked').element().parentElement!.className).toContain('top-16');
-});
+	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
+	expect(screen.getByRole('complementary').query()).toBeNull();
+	expect(screen.getByTestId('top-bar-chip').query()).toBeNull();
+	// One live region: the pill's dot.
+	expect(
+		screen.container.querySelectorAll('[role="status"]:not([aria-hidden="true"])')
+	).toHaveLength(1);
 
-test('under soft scoring the readout explains nothing, as a plain figure', async () => {
-	// "% of residents within X" holds only for binary scoring.
-	wireAccess('soft');
-	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText('50.0 %', { exact: true })).toBeVisible();
-	expect(screen.getByRole('button', { name: '50.0 %' }).query()).toBeNull();
+	await screen.getByRole('button', { name: 'Intersection density', exact: true }).click();
+	const sheet = screen.getByRole('dialog', { name: 'Indicators' });
+	await sheet.getByRole('option', { name: 'Population density' }).click();
+	await expect.poll(() => screen.getByRole('dialog').elements()).toHaveLength(0);
+	await expect
+		.element(screen.getByTestId('results-map'))
+		.toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
+
+	await screen.getByRole('button', { name: /Show run status/ }).click();
+	await expect.element(screen.getByRole('dialog', { name: 'Run status' })).toBeVisible();
 });

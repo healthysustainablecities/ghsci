@@ -2,7 +2,7 @@
 // per-slug results.
 //
 // One model, one list. The page used to derive "which metrics are pickable" twice —
-// once for the rail's catalog list and once for the map picker, over different item
+// once for the side panel's list and once for the map picker, over different item
 // sets and with different predicates — so a computed non-numeric metric could list
 // in the picker and then silently do nothing when clicked.
 //

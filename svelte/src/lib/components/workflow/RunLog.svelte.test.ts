@@ -2,7 +2,7 @@ import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
-import type { HistoryRun } from '#lib/api/runHistory.js';
+import type { HistoryRun } from '#lib/api/runHistory.svelte.js';
 import type { WorkflowPhaseView } from './model';
 import RunLog from './RunLog.svelte';
 
@@ -120,4 +120,27 @@ test('Escape closes', async () => {
 	render(RunLog, { ...base, onClose, phases: ALL_OK });
 	await userEvent.keyboard('{Escape}');
 	expect(onClose).toHaveBeenCalled();
+});
+
+test('opening moves focus into the log; closing returns it to the opener', async () => {
+	const opener = document.createElement('button');
+	opener.textContent = 'See why in the log';
+	document.body.append(opener);
+	opener.focus();
+	const screen = await render(RunLog, { ...base, phases: ALL_OK });
+	await expect.poll(() => document.activeElement?.getAttribute('aria-label')).toBe('Run log');
+	screen.unmount();
+	expect(document.activeElement).toBe(opener);
+	opener.remove();
+});
+
+test('Escape inside an open popover does not close the log', async () => {
+	const onClose = vi.fn();
+	render(RunLog, { ...base, onClose, phases: ALL_OK });
+	const section = page.getByRole('region', { name: 'Run log' }).element();
+	// A popover's own Escape handler claims the key before it bubbles here.
+	const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+	escape.preventDefault();
+	section.dispatchEvent(escape);
+	expect(onClose).not.toHaveBeenCalled();
 });

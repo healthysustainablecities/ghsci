@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { recentMfa } from '#lib/admin/recentMfa.svelte.js';
 import { workflowActivity } from '#lib/workflow/activity.svelte.js';
-import { analysisPanels } from './analysisPanels.svelte';
 import { onboardingStore } from './onboarding.svelte';
 import { prefsStore } from './preferences.svelte';
 import { projectStore } from './project.svelte';
@@ -65,8 +64,6 @@ describe('resetAllClientState', () => {
 		projectStore.id = 'previous-users-project';
 		prefsStore.setPalette('magma');
 		onboardingStore.analysisTourSeen = true;
-		analysisPanels.setRailOpen(false);
-		analysisPanels.setActivePanel('layers');
 		workflowActivity.state = { status: 'running', phases: [] } as never;
 		recentMfa.open = true;
 		recentMfa.error = 'previous user error';
@@ -76,8 +73,6 @@ describe('resetAllClientState', () => {
 		expect(projectStore.id).toBe('');
 		expect(prefsStore.prefs.palette).not.toBe('magma');
 		expect(onboardingStore.analysisTourSeen).toBe(false);
-		expect(analysisPanels.railOpen).toBe(true);
-		expect(analysisPanels.activePanelId).toBe('indicators');
 		expect(workflowActivity.state).toBeNull();
 		expect(recentMfa.open).toBe(false);
 		expect(recentMfa.error).toBeNull();
@@ -90,7 +85,6 @@ describe('resetAllClientState', () => {
 		// is the documented exception — see the comment on PERSISTED_KEYS, and the
 		// survives-reset assertion above.
 		expect([...PERSISTED_KEYS].sort()).toEqual([
-			'ghsci_analysis_panels',
 			'ghsci_current_project',
 			'ghsci_current_project_id',
 			'ghsci_explore_layers_v2',

@@ -1,5 +1,5 @@
 // Wipe every scrap of the previous user's state on an identity change
-// (21_MULTI_USER.md §9.3) — six localStorage keys, every app-wide mutable
+// (21_MULTI_USER.md §9.3) — five localStorage keys, every app-wide mutable
 // singleton, and the TanStack query cache. Every one of these can otherwise
 // retain the previous user's state on a shared browser.
 //
@@ -11,7 +11,6 @@
 import type { QueryClient } from '@tanstack/svelte-query';
 import { recentMfa } from '#lib/admin/recentMfa.svelte.js';
 import { workflowActivity } from '#lib/workflow/activity.svelte.js';
-import { analysisPanels } from './analysisPanels.svelte';
 import { onboardingStore } from './onboarding.svelte';
 import { prefsStore } from './preferences.svelte';
 import { projectStore } from './project.svelte';
@@ -29,7 +28,6 @@ export const PERSISTED_KEYS = [
 	'ghsci_current_project',
 	'ghsci_map_prefs',
 	'ghsci_onboarding',
-	'ghsci_analysis_panels',
 	'ghsci_explore_layers_v2'
 ] as const;
 
@@ -71,7 +69,6 @@ export function resetAllClientState(queryClient: QueryClient): void {
 	projectStore.close();
 	prefsStore.reset();
 	onboardingStore.reset();
-	analysisPanels.reset();
 	workflowActivity.clear();
 	recentMfa.reset();
 	if (typeof window !== 'undefined') {

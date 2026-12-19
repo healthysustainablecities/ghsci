@@ -32,6 +32,10 @@ test('rows use the short label; the selected one has a check; choosing maps it',
 	await expect.element(screen.getByText('Fresh food market')).toBeVisible();
 	const selected = screen.getByRole('option', { name: /Dense enough for walking/ });
 	expect(selected.element().querySelector('svg')).not.toBeNull();
+	await expect.element(selected).toHaveAttribute('aria-checked', 'true');
+	await expect
+		.element(screen.getByRole('option', { name: /Fresh food market/ }))
+		.toHaveAttribute('aria-checked', 'false');
 	await screen.getByText('Fresh food market').click();
 	expect(selectFamily).toHaveBeenCalledWith('food');
 });
@@ -53,5 +57,6 @@ test('muted shows no check but still lists the rows', async () => {
 	const row = screen.getByRole('option', { name: /Dense enough for walking/ });
 	await expect.element(row).toBeVisible();
 	expect(row.element().querySelector('svg')).toBeNull();
+	await expect.element(row).toHaveAttribute('aria-checked', 'false');
 	await expect.element(screen.getByText('Fresh food market')).toBeVisible();
 });

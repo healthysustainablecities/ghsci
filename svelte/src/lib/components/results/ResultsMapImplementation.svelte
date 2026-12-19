@@ -4,6 +4,7 @@
 	// ChoroplethScale the legend uses. Reuses the shared basemap, the AOI region
 	// depiction, and the one hover controller.
 	import type * as GeoJSON from 'geojson';
+	import type { Snippet } from 'svelte';
 	import { BackgroundLayer } from 'svelte-maplibre-gl';
 	import { SvelteMap } from 'svelte/reactivity';
 	import BaseMap from '#lib/components/map/BaseMap.svelte';
@@ -43,7 +44,9 @@
 		visible = true,
 		manifestLayers = [],
 		manifestVersion = null,
-		areas = null
+		areas = null,
+		layerOpacity = 1,
+		controls
 
 		/** The committed frame: the raster carrying its values and how to class them.
 		 *  `null` before the first metric loads. */
@@ -89,6 +92,10 @@
 		manifestVersion?: string | null;
 		/** The user's areas, coloured by a measure, over everything else. */
 		areas?: AreaFrame | null;
+		/** The reader's opacity for the indicator surface, 0.1–1 (the legend's ◐). */
+		layerOpacity?: number;
+		/** Extra buttons in the map's control group (the layers control). */
+		controls?: Snippet;
 	} = $props();
 
 	// The key the tooltip reads the hovered value from.
@@ -199,6 +206,7 @@
 	showFitControl
 	showStyleControl
 	showNavigationControl
+	{controls}
 >
 	<!-- Where a raster input goes in the draw order. A layer switched on later is
 		 added on top of the map, and a picture of the whole city there would hide
@@ -228,7 +236,7 @@
 			url={raster.url}
 			scale={raster.scale}
 			transparentBelow={raster.transparentBelow}
-			opacity={shown ? grainStyle.opacity * dim : 0}
+			opacity={shown ? grainStyle.opacity * dim * layerOpacity : 0}
 			hoverSlot="result"
 			beforeId={RESULT_SURFACE}
 			{visible}

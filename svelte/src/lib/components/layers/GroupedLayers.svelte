@@ -16,7 +16,6 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import GroupedList, { type ListGroup } from '#lib/components/ui/grouped-list/GroupedList.svelte';
-	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 	import { formatNumber } from '#lib/utils.js';
 
 	type VisibleLayer = LayerManifestEntry & {
@@ -25,19 +24,13 @@
 		hiddenCategories?: string[];
 	};
 
-	// The Analysis rail mounts panels with `{ workspace }`; `layers` + `surfaceAbove`
-	// are what it reads from it. ponytail: drop `workspace` when the panel registry goes.
 	let {
-		layers: layersProp,
-		surfaceAbove: surfaceProp = null,
-		workspace
+		layers,
+		surfaceAbove = null
 	}: {
-		layers?: VisibleLayer[];
+		layers: VisibleLayer[];
 		surfaceAbove?: string | null;
-		workspace?: AnalysisWorkspace;
 	} = $props();
-	const layers = $derived(layersProp ?? workspace?.layers ?? []);
-	const surfaceAbove = $derived(workspace ? workspace.surfaceAbove : surfaceProp);
 
 	const prefs = $derived(prefsStore.prefs);
 	const displayName = (layer: VisibleLayer) => CATALOG_BY_SLUG[layer.type_slug]?.name ?? layer.name;

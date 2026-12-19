@@ -19,6 +19,7 @@
 	import AccountMenu from '#lib/components/nav/AccountMenu.svelte';
 	import RunStatusChip from '#lib/components/workflow/RunStatusChip.svelte';
 	import { projectPath, projectRouteOf } from '#lib/nav/paths.js';
+	import { TOUR_ANCHORS } from '#lib/onboarding/tourAnchors.js';
 	import {
 		activeProjectSection,
 		projectSectionHref,
@@ -102,10 +103,11 @@
 	const globalRun = createGlobalRunStatus(() => projectStore.id || null);
 	const runSource = $derived(runStatusSource.current ?? globalRun);
 	const wide = new MediaQuery('min-width: 40rem', true);
+	// One live region for the run: on a phone the Analysis map's pill carries it.
 	const showChip = $derived(
-		// Not on Analysis yet: its WorkflowStatusBar still holds the run's live
-		// region. Task 12 turns the chip on there when it deletes that bar.
-		!!projectStore.id && activeSection !== 'overview' && activeSection !== 'analysis'
+		!!projectStore.id &&
+			activeSection !== 'overview' &&
+			(activeSection !== 'analysis' || wide.current)
 	);
 	// The run's signals load the first time a run is seen, and they stay: they
 	// have to see the run end. Every page's first download carries this bar, and
@@ -186,12 +188,14 @@
 		</DropdownMenu.Root>
 
 		{#if showChip}
-			<RunStatusChip
-				source={runSource}
-				variant={wide.current ? 'popover' : 'sheet'}
-				dotOnly={!wide.current}
-				class="min-w-0"
-			/>
+			<div class="flex min-w-0" data-tour={TOUR_ANCHORS.run}>
+				<RunStatusChip
+					source={runSource}
+					variant={wide.current ? 'popover' : 'sheet'}
+					dotOnly={!wide.current}
+					class="min-w-0"
+				/>
+			</div>
 		{/if}
 
 		<!-- Analysis and Data are intentionally reached from the project Overview. -->

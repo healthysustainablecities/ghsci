@@ -1,9 +1,10 @@
-// The one prop every Analysis panel receives.
+// The one prop every Analysis panel receives (the side panel's indicators,
+// downloads and areas).
 //
 // This is the seam that makes panels independent: a panel declares
 // `{ workspace }: { workspace: AnalysisWorkspace }` and reads only the fields it
 // needs. Adding a panel that reads something new means adding a field here — it
-// never changes an existing panel's signature, and it never touches the rail.
+// never changes an existing panel's signature.
 //
 // It is an INTERFACE, not a class, deliberately. Focused Svelte 5 controllers
 // own the result and layer state machines; the route composes their reactive
@@ -12,7 +13,6 @@
 // One field is shared with the page rather than owned by a panel, and that is
 // why it is here: `layers` is mutated by reference through GroupedLayers'
 // `bind:checked`.
-import type { Component } from 'svelte';
 import type { AreaMeasure, AreaRow } from '#lib/components/analysis/areaModel.js';
 import type { AreaSummary } from '#lib/api/areaSummary.js';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
@@ -38,8 +38,8 @@ export type AnalysisWorkspace = {
 	/** Metric key currently selected, or null before the first resolve. */
 	readonly selectedFamilyKey: string | null;
 	/** Indicators computed so far while an indicator run is in flight, else null.
-	 *  Results publish together once every step is done; this is what the rail
-	 *  shows until then. */
+	 *  Results publish together once every step is done; this is what the
+	 *  indicator panel shows until then. */
 	readonly indicatorProgress: { done: number; total: number } | null;
 	/** While indicators compute: the picker's topics, with how many metrics each
 	 *  will offer once the set publishes. Empty until the scheduled steps load. */
@@ -88,23 +88,4 @@ export type AnalysisWorkspace = {
 	readonly runActive: boolean;
 	/** The phases the run in flight will reach but has not started, by key. */
 	readonly pendingPhases: readonly string[];
-};
-
-/** One entry in the Analysis rail.
- *
- *  Mirrors `lib/settings/sections.ts`: a flat literal array of plain objects, one
- *  helper beside it, consumers `{#each}` it with a stable key. Adding a panel is
- *  one entry here plus one component — nothing else in the app changes. */
-export type AnalysisPanel = {
-	/** Stable key for persisted active-tool state. Never reuse or rename: the id
-	 *  outlives labels and ordering, and a rename silently resets a user's state. */
-	id: string;
-	/** Shown as the panel header, and as its tooltip in the collapsed rail. */
-	label: string;
-	/** @lucide/svelte — the collapsed rail is icon-only, so every panel needs one. */
-	icon: Component;
-	/** The body. Receives the workspace and nothing else. */
-	component: Component<{ workspace: AnalysisWorkspace }>;
-	/** Artifact capability predicate. False means the tool is absent, not disabled. */
-	isAvailable(workspace: AnalysisWorkspace): boolean;
 };

@@ -6,7 +6,7 @@
 	// action: running, cancelling and re-running live in the chip's summary.
 	import type { Snippet } from 'svelte';
 	import { ArrowLeft, ChevronDown } from '@lucide/svelte';
-	import type { HistoryRun } from '#lib/api/runHistory.js';
+	import type { HistoryRun } from '#lib/api/runHistory.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -80,12 +80,30 @@
 	const started = $derived(
 		span(phases.map((p) => ({ start: p.startedAt, end: p.completedAt }))).start
 	);
+
+	let view: HTMLElement;
+	$effect(() => {
+		const opener = document.activeElement;
+		view.focus();
+		return () => {
+			if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+		};
+	});
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && onClose()} />
+<!-- A view of its own over the workspace: focus moves in when it opens and goes
+	 back to whatever opened it when it closes. Escape closes it from inside;
+	 popovers and menus are portalled out of it and claim their own Escape. -->
+<svelte:window
+	onkeydown={(e) => {
+		if (e.key === 'Escape' && !e.defaultPrevented && view.contains(e.target as Node)) onClose();
+	}}
+/>
 
 <section
-	class="bg-background absolute inset-0 z-40 flex min-h-0 flex-col"
+	bind:this={view}
+	tabindex="-1"
+	class="bg-background absolute inset-0 z-40 flex min-h-0 flex-col outline-hidden"
 	aria-label={m.run_log_title()}
 >
 	<header class="flex shrink-0 items-center gap-3 border-b px-4 py-2.5">
@@ -215,14 +233,7 @@
 
 		<div class="flex min-h-0 flex-1 flex-col">
 			{#if phase}
-				<WorkflowInspectorImplementation
-					embedded
-					open
-					title={phase.label}
-					summary=""
-					phases={[phase]}
-					onClose={() => {}}
-				>
+				<WorkflowInspectorImplementation title={phase.label} phases={[phase]}>
 					{#if phase.status === 'failed' && failure}
 						{@render failure()}
 					{/if}

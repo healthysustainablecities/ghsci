@@ -5,7 +5,7 @@
 	// While a run computes the set it previews what is coming — each topic and how
 	// many metrics it will offer — as plain rows: nothing here can be opened yet,
 	// so nothing looks openable. Progress stays one line; the step-by-step view is
-	// the workflow panel's, and repeating it here would say everything twice.
+	// the run log's, and repeating it here would say everything twice.
 	// Once the set publishes the list takes over, and a click maps one.
 	import IndicatorList from './IndicatorList.svelte';
 	import { topicIcon } from '#lib/components/indicators/families.js';
@@ -15,12 +15,22 @@
 	import { TOUR_ANCHORS } from '#lib/onboarding/tourAnchors.js';
 	import * as msg from '#lib/paraglide/messages.js';
 
-	let { workspace }: { workspace: AnalysisWorkspace } = $props();
+	let {
+		workspace,
+		marks,
+		muted = false
+	}: {
+		workspace: AnalysisWorkspace;
+		/** Out-of-date and failed indicators, by metric key. */
+		marks?: ReadonlyMap<string, 'stale' | 'failed'>;
+		/** The run cannot start: the list is shown, greyed. */
+		muted?: boolean;
+	} = $props();
 </script>
 
 <div class="min-w-0 space-y-3" data-testid="indicators-panel" data-tour={TOUR_ANCHORS.indicator}>
 	{#if workspace.indicatorProgress}
-		<!-- No tally here: the workflow bar above the map counts the steps. -->
+		<!-- No tally here: the run-status chip counts the steps. -->
 		<div class="space-y-1">
 			<div class="flex items-center gap-2 text-sm">
 				<Spinner class={`size-3.5 ${conditionTextClass('busy')}`} aria-hidden="true" />
@@ -50,6 +60,6 @@
 			<p class="text-muted-foreground text-2xs">{msg.analysis_preparing_data_hint()}</p>
 		</div>
 	{:else}
-		<IndicatorList {workspace} />
+		<IndicatorList {workspace} {marks} {muted} />
 	{/if}
 </div>

@@ -7,7 +7,7 @@
 	import 'svelte-maplibre-gl/vite';
 	// MapLibre's stylesheet, which only a page with a map loads.
 	import './maplibreStyles';
-	import { AlertTriangle, Check, Crosshair, Layers } from '@lucide/svelte';
+	import { AlertTriangle, Check, Crosshair, Map as MapIcon } from '@lucide/svelte';
 	import { applyAuthStatus } from '#lib/api/client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
@@ -311,7 +311,7 @@
 							aria-label={m.map_display()}
 							title={m.map_display()}
 						>
-							<Layers />
+							<MapIcon />
 						</DropdownMenu.Trigger>
 						<DropdownMenu.Content
 							side="right"
