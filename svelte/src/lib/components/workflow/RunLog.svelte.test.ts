@@ -26,6 +26,7 @@ const run = (id: string, status: string, scope = 'required'): HistoryRun => ({
 	phases: [
 		{
 			phase_key: 'data_preparation',
+			in_run: true,
 			started_at: '2026-12-10T10:00:00Z',
 			completed_at: '2026-12-10T10:12:00Z'
 		}
@@ -75,13 +76,49 @@ test('a run still going shows no duration; one without times shows none and does
 	const going = run('g', 'running');
 	going.phases = [
 		...(going.phases ?? []),
-		{ phase_key: 'indicator_computation', started_at: '2026-12-10T10:13:00Z' }
+		{ phase_key: 'indicator_computation', in_run: true, started_at: '2026-12-10T10:13:00Z' }
 	] as HistoryRun['phases'];
 	const bare = { ...run('n', 'pending'), phases: [] };
 	render(RunLog, { ...base, phases: ALL_OK, history: [going, bare] });
 	await expect.element(page.getByText('Running · Update', { exact: true })).toBeInTheDocument();
 	await expect.element(page.getByText('Queued · Update', { exact: true })).toBeInTheDocument();
 	await expect.element(page.getByText('—')).toBeInTheDocument();
+});
+
+test('an earlier run reads only its own phases, not ones backfilled from another run', async () => {
+	// A one-phase run: data preparation came from a run days before.
+	const one: HistoryRun = {
+		...run('p', 'succeeded', 'phase_only'),
+		phases: [
+			{
+				phase_key: 'data_preparation',
+				in_run: false,
+				started_at: '2026-12-01T08:00:00Z',
+				completed_at: '2026-12-01T08:30:00Z'
+			},
+			{
+				phase_key: 'indicator_computation',
+				in_run: true,
+				started_at: '2026-12-10T10:00:00Z',
+				completed_at: '2026-12-10T10:05:00Z'
+			}
+		] as HistoryRun['phases']
+	};
+	render(RunLog, { ...base, phases: ALL_OK, history: [one] });
+	await expect.element(page.getByText('Completed · One phase · 5m')).toBeVisible();
+	await expect.element(page.getByText(/1 Dec/)).not.toBeInTheDocument();
+});
+
+test('the header describes the earlier run being viewed', async () => {
+	render(RunLog, {
+		...base,
+		summary: 'Last run succeeded',
+		phases: ALL_OK,
+		history: [run('a', 'failed', 'phase_only')],
+		selectedRunId: 'a'
+	});
+	expect(document.querySelector('header')?.textContent).toMatch(/Stopped · One phase/);
+	await expect.element(page.getByText('Last run succeeded')).not.toBeInTheDocument();
 });
 
 test('Back to latest clears the selection', async () => {

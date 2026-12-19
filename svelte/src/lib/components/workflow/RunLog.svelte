@@ -41,8 +41,14 @@
 			open || !ends.length ? null : formatElapsed(new Date(start).toISOString(), Math.max(...ends));
 		return { start, when: stamp(start), took };
 	}
+	// Only the phases the run executed: the server backfills the rest from the
+	// run that produced the current output, with that run's times.
 	const times = (run: HistoryRun) =>
-		span((run.phases ?? []).map((p) => ({ start: p.started_at, end: p.completed_at })));
+		span(
+			(run.phases ?? [])
+				.filter((p) => p.in_run)
+				.map((p) => ({ start: p.started_at, end: p.completed_at }))
+		);
 
 	let {
 		phases,
@@ -78,7 +84,20 @@
 	// Phone: earlier runs fold away so the steps stay near the top.
 	let showEarlier = $state(false);
 	const started = $derived(
-		span(phases.map((p) => ({ start: p.startedAt, end: p.completedAt }))).start
+		span(
+			phases
+				.filter((p) => p.inRun !== false)
+				.map((p) => ({ start: p.startedAt, end: p.completedAt }))
+		).start
+	);
+	// The header describes the run on screen: an earlier one says its own result.
+	const selected = $derived(
+		selectedRunId ? (history ?? []).find((r) => r.workflow_run_id === selectedRunId) : undefined
+	);
+	const heading = $derived(
+		selected
+			? [runLabel(selected.status), KIND[selected.scope]?.()].filter(Boolean).join(' · ')
+			: summary
 	);
 
 	let view: HTMLElement;
@@ -120,7 +139,7 @@
 		<div class="min-w-0">
 			<h2 class="text-base font-semibold">{m.run_log_title()}</h2>
 			<p class="text-muted-foreground truncate text-xs">
-				{summary}{started ? ` · ${m.run_log_started({ time: stamp(started) })}` : ''}
+				{heading}{started ? ` · ${m.run_log_started({ time: stamp(started) })}` : ''}
 			</p>
 		</div>
 	</header>
