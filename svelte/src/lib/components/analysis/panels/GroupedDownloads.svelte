@@ -102,6 +102,12 @@
 	itemKey={(row) => row.key}
 	{keywords}
 	onSelect={select}
+	checked={(row) =>
+		row.kind === 'metric'
+			? dl.metricKeys.has(row.metric.key)
+			: row.kind === 'layer'
+				? dl.layerSlugs.has(row.layer.type_slug)
+				: undefined}
 >
 	{#snippet row(row)}
 		{#if row.kind === 'report'}

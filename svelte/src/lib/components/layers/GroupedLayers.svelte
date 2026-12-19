@@ -88,6 +88,7 @@
 	itemKey={(layer) => layer.type_slug}
 	keywords={(layer) => [displayName(layer), layer.type_slug]}
 	onSelect={toggle}
+	checked={(layer) => layer.visible}
 >
 	{#snippet row(layer)}
 		{@const style = resolveLayerStyle(layer.type_slug, layer.color, prefs)}
@@ -128,31 +129,6 @@
 					/>
 				</span>
 			</div>
-			{#if layer.visible && layer.categories?.length}
-				<div role="presentation" onclick={own} onkeydown={own}>
-					<ul
-						class="mt-1 ml-7 space-y-1"
-						aria-label={m.map_poi_categories()}
-						data-testid={`layer-categories-${layer.type_slug}`}
-					>
-						{#each layer.categories as category (category.id)}
-							<li class="flex items-center gap-2 text-xs">
-								<Checkbox
-									checked={!layer.hiddenCategories?.includes(category.id)}
-									onCheckedChange={(on) => toggleCategory(layer, category.id, !!on)}
-									aria-label={m.map_poi_category_show({ label: category.label })}
-								/>
-								<span
-									class="size-2.5 shrink-0 rounded-full"
-									style:background-color={poiCategoryColor(layer.categories, category.id)}
-									aria-hidden="true"
-								></span>
-								<span class="min-w-0 truncate">{category.label}</span>
-							</li>
-						{/each}
-					</ul>
-				</div>
-			{/if}
 			{#if cover}
 				<p
 					class="text-muted-foreground mt-0.5 ml-7 text-xs"
@@ -160,9 +136,7 @@
 				>
 					{cover}
 				</p>
-			{:else if raster && layer.visible && layer.raster_url}
-				<div class="ml-7"><RasterLegend {layer} url={layer.raster_url} {label} /></div>
-			{:else if raster && layer.visible}
+			{:else if raster && layer.visible && !layer.raster_url}
 				<p
 					class="text-muted-foreground mt-0.5 ml-7 text-xs"
 					data-testid={`layer-not-yet-${layer.type_slug}`}
@@ -171,5 +145,33 @@
 				</p>
 			{/if}
 		</div>
+	{/snippet}
+	{#snippet detail(layer)}
+		{@const label = displayName(layer)}
+		{#if layer.visible && layer.categories?.length}
+			<ul
+				class="mt-1 mb-1 ml-10 space-y-1 px-2"
+				aria-label={m.map_poi_categories()}
+				data-testid={`layer-categories-${layer.type_slug}`}
+			>
+				{#each layer.categories as category (category.id)}
+					<li class="flex items-center gap-2 text-xs">
+						<Checkbox
+							checked={!layer.hiddenCategories?.includes(category.id)}
+							onCheckedChange={(on) => toggleCategory(layer, category.id, !!on)}
+							aria-label={m.map_poi_category_show({ label: category.label })}
+						/>
+						<span
+							class="size-2.5 shrink-0 rounded-full"
+							style:background-color={poiCategoryColor(layer.categories, category.id)}
+							aria-hidden="true"
+						></span>
+						<span class="min-w-0 truncate">{category.label}</span>
+					</li>
+				{/each}
+			</ul>
+		{:else if layer.transport === 'raster' && layer.visible && layer.raster_url && !coverNote(layer)}
+			<div class="mb-1 ml-10 px-2"><RasterLegend {layer} url={layer.raster_url} {label} /></div>
+		{/if}
 	{/snippet}
 </GroupedList>

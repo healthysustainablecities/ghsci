@@ -47,3 +47,31 @@ test('the footer stays outside the scrolling list', async () => {
 	expect(list.contains(foot)).toBe(false);
 	expect(list.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
+
+test('checked rows are announced with aria-checked', async () => {
+	await render(Harness, { ticked: true });
+	await expect
+		.element(page.getByRole('option', { name: 'Cafe' }))
+		.toHaveAttribute('aria-checked', 'true');
+	await expect
+		.element(page.getByRole('option', { name: 'Bar' }))
+		.toHaveAttribute('aria-checked', 'false');
+});
+
+test('without checked, rows carry no aria-checked', async () => {
+	await render(Harness, {});
+	await expect
+		.element(page.getByRole('option', { name: 'Cafe' }))
+		.not.toHaveAttribute('aria-checked');
+});
+
+test('a detail sits after its row, outside the option, and does not choose it', async () => {
+	const onSelect = vi.fn();
+	await render(Harness, { onSelect });
+	const detail = page.getByTestId('detail');
+	expect(page.getByRole('option', { name: 'Bar' }).element().contains(detail.element())).toBe(
+		false
+	);
+	await detail.click();
+	expect(onSelect).not.toHaveBeenCalled();
+});

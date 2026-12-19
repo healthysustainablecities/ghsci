@@ -215,3 +215,25 @@ test('a visible raster layer with a file shows its legend', async () => {
 	expect(screen.getByTestId('layer-not-yet-ndvi_year').query()).toBeNull();
 	expect(screen.getByTestId('map-layer').query()).not.toBeNull();
 });
+
+test('a row announces whether its layer is shown', async () => {
+	const layers = $state([streets(), ndvi({ visible: true })]);
+	const screen = await render(GroupedLayers, { layers });
+	await expect.element(row(screen, /Street network/)).toHaveAttribute('aria-checked', 'false');
+	await expect.element(row(screen, /NDVI, year/)).toHaveAttribute('aria-checked', 'true');
+	await screen.getByText('Street network').click();
+	await expect.element(row(screen, /Street network/)).toHaveAttribute('aria-checked', 'true');
+});
+
+test('clicking the legend does not hide the layer, and it sits outside the option', async () => {
+	const layers = $state([ndvi({ visible: true, raster_url: '/r.tif' })]);
+	const screen = await render(GroupedLayers, { layers });
+	const legend = screen.getByTestId('map-layer');
+	expect(
+		row(screen, /NDVI, year/)
+			.element()
+			.contains(legend.element())
+	).toBe(false);
+	legend.element().click(); // the stub is empty, so a pointer click has no target
+	expect(layers[0].visible).toBe(true);
+});

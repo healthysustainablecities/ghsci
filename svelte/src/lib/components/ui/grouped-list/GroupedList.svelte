@@ -31,6 +31,8 @@
 		keywords,
 		row,
 		onSelect,
+		checked,
+		detail,
 		label,
 		placeholder = m.grouped_list_search(),
 		chips = true,
@@ -43,6 +45,10 @@
 		keywords: (item: T) => string[];
 		row: Snippet<[T]>;
 		onSelect?: (item: T) => void;
+		/** Makes the list a set of tickable rows: announced as aria-checked. */
+		checked?: (item: T) => boolean | undefined;
+		/** Under a row, outside its option: for controls that cannot sit inside one. */
+		detail?: Snippet<[T]>;
 		label: string;
 		placeholder?: string;
 		chips?: boolean;
@@ -118,10 +124,12 @@
 									value={`${group.key}:${itemKey(item)}`}
 									keywords={[...keywords(item), group.label]}
 									onSelect={() => onSelect?.(item)}
+									aria-checked={checked ? checked(item) : undefined}
 									class="mx-1 cursor-pointer rounded-md"
 								>
 									{@render row(item)}
 								</Command.Item>
+								{@render detail?.(item)}
 							{/each}
 						</CommandPrimitive.GroupItems>
 					</CommandPrimitive.Group>
