@@ -123,14 +123,15 @@
 	</label>
 
 	{#if chips && groups.length > 1}
-		<div class="flex shrink-0 flex-wrap gap-1">
+		<!-- One row that scrolls sideways: the groups never push the list down. -->
+		<div class="flex shrink-0 gap-1 overflow-x-auto pb-1 [scrollbar-width:thin]">
 			{#each [{ key: null, label: m.grouped_list_all(), chip: m.grouped_list_all() }, ...groups] as g (g.key ?? 'all')}
 				<button
 					type="button"
 					aria-pressed={only === g.key}
 					onclick={() => (only = g.key)}
 					class={cn(
-						'rounded-full border px-2.5 py-0.5 text-xs transition-colors',
+						'shrink-0 rounded-full border px-2.5 py-0.5 text-xs whitespace-nowrap transition-colors',
 						only === g.key
 							? 'bg-primary text-primary-foreground border-primary'
 							: 'text-muted-foreground hover:text-foreground'
