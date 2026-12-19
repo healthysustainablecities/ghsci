@@ -748,6 +748,8 @@ export async function installArtifactFixture(
 			});
 		}
 		if (path.endsWith('/workflow-state')) return json(route, null);
+		// The run history behind the chip's log; the fixtures have no earlier runs.
+		if (path.endsWith('/workflow-runs')) return json(route, { items: [] });
 		if (path.endsWith('/workspace')) {
 			const artifactStatus = (status: Status) =>
 				status === 'current'

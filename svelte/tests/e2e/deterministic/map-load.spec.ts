@@ -98,8 +98,8 @@ function maplibreChunks(): string[] {
 async function openInputLayers(page: Page) {
 	const tool = page.getByRole('button', { name: 'Input layers' });
 	if ((await tool.getAttribute('aria-expanded')) !== 'true') await tool.click();
-	const toggle = page.getByRole('checkbox', { name: 'Show Open spaces' });
-	await expect(toggle).not.toBeChecked();
+	const toggle = page.getByRole('option', { name: /^Open spaces/ });
+	await expect(toggle).toHaveAttribute('aria-checked', 'false');
 	return toggle;
 }
 
@@ -159,7 +159,7 @@ test(`a ${GEOJSON_MAX_FEATURES.toLocaleString('en')}-feature layer loads without
 	await expect.poll(() => quietFor(page)).toBeGreaterThan(500);
 
 	const since = await page.evaluate(() => performance.now());
-	await toggle.check();
+	await toggle.click();
 	await expect.poll(() => idlesWhileLoading).toBeDefined();
 	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idlesWhileLoading as number);
 	const scripts = (await frameScripts(page)).filter(
@@ -178,6 +178,8 @@ test(`a ${GEOJSON_MAX_FEATURES.toLocaleString('en')}-feature layer loads without
 
 	// Same origin, so the worker's request carries the session like any API call.
 	expect(cookie).toContain('ghsci_fixture_session=signed-in');
+	// The layers popover covers the west of the map; close it to read the map.
+	await page.keyboard.press('Escape');
 	// The layer is drawn: a park reads under the pointer, beside the results grid.
 	const box = await page.locator('canvas.maplibregl-canvas').boundingBox();
 	if (!box) throw new Error('no map canvas');
@@ -221,8 +223,9 @@ test('a layer refused to this reader says so on the map', async ({ page }) => {
 	await page.route(OPEN_SPACE_GEOJSON, refuse(403));
 	await page.goto(ANALYSIS);
 	await expect(page.getByTestId('results-legend')).toBeVisible();
-	await (await openInputLayers(page)).check();
+	await (await openInputLayers(page)).click();
 	await expect(
 		page.getByRole('status').filter({ hasText: 'The Open spaces layer could not be loaded.' })
 	).toBeVisible();
+	await page.keyboard.press('Escape');
 });
