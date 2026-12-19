@@ -5,6 +5,7 @@
 	import { Slider } from '#lib/components/ui/slider/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { cn } from '#lib/utils.js';
 
 	/** Snap reach on release: 1 min on foot. */
 	const SNAP_M = 80;
@@ -20,7 +21,8 @@
 		readout,
 		explanation,
 		onCommit,
-		ariaLabel
+		ariaLabel,
+		class: className = ''
 	}: {
 		value: number;
 		min: number;
@@ -36,6 +38,8 @@
 		explanation: string | null;
 		onCommit: (v: number) => void;
 		ariaLabel: string;
+		/** Placement overrides, merged over the default top-centre spot. */
+		class?: string;
 	} = $props();
 
 	const shownStops = $derived(stops.filter((s) => s >= min && s <= max));
@@ -101,7 +105,10 @@
 
 <div
 	data-slot="map-range-control"
-	class="bg-card text-card-foreground absolute top-4 left-1/2 z-10 flex h-10 w-[26rem] -translate-x-1/2 items-center gap-3 rounded-full border px-4 text-sm whitespace-nowrap shadow-md max-sm:inset-x-2 max-sm:top-2 max-sm:w-auto max-sm:translate-x-0"
+	class={cn(
+		'bg-card text-card-foreground absolute top-4 left-1/2 z-10 flex h-10 w-[26rem] -translate-x-1/2 items-center gap-3 rounded-full border px-4 text-sm whitespace-nowrap shadow-md max-sm:inset-x-2 max-sm:top-2 max-sm:w-auto max-sm:translate-x-0',
+		className
+	)}
 >
 	<div class="relative flex min-w-12 flex-1 items-center" onpointerdowncapture={startDrag}>
 		<Slider bind:value {min} {max} {step} {ariaLabel} {onValueChange} {onValueCommit} />
