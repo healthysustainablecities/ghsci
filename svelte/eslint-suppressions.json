@@ -51,7 +51,7 @@
   },
   "src/lib/components/analysis/panels/IndicatorsPanel.svelte": {
     "ghsci/no-raw-text": {
-      "count": 3
+      "count": 2
     }
   },
   "src/lib/components/auth/ProviderButtons.svelte": {
