@@ -7,10 +7,11 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import RunStatusChip from '#lib/components/workflow/RunStatusChip.svelte';
 	import { runStatusSource } from '#lib/workflow/runStatusSource.svelte.js';
+	import { WIDE_SCREEN } from '#lib/utils.js';
 	import Page from './+page.svelte';
 
 	let { client }: { client: QueryClient } = $props();
-	const wide = new MediaQuery('min-width: 40rem', true);
+	const wide = new MediaQuery(WIDE_SCREEN, true);
 </script>
 
 <QueryClientProvider {client}>

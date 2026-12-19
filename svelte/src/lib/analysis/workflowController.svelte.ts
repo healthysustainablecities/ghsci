@@ -204,7 +204,9 @@ export function createAnalysisWorkflowController(options: {
 			queryKeys.analysisState(id),
 			queryKeys.layers(id),
 			queryKeys.projectAssets(id),
-			queryKeys.projectWorkflowState(id)
+			queryKeys.projectWorkflowState(id),
+			// The failed dots: the run that just ended is now the latest settled one.
+			queryKeys.runHistory(id)
 		])
 			void queryClient.invalidateQueries({ queryKey: key });
 	}
@@ -414,11 +416,6 @@ export function createAnalysisWorkflowController(options: {
 		},
 		get timeline() {
 			return view.timeline;
-		},
-		/** A run of THIS project is going, by this page's own poll (the app-wide
-		 *  activity signal can still hold the previous project's run). */
-		get workflowActive() {
-			return !!activeWorkflow;
 		},
 		get running() {
 			return running;

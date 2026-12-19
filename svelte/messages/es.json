@@ -122,6 +122,8 @@
 	"aggregation_standard_description": "Celdas de 100 m en la proyección cartográfica de tu proyecto. Coincide con los resultados publicados del GHSCI.",
 	"aggregation_too_fine": "Esta cuadrícula es demasiado fina para tu región",
 	"analysis_choose_indicator": "Elige un indicador",
+	"analysis_preview_hint": "Aún no calculados. Ejecuta el análisis para abrirlos en el mapa.",
+	"analysis_preview_label": "Indicadores que calcula este análisis",
 	"analysis_tool_areas": "Áreas",
 	"analysis_tool_layers": "Capas de entrada",
 	"appearance_description": "Cómo se ve la aplicación en este dispositivo. Se guarda solo en este navegador, así que se mantiene al cerrar sesión.",

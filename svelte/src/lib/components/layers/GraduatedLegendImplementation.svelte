@@ -21,7 +21,7 @@
 	import { legendClasses, type ChoroplethScale, type ClassTally } from '#lib/choropleth/index.js';
 	import IndicatorAbout from '#lib/components/indicators/IndicatorAbout.svelte';
 	import * as m from '#lib/paraglide/messages.js';
-	import { compact, formatHeadline, formatNumber } from '#lib/utils.js';
+	import { compact, formatHeadline, formatNumber, WIDE_SCREEN } from '#lib/utils.js';
 	import PaletteSwatches from './PaletteSwatches.svelte';
 
 	let {
@@ -68,7 +68,7 @@
 	const rows = $derived(legendClasses(scale, classes));
 	// Tailwind's `sm`, the width the analysis page stops being a phone at.
 	// svelte-ignore state_referenced_locally
-	let expanded = $state(!collapsed && window.matchMedia('(min-width: 40rem)').matches);
+	let expanded = $state(!collapsed && window.matchMedia(`(${WIDE_SCREEN})`).matches);
 
 	const iconButton =
 		'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2';

@@ -133,6 +133,8 @@
 	"analysis_page_heading": "Analysis",
 	"analysis_preparing_data": "Preparing data",
 	"analysis_preparing_data_hint": "Indicators are computed next. Progress by step is in the workflow panel.",
+	"analysis_preview_hint": "Not computed yet. Run the analysis to open them on the map.",
+	"analysis_preview_label": "Indicators this analysis computes",
 	"analysis_report_run_makes": "This run will make it.",
 	"analysis_report_run_updates": "This run will update it.",
 	"analysis_tool_areas": "Areas",

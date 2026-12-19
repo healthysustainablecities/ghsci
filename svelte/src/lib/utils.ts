@@ -213,3 +213,6 @@ type WithoutChild<T> = T extends { child?: unknown } ? Omit<T, 'child'> : T;
 export type WithoutChildren<T> = T extends { children?: unknown } ? Omit<T, 'children'> : T;
 export type WithoutChildrenOrChild<T> = WithoutChildren<WithoutChild<T>>;
 export type WithElementRef<T, U extends HTMLElement = HTMLElement> = T & { ref?: U | null };
+
+/** The phone/wide split (Tailwind's `sm`), for `new MediaQuery(WIDE_SCREEN)`. */
+export const WIDE_SCREEN = 'min-width: 40rem';

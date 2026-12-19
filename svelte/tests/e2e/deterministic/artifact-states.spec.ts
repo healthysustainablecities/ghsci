@@ -29,14 +29,14 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		// immediately. Wait for route settlement explicitly before the fixture runs
 		// its post-test accessibility audit.
 		await expect(page).toHaveTitle('GHSCI — Analysis');
-		// Whole-city results alone paint nothing, so they offer no Indicators tool.
-		await expect(page.getByRole('button', { name: 'Indicators' })).toHaveCount(
-			scenario.hasRenderableResults ? 1 : 0
-		);
+		// Whole-city results alone paint nothing, so the list offers none of them.
+		const options = page.getByRole('complementary', { name: 'Indicators' }).getByRole('option');
+		if (scenario.hasRenderableResults) await expect(options.first()).toBeVisible();
+		else await expect(options).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Input layers' })).toHaveCount(
 			scenario.hasLayers ? 1 : 0
 		);
-		await expect(page.getByRole('button', { name: 'Download' })).toHaveCount(
+		await expect(page.getByRole('button', { name: 'Downloads' })).toHaveCount(
 			scenario.hasLayers || scenario.hasRenderableResults ? 1 : 0
 		);
 	});
@@ -851,32 +851,23 @@ test('switching metric cancels the request for the metric left behind', async ({
 	await expect(page.getByTestId('results-legend')).toBeVisible();
 });
 
-test('the analysis rail is a toolbar of disclosure buttons', async ({ page }) => {
+test('the side panel drills into Downloads and back; the layers open from the map', async ({
+	page
+}) => {
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 
-	const tools = page.getByRole('toolbar', { name: 'Analysis tools' });
-	await expect(tools).toMatchAriaSnapshot(`
-		- toolbar "Analysis tools":
-		  - button "Indicators" [expanded]
-		  - button "Input layers" [expanded=false]
-		  - button "Download" [expanded=false]
-	`);
-	// The panel is named by the tool that opened it.
-	await expect(page.getByRole('region', { name: 'Indicators' })).toBeVisible();
+	const side = page.getByRole('complementary', { name: 'Indicators' });
+	await expect(side.getByRole('combobox', { name: 'Indicators' })).toBeVisible();
+	await side.getByRole('button', { name: 'Downloads' }).click();
+	await expect(side.getByRole('heading', { name: 'Downloads' })).toBeVisible();
+	await side.getByRole('button', { name: 'Indicators' }).click();
+	await expect(side.getByRole('combobox', { name: 'Indicators' })).toBeVisible();
 
-	// One tab stop: the arrow keys move between the tools, and Enter opens one.
-	await page.getByRole('button', { name: 'Indicators' }).focus();
-	await page.keyboard.press('ArrowDown');
-	await expect(page.getByRole('button', { name: 'Input layers' })).toBeFocused();
-	await page.keyboard.press('Enter');
-	await expect(tools).toMatchAriaSnapshot(`
-		- toolbar "Analysis tools":
-		  - button "Indicators" [expanded=false]
-		  - button "Input layers" [expanded]
-		  - button "Download" [expanded=false]
-	`);
-	await expect(page.getByRole('region', { name: 'Input layers' })).toBeVisible();
+	await page.getByRole('button', { name: 'Input layers' }).click();
+	await expect(
+		page.getByRole('dialog').getByRole('combobox', { name: 'Map layers' })
+	).toBeVisible();
 });
 
 const REPORT_ID = '00000000-0000-4000-8000-0000000000aa';
@@ -898,7 +889,7 @@ const REPORTS = {
 test('the report downloads from the Download tool', async ({ page }) => {
 	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, reports: REPORTS });
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-	await page.getByRole('button', { name: 'Download' }).click();
+	await page.getByRole('button', { name: 'Downloads' }).click();
 
 	const [download] = await Promise.all([
 		page.waitForEvent('download'),
@@ -914,7 +905,7 @@ test('the report downloads from the Download tool', async ({ page }) => {
 test('the report opens in a new tab to read in the browser', async ({ page }) => {
 	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, reports: REPORTS });
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-	await page.getByRole('button', { name: 'Download' }).click();
+	await page.getByRole('button', { name: 'Downloads' }).click();
 
 	const [tab] = await Promise.all([
 		page.waitForEvent('popup'),
@@ -1166,10 +1157,9 @@ test.describe('the app language', () => {
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
 		await spanish(ARTIFACT_SCENARIOS.current);
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-		const tools = page.getByRole('toolbar', { name: 'Analysis tools' });
-		await expect(tools.getByRole('button', { name: 'Indicadores' })).toBeVisible();
-		await expect(tools.getByRole('button', { name: 'Capas de entrada' })).toBeVisible();
-		await expect(tools.getByRole('button', { name: 'Descargar' })).toBeVisible();
+		const side = page.getByRole('complementary', { name: 'Indicadores' });
+		await expect(side.getByRole('button', { name: 'Descargas' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Capas de entrada' })).toBeVisible();
 		await expect(page).toHaveTitle('GHSCI — Analysis');
 
 		await page.goto('/preferences');

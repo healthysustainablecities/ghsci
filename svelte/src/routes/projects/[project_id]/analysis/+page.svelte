@@ -64,7 +64,7 @@
 	import { paletteRamp } from '#lib/components/layers/palettes.js';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
-	import { cn, formatHeadline } from '#lib/utils.js';
+	import { cn, formatHeadline, WIDE_SCREEN } from '#lib/utils.js';
 
 	const projectId = () => projectStore.id;
 	const projectWorkspace = projectWorkspaceQuery(projectId);
@@ -95,7 +95,7 @@
 		};
 	});
 	// Phone (< sm): the map takes the screen; the list and the run are behind a pill.
-	const wide = new MediaQuery('min-width: 40rem', true);
+	const wide = new MediaQuery(WIDE_SCREEN, true);
 	// The side panel shows the indicators, or one of its drill-ins.
 	let sideView = $state<'indicators' | 'downloads' | 'areas'>('indicators');
 	let pickerOpen = $state(false);
@@ -131,11 +131,16 @@
 	// having to own or duplicate their state. Adding a field here is how a future
 	// panel gets new data — no existing panel's signature changes.
 	// What the indicator panel previews while a run computes: the catalog's
-	// metrics whose grains are among this run's scheduled indicator steps.
+	// metrics whose grains are among this run's scheduled indicator steps. With
+	// nothing published and no run computing (never run, setup incomplete) it
+	// previews the whole catalog, greyed.
 	const indicatorPhase = $derived(
 		workflow.timeline.find((step) => step.key === 'indicator_computation')
 	);
-	const upcomingCatalog = catalogMetricsQuery(() => indicatorPhase?.status === 'running');
+	const indicatorsRunning = $derived(indicatorPhase?.status === 'running');
+	const upcomingCatalog = catalogMetricsQuery(
+		() => indicatorsRunning || results.metrics.length === 0
+	);
 	const scheduledIndicators = $derived(
 		new Set((indicatorPhase?.tasks ?? []).map((task) => task.key))
 	);
@@ -226,7 +231,10 @@
 			return { done, total: phase.stepsTotal };
 		},
 		get upcomingTopics() {
-			return upcomingTopics(upcomingCatalog.data?.items ?? [], scheduledIndicators);
+			return upcomingTopics(
+				upcomingCatalog.data?.items ?? [],
+				indicatorsRunning ? scheduledIndicators : null
+			);
 		},
 		selectFamily(key) {
 			areaSlug = null;
@@ -303,9 +311,18 @@
 
 	// --- per-indicator state ------------------------------------------------
 	// Out of date and failed, from server data; failed wins. Looking at an
-	// earlier run in the log changes neither the list nor the legend.
+	// earlier run in the log changes neither the list nor the legend. While a run
+	// goes the list is plain: the run is about to change both.
 	const marks = $derived(
-		indicatorMarks(results.metrics, workflow.staleIndicators, workflow.failedIndicators)
+		workflow.running
+			? new Map<string, 'stale' | 'failed'>()
+			: indicatorMarks(results.metrics, workflow.staleIndicators, workflow.failedIndicators)
+	);
+	// The old panelAvailability.download rule: something to download.
+	const hasDownloads = $derived(
+		workspace.metrics.length > 0 ||
+			workspace.layers.length > 0 ||
+			workspace.reports.items.length > 0
 	);
 	const selectedMark = $derived(
 		results.selectedFamilyKey ? marks.get(results.selectedFamilyKey) : undefined
@@ -389,14 +406,16 @@
 					{msg.analysis_tool_areas()}
 				</button>
 			{/if}
-			<button
-				type="button"
-				onclick={() => (sideView = 'downloads')}
-				class={cn(buttonVariants({ variant: 'ghost' }), 'w-full justify-start')}
-			>
-				<Download class="size-4" aria-hidden="true" />
-				{msg.downloads_label()}
-			</button>
+			{#if hasDownloads}
+				<button
+					type="button"
+					onclick={() => (sideView = 'downloads')}
+					class={cn(buttonVariants({ variant: 'ghost' }), 'w-full justify-start')}
+				>
+					<Download class="size-4" aria-hidden="true" />
+					{msg.downloads_label()}
+				</button>
+			{/if}
 		</div>
 	{:else}
 		<div class="flex items-center gap-1 border-b px-2 py-1.5">
@@ -473,12 +492,14 @@
 					 holds the run's one live region. -->
 				<div class="absolute top-3 right-14 left-3 z-20">
 					<div class="bg-card flex h-11 w-full items-center rounded-xl border shadow-md">
-						<RunStatusChip
-							source={workflow.source}
-							variant="sheet"
-							dotOnly
-							class="h-full shrink-0 px-3.5"
-						/>
+						<div class="flex h-full shrink-0" data-tour={TOUR_ANCHORS.run}>
+							<RunStatusChip
+								source={workflow.source}
+								variant="sheet"
+								dotOnly
+								class="h-full px-3.5"
+							/>
+						</div>
 						<button
 							type="button"
 							onclick={() => (pickerOpen = true)}

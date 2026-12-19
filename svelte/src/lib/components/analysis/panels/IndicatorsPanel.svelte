@@ -59,6 +59,20 @@
 			</div>
 			<p class="text-muted-foreground text-2xs">{msg.analysis_preparing_data_hint()}</p>
 		</div>
+	{:else if !workspace.metrics.length && workspace.upcomingTopics.length}
+		<!-- Nothing published and nothing computing (never run, setup incomplete):
+			 the catalog, greyed, so the reader sees what a run would give them. -->
+		<p class="text-muted-foreground text-2xs">{msg.analysis_preview_hint()}</p>
+		<ul class="space-y-2 opacity-60" aria-label={msg.analysis_preview_label()}>
+			{#each workspace.upcomingTopics as topic (topic.topic)}
+				{@const Icon = topicIcon(topic.topic)}
+				<li class="flex items-center gap-3 rounded-xl border px-4 py-3">
+					<Icon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+					<span class="min-w-0 leading-snug font-semibold">{topic.label}</span>
+					<span class="text-muted-foreground ml-auto text-xs tabular-nums">{topic.count}</span>
+				</li>
+			{/each}
+		</ul>
 	{:else}
 		<IndicatorList {workspace} {marks} {muted} />
 	{/if}

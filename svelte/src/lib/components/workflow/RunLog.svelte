@@ -86,7 +86,13 @@
 		const opener = document.activeElement;
 		view.focus();
 		return () => {
-			if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+			// Opened from the run summary, the opener left with its popover: the
+			// chip that holds the summary takes focus instead.
+			const back =
+				opener instanceof HTMLElement && opener.isConnected
+					? opener
+					: document.querySelector<HTMLElement>('[data-run-chip]');
+			back?.focus();
 		};
 	});
 </script>

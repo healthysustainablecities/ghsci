@@ -2252,17 +2252,19 @@ test('an out-of-date indicator is marked on the list and on the legend', async (
 		.toBeInTheDocument();
 });
 
-test.each<[string, Parameters<typeof wireGet>[1], (() => void)?]>([
+test.each<[string, string, Parameters<typeof wireGet>[1], (() => void)?]>([
 	[
 		'setup incomplete',
+		'Setup incomplete',
 		{ indicators: [], resultsStatus: 'missing' },
 		() => {
 			projectStore.config = { ...projectStore.config, region: { kind: 'place' } };
 		}
 	],
-	['failed', { indicators: [densityItem], resultsStatus: 'failed' }],
+	['failed', "Last run didn't finish", { indicators: [densityItem], resultsStatus: 'failed' }],
 	[
 		'waiting for capacity',
+		'Waiting for a free slot',
 		{
 			indicators: [densityItem],
 			workflow: {
@@ -2275,13 +2277,15 @@ test.each<[string, Parameters<typeof wireGet>[1], (() => void)?]>([
 			}
 		}
 	],
-	['offline', { indicators: [densityItem], analysisStateError: true }]
-])('%s: the chip says it, and the page carries no banner', async (_, opts, arrange) => {
+	['offline', 'Reconnecting…', { indicators: [densityItem], analysisStateError: true }]
+])('%s: the chip says it, and the page carries no banner', async (_, says, opts, arrange) => {
 	arrange?.();
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), opts);
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const screen = await render(Harness, { client });
-	await expect.element(topChip(screen)).toBeInTheDocument();
+	await expect
+		.element(topChip(screen).getByRole('button', { name: `${says}. Show run status` }))
+		.toBeInTheDocument();
 	for (const text of [
 		'Setup incomplete',
 		'Analysis stopped',
@@ -2308,6 +2312,8 @@ test('phone: the map takes the screen, a pill opens the list and the run', async
 	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
 	expect(screen.getByRole('complementary').query()).toBeNull();
 	expect(screen.getByTestId('top-bar-chip').query()).toBeNull();
+	// The tour's run step points at the pill's dot here.
+	expect(screen.container.querySelectorAll('[data-tour="analysis-run"]')).toHaveLength(1);
 	// One live region: the pill's dot.
 	expect(
 		screen.container.querySelectorAll('[role="status"]:not([aria-hidden="true"])')
@@ -2323,4 +2329,109 @@ test('phone: the map takes the screen, a pill opens the list and the run', async
 
 	await screen.getByRole('button', { name: /Show run status/ }).click();
 	await expect.element(screen.getByRole('dialog', { name: 'Run status' })).toBeVisible();
+});
+
+// --- marks follow the run --------------------------------------------------------
+
+const indicatorRunState = (id: string, status: string, tasks: unknown[] = []) => ({
+	workflow_run_id: id,
+	status,
+	scope: 'required',
+	target_phase: 'indicator_computation',
+	phases: [indicatorPhase(status, tasks)]
+});
+const doneStep = (slug: string) => ({ ...failedStep(slug), status: 'succeeded', error: null });
+const failedDot = (screen: Awaited<ReturnType<typeof render>>) =>
+	screen.getByRole('complementary', { name: 'Indicators' }).getByLabelText("Couldn't compute");
+
+test('a watched run that fails puts the dot and the failed card up without a reload', async () => {
+	const published = {
+		indicators: [densityItem],
+		values: { c0: 1000, c1: 3000 }
+	};
+	const running = indicatorRunState('w1', 'running');
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		...published,
+		workflow: running,
+		history: [running]
+	});
+	const client = new QueryClient();
+	const screen = await render(Harness, { client });
+	await expect.element(screen.getByTestId('results-legend')).toBeInTheDocument();
+
+	const failed = indicatorRunState('w1', 'failed', [failedStep('population_per_sqkm')]);
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		...published,
+		workflow: failed,
+		history: [failed]
+	});
+	await client.invalidateQueries({ queryKey: ['project-workflow-state', 'p1'] });
+	await expect.element(failedDot(screen)).toBeInTheDocument();
+	await expect.element(screen.getByTestId('indicator-failed')).toBeVisible();
+});
+
+test('a failed indicator that now succeeds loses its dot; while the run goes, no marks', async () => {
+	const published = {
+		indicators: [densityItem],
+		values: { c0: 1000, c1: 3000 }
+	};
+	const failed = indicatorRunState('w1', 'failed', [failedStep('population_per_sqkm')]);
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		...published,
+		workflow: failed,
+		history: [failed]
+	});
+	const client = new QueryClient();
+	const screen = await render(Harness, { client });
+	await expect.element(failedDot(screen)).toBeInTheDocument();
+
+	// A new run: the list is plain while it goes.
+	const running = indicatorRunState('w2', 'running');
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		...published,
+		workflow: running,
+		history: [running, failed]
+	});
+	await client.invalidateQueries({ queryKey: ['project-workflow-state', 'p1'] });
+	await expect.element(failedDot(screen)).not.toBeInTheDocument();
+	expect(screen.getByTestId('indicator-failed').query()).toBeNull();
+
+	const done = indicatorRunState('w2', 'succeeded', [doneStep('population_per_sqkm')]);
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		...published,
+		workflow: done,
+		history: [done, failed]
+	});
+	await client.invalidateQueries({ queryKey: ['project-workflow-state', 'p1'] });
+	await expect.element(screen.getByTestId('results-legend')).toBeInTheDocument();
+	expect(failedDot(screen).query()).toBeNull();
+});
+
+test('a never-run project previews the catalog, greyed, and offers no downloads', async () => {
+	const metric = (key: string, topic: string, topic_label: string) => ({
+		key,
+		label: key,
+		summary: `What ${key} measures.`,
+		unit_label: 'units',
+		topic,
+		topic_label,
+		grains: [
+			{ grain: 'grid_cell', slug: key, label: 'Map grid', unit_label: 'units', basis_note: '' }
+		]
+	});
+	wireGet(manifest({ has_data: false, data_state: 'missing', layers: [] }), {
+		indicators: [],
+		resultsStatus: 'missing',
+		families: [
+			metric('Population density', 'density', 'Density and street connectivity'),
+			metric('Walkability index', 'walkability', 'Walkability')
+		]
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	const side = screen.getByRole('complementary', { name: 'Indicators' });
+	const preview = side.getByRole('list', { name: 'Indicators this analysis computes' });
+	await expect.element(preview.getByText('Walkability')).toBeVisible();
+	await expect.element(preview).toHaveClass(/opacity-60/);
+	expect(side.getByRole('option').query()).toBeNull();
+	expect(side.getByRole('button', { name: 'Downloads' }).query()).toBeNull();
 });

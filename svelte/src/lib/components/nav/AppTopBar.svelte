@@ -26,7 +26,7 @@
 		projectSwitchHref
 	} from '#lib/nav/sections.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
-	import { cn } from '#lib/utils.js';
+	import { cn, WIDE_SCREEN } from '#lib/utils.js';
 	import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 	import { createGlobalRunStatus } from '#lib/workflow/globalRunStatus.svelte.js';
 	import { runStatusSource } from '#lib/workflow/runStatusSource.svelte.js';
@@ -102,7 +102,7 @@
 	const activeSection = $derived(activeProjectSection(page.url.pathname, projectStore.id));
 	const globalRun = createGlobalRunStatus(() => projectStore.id || null);
 	const runSource = $derived(runStatusSource.current ?? globalRun);
-	const wide = new MediaQuery('min-width: 40rem', true);
+	const wide = new MediaQuery(WIDE_SCREEN, true);
 	// One live region for the run: on a phone the Analysis map's pill carries it.
 	const showChip = $derived(
 		!!projectStore.id &&

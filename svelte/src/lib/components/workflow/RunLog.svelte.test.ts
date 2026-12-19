@@ -134,6 +134,22 @@ test('opening moves focus into the log; closing returns it to the opener', async
 	opener.remove();
 });
 
+test('an opener that left with its popover hands focus back to the run chip', async () => {
+	const chip = document.createElement('button');
+	chip.setAttribute('data-run-chip', '');
+	document.body.append(chip);
+	const opener = document.createElement('button');
+	document.body.append(opener);
+	opener.focus();
+	const screen = await render(RunLog, { ...base, phases: ALL_OK });
+	await expect.poll(() => document.activeElement?.getAttribute('aria-label')).toBe('Run log');
+	// The summary's Log button goes with the popover that held it.
+	opener.remove();
+	screen.unmount();
+	expect(document.activeElement).toBe(chip);
+	chip.remove();
+});
+
 test('Escape inside an open popover does not close the log', async () => {
 	const onClose = vi.fn();
 	render(RunLog, { ...base, onClose, phases: ALL_OK });

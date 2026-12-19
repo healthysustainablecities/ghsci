@@ -12,7 +12,8 @@
 // e2e walkthrough asserts each one still resolves.
 
 export const TOUR_ANCHORS = {
-	/** The run-status chip in the app top bar. Present in EVERY page state. */
+	/** The run-status chip: the app top bar's, or on a phone's Analysis page (where
+	 *  the top bar hides it) the map pill's dot. Present in EVERY page state. */
 	run: 'analysis-run',
 	/** The map column, NOT the workspace wrapper that also contains the side panel. */
 	map: 'analysis-map',

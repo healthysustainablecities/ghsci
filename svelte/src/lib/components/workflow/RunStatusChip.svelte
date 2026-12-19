@@ -94,6 +94,7 @@
 		<Popover.Root bind:open>
 			<Popover.Trigger
 				aria-label={m.run_show_status({ headline: status.headline })}
+				data-run-chip
 				class="hover:bg-accent focus-visible:ring-ring flex h-full min-w-0 items-center gap-2 rounded-full px-3 outline-hidden focus-visible:ring-2"
 			>
 				{@render face()}
@@ -134,6 +135,7 @@
 	<button
 		type="button"
 		aria-label={m.run_show_status({ headline: status.headline })}
+		data-run-chip
 		onclick={() => (open = true)}
 		class={cn('flex min-w-0 items-center gap-2', className)}
 	>
