@@ -4,7 +4,7 @@ import { page, userEvent } from 'vitest/browser';
 
 import type { HistoryRun } from '#lib/api/runHistory.svelte.js';
 import type { WorkflowPhaseView } from './model';
-import RunLog from './RunLog.svelte';
+import RunLog from './RunLogImplementation.svelte';
 
 beforeEach(() => page.viewport(1280, 800));
 

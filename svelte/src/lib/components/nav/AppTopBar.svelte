@@ -17,7 +17,6 @@
 	import { isWorkflowTerminal, projectWorkflowStateQuery } from '#lib/api/workflow.js';
 	import HelpMenu from '#lib/components/nav/HelpMenu.svelte';
 	import AccountMenu from '#lib/components/nav/AccountMenu.svelte';
-	import RunStatusChip from '#lib/components/workflow/RunStatusChip.svelte';
 	import { projectPath, projectRouteOf } from '#lib/nav/paths.js';
 	import { TOUR_ANCHORS } from '#lib/onboarding/tourAnchors.js';
 	import {
@@ -28,8 +27,6 @@
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { cn, WIDE_SCREEN } from '#lib/utils.js';
 	import { workflowActivity } from '#lib/workflow/activity.svelte.js';
-	import { createGlobalRunStatus } from '#lib/workflow/globalRunStatus.svelte.js';
-	import { runStatusSource } from '#lib/workflow/runStatusSource.svelte.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { ChevronDown, FolderOpen, Settings, SlidersHorizontal, X } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
@@ -96,12 +93,9 @@
 	});
 
 	// The run's status chip, on every project page but the Overview, which states
-	// the run as its own condition. A page that owns the run (Analysis) registers
-	// a source with its real actions; elsewhere a read-only one routes them there.
-	// On a phone it shrinks to its dot, and on Analysis the map's pill carries it.
+	// the run as its own condition. On a phone it shrinks to its dot, and on
+	// Analysis the map's pill carries it.
 	const activeSection = $derived(activeProjectSection(page.url.pathname, projectStore.id));
-	const globalRun = createGlobalRunStatus(() => projectStore.id || null);
-	const runSource = $derived(runStatusSource.current ?? globalRun);
 	const wide = new MediaQuery(WIDE_SCREEN, true);
 	// One live region for the run: on a phone the Analysis map's pill carries it.
 	const showChip = $derived(
@@ -189,12 +183,11 @@
 
 		{#if showChip}
 			<div class="flex min-w-0" data-tour={TOUR_ANCHORS.run}>
-				<RunStatusChip
-					source={runSource}
-					variant={wide.current ? 'popover' : 'sheet'}
-					dotOnly={!wide.current}
-					class="min-w-0"
-				/>
+				{#await import('#lib/components/nav/TopBarRunChip.svelte') then { default: TopBarRunChip }}
+					<TopBarRunChip wide={wide.current} />
+				{:catch}
+					<!-- No chip: the page's own status still says how the run stands. -->
+				{/await}
 			</div>
 		{/if}
 

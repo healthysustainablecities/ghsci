@@ -26,10 +26,10 @@
 	import { createAnalysisWorkflowController } from '#lib/analysis/workflowController.svelte.js';
 	import { createAnalysisResultsController } from '#lib/analysis/resultsController.svelte.js';
 	import { createAnalysisLayersController } from '#lib/analysis/layersController.svelte.js';
-	import AreasPanel from '#lib/components/analysis/panels/AreasPanel.svelte';
-	import GroupedDownloads from '#lib/components/analysis/panels/GroupedDownloads.svelte';
-	import IndicatorsPanel from '#lib/components/analysis/panels/IndicatorsPanel.svelte';
-	import GroupedLayers from '#lib/components/layers/GroupedLayers.svelte';
+	// The side panel's views and the layer list load after the map: they carry the
+	// search list, the style controls and the download list, none of which the
+	// first paint needs.
+	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
@@ -522,7 +522,12 @@
 {#snippet sidePanel()}
 	{#if sideView === 'indicators'}
 		<div class="min-h-0 flex-1 overflow-y-auto p-3">
-			<IndicatorsPanel {workspace} {marks} muted={!workflow.readiness.complete} />
+			<DeferredComponent
+				load={() => import('#lib/components/analysis/panels/IndicatorsPanel.svelte')}
+				props={{ workspace, marks, muted: !workflow.readiness.complete }}
+				failureTitle="Indicator list failed to load"
+				loadingMessage={msg.indicators_loading()}
+			/>
 		</div>
 		<div class="border-t p-2">
 			{#if workspace.areaRows.length}
@@ -562,9 +567,19 @@
 		</div>
 		<div class="flex min-h-0 flex-1 flex-col overflow-y-auto p-3">
 			{#if sideView === 'areas'}
-				<AreasPanel {workspace} />
+				<DeferredComponent
+					load={() => import('#lib/components/analysis/panels/AreasPanel.svelte')}
+					props={{ workspace }}
+					failureTitle="Areas failed to load"
+					loadingMessage={msg.spinner_loading()}
+				/>
 			{:else}
-				<GroupedDownloads {workspace} />
+				<DeferredComponent
+					load={() => import('#lib/components/analysis/panels/GroupedDownloads.svelte')}
+					props={{ workspace }}
+					failureTitle="Downloads failed to load"
+					loadingMessage={msg.spinner_loading()}
+				/>
 			{/if}
 		</div>
 	{/if}
@@ -587,7 +602,12 @@
 				sideOffset={8}
 				class="flex max-h-[70vh] w-80 max-w-[calc(100vw-1.5rem)] flex-col p-3"
 			>
-				<GroupedLayers layers={workspace.layers} surfaceAbove={workspace.surfaceAbove} />
+				<DeferredComponent
+					load={() => import('#lib/components/layers/GroupedLayers.svelte')}
+					props={{ layers: workspace.layers, surfaceAbove: workspace.surfaceAbove }}
+					failureTitle="Layers failed to load"
+					loadingMessage={msg.spinner_loading()}
+				/>
 			</Popover.Content>
 		</Popover.Root>
 	{/if}
