@@ -98,8 +98,8 @@ function maplibreChunks(): string[] {
 async function openInputLayers(page: Page) {
 	const tool = page.getByRole('button', { name: 'Input layers' });
 	if ((await tool.getAttribute('aria-expanded')) !== 'true') await tool.click();
-	const toggle = page.getByRole('option', { name: /^Open spaces/ });
-	await expect(toggle).toHaveAttribute('aria-checked', 'false');
+	const toggle = page.getByRole('checkbox', { name: 'Show Open spaces' });
+	await expect(toggle).not.toBeChecked();
 	return toggle;
 }
 

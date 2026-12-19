@@ -198,6 +198,26 @@ test('a grid indicator paints its classes and hover shows the cell value', async
 	await expect(page.getByTestId('feature-tooltip')).toHaveCount(0);
 });
 
+test("the legend's opacity fades the painted surface", async ({ page }) => {
+	// The map has no basemap here, so a cell's alpha is the surface's own opacity.
+	const at = await openGrid(page);
+	const point = at(gridPoint(SAMPLED[0].col + 0.5, SAMPLED[0].row + 0.5));
+	const alpha = async () => (await pixelsAt(page, [point]))[0][3];
+	const before = await alpha();
+	expect(before).toBeGreaterThan(0);
+
+	await page.getByTestId('results-legend').getByRole('button', { name: 'Layer opacity' }).click();
+	const slider = page.getByRole('slider', { name: 'Layer opacity' });
+	await slider.focus();
+	await page.keyboard.press('Home'); // 10 %, the least
+	await expect(page.getByRole('dialog')).toContainText('10%');
+	await expect.poll(alpha).toBeLessThan(before / 4);
+	expect(await alpha()).toBeGreaterThan(0);
+	await page.keyboard.press('End'); // 100 %
+	await expect.poll(alpha).toBeGreaterThan(before);
+	await page.keyboard.press('Escape');
+});
+
 test('a metric left and chosen again paints again (A→B→A)', async ({ page }, testInfo) => {
 	// A result set's raster is unmounted when another is chosen and mounted again,
 	// under the same source id, when it is chosen back: its tiles must draw again.
@@ -562,7 +582,7 @@ for (const ndvi of [false, true])
 		if (ndvi) {
 			await page.getByRole('button', { name: 'Input layers' }).click();
 			const idles = await mapIdles(page);
-			await page.getByRole('option', { name: /^NDVI, year/ }).click();
+			await page.getByRole('checkbox', { name: 'Show NDVI, year' }).click();
 			await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
 			// Close the layers popover; the list stays in the side panel.
 			await page.keyboard.press('Escape');
@@ -599,7 +619,7 @@ test('a pinned card closes when the new metric has no value there, over an input
 	const at = await openGrid(page, undefined, ARTIFACT_SCENARIOS.current_satellite);
 	await page.getByRole('button', { name: 'Input layers' }).click();
 	const idles = await mapIdles(page);
-	await page.getByRole('option', { name: /^NDVI, year/ }).click();
+	await page.getByRole('checkbox', { name: 'Show NDVI, year' }).click();
 	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
 	// Close the layers popover; the list stays in the side panel.
 	await page.keyboard.press('Escape');
@@ -713,7 +733,7 @@ async function openGridOverParks(page: Page): Promise<Point> {
 		openSpaces: 4
 	});
 	await page.getByRole('button', { name: 'Input layers' }).click();
-	await page.getByRole('option', { name: /^Open spaces/ }).click();
+	await page.getByRole('checkbox', { name: 'Show Open spaces' }).click();
 	// Switched on later it is drawn on top; after a reload it is under the result.
 	await page.reload();
 	await expect(page.getByTestId('results-legend')).toBeVisible();
@@ -874,7 +894,7 @@ test('the side panel drills into Downloads and back; the layers open from the ma
 
 	await page.getByRole('button', { name: 'Input layers' }).click();
 	await expect(
-		page.getByRole('dialog').getByRole('combobox', { name: 'Map layers' })
+		page.getByRole('dialog').getByRole('searchbox', { name: 'Map layers' })
 	).toBeVisible();
 	await page.keyboard.press('Escape');
 });
@@ -1253,9 +1273,9 @@ test('a satellite layer is drawn from its values, keyed, read and covered', asyn
 	if ((await tool.getAttribute('aria-expanded')) !== 'true') await tool.click();
 
 	// by theme: the year's NDVI sits with the open spaces
-	await expect(page.getByRole('group', { name: 'Green space' })).toBeVisible();
-	const ndvi = page.getByRole('option', { name: /^NDVI, year/ });
-	await expect(ndvi).toHaveAttribute('aria-checked', 'false');
+	await expect(page.getByRole('region', { name: 'Green space' })).toBeVisible();
+	const ndvi = page.getByRole('checkbox', { name: 'Show NDVI, year' });
+	await expect(ndvi).not.toBeChecked();
 	await ndvi.click();
 	// the result on the map is above every input layer, and the row says so
 	await expect(page.getByTestId('layer-cover-ndvi_year')).toContainText('Covered by');
@@ -1289,10 +1309,10 @@ test('a satellite layer is drawn from its values, keyed, read and covered', asyn
 	// Population on after it covers it; nothing is switched off
 	// (the layers list closed when the basemap menu opened)
 	if ((await tool.getAttribute('aria-expanded')) !== 'true') await tool.click();
-	const population = page.getByRole('option', { name: /^Population/ });
+	const population = page.getByRole('checkbox', { name: 'Show Population' });
 	await population.click();
 	await expect(page.getByTestId('layer-cover-ndvi_year')).toContainText('Covered by Population');
-	await expect(ndvi).toHaveAttribute('aria-checked', 'true');
+	await expect(ndvi).toBeChecked();
 	await population.click();
 	await expect(legend).toBeVisible();
 	// (a hidden result's legend is dimmed below the contrast the audit asks: shown

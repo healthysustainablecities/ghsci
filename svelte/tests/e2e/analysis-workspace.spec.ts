@@ -130,7 +130,7 @@ test.describe('Analysis workspace', () => {
 		await waitForMapReady(page);
 
 		await page.getByRole('button', { name: 'Input layers' }).click();
-		const toggle = page.getByRole('checkbox').first();
+		const toggle = page.getByRole('dialog').getByRole('checkbox').first();
 		await expect(toggle).toBeVisible();
 		await toggle.check();
 		await expect(toggle).toBeChecked();
