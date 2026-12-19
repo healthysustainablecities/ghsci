@@ -16,7 +16,7 @@ import type { AnalysisPanel } from '#lib/analysis/workspace.js';
 import AreasPanel from '#lib/components/analysis/panels/AreasPanel.svelte';
 import GroupedDownloads from '#lib/components/analysis/panels/GroupedDownloads.svelte';
 import IndicatorsPanel from '#lib/components/analysis/panels/IndicatorsPanel.svelte';
-import MapLayersPanel from '#lib/components/analysis/panels/MapLayersPanel.svelte';
+import GroupedLayers from '#lib/components/layers/GroupedLayers.svelte';
 import * as m from '#lib/paraglide/messages.js';
 
 export const analysisPanelRegistry: AnalysisPanel[] = [
@@ -45,7 +45,7 @@ export const analysisPanelRegistry: AnalysisPanel[] = [
 			return m.analysis_tool_layers();
 		},
 		icon: Layers,
-		component: MapLayersPanel,
+		component: GroupedLayers,
 		isAvailable: panelAvailability.layers
 	},
 	{

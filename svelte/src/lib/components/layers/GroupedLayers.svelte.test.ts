@@ -1,9 +1,19 @@
 import { render } from 'vitest-browser-svelte';
-import { beforeEach, expect, test } from 'vitest';
-import type { LayerManifestEntry } from '#lib/api/layers.js';
-import LayerPanel from './LayerPanel.svelte';
+import { beforeEach, expect, test, vi } from 'vitest';
 
-type VisibleLayer = LayerManifestEntry & { visible: boolean };
+// The real legend asks the server for its colours; here it only has to be mounted.
+vi.mock('./RasterLegend.svelte', async () => ({
+	default: (await import('#lib/test/MapLayerStub.svelte')).default
+}));
+
+import type { LayerManifestEntry } from '#lib/api/layers.js';
+import GroupedLayers from './GroupedLayers.svelte';
+
+type VisibleLayer = LayerManifestEntry & {
+	visible: boolean;
+	shownAt?: number;
+	hiddenCategories?: string[];
+};
 
 function layer(partial: Partial<VisibleLayer>): VisibleLayer {
 	return {
@@ -33,34 +43,30 @@ beforeEach(() => {
 	localStorage.clear();
 });
 
-// The row is [visibility] [legend symbol] [name] [count] [⋯]. Styling controls are
-// NOT on the row — they live in the ⋯ popover, so a graduated layer and a flat one
-// have the same shape and the count column never moves.
-test('renders the grid_cell layer as Population without a row subtitle', async () => {
-	// A `$state` array, as the analysis layers controller passes: the rows bind
-	// `visible` straight into it.
-	const layers = $state([layer({ name: 'Grid cells' })]);
-	const screen = await render(LayerPanel, { layers });
+const row = (screen: Awaited<ReturnType<typeof render>>, name: string | RegExp) =>
+	screen.getByRole('option', { name });
 
-	await expect
-		.element(screen.getByRole('checkbox', { name: 'Show Population' }))
-		.toBeInTheDocument();
+// The row is [tick] [legend symbol] [name] [count] [⋯]. Styling lives in the ⋯
+// popover, so a graduated layer and a flat one have the same shape.
+test('renders the grid_cell layer as Population without a row subtitle', async () => {
+	const layers = $state([layer({ name: 'Grid cells' })]);
+	const screen = await render(GroupedLayers, { layers });
+
+	await expect.element(row(screen, /Population/)).toBeInTheDocument();
 	expect(screen.getByText('Grid cells').query()).toBeNull();
 	expect(screen.getByText('Population per raster cell').query()).toBeNull();
 	await expect.element(screen.getByText('12,345')).toBeInTheDocument();
-	// No styling control sits inline beside the checkbox any more.
 	expect(screen.getByLabelText('Color for Population').query()).toBeNull();
 });
 
 test('a graduated layer offers the palette, not a single colour', async () => {
 	const layers = $state([layer({ transport: 'raster', geojson_url: null })]);
-	const screen = await render(LayerPanel, { layers });
+	const screen = await render(GroupedLayers, { layers });
 
 	await screen.getByRole('button', { name: 'Style Population' }).click();
 	await expect
 		.element(screen.getByRole('radiogroup', { name: 'Choropleth palette' }))
 		.toBeInTheDocument();
-	// A graduated layer has no single colour to edit.
 	expect(screen.getByLabelText('Color for Population').query()).toBeNull();
 });
 
@@ -74,18 +80,19 @@ test('a flat layer exposes colour and size behind the styling menu', async () =>
 			choropleth_attribute: null
 		})
 	]);
-	const screen = await render(LayerPanel, { layers });
+	const screen = await render(GroupedLayers, { layers });
 
 	await expect.element(screen.getByText('Open spaces')).toBeInTheDocument();
 	expect(screen.getByLabelText('Color for Open spaces').query()).toBeNull();
 
 	await screen.getByRole('button', { name: 'Style Open spaces' }).click();
 	await expect.element(screen.getByLabelText('Color for Open spaces')).toBeInTheDocument();
-	// open_space renders as a fill, so its size is the BORDER width.
 	await expect.element(screen.getByLabelText('Border width for Open spaces')).toBeInTheDocument();
+	// opening the menu did not choose the row
+	expect(layers[0].visible).toBe(true);
 });
 
-const streets = () =>
+const streets = (more: Partial<VisibleLayer> = {}) =>
 	layer({
 		type_slug: 'network',
 		name: 'Street network',
@@ -93,7 +100,9 @@ const streets = () =>
 		surface: false,
 		transport: 'mvt',
 		render_as: 'line',
-		choropleth_attribute: null
+		choropleth_attribute: null,
+		visible: false,
+		...more
 	});
 const ndvi = (more: Partial<VisibleLayer> = {}) =>
 	layer({
@@ -107,36 +116,38 @@ const ndvi = (more: Partial<VisibleLayer> = {}) =>
 		choropleth_attribute: null,
 		geojson_url: null,
 		value_unit: 'ndvi',
-		// no address: the legend asks the server for nothing in this test
 		raster_url: null,
 		visible: false,
 		...more
 	});
 
-test('layers are grouped by what they are about, the boundary last and unnamed', async () => {
+test('choosing a row shows the layer and bumps shownAt; choosing again hides it', async () => {
+	const layers = $state([streets()]);
+	const screen = await render(GroupedLayers, { layers });
+
+	await screen.getByText('Street network').click();
+	expect(layers[0].visible).toBe(true);
+	expect(layers[0].shownAt).toBeGreaterThan(0);
+	await screen.getByText('Street network').click();
+	expect(layers[0].visible).toBe(false);
+});
+
+test('layers are grouped by theme, the reference group last', async () => {
 	const layers = $state([
 		layer({ type_slug: 'region', name: 'Region', theme: 'reference', surface: false }),
 		ndvi(),
 		streets(),
 		layer({})
 	]);
-	const screen = await render(LayerPanel, { layers });
+	const screen = await render(GroupedLayers, { layers });
 
-	const headings = screen
-		.getByRole('heading')
-		.elements()
-		.map((el) => el.textContent?.trim());
-	expect(headings).toEqual(['Population', 'Streets', 'Green space']);
-	const boxes = screen
-		.getByRole('checkbox')
-		.elements()
-		.map((el) => el.getAttribute('aria-label'));
-	expect(boxes).toEqual([
-		'Show Population',
-		'Show Street network',
-		'Show NDVI, year',
-		'Show Region'
-	]);
+	const order = ['Population', 'Streets', 'Green space', 'Reference'].map(
+		(h) => screen.getByText(h, { exact: true }).first().element() as HTMLElement
+	);
+	for (let i = 1; i < order.length; i++)
+		expect(
+			order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING
+		).toBeTruthy();
 	// a raster is one picture: no count of 1 beside it
 	expect(
 		screen.getByTestId('layer-row-ndvi_year').element().textContent?.replace(/\s+/g, ' ').trim()
@@ -145,25 +156,24 @@ test('layers are grouped by what they are about, the boundary last and unnamed',
 
 test('the surface switched on last covers the other, and says so', async () => {
 	const layers = $state([layer({}), ndvi(), streets()]);
-	const screen = await render(LayerPanel, { layers });
+	const screen = await render(GroupedLayers, { layers });
 	expect(screen.getByText(/Covered by/).query()).toBeNull();
 
-	await screen.getByRole('checkbox', { name: 'Show NDVI, year' }).click();
+	await screen.getByText('NDVI, year').click();
 	await expect
 		.element(screen.getByTestId('layer-cover-grid_cell'))
 		.toHaveTextContent('Covered by NDVI, year');
-	// nothing switched off by itself
-	await expect.element(screen.getByRole('checkbox', { name: 'Show Population' })).toBeChecked();
+	expect(layers[0].visible).toBe(true); // nothing switched off by itself
 	expect(screen.getByTestId('layer-cover-ndvi_year').query()).toBeNull();
 	expect(screen.getByTestId('layer-cover-network').query()).toBeNull();
 
-	await screen.getByRole('checkbox', { name: 'Show NDVI, year' }).click();
+	await screen.getByText('NDVI, year').first().click();
 	await expect.element(screen.getByTestId('layer-cover-grid_cell')).not.toBeInTheDocument();
 });
 
 test('a surface under a result on the map says the result covers it', async () => {
 	const layers = $state([layer({}), streets()]);
-	const screen = await render(LayerPanel, { layers, surfaceAbove: 'Walkability' });
+	const screen = await render(GroupedLayers, { layers, surfaceAbove: 'Walkability' });
 	await expect
 		.element(screen.getByTestId('layer-cover-grid_cell'))
 		.toHaveTextContent('Covered by Walkability');
@@ -172,8 +182,36 @@ test('a surface under a result on the map says the result covers it', async () =
 
 test('a raster layer whose file is not written yet says it is not on the map yet', async () => {
 	const layers = $state([layer({ transport: 'raster', raster_url: null })]);
-	const screen = await render(LayerPanel, { layers });
+	const screen = await render(GroupedLayers, { layers });
 	await expect
 		.element(screen.getByTestId('layer-not-yet-grid_cell').getByText(/^Not on the map yet/))
 		.toBeVisible();
+});
+
+test('a visible POI layer lists its categories; unticking one hides it without choosing the row', async () => {
+	const layers = $state([
+		layer({
+			type_slug: 'poi',
+			name: 'Points of interest',
+			theme: 'destinations',
+			render_as: 'circle',
+			choropleth_attribute: null,
+			categories: [
+				{ id: 'food', label: 'Food' },
+				{ id: 'health', label: 'Health' }
+			]
+		} as Partial<VisibleLayer>)
+	]);
+	const screen = await render(GroupedLayers, { layers });
+	await screen.getByRole('checkbox', { name: /Food/ }).click();
+	expect(layers[0].hiddenCategories).toEqual(['food']);
+	expect(layers[0].visible).toBe(true);
+});
+
+test('a visible raster layer with a file shows its legend', async () => {
+	const layers = $state([ndvi({ visible: true, raster_url: '/r.tif' })]);
+	const screen = await render(GroupedLayers, { layers });
+	// the legend is mounted instead of the "not yet" note
+	expect(screen.getByTestId('layer-not-yet-ndvi_year').query()).toBeNull();
+	expect(screen.getByTestId('map-layer').query()).not.toBeNull();
 });

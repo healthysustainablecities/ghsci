@@ -10,7 +10,7 @@
 // getters into this panel-facing capability boundary without copying state.
 //
 // One field is shared with the page rather than owned by a panel, and that is
-// why it is here: `layers` is mutated by reference through LayerPanel's
+// why it is here: `layers` is mutated by reference through GroupedLayers'
 // `bind:checked`.
 import type { Component } from 'svelte';
 import type { AreaMeasure, AreaRow } from '#lib/components/analysis/areaModel.js';
@@ -69,7 +69,7 @@ export type AnalysisWorkspace = {
 	areaCsv(): string;
 
 	// --- input layers --------------------------------------------------------
-	/** Mutated in place by LayerPanel's `bind:checked` — see the note above. */
+	/** Mutated in place by GroupedLayers' `bind:checked` — see the note above. */
 	readonly layers: VisibleLayer[];
 	/** The result drawn over every input layer, by name, while it shows; else null.
 	 *  A surface under it says so in the panel. */
