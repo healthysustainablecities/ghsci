@@ -2,7 +2,7 @@
 // in localStorage like the map prefs; written through synchronously by `set()`.
 import { readJson, writeJson } from '../stores/_localStore';
 
-const KEY = 'ghsci-surface-opacity';
+const KEY = 'ghsci_surface_opacity';
 const clamp = (v: number) => Math.min(1, Math.max(0.1, v));
 
 class SurfaceOpacity {

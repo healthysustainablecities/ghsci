@@ -213,7 +213,7 @@ export function createDownloads(workspace: AnalysisWorkspace): {
 
 **Files:**
 - Modify: `svelte/src/lib/components/layers/GraduatedLegendImplementation.svelte`, `GraduatedLegend.svelte.test.ts`, `svelte/src/lib/components/indicators/IndicatorAbout.svelte`
-- Create: `svelte/src/lib/analysis/surfaceOpacity.svelte.ts` (persisted opacity, localStorage key `ghsci-surface-opacity`, default `0.85`, clamp 0.1–1)
+- Create: `svelte/src/lib/analysis/surfaceOpacity.svelte.ts` (persisted opacity, localStorage key `ghsci_surface_opacity`, default `0.85`, clamp 0.1–1)
 - Reference: spike `GraduatedLegendImplementation.svelte`
 
 **Interfaces:**
