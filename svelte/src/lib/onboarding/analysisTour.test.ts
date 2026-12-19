@@ -41,9 +41,4 @@ describe('analysis tour steps', () => {
 		const at = stepsFor(hasResults).map((s) => s.at);
 		expect(new Set(at).size).toBe(at.length);
 	});
-
-	// The reveal ids are NOT checked against `lib/analysis/panels.ts` here: that
-	// registry imports the panel components, and pulling .svelte files into the
-	// node runner hangs the import. The e2e asserts it where it is actually
-	// observable — the tabpanel's label at the Input layers step.
 });

@@ -29,9 +29,11 @@ def status_is_listed(
     """Schemathesis's own status check passes anything once ``default`` exists;
     this one asks for the status by name. Skipped, as the built-in checks are,
     for the probes that send a method or shape no operation declares: their
-    405 belongs to the path, not to the operation."""
+    405 belongs to the path, not to the operation. A 500 gets no pass either:
+    ``checks=`` replaces Schemathesis's defaults, so its server-error check
+    never runs, and a 500 the app sends on purpose must be documented."""
     listed = {code for code in case.operation.responses.status_codes if code.isdigit()}
-    if response.status_code == 500 or str(response.status_code) in listed:
+    if str(response.status_code) in listed:
         return None
     raise UndocumentedStatus(
         f"{case.operation.label} answered {response.status_code}; "

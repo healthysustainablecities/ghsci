@@ -50,6 +50,7 @@ _STUBS = {
     "runuser": '#!/usr/bin/env bash\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n',
     "systemctl": '#!/usr/bin/env bash\nprintf "systemctl %s\\n" "$*" >> "$LOG"\n',
     "chgrp": '#!/usr/bin/env bash\nprintf "chgrp %s\\n" "$*" >> "$LOG"\n',
+    "chown": '#!/usr/bin/env bash\nprintf "chown %s\\n" "$*" >> "$LOG"\n',
 }
 
 
@@ -180,6 +181,38 @@ def test_the_service_user_can_reach_its_build_and_no_one_else_can(box: Box) -> N
     assert rc == 0, out
     assert f"chgrp ghsci {box.pull_root} {box.pull_root}/work." in box.host()
     assert stat.S_IMODE(box.pull_root.stat().st_mode) == 0o710
+
+
+def _chowned_to_root_before_switch(log: str, release: str, app: Path) -> bool:
+    chown = f"chown -R root:ghsci {app}/releases/{release}/"
+    return chown in log and log.index(chown) < log.index(f"switch {release}")
+
+
+def test_root_owns_a_built_release_before_running_anything_in_it(box: Box) -> None:
+    """The service user builds the release and the API runs as that user, so a
+    release left as built would let code execution in the API edit what
+    switch.sh runs as root."""
+    box.live_on(box.c[0])
+    box.promote(box.c[2])
+
+    rc, out = box.run()
+
+    assert rc == 0, out
+    release = (box.app / "current").resolve().name
+    assert _chowned_to_root_before_switch(box.host(), release, box.app), box.host()
+
+
+def test_root_owns_a_reused_release_too(box: Box) -> None:
+    """A release built before root owned them is fixed when it is switched to."""
+    box.live_on(box.c[2], "new")
+    old = box.app / "releases" / "old"
+    old.mkdir()
+    (old / "release-manifest.json").write_text(json.dumps({"commit": box.c[0]}))
+
+    rc, out = box.run(box.c[0])
+
+    assert rc == 0, out
+    assert _chowned_to_root_before_switch(box.host(), "old", box.app), box.host()
 
 
 def test_nothing_happens_while_production_is_already_live(box: Box) -> None:

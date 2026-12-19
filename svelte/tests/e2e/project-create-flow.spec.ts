@@ -87,17 +87,17 @@ test.describe('Creating a project', () => {
 		const id = await createWithoutBoundary(page, `E2E run gate ${Date.now()}`);
 		await page.goto(`/projects/${id}`);
 
-		// Straight to Analysis by address — the deep-link/bookmark/run-badge path. The
+		// Straight to Analysis by address — the deep-link/bookmark/run-chip path. The
 		// run button used to be enabled here and the request went out for the backend
 		// to reject, with nothing on screen naming the gap.
 		await page.goto(`/projects/${id}/analysis`);
+		// The top bar's run chip says so and links to the missing section; there is
+		// no run button to press.
 		await expect(page.getByText('Setup incomplete')).toBeVisible();
-		await expect(page.getByRole('link', { name: /go to region/i })).toHaveAttribute(
+		await expect(page.getByRole('link', { name: 'Finish setup' })).toHaveAttribute(
 			'href',
 			`/projects/${id}/settings/region`
 		);
-		await expect(
-			page.getByTestId('workflow-status-bar').getByRole('button', { name: /run analysis/i })
-		).toBeDisabled();
+		await expect(page.getByRole('button', { name: /run analysis/i })).toHaveCount(0);
 	});
 });

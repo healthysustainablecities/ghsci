@@ -108,7 +108,7 @@ def test_the_supply_chain_is_checked_before_promote() -> None:
 def test_the_python_jobs_run_the_whole_former_release_gate() -> None:
     """`test-fast` split across two jobs side by side, with nothing dropped."""
     python, contract = _job("ci.yml", "python"), _job("ci.yml", "contract")
-    assert "run: make lint type-check\n" in python
+    assert "run: make lint type-check test-validation\n" in python
     assert "run: make test-decorator test-unit" in python
     assert "make test-contract" in contract
     makefile = (_ROOT / "Makefile").read_text()
@@ -128,11 +128,15 @@ def test_tiers_4_and_5_gate_every_push() -> None:
     of the job's own, with the restricted runtime roles they act as."""
     contract = _job("ci.yml", "contract")
     assert "make test-integration-e2e" in contract
-    assert "uses: ./.github/actions/postgres" in contract
-    assert "GHSCI_TEST_POSTGRES_APP_DSN: ${{ steps.pg.outputs.app_dsn }}" in contract
     nightly = _job("nightly.yml", "e2e")
     assert 'GHSCI_REQUIRE_POSTGRES: "1"' in nightly
-    assert "uses: ./.github/actions/postgres" in nightly
+    # Without the role logins those tests skip, so each is required as well.
+    for job in (contract, nightly):
+        assert "uses: ./.github/actions/postgres" in job
+        for role in ("app", "maintenance"):
+            key = f"GHSCI_TEST_POSTGRES_{role.upper()}_DSN"
+            assert f"{key}: ${{{{ steps.pg.outputs.{role}_dsn }}}}" in job
+            assert f'GHSCI_REQUIRE_POSTGRES_{role.upper()}_DSN: "1"' in job
 
 
 @pytest.mark.parametrize(

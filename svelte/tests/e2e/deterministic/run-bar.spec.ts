@@ -6,10 +6,10 @@ import {
 	unhandledEndpointsOf
 } from './artifact-fixtures';
 
-// The workflow bar is one layout. Starting, running and finishing a run change
-// its words, colours and fills, never its size: it used to swap a one-row
-// stepper (44 px) for a three-row strip (90 px) and a two-row green bar (66 px),
-// so the map under it jumped three times every run. Measured with the real CSS.
+// The map is one layout through a run. Starting, running and finishing change
+// the run chip's words, colours and fill, never the map's box: the old workflow
+// bar above it swapped a 44 px stepper for a 90 px strip and a 66 px bar, so the
+// map jumped three times every run. Measured with the real CSS.
 
 /** Seconds from the run's start; a phase without them has not started or ended. */
 type Phase = { key: string; status: string; start?: number; end?: number };
@@ -55,28 +55,15 @@ const DONE: Phase[] = [
 ];
 
 async function shape(page: Page) {
-	return page.getByTestId('workflow-status-bar').evaluate((bar) => {
-		const segments = [...(bar.querySelector('[role="progressbar"]')?.children ?? [])];
-		const widths = segments.map((segment) => segment.getBoundingClientRect().width);
-		return {
-			height: Math.round(bar.getBoundingClientRect().height),
-			segments: segments.length,
-			equal: Math.max(...widths) - Math.min(...widths) < 1,
-			overflows: bar.scrollWidth > bar.clientWidth,
-			clipped: [...bar.querySelectorAll('ol[aria-label="Workflow phases"] li > span')].some(
-				(label) => label.scrollWidth > label.clientWidth
-			)
-		};
-	});
+	const box = await page.locator('.maplibregl-map').boundingBox();
+	return box && { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width) };
 }
 
 for (const [width, height] of [
 	[1280, 800],
 	[375, 812]
 ] as const) {
-	test(`the run bar keeps one layout from rest to run to finish (${width} px)`, async ({
-		page
-	}) => {
+	test(`the map keeps one layout from rest to run to finish (${width} px)`, async ({ page }) => {
 		await page.setViewportSize({ width, height });
 		await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
 		let state: ReturnType<typeof workflow> | null = null;
@@ -87,25 +74,19 @@ for (const [width, height] of [
 		await page.route('**/api/v1/workflow-runs/*', (route) => route.fulfill({ json: state }));
 
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-		await expect(page.getByTestId('workflow-status-bar').getByText('Results ready')).toBeVisible();
+		// The run's status: the top bar's chip, or on a phone the map pill's dot.
+		const chip = page.getByRole('button', { name: /Show run status$/ });
+		await expect(chip).toHaveAccessibleName('Results ready. Show run status');
 		const rest = await shape(page);
-		expect(rest).toEqual({
-			height: rest.height,
-			segments: 3,
-			equal: true,
-			overflows: false,
-			clipped: false
-		});
+		expect(rest).not.toBeNull();
 
 		state = workflow('running', runStart, RUNNING);
 		await page.reload();
-		await expect(page.getByTestId('run-announcer')).toHaveText('Computing indicators');
+		await expect(chip).toHaveAccessibleName(/^Computing indicators/);
 		expect(await shape(page)).toEqual(rest);
 
 		state = workflow('succeeded', runStart, DONE);
-		await expect(
-			page.getByTestId('workflow-status-bar').getByText('Analysis complete')
-		).toBeVisible();
+		await expect(chip).toHaveAccessibleName(/^Results ready/);
 		expect(await shape(page)).toEqual(rest);
 		expect(unhandledEndpointsOf(page)).toEqual([]);
 	});

@@ -12,7 +12,7 @@ so a driver failure fails the target before pytest is ever reached.
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -43,26 +43,6 @@ def artifact(request: pytest.FixtureRequest) -> list[CaseRecord]:
     if not lines:
         pytest.fail(f"sweep artifact {path} is empty — the driver recorded no cases")
     return [CaseRecord.model_validate_json(line) for line in lines]
-
-
-def test_no_waiver_has_expired(today: date | None = None) -> None:
-    """Checked before the invariants, and independently of them.
-
-    An expired waiver is a failure even when the sweep is otherwise green:
-    the whole value of the expiry is that it forces someone to look again. If
-    this only fired alongside the underlying failure, a waiver would quietly
-    outlive the problem it was written for.
-    """
-    now = today or datetime.now(UTC).date()
-    expired = [
-        f"{issue.region_key}/{issue.variant}:{issue.invariant} "
-        f"(owner {issue.owner}, expired {issue.expires_on})"
-        for issue in load_known_issues()
-        if issue.is_expired(now)
-    ]
-    assert not expired, "\n".join(
-        ["Expired waivers in known_issues.yml — fix or consciously extend:", *expired]
-    )
 
 
 def test_every_case_satisfies_every_invariant(artifact: list[CaseRecord]) -> None:

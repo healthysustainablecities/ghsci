@@ -272,6 +272,19 @@ class SqliteWorkflowRepository:
         )
         return None if row is None else _to_workflow(row)
 
+    def list_workflows(
+        self, project_id: str, scenario_key: str, *, limit: int
+    ) -> list[WorkflowRunRow]:
+        rows = fetch_all(
+            self._con,
+            f"SELECT {_WORKFLOW_COLUMNS} FROM workflow_runs "
+            "WHERE project_id = ? AND scenario_key = ? "
+            # Same order as ``get_latest_workflow``: its row is this list's first.
+            "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+            (to_uuid_text(project_id), scenario_key, limit),
+        )
+        return [_to_workflow(row) for row in rows]
+
     def set_workflow_status(
         self,
         workflow_run_id: str,

@@ -43,6 +43,12 @@ EnvironmentFile=-/opt/ghsci/current/release.env
 # operator's http-level snippet installed (deploy/nginx/ghsci-privacy-http.conf)
 # it keeps only the network.
 ExecStart=/opt/ghsci/current/venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips=127.0.0.1 --no-access-log
+# Root runs the releases and the deploy scripts (deploy.sh, switch.sh, the
+# watchdog). Root owns them, and this also keeps the API from writing there while
+# a release is being built by its own user, so code execution in the API cannot
+# become root.
+ReadOnlyPaths=-/opt/ghsci/releases -/opt/ghsci/deploy
+NoNewPrivileges=yes
 Restart=on-failure
 RestartSec=3
 # Long applies run in child processes; give the service room to reap them on stop.

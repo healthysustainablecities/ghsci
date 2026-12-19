@@ -39,7 +39,7 @@
 
 	// The Overview names the project's single current condition and the single next
 	// action, then summarises the two outputs at a glance. It carries no progress
-	// bar: the workflow bar owns progress and counts a different denominator per
+	// bar: the run chip owns progress and counts a different denominator per
 	// phase, so a second bar here could only disagree with it.
 	//
 	// It holds no run CONTROL — Analysis still owns every one, and this page sends
@@ -210,7 +210,7 @@
 
 	const stages = $derived.by<StageSummary[]>(() => {
 		// A phase that is executing right now reports the run; a settled one reports
-		// whether its output is usable. Same rule the workflow bar applies.
+		// whether its output is usable. Same rule the run chip applies.
 		const dataStatus =
 			executingPhase?.phase_key === 'data_preparation' ? 'running' : analysis?.map_layers.status;
 		const indicatorStatus =
@@ -292,7 +292,7 @@
 				action: { label: 'Follow progress', href: analysisHref },
 				title: phaseActivity(executingPhase?.phase_key) || 'Running the workflow',
 				detail: 'The workflow continues in the background, whether or not this page is open.',
-				// A tally, not a bar. The workflow bar owns progress and counts a
+				// A tally, not a bar. The run chip owns progress and counts a
 				// different denominator per phase; a second bar here could only
 				// disagree with it.
 				note: total ? `${m.run_step({ done, total })} · ${progressPct(done, total)}%` : ''

@@ -1,0 +1,162 @@
+<script lang="ts">
+	// The map layers on the shared grouped list — the same search, chips,
+	// headings as the indicators and the downloads, as a plain list: each row
+	// holds real controls. A row: tick to show (or click the name), the legend
+	// symbol, the name, the count, the ⋯ style menu, and below it the POI
+	// categories, the "covered by" note or the raster's legend.
+	import type { LayerManifestEntry } from '#lib/api/layers.js';
+	import { prefsStore } from '#lib/stores/preferences.svelte.js';
+	import { CATALOG_BY_SLUG, resolveLayerStyle } from './layerCatalog';
+	import { paletteRamp } from './palettes';
+	import LayerSymbol from './LayerSymbol.svelte';
+	import LayerStyleMenu from './LayerStyleMenu.svelte';
+	import RasterLegend from './RasterLegend.svelte';
+	import { coveredBy, nextShown } from './surfaces';
+	import { poiCategoryColor } from './poiCategories';
+	import * as m from '#lib/paraglide/messages.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import GroupedList, { type ListGroup } from '#lib/components/ui/grouped-list/GroupedList.svelte';
+	import { formatNumber } from '#lib/utils.js';
+
+	type VisibleLayer = LayerManifestEntry & {
+		visible: boolean;
+		shownAt?: number;
+		hiddenCategories?: string[];
+	};
+
+	let {
+		layers,
+		surfaceAbove = null
+	}: {
+		layers: VisibleLayer[];
+		surfaceAbove?: string | null;
+	} = $props();
+
+	const prefs = $derived(prefsStore.prefs);
+	const displayName = (layer: VisibleLayer) => CATALOG_BY_SLUG[layer.type_slug]?.name ?? layer.name;
+
+	const THEMES: readonly [LayerManifestEntry['theme'], () => string][] = [
+		['population', m.map_layer_population],
+		['streets', m.layer_theme_streets],
+		['destinations', m.layer_theme_destinations],
+		['green_space', m.settings_section_green_space],
+		['urban_heat', m.urban_heat_label],
+		['reference', m.layer_theme_reference]
+	];
+	const groups = $derived<ListGroup<VisibleLayer>[]>(
+		THEMES.map(([theme, label]) => ({
+			key: theme,
+			label: label(),
+			items: layers.filter((l) => l.theme === theme)
+		})).filter((g) => g.items.length > 0)
+	);
+
+	function toggle(layer: VisibleLayer) {
+		layer.visible = !layer.visible;
+		if (layer.visible) layer.shownAt = nextShown();
+	}
+
+	function toggleCategory(layer: VisibleLayer, id: string, on: boolean) {
+		const others = (layer.hiddenCategories ?? []).filter((hidden) => hidden !== id);
+		layer.hiddenCategories = on ? others : [...others, id];
+	}
+
+	function coverNote(layer: VisibleLayer): string {
+		const cover = coveredBy(layer, layers, surfaceAbove);
+		if (!cover) return '';
+		const name =
+			'name' in cover ? cover.name : displayName(layers.find((l) => l.type_slug === cover.slug)!);
+		return m.layer_covered_by({ name });
+	}
+</script>
+
+<GroupedList
+	as="list"
+	class="max-h-[65vh]"
+	label={m.layers_label()}
+	placeholder={m.layers_search()}
+	{groups}
+	itemKey={(layer) => layer.type_slug}
+	keywords={(layer) => [displayName(layer), layer.type_slug]}
+>
+	{#snippet row(layer)}
+		{@const style = resolveLayerStyle(layer.type_slug, layer.color, prefs)}
+		{@const label = displayName(layer)}
+		{@const raster = layer.transport === 'raster'}
+		{@const cover = coverNote(layer)}
+		{@const renderAs = CATALOG_BY_SLUG[layer.type_slug]?.renderAs ?? 'circle'}
+		<div class="group flex min-w-0 flex-1 flex-col" data-testid={`layer-row-${layer.type_slug}`}>
+			<div class="flex items-center gap-3">
+				<label class="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+					<Checkbox
+						checked={layer.visible}
+						onCheckedChange={() => toggle(layer)}
+						aria-label={m.layer_show({ label })}
+					/>
+					<span class="flex min-w-0 flex-1 items-center gap-2">
+						<LayerSymbol
+							{renderAs}
+							color={style.color}
+							opacity={style.opacity}
+							size={style.size}
+							ramp={raster ? paletteRamp(prefs.palette, prefs.classification.classes) : null}
+						/>
+						<span class="min-w-0 truncate">{label}</span>
+					</span>
+					<span class="text-muted-foreground shrink-0 text-xs tabular-nums">
+						{raster || layer.categories ? '' : formatNumber(layer.count)}
+					</span>
+				</label>
+				<LayerStyleMenu
+					slug={layer.type_slug}
+					{label}
+					{renderAs}
+					{style}
+					choropleth={raster}
+					overridden={!!prefs.layers[layer.type_slug]}
+					class="transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100 sm:data-[state=open]:opacity-100"
+				/>
+			</div>
+			{#if cover}
+				<p
+					class="text-muted-foreground mt-0.5 ml-7 text-xs"
+					data-testid={`layer-cover-${layer.type_slug}`}
+				>
+					{cover}
+				</p>
+			{:else if raster && layer.visible && !layer.raster_url}
+				<p
+					class="text-muted-foreground mt-0.5 ml-7 text-xs"
+					data-testid={`layer-not-yet-${layer.type_slug}`}
+				>
+					{m.map_not_yet()}
+				</p>
+			{/if}
+			{#if layer.visible && layer.categories?.length}
+				<ul
+					class="mt-1 ml-7 space-y-1"
+					aria-label={m.map_poi_categories()}
+					data-testid={`layer-categories-${layer.type_slug}`}
+				>
+					{#each layer.categories as category (category.id)}
+						<li class="flex items-center gap-2 text-xs">
+							<Checkbox
+								checked={!layer.hiddenCategories?.includes(category.id)}
+								onCheckedChange={(on) => toggleCategory(layer, category.id, !!on)}
+								aria-label={m.map_poi_category_show({ label: category.label })}
+							/>
+							<span
+								class="size-2.5 shrink-0 rounded-full"
+								style:background-color={poiCategoryColor(layer.categories, category.id)}
+								aria-hidden="true"
+							></span>
+							<span class="min-w-0 truncate">{category.label}</span>
+						</li>
+					{/each}
+				</ul>
+			{:else if raster && layer.visible && layer.raster_url && !cover}
+				<div class="mt-1 ml-7"><RasterLegend {layer} url={layer.raster_url} {label} /></div>
+			{/if}
+		</div>
+	{/snippet}
+</GroupedList>

@@ -9,7 +9,7 @@ name: CI
 # - Every push and PR: changes (scripts/ci_changes.py) reads which files differ,
 #   then, in parallel, the jobs those files can reach:
 #     python           ALWAYS (on main: unless reused, below), two runners: Tier 1+2
-#                      in two shards; on the first, make lint type-check, the report
+#                      in two shards; on the first, make lint type-check test-validation, the report
 #                      PDFs against veraPDF (PDF/UA-1, PDF/A-2a) and secrets in the tree
 #     contract         backend changed, six runners: Tier 3 contracts, DuckDB AND
 #                      Postgres, in two shards, the first with deploy config (shell
@@ -332,7 +332,7 @@ jobs:
       # Type-check is mypy --strict over src/ghsci AND src/ghsci_server.
       - name: Lint, type-check
         if: ${{ !cancelled() && matrix.once }}
-        run: make lint type-check
+        run: make lint type-check test-validation
 
       - name: Tier 1-2
         if: ${{ !cancelled() }}
@@ -617,6 +617,10 @@ jobs:
           port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
           GHSCI_VITEST_PORT="$port" npx vitest run
 
+      # Source guards and the bundle-gate logic: plain Node, no build needed.
+      - name: Script tests (node --test)
+        run: node --test 'scripts/*.test.mjs'
+
   frontend-build:
     name: Frontend — production build, journeys, bundle budgets
     needs: changes
@@ -703,9 +707,6 @@ jobs:
       # JavaScript (e.g. an .mjs it has no mapping for) fails only in production.
       - name: The map worker ships as a .js file
         run: ls build/_app/immutable/workers/maplibre-gl-worker-*.js
-
-      - name: Bundle gate tests
-        run: node --test 'scripts/*.test.mjs'
 
       - name: Bundle profile (this change)
         run: node scripts/profile-bundle.mjs --output bundle-head.json

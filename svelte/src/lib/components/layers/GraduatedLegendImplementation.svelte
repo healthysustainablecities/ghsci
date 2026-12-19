@@ -14,11 +14,14 @@
 	// It is also where the painted layer is explained and switched off, as in Felt
 	// and ArcGIS Online: ⓘ opens what the indicator measures on demand, and the eye
 	// hides the surface while the legend stays, so it can be shown again.
-	import { ChevronDown, ChevronUp, Eye, EyeOff } from '@lucide/svelte';
+	import { Blend, ChevronDown, ChevronUp, Eye, EyeOff } from '@lucide/svelte';
+	import * as Popover from '#lib/components/ui/popover/index.js';
+	import { Slider } from '#lib/components/ui/slider/index.js';
+	import { conditionDotClass } from '#lib/components/ui/status-pill/index.js';
 	import { legendClasses, type ChoroplethScale, type ClassTally } from '#lib/choropleth/index.js';
 	import IndicatorAbout from '#lib/components/indicators/IndicatorAbout.svelte';
 	import * as m from '#lib/paraglide/messages.js';
-	import { compact, formatHeadline, formatNumber } from '#lib/utils.js';
+	import { compact, formatHeadline, formatNumber, WIDE_SCREEN } from '#lib/utils.js';
 	import PaletteSwatches from './PaletteSwatches.svelte';
 
 	let {
@@ -31,8 +34,19 @@
 		onToggleVisible,
 		countLabel = null,
 		reference = null,
-		shareBar = false
+		shareBar = false,
+		opacity = null,
+		onOpacity,
+		stale = false,
+		collapsed = false
 	}: {
+		/** The surface's opacity, 0–1; the slider shows when this and `onOpacity` are given. */
+		opacity?: number | null;
+		onOpacity?: (value: number) => void;
+		/** The painted values predate a settings change. */
+		stale?: boolean;
+		/** Start folded to the colour strip, whatever the width. */
+		collapsed?: boolean;
 		scale: ChoroplethScale;
 		/** Each class's cells and people; null until counted, or if they cannot be. */
 		classes?: ClassTally | null;
@@ -53,7 +67,8 @@
 
 	const rows = $derived(legendClasses(scale, classes));
 	// Tailwind's `sm`, the width the analysis page stops being a phone at.
-	let expanded = $state(window.matchMedia('(min-width: 40rem)').matches);
+	// svelte-ignore state_referenced_locally
+	let expanded = $state(!collapsed && window.matchMedia(`(${WIDE_SCREEN})`).matches);
 
 	const iconButton =
 		'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2';
@@ -72,9 +87,19 @@
 
 <div class="space-y-1">
 	<div class="flex items-start gap-0.5">
-		<div class="text-muted-foreground min-w-0 flex-1 pt-1 text-2xs font-medium">{label}</div>
+		<div class="min-w-0 flex-1 pt-0.5 text-xs font-medium break-words">
+			{#if stale}
+				<span
+					class="mr-1 inline-block size-1.5 rounded-full align-middle {conditionDotClass(
+						'attention'
+					)}"
+					role="img"
+					aria-label={m.indicator_mark_stale()}
+				></span>
+			{/if}{label}
+		</div>
 		{#if about}
-			<IndicatorAbout {label} {about} />
+			<IndicatorAbout {label} {about} notes={stale ? [m.legend_stale_note()] : []} />
 		{/if}
 		{#if onToggleVisible}
 			<button
@@ -88,6 +113,31 @@
 			>
 				{#if visible}<Eye class="size-3.5" />{:else}<EyeOff class="size-3.5" />{/if}
 			</button>
+		{/if}
+		{#if opacity !== null && onOpacity}
+			<Popover.Root>
+				<Popover.Trigger
+					class={iconButton}
+					aria-label={m.legend_opacity()}
+					title={m.legend_opacity()}
+				>
+					<Blend class="size-3.5" />
+				</Popover.Trigger>
+				<Popover.Content side="top" align="end" class="w-56 p-3">
+					<div class="mb-2 flex items-center text-xs font-medium">
+						{m.legend_opacity()}
+						<span class="text-muted-foreground ml-auto tabular-nums">
+							{Math.round(opacity * 100)}%
+						</span>
+					</div>
+					<Slider
+						value={Math.round(opacity * 100)}
+						min={10}
+						onValueChange={(v) => onOpacity(v / 100)}
+						ariaLabel={m.legend_opacity()}
+					/>
+				</Popover.Content>
+			</Popover.Root>
 		{/if}
 		{#if !shareBar}
 			<button

@@ -178,6 +178,8 @@ test(`a ${GEOJSON_MAX_FEATURES.toLocaleString('en')}-feature layer loads without
 
 	// Same origin, so the worker's request carries the session like any API call.
 	expect(cookie).toContain('ghsci_fixture_session=signed-in');
+	// The layers popover covers the west of the map; close it to read the map.
+	await page.keyboard.press('Escape');
 	// The layer is drawn: a park reads under the pointer, beside the results grid.
 	const box = await page.locator('canvas.maplibregl-canvas').boundingBox();
 	if (!box) throw new Error('no map canvas');

@@ -29,7 +29,7 @@ from ghsci.storage.interfaces.indicator_catalog import (  # noqa: E402
     CatalogManifest,
     IndicatorDefinitionRow,
 )
-from tests._support.backends import POSTGRES_DSN_ENV, open_project  # noqa: E402
+from tests._support.backends import POSTGRES_DSN_ENV, _unique_schema, open_project  # noqa: E402
 
 _POINT_WKB_HEX = "010100000000000000000000000000000000000000"
 
@@ -41,8 +41,7 @@ def backend(tmp_path: Any) -> Iterator[Any]:
         pytest.skip(f"{POSTGRES_DSN_ENV} is not set")
     from ghsci_server.storage_postgres import PostgresBackend
 
-    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
-    schema = f"ghsci_pool1_{worker}_{abs(hash(str(tmp_path))) % 10**8}"
+    schema = _unique_schema(tmp_path)
     handle = PostgresBackend(
         dsn=dsn, schema=schema, min_size=1, max_size=1, timeout_s=5.0
     )

@@ -125,3 +125,12 @@ def test_the_api_watchdog_still_restarts_only_the_api() -> None:
     script = (_UNITS / "ghsci-watchdog.sh").read_text()
     assert "systemctl restart ghsci-api" in script
     assert "restart nginx" not in script
+
+
+def test_the_api_cannot_write_what_root_runs() -> None:
+    """Root runs the releases and the deploy scripts. The API runs as the user
+    that builds a release, so its own sandbox keeps it out of both, even while a
+    release is still being built."""
+    directives = _directives("ghsci-api.service")
+    assert directives["ReadOnlyPaths"] == ["-/opt/ghsci/releases -/opt/ghsci/deploy"]
+    assert directives["NoNewPrivileges"] == ["yes"]

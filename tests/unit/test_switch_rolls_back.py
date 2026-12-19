@@ -77,6 +77,7 @@ _STUBS = {
     ),
     "pgrep": "#!/usr/bin/env bash\nexit 1\n",
     "curl": _CURL,
+    "chown": '#!/usr/bin/env bash\nprintf "chown %s\\n" "$*" >> "$LOG"\n',
 }
 
 # BSD mv has no -T; -h is its "replace a symlink to a directory, do not enter it".

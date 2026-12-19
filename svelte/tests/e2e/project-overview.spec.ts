@@ -29,12 +29,10 @@ test.describe('Project overview', () => {
 		await page.goto(`/projects/${project.id}`);
 		await waitForMapReady(page);
 
-		// Three simultaneous tellings used to be possible here: the top-bar pill, a
-		// per-stage progress bar, and an "In progress" block. The Overview states the
-		// run as its own condition, so the badge stands down on this route and no
-		// progress bar with a second denominator exists to disagree with the
-		// workflow bar's.
-		await expect(page.getByTestId('run-badge')).toHaveCount(0);
+		// The run is told once, by the top-bar chip; the Overview states the run as
+		// its own condition and draws no progress bar with a second denominator to
+		// disagree with the chip's step count.
+		await expect(page.getByRole('button', { name: /Show run status/ })).toHaveCount(1);
 		await expect(page.getByRole('progressbar')).toHaveCount(0);
 	});
 

@@ -15,7 +15,7 @@ import pytest
 
 pytest.importorskip("psycopg", reason="the server extra is not installed")
 
-from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
+from tests._support.backends import POSTGRES_DSN_ENV, _unique_schema  # noqa: E402
 
 
 def test_two_readers_share_one_scratch_connection(
@@ -38,8 +38,7 @@ def test_two_readers_share_one_scratch_connection(
     monkeypatch.setattr(duck_tile, "scratch_spatial_connection", counting)
     monkeypatch.setattr(pg_tile, "_SCRATCH_DUCK", None)
 
-    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
-    schema = f"ghsci_duck1_{worker}_{abs(hash(str(tmp_path))) % 10**8}"
+    schema = _unique_schema(tmp_path)
     backend = PostgresBackend(dsn=dsn, schema=schema)
     try:
         from ghsci.storage.ids import ProjectId, new_row_id

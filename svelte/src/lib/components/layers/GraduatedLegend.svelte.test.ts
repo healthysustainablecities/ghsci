@@ -1,6 +1,6 @@
 import { render } from 'vitest-browser-svelte';
 import { afterAll, beforeEach, expect, test, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import GraduatedLegend from './GraduatedLegend.svelte';
 import { choroplethScale, fixedScaleFor } from '#lib/choropleth/index.js';
 
@@ -96,4 +96,60 @@ test('the eye toggles the layer and says which way it goes', async () => {
 	});
 	await screen.getByRole('button', { name: 'Show indicator layer' }).click();
 	expect(onToggleVisible).toHaveBeenCalledOnce();
+});
+
+const scaleOf = () =>
+	choroplethScale(
+		Array.from({ length: 100 }, (_, i) => i + 1),
+		{ method: 'quantile', classes: 5 },
+		RAMP
+	);
+const ABOUT = { summary: 'Measures walkability.', detail: 'Unit x.', basis: 'Basis y.' };
+
+test('collapsed legend: name, info, eye, opacity, expand; no definition text', async () => {
+	const screen = await render(GraduatedLegend, {
+		scale: scaleOf(),
+		label: 'Walkability',
+		about: ABOUT,
+		onToggleVisible: () => {},
+		opacity: 0.8,
+		onOpacity: () => {},
+		collapsed: true
+	});
+	await expect.element(screen.getByText('Walkability', { exact: true })).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: 'About Walkability' })).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: 'Hide indicator layer' })).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: 'Layer opacity' })).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: 'Show classes' })).toBeVisible();
+	await expect.element(screen.getByText('Measures walkability.')).not.toBeInTheDocument();
+});
+
+test('the opacity button opens a slider that reports its changes', async () => {
+	const onOpacity = vi.fn();
+	const screen = await render(GraduatedLegend, {
+		scale: scaleOf(),
+		label: 'Walkability',
+		opacity: 0.8,
+		onOpacity
+	});
+	await screen.getByRole('button', { name: 'Layer opacity' }).click();
+	const slider = screen.getByRole('slider', { name: 'Layer opacity' });
+	await expect.element(slider).toBeInTheDocument();
+	(slider.element() as HTMLElement).focus();
+	await userEvent.keyboard('{ArrowLeft}');
+	expect(onOpacity).toHaveBeenCalledWith(0.79);
+});
+
+test('stale marks the legend and explains itself inside the info popover', async () => {
+	const screen = await render(GraduatedLegend, {
+		scale: scaleOf(),
+		label: 'Walkability',
+		about: ABOUT,
+		stale: true
+	});
+	await expect.element(screen.getByLabelText('Out of date')).toBeInTheDocument();
+	await screen.getByRole('button', { name: 'About Walkability' }).click();
+	await expect
+		.element(screen.getByText(/these values are from before the last settings change/))
+		.toBeVisible();
 });

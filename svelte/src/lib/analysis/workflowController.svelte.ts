@@ -1,5 +1,6 @@
 import type { ReadonlyURL } from '$app/state';
 import { analysisStateQuery } from '#lib/api/analysis.js';
+import { runHistoryQuery } from '#lib/api/runHistory.svelte.js';
 import { projectIndicatorsQuery } from '#lib/api/indicators.js';
 import { catalogEnumsQuery } from '#lib/api/queries.js';
 import { api } from '#lib/api/client.js';
@@ -7,23 +8,34 @@ import { queryKeys } from '#lib/api/queryKeys.js';
 import { problemMessage } from '#lib/api/submit.js';
 import type { ProjectWorkspaceManifest } from '#lib/api/workspace.js';
 import {
-	cancelWorkflow,
+	cancelRun,
 	isWorkflowTerminal,
 	projectWorkflowStateQuery,
 	startWorkflow,
 	workflowRunDetailQuery,
-	type WorkflowStartRequest
+	type WorkflowStartRequest,
+	type WorkflowState
 } from '#lib/api/workflow.js';
+import {
+	failedIndicators,
+	latestIndicatorRun,
+	staleIndicators
+} from '#lib/analysis/indicatorMarks.js';
 import { buildAnalysisWorkflowView } from '#lib/components/analysis/workflowModel.js';
 import type { Topic } from '#lib/components/indicators/families.js';
-import type { WorkflowBarAction } from '#lib/components/workflow/model.js';
+import type { WorkflowBarAction, WorkflowPhaseView } from '#lib/components/workflow/model.js';
+import { projectPath } from '#lib/nav/paths.js';
+import * as m from '#lib/paraglide/messages.js';
 import { getProjectReadiness } from '#lib/settings/readiness.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
+import { clock } from '#lib/workflow/clock.svelte.js';
 import {
-	affectedLine,
-	runCommandLabel,
-	runLabel as statusLabel
-} from '#lib/workflow/vocabulary.js';
+	isRunActive,
+	runAffected,
+	type RunNotice,
+	type RunStatusSource
+} from '#lib/workflow/runStatus.js';
+import { runCommandLabel, runLabel as statusLabel } from '#lib/workflow/vocabulary.js';
 import { useQueryClient } from '@tanstack/svelte-query';
 import { untrack } from 'svelte';
 import { SvelteMap, SvelteSet, SvelteURL } from 'svelte/reactivity';
@@ -35,7 +47,8 @@ interface WorkflowNavigation {
 }
 
 /** Project workflow state machine. It is the sole owner of launch/retry/cancel,
- * watched terminal transitions, autorun consumption and inspector URL state. */
+ * watched terminal transitions, autorun consumption and the run log's URL state,
+ * and it is the run-status chip's source while the Analysis page is mounted. */
 export function createAnalysisWorkflowController(options: {
 	projectId: () => string;
 	config: () => ProjectDraftConfig;
@@ -53,20 +66,8 @@ export function createAnalysisWorkflowController(options: {
 	const stateKnown = $derived(analysis !== undefined);
 	const isCurrent = $derived(analysis?.overall_status === 'current');
 	const runLabel = $derived(runCommandLabel(analysis?.overall_status));
-	// What the next run would update and check, from the parts that are out of date.
-	const affected = $derived(
-		affectedLine(
-			analysis
-				? [analysis.map_layers, analysis.indicators, analysis.reports].flatMap(
-						(component) => component?.affected ?? []
-					)
-				: []
-		)
-	);
-	const running = $derived(
-		analysis?.overall_status === 'running' ||
-			!!(projectWorkflow.data && !isWorkflowTerminal(projectWorkflow.data.status))
-	);
+	const affected = $derived(runAffected(analysis));
+	const running = $derived(isRunActive(analysis, projectWorkflow.data));
 	const actions = $derived(new SvelteSet(options.workspace()?.actions ?? []));
 	const canLaunch = $derived(
 		['run_workflow', 'update_workflow', 'rerun_workflow', 'retry_workflow'].some((action) =>
@@ -91,9 +92,6 @@ export function createAnalysisWorkflowController(options: {
 						? 'data_preparation'
 						: 'indicator_computation'))
 	);
-	let dismissedFailure = $state<string | null>(null);
-	const failureKey = $derived(failedRunId ?? 'no-run-id');
-	const showFailureBanner = $derived(analysisFailed && dismissedFailure !== failureKey);
 	const inspectorOpen = $derived(navigation.url().searchParams.get('panel') === 'workflow');
 
 	const observedWorkflow = $derived(projectWorkflow.data ?? null);
@@ -106,13 +104,22 @@ export function createAnalysisWorkflowController(options: {
 			.filter((phase) => ['pending', 'blocked', 'ready'].includes(phase.status))
 			.map((phase) => phase.phase_key)
 	);
-	// The step rows load for as long as a run goes, inspector open or not: the
-	// workflow bar names the step running now, and the indicator rail panel counts
-	// what is coming from the scheduled steps.
+	// The step rows of the run on screen, always: the chip names the step running
+	// now, the indicator panel counts what is coming, and after a run ends the
+	// summary gives the failed steps' reasons. A settled run is fetched once.
 	const workflowDetail = workflowRunDetailQuery(
 		() => observedWorkflow?.workflow_run_id ?? null,
-		() => inspectorOpen || !!activeWorkflow
+		() => true
 	);
+	// The run log's earlier runs, and where the failed dots come from: the latest
+	// run that computed indicators, so a later data-only run does not clear them.
+	const history = runHistoryQuery(projectId, () => observedWorkflow?.workflow_run_id ?? null);
+	const indicatorRun = workflowRunDetailQuery(
+		() => latestIndicatorRun(history.data)?.workflow_run_id ?? null,
+		() => true
+	);
+	const stale = $derived(staleIndicators(analysis));
+	const failed = $derived(failedIndicators(indicatorRun.data));
 	const indicatorList = projectIndicatorsQuery(projectId);
 	const enums = catalogEnumsQuery();
 	const topics = $derived((enums.data as { topics?: Topic[] } | undefined)?.topics ?? []);
@@ -159,6 +166,28 @@ export function createAnalysisWorkflowController(options: {
 				: null
 	);
 
+	/** One run's phases, as the run log draws them (an earlier run's detail). */
+	function viewOfRun(run: WorkflowState): WorkflowPhaseView[] {
+		return buildAnalysisWorkflowView({
+			workflow: run,
+			detail: run,
+			analysis: undefined,
+			indicatorCatalog,
+			topics,
+			updating: false,
+			running: false
+		}).timeline.filter((phase) => phase.inRun !== false);
+	}
+
+	// Either poll failing means the server is not answering.
+	const notice = $derived<RunNotice | null>(
+		options.workspaceUnavailable() || analysisState.isError || projectWorkflow.isError
+			? { kind: 'offline', text: m.run_notice_offline() }
+			: projectWorkflow.data?.waiting_reason
+				? { kind: 'capacity', text: projectWorkflow.data.waiting_reason }
+				: null
+	);
+
 	function setInspector(open: boolean): void {
 		if (open === inspectorOpen) return;
 		const url = new SvelteURL(navigation.url().href);
@@ -175,7 +204,9 @@ export function createAnalysisWorkflowController(options: {
 			queryKeys.analysisState(id),
 			queryKeys.layers(id),
 			queryKeys.projectAssets(id),
-			queryKeys.projectWorkflowState(id)
+			queryKeys.projectWorkflowState(id),
+			// The failed dots: the run that just ended is now the latest settled one.
+			queryKeys.runHistory(id)
 		])
 			void queryClient.invalidateQueries({ queryKey: key });
 	}
@@ -194,7 +225,7 @@ export function createAnalysisWorkflowController(options: {
 		}
 		if (watchedRunId !== workflow.workflow_run_id) return;
 		watchedRunId = null;
-		// Success says itself in the workflow bar, which turns green for a moment.
+		// Success says itself on the run chip.
 		if (workflow.status === 'failed')
 			toast.error('Analysis stopped. Review diagnostics for the safe next step.');
 		else if (workflow.status === 'cancelled') toast.info('Analysis cancelled.');
@@ -252,8 +283,7 @@ export function createAnalysisWorkflowController(options: {
 		if (!id || cancelling) return;
 		cancelling = true;
 		try {
-			const { error } = await cancelWorkflow(id);
-			if (error) toast.error(problemMessage(error, 'Could not cancel the analysis.'));
+			await cancelRun(id);
 		} finally {
 			cancelling = false;
 		}
@@ -304,18 +334,87 @@ export function createAnalysisWorkflowController(options: {
 		if (readiness.complete && canLaunch && !running) untrack(() => void update());
 	});
 
+	const source: RunStatusSource = {
+		get phases() {
+			return view.timeline;
+		},
+		get running() {
+			return running;
+		},
+		get action() {
+			return barAction;
+		},
+		get setup() {
+			const missing = readiness.missingRequired[0];
+			return missing
+				? { label: missing.label, href: projectPath(projectId(), missing.href) }
+				: null;
+		},
+		get notice() {
+			return notice;
+		},
+		get lastStatus() {
+			return observedWorkflow?.status ?? null;
+		},
+		get now() {
+			return clock.now;
+		},
+		get affected() {
+			return affected;
+		},
+		onAction: () => (barAction?.kind === 'cancel' ? cancel() : update()),
+		onCheckForUpdates: () => checkForSourceUpdates(),
+		onPhaseAction: (phase: string) => rerunPhase(phase),
+		onOpenLog: () => setInspector(true)
+	};
+
+	function checkForSourceUpdates() {
+		return launch({
+			scope: 'through_descendants',
+			start_phase: 'data_preparation',
+			target_phase: 'report_generation',
+			recompute_policy: 'always',
+			source_update_mode: 'check_for_updates'
+		});
+	}
+	function rerunPhase(phase: string) {
+		return launch({
+			scope: 'phase_only',
+			start_phase: phase,
+			target_phase: phase,
+			recompute_policy: 'always',
+			source_update_mode: 'use_available'
+		});
+	}
+
 	return {
 		analysisState,
+		/** What the run-status chip reads while this page is mounted. */
+		source,
+		/** Indicators the next run recomputes, by key or slug. */
+		get staleIndicators(): ReadonlySet<string> {
+			return stale;
+		},
+		/** Indicators that failed in the latest run that computed indicators. */
+		get failedIndicators(): ReadonlySet<string> {
+			return failed;
+		},
+		/** The run on screen. */
+		get lastRun() {
+			return observedWorkflow
+				? { id: observedWorkflow.workflow_run_id, status: observedWorkflow.status }
+				: null;
+		},
+		/** The project's runs, newest first; null when the server keeps none. */
+		get history() {
+			return history.data ?? null;
+		},
+		viewOfRun,
 		get readiness() {
 			return readiness;
 		},
 		get timeline() {
 			return view.timeline;
-		},
-		/** A run of THIS project is going, by this page's own poll (the app-wide
-		 *  activity signal can still hold the previous project's run). */
-		get workflowActive() {
-			return !!activeWorkflow;
 		},
 		get running() {
 			return running;
@@ -326,12 +425,6 @@ export function createAnalysisWorkflowController(options: {
 		get summary() {
 			return summary;
 		},
-		get barAction() {
-			return barAction;
-		},
-		get affected() {
-			return affected;
-		},
 		get inspectorOpen() {
 			return inspectorOpen;
 		},
@@ -341,33 +434,10 @@ export function createAnalysisWorkflowController(options: {
 		get failedRunId() {
 			return failedRunId;
 		},
-		get showFailureBanner() {
-			return showFailureBanner;
-		},
-		get capacityWait() {
-			return projectWorkflow.data?.waiting_reason ?? null;
-		},
 		openInspector: () => setInspector(true),
 		closeInspector: () => setInspector(false),
-		toggleInspector: () => setInspector(!inspectorOpen),
-		dismissFailure: () => (dismissedFailure = failureKey),
 		rebuild,
-		checkForSourceUpdates: () =>
-			launch({
-				scope: 'through_descendants',
-				start_phase: 'data_preparation',
-				target_phase: 'report_generation',
-				recompute_policy: 'always',
-				source_update_mode: 'check_for_updates'
-			}),
-		rerunPhase: (phase: string) =>
-			launch({
-				scope: 'phase_only',
-				start_phase: phase,
-				target_phase: phase,
-				recompute_policy: 'always',
-				source_update_mode: 'use_available'
-			}),
-		handleBarAction: () => (barAction?.kind === 'cancel' ? cancel() : update())
+		checkForSourceUpdates,
+		rerunPhase
 	};
 }

@@ -97,5 +97,6 @@ export const queryKeys = {
 	projectWorkspace: (projectId: string) => ['project-workspace', projectId] as const,
 
 	projectWorkflowState: (projectId: string) => ['project-workflow-state', projectId] as const,
-	workflowRun: (workflowRunId: string) => ['workflow-run', workflowRunId] as const
+	workflowRun: (workflowRunId: string) => ['workflow-run', workflowRunId] as const,
+	runHistory: (projectId: string) => ['run-history', projectId] as const
 };
