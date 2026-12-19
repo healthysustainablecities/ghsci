@@ -635,6 +635,10 @@
 		}
 	],
 	"indicator_family_other": "Other",
+	"indicator_list_label": "Indicators",
+	"indicator_list_search": "Search indicators",
+	"indicator_mark_failed": "Couldn't compute",
+	"indicator_mark_stale": "Out of date",
 	"indicator_no_params": "This indicator has no adjustable parameters.",
 	"indicator_overrides": [
 		{

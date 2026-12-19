@@ -58,10 +58,10 @@ test('while computing, topics are a preview with nothing to open', async () => {
 	await expect.element(screen.getByText('Access to destinations')).toBeVisible();
 	await expect.element(screen.getByText('10')).toBeVisible();
 	expect(screen.getByRole('button').elements()).toHaveLength(0);
-	expect(screen.getByRole('searchbox').query()).toBeNull();
+	expect(screen.getByRole('combobox').query()).toBeNull();
 });
 
-test('once published, a search narrows the cards and a click maps the metric', async () => {
+test('once published, the panel is the searchable list and a click maps the metric', async () => {
 	const selectFamily = vi.fn();
 	const screen = await render(IndicatorsPanel, {
 		workspace: workspace({
@@ -74,14 +74,11 @@ test('once published, a search narrows the cards and a click maps the metric', a
 		})
 	});
 
-	await expect
-		.element(screen.getByRole('button', { name: 'Walkability index' }))
-		.toHaveAttribute('aria-pressed', 'true');
-	await screen.getByRole('searchbox', { name: 'Search indicators' }).fill('supermarket');
-	await expect.element(screen.getByRole('button', { name: 'Access to food' })).toBeVisible();
-	expect(screen.getByRole('button', { name: 'Walkability index' }).query()).toBeNull();
+	await screen.getByRole('combobox').fill('supermarket');
+	await expect.element(screen.getByText('Food', { exact: true })).toBeVisible();
+	expect(screen.getByText('Walkability index').query()).toBeNull();
 
-	await screen.getByRole('button', { name: 'Access to food' }).click();
+	await screen.getByText('Food', { exact: true }).click();
 	expect(selectFamily).toHaveBeenCalledWith('Access to food');
 });
 
@@ -97,5 +94,5 @@ test('a run still preparing the data says the indicators come next', async () =>
 
 	await expect.element(screen.getByText('Preparing data')).toBeVisible();
 	await expect.element(screen.getByText(/Indicators are computed next/)).toBeVisible();
-	expect(screen.getByRole('searchbox').query()).toBeNull();
+	expect(screen.getByRole('combobox').query()).toBeNull();
 });
