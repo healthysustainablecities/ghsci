@@ -9,7 +9,8 @@ name: Ops status
 #
 # The deploy check is outside-in: the box reports what it runs in the public
 # /api/v1/health `code_version`. If that is not the `production` commit 30
-# minutes after it was promoted, the deploy failed, is stuck, or the site is down
+# minutes after the first commit it has not shipped was promoted, the deploy
+# failed, is stuck, or the site is down
 # — and the box needs no GitHub credential for anyone to find out (ADR 0013).
 #
 # The only workflow that may write issues, and it reads runs and refs only.
@@ -114,13 +115,30 @@ jobs:
                 problem = `health unreachable: ${error}`;
               }
               const inSync = live !== null && production.startsWith(live);
-              // Promoted when the run that verified it finished; give the box
-              // that long plus a build and a drain before calling it late.
+              // Late counts from the FIRST promotion the box has not shipped, not
+              // the newest: a merge while the box is stuck would otherwise restart
+              // the grace and close the issue. A commit is promoted when the run
+              // that verified it finished; give the box that long plus a build
+              // and a drain before calling it late.
+              let unshipped = [production];
+              if (!inSync && live) {
+                try {
+                  const { data } = await github.rest.repos.compareCommitsWithBasehead({
+                    owner, repo, basehead: `${live}...${production}`, per_page: 100,
+                  });
+                  unshipped = data.commits.map((commit) => commit.sha);
+                } catch (error) {
+                  if (error.status !== 404) throw error;
+                }
+              }
               const { data: runs } = await github.rest.actions.listWorkflowRuns({
-                owner, repo, workflow_id: "ci.yml", branch: "main", event: "push", head_sha: production, per_page: 10,
+                owner, repo, workflow_id: "ci.yml", branch: "main", event: "push", status: "success", per_page: 100,
               });
-              const promoted = runs.workflow_runs.find((run) => run.conclusion === "success");
-              const since = promoted ? Date.parse(promoted.updated_at) : 0;
+              const promotions = runs.workflow_runs
+                .filter((run) => unshipped.includes(run.head_sha))
+                .map((run) => Date.parse(run.updated_at));
+              // None in the last 100 runs: promoted long ago, so late.
+              const since = promotions.length ? Math.min(...promotions) : 0;
               const late = Date.now() - since > Number(process.env.DEPLOY_GRACE_MINUTES) * 60 * 1000;
               checks.push({
                 key: "deploy",
