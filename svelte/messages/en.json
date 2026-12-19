@@ -407,6 +407,8 @@
 	"download_make_report": "Make the report",
 	"download_not_made": "Not made yet.",
 	"download_note": "One file per layer. CSV lists indicator values by grid cell; input layers are always GeoJSON.",
+	"downloads_label": "Downloads",
+	"downloads_search": "Search downloads",
 	"download_on_map": "On the map",
 	"download_report": "Report",
 	"download_stale": "Out of date: a setting changed since it was made.",

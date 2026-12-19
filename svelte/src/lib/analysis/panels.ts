@@ -14,7 +14,7 @@ import { Download, Layers, ListTree, Shapes } from '@lucide/svelte';
 import { panelAvailability } from '#lib/analysis/panelAvailability.js';
 import type { AnalysisPanel } from '#lib/analysis/workspace.js';
 import AreasPanel from '#lib/components/analysis/panels/AreasPanel.svelte';
-import DownloadPanel from '#lib/components/analysis/panels/DownloadPanel.svelte';
+import GroupedDownloads from '#lib/components/analysis/panels/GroupedDownloads.svelte';
 import IndicatorsPanel from '#lib/components/analysis/panels/IndicatorsPanel.svelte';
 import MapLayersPanel from '#lib/components/analysis/panels/MapLayersPanel.svelte';
 import * as m from '#lib/paraglide/messages.js';
@@ -54,7 +54,7 @@ export const analysisPanelRegistry: AnalysisPanel[] = [
 			return m.analysis_tool_download();
 		},
 		icon: Download,
-		component: DownloadPanel,
+		component: GroupedDownloads,
 		isAvailable: panelAvailability.download
 	}
 ];

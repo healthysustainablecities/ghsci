@@ -123,7 +123,7 @@ Three traffic classes cannot carry a JS-held bearer token:
 |---|---|---|
 | MVT vector tiles | fetched by MapLibre from a **Web Worker**, which cannot read the app's JS token store | `lib/components/explore/MvtLayer.svelte:30-36` |
 | PMTiles range reads | MapLibre protocol handler, same constraint | `lib/components/explore/pmtilesProtocol.ts` |
-| CSV / GeoJSON export | plain `<a href=… download>` — browser navigation, no fetch, no headers | `lib/components/analysis/panels/DownloadPanel.svelte` |
+| CSV / GeoJSON export | plain `<a href=… download>` — browser navigation, no fetch, no headers | `lib/components/analysis/panels/GroupedDownloads.svelte` |
 
 Cookies are sent on all three. This independently forecloses bearer tokens *for the SPA*. Scripts and notebooks are the other way round — they hold no cookie jar a person signed in to — and get personal access tokens of their own (§4.10), which the SPA never sees or sends.
 
