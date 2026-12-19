@@ -693,6 +693,7 @@
 	"layer_legend_for": "Legend of {name}",
 	"layer_ndvi_year": "NDVI, year",
 	"layer_s2_hot_season": "Vegetation and built-up, hot season",
+	"layer_show": "Show {label}",
 	"layer_theme_destinations": "Destinations",
 	"layer_theme_reference": "Reference",
 	"layer_theme_streets": "Streets",

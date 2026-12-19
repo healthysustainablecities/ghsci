@@ -65,23 +65,45 @@ test('without checked, rows carry no aria-checked', async () => {
 		.not.toHaveAttribute('aria-checked');
 });
 
-test('a detail sits after its row, outside the option, and does not choose it', async () => {
-	const onSelect = vi.fn();
-	await render(Harness, { onSelect });
-	const detail = page.getByTestId('detail');
-	expect(page.getByRole('option', { name: 'Bar' }).element().contains(detail.element())).toBe(
-		false
-	);
-	await detail.click();
-	expect(onSelect).not.toHaveBeenCalled();
+// The plain list: rows that hold their own controls.
+for (const as of ['listbox', 'list'] as const)
+	test(`${as}: search and chips narrow the rows; an empty search says so`, async () => {
+		await render(Harness, { as });
+		await page.getByPlaceholder('Search').fill('caf');
+		await expect.element(page.getByText('Cafe')).toBeVisible();
+		await expect.element(page.getByText('Bar', { exact: true })).not.toBeInTheDocument();
+		await page.getByPlaceholder('Search').fill('zzz');
+		await expect.element(page.getByText(/Nothing matches/)).toBeVisible();
+		await page.getByPlaceholder('Search').fill('');
+		await page.getByRole('button', { name: 'Walkability' }).click();
+		await expect.element(page.getByText('Dense')).toBeVisible();
+		await expect.element(page.getByText('Cafe')).not.toBeInTheDocument();
+	});
+
+test('list: a searchbox, headed sections and list items, no listbox', async () => {
+	await render(Harness, { as: 'list' });
+	await expect.element(page.getByRole('searchbox', { name: 'Indicators' })).toBeVisible();
+	expect(page.getByRole('listbox').query()).toBeNull();
+	expect(page.getByRole('combobox').query()).toBeNull();
+	expect(page.getByRole('option').query()).toBeNull();
+	const access = page.getByRole('region', { name: 'Access' });
+	await expect.element(access.getByRole('heading', { name: 'Access' })).toBeVisible();
+	expect(access.getByRole('listitem').all()).toHaveLength(2);
 });
 
-test('a detail leaves with its row when search hides the row', async () => {
-	await render(Harness, {});
-	await expect.element(page.getByTestId('detail')).toBeInTheDocument();
-	await page.getByPlaceholder('Search').fill('cafe');
-	await expect.element(page.getByText('Cafe')).toBeVisible();
-	await expect.element(page.getByTestId('detail')).not.toBeInTheDocument();
-	await page.getByPlaceholder('Search').fill('');
-	await expect.element(page.getByTestId('detail')).toBeInTheDocument();
+test('list: controls in a row are reached with Tab, and act on their own', async () => {
+	const onSelect = vi.fn();
+	await render(Harness, { as: 'list', onSelect, ticked: true });
+	await page.getByRole('button', { name: 'Walkability' }).click();
+	await userEvent.keyboard('{Tab}');
+	await expect.element(page.getByRole('button', { name: 'Open Dense' })).toHaveFocus();
+	await page.getByRole('button', { name: 'Open Dense' }).click();
+	expect(onSelect).not.toHaveBeenCalled();
+	expect(document.querySelector('[aria-checked]')).toBeNull();
+});
+
+test('list: slash focuses the search', async () => {
+	await render(Harness, { as: 'list' });
+	await userEvent.keyboard('/');
+	await expect.element(page.getByRole('searchbox')).toHaveFocus();
 });

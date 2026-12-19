@@ -435,6 +435,7 @@
 	"layer_legend_for": "draft",
 	"layer_ndvi_year": "draft",
 	"layer_s2_hot_season": "draft",
+	"layer_show": "draft",
 	"layer_theme_destinations": "draft",
 	"layer_theme_reference": "draft",
 	"layer_theme_streets": "draft",

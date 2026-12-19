@@ -1,11 +1,11 @@
 <script lang="ts">
 	// The downloads on the same grouped list as the indicator picker: the report,
 	// then the indicators under the same topic headings, then the map layers and the
-	// legacy tables. Ticking works by click, Enter or Space; the format and the
-	// button stay pinned underneath. What is ticked lives in `createDownloads`.
+	// legacy tables. A plain list: each row's tick, links and buttons are its own
+	// controls, reached with Tab; the format and the button stay pinned underneath. What is ticked lives in `createDownloads`.
 	import { Download, FileText } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { CheckMark } from '#lib/components/ui/checkbox/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import HelpHint from '#lib/components/ui/help-hint/HelpHint.svelte';
 	import { Segmented } from '#lib/components/ui/segmented/index.js';
 	import GroupedList, { type ListGroup } from '#lib/components/ui/grouped-list/GroupedList.svelte';
@@ -85,29 +85,18 @@
 		else set.add(key);
 	}
 
-	function select(row: Row): void {
-		if (row.kind === 'metric') flip(dl.metricKeys, row.metric.key);
-		else if (row.kind === 'layer') flip(dl.layerSlugs, row.layer.type_slug);
-	}
-
 	const linkClass =
 		'hover:bg-background text-muted-foreground hover:text-foreground shrink-0 rounded px-1.5 py-0.5 text-xs';
 </script>
 
 <GroupedList
+	as="list"
 	class="h-full"
 	label={msg.downloads_label()}
 	placeholder={msg.downloads_search()}
 	{groups}
 	itemKey={(row) => row.key}
 	{keywords}
-	onSelect={select}
-	checked={(row) =>
-		row.kind === 'metric'
-			? dl.metricKeys.has(row.metric.key)
-			: row.kind === 'layer'
-				? dl.layerSlugs.has(row.layer.type_slug)
-				: undefined}
 >
 	{#snippet row(row)}
 		{#if row.kind === 'report'}
@@ -119,7 +108,6 @@
 				rel="noopener"
 				aria-label={msg.report_view_label({ language })}
 				class={linkClass}
-				onclick={(event) => event.stopPropagation()}
 			>
 				{msg.report_view()}
 			</a>
@@ -128,35 +116,39 @@
 				download
 				aria-label={msg.report_download_label({ language })}
 				class={linkClass}
-				onclick={(event) => event.stopPropagation()}
 			>
 				{msg.report_download()}
 			</a>
 		{:else if row.kind === 'note'}
 			<span class="text-muted-foreground min-w-0 flex-1 text-2xs">{dl.reportNote?.text}</span>
 			{#if dl.reportNote?.action}
-				<Button
-					variant="outline"
-					size="sm"
-					onclick={(event) => {
-						event.stopPropagation();
-						workspace.updateReport();
-					}}
-				>
+				<Button variant="outline" size="sm" onclick={() => workspace.updateReport()}>
 					{dl.reportNote.action}
 				</Button>
 			{/if}
 		{:else if row.kind === 'metric'}
-			<CheckMark checked={dl.metricKeys.has(row.metric.key)} />
-			<span class="min-w-0 flex-1 truncate" title={row.metric.label}>
-				{shortLabel(row.metric.label)}
-			</span>
+			<label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+				<Checkbox
+					checked={dl.metricKeys.has(row.metric.key)}
+					onCheckedChange={() => flip(dl.metricKeys, row.metric.key)}
+					aria-label={row.metric.label}
+				/>
+				<span class="min-w-0 flex-1 truncate" title={row.metric.label}>
+					{shortLabel(row.metric.label)}
+				</span>
+			</label>
 			{#if row.metric.key === workspace.selectedFamilyKey}
 				<span class="text-muted-foreground shrink-0 text-xs">{msg.download_on_map()}</span>
 			{/if}
 		{:else if row.kind === 'layer'}
-			<CheckMark checked={dl.layerSlugs.has(row.layer.type_slug)} />
-			<span class="min-w-0 flex-1 truncate">{row.layer.name}</span>
+			<label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+				<Checkbox
+					checked={dl.layerSlugs.has(row.layer.type_slug)}
+					onCheckedChange={() => flip(dl.layerSlugs, row.layer.type_slug)}
+					aria-label={row.layer.name}
+				/>
+				<span class="min-w-0 flex-1 truncate">{row.layer.name}</span>
+			</label>
 			<span class="text-muted-foreground shrink-0 text-xs tabular-nums">
 				{formatNumber(row.layer.count)}
 			</span>
@@ -165,10 +157,7 @@
 				<span class="flex min-w-0 items-center gap-1">
 					<span class="truncate">{legacyTables[row.table]}</span>
 					{#if row.key === 'indicators_region'}
-						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-						<span onclick={(event) => event.stopPropagation()}>
-							<HelpHint content={msg.download_legacy_note()} title={msg.download_legacy()} />
-						</span>
+						<HelpHint content={msg.download_legacy_note()} title={msg.download_legacy()} />
 					{/if}
 				</span>
 				{#if dl.legacyErrors.get(row.table)}
@@ -184,7 +173,6 @@
 					aria-label={msg.download_legacy_label({ table: legacyTables[row.table], format: name })}
 					onclick={(event) => {
 						event.preventDefault();
-						event.stopPropagation();
 						void dl.downloadLegacy(row.table, fmt);
 					}}
 					class={linkClass}

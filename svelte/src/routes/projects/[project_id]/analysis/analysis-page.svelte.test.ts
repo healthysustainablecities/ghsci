@@ -2144,7 +2144,7 @@ test('the layers open from the map control group, as the grouped list', async ()
 	const control = screen.getByTestId('results-map').getByRole('button', { name: 'Input layers' });
 	await control.click();
 	const layers = screen.getByRole('dialog');
-	await expect.element(layers.getByRole('combobox', { name: 'Map layers' })).toBeVisible();
+	await expect.element(layers.getByRole('searchbox', { name: 'Map layers' })).toBeVisible();
 });
 
 test('the legend starts folded, its opacity is the surface’s', async () => {

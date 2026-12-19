@@ -45,9 +45,9 @@ test('ticking a layer row and choosing CSV downloads the ticked files', async ()
 	});
 	const screen = await render(GroupedDownloads, { workspace });
 
-	await expect
-		.element(screen.getByRole('option', { name: /Walkability/ }))
-		.toHaveAttribute('aria-checked', 'true');
+	expect(screen.getByRole('listbox').query()).toBeNull();
+	await expect.element(screen.getByRole('checkbox', { name: 'Walkability' })).toBeChecked();
+	await expect.element(screen.getByRole('checkbox', { name: 'Street network' })).not.toBeChecked();
 	await expect.element(screen.getByText('On the map')).toBeVisible();
 	await screen.getByText('Street network').click();
 	await screen.getByRole('radio', { name: 'CSV' }).click();

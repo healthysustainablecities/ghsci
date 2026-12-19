@@ -629,6 +629,7 @@
 	"layer_legend_for": "Leyenda de {name}",
 	"layer_ndvi_year": "NDVI, anual",
 	"layer_s2_hot_season": "Vegetación y edificación, estación cálida",
+	"layer_show": "Mostrar {label}",
 	"layer_theme_destinations": "Destinos",
 	"layer_theme_reference": "Referencia",
 	"layer_theme_streets": "Calles",
