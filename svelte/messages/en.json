@@ -1182,6 +1182,7 @@
 	"run_bar_setup": "Setup incomplete",
 	"run_bar_stopped": "Last run didn't finish",
 	"run_bar_update": "Needs an update",
+	"run_cancel_failed": "Could not cancel the analysis.",
 	"run_cancelling": "Cancelling the run",
 	"run_check_updates": "Check for updates",
 	"run_check_updates_hint": "Look for newer source data, then run every step",

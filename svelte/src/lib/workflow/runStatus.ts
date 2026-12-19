@@ -33,7 +33,8 @@ export function runAffected(analysis: Analysis | null | undefined): string {
 	);
 }
 
-export type RunNotice = { kind: 'capacity' | 'offline'; text: string };
+/** `loading`: the state has not arrived yet, so nothing is said or offered. */
+export type RunNotice = { kind: 'capacity' | 'offline' | 'loading'; text: string };
 
 export type RunStatusInput = {
 	phases: ReadonlyArray<WorkflowPhaseView>;
@@ -144,7 +145,10 @@ export function runStatus({
 		extra: Partial<RunStatus> = {}
 	): RunStatus => ({ ...rest, condition, headline, ask, ...extra });
 
-	if (setup)
+	if (notice?.kind === 'loading') return state('none', notice.text, null, locked);
+	// A run already going keeps its chip: a required field cleared mid-run (the
+	// draft autosaves) must not take away Cancel and the progress.
+	if (setup && !running)
 		return state(
 			'attention',
 			m.run_bar_setup(),

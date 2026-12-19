@@ -153,6 +153,20 @@ test('setup links to the first missing setting', () => {
 	expect(status.ask).toEqual({ label: 'Finish setup', kind: 'link', href: '/settings#region' });
 });
 
+test('a run going keeps its chip when setup becomes incomplete', () => {
+	const status = runStatus(
+		input({
+			phases: RUNNING,
+			running: true,
+			action: CANCEL,
+			setup: { label: 'Region', href: '/settings#region' }
+		})
+	);
+	expect(status.ask).toEqual(CANCEL);
+	expect(status.detail).toContain('12 of 49');
+	expect(status.announce).not.toBe('');
+});
+
 test('running says its step count and percent', () => {
 	const status = runStatus(input({ phases: RUNNING, running: true, action: CANCEL }));
 	expect(status.detail).toContain('12 of 49');

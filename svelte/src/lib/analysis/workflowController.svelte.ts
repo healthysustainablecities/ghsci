@@ -8,7 +8,7 @@ import { queryKeys } from '#lib/api/queryKeys.js';
 import { problemMessage } from '#lib/api/submit.js';
 import type { ProjectWorkspaceManifest } from '#lib/api/workspace.js';
 import {
-	cancelWorkflow,
+	cancelRun,
 	isWorkflowTerminal,
 	projectWorkflowStateQuery,
 	startWorkflow,
@@ -283,8 +283,7 @@ export function createAnalysisWorkflowController(options: {
 		if (!id || cancelling) return;
 		cancelling = true;
 		try {
-			const { error } = await cancelWorkflow(id);
-			if (error) toast.error(problemMessage(error, 'Could not cancel the analysis.'));
+			await cancelRun(id);
 		} finally {
 			cancelling = false;
 		}

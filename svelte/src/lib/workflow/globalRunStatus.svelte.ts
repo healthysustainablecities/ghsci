@@ -5,12 +5,7 @@
 import { goto } from '$app/navigation';
 import { analysisStateQuery } from '#lib/api/analysis.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { problemMessage } from '#lib/api/submit.js';
-import {
-	cancelWorkflow,
-	isWorkflowTerminal,
-	projectWorkflowStateQuery
-} from '#lib/api/workflow.js';
+import { cancelRun, isWorkflowTerminal, projectWorkflowStateQuery } from '#lib/api/workflow.js';
 import {
 	buildAnalysisWorkflowView,
 	type IndicatorCatalogEntry
@@ -21,7 +16,6 @@ import * as m from '#lib/paraglide/messages.js';
 import { getProjectReadiness } from '#lib/settings/readiness.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { useQueryClient } from '@tanstack/svelte-query';
-import { toast } from 'svelte-sonner';
 import { clock } from './clock.svelte';
 import { isRunActive, runAffected, type RunNotice, type RunStatusSource } from './runStatus';
 import { runCommandLabel } from './vocabulary';
@@ -49,22 +43,29 @@ export function createGlobalRunStatus(projectId: () => string | null): RunStatus
 			running
 		}).timeline
 	);
+	// Until both polls answer the reader knows nothing: no "Not run yet", and no
+	// Run analysis a click could start on a project that is up to date.
+	const loaded = $derived(analysisState.data !== undefined && workflowState.data !== undefined);
 	let cancelling = $state(false);
 	const action = $derived<WorkflowBarAction | null>(
-		running
-			? active
-				? { label: m.confirm_cancel(), kind: 'cancel', disabled: cancelling }
-				: null
-			: { label: runCommandLabel(analysis?.overall_status), kind: 'run' }
+		!loaded
+			? null
+			: running
+				? active
+					? { label: m.confirm_cancel(), kind: 'cancel', disabled: cancelling }
+					: null
+				: { label: runCommandLabel(analysis?.overall_status), kind: 'run' }
 	);
 	// Either poll failing means the server is not answering: the analysis state
 	// alone failing would otherwise read as a confident "Not run yet".
 	const notice = $derived<RunNotice | null>(
 		workflowState.isError || analysisState.isError
 			? { kind: 'offline', text: m.run_notice_offline() }
-			: workflow?.waiting_reason
-				? { kind: 'capacity', text: workflow.waiting_reason }
-				: null
+			: !loaded
+				? { kind: 'loading', text: m.spinner_loading() }
+				: workflow?.waiting_reason
+					? { kind: 'capacity', text: workflow.waiting_reason }
+					: null
 	);
 	const analysisHref = (query: string) => `${projectPath(projectId() ?? '', 'analysis')}?${query}`;
 
@@ -73,8 +74,7 @@ export function createGlobalRunStatus(projectId: () => string | null): RunStatus
 		if (!id || cancelling) return;
 		cancelling = true;
 		try {
-			const { error } = await cancelWorkflow(id);
-			if (error) toast.error(problemMessage(error, 'Could not cancel the analysis.'));
+			await cancelRun(id);
 			await queryClient.invalidateQueries({
 				queryKey: queryKeys.projectWorkflowState(projectId() ?? '')
 			});

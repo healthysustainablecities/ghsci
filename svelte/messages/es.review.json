@@ -854,6 +854,7 @@
 	"run_bar_setup": "draft",
 	"run_bar_stopped": "draft",
 	"run_bar_update": "draft",
+	"run_cancel_failed": "draft",
 	"run_cancelling": "draft",
 	"run_check_updates": "draft",
 	"run_check_updates_hint": "draft",
