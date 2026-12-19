@@ -50,11 +50,14 @@
 # Node and node_modules stay in this stage; only the static output is copied out.
 FROM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS web
 
-WORKDIR /build
+# The repository's layout, not svelte/ alone: vite.config.ts reads the UI
+# languages from ../src/ghsci/i18n/languages.json.
+WORKDIR /build/svelte
 # .npmrc first: it sets ignore-scripts, which only applies if it is there when
 # `npm ci` runs. Copied after, every dependency's install scripts ran.
 COPY svelte/package.json svelte/package-lock.json svelte/.npmrc ./
 RUN npm ci
+COPY src/ghsci/i18n/languages.json /build/src/ghsci/i18n/languages.json
 COPY svelte/ ./
 RUN npm run build
 
@@ -145,7 +148,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && useradd --create-home --uid 1000 --shell /usr/sbin/nologin ghsci
 
 COPY --from=pydeps /opt/venv    /opt/venv
-COPY --from=web    /build/build /app/web
+COPY --from=web    /build/svelte/build /app/web
 
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
