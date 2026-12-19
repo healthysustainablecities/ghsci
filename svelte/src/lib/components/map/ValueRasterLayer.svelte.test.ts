@@ -26,6 +26,11 @@ import {
 import Harness from '#lib/test/EditorQueryHarness.svelte';
 import ValueRasterLayer from './ValueRasterLayer.svelte';
 
+// A tile is encoded and decoded through the browser's image path (convertToBlob,
+// createImageBitmap). Headless Chromium without a GPU, as on CI's hosted runners,
+// takes over a second for it, past vi.waitFor's default.
+const DECODE_WAIT = { timeout: 5_000 };
+
 const TOP = 2 ** 24 - 1;
 const tileJson = (key: string): RasterTileJson => ({
 	vmin: 0,
@@ -162,7 +167,7 @@ test('hover reports the cell value at its centre', async () => {
 	// Cell row 30, col 40: west 10.40, north 49.70; its centre is 10.405, 49.695.
 	const wake = vi.fn();
 	expect(layer.at!([10.4071, 49.6912], wake)).toBeUndefined();
-	await vi.waitFor(() => expect(wake).toHaveBeenCalled());
+	await vi.waitFor(() => expect(wake).toHaveBeenCalled(), DECODE_WAIT);
 	const { x, y } = tilePixel([10.405, 49.695], 12, 256);
 	expect(requests).toContain(`${location.origin}/api/v1/projects/p/rasters/a/12/${x}/${y}.png`);
 	const hit = layer.at!([10.4071, 49.6912], wake) as PlacedHit | null;
@@ -181,7 +186,7 @@ test('a cell left transparent reports nothing', async () => {
 	// Another tile than the test above read: the cache keeps tiles between tests.
 	const wake = vi.fn();
 	expect(layer.at!([10.9071, 49.6912], wake)).toBeUndefined();
-	await vi.waitFor(() => expect(wake).toHaveBeenCalled());
+	await vi.waitFor(() => expect(wake).toHaveBeenCalled(), DECODE_WAIT);
 	expect(layer.at!([10.9071, 49.6912], wake)).toBeNull();
 });
 
