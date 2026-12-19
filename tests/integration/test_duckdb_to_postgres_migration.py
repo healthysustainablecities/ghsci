@@ -48,7 +48,7 @@ from ghsci_server.migrate import (  # noqa: E402
     migrate_project,
 )
 from ghsci_server.storage_postgres.project_anchor import ensure_anchor  # noqa: E402
-from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
+from tests._support.backends import POSTGRES_DSN_ENV, _unique_schema  # noqa: E402
 from tests._support.grid import grid_batch, write_grid, write_layer  # noqa: E402
 from tests._support.indicator_results import (  # noqa: E402
     complete_on_grid,
@@ -120,8 +120,7 @@ def target(tmp_path: Path) -> Any:
         pytest.skip(f"{POSTGRES_DSN_ENV} is not set")
     from ghsci_server.storage_postgres import PostgresBackend
 
-    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
-    schema = f"ghsci_mig_{worker}_{abs(hash(str(tmp_path))) % 10**8}"
+    schema = _unique_schema(tmp_path)
     server = DeploymentConfig(storage={"data_dir": str(tmp_path / "server")})
     handle = PostgresBackend(dsn=dsn, schema=schema, deployment=server)
     try:

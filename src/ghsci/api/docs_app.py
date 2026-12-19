@@ -23,6 +23,7 @@ authentication (§2.6).
 
 from __future__ import annotations
 
+import shutil
 import tempfile
 import threading
 import weakref
@@ -36,6 +37,7 @@ from ghsci.settings.deployment import AuthSettings, DeploymentConfig
 from ghsci.storage.sqlite.auth_store import AuthStore
 
 if TYPE_CHECKING:
+    from ghsci.storage.duckdb import DuckdbBackend
     from ghsci.storage.interfaces.backend import GlobalBackend
 
 #: Deterministic, clearly-non-production material. 32+ bytes to satisfy the
@@ -67,7 +69,7 @@ class _StorageOnFirstUse:
 
     def __init__(self, deployment: DeploymentConfig) -> None:
         self._deployment = deployment
-        self._backend: GlobalBackend | None = None
+        self._backend: DuckdbBackend | None = None
         self._lock = threading.Lock()
 
     def __getattr__(self, name: str) -> Any:
@@ -77,6 +79,13 @@ class _StorageOnFirstUse:
 
                 self._backend = DuckdbBackend(self._deployment)
         return getattr(self._backend, name)
+
+    def close_if_opened(self) -> None:
+        # A method, so ``__getattr__`` (which opens) never sees the name.
+        with self._lock:
+            if self._backend is not None:
+                self._backend.close()
+                self._backend = None
 
 
 def build_documentation_app(scratch_dir: Path | None = None) -> FastAPI:
@@ -102,14 +111,29 @@ def build_documentation_app(scratch_dir: Path | None = None) -> FastAPI:
 
     plane = SqliteControlPlane(root / "control.sqlite")
     auth_store = AuthStore(root / "auth.sqlite")
+    storage = _StorageOnFirstUse(deployment)
     app = create_app(
-        cast("GlobalBackend", _StorageOnFirstUse(deployment)),
+        cast("GlobalBackend", storage),
         control_plane=plane,
         auth=documentation_auth_settings(sentinel),
         auth_store=auth_store,
     )
-    # Most callers only read the schema and never run a lifespan, so the stores
-    # close with the app.
-    weakref.finalize(app, plane.close)
-    weakref.finalize(app, auth_store.close)
+    # Most callers only read the schema and never run a lifespan, so everything
+    # closes with the app, and a temp dir made here goes with it.
+    weakref.finalize(
+        app, _release, storage, plane, auth_store, root if scratch_dir is None else None
+    )
     return app
+
+
+def _release(
+    storage: _StorageOnFirstUse,
+    plane: Any,
+    auth_store: AuthStore,
+    made_dir: Path | None,
+) -> None:
+    storage.close_if_opened()
+    plane.close()
+    auth_store.close()
+    if made_dir is not None:
+        shutil.rmtree(made_dir, ignore_errors=True)

@@ -65,8 +65,10 @@ def control_plane(backend: str, tmp_path: Path | Any) -> Iterator[ControlPlane]:
         try:
             yield handle
         finally:
-            handle.drop_schemas()
-            handle.close()
+            try:
+                handle.drop_schemas()
+            finally:
+                handle.close()
         return
     raise ValueError(f"unknown control-plane backend {backend!r}")
 

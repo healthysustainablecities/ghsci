@@ -24,7 +24,7 @@ def _failures(flavour: str, pdfs: list[Path]) -> dict[str, list[str]]:
         [verapdf, "--flavour", flavour, "--format", "json", *map(str, pdfs)],
         capture_output=True,
         text=True,
-        timeout=600,
+        timeout=240,  # under pytest-timeout's 300 s (Makefile)
         check=False,
     )
     jobs = json.loads(run.stdout)["report"]["jobs"]

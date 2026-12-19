@@ -17,7 +17,7 @@ type ListedProject = { project_id: string; name: string };
 // Same-origin deployments need ONE variable: the base URL serves the API too.
 // GHSCI_E2E_API_URL stays as the override for split (vite + separate API) setups.
 export const API =
-	process.env.GHSCI_E2E_API_URL ?? process.env.GHSCI_E2E_BASE_URL ?? 'http://localhost:8000';
+	process.env.GHSCI_E2E_API_URL ?? process.env.GHSCI_E2E_BASE_URL ?? 'http://127.0.0.1:8000';
 const API_DISCOVERY_TIMEOUT_MS = 5_000;
 
 /** Cookie header from the saved sign-in state, so Node-side discovery talks

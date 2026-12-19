@@ -312,7 +312,7 @@ jobs:
       # Type-check is mypy --strict over src/ghsci AND src/ghsci_server.
       - name: Lint, type-check, Tier 1-2
         if: ${{ !cancelled() }}
-        run: make lint type-check test-decorator test-unit PYTEST_ARGS="--durations=30"
+        run: make lint type-check test-decorator test-unit test-validation PYTEST_ARGS="--durations=30"
 
   contract:
     name: Python — ${{ matrix.part }}
@@ -573,6 +573,10 @@ jobs:
           port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
           GHSCI_VITEST_PORT="$port" npx vitest run
 
+      # Source guards and the bundle-gate logic: plain Node, no build needed.
+      - name: Script tests (node --test)
+        run: node --test 'scripts/*.test.mjs'
+
   frontend-build:
     name: Frontend — production build, journeys, bundle budgets
     needs: changes
@@ -659,9 +663,6 @@ jobs:
       # JavaScript (e.g. an .mjs it has no mapping for) fails only in production.
       - name: The map worker ships as a .js file
         run: ls build/_app/immutable/workers/maplibre-gl-worker-*.js
-
-      - name: Bundle gate tests
-        run: node --test 'scripts/*.test.mjs'
 
       - name: Bundle profile (this change)
         run: node scripts/profile-bundle.mjs --output bundle-head.json
