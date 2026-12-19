@@ -572,6 +572,9 @@ rm -rf "$APP_DIR/deploy.new" "$APP_DIR/deploy.prev"
 cp -a "$TARGET/source/deploy" "$APP_DIR/deploy.new" \
   || die "could not copy the deploy scripts; $APP_DIR/deploy still holds the previous ones"
 chmod -R u+w "$APP_DIR/deploy.new"
+# root:root: ghsci-deploy.service and the watchdog run these as root, so no
+# other user may own them (cp -a kept the release's owner).
+chown -R root:root "$APP_DIR/deploy.new"
 # The watchdog and monitor units run these from $APP_DIR/deploy, not the release.
 chmod 0755 "$APP_DIR/deploy.new/systemd/"*.sh 2>/dev/null || true
 if [ -d "$APP_DIR/deploy" ]; then mv "$APP_DIR/deploy" "$APP_DIR/deploy.prev"; fi
