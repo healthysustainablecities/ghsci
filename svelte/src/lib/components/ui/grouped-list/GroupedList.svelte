@@ -153,7 +153,7 @@
 
 <div bind:this={root} class={cn('flex min-h-0 min-w-0 flex-col', className)}>
 	{#if as === 'list'}
-		<div role="group" aria-label={label} class="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+		<div class="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
 			{@render top()}
 			{#if matched.length === 0}
 				<p class={emptyClass}>{m.grouped_list_empty({ query: search.trim() })}</p>
@@ -161,10 +161,14 @@
 			<div class="-mx-1 min-h-0 flex-1 overflow-y-auto">
 				{#each matched as group (group.key)}
 					<section aria-labelledby={`${uid}-${group.key}`}>
-						<h3 id={`${uid}-${group.key}`} class={headingClass}>{@render heading(group)}</h3>
+						<!-- Not an <h*>: the list sits in panels with different outlines; it
+							 names its section, as the listbox's group heading names its group. -->
+						<div id={`${uid}-${group.key}`} class={headingClass}>{@render heading(group)}</div>
 						<ul>
 							{#each group.items as item (itemKey(item))}
-								<li class="mx-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-sm">
+								<li
+									class="hover:bg-accent hover:text-accent-foreground mx-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+								>
 									{@render row(item)}
 								</li>
 							{/each}

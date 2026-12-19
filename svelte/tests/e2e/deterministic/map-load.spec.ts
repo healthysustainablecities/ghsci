@@ -159,7 +159,7 @@ test(`a ${GEOJSON_MAX_FEATURES.toLocaleString('en')}-feature layer loads without
 	await expect.poll(() => quietFor(page)).toBeGreaterThan(500);
 
 	const since = await page.evaluate(() => performance.now());
-	await toggle.click();
+	await toggle.check();
 	await expect.poll(() => idlesWhileLoading).toBeDefined();
 	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idlesWhileLoading as number);
 	const scripts = (await frameScripts(page)).filter(
@@ -223,9 +223,8 @@ test('a layer refused to this reader says so on the map', async ({ page }) => {
 	await page.route(OPEN_SPACE_GEOJSON, refuse(403));
 	await page.goto(ANALYSIS);
 	await expect(page.getByTestId('results-legend')).toBeVisible();
-	await (await openInputLayers(page)).click();
+	await (await openInputLayers(page)).check();
 	await expect(
 		page.getByRole('status').filter({ hasText: 'The Open spaces layer could not be loaded.' })
 	).toBeVisible();
-	await page.keyboard.press('Escape');
 });

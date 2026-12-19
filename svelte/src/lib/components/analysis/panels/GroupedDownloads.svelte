@@ -2,7 +2,8 @@
 	// The downloads on the same grouped list as the indicator picker: the report,
 	// then the indicators under the same topic headings, then the map layers and the
 	// legacy tables. A plain list: each row's tick, links and buttons are its own
-	// controls, reached with Tab; the format and the button stay pinned underneath. What is ticked lives in `createDownloads`.
+	// controls, reached with Tab; the format and the button stay pinned
+	// underneath. What is ticked lives in `createDownloads`.
 	import { Download, FileText } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';

@@ -80,14 +80,14 @@ for (const as of ['listbox', 'list'] as const)
 		await expect.element(page.getByText('Cafe')).not.toBeInTheDocument();
 	});
 
-test('list: a searchbox, headed sections and list items, no listbox', async () => {
+test('list: a searchbox, named sections and list items, no listbox', async () => {
 	await render(Harness, { as: 'list' });
 	await expect.element(page.getByRole('searchbox', { name: 'Indicators' })).toBeVisible();
 	expect(page.getByRole('listbox').query()).toBeNull();
 	expect(page.getByRole('combobox').query()).toBeNull();
 	expect(page.getByRole('option').query()).toBeNull();
 	const access = page.getByRole('region', { name: 'Access' });
-	await expect.element(access.getByRole('heading', { name: 'Access' })).toBeVisible();
+	await expect.element(access.getByText('Access', { exact: true })).toBeVisible();
 	expect(access.getByRole('listitem').all()).toHaveLength(2);
 });
 

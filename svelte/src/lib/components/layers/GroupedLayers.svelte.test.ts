@@ -126,6 +126,7 @@ test('ticking a layer shows it and bumps shownAt; clicking its name hides it aga
 	const screen = await render(GroupedLayers, { layers });
 
 	await show(screen, 'Street network').click();
+	await expect.element(show(screen, 'Street network')).toBeChecked();
 	expect(layers[0].visible).toBe(true);
 	expect(layers[0].shownAt).toBeGreaterThan(0);
 	await screen.getByText('Street network').click();

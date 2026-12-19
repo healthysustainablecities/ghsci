@@ -102,10 +102,13 @@ downloads and layers. Built on the kit's `Command` (bits-ui) plus its
 - Search box; `/` focuses it.
 - Group chips ("All" + one per group) to filter.
 - Sticky uppercase group headings; one row height.
-- Keyboard: arrows move, Enter chooses.
 - Optional footer pinned at the bottom.
 - Each use supplies only: `groups`, `itemKey`, `keywords`, a `row` snippet,
-  `onSelect`.
+  and, for a listbox, `onSelect`.
+- Two modes (owner's decision, `as`): **Indicators** stay a listbox (rows are
+  options; arrows move, Enter chooses). **Layers and Downloads** are a plain
+  list (`as="list"`): rows hold real controls (checkboxes, links, the Style
+  menu, POI categories), reached with Tab. A listbox may contain only options.
 
 | Use | Groups | Row | Choosing it |
 |---|---|---|---|
