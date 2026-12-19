@@ -176,3 +176,18 @@ test('the legacy note is behind an info button', async () => {
 	await screen.getByRole('button', { name: 'More information' }).click();
 	await expect.element(screen.getByText(/Left out, as GHSCI holds none/)).toBeVisible();
 });
+
+test('search finds the report and the legacy tables by their translated group words', async () => {
+	const screen = await render(GroupedDownloads, {
+		workspace: { ...workspace, reports: { status: 'available', items: [report('en')] } }
+	});
+	const search = screen.getByRole('searchbox');
+	await search.fill('legacy ghsci');
+	await expect.element(screen.getByText('Sample points')).toBeVisible();
+	expect(screen.getByText('Street network').query()).toBeNull();
+	await search.fill('report');
+	await expect
+		.element(screen.getByRole('link', { name: 'View the report in English' }))
+		.toBeVisible();
+	expect(screen.getByText('Sample points').query()).toBeNull();
+});

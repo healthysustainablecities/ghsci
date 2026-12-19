@@ -70,16 +70,17 @@
 		return out;
 	});
 
+	// The group's own (translated) heading is searched too, by the list.
 	const keywords = (row: Row): string[] =>
 		row.kind === 'report'
-			? [languageName(row.report.language), 'report pdf']
+			? [languageName(row.report.language), 'PDF']
 			: row.kind === 'note'
 				? [dl.reportNote?.text ?? '']
 				: row.kind === 'metric'
 					? [row.metric.label, row.metric.summary]
 					: row.kind === 'layer'
 						? [row.layer.name]
-						: [legacyTables[row.table], 'legacy'];
+						: [legacyTables[row.table]];
 
 	function flip(set: Set<string>, key: string): void {
 		if (set.has(key)) set.delete(key);
