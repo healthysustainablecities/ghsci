@@ -1,6 +1,6 @@
 // The run in every state, read once: the words, colour, icon and the one action
-// the run-status chip shows, and the rows its summary lists. Pure; the chip owns
-// time (`now`) and what it announces when a run ends.
+// the run-status chip shows, and the rows its summary lists. Pure: the source
+// supplies `now`; the chip owns only the "run complete" announcement.
 import type { WorkflowBarAction, WorkflowPhaseView } from '#lib/components/workflow/model.js';
 import { barTrack, runView, type TrackCell } from '#lib/components/workflow/runView.js';
 import * as m from '#lib/paraglide/messages.js';
@@ -33,8 +33,7 @@ export type RunStatusSource = RunStatusInput & {
 };
 
 export type RunAsk =
-	| (WorkflowBarAction & { href?: undefined })
-	| { label: 'Finish setup'; kind: 'link'; href: string };
+	(WorkflowBarAction & { href?: undefined }) | { label: string; kind: 'link'; href: string };
 
 export type RunStatus = {
 	/** Dot colour. */
@@ -51,8 +50,14 @@ export type RunStatus = {
 	track: TrackCell[];
 	/** Live-region text. */
 	announce: string;
-	/** Offline: no ↻, no Check for updates. */
-	actionsLocked: boolean;
+	/** The ↻ per phase: not in setup, offline or while running. */
+	canRerunPhase: boolean;
+	/** Check for updates: once a run has ended, not in setup, offline or while running. */
+	canCheckUpdates: boolean;
+	/** When the last phase ended (ms since the epoch), or null if none has. */
+	lastRunAt: number | null;
+	/** The red box's lines: failed steps' reasons, only when failed or partly failed. */
+	reasons: string[];
 };
 
 export function runStatus({
@@ -87,6 +92,15 @@ export function runStatus({
 	const conditions = new Set(track.map((cell) => cell.condition));
 	const cancel = running && action?.kind === 'cancel' ? action : null;
 	const runAgain = action && { ...action, label: runCommandLabel('failed') };
+	const ends = phases
+		.map((phase) => Date.parse(phase.completedAt ?? ''))
+		.filter((time) => !Number.isNaN(time));
+	const lastRunAt = ends.length ? Math.max(...ends) : null;
+	const stepReasons = phases.flatMap(
+		(phase) =>
+			phase.tasks?.filter((task) => task.error).map((task) => `${task.label}: ${task.error}`) ?? []
+	);
+	const locked = { canRerunPhase: false, canCheckUpdates: false };
 
 	const rest = {
 		icon: 'dot' as const,
@@ -94,7 +108,10 @@ export function runStatus({
 		percent: null,
 		track,
 		announce: '',
-		actionsLocked: false
+		canRerunPhase: true,
+		canCheckUpdates: lastRunAt !== null,
+		lastRunAt,
+		reasons: [] as string[]
 	};
 	const state = (
 		condition: Condition,
@@ -104,36 +121,43 @@ export function runStatus({
 	): RunStatus => ({ ...rest, condition, headline, ask, ...extra });
 
 	if (setup)
-		return state('attention', m.run_bar_setup(), {
-			label: 'Finish setup',
-			kind: 'link',
-			href: setup.href
-		});
+		return state(
+			'attention',
+			m.run_bar_setup(),
+			{ label: m.run_finish_setup(), kind: 'link', href: setup.href },
+			locked
+		);
 	if (notice?.kind === 'offline') {
 		const headline = m.run_bar_offline();
 		return state('none', headline, null, {
 			icon: 'spinner',
-			actionsLocked: true,
+			...locked,
 			announce: running ? headline : ''
 		});
 	}
 	if (running && notice?.kind === 'capacity') {
 		const headline = m.run_bar_queued();
-		return state('busy', headline, cancel, { icon: 'clock', announce: headline });
+		return state('busy', headline, cancel, { icon: 'clock', announce: headline, ...locked });
 	}
 	if (view)
 		return state('busy', view.headline, cancel, {
 			icon: 'spinner',
 			detail: view.stepShort,
 			percent: view.percent,
-			announce: view.headline
+			announce: view.headline,
+			...locked
 		});
 	if (lastStatus === 'cancelled') return state('none', m.run_bar_cancelled(), action);
-	if (phases.some((phase) => phase.status === 'failed'))
-		return state('error', m.run_bar_stopped(), runAgain);
+	const failed = phases.find((phase) => phase.status === 'failed');
+	if (failed)
+		return state('error', m.run_bar_stopped(), runAgain, {
+			reasons: stepReasons.length
+				? stepReasons
+				: [failed.error ?? m.run_phase_stopped({ phase: failed.label })]
+		});
 	const compute = phases.find((phase) => phase.key === 'indicator_computation');
 	if (compute?.status === 'succeeded' && (compute.warningCount ?? 0) > 0)
-		return state('attention', m.run_bar_partial(), runAgain);
+		return state('attention', m.run_bar_partial(), runAgain, { reasons: stepReasons });
 	if (conditions.has('attention')) return state('attention', m.run_bar_update(), action);
 	if (!conditions.has('ok')) return state('none', m.run_bar_never(), action);
 	return state('ok', m.run_bar_ready(), null);

@@ -11,6 +11,7 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
 	import { runStatus, type RunStatusSource } from '#lib/workflow/runStatus.js';
+	import { untrack } from 'svelte';
 	import RunSummary from './RunSummary.svelte';
 
 	let {
@@ -35,13 +36,20 @@
 		source.onOpenLog();
 	};
 
-	// The live region says the phase as it changes, then the end once.
+	// The live region says the phase as it changes, then "complete" when a run
+	// watched here succeeds, held for a while (not cleared by the clock's ticks).
 	let wasRunning = false;
 	let finished = $state(false);
 	$effect(() => {
 		const running = source.running;
-		finished = wasRunning && !running && status.condition !== 'error';
+		if (wasRunning && !running && untrack(() => status.condition) === 'ok') finished = true;
+		if (running) finished = false;
 		wasRunning = running;
+	});
+	$effect(() => {
+		if (!finished) return;
+		const settle = setTimeout(() => (finished = false), 8000);
+		return () => clearTimeout(settle);
 	});
 </script>
 
@@ -90,7 +98,7 @@
 			>
 				{@render face()}
 			</Popover.Trigger>
-			<Popover.Content align="start" sideOffset={6} class="p-3">
+			<Popover.Content align="start" sideOffset={6} class="p-3" aria-label={m.run_status_title()}>
 				<RunSummary {source} {status} onOpenLog={openLog} />
 			</Popover.Content>
 		</Popover.Root>
@@ -99,7 +107,7 @@
 				href={ask.href}
 				class="bg-primary text-primary-foreground hover:bg-primary/90 mr-0.5 flex h-7 shrink-0 items-center rounded-full px-3 text-xs font-medium"
 			>
-				{m.run_finish_setup()}
+				{ask.label}
 			</a>
 		{:else if ask}
 			<button

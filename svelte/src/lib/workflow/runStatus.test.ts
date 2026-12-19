@@ -177,8 +177,43 @@ test('offline offers nothing and locks the summary actions', () => {
 		input({ phases: RUNNING, running: true, action: CANCEL, notice: { kind: 'offline', text: '' } })
 	);
 	expect(status.ask).toBeNull();
-	expect(status.actionsLocked).toBe(true);
-	expect(runStatus(input({})).actionsLocked).toBe(false);
+	expect(status.canRerunPhase).toBe(false);
+	expect(status.canCheckUpdates).toBe(false);
+});
+
+test('↻ and Check for updates: only at rest, online, set up, after a run', () => {
+	const done = phases({ completedAt: '2026-12-18T10:05:00Z' });
+	const rest = runStatus(input({ phases: done }));
+	expect(rest).toMatchObject({
+		canRerunPhase: true,
+		canCheckUpdates: true,
+		lastRunAt: Date.parse('2026-12-18T10:05:00Z')
+	});
+	expect(runStatus(input({})).canCheckUpdates).toBe(false);
+	const setup = runStatus(
+		input({ phases: done, setup: { label: 'Region', href: '/settings#region' } })
+	);
+	expect(setup).toMatchObject({ canRerunPhase: false, canCheckUpdates: false });
+	const running = runStatus(input({ phases: RUNNING, running: true, action: CANCEL }));
+	expect(running).toMatchObject({ canRerunPhase: false, canCheckUpdates: false });
+});
+
+test('the red box: failed steps only when failed or partly failed', () => {
+	const task = { key: 't', label: 'Population density', status: 'failed', error: 'Raster missing' };
+	expect(runStatus(input({ phases: phases({ status: 'failed', tasks: [task] }) })).reasons).toEqual(
+		['Population density: Raster missing']
+	);
+	expect(runStatus(input({ phases: phases({ warningCount: 1, tasks: [task] }) })).reasons).toEqual([
+		'Population density: Raster missing'
+	]);
+	expect(
+		runStatus(input({ phases: phases({ status: 'failed', label: 'Compute', error: null }) }))
+			.reasons
+	).toEqual(['Compute stopped.']);
+	// Old task errors on a phase now merely out of date are not the state's reason.
+	expect(
+		runStatus(input({ phases: phases({ freshness: 'stale', tasks: [task] }) })).reasons
+	).toEqual([]);
 });
 
 test('only a running run is announced', () => {

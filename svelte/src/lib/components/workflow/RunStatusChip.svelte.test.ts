@@ -229,3 +229,50 @@ test('the live region carries the running headline', async () => {
 	const screen = await render(RunChipHarness, { source: source(STATES.running) });
 	await expect.element(screen.getByRole('status')).toHaveTextContent('Computing indicators');
 });
+
+test('a cancelled run is not announced as complete', async () => {
+	const screen = await render(RunChipHarness, { source: source(STATES.running) });
+	await expect.element(screen.getByRole('status')).toHaveTextContent('Computing indicators');
+	await screen.rerender({ source: source(STATES.cancelled) });
+	await expect.element(screen.getByRole('status')).toHaveTextContent('');
+	expect(screen.getByRole('status').element().textContent).not.toContain('Analysis complete');
+});
+
+test('a run that succeeds is announced, and stays through a clock tick', async () => {
+	const screen = await render(RunChipHarness, { source: source(STATES.running) });
+	await expect.element(screen.getByRole('status')).toHaveTextContent('Computing indicators');
+	await screen.rerender({ source: source(STATES.ready) });
+	await expect.element(screen.getByRole('status')).toHaveTextContent('Analysis complete');
+	await screen.rerender({ source: source({ ...STATES.ready, now: NOW + 1000 }) });
+	await expect.element(screen.getByRole('status')).toHaveTextContent('Analysis complete');
+});
+
+test('setup offers no ↻ and no Check for updates', async () => {
+	const screen = await render(RunChipHarness, {
+		source: source({
+			...STATES.setup,
+			phases: phases({}),
+			onPhaseAction: () => {},
+			onCheckForUpdates: () => {}
+		})
+	});
+	await chipButton(screen).click();
+	const dialog = page.getByRole('dialog', { name: 'Run status' });
+	await expect.element(dialog.getByText('Region is required')).toBeInTheDocument();
+	expect(dialog.getByRole('button', { name: 'Run indicator computation' }).query()).toBeNull();
+	expect(dialog.getByRole('button', { name: 'Check for updates' }).query()).toBeNull();
+});
+
+test('old step errors on an out-of-date run show the update line, not the red box', async () => {
+	const task = { key: 't', label: 'Population density', status: 'failed', error: 'Old error' };
+	const screen = await render(RunChipHarness, {
+		source: source({
+			phases: phases({ freshness: 'stale', tasks: [task] }),
+			affected: 'Settings changed.'
+		})
+	});
+	await chipButton(screen).click();
+	const dialog = page.getByRole('dialog');
+	await expect.element(dialog.getByText('Settings changed.')).toBeInTheDocument();
+	expect(dialog.getByText('Old error').query()).toBeNull();
+});

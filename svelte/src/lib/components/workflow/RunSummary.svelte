@@ -36,19 +36,11 @@
 	} = $props();
 
 	const running = $derived(source.running);
-	const locked = $derived(status.actionsLocked);
 	const byKey = $derived(new Map(source.phases.map((phase) => [phase.key, phase])));
-	const lastEnd = $derived(
-		source.phases
-			.map((phase) => phase.completedAt ?? '')
-			.filter(Boolean)
-			.sort()
-			.at(-1)
-	);
-	const ago = $derived(lastEnd ? formatElapsed(lastEnd, source.now) : null);
-	const failed = $derived(source.phases.find((phase) => phase.status === 'failed'));
-	const failedSteps = $derived(
-		source.phases.flatMap((phase) => phase.tasks?.filter((task) => task.error) ?? [])
+	const ago = $derived(
+		status.lastRunAt === null
+			? null
+			: formatElapsed(new Date(status.lastRunAt).toISOString(), source.now)
 	);
 	const affected = $derived(
 		source.setup ? m.run_setup_required({ setting: source.setup.label }) : source.affected
@@ -74,7 +66,7 @@
 			{@const Icon = ICON[cell.condition]}
 			{@const phase = byKey.get(cell.key)}
 			{@const rerun =
-				phase?.action && !running && !locked && source.onPhaseAction ? phase.action : null}
+				phase?.action && status.canRerunPhase && source.onPhaseAction ? phase.action : null}
 			<li class="group/phase hover:bg-accent/60 flex h-8 items-center gap-2 rounded-md px-1">
 				{#if cell.condition === 'busy'}
 					<Spinner class="size-4 shrink-0 {conditionTextClass('busy')}" aria-hidden="true" />
@@ -103,22 +95,18 @@
 		{/each}
 	</ul>
 
-	{#if failedSteps.length && !running}
+	{#if status.reasons.length}
 		<div class="bg-destructive/10 text-destructive space-y-1 rounded-md px-2.5 py-2 text-xs">
-			{#each failedSteps as step (step.key)}
-				<p><span class="font-medium">{step.label}:</span> {step.error}</p>
+			{#each status.reasons as reason, index (index)}
+				<p>{reason}</p>
 			{/each}
 		</div>
-	{:else if failed && !running}
-		<p class="bg-destructive/10 text-destructive rounded-md px-2.5 py-2 text-xs">
-			{failed.error ?? m.run_phase_stopped({ phase: failed.label })}
-		</p>
 	{:else if affected && !running}
 		<p class="text-muted-foreground text-xs">{affected}</p>
 	{/if}
 
 	{#if primary?.kind === 'link'}
-		<Button class="w-full" href={primary.href}>{m.run_finish_setup()}</Button>
+		<Button class="w-full" href={primary.href}>{primary.label}</Button>
 	{:else if primary}
 		<Button
 			class="w-full"
@@ -138,7 +126,7 @@
 		<span class="min-w-0 flex-1 truncate">
 			{!running && ago ? m.run_ago({ time: ago }) : ''}
 		</span>
-		{#if source.onCheckForUpdates && !running && !locked && ago}
+		{#if source.onCheckForUpdates && status.canCheckUpdates}
 			<Button
 				size="sm"
 				variant="ghost"
