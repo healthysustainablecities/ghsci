@@ -702,6 +702,7 @@
 					stops={[400, 800, 1200, 1600, 2000]}
 					format={(v) => `${metres(v)} · ${minutes(v)} min`}
 					readout={cityShare === undefined ? null : cityShare === null ? '—' : shareText(cityShare)}
+					widestReadout={shareText(100)}
 					explanation={cityShare == null || answer.view.published.scoring !== 'binary'
 						? null
 						: msg.access_threshold_explanation({
