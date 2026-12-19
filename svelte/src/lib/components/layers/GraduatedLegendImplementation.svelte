@@ -87,7 +87,7 @@
 
 <div class="space-y-1">
 	<div class="flex items-start gap-0.5">
-		<div class="min-w-0 flex-1 truncate pt-0.5 text-xs font-medium" title={label}>
+		<div class="min-w-0 flex-1 pt-0.5 text-xs font-medium break-words">
 			{#if stale}
 				<span
 					class="mr-1 inline-block size-1.5 rounded-full align-middle {conditionDotClass(
