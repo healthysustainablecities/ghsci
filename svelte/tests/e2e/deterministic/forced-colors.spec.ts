@@ -77,7 +77,7 @@ const JOURNEYS: { path: string; ready: (page: Page) => Promise<unknown> }[] = [
 	},
 	{
 		path: `/projects/${FIXTURE_PROJECT_ID}/analysis`,
-		ready: (page) => expect(page.getByRole('button', { name: 'Indicators' })).toBeVisible()
+		ready: (page) => expect(page.getByRole('complementary', { name: 'Indicators' })).toBeVisible()
 	},
 	{
 		// schema-driven form widgets: the threshold toggle is the signal the schema

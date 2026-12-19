@@ -312,7 +312,7 @@ const mapIdles = (page: Page) =>
 async function pickMetric(page: Page, name: string): Promise<void> {
 	await page
 		.getByTestId('indicators-panel')
-		.getByRole('button', { name: new RegExp(name) })
+		.getByRole('option', { name: new RegExp(name) })
 		.click();
 }
 
@@ -455,11 +455,12 @@ test('a still pointer reads the metric switched to', async ({ page }) => {
 	await expect.poll(() => tooltipValue(page, FRESH_FOOD)).toBe(cell.values.access_to_fresh_food);
 
 	// Chosen from the keyboard, so the pointer never moves: only what is drawn under
-	// it changes, and the card follows.
+	// it changes, and the card follows. The list is a combobox: type to the row,
+	// Enter picks the highlighted option.
 	await page
 		.getByTestId('indicators-panel')
-		.getByRole('button', { name: /Access to public transport/ })
-		.focus();
+		.getByRole('combobox', { name: 'Indicators' })
+		.fill('public transport');
 	await page.keyboard.press('Enter');
 	await expect.poll(() => tooltipValue(page, TRANSIT)).toBe(cell.values.access_to_public_transport);
 });
@@ -557,7 +558,8 @@ for (const ndvi of [false, true])
 			const idles = await mapIdles(page);
 			await page.getByRole('checkbox', { name: 'Show NDVI, year' }).check();
 			await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
-			await page.getByRole('button', { name: 'Indicators' }).click();
+			// Close the layers popover; the list stays in the side panel.
+			await page.keyboard.press('Escape');
 		}
 		const cell = GRID_FIXTURE.cells.find(({ row, col }) => row === 4 && col === 5)!;
 		const point = at(gridPoint(cell.col + 0.5, cell.row + 0.5));
@@ -593,7 +595,8 @@ test('a pinned card closes when the new metric has no value there, over an input
 	const idles = await mapIdles(page);
 	await page.getByRole('checkbox', { name: 'Show NDVI, year' }).check();
 	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
-	await page.getByRole('button', { name: 'Indicators' }).click();
+	// Close the layers popover; the list stays in the side panel.
+	await page.keyboard.press('Escape');
 	const point = at(gridPoint(5.5, 4.5));
 	await page.mouse.click(point.x, point.y);
 	await page.mouse.move(0, 0);
@@ -723,7 +726,8 @@ test('a pinned card being updated is the only card, over a park too', async ({ p
 		await held;
 		await route.fallback();
 	});
-	await page.getByRole('button', { name: 'Indicators' }).click();
+	// Close the layers popover; the list stays in the side panel.
+	await page.keyboard.press('Escape');
 	await pickMetric(page, TRANSIT);
 	await expect(card).toContainText('This value is being updated.');
 	// Back over the same park, beside the pin.
@@ -842,7 +846,7 @@ test('switching metric cancels the request for the metric left behind', async ({
 
 	await page
 		.getByTestId('indicators-panel')
-		.getByRole('button', { name: /Access to public transport/ })
+		.getByRole('option', { name: /Access to public transport/ })
 		.click();
 
 	expect((await abandoned).failure()?.errorText).toBe('net::ERR_ABORTED');
