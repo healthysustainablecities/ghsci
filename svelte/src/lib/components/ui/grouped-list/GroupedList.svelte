@@ -23,6 +23,7 @@
 	import { Search } from '@lucide/svelte';
 	import * as Command from '#lib/components/ui/command/index.js';
 	import { cn } from '#lib/utils.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let {
 		groups,
@@ -31,7 +32,7 @@
 		row,
 		onSelect,
 		label,
-		placeholder = 'Search',
+		placeholder = m.grouped_list_search(),
 		chips = true,
 		footer,
 		class: className
@@ -79,7 +80,7 @@
 
 		{#if chips && groups.length > 1}
 			<div class="flex shrink-0 flex-wrap gap-1">
-				{#each [{ key: null, label: 'All', chip: 'All' }, ...groups] as g (g.key ?? 'all')}
+				{#each [{ key: null, label: m.grouped_list_all(), chip: m.grouped_list_all() }, ...groups] as g (g.key ?? 'all')}
 					<button
 						type="button"
 						aria-pressed={only === g.key}
@@ -99,7 +100,7 @@
 
 		<Command.List class="-mx-1 max-h-none min-h-0 flex-1">
 			<Command.Viewport>
-				<Command.Empty>Nothing matches “{search.trim()}”.</Command.Empty>
+				<Command.Empty>{m.grouped_list_empty({ query: search.trim() })}</Command.Empty>
 				{#each shown as group (group.key)}
 					<CommandPrimitive.Group value={group.key}>
 						<CommandPrimitive.GroupHeading
