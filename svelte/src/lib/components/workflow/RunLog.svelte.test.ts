@@ -107,11 +107,7 @@ test('phone: earlier runs fold behind a toggle', async () => {
 	render(RunLog, { ...base, phases: ALL_OK, history: [run('a', 'failed')] });
 	const toggle = page.getByRole('button', { name: 'Earlier runs (1)' });
 	// The test page loads no stylesheet, so the fold is asserted by its class.
-	const fold = () =>
-		page
-			.getByText(/Stopped · Update/)
-			.element()
-			.closest('div');
+	const fold = () => page.getByTestId('earlier-runs').element();
 	await expect.element(toggle).toHaveAttribute('aria-expanded', 'false');
 	expect(fold().className).toContain('max-sm:hidden');
 	await toggle.click();
