@@ -87,14 +87,7 @@ def test_real_server_liveness_and_readiness_under_locked_db(tmp_path: Path) -> N
                     time.sleep(0.02)
 
                 # Liveness is dependency-free → still prompt (loop not wedged).
-                try:
-                    r = client.get("/api/v1/health", timeout=3.0)
-                except httpx.ReadTimeout:  # TEMP diagnostic, removed before merge
-                    import faulthandler
-                    import sys
-
-                    faulthandler.dump_traceback(file=sys.__stderr__, all_threads=True)
-                    raise
+                r = client.get("/api/v1/health", timeout=3.0)
                 assert r.status_code == 200
                 assert r.json()["status"] == "ok"
                 # Readiness can't acquire the busy slot within its deadline →
