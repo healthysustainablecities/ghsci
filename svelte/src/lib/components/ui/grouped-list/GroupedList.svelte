@@ -19,7 +19,7 @@
 	// indicator picker, the downloads), so every list of this shape reads and
 	// behaves the same.
 	import type { Snippet } from 'svelte';
-	import { Command as CommandPrimitive } from 'bits-ui';
+	import { Command as CommandPrimitive, computeCommandScore } from 'bits-ui';
 	import { Search } from '@lucide/svelte';
 	import * as Command from '#lib/components/ui/command/index.js';
 	import { cn } from '#lib/utils.js';
@@ -60,6 +60,11 @@
 	let search = $state('');
 	let only = $state<string | null>(null);
 	const shown = $derived(only ? groups.filter((g) => g.key === only) : groups);
+	// The item's filter, the one bits-ui applies to its options: a detail is not an
+	// option, so it asks the same question to leave with its row.
+	const matches = (group: ListGroup<T>, item: T) =>
+		!search || computeCommandScore(`${group.key}:${itemKey(item)}`, search, kw(group, item)) > 0;
+	const kw = (group: ListGroup<T>, item: T) => [...keywords(item), group.label];
 	let root = $state<HTMLElement | null>(null);
 
 	function onKey(event: KeyboardEvent) {
@@ -122,14 +127,14 @@
 							{#each group.items as item (itemKey(item))}
 								<Command.Item
 									value={`${group.key}:${itemKey(item)}`}
-									keywords={[...keywords(item), group.label]}
+									keywords={kw(group, item)}
 									onSelect={() => onSelect?.(item)}
 									aria-checked={checked ? checked(item) : undefined}
 									class="mx-1 cursor-pointer rounded-md"
 								>
 									{@render row(item)}
 								</Command.Item>
-								{@render detail?.(item)}
+								{#if matches(group, item)}{@render detail?.(item)}{/if}
 							{/each}
 						</CommandPrimitive.GroupItems>
 					</CommandPrimitive.Group>

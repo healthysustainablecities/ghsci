@@ -234,6 +234,6 @@ test('clicking the legend does not hide the layer, and it sits outside the optio
 			.element()
 			.contains(legend.element())
 	).toBe(false);
-	legend.element().click(); // the stub is empty, so a pointer click has no target
+	(legend.element() as HTMLElement).click(); // the stub is empty, so a pointer click has no target
 	expect(layers[0].visible).toBe(true);
 });

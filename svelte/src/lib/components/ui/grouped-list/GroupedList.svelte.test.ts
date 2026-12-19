@@ -75,3 +75,13 @@ test('a detail sits after its row, outside the option, and does not choose it', 
 	await detail.click();
 	expect(onSelect).not.toHaveBeenCalled();
 });
+
+test('a detail leaves with its row when search hides the row', async () => {
+	await render(Harness, {});
+	await expect.element(page.getByTestId('detail')).toBeInTheDocument();
+	await page.getByPlaceholder('Search').fill('cafe');
+	await expect.element(page.getByText('Cafe')).toBeVisible();
+	await expect.element(page.getByTestId('detail')).not.toBeInTheDocument();
+	await page.getByPlaceholder('Search').fill('');
+	await expect.element(page.getByTestId('detail')).toBeInTheDocument();
+});
