@@ -92,7 +92,11 @@ jobs:
         run: |
           set -euo pipefail
           port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
-          podman run -d --name "$CONTAINER" -p "127.0.0.1:$port:8000" "$IMAGE"
+          # As INSTALL.md runs it: sign-in off answers only the container's own
+          # loopback, and podman's port forward arrives from another address, so
+          # the image is told to serve it. The port is published on loopback only.
+          podman run -d --name "$CONTAINER" -p "127.0.0.1:$port:8000" \
+            -e GHSCI_AUTH__ALLOW_UNAUTHENTICATED_NETWORK_ACCESS=true "$IMAGE"
           base="http://127.0.0.1:$port"
           for _ in $(seq 90); do
             curl -sf "$base/api/v1/health" -o "$RUNNER_TEMP/health.json" && break
