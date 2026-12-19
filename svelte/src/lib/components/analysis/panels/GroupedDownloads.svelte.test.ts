@@ -131,9 +131,10 @@ test('a refused legacy table shows the reason next to it', async () => {
 	);
 	const screen = await render(GroupedDownloads, { workspace });
 	await screen.getByRole('link', { name: 'Download Sample points as GeoPackage' }).click();
-	await expect
-		.element(screen.getByRole('alert'))
-		.toHaveTextContent('no per-point results: run the analysis again');
+	const alert = screen.getByRole('alert');
+	await expect.element(alert).toHaveTextContent('no per-point results: run the analysis again');
+	// Wrapping, not clipped: no truncating ancestor.
+	expect(alert.element().closest('.truncate')).toBeNull();
 	vi.restoreAllMocks();
 });
 
@@ -155,4 +156,21 @@ test("a legacy table is saved under the server's file name", async () => {
 	await vi.waitFor(() => expect(saved).toEqual(['indicators_grid.gpkg']));
 	await expect.element(screen.getByRole('alert')).not.toBeInTheDocument();
 	vi.restoreAllMocks();
+});
+
+test('the layers-are-GeoJSON caveat shows only for CSV with a layer ticked', async () => {
+	const screen = await render(GroupedDownloads, { workspace });
+	const caveat = screen.getByText(/input layers are always GeoJSON/);
+	await expect.element(caveat).not.toBeInTheDocument();
+	await screen.getByRole('radio', { name: 'CSV' }).click();
+	await expect.element(caveat).not.toBeInTheDocument();
+	await screen.getByText('Street network').click();
+	await expect.element(caveat).toBeVisible();
+});
+
+test('the legacy note is behind an info button', async () => {
+	const screen = await render(GroupedDownloads, { workspace });
+	await expect.element(screen.getByText(/Left out, as GHSCI holds none/)).not.toBeInTheDocument();
+	await screen.getByRole('button', { name: 'More information' }).click();
+	await expect.element(screen.getByText(/Left out, as GHSCI holds none/)).toBeVisible();
 });

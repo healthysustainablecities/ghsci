@@ -54,7 +54,11 @@ export function createDownloads(workspace: AnalysisWorkspace) {
 		return note && workspace.runActive ? { ...note, action: null } : note;
 	});
 
+	const legacyHref = (table: string, fmt: string) =>
+		`/api/v1/projects/${workspace.projectId}/exports/legacy/${table}?format=${fmt}`;
+
 	return {
+		legacyHref,
 		get format() {
 			return format;
 		},
@@ -66,6 +70,10 @@ export function createDownloads(workspace: AnalysisWorkspace) {
 		legacyErrors,
 		get hrefs() {
 			return hrefs;
+		},
+		// CSV is for indicators only: layers are always GeoJSON.
+		get layerCaveat(): boolean {
+			return format === 'csv' && layerSlugs.size > 0;
 		},
 		get reportNote() {
 			return reportNote;
@@ -85,7 +93,7 @@ export function createDownloads(workspace: AnalysisWorkspace) {
 		// Fetched, not a plain link: a refusal's reason must reach the reader, and a
 		// browser drops a failed attachment silently.
 		async downloadLegacy(table: string, fmt: string): Promise<void> {
-			const href = `/api/v1/projects/${workspace.projectId}/exports/legacy/${table}?format=${fmt}`;
+			const href = legacyHref(table, fmt);
 			legacyErrors.delete(table);
 			let response: Response;
 			try {

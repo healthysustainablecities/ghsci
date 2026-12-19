@@ -6,6 +6,7 @@
 	import { Download, FileText } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import HelpHint from '#lib/components/ui/help-hint/HelpHint.svelte';
 	import { Segmented } from '#lib/components/ui/segmented/index.js';
 	import GroupedList, { type ListGroup } from '#lib/components/ui/grouped-list/GroupedList.svelte';
 	import { indicatorGroups, shortLabel } from '#lib/components/analysis/indicatorGroups.js';
@@ -162,17 +163,25 @@
 				{formatNumber(row.layer.count)}
 			</span>
 		{:else}
-			<span class="min-w-0 flex-1 truncate">
-				{legacyTables[row.table]}
+			<span class="flex min-w-0 flex-1 flex-col">
+				<span class="flex min-w-0 items-center gap-1">
+					<span class="truncate">{legacyTables[row.table]}</span>
+					{#if row.key === 'indicators_region'}
+						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+						<span onclick={(event) => event.stopPropagation()}>
+							<HelpHint content={msg.download_legacy_note()} title={msg.download_legacy()} />
+						</span>
+					{/if}
+				</span>
 				{#if dl.legacyErrors.get(row.table)}
-					<span class="text-destructive text-2xs block" role="alert">
+					<span class="text-destructive text-2xs" role="alert" data-testid="legacy-error">
 						{dl.legacyErrors.get(row.table)}
 					</span>
 				{/if}
 			</span>
 			{#each legacyFormats as [fmt, name] (fmt)}
 				<a
-					href={`/api/v1/projects/${workspace.projectId}/exports/legacy/${row.table}?format=${fmt}`}
+					href={dl.legacyHref(row.table, fmt)}
 					download
 					aria-label={msg.download_legacy_label({ table: legacyTables[row.table], format: name })}
 					onclick={(event) => {
@@ -199,6 +208,9 @@
 				]}
 				class="shrink-0 flex-nowrap p-0.5 [&_button]:px-2 [&_button]:py-1 [&_button]:text-xs"
 			/>
+			{#if dl.layerCaveat}
+				<p class="text-muted-foreground text-2xs">{msg.download_note()}</p>
+			{/if}
 			<Button class="w-full" disabled={!dl.hrefs.length} onclick={() => dl.download()}>
 				<Download class="size-4" />
 				{msg.download_button({ count: dl.hrefs.length })}
