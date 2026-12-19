@@ -211,3 +211,31 @@ test('a hidden layer takes no hover', async () => {
 	expect(propsOf(relief()).layout).toEqual({ visibility: 'none' });
 	expect(hover.size).toBe(0);
 });
+
+// The map hands a raster the hover only while it is the one shown, so the update
+// that takes a raster off the map can take its `hover` away first: its cleanup then
+// read the prop as `undefined` and threw, which left the map's raster list dead, and
+// after a run the map stayed empty until a reload. The cleanup leaves the hover it
+// joined, whatever the prop reads by then.
+test('a raster leaves the hover it joined, even once its hover prop is gone', async () => {
+	const hover = new SvelteMap<string, HoverLayer>();
+	let taken = false;
+	const view = await render(Harness, {
+		props: {
+			client: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+			editor: ValueRasterLayer as never,
+			props: {
+				url: urlOf('a'),
+				scale,
+				tooltip: { fields: [] },
+				get hover() {
+					return taken ? undefined : hover;
+				}
+			}
+		}
+	});
+	await vi.waitFor(() => expect(hover.size).toBe(1));
+	taken = true;
+	await view.unmount();
+	expect(hover.size).toBe(0);
+});

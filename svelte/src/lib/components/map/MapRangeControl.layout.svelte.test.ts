@@ -46,3 +46,19 @@ test('the slider keeps its width whatever the distance and the share read', asyn
 	expect(control().textContent).toContain('41.2 %');
 	expect(control().querySelector('[aria-busy="true"]')).not.toBeNull();
 });
+
+// The thumb was kept inside the track while the snap dots spanned all of it, so
+// at the far end the thumb sat half its width short of the last dot.
+test('the thumb is centred on the dot of the distance it holds', async () => {
+	const centre = (element: Element) => {
+		const box = element.getBoundingClientRect();
+		return box.left + box.width / 2;
+	};
+	const screen = await render(MapRangeControl, base);
+	for (const value of [400, 1200, 2000]) {
+		await screen.rerender({ ...base, value });
+		const thumb = document.querySelector('[data-slot="slider"] [role="slider"]')!;
+		const dot = document.querySelector(`[data-stop="${value}"]`)!;
+		expect(Math.abs(centre(thumb) - centre(dot))).toBeLessThan(1);
+	}
+});
