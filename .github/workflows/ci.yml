@@ -35,9 +35,12 @@ name: CI
 # - Nightly:           Tier 4 + 5 again, on main at rest — see nightly.yml.
 #                      Indicator timing is measured deliberately, not nightly:
 #                      docs/architecture/BENCHMARKS.md.
-# - Image inputs:      container.yml builds and smoke-runs the optional image,
-#                      rootless, once the host allows it. Not a promote gate:
-#                      production installs from source.
+# - Image inputs:      container.yml builds and smoke-runs the optional image.
+#                      Not a promote gate: production installs from source.
+#
+# Every job runs on a GitHub-hosted runner (ADR 0029): a fresh machine per job,
+# never the production box. No self-hosted runner, ever: in a public repository
+# a fork's pull request runs on whatever machine the runner lives on.
 #
 # Every Python job sets GHSCI_REQUIRE_POSTGRES: a Postgres leg that cannot run
 # then fails the run before any test, instead of skipping under a green check.
@@ -51,8 +54,7 @@ on:
   pull_request:
     branches: [main]
     # Not `edited`: it fires on every title or description edit, and each one
-    # re-ran the whole suite (~27 runner-minutes) on the one machine CI shares
-    # with production. It was there for one case: retargeting a PR's base fires
+    # re-ran the whole suite (~27 runner-minutes) for nothing. It was there for one case: retargeting a PR's base fires
     # only `edited`, so a PR moved onto `main` showed stale checks (#166). After
     # retargeting, close and reopen the PR to run CI against `main`. Nothing
     # untested can ship either way: main's own run is the deploy gate.
@@ -74,6 +76,9 @@ permissions:
 
 env:
   PYTHON_VERSION: "3.12"
+  # The Node major production builds the frontend with (release.sh uses the
+  # box's own Node; docs/DEPLOY.md). Move both together.
+  NODE_VERSION: "24"
   # The install step puts its venv first on PATH, so the Makefile's overridable
   # tool paths resolve into it — `make lint` / `type-check` / `test-*` then run
   # the identical commands as local, without the `.venv/bin/` prefix.
@@ -85,13 +90,9 @@ jobs:
   # on an explicit `false`, a path the script cannot place runs the backend, a
   # change to the gate runs everything, and a diff that cannot be taken fails
   # this job, which skips every other and so promotes nothing.
-  #
-  # It runs on the light runner when there is one (deploy/install-ci-runner.sh,
-  # GHSCI_CI_RUNNER_LABEL): otherwise every run would queue twice for the shared
-  # pool, once for this and once for the jobs it gates. So does promote.
   changes:
     name: Which jobs the change reaches
-    runs-on: ${{ fromJSON(vars.CI_LIGHT_RUNNER_LABELS || vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
@@ -129,7 +130,7 @@ jobs:
           tree="$(git rev-parse 'HEAD^{tree}')"
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
           # The header goes in on stdin: printf is a builtin, so the token is
-          # never on a command line or on this shared box's disk.
+          # never on a command line or on the runner's disk.
           get() { printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" | curl -sSf --retry 2 -H @- "$@"; }
           verdict_for() {
             local api="https://api.github.com/repos/$REPO" heads runs art
@@ -178,11 +179,10 @@ jobs:
   # lint, type-check and the unit tier instead of after them. With uv, the second
   # install costs seconds.
   #
-  # Four jobs for the four runners. The report PDFs and the deploy-config checks
-  # take a minute each, so they ride in these two rather than queue for a runner
-  # of their own: six jobs on four runners left one run's last jobs waiting up to
-  # 15 minutes for a slot under load. Each job's main step runs whatever the
-  # steps before it did, so one red check never hides another's verdict.
+  # The report PDFs and the deploy-config checks take a minute each, so they
+  # ride in these two rather than pay a job's setup of their own. Each job's main
+  # step runs whatever the steps before it did, so one red check never hides
+  # another's verdict.
   #
   # python runs on every change, whatever it touches: its unit tier holds the
   # tests that read svelte/ (vocabulary, translations, the release layout), and
@@ -192,20 +192,15 @@ jobs:
     needs: changes
     # Always, unless main reuses a PR run's pass on the same tree.
     if: needs.changes.outputs.python != 'false'
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    # Tier 1-2 alone takes about twelve minutes when the box runs other jobs
-    # beside it; at 15 the job was cancelled with every test already green.
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
       # The Makefile leaves out the `pipeline` tests when this is set.
       SKIP_PIPELINE: ${{ needs.changes.outputs.pipeline != 'true' && '1' || '' }}
       VERAPDF_VERSION: "1.30.3"
       VERAPDF_SHA256: b512bf24945503a33fc10738ecffc1f2dccaaf8593a448e94ee9ac86a9559a59
-      # Tier 3's Postgres leg, and the unit tests that need a server backend,
-      # SKIP without it (tests/conftest.py). A repository variable, not a
-      # secret: a loopback address with no password in it — the runner user's
-      # ~/.pgpass holds the credential (docs/DEPLOY.md).
-      GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}
+      # The unit tests that need a server backend SKIP without a DSN
+      # (tests/conftest.py); with this set, a missing cluster fails the run.
       GHSCI_REQUIRE_POSTGRES: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -221,11 +216,13 @@ jobs:
       - name: Install the locked dependencies (fresh venv, empty HOME)
         uses: ./.github/actions/install-locked
 
+      - name: A Postgres cluster of the job's own
+        uses: ./.github/actions/postgres
+
       # gitleaks' default rules over the checked-out tree, less the identifiers
       # that look like keys (.gitleaks.toml). The binary is the official image's
       # layer, fetched from Docker Hub's registry API by its content digest and
-      # checked against it: no docker, no daemon (ADR 0010). Kept in the tool
-      # cache, so a runner downloads each version once. First, while the tree
+      # checked against it: no docker, no daemon. First, while the tree
       # is the checkout alone, before any test writes into it.
       - name: Install gitleaks
         env:
@@ -263,14 +260,13 @@ jobs:
 
       # The report PDFs against veraPDF, the reference validator for the two
       # standards they claim: PDF/UA-1 (accessible) and PDF/A-2a (archival). Java
-      # is the box's own, as Node is for the frontend; veraPDF is installed once
-      # per version into this runner's tool cache, checked against its hash. The
+      # is the runner image's; veraPDF is checked against its hash. The
       # installer's signature (veraPDF release key
       # 13DD102B4DD69354D12DE5A83184863278B17FE7) was verified when the hash was set.
-      - name: Use the host's Java
+      - name: Use the runner's Java
         run: |
           command -v java >/dev/null || {
-            echo "::error::no java on this runner's PATH — install a JRE system-wide on the box (docs/DEPLOY.md)"
+            echo "::error::no java on this runner's PATH"
             exit 1
           }
           java -version 2>&1 | head -1
@@ -299,8 +295,7 @@ jobs:
           "$DEST/verapdf" --version | head -1
           echo "VERAPDF=$DEST/verapdf" >> "$GITHUB_ENV"
 
-      # As a release installs them: pinned by sha256 in the script, kept in the
-      # tool cache so a runner downloads them once.
+      # As a release installs them: pinned by sha256 in the script.
       - name: Install the reports' CJK fonts
         env:
           DEST: ${{ runner.tool_cache }}/ghsci-report-fonts
@@ -313,14 +308,9 @@ jobs:
 
       # `make lint` ends in lock-check (uv.lock against pyproject); the install
       # above proves it resolves.
-      # Type-check is mypy --strict over src/ghsci AND src/ghsci_server. Its
-      # incremental cache lives in this runner's tool cache between runs (one job
-      # per runner at a time); mypy re-checks every module whose content hash
-      # changed, so the cache saves time and cannot skip a change.
+      # Type-check is mypy --strict over src/ghsci AND src/ghsci_server.
       - name: Lint, type-check, Tier 1-2
         if: ${{ !cancelled() }}
-        env:
-          MYPY_CACHE_DIR: ${{ runner.tool_cache }}/mypy
         run: make lint type-check test-decorator test-unit PYTEST_ARGS="--durations=30"
 
   contract:
@@ -328,16 +318,15 @@ jobs:
     needs: changes
     # Skipped only on an explicit `false`: a change to svelte/ or prose alone.
     if: needs.changes.outputs.backend != 'false'
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ubuntu-latest
     # With the `pipeline` tests, Tier 3 takes five to seven minutes and Tier 4 + 5
     # about fifteen. A hung test is ended and named after five (PYTEST_TIMEOUT), so
-    # this limit is only for what that cannot end, with room for a busy host: a job
-    # it cuts reports "cancelled" and no test.
+    # this limit is only for what that cannot end: a job it cuts reports
+    # "cancelled" and no test.
     timeout-minutes: 40
     env:
       SKIP_PIPELINE: ${{ needs.changes.outputs.pipeline != 'true' && '1' || '' }}
       # As in python: the Postgres leg fails the run without it.
-      GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}
       GHSCI_REQUIRE_POSTGRES: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -353,13 +342,17 @@ jobs:
       - name: Install the locked dependencies (fresh venv, empty HOME)
         uses: ./.github/actions/install-locked
 
+      # Tier 3's Postgres leg, and Tier 4 + 5's (RLS, statistics security, the
+      # migration ledger, the server-edition worker), which create databases and
+      # act as the restricted runtime roles.
+      - name: A Postgres cluster of the job's own
+        id: pg
+        uses: ./.github/actions/postgres
+
       # The deployment surface — where a mistake is an outage rather than a
-      # failed test. UNPRIVILEGED like every job here: the runner user has no sudo
-      # by design (CI executes whatever is on a branch), so nothing below may
-      # `sudo` or `apt-get`. Tools come from uv.lock or from what the box already
-      # has, and files are staged under the job's own temp dir rather than /etc.
-      # Secrets in the tree are python's: it runs on every change, this job does
-      # not.
+      # failed test. Tools come from uv.lock or the runner image, and files are
+      # staged under the job's own temp dir rather than /etc. Secrets in the tree
+      # are python's: it runs on every change, this job does not.
       - name: Parse every script
         run: |
           for f in deploy/*.sh deploy/systemd/*.sh; do
@@ -392,10 +385,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: make audit
 
-      # The self-hosted runner lives on the deployment box, so the nginx under
-      # test is the very binary that will serve this file — a better oracle than
-      # a fresh apt package. /usr/sbin is not on an unprivileged user's PATH,
-      # hence the explicit fallback. Not exported as `NGINX`: nginx reads that
+      # The runner image's nginx, Ubuntu's build as on the box; switch.sh tests
+      # the file again with the box's own binary before it installs it.
+      # /usr/sbin is not on an unprivileged user's PATH, hence the explicit
+      # fallback. Not exported as `NGINX`: nginx reads that
       # name itself (inherited listening sockets on binary upgrade) and logs an
       # [emerg] about it — harmless, but an emergency in a validation log is a
       # false alarm waiting for a reader.
@@ -406,7 +399,7 @@ jobs:
           elif [ -x /usr/sbin/nginx ]; then
             nginx=/usr/sbin/nginx
           else
-            echo "::error::nginx is not installed on this runner, and this job has no sudo to install it"
+            echo "::error::nginx is not installed on this runner"
             exit 1
           fi
           "$nginx" -v
@@ -490,40 +483,10 @@ jobs:
         run: make test-contract PYTEST_ARGS="--durations=30"
 
       # Tier 4 + 5 ran only nightly, so a change that broke them deployed first
-      # and went red the next morning. Their Postgres legs (RLS, statistics
-      # security, the migration ledger, the server-edition worker) create
-      # databases and act as the app role, which takes a superuser, and the
-      # shared CI database is on production's cluster, where the CI role must
-      # never hold those rights. So they get a cluster of the job's own, as in
-      # nightly.yml: no TCP, the socket in a directory only this user can enter.
-      - name: A Postgres cluster of the job's own
-        id: pg
-        if: ${{ !cancelled() }}
-        run: |
-          # The newest server installed, the one production runs (PG14 beside it
-          # serves another app).
-          bin=$(printf '%s\n' /usr/lib/postgresql/*/bin | sort -V | tail -1)
-          sock="$RUNNER_TEMP/pg-socket"
-          mkdir -m 700 "$sock"
-          "$bin/initdb" --pgdata "$RUNNER_TEMP/pg" --username postgres --encoding UTF8 \
-            --auth-local trust --auth-host reject >/dev/null
-          # Non-durable (PostgreSQL docs, "Non-Durable Settings"): the cluster is
-          # thrown away with the job, so a crash loses nothing worth flushing for.
-          "$bin/pg_ctl" --pgdata "$RUNNER_TEMP/pg" --log "$RUNNER_TEMP/pg.log" --wait start \
-            -o "-c listen_addresses='' -c unix_socket_directories=$sock -c fsync=off -c synchronous_commit=off -c full_page_writes=off"
-          "$bin/psql" -h "$sock" -U postgres -qc "CREATE DATABASE ghsci_test"
-          "$bin/psql" -h "$sock" -U postgres -d ghsci_test -qc "CREATE EXTENSION postgis"
-          "$bin/psql" -h "$sock" -U postgres -qc "CREATE ROLE ghsci_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
-          "$bin/psql" -h "$sock" -U postgres -qc "CREATE ROLE ghsci_maintenance LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
-          echo "PG_BIN=$bin" >> "$GITHUB_ENV"
-          echo "dsn=postgresql://postgres@/ghsci_test?host=$sock" >> "$GITHUB_OUTPUT"
-          echo "app_dsn=postgresql://ghsci_app@/ghsci_test?host=$sock" >> "$GITHUB_OUTPUT"
-          echo "maintenance_dsn=postgresql://ghsci_maintenance@/ghsci_test?host=$sock" >> "$GITHUB_OUTPUT"
-
+      # and went red the next morning.
       - name: Tier 4 + 5 (loader integration, apply smoke / E2E)
         if: ${{ !cancelled() }}
         env:
-          GHSCI_TEST_POSTGRES_DSN: ${{ steps.pg.outputs.dsn }}
           GHSCI_TEST_POSTGRES_APP_DSN: ${{ steps.pg.outputs.app_dsn }}
           GHSCI_REQUIRE_POSTGRES_APP_DSN: "1"
           GHSCI_TEST_POSTGRES_MAINTENANCE_DSN: ${{ steps.pg.outputs.maintenance_dsn }}
@@ -531,21 +494,16 @@ jobs:
         # The `slow` tests are nightly's (nightly.yml runs every one).
         run: make test-integration-e2e SKIP_SLOW=1 PYTEST_ARGS="--durations=30"
 
-      - name: Stop the job's Postgres
-        if: always() && env.PG_BIN != ''
-        run: '"$PG_BIN/pg_ctl" --pgdata "$RUNNER_TEMP/pg" --mode fast stop'
-
   # The frontend is two jobs that run side by side: the checks need no build, and
   # the build-and-journeys half needs no lint. Each browser suite takes a free port
   # of its own (Vitest's browser server and the journeys' static server both bind a
-  # fixed one by default), so suites from different runs on this host no longer
-  # queue behind one host-wide lock.
+  # fixed one by default).
   frontend-checks:
     name: Frontend — type-check, lint, unit tests
     needs: changes
     # Skipped only on an explicit `false`: nothing the web app reads changed.
     if: needs.changes.outputs.frontend != 'false'
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
       run:
@@ -555,19 +513,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # The host's own Node, deliberately not actions/setup-node. CI runs on the
-      # box that builds production (release.sh), so this is the very binary that
-      # ships the frontend: CI cannot test a different toolchain than production
-      # builds with, and upgrading Node is one package upgrade on the box. A pin
-      # file was tried and dropped in #449 because it blocked a deploy when the
-      # host moved majors; `lts/*` drifted from the host the other way.
-      - name: Use the host's Node
-        run: |
-          command -v node >/dev/null || {
-            echo "::error::no node on this runner's PATH — install Node system-wide on the box (docs/DEPLOY.md)"
-            exit 1
-          }
-          echo "node $(node --version) at $(command -v node), npm $(npm --version)"
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Install dependencies
         run: npm ci
@@ -583,13 +532,10 @@ jobs:
         run: npm audit signatures
 
       # vitest runs in BROWSER mode (@vitest/browser-playwright) — the Chromium
-      # browser must be present or `vitest run` fails to launch. Browser binaries
-      # only: the self-hosted runner user has no sudo (docs/DEPLOY.md), so
-      # Chromium's SYSTEM libraries are a one-time host step — `npx playwright
-      # install-deps chromium` as root — and `--with-deps` here would just fail
-      # on the sudo prompt.
+      # browser and its system libraries must be present or `vitest run` fails
+      # to launch.
       - name: Install Playwright Chromium
-        run: npx playwright install chromium
+        run: npx playwright install --with-deps chromium
 
       - name: Type-check (svelte-check)
         run: npm run check
@@ -606,10 +552,9 @@ jobs:
     name: Frontend — production build, journeys, bundle budgets
     needs: changes
     if: needs.changes.outputs.frontend != 'false'
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ubuntu-latest
     # A pull request builds twice (its head, then its merge base for the bundle
-    # comparison) and takes 12-15 minutes on the shared runner; 15 left no room
-    # when the other jobs ran beside it.
+    # comparison).
     timeout-minutes: 25
     defaults:
       run:
@@ -622,20 +567,16 @@ jobs:
           # No step pushes, and an artifact must never carry the token.
           persist-credentials: false
 
-      # The host's own Node, as in frontend-checks.
-      - name: Use the host's Node
-        run: |
-          command -v node >/dev/null || {
-            echo "::error::no node on this runner's PATH — install Node system-wide on the box (docs/DEPLOY.md)"
-            exit 1
-          }
-          echo "node $(node --version) at $(command -v node), npm $(npm --version)"
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Install dependencies
         run: npm ci
 
       - name: Install Playwright Chromium
-        run: npx playwright install chromium
+        run: npx playwright install --with-deps chromium
 
       # Builds the app and serves `build/` the way nginx does, so the journeys
       # run on the artifact that ships, and the checks below inspect that build.
@@ -702,7 +643,7 @@ jobs:
 
       # The growth gate — no pull request grows a route's initial graph by more
       # than 15 KiB Brotli without an approval (26_FRONTEND_PERFORMANCE.md) —
-      # needs the base built on the same runner and toolchain. Pull requests
+      # needs the base built on the same machine and toolchain. Pull requests
       # only: that is where growth is introduced and reviewed, and keeping the
       # base build off the push to main keeps it off the merge-to-deploy path.
       # HEAD^1 is the base branch tip for a pull request's merge commit. `prune`
@@ -741,7 +682,7 @@ jobs:
     name: Record what passed on this tree
     needs: [changes, python, contract, frontend-checks, frontend-build]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.result == 'success' }}
-    runs-on: ${{ fromJSON(vars.CI_LIGHT_RUNNER_LABELS || vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Write the verdict
@@ -785,12 +726,9 @@ jobs:
   # back. Pushes made with GITHUB_TOKEN start no workflow runs, and ci.yml runs
   # on main only anyway.
   #
-  # The token that can write is never left on disk. The runners are self-hosted
-  # and keep their workspace between jobs, so a persisted credential would sit in
-  # .git/config for the next job, from any branch, to read. Only the push step
-  # gets it, through git's environment config (GIT_CONFIG_*): never written to
-  # .git/config, and never on a command line, where any user of this shared box
-  # could read it in /proc. And the box deploys only signed commits
+  # The token that can write is never left on disk: only the push step gets it,
+  # through git's environment config (GIT_CONFIG_*), never written to .git/config
+  # and never on a command line. And the box deploys only signed commits
   # (deploy.sh, verify_signature), so even this token cannot ship code on its own.
   #
   # A skipped job is not a failed one, and without a status function a job that
@@ -809,7 +747,7 @@ jobs:
       && (needs.contract.result == 'success' || needs.changes.outputs.backend == 'false')
       && (needs.frontend-checks.result == 'success' || needs.changes.outputs.frontend == 'false')
       && (needs.frontend-build.result == 'success' || needs.changes.outputs.frontend == 'false')
-    runs-on: ${{ fromJSON(vars.CI_LIGHT_RUNNER_LABELS || vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write # to fast-forward the production branch; nothing else

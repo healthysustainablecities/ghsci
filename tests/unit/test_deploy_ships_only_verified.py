@@ -113,8 +113,9 @@ def test_the_python_jobs_run_the_whole_former_release_gate() -> None:
     makefile = (_ROOT / "Makefile").read_text()
     assert "test-fast: test-decorator test-unit test-contract" in makefile
     for job in (python, contract):
-        # Without the DSN the Postgres legs SKIP, and the server edition ships untested.
-        assert "GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}" in job
+        # Without a cluster the Postgres legs SKIP, and the server edition ships
+        # untested...
+        assert "uses: ./.github/actions/postgres" in job
         # ...so a run without one fails instead (tests/_support/backends.py).
         assert 'GHSCI_REQUIRE_POSTGRES: "1"' in job
 
@@ -123,17 +124,14 @@ def test_tiers_4_and_5_gate_every_push() -> None:
     """Loader integration and the apply smoke ran only nightly, so a change that
     broke them deployed first and went red the next morning. They run in the
     contract job, whose verdict promote waits for, against a Postgres cluster
-    of the job's own: they create databases and act as the app role, rights the
-    CI role must never hold on production's shared cluster."""
+    of the job's own, with the restricted runtime roles they act as."""
     contract = _job("ci.yml", "contract")
     assert "make test-integration-e2e" in contract
-    assert '"$bin/initdb"' in contract
-    assert "GHSCI_TEST_POSTGRES_DSN: ${{ steps.pg.outputs.dsn }}" in contract
-    assert 'pg_ctl" --pgdata "$RUNNER_TEMP/pg" --mode fast stop' in contract
-    # The shared cluster's DSN stays the job's for Tier 3.
-    assert "GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}" in contract
+    assert "uses: ./.github/actions/postgres" in contract
+    assert "GHSCI_TEST_POSTGRES_APP_DSN: ${{ steps.pg.outputs.app_dsn }}" in contract
     nightly = _job("nightly.yml", "e2e")
     assert 'GHSCI_REQUIRE_POSTGRES: "1"' in nightly
+    assert "uses: ./.github/actions/postgres" in nightly
 
 
 @pytest.mark.parametrize(
@@ -162,26 +160,14 @@ def test_every_gate_tier_has_a_per_test_timeout(target: str) -> None:
     assert "--timeout-method=thread" in setting.group(1)
 
 
-def test_no_workflow_runs_docker() -> None:
-    """ADR 0010: the runners share the production host, and the docker group is
-    root on it. The image is built rootless (container.yml), never by docker or
-    a service container."""
-    for workflow in _WORKFLOWS.glob("*.yml"):
-        body = workflow.read_text()
-        assert not re.search(r"^\s*(?:run:\s*)?docker\s", body, re.M), workflow.name
-        assert "\n    services:" not in body, workflow.name
-
-
-def test_the_image_is_built_and_run_rootless_when_the_host_allows_it() -> None:
+def test_the_image_is_built_and_smoke_run() -> None:
     """The optional image is not what production runs, so it does not gate
-    promote; it is built and smoke-run once the host has rootless podman, a
-    one-time root step (docs/DEPLOY.md) the variable records."""
+    promote; it is still built and smoke-run on every change to its inputs."""
     body = (_WORKFLOWS / "container.yml").read_text()
     job = _job("container.yml", "image")
-    assert "if: vars.GHSCI_CI_PODMAN == '1'" in job
+    assert "\n    if:" not in job
     assert "podman build" in job
     assert "/api/v1/health" in job
-    assert "podman rmi" in job
     assert "persist-credentials: false" in job
     for path in ("Dockerfile", "uv.lock", "svelte/package-lock.json"):
         assert f'"{path}"' in body, path
@@ -227,11 +213,15 @@ def test_a_main_run_in_progress_is_never_cancelled() -> None:
     )
 
 
-def test_no_workflow_runs_on_the_production_host() -> None:
-    """ADR 0013: production pulls; nothing on GitHub may reach it. The old
-    deploy runner's label must not come back in any workflow."""
+def test_every_job_runs_on_a_github_hosted_runner() -> None:
+    """ADR 0029: in a public repository a fork's pull request runs on whatever
+    machine the runner lives on, so no job may name a self-hosted runner, or a
+    variable that could point at one. ADR 0013: nothing on GitHub reaches the
+    production box."""
     for workflow in _WORKFLOWS.glob("*.yml"):
-        assert "[self-hosted, ghsci]" not in workflow.read_text(), workflow.name
+        jobs = yaml.safe_load(workflow.read_text())["jobs"]
+        for name, job in jobs.items():
+            assert job["runs-on"] == "ubuntu-latest", f"{workflow.name}: {name}"
 
 
 def test_promote_moves_production_only_forward_after_every_gate() -> None:
@@ -310,8 +300,11 @@ def test_indicator_certification_runs_when_its_execution_path_changes() -> None:
         ' || \'["duckdb", "postgres"]\''
     ) in job
     assert "if: github.event_name != 'pull_request'\n" in job  # scaling: nightly
-    # Only the postgres cell queues on the shared schema's lock.
-    assert job.count('if [ "$GHSCI_BENCH_BACKEND" = postgres ]; then') == 2
+    # Only the postgres cell starts a cluster.
+    assert (
+        "if: matrix.backend == 'postgres'\n        uses: ./.github/actions/postgres"
+        in job
+    )
     assert "indicator-cert" not in _job("ci.yml", "python")
     ops = (_WORKFLOWS / "ops-status.yml").read_text()
     assert "Indicator certification]" in ops and '"indicator-cert.yml"]' in ops

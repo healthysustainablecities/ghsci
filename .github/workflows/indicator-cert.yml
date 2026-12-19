@@ -5,8 +5,8 @@ name: Indicator certification
 # recomputed SQL aggregate, in every trial, so one trial is enough. A wrong
 # answer fails here however busy the runner is.
 #
-# Two cadences, because it was a fifth of everything the four shared runners
-# did (~1,080 runner-minutes on a busy day) and failed in none of ~280 runs:
+# Two cadences, because it was a fifth of all CI time (~1,080 runner-minutes on
+# a busy day) and failed in none of ~280 runs:
 #
 # - Pull requests that change what it certifies: the embedded edition only
 #   (~2.5 minutes). The indicator math is the same in both editions, so a
@@ -22,8 +22,8 @@ name: Indicator certification
 #   bugs in the server edition also fail Tier 3's Postgres legs on every
 #   backend change (ci.yml, contract).
 #
-# Timing is not judged automatically anywhere: a ratio taken on a box shared with
-# production and the other runners measures them, not the code. It is measured
+# Timing is not judged automatically anywhere: a ratio taken on a shared or
+# virtual machine measures the machine, not the code. It is measured
 # deliberately when a change means to move it — `make
 # test-perf-certify-compare`, docs/architecture/BENCHMARKS.md.
 
@@ -44,10 +44,10 @@ on:
       - "src/ghsci_server/**"
       - "tests/perf/**"
       - ".github/actions/install-locked/**"
+      - ".github/actions/postgres/**"
       - ".github/workflows/indicator-cert.yml"
   schedule:
-    # 03:30 UTC, when nobody is pushing: its two jobs and nightly.yml's two fit
-    # the four runners.
+    # 03:30 UTC, when nobody is pushing.
     - cron: "30 3 * * *"
   workflow_dispatch:
 
@@ -66,16 +66,13 @@ env:
 jobs:
   indicator-cert:
     name: Indicator certification (${{ matrix.backend }})
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         backend: ${{ fromJSON(github.event_name == 'pull_request' && '["duckdb"]' || '["duckdb", "postgres"]') }}
     env:
-      # Explicitly EMPTY on the duckdb cell, which tests/conftest.py treats as
-      # "skip the Postgres legs" rather than probing for a local cluster.
-      GHSCI_TEST_POSTGRES_DSN: ${{ matrix.backend == 'postgres' && vars.GHSCI_CI_POSTGRES_DSN || '' }}
       GHSCI_BENCH_BACKEND: ${{ matrix.backend }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -90,16 +87,14 @@ jobs:
       - name: Install the locked dependencies (fresh venv, empty HOME)
         uses: ./.github/actions/install-locked
 
-      # The postgres fixture is a schema with a FIXED name in the shared CI
-      # database, so two runs certifying it at once would seed over each other:
-      # one host-wide lock, taken by both steps that touch it. Only the postgres
-      # cell takes it — the duckdb fixture is a file in the job's own workspace,
-      # and a duckdb job queued on the lock held a runner doing nothing.
+      # The postgres cell only: without GHSCI_TEST_POSTGRES_DSN the duckdb cell
+      # skips the Postgres legs.
+      - name: A Postgres cluster of the job's own
+        if: matrix.backend == 'postgres'
+        uses: ./.github/actions/postgres
+
       - name: Certify (both relational classes)
         run: |
-          if [ "$GHSCI_BENCH_BACKEND" = postgres ]; then
-            exec 9>/tmp/ghsci-indicator-cert.lock && flock 9
-          fi
           make test-perf-certify CERT_BACKEND="$GHSCI_BENCH_BACKEND" \
             CERT_SCALE=melbourne CERT_TRIALS=1 CERT_SLUG=local_walkability \
             CERT_OUTPUT="reports/certification/$GHSCI_BENCH_BACKEND-mean.json"
@@ -109,9 +104,6 @@ jobs:
 
       - name: Whole indicator pipeline correctness and reuse smoke
         run: |
-          if [ "$GHSCI_BENCH_BACKEND" = postgres ]; then
-            exec 9>/tmp/ghsci-indicator-cert.lock && flock 9
-          fi
           python -m pytest -q tests/perf/test_indicator_pipeline.py \
             --benchmark-json="reports/certification/pipeline-$GHSCI_BENCH_BACKEND.json"
 

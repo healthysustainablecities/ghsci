@@ -38,7 +38,7 @@ concurrency:
 jobs:
   status:
     name: Open or close ops alerts
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: read # workflow runs and their conclusions

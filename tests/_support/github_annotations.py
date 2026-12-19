@@ -1,7 +1,6 @@
 """Failing tests as GitHub Actions annotations.
 
-CI runs on the deploy box's self-hosted runners, and a job's log is only one
-click away in the browser: the checks tab and the API say no more than "Process
+A job's log is only one click away in the browser: the checks tab and the API say no more than "Process
 completed with exit code 2". Under GitHub Actions, each failed test is therefore
 also written as an ``::error`` workflow command, so the run's annotations name
 it, with the tail of its report. Outside Actions nothing is written.

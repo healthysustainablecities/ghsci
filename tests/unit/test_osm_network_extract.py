@@ -69,17 +69,19 @@ class _OverpassJsonCollector(osmium.SimpleHandler):
 @pytest.mark.unit
 def test_read_metadata_and_coverage() -> None:
     path = (
-        Path(__file__).parents[2] / "src/ghsci/loaders/data/las_palmas_osm_20230221.pbf"
+        Path(__file__).parents[2]
+        / "src/ghsci/loaders/data/las_palmas_2025_osm_20260728.pbf"
     )
     metadata = read_pbf_metadata(path)
-    assert metadata.replication_timestamp == "2023-02-21T03:31:14Z"
+    assert metadata.replication_timestamp == "2026-07-28T20:21:00Z"
     validate_pbf_coverage(metadata, (-15.5, 28.02, -15.4, 28.18))
 
 
 @pytest.mark.unit
 def test_coverage_fails_closed() -> None:
     path = (
-        Path(__file__).parents[2] / "src/ghsci/loaders/data/las_palmas_osm_20230221.pbf"
+        Path(__file__).parents[2]
+        / "src/ghsci/loaders/data/las_palmas_2025_osm_20260728.pbf"
     )
     metadata = read_pbf_metadata(path)
     with pytest.raises(NetworkExtractionError) as exc:

@@ -61,7 +61,8 @@ from tests.unit.test_osm_network_extract import _write_pbf
 
 _FIXTURES = Path(__file__).parent / "fixtures" / "legacy_network"
 _BUNDLED_PBF = (
-    Path(__file__).parents[2] / "src/ghsci/loaders/data/las_palmas_osm_20230221.pbf"
+    Path(__file__).parents[2]
+    / "src/ghsci/loaders/data/las_palmas_2025_osm_20260728.pbf"
 )
 _REGENERATE = os.environ.get("GHSCI_REGENERATE_PARITY") == "1"
 _CRS = "EPSG:32631"  # the UTM zone of the synthetic networks near (0.1 E, 0.1 N)
@@ -534,7 +535,7 @@ def test_the_fold_reads_an_unsorted_pbf_as_an_error_not_a_different_network(
 
 
 # ---------------------------------------------------------------------------
-# The real Las Palmas data, from the bundled 2023 extract
+# The real Las Palmas data, from the bundled 2025 extract
 # ---------------------------------------------------------------------------
 
 _GOLDEN_REGION = sg.box(-15.428, 28.105, -15.418, 28.114)
@@ -594,7 +595,7 @@ def _canonical(
 @pytest.mark.unit
 def test_the_bundled_extract_builds_the_network_it_always_has(tmp_path: Path) -> None:
     """A golden master of the whole build on real data (a 1 km square of Las Palmas in
-    the 2023 extract bundled with ghsci). It pins what a columnar port must reproduce
+    the 2025 extract bundled with ghsci). It pins what a columnar port must reproduce
     without OSMnx: the same ids and keys, the same ends in the same order, the same
     direction of every edge. Regenerate on purpose with GHSCI_REGENERATE_PARITY=1.
 
@@ -609,7 +610,7 @@ def test_the_bundled_extract_builds_the_network_it_always_has(tmp_path: Path) ->
     ):
         report, nodes, edges, *_ = _build_bundled(tmp_path)
     actual = _canonical(report, nodes, edges)
-    golden_path = _FIXTURES / "las_palmas_2023_fold_golden.json"
+    golden_path = _FIXTURES / "las_palmas_2025_fold_golden.json"
     if _REGENERATE:
         golden_path.write_text(json.dumps(actual, separators=(",", ":")) + "\n")
     golden = json.loads(golden_path.read_text())
