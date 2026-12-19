@@ -563,21 +563,6 @@ jobs:
         # The `slow` tests are nightly's (nightly.yml runs every one).
         run: make test-integration-e2e SKIP_SLOW=1 PYTEST_ARGS="--durations=30"
 
-      # TEMP (revert before merge): replay the file set that made /health hang.
-      - name: TEMP replay the hanging shard
-        if: ${{ !cancelled() && matrix.tier == '4+5' && matrix.shard == '2/4' }}
-        env:
-          GHSCI_TEST_POSTGRES_APP_DSN: ${{ steps.pg.outputs.app_dsn }}
-          GHSCI_REQUIRE_POSTGRES_APP_DSN: "1"
-          GHSCI_TEST_POSTGRES_MAINTENANCE_DSN: ${{ steps.pg.outputs.maintenance_dsn }}
-          GHSCI_REQUIRE_POSTGRES_MAINTENANCE_DSN: "1"
-        run: |
-          rc=0
-          for i in 1 2 3; do
-            python -m pytest -q -n auto --dist=worksteal -p no:benchmark --timeout=300 --timeout-method=thread -m "(e2e or integration) and not network and not slow" tests/integration/test_raster_publication.py tests/integration/test_legacy_export.py tests/integration/test_resolver_uses_raster_grid_chain.py tests/integration/test_missing_grid_layers_make_a_run.py tests/e2e/test_personal_access_tokens.py tests/integration/test_postgres_runtime_roles.py tests/e2e/test_admin_approvals.py tests/integration/test_early_cutoff.py tests/e2e/test_uploads.py tests/e2e/test_incidents_endpoints.py tests/integration/test_grid_layer_kill.py tests/integration/test_account_deletion.py tests/e2e/test_indicator_run_endpoint.py tests/integration/test_uploads_isolation.py tests/integration/test_postgres_project_lifecycle.py tests/e2e/test_project_draft_endpoints.py tests/integration/test_auth_backup_restore.py tests/e2e/test_layers_during_data_preparation.py tests/integration/test_postgres_migration_ledger.py tests/e2e/test_project_cards.py tests/e2e/test_admin_paging.py tests/integration/test_reuse_key_worker.py tests/integration/test_loader_reuse_source_switch.py tests/e2e/test_project_duplicate.py tests/integration/test_reset_preserves_identity.py tests/integration/test_project_anchor_entry_points.py tests/integration/test_pmtiles_materialization.py tests/e2e/test_watchdog_script.py tests/e2e/test_audit_log_hygiene.py tests/integration/test_project_lifecycle_rasters.py tests/integration/test_legacy_runs.py tests/e2e/test_uploads_sandbox.py tests/e2e/test_gtfs_link_keys_at_startup.py tests/e2e/test_apply_creates_snapshot.py tests/integration/test_snapshot_parity.py tests/integration/test_postgres_write_readback_plans.py tests/integration/test_postgres_gtfs_secret_scrub.py tests/e2e/test_totp_binding_at_startup.py tests/e2e/test_real_uvicorn.py tests/e2e/test_launch_incident.py || rc=1
-          done
-          exit $rc
-
   # The frontend is two jobs that run side by side: the checks need no build, and
   # the build-and-journeys half needs no lint. Each browser suite takes a free port
   # of its own (Vitest's browser server and the journeys' static server both bind a
