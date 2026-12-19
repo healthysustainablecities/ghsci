@@ -28,6 +28,21 @@
 	} = $props();
 </script>
 
+<!-- Each topic and how many metrics it offers: plain compact rows, like the
+	 list they turn into, with nothing to open. -->
+{#snippet topicRows(label: string, dim: boolean)}
+	<ul class={['space-y-0.5', dim && 'opacity-60']} aria-label={label}>
+		{#each workspace.upcomingTopics as topic (topic.topic)}
+			{@const Icon = topicIcon(topic.topic)}
+			<li class="flex items-center gap-2 px-2 py-1.5 text-sm">
+				<Icon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+				<span class="min-w-0 flex-1 truncate">{topic.label}</span>
+				<span class="text-muted-foreground text-xs tabular-nums">{topic.count}</span>
+			</li>
+		{/each}
+	</ul>
+{/snippet}
+
 <div class="min-w-0 space-y-3" data-testid="indicators-panel" data-tour={TOUR_ANCHORS.indicator}>
 	{#if workspace.indicatorProgress}
 		<!-- No tally here: the run-status chip counts the steps. -->
@@ -38,18 +53,7 @@
 			</div>
 			<p class="text-muted-foreground text-2xs">These open on the map when all are computed.</p>
 		</div>
-		<ul class="space-y-2" aria-label="Indicators being computed">
-			{#each workspace.upcomingTopics as topic (topic.topic)}
-				{@const Icon = topicIcon(topic.topic)}
-				<li
-					class="bg-card text-card-foreground flex items-center gap-3 rounded-xl border px-4 py-3 shadow-sm"
-				>
-					<Icon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-					<span class="min-w-0 leading-snug font-semibold">{topic.label}</span>
-					<span class="text-muted-foreground ml-auto text-xs tabular-nums">{topic.count}</span>
-				</li>
-			{/each}
-		</ul>
+		{@render topicRows('Indicators being computed', false)}
 	{:else if !workspace.metrics.length && workspace.pendingPhases.includes('indicator_computation')}
 		<!-- A run that will compute them, still preparing the data they read. -->
 		<div class="space-y-1">
@@ -63,16 +67,7 @@
 		<!-- Nothing published and nothing computing (never run, setup incomplete):
 			 the catalog, greyed, so the reader sees what a run would give them. -->
 		<p class="text-muted-foreground text-2xs">{msg.analysis_preview_hint()}</p>
-		<ul class="space-y-2 opacity-60" aria-label={msg.analysis_preview_label()}>
-			{#each workspace.upcomingTopics as topic (topic.topic)}
-				{@const Icon = topicIcon(topic.topic)}
-				<li class="flex items-center gap-3 rounded-xl border px-4 py-3">
-					<Icon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-					<span class="min-w-0 leading-snug font-semibold">{topic.label}</span>
-					<span class="text-muted-foreground ml-auto text-xs tabular-nums">{topic.count}</span>
-				</li>
-			{/each}
-		</ul>
+		{@render topicRows(msg.analysis_preview_label(), true)}
 	{:else}
 		<IndicatorList {workspace} {marks} {muted} />
 	{/if}
