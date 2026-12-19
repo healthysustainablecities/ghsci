@@ -108,7 +108,8 @@ def test_the_supply_chain_is_checked_before_promote() -> None:
 def test_the_python_jobs_run_the_whole_former_release_gate() -> None:
     """`test-fast` split across two jobs side by side, with nothing dropped."""
     python, contract = _job("ci.yml", "python"), _job("ci.yml", "contract")
-    assert "make lint type-check test-decorator test-unit" in python
+    assert "run: make lint type-check\n" in python
+    assert "run: make test-decorator test-unit" in python
     assert "make test-contract" in contract
     makefile = (_ROOT / "Makefile").read_text()
     assert "test-fast: test-decorator test-unit test-contract" in makefile
