@@ -168,7 +168,8 @@ pull_deploy() {
   chmod 0710 "$pull_root"
   chmod 0750 "$work"
   # The candidate's own deploy scripts, extracted by root from the commit itself:
-  # root runs nothing a less privileged user could have edited.
+  # root runs nothing a less privileged user could have edited. The release the
+  # service user builds is chowned to root below, before root runs anything in it.
   mkdir "$work/builder"
   git -C "$repo" archive "$target" deploy | tar -x -C "$work/builder"
 
@@ -199,6 +200,15 @@ pull_deploy() {
   else
     echo "==> Reusing release $id, already built from $target"
   fi
+  # Root owns what root runs. The service user built the release and the API runs
+  # as that user, so left as built, code execution in the API could edit the
+  # venv, units and deploy scripts that switch.sh runs and installs as root. The
+  # group keeps read and execute. Every release, since a rollback switches to an
+  # older one; `releases/` itself stays the service user's, for the next build.
+  local release
+  for release in "$APP_DIR"/releases/*/; do
+    chown -R "root:$service_user" "$release"
+  done
 
   # The candidate's own linter, extracted by root with the rest of its deploy
   # scripts, reads the manifest release.sh wrote and the serving release's. A
