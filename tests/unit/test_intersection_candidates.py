@@ -269,10 +269,10 @@ def test_the_region_count_follows_the_methodologys_rule(tmp_path: Path) -> None:
 
 
 def test_the_two_rules_on_a_square_of_las_palmas() -> None:
-    """A 1 km square of the bundled 2023 extract, built the legacy way. Of its 385
-    nodes the recount changes the street count of 74 (the stored one was made on
+    """A 1 km square of the bundled 2025 extract, built the legacy way. Of its 407
+    nodes the recount changes the street count of 79 (the stored one was made on
     the guarded graph, before the fold, the prune and the cut at the region's
-    edge), and it takes the consolidated intersections from 173 to 170."""
+    edge), and it takes the consolidated intersections from 176 to 173."""
     with tempfile.TemporaryDirectory() as work:
         _report, nodes, edges, *_ = _build_bundled(Path(work))
     tables = SimpleNamespace(
@@ -283,8 +283,8 @@ def test_the_two_rules_on_a_square_of_las_palmas() -> None:
     )
     stored = tables.nodes["street_count"].to_numpy()
     recounted = _candidate_degrees(tables, RECOUNTED).to_numpy()
-    assert len(stored) == 385
-    assert int(np.count_nonzero(stored != recounted)) == 74
+    assert len(stored) == 407
+    assert int(np.count_nonzero(stored != recounted)) == 79
 
     def points(rule: str, tolerance: float | None) -> int:
         return len(
@@ -297,5 +297,5 @@ def test_the_two_rules_on_a_square_of_las_palmas() -> None:
             )
         )
 
-    assert (points(STORED, 12.0), points(RECOUNTED, 12.0)) == (173, 170)
-    assert (points(STORED, None), points(RECOUNTED, None)) == (346, 292)
+    assert (points(STORED, 12.0), points(RECOUNTED, 12.0)) == (176, 173)
+    assert (points(STORED, None), points(RECOUNTED, None)) == (367, 308)
