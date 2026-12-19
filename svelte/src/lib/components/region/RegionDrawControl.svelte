@@ -9,17 +9,23 @@
 	let {
 		map,
 		bufferM = DEFAULT_REGION_BUFFER_M,
+		drawing = $bindable(false),
 		ondrawn
 	}: {
 		map?: MlMap;
 		/** Carried onto whatever is drawn, so drawing never silently resets it. */
 		bufferM?: number;
+		/** Whether a draw tool is armed, for the map to turn its View switch off. */
+		drawing?: boolean;
 		ondrawn: (region: RegionInput) => void;
 	} = $props();
 
 	type Mode = 'rectangle' | 'polygon';
 
 	let mode = $state<Mode | null>(null);
+	$effect(() => {
+		drawing = mode !== null;
+	});
 	let announcement = $state('');
 	// Bumped when the basemap style is torn down and rebuilt (a theme flip), which
 	// takes every hand-added source and layer with it — terra-draw's included. The

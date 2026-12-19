@@ -58,6 +58,8 @@
 	// The draw tool attaches to the live map, which exists only in here: a
 	// deferred component passes props down, not bindings back up.
 	let map = $state<MlMap | undefined>();
+	// A tool is armed: the map stays flat, which is where it draws true.
+	let drawing = $state(false);
 	const fitOptions = $derived({ padding: fit.padding ?? 40, maxZoom: fit.maxZoom ?? 12 });
 </script>
 
@@ -78,6 +80,7 @@
 		{interactive}
 		{attributionPosition}
 		showFitControl={!!draw}
+		viewControl={!drawing}
 	>
 		<AoiGeometry {regionGeometry} {bufferGeometry} />
 		{#if areas}
@@ -98,6 +101,6 @@
 		{/if}
 	</BaseMap>
 	{#if draw}
-		<RegionDrawControl {map} bufferM={draw.bufferM} ondrawn={draw.ondrawn} />
+		<RegionDrawControl {map} bind:drawing bufferM={draw.bufferM} ondrawn={draw.ondrawn} />
 	{/if}
 </div>
