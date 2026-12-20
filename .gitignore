@@ -153,3 +153,4 @@ bench/results/
 
 # Stray root-level SvelteKit output (the real one lives under svelte/).
 /.svelte-kit/
+.shard-times/

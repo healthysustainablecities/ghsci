@@ -8,9 +8,10 @@ name: CI
 #
 # - Every push and PR: changes (scripts/ci_changes.py) reads which files differ,
 #   then, in parallel, the jobs those files can reach:
-#     python           ALWAYS (on main: unless reused, below), two runners: Tier 1+2
-#                      in two shards; on the first, make lint type-check test-validation, the report
-#                      PDFs against veraPDF (PDF/UA-1, PDF/A-2a) and secrets in the tree
+#     python           ALWAYS (on main: unless reused, below), three runners: Tier 1+2
+#                      in two shards, and one for make lint type-check test-validation,
+#                      the report PDFs against veraPDF (PDF/UA-1, PDF/A-2a) and secrets
+#                      in the tree
 #     contract         backend changed, six runners: Tier 3 contracts, DuckDB AND
 #                      Postgres, in two shards, the first with deploy config (shell
 #                      scripts, workflows, nginx config, systemd units); Tier 4 + 5
@@ -197,14 +198,18 @@ jobs:
     runs-on: ubuntu-latest
     # Tier 1-2 in two shards (GHSCI_TEST_SHARD, tests/conftest.py): some 5,700
     # tests took five and a half minutes on one runner. The checks that run once
-    # (secrets, report PDFs, lint, type-check) ride on the first.
+    # (secrets, report PDFs, lint, type-check) are a third part of their own, so
+    # neither shard waits on them.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - part: secrets, report PDFs, lint, type-check, Tier 1-2 shard 1 of 2
-            shard: 1/2
+          - part: secrets, report PDFs, lint, type-check
+            shard: ""
             once: true
+          - part: Tier 1-2, shard 1 of 2
+            shard: 1/2
+            once: false
           - part: Tier 1-2, shard 2 of 2
             shard: 2/2
             once: false
@@ -215,8 +220,9 @@ jobs:
       VERAPDF_VERSION: "1.30.3"
       VERAPDF_SHA256: b512bf24945503a33fc10738ecffc1f2dccaaf8593a448e94ee9ac86a9559a59
       # The unit tests that need a server backend SKIP without a DSN
-      # (tests/conftest.py); with this set, a missing cluster fails the run.
-      GHSCI_REQUIRE_POSTGRES: "1"
+      # (tests/conftest.py); with this set, a missing cluster fails the run. Not
+      # on the static part, which starts no cluster and runs no backend tests.
+      GHSCI_REQUIRE_POSTGRES: ${{ matrix.shard && '1' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -232,6 +238,7 @@ jobs:
         uses: ./.github/actions/install-locked
 
       - name: A Postgres cluster of the job's own
+        if: matrix.shard
         uses: ./.github/actions/postgres
 
       # gitleaks' default rules over the checked-out tree, less the identifiers
@@ -335,10 +342,21 @@ jobs:
         run: make lint type-check test-validation
 
       - name: Tier 1-2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard }}
         env:
           GHSCI_TEST_SHARD: ${{ matrix.shard }}
+          GHSCI_SHARD_TIMES: ${{ runner.temp }}/shard-times.jsonl
         run: make test-decorator test-unit PYTEST_ARGS="--durations=30"
+
+      # Each file's seconds, for `make shard-weights` (tests/conftest.py).
+      - name: Upload the shard times
+        if: ${{ !cancelled() && matrix.shard }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shard-times-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/shard-times.jsonl
+          if-no-files-found: ignore
+          retention-days: 30
 
   contract:
     name: Python — ${{ matrix.part }}
@@ -548,6 +566,7 @@ jobs:
         if: ${{ !cancelled() && matrix.tier == '3' }}
         env:
           GHSCI_TEST_SHARD: ${{ matrix.shard }}
+          GHSCI_SHARD_TIMES: ${{ runner.temp }}/shard-times.jsonl
         run: make test-contract PYTEST_ARGS="--durations=30"
 
       # Tier 4 + 5 ran only nightly, so a change that broke them deployed first
@@ -556,12 +575,23 @@ jobs:
         if: ${{ !cancelled() && matrix.tier == '4+5' }}
         env:
           GHSCI_TEST_SHARD: ${{ matrix.shard }}
+          GHSCI_SHARD_TIMES: ${{ runner.temp }}/shard-times.jsonl
           GHSCI_TEST_POSTGRES_APP_DSN: ${{ steps.pg.outputs.app_dsn }}
           GHSCI_REQUIRE_POSTGRES_APP_DSN: "1"
           GHSCI_TEST_POSTGRES_MAINTENANCE_DSN: ${{ steps.pg.outputs.maintenance_dsn }}
           GHSCI_REQUIRE_POSTGRES_MAINTENANCE_DSN: "1"
         # The `slow` tests are nightly's (nightly.yml runs every one).
         run: make test-integration-e2e SKIP_SLOW=1 PYTEST_ARGS="--durations=30"
+
+      # Each file's seconds, for `make shard-weights` (tests/conftest.py).
+      - name: Upload the shard times
+        if: ${{ !cancelled() && matrix.shard }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shard-times-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/shard-times.jsonl
+          if-no-files-found: ignore
+          retention-days: 30
 
   # The frontend is two jobs that run side by side: the checks need no build, and
   # the build-and-journeys half needs no lint. Each browser suite takes a free port

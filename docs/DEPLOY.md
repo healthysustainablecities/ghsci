@@ -363,7 +363,11 @@ cluster from `.github/actions/postgres` (the major production runs). `nginx`,
 `systemd-analyze`, `java` and `podman` come from the runner image.
 
 Each Python tier runs in shards on runners side by side (`GHSCI_TEST_SHARD`,
-`tests/conftest.py`): Tier 1-2 in two, Tier 3 in two, Tier 4 + 5 in four.
+`tests/conftest.py`): Tier 1-2 in two, Tier 3 in two, Tier 4 + 5 in four. Whole
+files are split by their seconds in `tests/shard_weights.json`, which every
+sharded job measures and uploads (`shard-times-*` artifacts). When one shard
+runs much longer than its siblings, refresh the weights from a green run with
+`make shard-weights RUN=<run id>` and commit the file.
 
 **What `main` requires** (repository ruleset `main`): a pull request, merged by
 squash, never a force-push or a deletion, and two checks: "Which jobs the change

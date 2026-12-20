@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -105,20 +106,44 @@ def test_the_supply_chain_is_checked_before_promote() -> None:
     assert "paths" not in gitleaks
 
 
+def _parsed_job(workflow: str, name: str) -> dict[str, Any]:
+    job: dict[str, Any] = yaml.safe_load((_WORKFLOWS / workflow).read_text())["jobs"][
+        name
+    ]
+    return job
+
+
+def _step(job: dict[str, Any], command: str) -> dict[str, Any]:
+    """The one step whose `run:` starts with ``command``."""
+    found = [s for s in job["steps"] if s.get("run", "").startswith(command)]
+    assert len(found) == 1, f"{len(found)} steps run {command!r}"
+    return found[0]
+
+
 def test_the_python_jobs_run_the_whole_former_release_gate() -> None:
     """`test-fast` split across two jobs side by side, with nothing dropped."""
-    python, contract = _job("ci.yml", "python"), _job("ci.yml", "contract")
-    assert "run: make lint type-check test-validation\n" in python
-    assert "run: make test-decorator test-unit" in python
-    assert "make test-contract" in contract
+    python, contract = (
+        _parsed_job("ci.yml", "python"),
+        _parsed_job("ci.yml", "contract"),
+    )
+    _step(python, "make lint type-check test-validation")
+    tier_1_2 = _step(python, "make test-decorator test-unit")
+    _step(contract, "make test-contract")
     makefile = (_ROOT / "Makefile").read_text()
     assert "test-fast: test-decorator test-unit test-contract" in makefile
-    for job in (python, contract):
-        # Without a cluster the Postgres legs SKIP, and the server edition ships
-        # untested...
-        assert "uses: ./.github/actions/postgres" in job
-        # ...so a run without one fails instead (tests/_support/backends.py).
-        assert 'GHSCI_REQUIRE_POSTGRES: "1"' in job
+    # Every part that runs tests gets a cluster, and a run without one fails
+    # instead of skipping the Postgres legs (tests/_support/backends.py): the
+    # server edition would otherwise ship untested.
+    legs = python["strategy"]["matrix"]["include"]
+    assert sorted(leg["shard"] for leg in legs if leg["shard"]) == ["1/2", "2/2"]
+    assert "matrix.shard" in tier_1_2["if"]
+    cluster = [
+        s for s in python["steps"] if s.get("uses") == "./.github/actions/postgres"
+    ]
+    assert [s.get("if") for s in cluster] == ["matrix.shard"]
+    assert python["env"]["GHSCI_REQUIRE_POSTGRES"] == "${{ matrix.shard && '1' || '' }}"
+    assert any(s.get("uses") == "./.github/actions/postgres" for s in contract["steps"])
+    assert contract["env"]["GHSCI_REQUIRE_POSTGRES"] == "1"
 
 
 def test_tiers_4_and_5_gate_every_push() -> None:
