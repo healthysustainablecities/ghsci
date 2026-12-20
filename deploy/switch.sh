@@ -20,7 +20,9 @@
 # migrations (CI fails an undeclared one; deploy.sh holds a release carrying one
 # until approved), and when the candidate applies ANY migration the serving
 # release has not, pre-switch-snapshot.sh takes the database's way back after
-# the drain and before anything stops.
+# the drain and before anything stops. A switch that fails after such a candidate
+# started does not roll back at all: the API stays stopped and masked for a
+# person (rollback()).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -137,6 +139,18 @@ restore_nginx() {
 # dies: it runs inside the EXIT trap, and the original failure is what the
 # deploy must report.
 rollback() {
+  if [ "${DESTRUCTIVE:-0}" = 1 ] && [ "${CANDIDATE_STARTED:-0}" = 1 ]; then
+    # The candidate may have run migrations that drop, rename or rewrite what the
+    # previous release reads, so starting that release could corrupt data. Keep
+    # the API down (masked, so the watchdog cannot restart it) and page.
+    local msg
+    msg="SWITCH FAILED after $(basename "$TARGET") ran destructive migrations: NOT rolling back to ${PREVIOUS:-the previous release}. The API is STOPPED and masked. Restore the database to the pre-switch restore point (docs/DEPLOY.md, 'Restoring the database'), then: systemctl unmask ghsci-api && deploy/switch.sh --rollback. Or fix forward: systemctl unmask ghsci-api && systemctl start ghsci-api."
+    echo "  !! $msg" >&2
+    logger -t ghsci-switch -p daemon.crit "$msg" 2>/dev/null || true
+    sudo systemctl stop ghsci-api || true
+    sudo systemctl mask --runtime ghsci-api || echo "  !! could not mask ghsci-api; the watchdog may restart it" >&2
+    return 0
+  fi
   echo "==> SWITCH FAILED after the API was stopped — restoring ${PREVIOUS:-the previous release}" >&2
   if [ -n "$LIVE_DIR" ] && [ -d "$LIVE_DIR" ]; then
     ln -sfn "$LIVE_DIR" "$APP_DIR/current.tmp" && mv -T "$APP_DIR/current.tmp" "$APP_DIR/current" \
@@ -482,6 +496,14 @@ say "migrating retired host configuration defaults"
 "$TARGET/venv/bin/python" "$TARGET/source/deploy/migrate_host_env.py" \
   "$APP_DIR/.env" || die "host configuration migration failed"
 
+# Whether the candidate brings destructive migrations the serving release has
+# not run: then a failure after it started is not rolled back (rollback()).
+DESTRUCTIVE=0
+if [ -n "$LIVE_DIR" ] && [ -f "$SCRIPT_DIR/migration_lint.py" ]; then
+  python3 "$SCRIPT_DIR/migration_lint.py" compare --candidate "$TARGET" \
+    --live "$LIVE_DIR" --fail-on-destructive >/dev/null || DESTRUCTIVE=1
+fi
+
 # From the stop on, any failure puts the serving release back (rollback(), via
 # the EXIT trap): before this, a failed health check left a broken release live
 # with the watchdog restarting it forever.
@@ -501,6 +523,7 @@ fi
 say "installing units and starting"
 install_units "$TARGET" || die "could not install the release's unit files into $SYSTEMD_DIR"
 sudo systemctl daemon-reload
+CANDIDATE_STARTED=1
 sudo systemctl start ghsci-api
 
 # Once the replacement service has been handed to systemd, keeping admission

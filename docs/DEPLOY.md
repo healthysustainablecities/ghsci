@@ -1026,6 +1026,14 @@ has room to keep the broken state, move the data directory aside instead and dro
 `--delta`. Anything written after the restore target is lost: tell users which
 moment they are going back to.
 
+A switch that fails after a release with **destructive** migrations started does
+not roll back by itself: the previous release could corrupt data on the changed
+schema. `switch.sh` leaves the API stopped and `systemctl mask --runtime`ed (so
+the watchdog cannot restart it) and logs a `daemon.crit` line naming this
+section. Restore as below, then `systemctl unmask ghsci-api && deploy/switch.sh
+--rollback`; or fix forward with `systemctl unmask ghsci-api && systemctl start
+ghsci-api`.
+
 **Undo a release's migrations.** This is the most likely case, and it is what the
 pre-switch restore point is for:
 
