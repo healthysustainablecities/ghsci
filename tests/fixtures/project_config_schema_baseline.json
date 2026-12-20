@@ -490,13 +490,18 @@
       "additionalProperties": false,
       "description": "Per-indicator method/parameter configuration.",
       "properties": {
-        "disabled": {
-          "description": "Indicator slugs to NOT compute. A disabled slug never schedules, and its\nprior result_sets are never consumed: an indicator that *requires* it is\ncascaded out of the run at plan time; an indicator whose input on it is\n*optional* still computes, resolving that input to the absent-fallback\n(e.g. ``sp_access_pt_any_score`` falls back to OSM-only) \u2014 never to the\ndisabled slug's frozen prior results. (Not a variant selector \u2014 the catalog\nis one unified set with no ``__legacy`` twins.)",
-          "items": {
+        "display": {
+          "additionalProperties": {
+            "enum": [
+              "shown",
+              "hidden",
+              "off"
+            ],
             "type": "string"
           },
-          "title": "Disabled",
-          "type": "array"
+          "description": "Per published metric (the key ``GET /api/v1/catalog/metrics`` gives each\nitem), how this project treats it: ``shown`` lists it in Analysis,\n``hidden`` keeps computing it (downloads, the metrics that need it) without\nlisting it, ``off`` stops computing it. Only choices that differ from the\ncode default are stored; an absent key is the default. ``off`` reaches every\nslug of the metric: a metric that *requires* one cascades out too, one whose\ninput on it is *optional* still computes with the absent-fallback (e.g.\n``sp_access_pt_any_score`` falls back to OSM-only) \u2014 never the switched-off\nslug's frozen prior results. Showing or hiding changes no fingerprint;\nswitching off takes effect at the next run. An unknown key fails at apply.",
+          "title": "Display",
+          "type": "object"
         },
         "overrides": {
           "additionalProperties": {
@@ -1703,7 +1708,7 @@
     "indicators": {
       "$ref": "#/$defs/IndicatorSettings",
       "default": {
-        "disabled": [],
+        "display": {},
         "overrides": {}
       },
       "description": "Per-indicator method/parameter configuration (``overrides`` + ``disabled``)\n\u2014 a separate surface from the loader sections above because these knobs are\nper *indicator*. Accessibility routing radius, density buffer,\nsample-point snap, per-slug threshold tweaks, etc. live here as per-slug\noverrides; modern defaults apply when omitted. The access-score *method*\nhas a project-level knob (``access_scores``) seeded under these overrides.\nSee ``ghsci.settings.indicators.IndicatorSettings``."

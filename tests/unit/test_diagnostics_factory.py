@@ -206,12 +206,12 @@ def test_a_loader_code_carried_by_an_expectation_failure_is_the_subtype(
         ),
         pytest.param(
             UnresolvableConfigError(
-                "indicators.disabled references unknown slug(s) ['walkability_x']"
+                "indicators.display references unknown metric(s) ['walkability_x'] or state(s) []"
             ),
             "workflow",
             "unresolvable_config",
             "indicator_settings_invalid",
-            id="unknown-slug",
+            id="unknown-metric",
         ),
         pytest.param(
             UnresolvableConfigError(

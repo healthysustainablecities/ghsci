@@ -54,7 +54,7 @@ def test_sections_round_trip_through_yaml() -> None:
                     "sample_point_snap": "two_node_interpolation",
                 }
             },
-            disabled=["sp_access_convenience_score"],
+            display={"sp_access_convenience_score": "off"},
         ),
         poi=PoiConfig(layer2_overlay_path="/tmp/overlay.yaml"),
     )
@@ -68,7 +68,7 @@ def test_sections_round_trip_through_yaml() -> None:
     ov = back.indicators.overrides["sp_distance_convenience_m"]
     assert ov["accessibility_distance_m"] == 500.0
     assert ov["sample_point_snap"] == "two_node_interpolation"
-    assert back.indicators.disabled == ["sp_access_convenience_score"]
+    assert back.indicators.display == {"sp_access_convenience_score": "off"}
     assert back.poi.layer2_overlay_path == "/tmp/overlay.yaml"
 
 

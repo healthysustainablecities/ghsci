@@ -71,9 +71,9 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     "aggregation": "Analysis grid results report on; default = the canonical 100 m grid.",
     "population": "Population value knobs (round_value + the map display threshold).",
     # --- Per-indicator method/parameter config (separate from loader sections) -
-    "indicators": "Per-indicator method/parameter config (overrides + disabled).",
+    "indicators": "Per-indicator method/parameter config (overrides + display).",
     "indicators.overrides": "Per-slug param overrides {slug: {param: value}}; published defaults if omitted.",
-    "indicators.disabled": "Indicator slugs to skip computing (one unified set; no legacy variants).",
+    "indicators.display": "Per published metric: shown, hidden (not listed) or off (not computed).",
     # --- Street network -----------------------------------------------------
     "street_network": (
         "How the routable street network is built from OSM "

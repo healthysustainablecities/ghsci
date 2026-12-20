@@ -46,21 +46,17 @@ def effective_params_json(params: Any, policy: MethodologyPolicy) -> dict[str, A
 
 
 def disabled_slugs(project_config: ProjectConfig) -> set[str]:
-    """Validated ``indicators.disabled`` set. The planner treats these as
-    unschedulable, so composites whose required dependency is disabled cascade
-    out of the run instead of failing at compute (or silently consuming a
-    frozen prior result). Validates that every disabled slug is real (a typo
-    would silently keep computing the slug otherwise)."""
-    from ghsci.indicators import indicator_registry
+    """Every slug of every metric the project switched off
+    (``indicators.display``). The planner treats these as unschedulable, so
+    composites whose required dependency is off cascade out of the run instead
+    of failing at compute (or silently consuming a frozen prior result). An
+    unknown metric key or state raises ``UnresolvableConfigError`` (a typo would
+    silently keep computing the metric otherwise)."""
+    from ghsci.indicators.display import off_slugs, resolve_display
 
-    disabled = set(project_config.indicators.disabled)
-    if disabled:
-        unknown = {s for s in disabled if s not in indicator_registry}
-        if unknown:
-            raise UnresolvableConfigError(
-                f"indicators.disabled references unknown slug(s) {sorted(unknown)}"
-            )
-    return disabled
+    choices = project_config.indicators.display
+    resolve_display(choices, strict=True)
+    return off_slugs(choices)
 
 
 # Thematic config values seeded into every schedulable indicator whose

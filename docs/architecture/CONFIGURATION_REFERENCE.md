@@ -893,7 +893,8 @@ indicators:
       accessibility_distance_m: 2000.0
     sp_local_nh_avg_pop_density:
       density_buffer_m: 1000.0
-  disabled: []          # slugs to skip computing
+  display:              # per published metric: shown | hidden | off (non-defaults only)
+    all_cities_walkability: shown
 ```
 
 Seven models cover all 31. Each is `extra="forbid"`, so an unknown key is a
@@ -1215,7 +1216,7 @@ indicators:
     sp_local_nh_avg_intersection_density:
       density_buffer_m: 1000.0
       intersection_count_tolerance_m: 10.0
-  # disabled: []   # indicator slugs to skip computing (one unified set; no legacy variants)
+  # display: {}   # per published metric: shown, hidden (computed, not listed) or off (not computed)
 
 # poi accepts taxonomy overlays; omitted = packaged defaults.
 # open_space carries only the minimum-area filter; the definition is fixed legacy.

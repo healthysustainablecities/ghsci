@@ -1329,8 +1329,8 @@ parity check against `indicators_sample_points` needs them; the grid step cannot
 **The alternative.** Keep them retired and compute the three in the grid kernel from the stored sample points. That
 avoids the rows for projects that never read them, at the price of a second implementation of the sample-point
 distance and score; the grid mean of per-point scores (including the transit score, a per-point maximum) is then only
-exact if both stay in step. The eight rows of one table are simpler. Projects that do not want them can list the slugs
-in `indicators.disabled`.
+exact if both stay in step. The eight rows of one table are simpler. Projects that do not want them can switch the metric
+off (`indicators.display`).
 
 **Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
 (`harness/s2_6_gate.sh`, report `log/S2.6/pr14`), against `indicators_sample_points`:
@@ -1671,7 +1671,7 @@ metric with a map grid and a whole-city figure and needs no new editorial copy.
   equal-area cells, as `population_per_sqkm`'s is.
 
 No plan decision is involved. The cost is four results per cell (about 16,000 rows in Las Palmas) and one pass over the
-cells and the intersection points; a project that does not want them lists the slugs in `indicators.disabled`.
+cells and the intersection points; a project that does not want them switches the metric off (`indicators.display`).
 
 **Why.** Legacy's summary table has these four columns, so the parity check of the grid compares them, and the step that
 gives each of legacy's per-cell figures an indicator is the last before the regional figures built on them (S4).

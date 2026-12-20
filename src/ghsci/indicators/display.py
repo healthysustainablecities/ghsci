@@ -18,8 +18,9 @@ from typing import Literal, cast, get_args
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.indicators.idl import IndicatorResultInput
 from ghsci.indicators.metrics import metric_families, published_metrics
-from ghsci.indicators.planner import required_upstreams
+from ghsci.indicators.planner import catalog_execution_order, required_upstreams
 from ghsci.indicators.registry import indicator_registry
 from ghsci.storage.errors import UnresolvableConfigError
 
@@ -52,6 +53,9 @@ class _Catalog(BaseModel):
     outputs read as the same indicator (``output_of``)."""
     needs: dict[str, frozenset[str]]
     """Metric key → every slug its portal grains need, transitively."""
+    steps: list[tuple[str, frozenset[str]]]
+    """Each unpublished slug that something reads, consumers first, with the
+    slugs that read it (required or optional input)."""
 
 
 @cache
@@ -82,10 +86,22 @@ def _catalog() -> _Catalog:
     needs = {
         m.key: frozenset().union(*(upstream(g.slug) for g in m.grains)) for m in metrics
     }
+    readers: dict[str, set[str]] = {}
+    for spec in specs.values():
+        for inp in spec.inputs.values():
+            if isinstance(inp, IndicatorResultInput):
+                readers.setdefault(inp.dependency_indicator_slug, set()).add(spec.slug)
+    counted = set().union(*slugs_of.values())
+    steps = [
+        (slug, frozenset(readers[slug]))
+        for slug in reversed(catalog_execution_order())
+        if slug not in counted and slug in readers
+    ]
     return _Catalog(
         order=[(m.key, m.default_display) for m in metrics],
         slugs_of={k: frozenset(v) for k, v in slugs_of.items()},
         needs=needs,
+        steps=steps,
     )
 
 
@@ -102,16 +118,23 @@ def _valid_choices(choices: Mapping[str, str], *, strict: bool) -> dict[str, str
 
 
 def off_slugs(choices: Mapping[str, str]) -> set[str]:
-    """Every slug of every metric the project switched off. Unknown keys are
-    ignored here: :func:`resolve_display` with ``strict=True`` rejects them."""
+    """Every slug of every metric the project switched off, and every
+    unpublished step whose readers are all off (it serves nothing kept). A step
+    nothing reads is left alone. Unknown keys are ignored here:
+    :func:`resolve_display` with ``strict=True`` rejects them."""
     catalog = _catalog()
     valid = _valid_choices(choices, strict=False)
-    return {
+    off = {
         slug
         for key, state in valid.items()
         if state == "off"
         for slug in catalog.slugs_of[key]
     }
+    if off:
+        for slug, readers in catalog.steps:
+            if readers <= off:
+                off.add(slug)
+    return off
 
 
 def resolve_display(

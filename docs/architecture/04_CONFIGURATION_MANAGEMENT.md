@@ -691,7 +691,7 @@ The `_kind` suffix on DB columns is the convention because there are multiple "k
 
 When the planner computes an apply (per `12_ORCHESTRATION.md`):
 
-1. Schedule every catalog indicator the snapshot's sources can feed, minus `ProjectConfig.indicators.disabled` → the list of indicator slugs to run.
+1. Schedule every catalog indicator the snapshot's sources can feed, minus every slug of the metrics `ProjectConfig.indicators.display` switches `off` → the list of indicator slugs to run.
 2. For each slug, look up its declaration in the app catalog (`indicator_definition` row).
 3. Resolve parameters: start from the catalog default; merge the snapshot's per-project overrides (if any).
 4. Resolve loader-config assets: start from the app's default asset (e.g. shipped `osm_destination_definitions.csv`); use a project-supplied override if present.

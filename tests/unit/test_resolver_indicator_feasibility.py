@@ -304,11 +304,11 @@ def test_indicator_run_args_carries_network_mode_from_config(
     assert args.network_mode == "walking"
 
 
-def test_disabled_producer_cascades_to_dependent_composite(
+def test_off_producer_cascades_to_dependent_composite(
     empty_backend: Any,
 ) -> None:
-    """``indicators.disabled`` participates in feasibility, not a post-filter:
-    disabling a producer drops its required dependents too — even when a prior
+    """``indicators.display`` ``off`` participates in feasibility, not a
+    post-filter: switching a producer off drops its required dependents too — even when a prior
     succeeded result_set for the producer exists (a frozen result the project
     turned off is not a satisfaction path). Control: with nothing disabled the
     same pair is fully schedulable."""
@@ -316,7 +316,9 @@ def test_disabled_producer_cascades_to_dependent_composite(
 
     import ghsci.indicators.builtins  # noqa: F401
     from ghsci.indicators import indicator_registry
+    from ghsci.indicators._metric_labels import MetricLabel, Topic
     from ghsci.indicators.decorator import indicator
+    from ghsci.indicators.display import _catalog as _display_catalog
     from ghsci.indicators.idl import (
         IndicatorContext,
         IndicatorResultInput,
@@ -339,20 +341,24 @@ def test_disabled_producer_cascades_to_dependent_composite(
         indicator(
             slug="distest_producer",
             name="producer",
+            # Published (a portal grain + copy), so ``indicators.display`` names it.
+            publication=MetricLabel(label="P", summary="P.", unit_label="p"),
+            category=Topic.CITY_PROFILE,
             computation_kind="direct",
-            result_grain="sample_point",
+            result_grain="grid_cell",
             value_type="numeric",
             aggregation_method="mean",
             # Optional input → always schedulable when not disabled.
             inputs={
                 "x": ObservationInput(
                     attribute_key="never_produced_key",
-                    feature_type_slug="sample_point",
+                    feature_type_slug="grid_cell",
                     required=False,
                 )
             },
         )(_fresh_kernel())
         registered.append("distest_producer")
+        _display_catalog.cache_clear()
         indicator(
             slug="distest_composite",
             name="composite",
@@ -391,7 +397,7 @@ def test_disabled_producer_cascades_to_dependent_composite(
         )
 
         cfg = make_project_config(
-            indicators=IndicatorSettings(disabled=["distest_producer"])
+            indicators=IndicatorSettings(display={"distest_producer": "off"})
         )
         args = resolve_indicator_run_args(cfg, empty_backend)
         assert "distest_producer" not in args.indicator_slugs
@@ -402,11 +408,12 @@ def test_disabled_producer_cascades_to_dependent_composite(
     finally:
         for slug in registered:
             indicator_registry.unregister(slug)
+        _display_catalog.cache_clear()
 
 
-def test_disabled_unknown_slug_raises(empty_backend: Any) -> None:
-    """A typo in ``indicators.disabled`` fails plan-time (it would otherwise
-    silently keep computing the slug it meant to disable)."""
+def test_off_unknown_metric_raises(empty_backend: Any) -> None:
+    """A typo in ``indicators.display`` fails plan-time (it would otherwise
+    silently keep computing the metric it meant to switch off)."""
     import ghsci.indicators.builtins  # noqa: F401
     from ghsci.orchestration.resolver import resolve_indicator_run_args
     from ghsci.settings import IndicatorSettings
@@ -414,13 +421,13 @@ def test_disabled_unknown_slug_raises(empty_backend: Any) -> None:
     from ghsci.testing import make_project_config
 
     cfg = make_project_config(
-        indicators=IndicatorSettings(disabled=["not_a_real_slug"])
+        indicators=IndicatorSettings(display={"not_a_real_metric": "off"})
     )
-    with pytest.raises(UnresolvableConfigError, match="unknown slug"):
+    with pytest.raises(UnresolvableConfigError, match="not_a_real_metric"):
         resolve_indicator_run_args(cfg, empty_backend)
 
 
-def test_disabled_optional_dep_keeps_consumer_schedulable(
+def test_off_optional_dep_keeps_consumer_schedulable(
     empty_backend: Any,
 ) -> None:
     """Disabling a producer that a consumer reads via an OPTIONAL input does
@@ -430,7 +437,9 @@ def test_disabled_optional_dep_keeps_consumer_schedulable(
     resolver's ``unavailable_upstreams`` invariant."""
     import ghsci.indicators.builtins  # noqa: F401
     from ghsci.indicators import indicator_registry
+    from ghsci.indicators._metric_labels import MetricLabel, Topic
     from ghsci.indicators.decorator import indicator
+    from ghsci.indicators.display import _catalog as _display_catalog
     from ghsci.indicators.idl import (
         IndicatorContext,
         IndicatorResultInput,
@@ -452,19 +461,23 @@ def test_disabled_optional_dep_keeps_consumer_schedulable(
         indicator(
             slug="optdistest_producer",
             name="producer",
+            # Published (a portal grain + copy), so ``indicators.display`` names it.
+            publication=MetricLabel(label="P", summary="P.", unit_label="p"),
+            category=Topic.CITY_PROFILE,
             computation_kind="direct",
-            result_grain="sample_point",
+            result_grain="grid_cell",
             value_type="numeric",
             aggregation_method="mean",
             inputs={
                 "x": ObservationInput(
                     attribute_key="never_produced_key",
-                    feature_type_slug="sample_point",
+                    feature_type_slug="grid_cell",
                     required=False,
                 )
             },
         )(_fresh_kernel())
         registered.append("optdistest_producer")
+        _display_catalog.cache_clear()
         indicator(
             slug="optdistest_consumer",
             name="consumer with optional input",
@@ -482,7 +495,7 @@ def test_disabled_optional_dep_keeps_consumer_schedulable(
         registered.append("optdistest_consumer")
 
         cfg = make_project_config(
-            indicators=IndicatorSettings(disabled=["optdistest_producer"])
+            indicators=IndicatorSettings(display={"optdistest_producer": "off"})
         )
         args = resolve_indicator_run_args(cfg, empty_backend)
         assert "optdistest_producer" not in args.indicator_slugs
@@ -494,6 +507,7 @@ def test_disabled_optional_dep_keeps_consumer_schedulable(
     finally:
         for slug in registered:
             indicator_registry.unregister(slug)
+        _display_catalog.cache_clear()
 
 
 def test_catalog_execution_order_places_producers_before_dependents() -> None:

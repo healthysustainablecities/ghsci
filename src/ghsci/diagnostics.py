@@ -89,7 +89,7 @@ _MESSAGE_SUBTYPES = (
     ("RasterGridLoader: region bounds ", "population_source_invalid"),
     ("RasterGridLoader: grid cell ", "population_source_invalid"),
     ("indicator run rejected: street_network.profile=", "directed_network_profile"),
-    ("indicators.disabled references", "indicator_settings_invalid"),
+    ("indicators.display references", "indicator_settings_invalid"),
     ("indicators.overrides", "indicator_settings_invalid"),
 )
 

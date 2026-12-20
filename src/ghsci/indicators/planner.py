@@ -49,7 +49,7 @@ class IndicatorRunArgs(BaseModel):
     (validated + merged over each indicator's parameter-model defaults). Empty
     for indicators that take only spec defaults."""
     disabled_slugs: list[str] = Field(default_factory=list)
-    """Validated ``indicators.disabled`` (sorted). Threaded into the
+    """Every slug switched off by ``indicators.display`` (sorted). Threaded into the
     orchestrator → resolver ``unavailable_upstreams`` invariant so a disabled
     producer's frozen prior result_set is never consumed by a scheduled
     consumer (optional inputs fall back to the absent container instead)."""
@@ -119,7 +119,7 @@ def _resolve_schedulable_indicator_slugs(
     cannot be satisfied are omitted (not failed): scheduling an unrunnable
     indicator is a planner error to avoid, not a worker error to report.
 
-    ``disabled_slugs`` (``indicators.disabled``) are treated as unschedulable
+    ``disabled_slugs`` (the slugs ``indicators.display`` switches off) are treated as unschedulable
     *inside* the feasibility pass, so the cascade the config promises falls out
     of the existing clause-c logic: a composite whose required dependency is
     disabled (and has no other satisfaction path) drops out of the run instead
@@ -320,7 +320,7 @@ def resolve_indicator_run_args(
         loader_classes=[],
         project_backend=project_backend,
         params_by_role=None,
-        # ``indicators.disabled`` participates in feasibility (not a
+        # ``indicators.display`` ``off`` participates in feasibility (not a
         # post-filter) so disabling a producer cascades to its dependents.
         disabled_slugs=disabled,
     )

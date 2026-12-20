@@ -87,3 +87,21 @@ def test_unknown_key_or_state_strict_raises_lenient_drops() -> None:
     assert "gone_metric" not in lenient
     assert lenient[WALKABILITY].display == "shown"
     assert off_slugs({"gone_metric": "off"}) == set()
+
+
+@pytest.mark.unit
+def test_an_unpublished_step_stops_once_everything_reading_it_is_off() -> None:
+    # The walking distance to a bar is read only by the bar access score.
+    assert "sp_distance_bar_m" in off_slugs({"sp_access_bar_score": "off"})
+    assert "sp_distance_bar_m" not in off_slugs({})
+    # Through a chain: the OSM-only stop distance feeds only the OSM-only score,
+    # which feeds only "any public transport".
+    pt_off = off_slugs({"sp_access_pt_any_score": "off"})
+    assert {"sp_access_pt_osm_any_score", "sp_distance_pt_osm_any_m"} <= pt_off
+    # The grid density divides by the cell area: switching one density off
+    # leaves the area computing for the other.
+    assert "grid_area_sqkm" not in off_slugs({"population_density": "off"})
+    # A step nothing reads is never switched off by a choice.
+    assert "area_grid_cell_count" not in off_slugs(
+        {m.key: "off" for m in published_metrics()}
+    )

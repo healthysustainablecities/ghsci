@@ -215,10 +215,14 @@ def _write_what_the_plan_writes(project: Any, config: ProjectConfig) -> None:
         pytest.param(_project(gtfs=True), (), id="gtfs"),
         pytest.param(
             _project(gtfs=True).model_copy(
-                update={"indicators": IndicatorSettings(disabled=["grid_population"])}
+                update={
+                    "indicators": IndicatorSettings(
+                        display={"region_population": "off"}
+                    )
+                }
             ),
             ("grid_population",),
-            id="disabled-producer",
+            id="off-metric",
         ),
     ],
 )
