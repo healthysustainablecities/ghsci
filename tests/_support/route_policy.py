@@ -313,6 +313,7 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
         RoutePolicy.PROJECT_READ,
     ),
     ("GET", "/api/v1/projects/{project_id}/indicators", RoutePolicy.PROJECT_READ),
+    ("GET", "/api/v1/projects/{project_id}/metrics", RoutePolicy.PROJECT_READ),
     ("GET", "/api/v1/projects/{project_id}/city-summary", RoutePolicy.PROJECT_READ),
     ("GET", "/api/v1/projects/{project_id}/area-summary", RoutePolicy.PROJECT_READ),
     ("GET", "/api/v1/projects/{project_id}/city-card", RoutePolicy.PROJECT_READ),

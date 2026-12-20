@@ -31,15 +31,30 @@ function workspace(overrides: Partial<AnalysisWorkspace>): AnalysisWorkspace {
 }
 
 // The panel reads copy and topic only; the map surface is the page's business.
-const metric = (key: string, topic: string, summary = '') =>
+const metric = (key: string, topic: string, summary = '', display = 'shown') =>
 	({
 		key,
 		label: key,
 		summary,
 		unitLabel: '',
 		topic: TOPIC_KEYS[topic],
-		topicLabel: topic
+		topicLabel: topic,
+		display
 	}) as unknown as PickableMetric;
+
+test('a metric the project hides is not listed', async () => {
+	const screen = await render(IndicatorsPanel, {
+		workspace: workspace({
+			metrics: [
+				metric('Walkability index', 'Walkability'),
+				metric('Walkability relative to 25 cities', 'Walkability', '', 'hidden')
+			] as never
+		})
+	});
+
+	await expect.element(screen.getByText('Walkability index')).toBeVisible();
+	expect(screen.getByText('Walkability relative to 25 cities').query()).toBeNull();
+});
 
 test('while computing, topics are a preview with nothing to open', async () => {
 	const screen = await render(IndicatorsPanel, {

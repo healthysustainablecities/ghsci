@@ -12,7 +12,8 @@ const metric = (key: string, label: string, topic = 'Walkability') =>
 		summary: '',
 		unitLabel: '',
 		topic: TOPIC_KEYS[topic],
-		topicLabel: topic
+		topicLabel: topic,
+		display: 'shown'
 	}) as unknown as PickableMetric;
 
 function workspace(selectedFamilyKey: string | null, selectFamily = () => {}) {

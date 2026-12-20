@@ -11,8 +11,9 @@ soft-threshold access, sum vs weighted-mean daily-living, within-city vs
 benchmark walkability, percent vs fraction, ``sample_point_snap`` …) the choice
 is a **parameter ``override``** on that slug.
 Defaults reproduce the published methodology; the modern alternatives are opt-in
-override values. ``disabled`` simply skips a slug entirely (it is not a
-variant selector — there are no ``__legacy`` twins).
+override values. ``display`` says, per published metric, whether Analysis lists
+it and whether it is computed at all (it is not a variant selector — there are
+no ``__legacy`` twins).
 
 Permissive by design at authoring time (the draft stores partial config); each
 override is validated against the target indicator's parameter schema at apply /
@@ -22,7 +23,7 @@ indicator-run time (``resolve_indicator_run_args`` →
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -47,11 +48,14 @@ class IndicatorSettings(BaseModel):
     ``parameters_schema`` (JSON Schema 2020-12) — the options and their defaults.
     (``/api/v1/catalog/indicators`` is a *planned* surface, not routed in v1.)"""
 
-    disabled: list[str] = Field(default_factory=list)
-    """Indicator slugs to NOT compute. A disabled slug never schedules, and its
-    prior result_sets are never consumed: an indicator that *requires* it is
-    cascaded out of the run at plan time; an indicator whose input on it is
-    *optional* still computes, resolving that input to the absent-fallback
-    (e.g. ``sp_access_pt_any_score`` falls back to OSM-only) — never to the
-    disabled slug's frozen prior results. (Not a variant selector — the catalog
-    is one unified set with no ``__legacy`` twins.)"""
+    display: dict[str, Literal["shown", "hidden", "off"]] = Field(default_factory=dict)
+    """Per published metric (the key ``GET /api/v1/catalog/metrics`` gives each
+    item), how this project treats it: ``shown`` lists it in Analysis,
+    ``hidden`` keeps computing it (downloads, the metrics that need it) without
+    listing it, ``off`` stops computing it. Only choices that differ from the
+    code default are stored; an absent key is the default. ``off`` reaches every
+    slug of the metric: a metric that *requires* one cascades out too, one whose
+    input on it is *optional* still computes with the absent-fallback (e.g.
+    ``sp_access_pt_any_score`` falls back to OSM-only) — never the switched-off
+    slug's frozen prior results. Showing or hiding changes no fingerprint;
+    switching off takes effect at the next run. An unknown key fails at apply."""

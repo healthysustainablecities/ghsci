@@ -229,7 +229,7 @@ test('a re-run withholds the results during data preparation, then shows the pre
 				error: undefined
 			});
 		}
-		if (path === '/api/v1/catalog/metrics') {
+		if (path === '/api/v1/projects/{project_id}/metrics') {
 			const grain = {
 				grain: 'region',
 				slug: 'pop_conv',
@@ -247,7 +247,11 @@ test('a re-run withholds the results during data preparation, then shows the pre
 							unit_label: '% with access',
 							topic: 'access',
 							topic_label: 'Access to destinations',
-							grains: [grain]
+							grains: [grain],
+							display: 'shown',
+							default_display: 'shown',
+							needed_by: [],
+							off_reason: []
 						}
 					]
 				},

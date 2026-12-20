@@ -45,6 +45,12 @@ _OBSOLETE_STREET_NETWORK_KEYS: frozenset[str] = frozenset(
 # stored ``false`` is the intent of the change.
 _OBSOLETE_GREEN_SPACE_KEYS: frozenset[str] = frozenset({"enabled"})
 
+# ``indicators.disabled`` (a slug list) became ``indicators.display`` (a choice per
+# published metric). Every draft the web app saved carries ``disabled: []``; a
+# non-empty list named slugs, not metrics, so it is dropped and the metric
+# follows its default until the project chooses again.
+_OBSOLETE_INDICATORS_KEYS: frozenset[str] = frozenset({"disabled"})
+
 # Urban heat's switch went the same way: every project measures it. The reviewed
 # method's settings went with it: heat runs legacy's method, which has none of them.
 _OBSOLETE_URBAN_HEAT_KEYS: frozenset[str] = frozenset(
@@ -122,6 +128,7 @@ def normalize_draft(draft: dict[str, object]) -> dict[str, object]:
     for section, obsolete in (
         ("green_space", _OBSOLETE_GREEN_SPACE_KEYS),
         ("urban_heat", _OBSOLETE_URBAN_HEAT_KEYS),
+        ("indicators", _OBSOLETE_INDICATORS_KEYS),
     ):
         stored = draft.get(section)
         if isinstance(stored, dict):

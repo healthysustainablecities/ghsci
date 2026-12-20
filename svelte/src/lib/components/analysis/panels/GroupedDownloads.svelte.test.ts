@@ -5,15 +5,28 @@ import GroupedDownloads from './GroupedDownloads.svelte';
 import type { AnalysisWorkspace, VisibleLayer } from '#lib/analysis/workspace.js';
 import type { PickableMetric } from '#lib/components/analysis/indicatorModel.js';
 
-const metric = (key: string, label: string, rsid: string) =>
+const metric = (key: string, label: string, rsid: string, display = 'shown') =>
 	({
 		key,
 		label,
 		summary: '',
 		topic: TOPIC_KEYS['Walkability'],
 		topicLabel: 'Walkability',
-		paint: { item: { result_set_id: rsid } }
+		paint: { item: { result_set_id: rsid } },
+		display
 	}) as unknown as PickableMetric;
+
+test('a metric the project hides from the list is still downloadable', async () => {
+	const screen = await render(GroupedDownloads, {
+		workspace: {
+			...workspace,
+			metrics: [metric('z', 'Walkability relative to 25 cities', 'rs-z', 'hidden')]
+		} as unknown as AnalysisWorkspace
+	});
+	await expect
+		.element(screen.getByRole('checkbox', { name: 'Walkability relative to 25 cities' }))
+		.toBeVisible();
+});
 
 const workspace = {
 	projectId: 'p1',

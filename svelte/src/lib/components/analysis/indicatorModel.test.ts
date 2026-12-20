@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TOPIC_KEYS } from '#lib/test/topics.js';
-import type { PublishedMetric } from '#lib/api/metrics.js';
+import type { ProjectMetric } from '#lib/api/metrics.js';
 import type { WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
 import {
 	buildPickableMetrics,
@@ -28,7 +28,7 @@ function item(
 	};
 }
 
-function metric(partial: Partial<PublishedMetric> & { key: string }): PublishedMetric {
+function metric(partial: Partial<ProjectMetric> & { key: string }): ProjectMetric {
 	return {
 		label: partial.key,
 		summary: 'A sentence about it.',
@@ -36,8 +36,12 @@ function metric(partial: Partial<PublishedMetric> & { key: string }): PublishedM
 		topic: 'access',
 		topic_label: 'Access to destinations',
 		grains: [],
+		display: 'shown',
+		default_display: 'shown',
+		needed_by: [],
+		off_reason: [],
 		...partial
-	} as PublishedMetric;
+	} as ProjectMetric;
 }
 
 const gridGrain = (slug: string) => ({
@@ -93,6 +97,17 @@ describe('buildPickableMetrics', () => {
 		expect(built).toEqual([]);
 	});
 
+	it('keeps a hidden metric (downloads read it) and drops an off one', () => {
+		const built = buildPickableMetrics(
+			[
+				metric({ key: 'kept', display: 'hidden', grains: [gridGrain('k')] }),
+				metric({ key: 'gone', display: 'off', grains: [gridGrain('g')] })
+			],
+			[item({ slug: 'k' }), item({ slug: 'g' })]
+		);
+		expect(built.map((m) => [m.key, m.display])).toEqual([['kept', 'hidden']]);
+	});
+
 	it('preserves the backend order instead of re-sorting', () => {
 		const built = buildPickableMetrics(
 			[
@@ -114,8 +129,14 @@ describe('the indicator panel', () => {
 			unit_label: 'u',
 			topic: TOPIC_KEYS[topic],
 			topic_label: topic,
-			grains: slugs.map((slug) => ({ grain: 'grid_cell', slug, label: 'Map grid', basis_note: '' }))
-		}) as unknown as PublishedMetric;
+			grains: slugs.map((slug) => ({
+				grain: 'grid_cell',
+				slug,
+				label: 'Map grid',
+				basis_note: ''
+			})),
+			display: 'shown'
+		}) as unknown as ProjectMetric;
 
 	it('previews only the metrics this run schedules, by topic, in catalog order', () => {
 		const catalog = [
@@ -131,6 +152,11 @@ describe('the indicator panel', () => {
 		// A whole-city figure is not on the map, so scheduling one promises nothing.
 		const cityOnly = metric({ key: 'city_population', grains: [regionGrain('region_pop')] });
 		expect(upcomingTopics([cityOnly], new Set(['region_pop']))).toEqual([]);
+	});
+
+	it('previews only the metrics the list will show', () => {
+		const hidden = { ...published('Hidden one', 'Walkability', ['walk']), display: 'hidden' };
+		expect(upcomingTopics([hidden as ProjectMetric], null)).toEqual([]);
 	});
 
 	it('finds a metric by its summary as well as its name, keeping topics', () => {

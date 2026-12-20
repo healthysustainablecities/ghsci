@@ -5419,6 +5419,89 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/metrics": {
+      "get": {
+        "tags": [
+          "indicators"
+        ],
+        "summary": "List Project Metrics",
+        "description": "The portal metric catalog (``GET /api/v1/catalog/metrics``, same order and\ncopy) with this project's choice for each resolved from its **draft**:\n``display`` (``shown`` / ``hidden`` / ``off``), the code ``default_display``,\n``needed_by`` and ``off_reason``. Showing or hiding takes effect at once;\nswitching off stops the computation at the next run. A key the draft names\nthat no metric has is ignored here (the run rejects it). Reads the global\ndatabase and the registry only, never the project's own.",
+        "operationId": "list_project_metrics",
+        "security": [
+          {
+            "APIKeyCookie": []
+          },
+          {
+            "PersonalAccessToken": [
+              "projects:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language.",
+              "title": "Lang"
+            },
+            "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectMetricsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/indicators": {
       "get": {
         "tags": [
@@ -14138,6 +14221,105 @@
         "title": "ProjectDeletionOut",
         "description": "What the caller of ``DELETE /projects/{id}`` gets, and what polling\nreturns. Deliberately the same fields as ``UserDeletionOut``."
       },
+      "ProjectMetric": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "unit_label": {
+            "type": "string",
+            "title": "Unit Label"
+          },
+          "topic": {
+            "type": "string",
+            "title": "Topic"
+          },
+          "topic_label": {
+            "type": "string",
+            "title": "Topic Label"
+          },
+          "grains": {
+            "items": {
+              "$ref": "#/components/schemas/PublishedGrain"
+            },
+            "type": "array",
+            "title": "Grains"
+          },
+          "default_display": {
+            "type": "string",
+            "enum": [
+              "shown",
+              "hidden"
+            ],
+            "title": "Default Display",
+            "default": "shown"
+          },
+          "display": {
+            "type": "string",
+            "enum": [
+              "shown",
+              "hidden",
+              "off"
+            ],
+            "title": "Display"
+          },
+          "needed_by": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Needed By"
+          },
+          "off_reason": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Off Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "summary",
+          "unit_label",
+          "topic",
+          "topic_label",
+          "grains",
+          "display",
+          "needed_by",
+          "off_reason"
+        ],
+        "title": "ProjectMetric",
+        "description": "A published metric with one project's choice for it resolved\n(``indicators.display`` over the code default)."
+      },
+      "ProjectMetricsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectMetric"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "ProjectMetricsResponse",
+        "description": "Body of ``GET /api/v1/projects/{project_id}/metrics``."
+      },
       "ProjectReclaimReport": {
         "properties": {
           "dry_run": {
@@ -14457,6 +14639,15 @@
             },
             "type": "array",
             "title": "Grains"
+          },
+          "default_display": {
+            "type": "string",
+            "enum": [
+              "shown",
+              "hidden"
+            ],
+            "title": "Default Display",
+            "default": "shown"
           }
         },
         "type": "object",

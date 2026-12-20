@@ -27,7 +27,7 @@
 <GroupedList
 	label={m.indicator_list_label()}
 	placeholder={m.indicator_list_search()}
-	groups={indicatorGroups(workspace.metrics)}
+	groups={indicatorGroups(workspace.metrics.filter((metric) => metric.display === 'shown'))}
 	itemKey={(metric) => metric.key}
 	keywords={(metric) => [metric.label, metric.summary]}
 	onSelect={(metric) => workspace.selectFamily(metric.key)}

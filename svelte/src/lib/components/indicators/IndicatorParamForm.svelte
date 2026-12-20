@@ -19,7 +19,7 @@
 
 	// Seed the section for drafts created before it existed.
 	if (!projectStore.config.indicators) {
-		projectStore.config.indicators = { overrides: {}, disabled: [] };
+		projectStore.config.indicators = { overrides: {}, display: {} };
 	}
 	const cfg = projectStore.config.indicators as IndicatorsCfg;
 

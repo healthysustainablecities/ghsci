@@ -35,7 +35,11 @@ from ghsci.api.project_db import (
 from ghsci.api.vocabulary import LocaleDep
 from ghsci.i18n import BASE_LOCALE
 from ghsci.indicators.methodology import result_set_methodology
-from ghsci.indicators.metrics import published_metrics
+from ghsci.indicators.metrics import (
+    ProjectMetric,
+    ProjectMetricsResponse,
+    published_metrics,
+)
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.reports.card import card_view, outline_svg, render_card
 from ghsci.storage.errors import NotFoundError
@@ -44,6 +48,52 @@ from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.project_config import ProjectConfigRepository
 
 router = APIRouter(prefix="/api/v1/projects", tags=["indicators"])
+
+
+@router.get("/{project_id}/metrics", responses={200: {"model": ProjectMetricsResponse}})
+async def list_project_metrics(
+    project_id: UUID,
+    repo: ProjectConfigRepoDep,
+    request: Request,
+    locale: LocaleDep,
+) -> Response:
+    """The portal metric catalog (``GET /api/v1/catalog/metrics``, same order and
+    copy) with this project's choice for each resolved from its **draft**:
+    ``display`` (``shown`` / ``hidden`` / ``off``), the code ``default_display``,
+    ``needed_by`` and ``off_reason``. Showing or hiding takes effect at once;
+    switching off stops the computation at the next run. A key the draft names
+    that no metric has is ignored here (the run rejects it). Reads the global
+    database and the registry only, never the project's own."""
+    from ghsci.api.vocabulary import localized_metrics
+    from ghsci.indicators.display import resolve_display
+
+    def _build() -> ProjectMetricsResponse:
+        pid = ProjectId(project_id)
+        repo.get_project(pid)  # → 404 not_found if absent
+        indicators = (repo.get_draft(pid) or {}).get("indicators")
+        display = indicators.get("display") if isinstance(indicators, dict) else None
+        choices = display if isinstance(display, dict) else {}
+        resolved = resolve_display(
+            {k: v for k, v in choices.items() if isinstance(v, str)}, strict=False
+        )
+        return ProjectMetricsResponse(
+            items=[
+                ProjectMetric(
+                    **metric.model_dump(),
+                    display=resolved[metric.key].display,
+                    needed_by=resolved[metric.key].needed_by,
+                    off_reason=resolved[metric.key].off_reason,
+                )
+                for metric in localized_metrics(published_metrics(), locale)
+            ]
+        )
+
+    body = await get_db_gate(request).run(_build, label="indicators:metrics")
+    return Response(
+        content=body.model_dump_json(),
+        media_type="application/json",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.get("/{project_id}/indicators", status_code=status.HTTP_200_OK)

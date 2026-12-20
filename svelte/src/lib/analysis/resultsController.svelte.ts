@@ -1,4 +1,4 @@
-import { catalogMetricsQuery } from '#lib/api/metrics.js';
+import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
 import { resultClassesQuery, resultSummaryQuery } from '#lib/api/results.js';
 import type { ClassCounts, ValueSummary } from '#lib/api/valuesTransport.js';
 import type { ProjectWorkspaceManifest, WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
@@ -16,6 +16,7 @@ import {
 } from '#lib/components/analysis/indicatorModel.js';
 import { paletteRamp } from '#lib/components/layers/palettes.js';
 import { prefsStore } from '#lib/stores/preferences.svelte.js';
+import { projectStore } from '#lib/stores/project.svelte.js';
 import { ResultsSelection } from '#lib/stores/resultsSelection.svelte.js';
 import { SvelteMap } from 'svelte/reactivity';
 
@@ -83,7 +84,11 @@ export function createAnalysisResultsController(
 		...(manifest()?.map_indicators.items ?? []),
 		...(manifest()?.city_indicators.items ?? [])
 	]);
-	const metricsQuery = catalogMetricsQuery(() => published.length > 0);
+	const metricsQuery = projectMetricsQuery(() => ({
+		projectId: projectId(),
+		savedDisplay: savedDisplay(projectStore.lastSavedJson),
+		enabled: published.length > 0
+	}));
 	const metrics = $derived(buildPickableMetrics(metricsQuery.data?.items ?? [], published));
 	const metricByKey = $derived(new SvelteMap(metrics.map((metric) => [metric.key, metric])));
 
@@ -124,7 +129,10 @@ export function createAnalysisResultsController(
 		if (!selectedItem) {
 			// Data preparation withdraws every metric while it re-publishes. The
 			// reader's pick is kept, so the same metric repaints when they return.
-			if (metrics.length) selectFamily(metrics[0].key);
+			// Open on the first metric the list shows; a hidden one is still
+			// pickable from a link, never the default.
+			if (metrics.length)
+				selectFamily((metrics.find((m) => m.display === 'shown') ?? metrics[0]).key);
 			else {
 				selection.clear();
 				heldFrame.reset();

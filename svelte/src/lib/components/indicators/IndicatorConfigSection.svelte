@@ -19,13 +19,10 @@
 
 	const Icon = $derived(group.icon);
 	const cfg = $derived(
-		(projectStore.config.indicators ?? { overrides: {}, disabled: [] }) as IndicatorsCfg
+		(projectStore.config.indicators ?? { overrides: {}, display: {} }) as IndicatorsCfg
 	);
 	const customised = $derived(
-		group.rows.filter((r) => {
-			const s = r.slug;
-			return cfg.disabled.includes(s) || Object.keys(cfg.overrides[s] ?? {}).length > 0;
-		}).length
+		group.rows.filter((r) => Object.keys(cfg.overrides[r.slug] ?? {}).length > 0).length
 	);
 </script>
 

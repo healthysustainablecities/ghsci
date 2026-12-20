@@ -251,7 +251,7 @@ class Orchestrator:
         # density buffer / destination criteria) reach its kernel. Empty for
         # indicators with no project overrides → spec-default params.
         self._params_by_slug = params_by_slug or {}
-        # ``indicators.disabled`` for this run — folded into the resolver's
+        # The slugs ``indicators.display`` switches off for this run — folded into the resolver's
         # ``unavailable_upstreams`` so a disabled producer's frozen prior
         # result_set is never consumed (optional inputs fall back to the
         # absent container instead).

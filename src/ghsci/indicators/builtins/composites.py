@@ -324,6 +324,9 @@ _BENCHMARK_INPUT = ObservationInput(
         summary="Density, street connectivity and daily living combined. 0 is the average of 25 cities worldwide.",
         unit_label="relative score",
     ),
+    # The 25-city comparisons are off the Analysis list unless a project asks:
+    # legacy's report leaves them out too (``reference_comparison: False``).
+    default_display="hidden",
     slug="all_cities_walkability",
     name="Grid-cell walkability relative to 25 cities",
     description=(
@@ -379,6 +382,7 @@ def _build_z_component(z: _ZComponent) -> tuple[dict[str, Any], KernelBody]:
 
     return dict(
         publication=z.publication,
+        default_display="hidden",
         slug=f"z_{z.base_slug}",
         name=f"Grid-cell {z.base_slug} relative to 25 cities",
         description=(
@@ -529,6 +533,9 @@ def _build_reference_flag(flag: ReferenceFlag) -> tuple[dict[str, Any], KernelBo
 
     return dict(
         publication=flag.publication,
+        # The walking thresholds are absolute tests, shown; the medians compare
+        # with the 25 cities, hidden like ``all_cities_walkability``.
+        default_display="hidden" if flag.reference == "median" else "shown",
         scientific_resources=_REFERENCE_RESOURCE,
         slug=flag.slug,
         name=flag.name,

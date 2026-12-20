@@ -12,13 +12,16 @@
 // so a payload change the frontend has not absorbed is a type error rather than a
 // runtime surprise. Do not hand-write this shape again.
 import { browser } from '$app/env';
-import { createQuery } from '@tanstack/svelte-query';
+import { createQuery, keepPreviousData } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import type { components } from '#lib/api/schema.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { unwrap } from '#lib/api/submit.js';
 
 export type PublishedMetric = components['schemas']['PublishedMetric'];
+/** A published metric with this project's choice for it: `shown` (listed),
+ *  `hidden` (computed, downloadable, not listed) or `off` (not computed). */
+export type ProjectMetric = components['schemas']['ProjectMetric'];
 
 /** The portal metric catalog. Contents change only on app release, but the client
  *  must not hold a stale shape longer than the server says it may: this matches the
@@ -30,5 +33,33 @@ export function catalogMetricsQuery(enabled: () => boolean = () => true) {
 		enabled: browser && enabled(),
 		staleTime: 5 * 60_000,
 		queryFn: async () => unwrap(await api.GET('/api/v1/catalog/metrics'))
+	}));
+}
+
+/** `indicators.display` of a saved draft (`ProjectStore.lastSavedJson`), the part
+ *  of it the project's metric list depends on. */
+export function savedDisplay(savedJson: string): unknown {
+	try {
+		return JSON.parse(savedJson)?.indicators?.display ?? null;
+	} catch {
+		return null;
+	}
+}
+
+/** The published metrics with this project's choices resolved by the server, in
+ *  the catalog's order. Every reader surface but Compare reads this list. */
+export function projectMetricsQuery(
+	input: () => { projectId: string; savedDisplay: unknown; enabled?: boolean }
+) {
+	return createQuery(() => ({
+		queryKey: queryKeys.projectMetrics(input().projectId, input().savedDisplay),
+		enabled: browser && !!input().projectId && (input().enabled ?? true),
+		placeholderData: keepPreviousData,
+		queryFn: async () =>
+			unwrap(
+				await api.GET('/api/v1/projects/{project_id}/metrics', {
+					params: { path: { project_id: input().projectId } }
+				})
+			)
 	}));
 }

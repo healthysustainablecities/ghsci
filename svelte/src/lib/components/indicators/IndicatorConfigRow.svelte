@@ -1,13 +1,13 @@
 <script lang="ts">
-	// One indicator in the settings editor: a compact summary row (compute
-	// checkbox, name, override summary, computed status). It's collapsible to a
+	// One indicator in the settings editor: a compact summary row (name, override
+	// summary, computed status). Whether it is computed is chosen per published
+	// metric above (MetricDisplayList). It's collapsible to a
 	// parameter form ONLY when there's something to edit — i.e. the indicator has
 	// parameters. Indicators with no adjustable parameters render as a plain,
 	// non-expandable row.
 	import { ChevronDown } from '@lucide/svelte';
 	import { cn } from '#lib/utils.js';
 	import { projectStore, type IndicatorsCfg } from '#lib/stores/project.svelte.js';
-	import IndicatorComputeCheckbox from './IndicatorComputeCheckbox.svelte';
 	import IndicatorParamForm from './IndicatorParamForm.svelte';
 	import IndicatorStatusBadge from './IndicatorStatusBadge.svelte';
 	import { hasParams } from './indicatorParams';
@@ -20,10 +20,9 @@
 	let expanded = $state(false);
 
 	const cfg = $derived(
-		(projectStore.config.indicators ?? { overrides: {}, disabled: [] }) as IndicatorsCfg
+		(projectStore.config.indicators ?? { overrides: {}, display: {} }) as IndicatorsCfg
 	);
 	const overrideCount = $derived(Object.keys(cfg.overrides[row.slug] ?? {}).length);
-	const disabled = $derived(cfg.disabled.includes(row.slug));
 	const primaryState = $derived(indicatorState(row, false));
 
 	// Worth expanding only if there are parameters to edit.
@@ -38,11 +37,7 @@
 		<div class="text-muted-foreground font-mono text-xs">{row.slug}</div>
 	</div>
 
-	{#if disabled}
-		<span class="text-muted-foreground rounded-full border px-2 py-0.5 text-2xs">
-			{m.indicator_wont_compute()}
-		</span>
-	{:else if overrideCount > 0}
+	{#if overrideCount > 0}
 		<span
 			class="border-primary/30 bg-primary/5 text-primary rounded-full border px-2 py-0.5 text-2xs font-medium"
 		>
@@ -54,7 +49,6 @@
 
 <div>
 	<div class={cn('flex items-center gap-3 px-4', expandable && 'hover:bg-accent')}>
-		<IndicatorComputeCheckbox slug={row.slug} />
 		{#if expandable}
 			<button
 				type="button"

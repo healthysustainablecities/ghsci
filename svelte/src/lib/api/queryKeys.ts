@@ -23,6 +23,10 @@ export const queryKeys = {
 	catalogGrids: () => ['catalog', 'grids'] as const,
 	catalogLanguages: () => ['catalog', 'languages'] as const,
 	catalogMetrics: () => ['catalog', 'metrics'] as const,
+	// The server resolves the SAVED draft's `indicators.display`; carrying it in the
+	// key refetches the list the moment a changed choice is saved.
+	projectMetrics: (projectId: string, savedDisplay: unknown) =>
+		['project-metrics', projectId, savedDisplay] as const,
 	uploadProfiles: () => ['upload-profiles'] as const,
 	configSchema: () => ['config', 'schema'] as const,
 	regionPreview: (region: RegionInput | null) => ['region-preview', region] as const,

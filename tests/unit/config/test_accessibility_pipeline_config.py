@@ -54,7 +54,7 @@ def test_sections_round_trip_through_yaml() -> None:
                     "sample_point_snap": "two_node_interpolation",
                 }
             },
-            disabled=["sp_access_convenience_score"],
+            display={"sp_access_convenience_score": "off"},
         ),
         poi=PoiConfig(layer2_overlay_path="/tmp/overlay.yaml"),
     )
@@ -68,7 +68,7 @@ def test_sections_round_trip_through_yaml() -> None:
     ov = back.indicators.overrides["sp_distance_convenience_m"]
     assert ov["accessibility_distance_m"] == 500.0
     assert ov["sample_point_snap"] == "two_node_interpolation"
-    assert back.indicators.disabled == ["sp_access_convenience_score"]
+    assert back.indicators.display == {"sp_access_convenience_score": "off"}
     assert back.poi.layer2_overlay_path == "/tmp/overlay.yaml"
 
 
@@ -168,3 +168,18 @@ def test_draft_migration_does_not_hide_unknown_or_malformed_network_settings() -
     assert normalize_draft(malformed)["street_network"] == "walking"
     with pytest.raises(ValidationError):
         ProjectConfig.model_validate(malformed)
+
+
+@pytest.mark.unit
+def test_a_draft_with_the_retired_disabled_list_validates_again() -> None:
+    """Every draft the web app saved before ``indicators.display`` carries
+    ``indicators: {overrides: {}, disabled: []}``; reading it must not fail."""
+    import json
+
+    from ghsci.settings.draft import project_config_from_stored_json
+    from ghsci.testing import make_project_config
+
+    stored = make_project_config().model_dump(mode="json", by_alias=True)
+    stored["indicators"] = {"overrides": {}, "disabled": ["sp_access_bar_score"]}
+    cfg = project_config_from_stored_json(json.dumps(stored))
+    assert cfg.indicators.display == {}

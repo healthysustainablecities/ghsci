@@ -302,3 +302,47 @@ def test_summaries_are_one_short_sentence() -> None:
         )
         assert copy.label == copy.label.strip()
         assert not copy.label.endswith("."), f"{key} label is a sentence, not a title"
+
+
+#: The 2026-12-20 category review: which published metrics Analysis leaves out
+#: unless a project shows them. Everything else is shown.
+HIDDEN_BY_DEFAULT = {
+    # Walkability: the 25-city comparisons
+    "z_local_daily_living",
+    "z_local_nh_population_density",
+    "z_local_nh_intersection_density",
+    "all_cities_walkability",
+    "all_cities_walkability_above_median",
+    "all_cities_walkability_below_median",
+    # City profile: study-region facts, not results
+    "sample_point_count",
+    "region_area_sqkm",
+    "region_population",
+    "intersection_count",
+    "intersections_per_sqkm",
+    # Urban heat: the index's inputs and its coverage check
+    "urban_heat_land_surface_albedo",
+    "urban_heat_ndvi",
+    "urban_heat_ndbi",
+    "urban_heat_local_climate_zone_ordered",
+    "urban_heat_population_density_per_sqkm",
+    "urban_heat_vulnerable_pop_pct",
+    "urban_heat_child_dependency_ratio",
+    "urban_heat_subnational_hdi",
+    "urban_heat_infant_mortality_rate",
+    "pct_urban_heat_guhvi_measured",
+}
+
+
+@pytest.mark.unit
+def test_hidden_by_default_is_exactly_the_reviewed_set() -> None:
+    hidden = {m.key for m in published_metrics() if m.default_display == "hidden"}
+    assert hidden == HIDDEN_BY_DEFAULT
+
+
+@pytest.mark.unit
+def test_default_display_needs_a_publication() -> None:
+    from tests.unit.test_indicator_contract_regressions import numeric_spec
+
+    with pytest.raises(ValueError, match="default_display needs a publication"):
+        numeric_spec(default_display="hidden")

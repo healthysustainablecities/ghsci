@@ -906,7 +906,9 @@ export async function installArtifactFixture(
 				]
 			});
 		}
-		if (path === '/api/v1/catalog/metrics') {
+		// The catalog, and the project's view of it: every fixture metric shown by default.
+		const projectMetrics = path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/metrics`;
+		if (path === '/api/v1/catalog/metrics' || projectMetrics) {
 			const grains = scenario.hasRenderableResults
 				? [
 						{
@@ -928,58 +930,62 @@ export async function installArtifactFixture(
 							}
 						]
 					: [];
+			const items = grains.length
+				? [
+						{
+							key: 'fresh_food_access',
+							label: 'Access to fresh food',
+							summary: 'People with a fresh-food destination nearby.',
+							unit_label: '% with access',
+							topic: 'access',
+							topic_label: 'Access to destinations',
+							grains
+						},
+						...(scenario.hasRenderableResults
+							? [
+									{
+										key: 'public_transport_access',
+										label: TRANSIT.name,
+										summary: TRANSIT.summary,
+										unit_label: '% with access',
+										topic: 'access',
+										topic_label: 'Access to destinations',
+										grains: [
+											{
+												grain: 'grid_cell',
+												slug: TRANSIT.slug,
+												label: 'Map grid',
+												unit_label: scenario.transitUnit ?? 'access score (0–100)',
+												basis_note: 'Mean across sample points.'
+											}
+										]
+									},
+									{
+										key: 'healthcare_access',
+										label: HEALTHCARE.name,
+										summary: HEALTHCARE.summary,
+										unit_label: '% with access',
+										topic: 'access',
+										topic_label: 'Access to destinations',
+										grains: [
+											{
+												grain: 'grid_cell',
+												slug: HEALTHCARE.slug,
+												label: 'Map grid',
+												unit_label: 'access score (0–100)',
+												basis_note: 'Mean across sample points.'
+											}
+										]
+									}
+								]
+							: [])
+					]
+				: [];
+			const shown = items.map((m) => ({ ...m, default_display: 'shown' }));
 			return json(route, {
-				items: grains.length
-					? [
-							{
-								key: 'fresh_food_access',
-								label: 'Access to fresh food',
-								summary: 'People with a fresh-food destination nearby.',
-								unit_label: '% with access',
-								topic: 'access',
-								topic_label: 'Access to destinations',
-								grains
-							},
-							...(scenario.hasRenderableResults
-								? [
-										{
-											key: 'public_transport_access',
-											label: TRANSIT.name,
-											summary: TRANSIT.summary,
-											unit_label: '% with access',
-											topic: 'access',
-											topic_label: 'Access to destinations',
-											grains: [
-												{
-													grain: 'grid_cell',
-													slug: TRANSIT.slug,
-													label: 'Map grid',
-													unit_label: scenario.transitUnit ?? 'access score (0–100)',
-													basis_note: 'Mean across sample points.'
-												}
-											]
-										},
-										{
-											key: 'healthcare_access',
-											label: HEALTHCARE.name,
-											summary: HEALTHCARE.summary,
-											unit_label: '% with access',
-											topic: 'access',
-											topic_label: 'Access to destinations',
-											grains: [
-												{
-													grain: 'grid_cell',
-													slug: HEALTHCARE.slug,
-													label: 'Map grid',
-													unit_label: 'access score (0–100)',
-													basis_note: 'Mean across sample points.'
-												}
-											]
-										}
-									]
-								: [])
-						]
-					: []
+				items: projectMetrics
+					? shown.map((m) => ({ ...m, display: 'shown', needed_by: [], off_reason: [] }))
+					: shown
 			});
 		}
 		const raster = rasterResponse(route, path);

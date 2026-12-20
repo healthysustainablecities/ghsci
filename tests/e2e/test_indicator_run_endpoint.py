@@ -112,14 +112,14 @@ def test_nothing_to_compute_leaves_an_incident_naming_the_indicators(
 ) -> None:
     """Every indicator turned off: the phase is refused at launch, and the
     failure screen sends the user to Settings > Indicators on this subtype."""
-    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.metrics import published_metrics
 
     pid = str(uuid4())
     _ingest(
         workflow_client,
         pid,
         tmp_path,
-        indicators={"disabled": [s.slug for s in indicator_registry.all_specs()]},
+        indicators={"display": {m.key: "off" for m in published_metrics()}},
     )
 
     state = run_workflow(workflow_client, pid, **_INDICATORS)

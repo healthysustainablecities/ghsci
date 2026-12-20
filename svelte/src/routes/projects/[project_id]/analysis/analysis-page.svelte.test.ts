@@ -118,11 +118,13 @@ function wireGet(
 		values?: Record<string, number>;
 		valuesByRsid?: Record<string, Record<string, number>>;
 		valuesPromiseByRsid?: Record<string, Promise<Record<string, number>>>;
-		// Published metrics backing /catalog/metrics. Defaults to one singleton metric
+		// Published metrics backing /projects/{id}/metrics (shown unless they say). Defaults to one singleton metric
 		// per indicator; pass explicitly to put a map surface and a city figure under
 		// one metric. Shape must match `PublishedMetric` — a mock that drifts from the
 		// real payload is how a page-level suite goes green against a contract the
 		// server no longer serves.
+		/** Metric keys the project hides (display: 'hidden'). */
+		hidden?: string[];
 		families?: {
 			key: string;
 			label: string;
@@ -137,6 +139,7 @@ function wireGet(
 				unit_label: string;
 				basis_note: string;
 			}[];
+			display?: 'shown' | 'hidden' | 'off';
 		}[];
 		// The shared validity verdict. Only current results (or the last published
 		// generation during indicator recomputation) are consumable.
@@ -322,8 +325,8 @@ function wireGet(
 					error: undefined
 				});
 			}
-			// The published metric catalog the picker reads.
-			if (path.endsWith('/catalog/metrics')) {
+			// The project's published metrics the picker reads.
+			if (path === '/api/v1/projects/{project_id}/metrics') {
 				const families =
 					opts.families ??
 					(opts.indicators ?? []).map((it) => ({
@@ -346,7 +349,14 @@ function wireGet(
 							}
 						]
 					}));
-				return Promise.resolve({ data: { items: families }, error: undefined });
+				const items = families.map((family) => ({
+					display: opts.hidden?.includes(family.key) ? 'hidden' : 'shown',
+					default_display: 'shown',
+					needed_by: [],
+					off_reason: [],
+					...family
+				}));
+				return Promise.resolve({ data: { items }, error: undefined });
 			}
 			if (path.endsWith('/area-summary')) {
 				return Promise.resolve({ data: opts.areaSummary, error: undefined });
@@ -1370,6 +1380,20 @@ test('a recompute repoints the selected metric at the new result_set (no reload 
 	// The page repoints to the new generation automatically — no manual reload: the
 	// legend's range is the new result set's (5–7), not the old one's (1k–3k).
 	await expect.element(legend.getByText('7', { exact: true }).first()).toBeVisible();
+});
+
+test('a hidden first metric is not the one Analysis opens on', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [
+			densityItem,
+			{ ...densityItem, slug: 'walkability', name: 'Walkability', result_set_id: 'rs-w' }
+		],
+		hidden: ['population_per_sqkm']
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect
+		.element(screen.getByTestId('results-map'))
+		.toHaveAttribute('data-raster-url', painted('walkability'));
 });
 
 test('a full re-run repaints the indicator the reader chose, not the first one', async () => {

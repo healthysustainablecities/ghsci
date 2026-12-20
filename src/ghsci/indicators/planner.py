@@ -20,12 +20,15 @@ from __future__ import annotations
 
 import graphlib
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.indicators.registry import indicator_registry
 from ghsci.storage.errors import UnresolvableConfigError
+
+if TYPE_CHECKING:
+    from ghsci.indicators.decorator import IndicatorSpec
 
 _log = logging.getLogger("ghsci.indicators.planner")
 
@@ -46,10 +49,23 @@ class IndicatorRunArgs(BaseModel):
     (validated + merged over each indicator's parameter-model defaults). Empty
     for indicators that take only spec defaults."""
     disabled_slugs: list[str] = Field(default_factory=list)
-    """Validated ``indicators.disabled`` (sorted). Threaded into the
+    """Every slug switched off by ``indicators.display`` (sorted). Threaded into the
     orchestrator → resolver ``unavailable_upstreams`` invariant so a disabled
     producer's frozen prior result_set is never consumed by a scheduled
     consumer (optional inputs fall back to the absent container instead)."""
+
+
+def required_upstreams(spec: IndicatorSpec) -> set[str]:
+    """The indicators ``spec`` cannot run without: its required
+    ``IndicatorResultInput`` producers. The feasibility pass below drops a consumer
+    whose required producer is not scheduled; an optional input never does."""
+    from ghsci.indicators.idl import IndicatorResultInput
+
+    return {
+        inp.dependency_indicator_slug
+        for inp in spec.inputs.values()
+        if isinstance(inp, IndicatorResultInput) and inp.required
+    }
 
 
 def catalog_execution_order() -> tuple[str, ...]:
@@ -103,7 +119,7 @@ def _resolve_schedulable_indicator_slugs(
     cannot be satisfied are omitted (not failed): scheduling an unrunnable
     indicator is a planner error to avoid, not a worker error to report.
 
-    ``disabled_slugs`` (``indicators.disabled``) are treated as unschedulable
+    ``disabled_slugs`` (the slugs ``indicators.display`` switches off) are treated as unschedulable
     *inside* the feasibility pass, so the cascade the config promises falls out
     of the existing clause-c logic: a composite whose required dependency is
     disabled (and has no other satisfaction path) drops out of the run instead
@@ -227,17 +243,6 @@ def _resolve_schedulable_indicator_slugs(
             inp.attribute_key, inp.feature_type_slug
         )
 
-    def _result_input_ok(inp: IndicatorResultInput) -> bool:
-        if not inp.required:
-            return True
-        # Only an upstream scheduled in this run (clause c — transitive
-        # feasibility) satisfies a required dependency; a disabled one never
-        # is. A prior result_set is not a satisfaction path: the worker binds
-        # consumers to this run's sets (``bound_upstream_result_set``), and
-        # consuming a producer's frozen output would silently mix a live
-        # composite with dead upstream data.
-        return inp.dependency_indicator_slug in schedulable
-
     for slug in ordered:
         if slug in disabled:
             continue
@@ -249,7 +254,8 @@ def _resolve_schedulable_indicator_slugs(
             elif isinstance(inp, ObservationInput):
                 ok = _observation_input_ok(inp)
             elif isinstance(inp, IndicatorResultInput):
-                ok = _result_input_ok(inp)
+                # Checked below with every required producer at once.
+                continue
             elif isinstance(inp, AssetInput | ParameterInput):
                 # AssetInput / ParameterInput are not yet supported by the v1
                 # worker; treat as not-satisfiable so we don't schedule
@@ -267,7 +273,13 @@ def _resolve_schedulable_indicator_slugs(
                 ok = False
             if not ok:
                 break
-        if ok:
+        # Only an upstream scheduled in this run (clause c — transitive
+        # feasibility) satisfies a required dependency; a disabled one never
+        # is. A prior result_set is not a satisfaction path: the worker binds
+        # consumers to this run's sets (``bound_upstream_result_set``), and
+        # consuming a producer's frozen output would silently mix a live
+        # composite with dead upstream data.
+        if ok and required_upstreams(spec) <= schedulable:
             schedulable.add(slug)
 
     # Return in topo order so composites schedule after deps.
@@ -308,7 +320,7 @@ def resolve_indicator_run_args(
         loader_classes=[],
         project_backend=project_backend,
         params_by_role=None,
-        # ``indicators.disabled`` participates in feasibility (not a
+        # ``indicators.display`` ``off`` participates in feasibility (not a
         # post-filter) so disabling a producer cascades to its dependents.
         disabled_slugs=disabled,
     )

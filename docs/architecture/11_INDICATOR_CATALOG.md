@@ -10,7 +10,7 @@ The catalog is the v1 reference set carried over from the legacy GHSCI methodolo
 
 ## One unified set, method as parameter
 
-There are **no `__legacy` twins**. The legacy↔modern method choice (binary vs soft-threshold access, sum vs weighted-mean daily-living, within-city vs benchmark walkability, ×100 percent vs fraction, two-node vs nearest-node snap, 12 m intersection consolidation vs degree-≥3) is a **parameter** on each slug. **Defaults reproduce the published GHSCI 1000-city reporting methodology**, so out-of-the-box numbers match the reference table; the modern alternatives are opt-in parameter values. Per-project overrides flow through `indicators.overrides[<slug>]` ([`settings/indicators.py`](../../src/ghsci/settings/indicators.py)); `indicators.disabled` skips a slug entirely.
+There are **no `__legacy` twins**. The legacy↔modern method choice (binary vs soft-threshold access, sum vs weighted-mean daily-living, within-city vs benchmark walkability, ×100 percent vs fraction, two-node vs nearest-node snap, 12 m intersection consolidation vs degree-≥3) is a **parameter** on each slug. **Defaults reproduce the published GHSCI 1000-city reporting methodology**, so out-of-the-box numbers match the reference table; the modern alternatives are opt-in parameter values. Per-project overrides flow through `indicators.overrides[<slug>]` ([`settings/indicators.py`](../../src/ghsci/settings/indicators.py)); `indicators.display` sets each published metric `shown`, `hidden` (computed, not listed in Analysis) or `off` (not computed), with code defaults on the spec (`default_display`).
 
 Where the kernels live:
 
@@ -60,7 +60,7 @@ Ask the code, in whichever form suits the question:
 | The full specs in-process | `indicator_registry.all_specs()` after importing `ghsci.indicators.builtins`; `.to_manifest()` for the catalog-sync projection |
 | The kernels themselves | the modules in the table above |
 
-The registry list is the app-wide catalog; **what a given project computes is a subset of it**. The planner's feasibility pass drops any chain whose declared inputs cannot be produced — a project with no GTFS feed leaves the whole transit-access chain unscheduled rather than writing null rows — and `indicators.disabled` removes slugs outright. Only the per-project endpoint answers "what will actually run here".
+The registry list is the app-wide catalog; **what a given project computes is a subset of it**. The planner's feasibility pass drops any chain whose declared inputs cannot be produced — a project with no GTFS feed leaves the whole transit-access chain unscheduled rather than writing null rows — and `indicators.display` `off` removes a metric outright (every slug of it, the metrics that require it, and the unpublished steps only it needed). Only the per-project endpoint answers "what will actually run here".
 
 Every `IndicatorResultInput` names a slug in the same registry, and every `FeatureInput` / `ObservationInput` leaf is produced by a loader documented in [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md). That closure is what makes the catalog schedulable, and the planner enforces it — this document asserting it would prove nothing.
 

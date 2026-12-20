@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from typing import cast
+from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict
 
@@ -209,6 +209,9 @@ class PublishedMetric(BaseModel):
     """The reading group's heading, in the reader's language."""
     grains: list[PublishedGrain]
     """``grid_cell`` before ``region``; at least one is always present."""
+    default_display: Literal["shown", "hidden"] = "shown"
+    """The code default for whether Analysis lists it (the owner's
+    ``IndicatorSpec.default_display``); a project may choose otherwise."""
 
 
 class PublishedMetricsResponse(BaseModel):
@@ -217,6 +220,28 @@ class PublishedMetricsResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     items: list[PublishedMetric]
+
+
+class ProjectMetric(PublishedMetric):
+    """A published metric with one project's choice for it resolved
+    (``indicators.display`` over the code default)."""
+
+    display: Literal["shown", "hidden", "off"]
+    """``shown``: Analysis lists it. ``hidden``: computed and downloadable, not
+    listed. ``off``: not computed (by the project, or because a metric it needs
+    is off: see ``off_reason``)."""
+    needed_by: list[str]
+    """Keys of the published metrics that cannot be computed without this one."""
+    off_reason: list[str]
+    """When off because other metrics are: their keys. Empty otherwise."""
+
+
+class ProjectMetricsResponse(BaseModel):
+    """Body of ``GET /api/v1/projects/{project_id}/metrics``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    items: list[ProjectMetric]
 
 
 def _publication_owners(
@@ -301,6 +326,7 @@ def published_metrics() -> list[PublishedMetric]:
                 unit_label=copy.unit_label,
                 topic=topic.value,
                 topic_label=topic.label,
+                default_display=owner.default_display,
                 grains=[
                     PublishedGrain(
                         grain=g.grain,

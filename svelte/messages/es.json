@@ -559,7 +559,6 @@
 	"hint_osm": "OpenStreetMap proporciona la red viaria, los destinos y los espacios abiertos. Es obligatorio: la mayoría de los indicadores dependen de él.",
 	"hint_population": "La densidad de población alimenta los indicadores de accesibilidad y de densidad. Sube un ráster o deja que GHSCI descargue WorldPop / GHS-POP para la región.",
 	"hint_region": "La región de estudio es la zona urbana sobre la que se mide cada indicador. Defínela con un rectángulo envolvente o con un archivo de límites subido.",
-	"indicator_compute": "Calcular este indicador",
 	"indicator_failed_log": "Ver el motivo en el registro",
 	"indicator_failed_title": "No se pudo calcular este indicador",
 	"indicator_family_customised": [
@@ -603,7 +602,6 @@
 			}
 		}
 	],
-	"indicator_wont_compute": "no se calculará",
 	"indicators_description": "Ajusta los parámetros de los indicadores. Lo que no cambies usa su valor predeterminado publicado.",
 	"indicators_load_failed": "No se han podido cargar los indicadores. Ejecuta el análisis una vez y vuelve a intentarlo.",
 	"indicators_loading": "Cargando el catálogo de indicadores…",
@@ -765,6 +763,15 @@
 	"map_view_buildings": "Edificios en 3D",
 	"map_view_flat": "2D",
 	"map_view_tilted": "Inclinada",
+	"metric_display_compute": "Calcular",
+	"metric_display_compute_label": "Calcular {label}",
+	"metric_display_help": "Mostrar incluye un indicador en el Análisis, al instante. Calcular detiene o reanuda su cálculo en la próxima ejecución; un indicador oculto se sigue calculando y descargando.",
+	"metric_display_needed_by_many": "{labels} lo necesitan. También se desactivarán.",
+	"metric_display_needed_by_one": "{labels} lo necesita. También se desactivará.",
+	"metric_display_off_because": "Desactivado porque {labels} está desactivado",
+	"metric_display_show": "Mostrar",
+	"metric_display_show_label": "Mostrar {label}",
+	"metric_display_title": "Qué indicadores muestra este proyecto",
 	"network_clip": "Conservar los puntos dentro de las celdas",
 	"network_clip_hint": "Descarta los puntos que quedan fuera de todas las celdas de población.",
 	"network_connection_threshold": "Umbral de conexión (nodos)",
