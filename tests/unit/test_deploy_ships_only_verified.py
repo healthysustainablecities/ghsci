@@ -338,3 +338,19 @@ def test_indicator_certification_runs_when_its_execution_path_changes() -> None:
     assert "indicator-cert" not in _job("ci.yml", "python")
     ops = (_WORKFLOWS / "ops-status.yml").read_text()
     assert "Indicator certification]" in ops and '"indicator-cert.yml"]' in ops
+
+
+def test_the_required_check_goes_red_when_a_run_is_cancelled() -> None:
+    """A skipped required check counts as passed, so `verdict` must not skip.
+
+    Under ``!cancelled()`` a cancelled run skipped it and the pull request
+    could merge without its tests; without `changes` every job is skipped too.
+    """
+    job = _parsed_job("ci.yml", "verdict")
+    assert job["if"].startswith("${{ always() &&")
+    gate = next(
+        s for s in job["steps"] if s.get("name") == "Every job passed or was not needed"
+    )
+    assert "if" not in gate
+    assert '[ "$CHANGES" = success ]' in gate["run"]
+    assert gate["env"]["CHANGES"] == "${{ needs.changes.result }}"
