@@ -14,7 +14,7 @@
 
 - Unit of choice = published-metric key (`PublishedMetric.key`, same as `MetricFamily.key`). No per-slug switch in any UI.
 - States: `"shown" | "hidden" | "off"`. Code default is only ever `"shown"` or `"hidden"`.
-- Code-default `hidden`: exactly the families keyed by `z_local_daily_living`, `z_local_nh_population_density`, `z_local_nh_intersection_density`, `all_cities_walkability`, `all_cities_walkability_above_median`, `all_cities_walkability_below_median`. `local_nh_population_density_meets_threshold` and `local_nh_intersection_density_meets_threshold` stay `shown`.
+- Code-default `hidden`: exactly the 21 keys in `HIDDEN_BY_DEFAULT` (Task 1): the six 25-city comparisons, all five City profile metrics, and the nine urban-heat index inputs plus `pct_urban_heat_guhvi_measured`. Everything else (31 metrics) is `shown`, including `local_nh_population_density_meets_threshold` and `local_nh_intersection_density_meets_threshold`.
 - Config stores only non-default values: `IndicatorSettings.display: dict[str, Literal["shown","hidden","off"]]`; `IndicatorSettings.disabled` is **deleted** (no compat shim; projects are recomputed).
 - A `shown`↔`hidden` change must not change `compute_fingerprints(config)` (any field).
 - Hidden: absent from Analysis list and Overview figures; present in downloads. Off: absent from all three.
@@ -32,7 +32,7 @@
 
 ---
 
-### Task 1: `default_display` on the spec + the six defaults
+### Task 1: `default_display` on the spec + the reviewed defaults
 
 **Files:**
 - Modify: `src/ghsci/indicators/decorator.py` (`IndicatorSpec`, `indicator(...)` kwarg)
@@ -47,12 +47,22 @@
 
 ```python
 HIDDEN_BY_DEFAULT = {
+    # Walkability: the 25-city comparisons
     "z_local_daily_living", "z_local_nh_population_density",
     "z_local_nh_intersection_density", "all_cities_walkability",
     "all_cities_walkability_above_median", "all_cities_walkability_below_median",
+    # City profile: study-region facts, not results
+    "sample_point_count", "region_area_sqkm", "region_population",
+    "intersection_count", "intersections_per_sqkm",
+    # Urban heat: index inputs + coverage check
+    "urban_heat_land_surface_albedo", "urban_heat_ndvi", "urban_heat_ndbi",
+    "urban_heat_local_climate_zone_ordered",
+    "urban_heat_population_density_per_sqkm", "urban_heat_vulnerable_pop_pct",
+    "urban_heat_child_dependency_ratio", "urban_heat_subnational_hdi",
+    "urban_heat_infant_mortality_rate", "pct_urban_heat_guhvi_measured",
 }
 
-def test_only_the_25_city_comparisons_are_hidden_by_default() -> None:
+def test_hidden_by_default_is_exactly_the_reviewed_set() -> None:
     hidden = {m.key for m in published_metrics() if m.default_display == "hidden"}
     assert hidden == HIDDEN_BY_DEFAULT
 
@@ -61,10 +71,10 @@ def test_default_display_needs_a_publication() -> None:
         IndicatorSpec(slug="x", name="x", default_display="hidden", ...)
 ```
 
-(Confirm each key above equals the family key `published_metrics()` reports; if a family key differs from the slug named, use the reported key and keep the six metrics the same.)
+(Keys verified against `published_metrics()` on 2026-12-20.)
 
 - [ ] **Step 2:** `pytest tests/unit/test_published_metrics.py -v` → FAIL (`default_display` unknown).
-- [ ] **Step 3:** Add the field + a model validator rejecting `default_display="hidden"` without `publication`; thread it through `indicator(...)` and `register_from_table` row builders; set `"hidden"` on the six owners; populate `PublishedMetric.default_display` in `published_metrics()`.
+- [ ] **Step 3:** Add the field + a model validator rejecting `default_display="hidden"` without `publication`; thread it through `indicator(...)` and `register_from_table` row builders; set `"hidden"` on the owners of the 21 keys (table rows via `register_from_table`, hand-written specs directly); populate `PublishedMetric.default_display` in `published_metrics()`.
 - [ ] **Step 4:** Rerun → PASS. Also `pytest tests/unit -k "metric or catalog" -q`.
 - [ ] **Step 5:** Commit `feat(indicators): code default for whether a metric is shown`.
 
@@ -198,7 +208,7 @@ Port `test_disabled_producer_cascades_to_dependent_composite`, `test_disabled_un
   ```
   Draft missing or no `indicators.display` → `{}` choices. Unknown project → 404 `not_found` (same as draft route). No ETag needed (draft changes often); `Cache-Control: no-store`.
 
-- [ ] **Step 1: Write failing tests**: defaults (six hidden), a draft `{"indicators": {"display": {"<k>": "off"}}}` yields `off` for `<k>` and its dependents with `off_reason`, a draft with an unknown key returns 200 without it, a project with no draft returns defaults, items order equals `/catalog/metrics` order.
+- [ ] **Step 1: Write failing tests**: defaults (the 21 `HIDDEN_BY_DEFAULT` keys hidden), a draft `{"indicators": {"display": {"<k>": "off"}}}` yields `off` for `<k>` and its dependents with `off_reason`, a draft with an unknown key returns 200 without it, a project with no draft returns defaults, items order equals `/catalog/metrics` order.
 - [ ] **Step 2:** Run → FAIL (404 route).
 - [ ] **Step 3:** Implement route; regenerate OpenAPI + TS schema.
 - [ ] **Step 4:** Run → PASS; also the OpenAPI drift test (`grep -rln openapi.json tests`).
@@ -212,14 +222,14 @@ Port `test_disabled_producer_cascades_to_dependent_composite`, `test_disabled_un
 - Modify: `buildPickableMetrics` (where `PickableMetric` is defined) to carry `display`; drop `off` metrics there
 - Modify: `svelte/src/lib/components/analysis/panels/IndicatorList.svelte` — `indicatorGroups(workspace.metrics.filter((m) => m.display === 'shown'))`
 - `GroupedDownloads.svelte` keeps `workspace.metrics` (shown + hidden, off already dropped)
-- Modify: `svelte/src/lib/components/project/home/citySummary.ts` (`citySections`, `cityFacts`) — consider only `display === 'shown'` catalog items
+- Modify: `svelte/src/lib/components/project/home/citySummary.ts` — `citySections` considers only `display === 'shown'` items; `cityFacts` (`CARD_FACTS`) ignores display and drops only `off` items, so the card keeps population/area while City profile is hidden
 - Tests: `analysis-page.svelte.test.ts`, `overview-page.svelte.test.ts`, `indicatorModel.test.ts`, `CitySummary.svelte.test.ts` — mock path `/api/v1/projects/{id}/metrics`
 
 **Interfaces:**
 - Consumes: Task 4 `ProjectMetric` via `components['schemas']['ProjectMetric']`.
 - Produces: `PickableMetric.display: 'shown' | 'hidden'`.
 
-- [ ] **Step 1: Write failing tests**: Analysis list omits a `hidden` metric; downloads list includes it; an `off` metric appears in neither; Overview omits a hidden region figure; Overview with all figures hidden shows its existing empty state.
+- [ ] **Step 1: Write failing tests**: Analysis list omits a `hidden` metric; downloads list includes it; an `off` metric appears in neither; Overview omits a hidden region figure from the result boxes; the card still shows `region_population` while it is `hidden` (but not when `off`); Overview with all figures hidden shows its existing empty state.
 - [ ] **Step 2:** `cd svelte && npx vitest run <the four files>` → FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Rerun → PASS; `npm run check`.

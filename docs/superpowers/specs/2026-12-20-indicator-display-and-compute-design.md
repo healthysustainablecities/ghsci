@@ -67,10 +67,28 @@ The first concrete use: hide the six indicators that compare the city with the
   declaration (beside `MetricLabel` on the owning spec, or as a field of the
   publication — builder's call, but it must not live inside the reader copy
   strings). One place per metric; no separate list to keep in sync.
-- Initial `hidden` defaults: the six 25-city metrics above. Other candidates from
-  the 2026-12-20 review (sample-point count, raw intersection count, food
-  court/pub/bar, heat component layers, "People with a heat index") are **not**
-  changed in this work; the owner decides them separately once the switch exists.
+- Initial `hidden` defaults (owner decisions, 2026-12-20 category review; 21 of
+  52 hidden, 31 shown):
+  - **Access**: none hidden (all 15 shown, including the 6 food & drink places
+    and large public green space).
+  - **Walkability**: the six 25-city comparisons above.
+  - **Density**: none hidden.
+  - **City profile**: all five — `sample_point_count`, `region_area_sqkm`,
+    `region_population`, `intersection_count`, `intersections_per_sqkm`. Legacy
+    calls these study-region information, not indicators; population and area
+    are on the Overview card and the population layer.
+  - **Green space**: none hidden.
+  - **Urban heat**: the nine index inputs and the coverage check —
+    `urban_heat_land_surface_albedo`, `urban_heat_ndvi`, `urban_heat_ndbi`,
+    `urban_heat_local_climate_zone_ordered`,
+    `urban_heat_population_density_per_sqkm`, `urban_heat_vulnerable_pop_pct`,
+    `urban_heat_child_dependency_ratio`, `urban_heat_subnational_hdi`,
+    `urban_heat_infant_mortality_rate`, `pct_urban_heat_guhvi_measured`. Shown:
+    the index, its class, people most vulnerable, land surface temperature and
+    the three sub-scores.
+- The legacy report's log-scale distribution chart of neighbourhood densities
+  (with the 5,700 / 100 thresholds) is **not** part of this work; separate
+  follow-up.
 - "Dense enough / Connected enough for walking" stay **shown** (owner decision
   2026-12-20): their thresholds come from the 25-city study (Cerin et al. 2022)
   but they are absolute yes/no tests, not a comparison with the 25 cities.
@@ -134,8 +152,12 @@ DB + registry, like the layers manifest).
 - **Analysis page** (`IndicatorsPanel` / `IndicatorList` via
   `indicatorModel.ts`, `resultsController`, `areaModel`): read the project
   metrics endpoint instead of `/catalog/metrics`; list only `shown`.
-- **Overview city summary** (`api/city_summary.py` + `citySummary.ts`): only
-  `shown` metrics.
+- **Overview city summary** (`api/city_summary.py` + `citySummary.ts`): the
+  result boxes (`citySections`) list only `shown` metrics. The card facts
+  (`cityFacts`, the fixed `CARD_FACTS` list: population, area, density,
+  intersections) are **not** filtered by display — they are the city's
+  description, and City profile is hidden by default. They drop out only when
+  `off` (no result to show).
 - **Settings → Indicators** (existing page,
   `routes/projects/[project_id]/settings/indicators`): add a list of every
   published metric grouped by topic, each row with **Show** and **Compute**
