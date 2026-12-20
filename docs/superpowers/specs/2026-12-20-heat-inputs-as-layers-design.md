@@ -1,189 +1,195 @@
 # Urban-heat inputs as map layers — design
 
-Date: 2026-12-20. Status: approved approaches (owner, this date); builds on
-`feat/indicator-display-compute` (per-project shown/hidden/off), so implementation
-starts from `main` once that branch has merged.
+Date: 2026-12-20. Status: owner decisions recorded below; revised after two adversarial
+reviews (code correctness, design coherence). Builds on
+`feat/indicator-display-compute` (per-project shown/hidden/off): implementation starts
+from `main` once that branch has merged.
 
 ## Intent
 
 The Analysis indicator list should hold results only. The ten inputs of the urban heat
 vulnerability index (GUHVI) are data a source supplies, not results; they belong with
 Population in the map's layers section. The owner wants the definition of "indicator"
-written in the code, so this distinction is a rule, not a one-off clean-up.
+written in the code, so the distinction is a rule, not a one-off clean-up. The display
+branch already hides nine of the inputs by default; this change makes the catalog
+match the definition (owner: go ahead).
 
-## The definition (adopted)
+## The definition (adopted, wording tightened after review)
 
-Backed by a sourced review (SDMX / Eurostat / OECD-JRC comparability test; GCOS lists
-LST and albedo as Essential Climate Variables; Turner et al. 2025 call GUHVI's ten
-layers "inputs"; SDG 11.6.2 is a population-weighted mean; legacy's
-`output_data_dictionary.csv` separates study-region statistics from indicator
-estimates). Report: side-session notes, `reports/Indicator definition for GHSCI.md`.
+Sources: SDMX / Eurostat / OECD-JRC (comparability), GCOS (LST and albedo are Essential
+Climate Variables), Turner et al. 2025 (GUHVI's ten layers are "inputs"), SDG 11.6.2
+(population-weighted mean as an indicator), legacy `output_data_dictionary.csv`
+(study-region statistics apart from indicator estimates). Report: side-session notes,
+`reports/Indicator definition for GHSCI.md`.
 
 > An indicator is a named, documented summary measure of a health- or
 > sustainability-relevant aspect of a city, computed by a stated method from data for a
-> reporting unit (a grid cell, an area or the region) and expressed so values compare
-> across units and cities (a rate, share, density, distance, weighted mean or score).
-> Input layers, denominators and study-region facts are data or context, even when
-> stored per grid cell. Data is shown as a map layer, not listed as an indicator.
+> reporting unit (a sample point, grid cell, area or the region) and expressed so values
+> compare across units and cities (a rate, share, density, distance, weighted mean or
+> score). A published sub-index of a composite is an indicator. A value used only as an
+> input, a denominator or a study-region fact is data or context, even when stored per
+> grid cell: it is not listed as an indicator, and where it has a map form it is a map
+> layer.
 
 Written into the `IndicatorSpec` docstring (`src/ghsci/indicators/decorator.py`) and at
-the top of `docs/architecture/08_INDICATOR_AUTHORING.md`. No automated check: the
-index and sub-indices also republish loader-written values, so an input-shape check
-cannot tell results from inputs without moving the heat scoring out of the loader.
+the top of `docs/architecture/08_INDICATOR_AUTHORING.md`, with a **known exceptions**
+list for follow-up: annual NDVI per cell (`grid_green_index`, `green_index`), the City
+profile facts and counts (`grid_population`, `region_population`, areas,
+`intersection_count`, sample-point counts), gross density (`population_per_sqkm`,
+`pop_per_sqkm`), the coverage share `pct_urban_heat_guhvi_measured`, and the GUHVI class
+(a classed view of the index). No automated check: the index and sub-indices republish
+loader-written values, so an input-shape check cannot tell results from inputs.
+
+Population-weighted LST is kept as an indicator by the owner's choice, on a stated
+rationale: population exposure to a hazard, the SDG 11.6.2 analogue. The definition
+would admit other population-weighted inputs (e.g. NDVI) too; none has that rationale
+here, so they go.
 
 ## Goals
 
-1. Delete the ten heat-input indicators (`HEAT_INPUTS` in
-   `indicators/builtins/urban_heat.py`) and every rollup generated from them, except
-   the population-weighted land surface temperature.
-2. Keep `pop_urban_heat_land_surface_temp_c` (region) and
-   `area_pop_urban_heat_land_surface_temp_c` (custom area) as indicators, now reading
-   the grid layer `lst_c` directly instead of the deleted grid indicator. Same slugs,
-   same values.
+1. Delete nine heat-input indicators (`HEAT_INPUTS` except LST) and every rollup and
+   custom-area twin generated from them.
+2. Keep the city and per-area population-weighted LST (`pop_urban_heat_land_surface_temp_c`,
+   `area_pop_urban_heat_land_surface_temp_c`) with identical values (owner: hidden grid
+   step, below).
 3. All ten inputs are selectable map layers in the urban-heat group.
-4. Downloads still carry all ten per-cell values.
+4. Downloads carry all ten per-cell values the index used.
 5. The PDF report keeps both land-surface-temperature maps.
-6. The LST metric keeps its key `urban_heat_land_surface_temp_c` (owner, 2026-12-20):
-   the region rollup carries `metric_family="urban_heat_land_surface_temp_c"` and the
-   `MetricLabel` copy moves onto it (today on the grid `HeatInput`, and the family key
-   comes from the root of the rollup chain, `metrics.py:148-152`). Analysis lists it as
-   a city and per-area figure with no grid map; per-cell temperature is the satellite
-   layer. Saved `indicators.display` keys and `metric.urban_heat_land_surface_temp_c.*`
-   i18n strings stay valid; the grid grain's `basis_note`, if any, goes.
 
 ## Non-goals
 
-- GUHVI class as a classed view rather than its own indicator (noted, follow-up).
-- `grid_population` and the City profile facts as data (follow-up; display plan
-  already hides the profile).
+- Reclassifying the known exceptions above.
 - Moving heat scoring out of `UrbanHeatLoader`.
+- Listing figure-only metrics in Analysis (owner: LST shows in the Overview city
+  summary, the custom-areas panel and the report; per-cell temperature is the layer).
 - A picker control in the layer panel (option C, rejected).
 
 ## Anti-goals
 
-- No compat shims for existing projects or saved layer visibility; they recompute /
-  reset.
-- No second catalog of layer facts: the backend registry stays the one source; the
-  frontend catalog keeps only presentation it already owns.
+- No compat machinery: existing projects recompute; saved layer visibility resets. A
+  project whose saved `indicators.display` names a deleted metric fails apply naming the
+  key (the display branch's strict check); the release note says to clear it in Settings.
+- No new name or unit vocabularies beyond what one layer entry needs.
 
 ## Approaches (owner chose A)
 
 - **A. Registry keyed by layer id (chosen).** `LAYER_REGISTRY` key = layer id;
-  `LayerStyle` gains `feature_type` (defaults to the key). Flat, one entry per layer;
-  Population moves onto the same mechanism.
-- B. Views per feature type: a list of views inside each `LayerStyle`. Same result,
-  two-level structure in registry, raster lookup and maintenance audit. Rejected.
-- C. One "Heat index inputs" row with a picker. Shorter panel, but a new control no
-  other layer has, and A's id change is still needed underneath. Rejected.
+  `LayerStyle.feature_type` written explicitly on every entry. Flat; Population moves
+  onto the same mechanism.
+- B. Views per feature type inside `LayerStyle`. Same result, two-level structure in
+  registry, raster lookup and maintenance audit. Rejected.
+- C. One "Heat index inputs" row with a picker. New control; A's id change still needed.
+  Rejected.
 
-Satellite-band inputs (owner chose satellite detail): LST, albedo, hot-season NDVI and
-NDBI show as composite bands at native resolution; the other six as grid values.
+**Satellite inputs (owner, re-confirmed after review).** LST, albedo, hot-season NDVI and
+NDBI show as hot-season composite bands. Under today's heat methods (`legacy_open`,
+`legacy_ee`) those composites are on legacy's grid — 1 km, or 100 m for a region under
+25 km² (`imagery/legacy_grid.py:30-34, 79-82`) — and each project cell's grid value is
+the coverage-weighted mean of those cells (`_urban_heat_legacy.py::derive`). So today the
+band layer and the grid value carry the same information. A future, finer method makes
+the band layer finer with no change here, while a grid value stays capped at the
+project's grid size; the grid values (what the index used) ship in the download.
 
 ## The layers
 
-| Layer id | Feature type | Source | Value unit | New? |
+| Layer id | Feature type | Source | Unit label | New? |
 |---|---|---|---|---|
-| `population` | `grid_cell` | grid layer `population_total` | (count) | renamed from `grid_cell` |
-| `landsat_hot_season` | `landsat_hot_season` | band `lst` | `celsius` | exists |
-| `heat_albedo` | `landsat_hot_season` | band `albedo` | `fraction` | new |
-| `heat_ndvi` | `s2_hot_season` | band `ndvi` | `ndvi` | new |
-| `s2_hot_season` | `s2_hot_season` | band `ndbi` | `index` | exists |
-| `heat_lcz_rank` | `grid_cell` | grid layer `lcz_rank` | `rank` | new |
-| `heat_pop_density` | `grid_cell` | grid layer `pop_density` | `people_per_km2` | new |
-| `heat_vulnerable_pct` | `grid_cell` | grid layer `popv_pct` | `percent` | new |
-| `heat_child_dependency` | `grid_cell` | grid layer `cdr` | `percent` | new |
-| `heat_hdi_deprivation` | `grid_cell` | grid layer `shdi` | `score` | new |
-| `heat_infant_mortality` | `grid_cell` | grid layer `imr` | `score` | new |
+| `population` | `grid_cell` | grid layer `population_total` | people (count) | was `grid_cell` |
+| `heat_lst` | `landsat_hot_season` | band `lst` | °C | was `landsat_hot_season` |
+| `heat_albedo` | `landsat_hot_season` | band `albedo` | albedo (0 to 1) | new |
+| `heat_ndvi` | `s2_hot_season` | band `ndvi` | NDVI (−1 to 1) | new |
+| `heat_ndbi` | `s2_hot_season` | band `ndbi` | NDBI (−1 to 1) | was `s2_hot_season` |
+| `heat_lcz_rank` | `grid_cell` | grid layer `lcz_rank` | rank (1 to 17) | new |
+| `heat_pop_density` | `grid_cell` | grid layer `pop_density` | people per km² | new |
+| `heat_vulnerable_pct` | `grid_cell` | grid layer `popv_pct` | % of people | new |
+| `heat_child_dependency` | `grid_cell` | grid layer `cdr` | children per 100 | new |
+| `heat_hdi_deprivation` | `grid_cell` | grid layer `shdi` | deprivation (0 to 100) | new |
+| `heat_infant_mortality` | `grid_cell` | grid layer `imr` | deprivation (0 to 100) | new |
 
-Band names (`albedo`, `ndvi`) are as the hot-season loader lists them in the feature's
-`bands`; builder verifies against `loaders/builtins/hot_season.py`. Existing ids keep
-their names where the layer already existed (only `grid_cell` → `population`, since a
-type slug can no longer name one of seven layers). Names/i18n: reuse the deleted
-indicators' `MetricLabel` copy (label, summary, unit label) for the layer names and
-tooltips. *Our call:* names follow the existing pattern — frontend paraglide
-`m.layer_<id>` (`layerCatalog.ts`) plus backend `layer.<id>` vocabulary
-(`api/vocabulary.py`, `i18n/app/es.json`); the unit shows through `value_unit`; no
-summary field on `LayerStyle` (YAGNI). All new layers:
-`theme="urban_heat"`, `surface=True`, `default_visible=False`, `scenario_aware=False`.
-Grid-attribute keys come from `_heat_keys.INPUT_COLUMNS`, never re-spelled.
+Band names `albedo`, `ndvi` exist (`heat_ee.BANDS`, `legacy_grid.band_names`). Grid
+attribute keys come from `_heat_keys.INPUT_COLUMNS` values, never re-spelled. Unit
+labels are the deleted indicators' `MetricLabel.unit_label` strings, carried by the layer
+as one `unit_label` (the display text); `ValueUnit` (`ndvi`, `celsius`, `index`) keeps
+only its job of number formatting — `cdr` is not a percent. Names: the deleted
+indicators' `MetricLabel.label` (hot-season NDVI named so it cannot be read as the
+Green group's "NDVI, year"); the satellite layers' legend says "hot-season composite, at
+its own resolution". All heat layers: `theme="urban_heat"`, `surface=True`,
+`default_visible=False`, `scenario_aware=False`. Ordinal LCZ is averaged in overview
+blocks like today; accepted.
 
 ## Backend changes
 
-- **`spatial/layer_registry.py`.** Key = layer id; `LayerStyle.feature_type: str`;
-  new `value_rule: BlockRule` for grid-attribute layers (`peak` for Population,
-  `mean` for the heat layers: a map of data, not people-weighted); `ValueUnit` gains
-  `fraction`, `people_per_km2`, `percent`, `rank`, `score`. `TILE_ATTRIBUTES` stays
-  keyed by feature type.
-- **`api/layers_service.py`.** Manifest entry gains `id` (registry key) beside
-  `type_slug` (= `feature_type`); counts, GeoJSON/tile/export URLs and archives stay
-  keyed by `type_slug`; `raster_keys` keyed by layer id. `_raster_key_of` uses the
-  style's own attribute (drop the `slug == "grid_cell"` special case). Every layer
-  sharing a feature type is `raster` transport, so none carries GeoJSON/tile URLs
-  twice.
-- **`orchestration/rasters.py`.** `_grid_wanted` publishes every registry grid layer
-  (`choropleth_attribute` with its `value_rule`) instead of only `POPULATION`;
-  `composite_sources` and `_raster_key_of` must pass `style.feature_type` (not the
-  registry key) to `composite_raster_source`, or the two new bands find no feature.
-  `_Grid.record`'s `weighted` path is untouched.
-- **Routes (`api/routes/layers.py`).** `_layer_or_404` looks up by feature type
-  (any registry entry whose `feature_type` matches), so GeoJSON, tile, PMTiles and
-  export URLs keep working under `type_slug`.
-- **Layer export (`api/routes/layers.py::export_layer`).** Stays per feature type
-  (`/layers/{type_slug}/export`); carries the attribute of every registry layer of
-  that type, one property each (Population + six heat values on `grid_cell`).
-  `missing_layers` lists any absent. The four satellite inputs' per-cell values reach
-  the grid export too: the export also includes `lst_c`, `albedo`, `ndvi_hot`, `ndbi`
-  as extra grid attributes (an `export_attributes` tuple on the feature type, next to
-  `TILE_ATTRIBUTES`), so all ten values the index used ship in one file.
-- **`choropleth_values`, maintenance audit (`maintenance_service.py`),
-  `indicator_results.py` people lookup.** Iterate / look up by layer id; the class
-  totals read the `population` layer explicitly.
-- **Indicators.** Delete `HEAT_INPUTS` registration from `urban_heat.py` (keep the
-  dataclass only if `_rollups.py` still needs the LST row; simplest is one explicit
-  LST spec). `ObservationInput` has no weighted-mean pushdown (only
-  `IndicatorResultInput` does, `idl.py:178-198`), so the region LST reads `lst_c`
-  per cell (`ObservationInput`, `projection="values_with_nulls"`) beside the existing
-  population and overlap inputs and weights in its kernel with the resolver's
-  population-weighting helper (`_input_resolver.py` `population_weighting` /
-  `grouped_population_weighted_mean`) — *our call: no engine extension for one
-  indicator*. A cell with a null `lst_c` follows the same
-  `regional_mean_missing_cells` rule as a cell with no result. The custom-area twin in
-  `custom_areas.py` reads `lst_c` the same way (`projection="values_with_nulls"` is
-  valid there). Slugs unchanged.
-- **Report (`reports/build.py`).** `MAPS["land_surface_temperature"]` reads the grid
-  layer `lst_c` rather than the deleted slug; `REPORT_SLUGS` drops it. Builder checks
-  the generation snapshot (`observations.parquet` / grid layers) carries `lst_c`; if
-  not, the snapshot materializer adds it. The custom-area map is unchanged
-  (`area_pop_…` stays).
-- **`manifest_schema_version`.** No bump: it already digests the whole registry.
+- **`spatial/layer_registry.py`.** Key = layer id; explicit `feature_type`; `unit_label`.
+  No `value_rule`: the overview rule comes from `block_rule()` — `peak` for Population
+  (a count), `mean` otherwise. `TILE_ATTRIBUTES` stays keyed by feature type.
+- **`api/layers_service.py`.** Manifest entry gains `id`; `type_slug` = `feature_type`.
+  Counts, GeoJSON/tile/PMTiles/export URLs stay by `type_slug`; `raster_keys` by id.
+  `served_manifest` (lines 182-188) looks up `raster_keys` and the registry by `id`.
+  `_raster_key_of` passes `style.feature_type` to `composite_raster_source` and drops the
+  `slug == "grid_cell"` case. A grid-attribute layer other than Population is listed only
+  when its grid layer is stored (`grid_layers.digest(attr)` not None), so projects
+  without heat show no heat rows. `manifest_schema_version` needs no bump.
+- **`orchestration/rasters.py`.** `attribute_raster_key(backend, attribute, rule)` takes
+  the rule, so manifest and published record agree on the key. `_grid_wanted` publishes
+  every registry grid-attribute layer that is stored (rule from `block_rule`);
+  `composite_sources` passes `style.feature_type`.
+- **Routes (`api/routes/layers.py`).** `_layer_or_404` resolves a feature type; for
+  `grid_cell` the GeoJSON feed colours by Population explicitly. The export
+  (`/layers/{type_slug}/export`) carries the attribute of every stored layer of that
+  type plus, for `grid_cell`, all ten `INPUT_COLUMNS` grid values (minus `land`) that
+  are stored; `missing_layers` lists only layers the project has but could not read.
+- **Maintenance audit, `choropleth_values`, `indicator_results.py` class totals.** Audit
+  only stored grid layers; class totals read the `population` layer explicitly.
+- **Indicators.** `urban_heat.py`: nine `HEAT_INPUTS` rows deleted; LST stays under its
+  slug `urban_heat_land_surface_temp_c` with `result_storage="intermediate"` and no
+  publication, so it is computed, never published or listed. Its `Rollup` row and
+  custom-area twin stay as they are: identical values under every methodology, the
+  family key and `per_person` basis note unchanged, `AREA_TWINS` / `AREA_COPY_SLUGS` /
+  `AREA_MAPS` intact. The LST `MetricLabel` moves onto the region rollup (the family's
+  publication owner); builder confirms `metrics.py` accepts an intermediate root with a
+  published child. `_heat_rollups` keeps only LST.
+- **Report (`reports/build.py`).** `MAPS["land_surface_temperature"]` reads grid layer
+  `lst_c` from the snapshot's `observations.parquet` (it carries every grid layer,
+  `spatial/snapshots.py:679-683`); `REPORT_SLUGS` gains `pop_urban_heat_land_surface_temp_c`
+  for lineage; `reports/phase.py` also treats `lst_c` missing from `OBSERVATIONS_NAME`
+  as a missing map. Under `legacy_v4_16` the grid map may paint cells the result
+  excluded (`min_inside`); accepted for a map of data.
+- **Vocabulary / i18n.** `vocabulary.py::localized_layers` keys `layer.<id>`;
+  `es.json`: `layer.grid_cell` → `layer.population`, new heat layer names, and the
+  `metric.<deleted>.*` keys removed.
 
 ## Frontend changes
 
-- `LayerManifestEntry.id` is the key everywhere a layer is identified: `GroupedLayers`
-  rows/test ids, `CATALOG_BY_SLUG` (→ by id), `resolveLayerStyle`, `paintLayerIds`,
-  `surfaces.ts`, `exploreLayerVisibility` (saved flags by id; old keys ignored),
-  `layersController`. Data fetches keep `type_slug`.
-- Downloads (`GroupedDownloads.svelte`, `downloads.svelte.ts`): *our call* — one
-  row per feature type, not per layer: the grid row (named for Population and the
-  heat inputs) downloads the one `grid_cell` export with all ten heat values;
-  composite rows behave as today.
-- `formatRasterValue`: digits/suffix per new unit (`fraction` 2 dp, `percent` 0 dp +
-  %, `people_per_km2`/`rank` 0 dp, `score` 0 dp).
-- Regenerate `api/schema.d.ts`.
+`LayerManifestEntry.id` identifies a layer everywhere; data fetches keep `type_slug`:
+`ManifestLayers.svelte` (`{#each}` key), `surfaces.ts` (`topSurface`, `coveredBy`),
+`GroupedLayers.svelte` (rows, test ids, cover lookup, `displayName`),
+`layerCatalog.ts` (`CATALOG_BY_SLUG` → by id, `rasterTooltip`, `resolveLayerStyle`,
+`paintLayerIds`, `attrLabel` via the layer's name/unit), `RasterInputLayer.svelte`,
+`RasterLegend.svelte`, `layersController.svelte.ts` (grid gate = `id === 'population'`),
+`exploreLayerVisibility` (by id), `featureHover`, e2e `artifact-fixtures.ts`. Downloads
+(`GroupedDownloads.svelte`, `downloads.svelte.ts`): one row per feature type (the grid
+row holds Population and the ten heat values); a composite row once per type. Legend
+and hover show `unit_label`. Regenerate `api/schema.d.ts`.
+
+## Cost
+
+Every indicator's code hash covers `ghsci.spatial` and `_rollups.py`, so this re-keys
+every indicator: a full recompute after deploy (fine: projects recompute).
 
 ## Tests and fixtures
 
-Update `rollup_catalog_baseline.json`, `fixtures/indicators/published_metrics.json`,
+Update `rollup_catalog_baseline.json`, `published_metrics.json`,
 `test_urban_heat_indicators*.py`, `test_population_layer_contract.py`,
-`test_report_build.py`, `test_reuse_key_worker.py`, the display branch's
-`HIDDEN_BY_DEFAULT` (drops the nine input keys), `docs/architecture/11_INDICATOR_CATALOG.md`.
-New: registry test that every `urban_heat` grid layer's attribute is one of the
-observation keys in `INPUT_COLUMNS` values (excluding `heat_land_share`, not a layer); manifest test with two layers of one type; export test carrying all
-ten values; LST rollup equal to the old value on a fixture (1e-4). Work: touched tests
-only; one `make test-fast` + `npm run check` + `npm test` before the PR. PR only on the
-owner's word.
+`test_report_build.py`, `test_reuse_key_worker.py`, `test_app_vocabulary.py`, the
+display branch's `HIDDEN_BY_DEFAULT` and `default_display` rows, and
+`docs/architecture/11_INDICATOR_CATALOG.md`; fix the stale heat comment in
+`metrics.py::published_metrics`. New: every `INPUT_COLUMNS` key except `land` is shown
+by exactly one layer; manifest with two layers of one type (both composite and grid);
+no heat rows without heat; export with all ten values; region and area LST unchanged
+on a fixture under both methodologies (1e-4). Touched tests only while working; one
+`make test-fast` + `npm run check` + `npm test` before the PR. PR only on the owner's
+word.
 
 ## Left to the builder
 
-Exact band names; colours and `z_index` for new layers (below vector layers, unique);
-whether `HeatInput` survives as a type.
+Colours and unique `z_index` for new layers (below vector layers).
