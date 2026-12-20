@@ -222,6 +222,28 @@ class PublishedMetricsResponse(BaseModel):
     items: list[PublishedMetric]
 
 
+class ProjectMetric(PublishedMetric):
+    """A published metric with one project's choice for it resolved
+    (``indicators.display`` over the code default)."""
+
+    display: Literal["shown", "hidden", "off"]
+    """``shown``: Analysis lists it. ``hidden``: computed and downloadable, not
+    listed. ``off``: not computed (by the project, or because a metric it needs
+    is off: see ``off_reason``)."""
+    needed_by: list[str]
+    """Keys of the published metrics that cannot be computed without this one."""
+    off_reason: list[str]
+    """When off because other metrics are: their keys. Empty otherwise."""
+
+
+class ProjectMetricsResponse(BaseModel):
+    """Body of ``GET /api/v1/projects/{project_id}/metrics``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    items: list[ProjectMetric]
+
+
 def _publication_owners(
     registry: IndicatorRegistry | None = None,
 ) -> dict[str, IndicatorSpec]:

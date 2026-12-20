@@ -2032,6 +2032,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Metrics
+         * @description The portal metric catalog (``GET /api/v1/catalog/metrics``, same order and
+         *     copy) with this project's choice for each resolved from its **draft**:
+         *     ``display`` (``shown`` / ``hidden`` / ``off``), the code ``default_display``,
+         *     ``needed_by`` and ``off_reason``. Showing or hiding takes effect at once;
+         *     switching off stops the computation at the next run. A key the draft names
+         *     that no metric has is ignored here (the run rejects it). Reads the global
+         *     database and the registry only, never the project's own.
+         */
+        get: operations["list_project_metrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/indicators": {
         parameters: {
             query?: never;
@@ -5047,6 +5073,50 @@ export interface components {
             cancellable: boolean;
         };
         /**
+         * ProjectMetric
+         * @description A published metric with one project's choice for it resolved
+         *     (``indicators.display`` over the code default).
+         */
+        ProjectMetric: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Summary */
+            summary: string;
+            /** Unit Label */
+            unit_label: string;
+            /** Topic */
+            topic: string;
+            /** Topic Label */
+            topic_label: string;
+            /** Grains */
+            grains: components["schemas"]["PublishedGrain"][];
+            /**
+             * Default Display
+             * @default shown
+             * @enum {string}
+             */
+            default_display: "shown" | "hidden";
+            /**
+             * Display
+             * @enum {string}
+             */
+            display: "shown" | "hidden" | "off";
+            /** Needed By */
+            needed_by: string[];
+            /** Off Reason */
+            off_reason: string[];
+        };
+        /**
+         * ProjectMetricsResponse
+         * @description Body of ``GET /api/v1/projects/{project_id}/metrics``.
+         */
+        ProjectMetricsResponse: {
+            /** Items */
+            items: components["schemas"]["ProjectMetric"][];
+        };
+        /**
          * ProjectReclaimReport
          * @description What the reclaim removed (or, dry run, would remove) for one project.
          */
@@ -5177,6 +5247,12 @@ export interface components {
             topic_label: string;
             /** Grains */
             grains: components["schemas"]["PublishedGrain"][];
+            /**
+             * Default Display
+             * @default shown
+             * @enum {string}
+             */
+            default_display: "shown" | "hidden";
         };
         /**
          * PublishedMetricsResponse
@@ -9328,6 +9404,38 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
             507: components["responses"]["InsufficientStorage"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    list_project_metrics: {
+        parameters: {
+            query?: {
+                /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
+                lang?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectMetricsResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];
         };
     };
