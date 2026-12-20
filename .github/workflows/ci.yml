@@ -223,6 +223,8 @@ jobs:
       # (tests/conftest.py); with this set, a missing cluster fails the run. Not
       # on the static part, which starts no cluster and runs no backend tests.
       GHSCI_REQUIRE_POSTGRES: ${{ matrix.shard && '1' || '' }}
+      # A/B: one DuckDB thread per xdist worker, not cores-1 each.
+      GHSCI_EXECUTOR__CPU_WORKERS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -405,6 +407,8 @@ jobs:
       SKIP_PIPELINE: ${{ needs.changes.outputs.pipeline != 'true' && '1' || '' }}
       # As in python: the Postgres leg fails the run without it.
       GHSCI_REQUIRE_POSTGRES: "1"
+      # A/B: one DuckDB thread per xdist worker, not cores-1 each.
+      GHSCI_EXECUTOR__CPU_WORKERS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
