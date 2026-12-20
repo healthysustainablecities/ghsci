@@ -149,10 +149,24 @@ def _switch(
     new_nginx: str = "server_tokens off; # new\n",
     fail_health_for: str = "",
     nginx_t_rc: int = 0,
+    new_destructive: bool = False,
 ) -> tuple[int, str, dict[str, Path]]:
     app = tmp_path / "app"
     _release(app, "old", "server_tokens off; # old\n")
     _release(app, "new", new_nginx)
+    if new_destructive:
+        for name, files, destructive in (
+            ("old", {}, {}),
+            (
+                "new",
+                {"postgres/0099_x.sql": "h"},
+                {"postgres/0099_x.sql": ["drop-table"]},
+            ),
+        ):
+            manifest = app / "releases" / name / "release-manifest.json"
+            doc = json.loads(manifest.read_text())
+            doc["migrations"] = {"files": files, "destructive": destructive}
+            manifest.write_text(json.dumps(doc))
     (app / "current").symlink_to(app / "releases" / "old")
 
     etc_systemd = tmp_path / "etc" / "systemd"
@@ -249,3 +263,27 @@ def test_a_nginx_config_nginx_rejects_never_stops_the_api(tmp_path: Path) -> Non
     assert "stop ghsci-watchdog.timer" not in host
     assert "# old" in (p["nginx"] / "ghsci-app.conf").read_text()
     assert _live(p["app"]) == "old"
+
+
+def test_a_failed_switch_past_a_destructive_migration_stops_instead_of_rolling_back(
+    tmp_path: Path,
+) -> None:
+    """The old release must not start on a schema the candidate dropped from."""
+
+    rc, out, p = _switch(tmp_path, fail_health_for="new", new_destructive=True)
+
+    assert rc != 0
+    assert "NOT rolling back" in out and "Restoring the database" in out
+    assert _live(p["app"]) == "new"
+    host = p["log"].read_text().splitlines()
+    after_start = host[len(host) - host[::-1].index("start ghsci-api") :]
+    assert after_start[:2] == ["stop ghsci-api", "mask --runtime ghsci-api"], host
+    assert "restart ghsci-api" not in host
+
+
+def test_a_destructive_release_that_comes_up_switches_as_usual(tmp_path: Path) -> None:
+    rc, out, p = _switch(tmp_path, new_destructive=True)
+
+    assert rc == 0, out
+    assert _live(p["app"]) == "new"
+    assert "mask" not in p["log"].read_text()

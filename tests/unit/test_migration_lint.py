@@ -53,6 +53,7 @@ def test_the_repository_passes_its_own_gate() -> None:
 _KNOWN_DESTRUCTIVE = {
     "postgres/0003_feature_pagination.sql": ["drop-index"],
     "postgres/0004_drop_unused_ingestion_run_indexes.sql": ["drop-index"],
+    "postgres/0007_snapshot_version_unique.sql": ["update-rows"],
     "postgres/0008_drop_dataset_preset.sql": ["drop-constraint", "drop-table"],
     "postgres/0010_provenance_side_tables.sql": ["drop-column"],
     "postgres/0011_partition_curated_by_project.sql": ["drop-table", "rename"],
@@ -60,24 +61,32 @@ _KNOWN_DESTRUCTIVE = {
         "drop-constraint",
         "drop-index",
     ],
+    "postgres/0017_pin_implicit_draft_aggregation.sql": ["update-rows"],
+    "postgres/0018_pin_implicit_draft_defaults.sql": ["update-rows"],
+    "postgres/0020_scrub_gtfs_secret.sql": ["update-rows"],
+    "postgres/0025_pin_legacy_defaults.sql": ["update-rows"],
     "postgres/0026_drop_frozen_tables.sql": [
         "drop-column",
         "drop-object",
         "drop-table",
     ],
-    "embedded/global/0005_drop_frozen_tables.sql": ["drop-table"],
     "postgres/0027_drop_grid_pyramid.sql": ["drop-table"],
-    "postgres/0028_grid_layers.sql": ["delete-rows", "truncate"],
+    "postgres/0028_grid_layers.sql": ["delete-rows", "truncate", "update-rows"],
     "embedded/control_sqlite/0008_drop_workflow_events.sql": [
         "drop-column",
         "drop-table",
     ],
     "embedded/control_sqlite/0013_unified_source_pins.sql": ["drop-table", "rename"],
     "embedded/control_sqlite/0015_drop_control_plane_import.sql": ["drop-table"],
+    "embedded/global/0002_pin_implicit_draft_aggregation.sql": ["update-rows"],
+    "embedded/global/0003_pin_implicit_draft_defaults.sql": ["update-rows"],
+    "embedded/global/0004_pin_legacy_defaults.sql": ["update-rows"],
+    "embedded/global/0005_drop_frozen_tables.sql": ["drop-table"],
     "embedded/project/0013_drop_dataset_preset.sql": ["drop-table"],
     "embedded/project/0015_observation_provenance_side_table.sql": ["drop-column"],
+    "embedded/project/0017_scrub_gtfs_secret.sql": ["update-rows"],
     "embedded/project/0019_drop_grid_pyramid.sql": ["drop-index", "drop-table"],
-    "embedded/project/0020_grid_layers.sql": ["delete-rows"],
+    "embedded/project/0020_grid_layers.sql": ["delete-rows", "update-rows"],
 }
 
 
@@ -108,10 +117,7 @@ def test_both_trees_are_linted_whole() -> None:
         "postgres/0013_partition_autovacuum.sql",
         "postgres/0015_scoped_partition_statistics.sql",  # function body
         "postgres/0019_grid_pyramid.sql",
-        "postgres/0020_scrub_gtfs_secret.sql",  # UPDATE: a data fix, not destructive
         "embedded/auth/0004_invite_delivery.sql",  # NOT NULL *with* DEFAULT
-        "embedded/global/0003_pin_implicit_draft_defaults.sql",
-        "embedded/global/0004_pin_legacy_defaults.sql",
     ],
 )
 def test_additive_migrations_pass(migration_id: str) -> None:
@@ -148,6 +154,18 @@ def test_additive_migrations_pass(migration_id: str) -> None:
         ("TRUNCATE x;", ["truncate"]),
         ("DELETE FROM x WHERE true;", ["delete-rows"]),
         ("ALTER TABLE p DETACH PARTITION p1;", ["detach-partition"]),
+        # A lexical lint cannot tell a harmless data fix from one that strips
+        # what the older release reads (0028_grid_layers), so every UPDATE of
+        # an existing column declares itself.
+        ("UPDATE x SET a = 1 WHERE b;", ["update-rows"]),
+        ("UPDATE s.x AS t SET (a, b) = (1, 2) FROM y;", ["update-rows"]),
+        ("UPDATE f SET j = j - 'population_total';", ["update-rows"]),
+        ("INSERT OR REPLACE INTO x VALUES (1);", ["replace-rows"]),
+        ("REPLACE INTO x VALUES (1);", ["replace-rows"]),
+        (
+            "INSERT INTO x VALUES (1) ON CONFLICT (id) DO UPDATE SET a = 1;",
+            ["replace-rows"],
+        ),
         (
             "ALTER TABLE x DROP COLUMN a, ALTER COLUMN b TYPE int, ADD COLUMN c int;",
             ["alter-column-type", "drop-column"],
@@ -172,7 +190,6 @@ def test_each_destructive_pattern_is_found(sql: str, expected: list[str]) -> Non
         "ALTER TYPE run_kind ADD VALUE 'c';",
         "CREATE TEMP TABLE t ON COMMIT DROP AS SELECT 1;",
         "CREATE TABLE t (id int REFERENCES p(id) ON DELETE CASCADE);",
-        "UPDATE x SET y = 1 WHERE z;",
         "DROP INDEX ix; CREATE UNIQUE INDEX ix ON x (y);",
         "DROP VIEW v; CREATE OR REPLACE VIEW v AS SELECT 1;",
         # Comments and string literals are not statements.
@@ -186,6 +203,15 @@ def test_each_destructive_pattern_is_found(sql: str, expected: list[str]) -> Non
 )
 def test_additive_patterns_pass(sql: str) -> None:
     assert _rules(sql) == []
+
+
+def test_backfilling_a_column_the_same_migration_added_passes() -> None:
+    sql = "ALTER TABLE x ADD COLUMN c int; UPDATE x SET c = a + 1; UPDATE x SET a = 0;"
+    assert _rules(sql) == ["update-rows"]  # only the UPDATE of the old column
+
+
+def test_inserting_or_skipping_a_conflict_passes() -> None:
+    assert _rules("INSERT INTO x VALUES (1) ON CONFLICT DO NOTHING;") == []
 
 
 def test_a_do_block_is_linted_like_any_other_statement() -> None:

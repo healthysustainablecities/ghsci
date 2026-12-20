@@ -22,3 +22,16 @@ postgres/0014_indicator_result_without_feature_fk.sql drop-constraint,drop-index
 embedded/control_sqlite/0008_drop_workflow_events.sql drop-table,drop-column
 embedded/project/0013_drop_dataset_preset.sql drop-table
 embedded/project/0015_observation_provenance_side_table.sql drop-column
+
+# update-rows came later than the migrations below; every release already ran them.
+postgres/0007_snapshot_version_unique.sql update-rows
+postgres/0017_pin_implicit_draft_aggregation.sql update-rows
+postgres/0018_pin_implicit_draft_defaults.sql update-rows
+postgres/0020_scrub_gtfs_secret.sql update-rows
+postgres/0025_pin_legacy_defaults.sql update-rows
+postgres/0028_grid_layers.sql update-rows
+embedded/global/0002_pin_implicit_draft_aggregation.sql update-rows
+embedded/global/0003_pin_implicit_draft_defaults.sql update-rows
+embedded/global/0004_pin_legacy_defaults.sql update-rows
+embedded/project/0017_scrub_gtfs_secret.sql update-rows
+embedded/project/0020_grid_layers.sql update-rows

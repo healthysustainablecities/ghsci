@@ -6,15 +6,17 @@
 #                                    rollback; pauses the timer until resumed
 #     deploy.sh --dry-run [<sha>]    print the decision, change nothing
 #     ... [--drain-timeout N]        give in-flight work longer than 900 s
-#     ... [--approve-destructive]    ship a release that is HELD because it
-#                                    brings a destructive migration
+#     ... [--approve-destructive <sha>]  ship the release HELD for <sha>
+#                                    because it brings a destructive migration
 #
 # A release whose new migrations are destructive (deploy/migration_lint.py: a
 # drop, rename or retype the serving release still depends on) is built and
 # then HELD, not switched to: rolling back past it needs a database restore,
 # so a person decides when it ships. The state file records `<sha> held`, the
-# timer leaves it alone, and `deploy.sh --approve-destructive` (or
-# `deploy.sh <sha> --approve-destructive`) ships it. docs/DEPLOY.md, "Writing
+# timer leaves it alone, and `deploy.sh --approve-destructive <sha>` (or
+# `deploy.sh <sha> --approve-destructive <sha>`) ships it. The approval names
+# the commit: if `production` has moved on since, the newer commit's migrations
+# are checked, not waved through. docs/DEPLOY.md, "Writing
 # migrations that roll back".
 #
 # Runs as root from ghsci-deploy.service. `production` is moved only by ci.yml's
@@ -47,12 +49,12 @@ pull_deploy() {
   local branch="${GHSCI_DEPLOY_BRANCH:-production}" main="${GHSCI_MAIN_BRANCH:-main}"
   local service_user="${GHSCI_SERVICE_USER:-ghsci}"
   local marker="${GHSCI_ADMISSION_MARKER:-$APP_DIR/.apply-blocked}"
-  local dry_run=0 manual="" drain="${GHSCI_DRAIN_TIMEOUT_S:-900}" approve=0
+  local dry_run=0 manual="" drain="${GHSCI_DRAIN_TIMEOUT_S:-900}" approve=0 approved=""
 
   while [ $# -gt 0 ]; do
     case "$1" in
       --dry-run) dry_run=1 ;;
-      --approve-destructive) approve=1 ;;
+      --approve-destructive) approved="${2:?--approve-destructive needs the held commit}"; shift ;;
       --drain-timeout) drain="${2:?--drain-timeout needs seconds}"; shift ;;
       -*) echo "unknown option $1" >&2; return 2 ;;
       *) manual="$1" ;;
@@ -89,6 +91,15 @@ pull_deploy() {
   if [ -f "$APP_DIR/current/release-manifest.json" ]; then
     live="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' \
       "$APP_DIR/current/release-manifest.json" 2>/dev/null || true)"
+  fi
+  if [ -n "$approved" ]; then
+    approved="$(git -C "$repo" rev-parse --verify --quiet "$approved^{commit}")" \
+      || { echo "FAIL: the approved commit is not in the mirror" >&2; return 1; }
+    if [ "$approved" != "$target" ]; then
+      echo "FAIL: you approved $approved, but the target is $target; its migrations were not reviewed. Check them with: deploy.sh --dry-run" >&2
+      return 1
+    fi
+    approve=1
   fi
   local recorded_sha="" recorded_phase=""
   if [ -f "$state" ]; then read -r recorded_sha recorded_phase < "$state" || true; fi
@@ -133,7 +144,7 @@ pull_deploy() {
       return 1 ;;
     attempted) echo "==> $target was already $recorded_phase; waiting for a newer commit"; return 0 ;;
     held)
-      echo "==> $target is HELD: it brings a destructive migration. Ship it with: deploy.sh --approve-destructive"
+      echo "==> $target is HELD: it brings a destructive migration. Ship it with: deploy.sh --approve-destructive $target"
       return 0 ;;
     interrupted-twice)
       printf '%s failed\n' "$target" > "$state"
@@ -231,7 +242,7 @@ print("; ".join("%s (%s)" % (m, ", ".join(r)) for m, r in items) or v["reason"])
         why="its migrations could not be checked (migration_lint.py exited $lint_rc)"
       fi
       printf '%s held\n' "$target" > "$state"
-      local msg="HOLD: $target ($id) is built but NOT deployed: $why. Rolling back past a destructive migration needs a database restore. Ship it with: deploy.sh --approve-destructive${manual:+ $manual} (docs/DEPLOY.md, 'Writing migrations that roll back')"
+      local msg="HOLD: $target ($id) is built but NOT deployed: $why. Rolling back past a destructive migration needs a database restore. Ship it with: deploy.sh ${manual:+$manual }--approve-destructive $target (docs/DEPLOY.md, 'Writing migrations that roll back')"
       echo "==> $msg" >&2
       logger -t ghsci-deploy -p daemon.warning "$msg" 2>/dev/null || true
       # A hold is a decision, not a failure: the timer reports success. A person

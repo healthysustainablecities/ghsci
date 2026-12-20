@@ -467,7 +467,7 @@ journalctl -fu ghsci-deploy                       # merge a trivial PR and watch
 |---|---|
 | What would it do? | `deploy/deploy.sh --dry-run` |
 | Deploy, or roll back to, a commit on `main` | `deploy/deploy.sh <sha> [--drain-timeout 7200]`. It reuses an existing release, and it **pauses the timer**. |
-| Ship a release HELD for a destructive migration | `deploy/deploy.sh --approve-destructive` (the promoted commit; the timer keeps running) or `deploy/deploy.sh <sha> --approve-destructive`. Read [what it drops](#writing-migrations-that-roll-back) first. |
+| Ship a release HELD for a destructive migration | `deploy/deploy.sh --approve-destructive <sha>` (the held, promoted commit; the timer keeps running) or `deploy/deploy.sh <sha> --approve-destructive <sha>`. The approval names the commit: if `production` moved past it, the deploy refuses, so a newer migration is never shipped unread. Read [what it drops](#writing-migrations-that-roll-back) first. |
 | Resume automatic deploys | `systemctl enable --now ghsci-deploy.timer` |
 | Pause them | `systemctl disable --now ghsci-deploy.timer` |
 | Logs | `journalctl -u ghsci-deploy -u ghsci-api -u ghsci-watchdog -u ghsci-frontend-monitor` |
@@ -695,7 +695,7 @@ it is now checked three times (see
 - CI fails a destructive migration that does not declare itself
   (`make migration-lint`);
 - `deploy.sh` builds a release whose **new** migrations are destructive and then
-  **holds** it until a person runs `deploy.sh --approve-destructive`;
+  **holds** it until a person runs `deploy.sh --approve-destructive <sha>`;
 - `switch.sh` takes a pre-switch snapshot (an incremental off-host backup and a
   named restore point) of any release that brings migrations the serving release
   has not run, after the drain and before anything stops.
@@ -1026,6 +1026,14 @@ has room to keep the broken state, move the data directory aside instead and dro
 `--delta`. Anything written after the restore target is lost: tell users which
 moment they are going back to.
 
+A switch that fails after a release with **destructive** migrations started does
+not roll back by itself: the previous release could corrupt data on the changed
+schema. `switch.sh` leaves the API stopped and `systemctl mask --runtime`ed (so
+the watchdog cannot restart it) and logs a `daemon.crit` line naming this
+section. Restore as below, then `systemctl unmask ghsci-api && deploy/switch.sh
+--rollback`; or fix forward with `systemctl unmask ghsci-api && systemctl start
+ghsci-api`.
+
 **Undo a release's migrations.** This is the most likely case, and it is what the
 pre-switch restore point is for:
 
@@ -1101,7 +1109,9 @@ NULL.
 `DROP TABLE`, `DROP COLUMN`, `DROP INDEX` or `DROP CONSTRAINT` (unless the same
 migration recreates it), dropping a view, function, type or policy, `RENAME`,
 `ALTER COLUMN … TYPE`, `ALTER TYPE`, `SET NOT NULL`, `ADD COLUMN … NOT NULL`
-without a default, `TRUNCATE`, `DELETE FROM` and `DETACH PARTITION`. CI fails on
+without a default, `TRUNCATE`, `DELETE FROM`, `DETACH PARTITION`, an `UPDATE` of a
+column the migration did not add, and `INSERT OR REPLACE`, `REPLACE INTO` or
+`ON CONFLICT … DO UPDATE`. CI fails on
 any of these unless the migration declares it in its header, naming each rule
 and the reason:
 
@@ -1113,7 +1123,7 @@ ALTER TABLE @curated@.observation DROP COLUMN legacy_flag;
 
 Declaring does not make the migration safe. It makes the deploy **hold** the
 release: `deploy.sh` builds it, records `<sha> held`, and waits for
-`deploy.sh --approve-destructive`. Approve after checking that
+`deploy.sh --approve-destructive <sha>`, naming the held commit. Approve after checking that
 `backup_config.py status` is green, so the pre-switch snapshot will succeed.
 History (the nine destructive migrations that shipped before the linter) is listed
 in `deploy/migration-lint-baseline.txt`, and none of it can hold a deploy, because

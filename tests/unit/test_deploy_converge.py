@@ -467,7 +467,11 @@ def test_approving_ships_the_held_release(
     _run(box, migrations=_DESTRUCTIVE, monkeypatch=monkeypatch)
 
     rc, out = _run(
-        box, "--approve-destructive", migrations=_DESTRUCTIVE, monkeypatch=monkeypatch
+        box,
+        "--approve-destructive",
+        target,
+        migrations=_DESTRUCTIVE,
+        monkeypatch=monkeypatch,
     )
 
     assert rc == 0, out
@@ -475,6 +479,32 @@ def test_approving_ships_the_held_release(
     assert box.live() == target
     assert box.state() == f"{target} done"
     assert "disable --now ghsci-deploy.timer" not in box.host()
+
+
+def test_an_approval_does_not_carry_over_to_a_newer_commit(
+    box: Box, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held = _commit_with_lint(box)
+    _live_with_inventory(box, box.c[0])
+    box.promote(held)
+    _run(box, migrations=_DESTRUCTIVE, monkeypatch=monkeypatch)
+    _git(box.upstream, "commit", "-q", "--allow-empty", "-m", "newer")
+    newer = _git(box.upstream, "rev-parse", "HEAD")
+    box.promote(newer)
+    box.log.write_text("")
+
+    rc, out = _run(
+        box,
+        "--approve-destructive",
+        held,
+        migrations=_DESTRUCTIVE,
+        monkeypatch=monkeypatch,
+    )
+
+    assert rc == 1
+    assert f"you approved {held}, but the target is {newer}" in out
+    assert "release " not in box.host() and "switch " not in box.host()
+    assert box.live() == box.c[0]
 
 
 def test_an_additive_release_with_new_migrations_ships_without_a_hold(
@@ -507,6 +537,7 @@ def test_a_person_deploying_a_destructive_commit_by_hand_is_told_it_did_not_ship
         box,
         target,
         "--approve-destructive",
+        target,
         migrations=_DESTRUCTIVE,
         monkeypatch=monkeypatch,
     )

@@ -201,7 +201,7 @@ stale drill is deliberately **not** automated: it would turn a monitoring gap
 into a deploy outage. A stale drill pages, and a person decides. The "blocks
 risky maintenance" action is the pre-switch snapshot: a release with new
 migrations does not switch while its backup fails, and one with destructive
-migrations waits for `deploy.sh --approve-destructive`.
+migrations waits for `deploy.sh --approve-destructive <sha>`.
 
 Threshold enforcement must fail safe without turning a monitoring outage into a
 global data-loss operation. Emergency overrides are explicit, time-bounded and
