@@ -48,8 +48,51 @@ function items(): Item[] {
 	];
 }
 
-function wireGet(list: Item[]) {
+type Metric = {
+	key: string;
+	label: string;
+	topic: string;
+	topic_label: string;
+	display: 'shown' | 'hidden' | 'off';
+	default_display: 'shown' | 'hidden';
+	needed_by: string[];
+	off_reason: string[];
+};
+
+const metric = (partial: Partial<Metric> & { key: string; label: string }): Metric => ({
+	topic: 'walkability',
+	topic_label: 'Walkability',
+	display: 'shown',
+	default_display: 'shown',
+	needed_by: [],
+	off_reason: [],
+	...partial
+});
+
+const METRICS: Metric[] = [
+	metric({
+		key: 'sp_daily_living_score',
+		label: 'Daily living amenities nearby',
+		topic: 'access',
+		topic_label: 'Access to destinations',
+		needed_by: ['sp_walkability_index']
+	}),
+	metric({ key: 'sp_walkability_index', label: 'Walkability' }),
+	metric({
+		key: 'all_cities_walkability',
+		label: 'Walkability relative to 25 cities',
+		display: 'hidden',
+		default_display: 'hidden'
+	})
+];
+
+function wireGet(list: Item[], metrics: Metric[] = METRICS) {
 	get.mockImplementation((path: string) => {
+		if (path === '/api/v1/projects/{project_id}/metrics')
+			return Promise.resolve({
+				data: { items: metrics.map((m) => ({ summary: '', unit_label: '', grains: [], ...m })) },
+				error: undefined
+			});
 		if (path.endsWith('/indicators'))
 			return Promise.resolve({
 				data: { items: list, ingested: true, network_mode: 'walking' },
@@ -70,13 +113,13 @@ beforeEach(() => {
 	put.mockReset();
 	put.mockResolvedValue({ error: undefined });
 	projectStore.id = 'p1';
-	projectStore.config = { ...projectStore.config, indicators: { overrides: {}, disabled: [] } };
+	projectStore.config = { ...projectStore.config, indicators: { overrides: {}, display: {} } };
 });
 
 test('expanding a row reveals its parameter form; editing a number writes an override', async () => {
 	wireGet(items());
 	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText('Access to destinations')).toBeInTheDocument();
+	await expect.element(screen.getByText('Market access')).toBeInTheDocument();
 	// The parameter form is hidden until the row is expanded.
 	expect(screen.getByText('accessibility_distance_m').query()).toBeNull();
 	await screen.getByRole('button', { name: /market access/i }).click();
@@ -91,16 +134,74 @@ test('expanding a row reveals its parameter form; editing a number writes an ove
 		.toBe(750);
 });
 
-test('the row compute checkbox toggles the indicator in config.indicators.disabled', async () => {
+test('Show off on a shown metric stores hidden; back on removes the choice', async () => {
 	wireGet(items());
 	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText('Market access')).toBeInTheDocument();
-	// Collapsed → the row's compute control is the only checkbox (the number param
-	// is a spinbutton).
-	await screen.getByRole('checkbox').click();
+	const show = screen.getByRole('switch', { name: 'Show Walkability', exact: true });
+	await expect.element(show).toBeChecked();
+	await show.click();
 	await expect
-		.poll(() => projectStore.config.indicators?.disabled)
-		.toContain('sp_access_market_score');
+		.poll(() => projectStore.config.indicators?.display)
+		.toEqual({ sp_walkability_index: 'hidden' });
+	await show.click();
+	await expect.poll(() => projectStore.config.indicators?.display).toEqual({});
+	// A hidden-by-default metric reads off and stores shown.
+	const z = screen.getByRole('switch', { name: 'Show Walkability relative to 25 cities' });
+	await expect.element(z).not.toBeChecked();
+	await z.click();
+	await expect
+		.poll(() => projectStore.config.indicators?.display)
+		.toEqual({ all_cities_walkability: 'shown' });
+});
+
+test('Compute off stores off, turns Show off and warns who needs it', async () => {
+	wireGet(items());
+	const screen = await render(Harness, { client: new QueryClient() });
+	await screen.getByRole('switch', { name: 'Compute Daily living amenities nearby' }).click();
+	await expect
+		.poll(() => projectStore.config.indicators?.display)
+		.toEqual({ sp_daily_living_score: 'off' });
+	const show = screen.getByRole('switch', { name: 'Show Daily living amenities nearby' });
+	await expect.element(show).not.toBeChecked();
+	await expect.element(show).toBeDisabled();
+	await expect
+		.element(screen.getByText('Walkability needs this. It will be switched off too.'))
+		.toBeVisible();
+	// Compute back on restores the default.
+	await screen.getByRole('switch', { name: 'Compute Daily living amenities nearby' }).click();
+	await expect.poll(() => projectStore.config.indicators?.display).toEqual({});
+});
+
+test('a metric off because another is off is locked and says why', async () => {
+	wireGet(items(), [
+		{ ...METRICS[0], display: 'off' },
+		{ ...METRICS[1], display: 'off', off_reason: ['sp_daily_living_score'] }
+	]);
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect
+		.element(screen.getByText('Off because Daily living amenities nearby is off'))
+		.toBeVisible();
+	await expect
+		.element(screen.getByRole('switch', { name: 'Compute Walkability', exact: true }))
+		.toBeDisabled();
+	await expect
+		.element(screen.getByRole('switch', { name: 'Show Walkability', exact: true }))
+		.toBeDisabled();
+});
+
+test('a draft without an indicators section is seeded with empty choices', async () => {
+	wireGet(items());
+	const rest = { ...projectStore.config };
+	delete rest.indicators;
+	projectStore.config = rest;
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect
+		.element(screen.getByRole('switch', { name: 'Show Walkability', exact: true }))
+		.toBeVisible();
+	await screen.getByRole('switch', { name: 'Show Walkability', exact: true }).click();
+	await expect
+		.poll(() => projectStore.config.indicators)
+		.toEqual({ overrides: {}, display: { sp_walkability_index: 'hidden' } });
 });
 
 test('an indicator with no parameters is not listed (nothing to configure)', async () => {

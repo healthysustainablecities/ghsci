@@ -146,7 +146,7 @@ function defaultAccessPipeline(): Pick<ProjectDraftConfig, 'sample_points' | 'in
 	return {
 		sample_points: defaultSamplePoints(),
 		// Empty per-indicator config = every indicator on its published defaults.
-		indicators: { overrides: {}, disabled: [] },
+		indicators: { overrides: {}, display: {} },
 		// open_space is omitted here: the Open space settings page seeds its
 		// threshold on visit (off by default), matching the backend default.
 		poi: { who_destinations_path: null, layer2_overlay_path: null, id_presets_dir: null }

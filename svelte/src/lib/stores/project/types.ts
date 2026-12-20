@@ -242,7 +242,9 @@ interface DocumentationCfg {
 // skip computing (one unified set; no legacy variants).
 export interface IndicatorsCfg {
 	overrides: Record<string, Record<string, unknown>>;
-	disabled: string[];
+	/** Per published metric, a choice that differs from the code default:
+	 *  `shown` / `hidden` (Analysis lists it or not) or `off` (not computed). */
+	display: Record<string, 'shown' | 'hidden' | 'off'>;
 }
 interface PoiCfg {
 	who_destinations_path: string | null;

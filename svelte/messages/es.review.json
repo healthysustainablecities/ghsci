@@ -392,7 +392,6 @@
 	"hint_osm": "draft",
 	"hint_population": "draft",
 	"hint_region": "draft",
-	"indicator_compute": "draft",
 	"indicator_failed_log": "draft",
 	"indicator_failed_title": "draft",
 	"indicator_family_customised": "draft",
@@ -409,7 +408,6 @@
 	"indicator_state_pending": "draft",
 	"indicator_state_running": "draft",
 	"indicator_structured_params": "draft",
-	"indicator_wont_compute": "draft",
 	"indicators_description": "draft",
 	"indicators_load_failed": "draft",
 	"indicators_loading": "draft",
@@ -1062,5 +1060,14 @@
 	"user_deletion_uploads_removed": "draft",
 	"user_deletion_waiting": "draft",
 	"value_maps_description": "draft",
-	"value_maps_title": "draft"
+	"value_maps_title": "draft",
+	"metric_display_title": "draft",
+	"metric_display_help": "draft",
+	"metric_display_show": "draft",
+	"metric_display_compute": "draft",
+	"metric_display_show_label": "draft",
+	"metric_display_compute_label": "draft",
+	"metric_display_off_because": "draft",
+	"metric_display_needed_by_one": "draft",
+	"metric_display_needed_by_many": "draft"
 }

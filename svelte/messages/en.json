@@ -623,7 +623,6 @@
 	"hint_osm": "OpenStreetMap provides the street network, destinations, and open space. It is required — most indicators depend on it.",
 	"hint_population": "Population density feeds accessibility and density indicators. Upload a raster or let GHSCI fetch WorldPop / GHS-POP for the region.",
 	"hint_region": "The study region is the urban area every indicator is measured over. Set it from a bounding box or an uploaded boundary file.",
-	"indicator_compute": "Compute this indicator",
 	"indicator_failed_log": "See why in the log",
 	"indicator_failed_title": "Couldn't compute this indicator",
 	"indicator_family_customised": [
@@ -667,7 +666,6 @@
 			}
 		}
 	],
-	"indicator_wont_compute": "won't compute",
 	"indicators_description": "Adjust indicator parameters. Anything unchanged uses its published default.",
 	"indicators_load_failed": "Could not load the indicators. Run the analysis once, then try again.",
 	"indicators_loading": "Loading indicator catalog…",
@@ -1424,5 +1422,14 @@
 	"user_deletion_uploads_removed": "Removing the account",
 	"user_deletion_waiting": "Waiting for a workflow to finish. This resumes on its own — nothing is stuck.",
 	"value_maps_description": "Shared color and classification defaults for choropleth maps on the Analysis page.",
-	"value_maps_title": "Value maps"
+	"value_maps_title": "Value maps",
+	"metric_display_title": "Which indicators this project shows",
+	"metric_display_help": "Show lists an indicator in Analysis, at once. Compute stops or restarts its calculation at the next run; a hidden indicator is still computed and downloadable.",
+	"metric_display_show": "Show",
+	"metric_display_compute": "Compute",
+	"metric_display_show_label": "Show {label}",
+	"metric_display_compute_label": "Compute {label}",
+	"metric_display_off_because": "Off because {labels} is off",
+	"metric_display_needed_by_one": "{labels} needs this. It will be switched off too.",
+	"metric_display_needed_by_many": "{labels} need this. They will be switched off too."
 }
