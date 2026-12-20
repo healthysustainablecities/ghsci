@@ -56,7 +56,7 @@
 	import { areaSummaryQuery } from '#lib/api/areaSummary.js';
 	import { citySummaryQuery } from '#lib/api/citySummary.js';
 	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
-	import { catalogMetricsQuery } from '#lib/api/metrics.js';
+	import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
 	import {
 		areaCsv,
 		areaMeasures,
@@ -146,9 +146,11 @@
 		workflow.timeline.find((step) => step.key === 'indicator_computation')
 	);
 	const indicatorsRunning = $derived(indicatorPhase?.status === 'running');
-	const upcomingCatalog = catalogMetricsQuery(
-		() => indicatorsRunning || results.metrics.length === 0
-	);
+	const upcomingCatalog = projectMetricsQuery(() => ({
+		projectId: projectId(),
+		savedDisplay: savedDisplay(projectStore.lastSavedJson),
+		enabled: indicatorsRunning || results.metrics.length === 0
+	}));
 	const scheduledIndicators = $derived(
 		new Set((indicatorPhase?.tasks ?? []).map((task) => task.key))
 	);
@@ -164,9 +166,18 @@
 	const citySummary = citySummaryQuery(projectId, () =>
 		areaVersion ? resultSets(projectWorkspace.data?.city_indicators.items) : null
 	);
-	const areaCatalog = catalogMetricsQuery(() => areaVersion !== null);
+	const areaCatalog = projectMetricsQuery(() => ({
+		projectId: projectId(),
+		savedDisplay: savedDisplay(projectStore.lastSavedJson),
+		enabled: areaVersion !== null
+	}));
+	// The areas keep a hidden metric (their own surface), not an off one.
 	const measures = $derived(
-		areaMeasures(areaSummary.data, areaCatalog.data?.items ?? [], citySummary.data?.figures ?? [])
+		areaMeasures(
+			areaSummary.data,
+			(areaCatalog.data?.items ?? []).filter((metric) => metric.display !== 'off'),
+			citySummary.data?.figures ?? []
+		)
 	);
 	let areaSlug = $state<string | null>(null);
 	$effect(() => {

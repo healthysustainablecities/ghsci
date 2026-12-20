@@ -118,7 +118,7 @@ function wireGet(
 		values?: Record<string, number>;
 		valuesByRsid?: Record<string, Record<string, number>>;
 		valuesPromiseByRsid?: Record<string, Promise<Record<string, number>>>;
-		// Published metrics backing /catalog/metrics. Defaults to one singleton metric
+		// Published metrics backing /projects/{id}/metrics (shown unless they say). Defaults to one singleton metric
 		// per indicator; pass explicitly to put a map surface and a city figure under
 		// one metric. Shape must match `PublishedMetric` — a mock that drifts from the
 		// real payload is how a page-level suite goes green against a contract the
@@ -137,6 +137,7 @@ function wireGet(
 				unit_label: string;
 				basis_note: string;
 			}[];
+			display?: 'shown' | 'hidden' | 'off';
 		}[];
 		// The shared validity verdict. Only current results (or the last published
 		// generation during indicator recomputation) are consumable.
@@ -322,8 +323,8 @@ function wireGet(
 					error: undefined
 				});
 			}
-			// The published metric catalog the picker reads.
-			if (path.endsWith('/catalog/metrics')) {
+			// The project's published metrics the picker reads.
+			if (path === '/api/v1/projects/{project_id}/metrics') {
 				const families =
 					opts.families ??
 					(opts.indicators ?? []).map((it) => ({
@@ -346,7 +347,14 @@ function wireGet(
 							}
 						]
 					}));
-				return Promise.resolve({ data: { items: families }, error: undefined });
+				const items = families.map((family) => ({
+					display: 'shown',
+					default_display: 'shown',
+					needed_by: [],
+					off_reason: [],
+					...family
+				}));
+				return Promise.resolve({ data: { items }, error: undefined });
 			}
 			if (path.endsWith('/area-summary')) {
 				return Promise.resolve({ data: opts.areaSummary, error: undefined });

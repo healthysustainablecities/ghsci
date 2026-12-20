@@ -6,7 +6,7 @@
 	import { queryKeys } from '#lib/api/queryKeys.js';
 	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
 	import { layersManifestQuery } from '#lib/api/layers.js';
-	import { catalogMetricsQuery } from '#lib/api/metrics.js';
+	import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
 	import { catalogEnumsQuery, regionPreviewQuery } from '#lib/api/queries.js';
 	import { isWorkflowTerminal, projectWorkflowStateQuery } from '#lib/api/workflow.js';
 	import { featureCollectionBounds } from '#lib/components/map/bounds.js';
@@ -74,7 +74,11 @@
 			.join(',') || null
 	);
 	const citySummary = citySummaryQuery(projectId, () => cityVersion);
-	const catalog = catalogMetricsQuery(() => cityVersion !== null);
+	const catalog = projectMetricsQuery(() => ({
+		projectId: projectId(),
+		savedDisplay: savedDisplay(projectStore.lastSavedJson),
+		enabled: cityVersion !== null
+	}));
 	// The published report, offered beside the city summary.
 	const workspace = projectWorkspaceQuery(projectId);
 	const cityFigures = $derived(

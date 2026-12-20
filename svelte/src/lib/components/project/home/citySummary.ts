@@ -3,7 +3,7 @@
 // boxes below hold its results, one per catalog topic, each figure the per-person
 // one the spatial report prints, and each share with a 25-city reference beside it.
 import type { CityFigure } from '#lib/api/citySummary.js';
-import type { PublishedMetric } from '#lib/api/metrics.js';
+import type { ProjectMetric } from '#lib/api/metrics.js';
 import * as m from '#lib/paraglide/messages.js';
 
 export type CityTile = {
@@ -36,7 +36,7 @@ const isTransit = (slug: string) => slug.includes('_pt_');
  *  "% of people"); counts, densities and scores never do. */
 const isShare = (unit: string) => unit.trimStart().startsWith('%');
 
-function tile(metric: PublishedMetric, figure: CityFigure): CityTile {
+function tile(metric: ProjectMetric, figure: CityFigure): CityTile {
 	const grain = metric.grains.find((g) => g.grain === 'region')!;
 	return {
 		key: metric.key,
@@ -53,7 +53,7 @@ function tile(metric: PublishedMetric, figure: CityFigure): CityTile {
 }
 
 /** Every metric whose whole-city figure exists, in catalog order. */
-function tiles(metrics: readonly PublishedMetric[], figures: readonly CityFigure[]) {
+function tiles(metrics: readonly ProjectMetric[], figures: readonly CityFigure[]) {
 	const bySlug = new Map(figures.map((figure) => [figure.slug, figure]));
 	return metrics.flatMap((metric) => {
 		const grain = metric.grains.find((g) => g.grain === 'region');
@@ -66,21 +66,25 @@ function tiles(metrics: readonly PublishedMetric[], figures: readonly CityFigure
 
 /** The card's facts about the city, each shown only when the city has it. */
 export function cityFacts(
-	metrics: readonly PublishedMetric[],
+	metrics: readonly ProjectMetric[],
 	figures: readonly CityFigure[]
 ): CityTile[] {
-	const bySlug = new Map(tiles(metrics, figures).map(({ tile }) => [tile.slug, tile]));
+	// The card describes the city: a hidden figure stays on it, an off one has no
+	// current result to state.
+	const kept = metrics.filter((metric) => metric.display !== 'off');
+	const bySlug = new Map(tiles(kept, figures).map(({ tile }) => [tile.slug, tile]));
 	return CARD_FACTS.flatMap((slug) => bySlug.get(slug) ?? []);
 }
 
 /** The result boxes, in catalog order with public transport after access.
  *  Left out: City profile (the card states it) and the card's facts. */
 export function citySections(
-	metrics: readonly PublishedMetric[],
+	metrics: readonly ProjectMetric[],
 	figures: readonly CityFigure[]
 ): CitySection[] {
 	const sections = new Map<string, CitySection>();
-	for (const { topic, topicLabel, tile } of tiles(metrics, figures)) {
+	const shown = metrics.filter((metric) => metric.display === 'shown');
+	for (const { topic, topicLabel, tile } of tiles(shown, figures)) {
 		if (OVERVIEW_SKIPS.includes(topic) || CARD_FACTS.includes(tile.slug)) continue;
 		const transit = topic === 'access' && isTransit(tile.slug);
 		const key = transit ? 'public_transport' : topic;

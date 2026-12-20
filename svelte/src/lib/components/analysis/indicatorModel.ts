@@ -9,7 +9,7 @@
 // The map paints the `grid_cell` grain only. A metric's `region` grain is a
 // whole-city figure with nothing to paint, so it is not part of this list.
 import type { WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
-import type { PublishedMetric } from '#lib/api/metrics.js';
+import type { ProjectMetric } from '#lib/api/metrics.js';
 
 /** One grain of a metric, resolved to the project's result for it. Not exported —
  *  it is reachable as `PickableMetric['paint']`, and nothing outside needs the name. */
@@ -36,18 +36,21 @@ export type PickableMetric = {
 	paint: MetricSurface;
 	/** The whole-city figure's slug, when the metric has one. */
 	regionSlug: string | null;
+	/** The project's choice: a `hidden` metric is painted and downloaded when asked
+	 *  for, but the list leaves it out. (`off` metrics are not here at all.) */
+	display: 'shown' | 'hidden';
 };
 
 /** Join the published catalog to this project's workspace artifacts: the metrics
  *  the map can paint. Drops a metric whose grid result is absent or non-numeric,
  *  and every whole-city-only metric (city population, street intersections). */
 export function buildPickableMetrics(
-	metrics: readonly PublishedMetric[],
+	metrics: readonly ProjectMetric[],
 	items: readonly WorkspaceIndicatorDescriptor[]
 ): PickableMetric[] {
 	const bySlug = new Map(items.map((item) => [item.slug, item]));
 
-	const surface = (grain: PublishedMetric['grains'][number]): MetricSurface | null => {
+	const surface = (grain: ProjectMetric['grains'][number]): MetricSurface | null => {
 		const item = bySlug.get(grain.slug);
 		if (!item || item.value_type !== 'numeric') return null;
 		return {
@@ -60,6 +63,8 @@ export function buildPickableMetrics(
 
 	const pickable: PickableMetric[] = [];
 	for (const metric of metrics) {
+		// Off: not computed, so a result still stored is stale and never offered.
+		if (metric.display === 'off') continue;
 		const grain = metric.grains.find((g) => g.grain === 'grid_cell');
 		const paint = grain ? surface(grain) : null;
 		if (!paint) continue;
@@ -71,7 +76,8 @@ export function buildPickableMetrics(
 			topic: metric.topic,
 			topicLabel: metric.topic_label,
 			paint,
-			regionSlug: metric.grains.find((g) => g.grain === 'region')?.slug ?? null
+			regionSlug: metric.grains.find((g) => g.grain === 'region')?.slug ?? null,
+			display: metric.display
 		});
 	}
 	// Catalog order is the backend's (topic, then label) — preserved, not re-sorted.
@@ -83,13 +89,14 @@ export function buildPickableMetrics(
  *  scheduled slugs, so a project without transit data is not promised transit
  *  metrics. Catalog order (topic, then label) is kept. */
 export function upcomingTopics(
-	metrics: readonly PublishedMetric[],
+	metrics: readonly ProjectMetric[],
 	/** The run's scheduled steps; null = every metric (the never-run preview). */
 	scheduled: ReadonlySet<string> | null
 ): { topic: string; label: string; count: number }[] {
 	const topics = new Map<string, { topic: string; label: string; count: number }>();
 	for (const metric of metrics) {
 		if (
+			metric.display !== 'shown' ||
 			!metric.grains.some(
 				(grain) => grain.grain === 'grid_cell' && (!scheduled || scheduled.has(grain.slug))
 			)

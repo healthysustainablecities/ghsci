@@ -30,7 +30,11 @@
 	const names = $derived(new Map((projects.data ?? []).map((p) => [p.project_id, p.name])));
 	const cityNames = $derived(ids.map((id) => names.get(id) ?? 'Unknown project'));
 	const others = $derived((projects.data ?? []).filter((p) => !ids.includes(p.project_id)));
-	const sections = $derived(compareSections(catalog.data?.items ?? [], compare.data ?? []));
+	// Across projects, so no project's choices apply: the code defaults do.
+	const shownByDefault = $derived(
+		(catalog.data?.items ?? []).filter((metric) => metric.default_display !== 'hidden')
+	);
+	const sections = $derived(compareSections(shownByDefault, compare.data ?? []));
 	const methods = $derived(
 		new Set((compare.data ?? []).map((summary) => summary?.methodology).filter(Boolean))
 	);

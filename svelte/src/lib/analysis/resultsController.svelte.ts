@@ -1,4 +1,4 @@
-import { catalogMetricsQuery } from '#lib/api/metrics.js';
+import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
 import { resultClassesQuery, resultSummaryQuery } from '#lib/api/results.js';
 import type { ClassCounts, ValueSummary } from '#lib/api/valuesTransport.js';
 import type { ProjectWorkspaceManifest, WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
@@ -16,6 +16,7 @@ import {
 } from '#lib/components/analysis/indicatorModel.js';
 import { paletteRamp } from '#lib/components/layers/palettes.js';
 import { prefsStore } from '#lib/stores/preferences.svelte.js';
+import { projectStore } from '#lib/stores/project.svelte.js';
 import { ResultsSelection } from '#lib/stores/resultsSelection.svelte.js';
 import { SvelteMap } from 'svelte/reactivity';
 
@@ -83,7 +84,11 @@ export function createAnalysisResultsController(
 		...(manifest()?.map_indicators.items ?? []),
 		...(manifest()?.city_indicators.items ?? [])
 	]);
-	const metricsQuery = catalogMetricsQuery(() => published.length > 0);
+	const metricsQuery = projectMetricsQuery(() => ({
+		projectId: projectId(),
+		savedDisplay: savedDisplay(projectStore.lastSavedJson),
+		enabled: published.length > 0
+	}));
 	const metrics = $derived(buildPickableMetrics(metricsQuery.data?.items ?? [], published));
 	const metricByKey = $derived(new SvelteMap(metrics.map((metric) => [metric.key, metric])));
 

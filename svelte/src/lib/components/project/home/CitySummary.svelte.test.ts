@@ -2,7 +2,7 @@ import { render } from 'vitest-browser-svelte';
 import { expect, test } from 'vitest';
 import CitySummary from './CitySummary.svelte';
 import { cityFacts, citySections } from './citySummary';
-import type { PublishedMetric } from '#lib/api/metrics.js';
+import type { ProjectMetric } from '#lib/api/metrics.js';
 import { topicIcon } from '#lib/components/indicators/families.js';
 import { TOPIC_KEYS } from '#lib/test/topics.js';
 
@@ -25,8 +25,9 @@ const metric = (label: string, topic: string, slug: string, unit: string) =>
 				basis_note: ''
 			},
 			{ grain: 'region', slug, label: 'Whole city', unit_label: unit, basis_note: BASIS }
-		]
-	}) as PublishedMetric;
+		],
+		display: 'shown'
+	}) as ProjectMetric;
 
 // In the catalog's order: topic, then label.
 const CATALOG = [
@@ -79,6 +80,21 @@ test('the boxes follow the catalog, with public transport split out right after 
 	expect(sections[2].tiles.map((tile) => tile.label)).toEqual(['Dense enough for walking']);
 	expect(citySections(CATALOG, [])).toEqual([]);
 	expect(topicIcon('public_transport')).not.toBe(topicIcon('unknown'));
+});
+
+test('a hidden metric leaves the boxes; the card keeps its facts unless they are off', () => {
+	const choose = (slug: string, display: ProjectMetric['display']) =>
+		CATALOG.map((m) => (m.key === slug ? { ...m, display } : m));
+	const hidden = choose('pop_dense', 'hidden');
+	expect(citySections(hidden, FIGURES).map((section) => section.topic)).toEqual([
+		'access',
+		'public_transport'
+	]);
+	const facts = (catalog: ProjectMetric[]) => cityFacts(catalog, FIGURES).map((f) => f.slug);
+	expect(facts(choose('region_population', 'hidden'))).toContain('region_population');
+	expect(facts(choose('region_population', 'off'))).not.toContain('region_population');
+	const allHidden = CATALOG.map((m) => ({ ...m, display: 'hidden' as const }));
+	expect(citySections(allHidden, FIGURES)).toEqual([]);
 });
 
 test('topics are known by key, whatever language their heading is in', () => {
