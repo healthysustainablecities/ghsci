@@ -144,6 +144,9 @@ def compute_grid_area_sqkm(
         summary="Area of the study-area polygon, including any water inside it.",
         unit_label="km²",
     ),
+    # A fact about the study region, not a result: off the Analysis list unless a
+    # project shows it (the Overview card states it).
+    default_display="hidden",
     slug="region_area_sqkm",
     name="Regional area",
     description=(
@@ -279,6 +282,9 @@ def _region_population_total(
         summary="People living inside the study area.",
         unit_label="people",
     ),
+    # A fact about the study region, not a result: off the Analysis list unless a
+    # project shows it (the Overview card states it).
+    default_display="hidden",
     slug="region_population",
     name="Regional population estimate",
     description=(
@@ -677,6 +683,8 @@ def _build_count(
     slug = count.grid_slug if grid else count.region_slug
     return dict(
         publication=count.publication if grain == count.owner else None,
+        # Point counts describe the study region, not results: hidden by default.
+        default_display="hidden" if grain == count.owner else "shown",
         slug=slug,
         name=count.grid_name if grid else count.region_name,
         description=count.grid_description if grid else count.region_description,
@@ -752,6 +760,12 @@ def _ratio_kernel(ratio: Ratio) -> KernelBody:
 def _build_ratio(ratio: Ratio) -> tuple[dict[str, Any], KernelBody]:
     return dict(
         publication=ratio.publication,
+        # City profile figures describe the study region, not results.
+        default_display=(
+            "hidden"
+            if ratio.publication is not None and ratio.category is Topic.CITY_PROFILE
+            else "shown"
+        ),
         slug=ratio.slug,
         name=ratio.name,
         description=ratio.description,

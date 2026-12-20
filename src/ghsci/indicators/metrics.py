@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from typing import cast
+from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict
 
@@ -209,6 +209,9 @@ class PublishedMetric(BaseModel):
     """The reading group's heading, in the reader's language."""
     grains: list[PublishedGrain]
     """``grid_cell`` before ``region``; at least one is always present."""
+    default_display: Literal["shown", "hidden"] = "shown"
+    """The code default for whether Analysis lists it (the owner's
+    ``IndicatorSpec.default_display``); a project may choose otherwise."""
 
 
 class PublishedMetricsResponse(BaseModel):
@@ -301,6 +304,7 @@ def published_metrics() -> list[PublishedMetric]:
                 unit_label=copy.unit_label,
                 topic=topic.value,
                 topic_label=topic.label,
+                default_display=owner.default_display,
                 grains=[
                     PublishedGrain(
                         grain=g.grain,

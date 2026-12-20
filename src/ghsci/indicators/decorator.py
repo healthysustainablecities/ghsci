@@ -82,6 +82,10 @@ class IndicatorSpec(BaseModel):
     version: str = "1"
     publication: MetricLabel | None = None
     """Editorial metadata, declared once per published metric family."""
+    default_display: Literal["shown", "hidden"] = "shown"
+    """Whether Analysis lists the published metric unless a project chooses
+    otherwise (``indicators.display``). Set on the publication owner only; a
+    hidden metric is still computed and downloadable."""
     scientific_resources: tuple[str, ...] = ()
     """Bundled scientific inputs as ``package:relative/path``; bytes enter reuse identity."""
     result_storage: Literal["persisted", "intermediate"] = "persisted"
@@ -137,6 +141,10 @@ class IndicatorSpec(BaseModel):
         if self.publication is not None and self.category is None:
             raise IndicatorDefinitionError(
                 f"{self.slug}: a publication needs a category, its topic"
+            )
+        if self.default_display != "shown" and self.publication is None:
+            raise IndicatorDefinitionError(
+                f"{self.slug}: default_display needs a publication"
             )
         return self
 
@@ -327,6 +335,7 @@ def indicator(
     metric_family: str | None = None,
     output_of: str | None = None,
     publication: MetricLabel | None = None,
+    default_display: Literal["shown", "hidden"] = "shown",
     scientific_resources: tuple[str, ...] = (),
     result_storage: Literal["persisted", "intermediate"] = "persisted",
     version: str = "1",
@@ -369,6 +378,7 @@ def indicator(
                 metric_family=metric_family,
                 output_of=output_of,
                 publication=publication,
+                default_display=default_display,
                 scientific_resources=scientific_resources,
                 result_storage=result_storage,
                 version=version,

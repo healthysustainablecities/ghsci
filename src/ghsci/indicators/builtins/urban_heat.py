@@ -11,7 +11,7 @@ of the loaders but ``_heat_keys`` (the indicators' code hash follows their impor
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from ghsci.indicators._analysed_cells import PLANAR_FRACTION_ATTRIBUTE
 from ghsci.indicators._metric_labels import MetricLabel, Topic
@@ -42,6 +42,9 @@ class HeatInput:
     publication: MetricLabel
     valid_min: float | None = None
     valid_max: float | None = None
+    default_display: Literal["shown", "hidden"] = "hidden"
+    """An input of the index, not a result: off the Analysis list unless a project
+    shows it. Land surface temperature, the one a reader asks for, is shown."""
 
 
 HEAT_INPUTS = (
@@ -50,6 +53,7 @@ HEAT_INPUTS = (
         slug="urban_heat_land_surface_temp_c",
         name="Grid cell land surface temperature",
         unit="celsius",
+        default_display="shown",
         publication=MetricLabel(
             label="Land surface temperature",
             summary="How hot the ground gets in the hottest four months.",
@@ -184,6 +188,7 @@ class HeatIndex:
     unit: str = "score_0_100"
     valid_min: float = 0.0
     valid_max: float = 100.0
+    default_display: Literal["shown", "hidden"] = "shown"
 
 
 HEAT_SUB_INDICES = (
@@ -270,6 +275,7 @@ def _build(spec: HeatInput | HeatIndex) -> tuple[dict[str, Any], KernelBody]:
     """One grid layer of ``UrbanHeatLoader``, as it was written."""
     return dict(
         publication=spec.publication,
+        default_display=spec.default_display,
         slug=spec.slug,
         name=spec.name,
         description=(
@@ -346,6 +352,8 @@ def pct_urban_heat_guhvi_class_5_most_vulnerable(
         unit_label="% of people",
         grid_unit_label="measured (0 or 100)",
     ),
+    # A coverage check on the index, not a result.
+    default_display="hidden",
     name="Grid cell with a heat index",
     description=(
         "100 if the cell has the index, else 0. A cell without all three sub-indices "
