@@ -79,9 +79,13 @@
 	$effect(() => {
 		const facts = tj;
 		const layerId = `${id}:relief`;
-		if (!hover || !tooltip || !visible || tileJson.failed || (facts && !scale)) return;
+		// The map it joins, kept: the prop can be gone by the time this leaves (the
+		// update that takes a raster off the map also takes its hover), and a cleanup
+		// that throws leaves the map's raster list dead.
+		const joined = hover;
+		if (!joined || !tooltip || !visible || tileJson.failed || (facts && !scale)) return;
 		const floor = facts && transparentBelow != null ? codeOf(transparentBelow, facts) : 1;
-		hover.set(layerId, {
+		joined.set(layerId, {
 			tooltip,
 			slot: hoverSlot,
 			beforeId,
@@ -97,7 +101,7 @@
 				};
 			}
 		});
-		return () => hover.delete(layerId);
+		return () => joined.delete(layerId);
 	});
 </script>
 

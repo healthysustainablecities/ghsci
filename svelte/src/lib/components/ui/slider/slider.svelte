@@ -14,6 +14,7 @@
 		onValueChange,
 		onValueCommit,
 		ariaLabel,
+		thumbPositioning = 'contain',
 		class: className
 	}: {
 		value?: number;
@@ -31,6 +32,9 @@
 		 *  `<Label for>` pointing at a neighbouring number input does not reach it,
 		 *  and an unnamed slider is a serious axe violation. */
 		ariaLabel?: string;
+		/** `contain` keeps the thumb inside the track; `exact` centres it on its
+		 *  value, as anything drawn along the track at a value (tick marks) is. */
+		thumbPositioning?: 'contain' | 'exact';
 		class?: string;
 	} = $props();
 </script>
@@ -44,6 +48,7 @@
 	{disabled}
 	{onValueChange}
 	{onValueCommit}
+	{thumbPositioning}
 	data-slot="slider"
 	class={cn('relative flex w-full touch-none items-center select-none', className)}
 >

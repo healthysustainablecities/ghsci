@@ -123,7 +123,17 @@
 	)}
 >
 	<div class="relative flex min-w-12 flex-1 items-center" onpointerdowncapture={startDrag}>
-		<Slider bind:value {min} {max} {step} {ariaLabel} {onValueChange} {onValueCommit} />
+		<!-- `exact`: the thumb sits on the dot of the distance it holds. -->
+		<Slider
+			bind:value
+			{min}
+			{max}
+			{step}
+			{ariaLabel}
+			{onValueChange}
+			{onValueCommit}
+			thumbPositioning="exact"
+		/>
 		{#each shownStops as s (s)}
 			<span
 				data-stop={s}
