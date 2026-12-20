@@ -232,6 +232,16 @@ def test_test_workflows_install_only_the_locks(workflow: str) -> None:
     assert "uses: ./.github/actions/install-locked" in body
 
 
+def test_the_dependency_cache_never_installs_a_stale_project() -> None:
+    """uv keys a cached local build on pyproject.toml alone: a cached project
+    build would test an earlier commit's src/. Only main may write the cache,
+    so no branch can seed what another branch installs."""
+    body = (_WORKFLOWS.parent / "actions" / "install-locked" / "action.yml").read_text()
+    assert "--no-cache --no-deps --no-build-isolation ." in body
+    assert "if: github.ref == 'refs/heads/main' &&" in body
+    assert "actions/cache@" not in body  # restore/save split, never the combined one
+
+
 def test_a_main_run_in_progress_is_never_cancelled() -> None:
     """Only a PR's superseded runs may be cancelled in progress. Main runs share
     one group without cancel-in-progress, so a running one always finishes and
