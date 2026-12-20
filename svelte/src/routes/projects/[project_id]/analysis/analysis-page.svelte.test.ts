@@ -123,6 +123,8 @@ function wireGet(
 		// one metric. Shape must match `PublishedMetric` — a mock that drifts from the
 		// real payload is how a page-level suite goes green against a contract the
 		// server no longer serves.
+		/** Metric keys the project hides (display: 'hidden'). */
+		hidden?: string[];
 		families?: {
 			key: string;
 			label: string;
@@ -348,7 +350,7 @@ function wireGet(
 						]
 					}));
 				const items = families.map((family) => ({
-					display: 'shown',
+					display: opts.hidden?.includes(family.key) ? 'hidden' : 'shown',
 					default_display: 'shown',
 					needed_by: [],
 					off_reason: [],
@@ -1378,6 +1380,20 @@ test('a recompute repoints the selected metric at the new result_set (no reload 
 	// The page repoints to the new generation automatically — no manual reload: the
 	// legend's range is the new result set's (5–7), not the old one's (1k–3k).
 	await expect.element(legend.getByText('7', { exact: true }).first()).toBeVisible();
+});
+
+test('a hidden first metric is not the one Analysis opens on', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [
+			densityItem,
+			{ ...densityItem, slug: 'walkability', name: 'Walkability', result_set_id: 'rs-w' }
+		],
+		hidden: ['population_per_sqkm']
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect
+		.element(screen.getByTestId('results-map'))
+		.toHaveAttribute('data-raster-url', painted('walkability'));
 });
 
 test('a full re-run repaints the indicator the reader chose, not the first one', async () => {

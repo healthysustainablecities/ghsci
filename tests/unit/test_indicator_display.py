@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 from ghsci.indicators import builtins  # noqa: F401  (side-effect: registers builtins)
-from ghsci.indicators.display import off_slugs, resolve_display
+from ghsci.indicators.display import _catalog, off_slugs, resolve_display
 from ghsci.indicators.metrics import published_metrics
 from ghsci.storage.errors import UnresolvableConfigError
 
@@ -43,7 +43,8 @@ def test_off_expands_to_every_slug_of_the_metric() -> None:
         "area_local_daily_living",
         "area_pop_daily_living",
     } <= slugs
-    assert "local_walkability" not in slugs
+    # Walkability needs daily living, so it is cascaded off and skipped too.
+    assert "local_walkability" in slugs
 
 
 @pytest.mark.unit
@@ -105,3 +106,17 @@ def test_an_unpublished_step_stops_once_everything_reading_it_is_off() -> None:
     assert "area_grid_cell_count" not in off_slugs(
         {m.key: "off" for m in published_metrics()}
     )
+
+
+@pytest.mark.unit
+def test_a_metric_shown_off_by_cascade_is_not_computed_at_any_grain() -> None:
+    """What Settings and Analysis call off is exactly what the run skips: the
+    region area switched off takes population density with it, grid grain too."""
+    choices = {"region_area_sqkm": "off"}
+    resolved = resolve_display(choices, strict=True)
+    assert resolved["population_density"].display == "off"
+    skipped = off_slugs(choices)
+    for key, row in resolved.items():
+        if row.display == "off":
+            assert _catalog().slugs_of[key] <= skipped, key
+    assert "population_per_sqkm" in skipped

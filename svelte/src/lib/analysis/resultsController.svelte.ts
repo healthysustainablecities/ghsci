@@ -129,7 +129,10 @@ export function createAnalysisResultsController(
 		if (!selectedItem) {
 			// Data preparation withdraws every metric while it re-publishes. The
 			// reader's pick is kept, so the same metric repaints when they return.
-			if (metrics.length) selectFamily(metrics[0].key);
+			// Open on the first metric the list shows; a hidden one is still
+			// pickable from a link, never the default.
+			if (metrics.length)
+				selectFamily((metrics.find((m) => m.display === 'shown') ?? metrics[0]).key);
 			else {
 				selection.clear();
 				heldFrame.reset();

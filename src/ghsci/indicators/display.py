@@ -118,16 +118,16 @@ def _valid_choices(choices: Mapping[str, str], *, strict: bool) -> dict[str, str
 
 
 def off_slugs(choices: Mapping[str, str]) -> set[str]:
-    """Every slug of every metric the project switched off, and every
-    unpublished step whose readers are all off (it serves nothing kept). A step
-    nothing reads is left alone. Unknown keys are ignored here:
+    """Every slug of every metric :func:`resolve_display` reports off (chosen
+    or cascaded, so the run skips exactly what Settings and Analysis call off),
+    and every unpublished step whose readers are all off (it serves nothing
+    kept). A step nothing reads is left alone. Unknown keys are ignored here:
     :func:`resolve_display` with ``strict=True`` rejects them."""
     catalog = _catalog()
-    valid = _valid_choices(choices, strict=False)
     off = {
         slug
-        for key, state in valid.items()
-        if state == "off"
+        for key, row in resolve_display(choices, strict=False).items()
+        if row.display == "off"
         for slug in catalog.slugs_of[key]
     }
     if off:
