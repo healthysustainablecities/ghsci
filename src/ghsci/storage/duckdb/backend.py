@@ -874,11 +874,29 @@ class DuckdbBackend:
             # which is why ``ThreadSafeConnection.close`` no longer weakens
             # itself with a timeout to cover it.
             return
+        # The collector runs this on whichever thread triggered it, the API's
+        # event loop among them, and close() waits for the process-wide DuckDB
+        # lock: closing inline froze the loop for as long as any query held it.
+        # Close here only when the lock is free now; otherwise on a thread of its
+        # own, which waits instead.
+        from ghsci.storage.duckdb.transactions import serialization_lock
+
+        lock = serialization_lock()
+        if lock.acquire(blocking=False):
+            try:
+                self._close_quietly()
+            finally:
+                lock.release()
+        else:
+            threading.Thread(
+                target=self._close_quietly, name="duckdb-backend-finalizer", daemon=True
+            ).start()
+
+    def _close_quietly(self) -> None:
         try:
             self.close()
         except Exception:
-            # __del__ must never raise; the connection may already be
-            # gone if Python is shutting down.
+            # A finalizer must never raise; the connection may already be gone.
             pass
 
 

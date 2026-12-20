@@ -362,8 +362,8 @@ the box's, which `release.sh` builds with), Chromium with its system libraries
 cluster from `.github/actions/postgres` (the major production runs). `nginx`,
 `systemd-analyze`, `java` and `podman` come from the runner image.
 
-Tier 4 + 5 runs in three shards beside Tier 3 (`GHSCI_TEST_SHARD`,
-`tests/conftest.py`), so a backend change takes about ten minutes, not thirty.
+Each Python tier runs in shards on runners side by side (`GHSCI_TEST_SHARD`,
+`tests/conftest.py`): Tier 1-2 in two, Tier 3 in two, Tier 4 + 5 in four.
 
 **What `main` requires** (repository ruleset `main`): a pull request, merged by
 squash, never a force-push or a deletion, and two checks: "Which jobs the change

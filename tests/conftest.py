@@ -79,9 +79,11 @@ def _tier_for(item: pytest.Item) -> str | None:
     return _TIER_BY_DIRECTORY.get(relative.parts[0]) if relative.parts else None
 
 
+@pytest.hookimpl(wrapper=True)
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
-) -> None:
+) -> Iterator[None]:
+    """Tier markers before `-m` deselects on them (the `yield`), the shard after."""
     mismarked: list[str] = []
     for item in items:
         expected = _tier_for(item)
@@ -99,13 +101,15 @@ def pytest_collection_modifyitems(
         raise pytest.UsageError(
             "tier marker disagrees with directory:\n  " + "\n  ".join(mismarked)
         )
+    yield
     _keep_this_shard(config, items)
 
 
 # --- CI shards ------------------------------------------------------------------
 #
 # GHSCI_TEST_SHARD=i/n keeps the i-th of n parts of the collected tests (ci.yml
-# runs Tier 4 + 5 on three runners). Whole files, so a module's expensive
+# runs each Python tier on several runners). After `-m` has deselected what this
+# run leaves out, so the parts are even in the tests that run. Whole files, so a module's expensive
 # fixtures are built in one shard only; the largest files first, each to the
 # part with the fewest tests so far, so the parts come out about even. Every
 # xdist worker computes the same parts from the same collection.
@@ -133,8 +137,12 @@ def _keep_this_shard(config: pytest.Config, items: list[pytest.Item]) -> None:
     if not 1 <= index <= parts:
         raise pytest.UsageError(f"GHSCI_TEST_SHARD={shard}: want i/n with 1 <= i <= n")
     assigned = shard_files(Counter(item.nodeid.split("::")[0] for item in items), parts)
-    keep = [i for i in items if assigned[i.nodeid.split("::")[0]] == index - 1]
-    config.hook.pytest_deselected(items=[i for i in items if i not in keep])
+    keep: list[pytest.Item] = []
+    drop: list[pytest.Item] = []
+    for item in items:
+        mine = assigned[item.nodeid.split("::")[0]] == index - 1
+        (keep if mine else drop).append(item)
+    config.hook.pytest_deselected(items=drop)
     items[:] = keep
 
 

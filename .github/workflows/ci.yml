@@ -8,12 +8,13 @@ name: CI
 #
 # - Every push and PR: changes (scripts/ci_changes.py) reads which files differ,
 #   then, in parallel, the jobs those files can reach:
-#     python           ALWAYS (on main: unless reused, below). make lint type-check, Tier 1+2; the report PDFs
-#                      against veraPDF (PDF/UA-1, PDF/A-2a); secrets in the tree
-#     contract         backend changed, four runners: Tier 3 contracts, DuckDB AND
-#                      Postgres, with deploy config (shell scripts, workflows,
-#                      nginx config, systemd units); Tier 4 + 5 (loader
-#                      integration, apply smoke) in three shards; each on a
+#     python           ALWAYS (on main: unless reused, below), two runners: Tier 1+2
+#                      in two shards; on the first, make lint type-check test-validation, the report
+#                      PDFs against veraPDF (PDF/UA-1, PDF/A-2a) and secrets in the tree
+#     contract         backend changed, six runners: Tier 3 contracts, DuckDB AND
+#                      Postgres, in two shards, the first with deploy config (shell
+#                      scripts, workflows, nginx config, systemd units); Tier 4 + 5
+#                      (loader integration, apply smoke) in four; each on a
 #                      Postgres cluster of its own
 #     frontend-checks  frontend changed: svelte check, lint, vitest (browser mode)
 #     frontend-build   frontend changed: production build, deterministic journeys,
@@ -189,11 +190,24 @@ jobs:
   # tests that read svelte/ (vocabulary, translations, the release layout), and
   # it is the job that scans the whole tree for secrets.
   python:
-    name: Python — lint, type-check, Tier 1-2, report PDFs
+    name: Python — ${{ matrix.part }}
     needs: changes
     # Always, unless main reuses a PR run's pass on the same tree.
     if: needs.changes.outputs.python != 'false'
     runs-on: ubuntu-latest
+    # Tier 1-2 in two shards (GHSCI_TEST_SHARD, tests/conftest.py): some 5,700
+    # tests took five and a half minutes on one runner. The checks that run once
+    # (secrets, report PDFs, lint, type-check) ride on the first.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: secrets, report PDFs, lint, type-check, Tier 1-2 shard 1 of 2
+            shard: 1/2
+            once: true
+          - part: Tier 1-2, shard 2 of 2
+            shard: 2/2
+            once: false
     timeout-minutes: 25
     env:
       # The Makefile leaves out the `pipeline` tests when this is set.
@@ -226,6 +240,7 @@ jobs:
       # checked against it: no docker, no daemon. First, while the tree
       # is the checkout alone, before any test writes into it.
       - name: Install gitleaks
+        if: matrix.once
         env:
           # zricethezav/gitleaks:v8.30.1, linux/amd64: the layer holding
           # usr/bin/gitleaks. A new version is a new digest, read off the
@@ -257,6 +272,7 @@ jobs:
           echo "GITLEAKS=$DEST/gitleaks" >> "$GITHUB_ENV"
 
       - name: gitleaks (secrets in the tree)
+        if: matrix.once
         run: '"$GITLEAKS" dir . --config .gitleaks.toml --redact --no-banner --exit-code 1'
 
       # The report PDFs against veraPDF, the reference validator for the two
@@ -265,6 +281,7 @@ jobs:
       # installer's signature (veraPDF release key
       # 13DD102B4DD69354D12DE5A83184863278B17FE7) was verified when the hash was set.
       - name: Use the runner's Java
+        if: matrix.once
         run: |
           command -v java >/dev/null || {
             echo "::error::no java on this runner's PATH"
@@ -275,6 +292,7 @@ jobs:
       # izpack's unattended mode (-options) writes the CLI into a .partial
       # directory, renamed when complete: a killed install is redone, never used.
       - name: Install veraPDF
+        if: matrix.once
         env:
           DEST: ${{ runner.tool_cache }}/verapdf/${{ env.VERAPDF_VERSION }}
         run: |
@@ -298,6 +316,7 @@ jobs:
 
       # As a release installs them: pinned by sha256 in the script.
       - name: Install the reports' CJK fonts
+        if: matrix.once
         env:
           DEST: ${{ runner.tool_cache }}/ghsci-report-fonts
         run: |
@@ -305,14 +324,21 @@ jobs:
           echo "GHSCI_TEST_REPORT_FONTS=$DEST" >> "$GITHUB_ENV"
 
       - name: Every shipped report language passes veraPDF
+        if: matrix.once
         run: make test-reports PYTEST_ARGS="--durations=10"
 
       # `make lint` ends in lock-check (uv.lock against pyproject); the install
       # above proves it resolves.
       # Type-check is mypy --strict over src/ghsci AND src/ghsci_server.
-      - name: Lint, type-check, Tier 1-2
+      - name: Lint, type-check
+        if: ${{ !cancelled() && matrix.once }}
+        run: make lint type-check test-validation
+
+      - name: Tier 1-2
         if: ${{ !cancelled() }}
-        run: make lint type-check test-decorator test-unit test-validation PYTEST_ARGS="--durations=30"
+        env:
+          GHSCI_TEST_SHARD: ${{ matrix.shard }}
+        run: make test-decorator test-unit PYTEST_ARGS="--durations=30"
 
   contract:
     name: Python — ${{ matrix.part }}
@@ -320,23 +346,39 @@ jobs:
     # Skipped only on an explicit `false`: a change to svelte/ or prose alone.
     if: needs.changes.outputs.backend != 'false'
     runs-on: ubuntu-latest
-    # Four runners side by side: Tier 3 with the deploy config, and Tier 4 + 5 in
-    # three shards (GHSCI_TEST_SHARD, tests/conftest.py). Tier 4 + 5 is some 1,350
-    # tests and no single long one (the longest takes two minutes), so on one
-    # 4-core runner it took 19 minutes; a shard takes about a third. `contract`'s
-    # result is the matrix's: one red part makes it red.
+    # Six runners side by side: Tier 3 in two shards, the first with the deploy
+    # config, and Tier 4 + 5 in four (GHSCI_TEST_SHARD, tests/conftest.py). On one
+    # 4-core runner Tier 3 took six and a half minutes and Tier 4 + 5 nineteen; no
+    # single test is long (the longest takes two minutes). `contract`'s result is
+    # the matrix's: one red part makes it red.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - part: Tier 3 (DuckDB + Postgres), deploy config
-            shard: ""
-          - part: Tier 4 + 5, shard 1 of 3
-            shard: 1/3
-          - part: Tier 4 + 5, shard 2 of 3
-            shard: 2/3
-          - part: Tier 4 + 5, shard 3 of 3
-            shard: 3/3
+          - part: Tier 3 (DuckDB + Postgres) shard 1 of 2, deploy config
+            tier: "3"
+            shard: 1/2
+            deploy: true
+          - part: Tier 3 (DuckDB + Postgres), shard 2 of 2
+            tier: "3"
+            shard: 2/2
+            deploy: false
+          - part: Tier 4 + 5, shard 1 of 4
+            tier: "4+5"
+            shard: 1/4
+            deploy: false
+          - part: Tier 4 + 5, shard 2 of 4
+            tier: "4+5"
+            shard: 2/4
+            deploy: false
+          - part: Tier 4 + 5, shard 3 of 4
+            tier: "4+5"
+            shard: 3/4
+            deploy: false
+          - part: Tier 4 + 5, shard 4 of 4
+            tier: "4+5"
+            shard: 4/4
+            deploy: false
     # Each part takes under ten minutes. A hung test is ended and named after five
     # (PYTEST_TIMEOUT), so this limit is only for what that cannot end: a job it
     # cuts reports "cancelled" and no test.
@@ -371,7 +413,7 @@ jobs:
       # staged under the job's own temp dir rather than /etc. Secrets in the tree
       # are python's: it runs on every change, this job does not.
       - name: Parse every script
-        if: matrix.shard == ''
+        if: matrix.deploy
         run: |
           for f in deploy/*.sh deploy/systemd/*.sh; do
             bash -n "$f" || exit 1
@@ -383,7 +425,7 @@ jobs:
       # installed above: hash-checked, and upgraded only by a Dependabot PR of
       # their own, so a linter never goes red for reasons unrelated to the diff.
       - name: shellcheck
-        if: matrix.shard == ''
+        if: matrix.deploy
         run: |
           shellcheck --version
           # SC2086 (unquoted expansions) is deliberate in a few spots where word
@@ -394,7 +436,7 @@ jobs:
       # credentials left on disk, against the policy in .github/zizmor.yml.
       # Offline (no GitHub API), so a GitHub outage cannot hold a deploy.
       - name: zizmor (GitHub Actions security lint)
-        if: matrix.shard == ''
+        if: matrix.deploy
         run: zizmor --offline --config .github/zizmor.yml .github/workflows/ .github/actions/
 
       # Known vulnerabilities in every Python lock against PyPI's advisory feed,
@@ -402,7 +444,7 @@ jobs:
       # (scripts/audit_dependencies.py, .github/vulnerability-allowlist.toml).
       # The npm tree is frontend-checks' `npm audit`.
       - name: Known vulnerabilities in the Python locks (pip-audit)
-        if: ${{ !cancelled() && matrix.shard == '' }}
+        if: ${{ !cancelled() && matrix.deploy }}
         run: make audit
 
       # The runner image's nginx, Ubuntu's build as on the box; switch.sh tests
@@ -413,7 +455,7 @@ jobs:
       # [emerg] about it — harmless, but an emergency in a validation log is a
       # false alarm waiting for a reader.
       - name: Find nginx
-        if: matrix.shard == ''
+        if: matrix.deploy
         run: |
           if command -v nginx >/dev/null 2>&1; then
             nginx=$(command -v nginx)
@@ -430,7 +472,7 @@ jobs:
       # ghsci-app.conf depends on it. switch.sh asserts this on the real box;
       # assert it here too so a config that could never load is caught in review.
       - name: nginx must have http_gzip_static_module
-        if: matrix.shard == ''
+        if: matrix.deploy
         run: |
           "$NGINX_BIN" -V 2>&1 | grep -q -- '--with-http_gzip_static_module'
 
@@ -448,7 +490,7 @@ jobs:
       # "[alert] could not open error log file" line is expected and harmless;
       # the exit status is the verdict.
       - name: Validate the app config inside a synthetic vhost
-        if: matrix.shard == ''
+        if: matrix.deploy
         run: |
           W="$RUNNER_TEMP/nginx"
           mkdir -p "$W/tmp" "$W/logs"
@@ -492,7 +534,7 @@ jobs:
       # does not exist on the runner, so failures are surfaced by grepping the
       # diagnostics for syntax-level problems.
       - name: systemd units are well-formed
-        if: matrix.shard == ''
+        if: matrix.deploy
         run: |
           U="$RUNNER_TEMP/units"
           mkdir -p "$U" && cp deploy/systemd/*.service deploy/systemd/*.timer "$U/"
@@ -503,13 +545,15 @@ jobs:
           fi
 
       - name: Tier 3 contracts
-        if: ${{ !cancelled() && matrix.shard == '' }}
+        if: ${{ !cancelled() && matrix.tier == '3' }}
+        env:
+          GHSCI_TEST_SHARD: ${{ matrix.shard }}
         run: make test-contract PYTEST_ARGS="--durations=30"
 
       # Tier 4 + 5 ran only nightly, so a change that broke them deployed first
       # and went red the next morning.
       - name: Tier 4 + 5 (loader integration, apply smoke / E2E)
-        if: ${{ !cancelled() && matrix.shard != '' }}
+        if: ${{ !cancelled() && matrix.tier == '4+5' }}
         env:
           GHSCI_TEST_SHARD: ${{ matrix.shard }}
           GHSCI_TEST_POSTGRES_APP_DSN: ${{ steps.pg.outputs.app_dsn }}
