@@ -18,11 +18,27 @@ description: >-
 # own pip, so nothing is needed on the host. It runs before the HOME switch,
 # against the runner's warm cache. Needs actions/checkout and
 # actions/setup-python first.
+#
+# uv's download cache is restored first: the same hash-checked wheels, without
+# fetching them again (cold ~60 s per job; warm, a few). Only main
+# saves it (the nightly does; a PR cannot write a cache another branch reads), so
+# no branch's run can seed what main installs. The project itself is built with
+# --no-cache: uv keys a cached local build on pyproject.toml alone, so a hit
+# would install the src/ of an earlier commit.
 runs:
   using: composite
   steps:
+    - name: Restore uv's download cache
+      id: uv-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/uv-cache
+        key: uv-${{ runner.os }}-${{ env.pythonLocation }}-${{ hashFiles('uv.lock', 'build-requirements.lock.txt') }}
+        restore-keys: uv-${{ runner.os }}-${{ env.pythonLocation }}-
     - name: Install the locked dependencies (fresh venv, empty HOME)
       shell: bash
+      env:
+        UV_CACHE_DIR: ${{ runner.temp }}/uv-cache
       # Explicit: a caller's `defaults.run.working-directory` must not move it.
       working-directory: ${{ github.workspace }}
       run: |
@@ -33,8 +49,14 @@ runs:
         "$V/uv" export --locked --quiet --format requirements.txt --no-emit-project --no-dev \
           --extra server --extra test -o "$RUNNER_TEMP/requirements-test.lock.txt"
         "$V/uv" pip install --python "$V/python" --quiet --require-hashes -r "$RUNNER_TEMP/requirements-test.lock.txt"
-        "$V/uv" pip install --python "$V/python" --quiet --no-deps --no-build-isolation .
+        "$V/uv" pip install --python "$V/python" --quiet --no-cache --no-deps --no-build-isolation .
         "$V/uv" pip check --python "$V/python"
         echo "$V" >> "$GITHUB_PATH"
         mkdir -p "$RUNNER_TEMP/home"
         echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+    - name: Save uv's download cache (default branch only)
+      if: github.ref == 'refs/heads/main' && steps.uv-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/uv-cache
+        key: ${{ steps.uv-cache.outputs.cache-primary-key }}
