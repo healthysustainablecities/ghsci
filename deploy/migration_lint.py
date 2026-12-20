@@ -88,6 +88,11 @@ RULES = {
     ),
     "truncate": "rows are gone",
     "delete-rows": "rows are gone",
+    "update-rows": (
+        "an older release reads the values as they were; allowed without a "
+        "declaration only when every column it sets was added by the same migration"
+    ),
+    "replace-rows": "an existing row is overwritten (INSERT OR REPLACE, DO UPDATE)",
     "detach-partition": "the partition's rows leave the table an older release reads",
 }
 
@@ -355,9 +360,22 @@ def _created(statements_: Iterable[_Statement], kind: str) -> list[tuple[int, st
     return found
 
 
+def _set_columns(set_clause: str) -> list[str]:
+    """The columns an UPDATE's SET clause assigns, ``(a, b) = ...`` included."""
+
+    columns: list[str] = []
+    for assignment in _split_actions(set_clause):
+        target = assignment.split("=", 1)[0]
+        columns.extend(_name(part) for part in re.findall(_IDENT, target))
+    return columns
+
+
 def lint_sql(sql: str) -> list[Finding]:
     parsed = statements(sql)
     findings: list[Finding] = []
+    # ponytail: by column name, not table: a backfill of a new column passes even
+    # if another table has an old column of that name. Qualify when it bites.
+    added: set[str] = set()
     created_cache: dict[str, list[tuple[int, str]]] = {}
 
     def recreated(kind: str, name: str, after: int) -> bool:
@@ -413,6 +431,27 @@ def lint_sql(sql: str) -> list[Finding]:
             hits.append("truncate")
         if re.search(r"\bDELETE\s+FROM\b", upper):
             hits.append("delete-rows")
+        update = re.search(
+            rf"\bUPDATE\s+(?:ONLY\s+)?{_IDENT}(?:\s+(?:AS\s+)?(?!SET\b)\w+)?\s+SET\s+"
+            r"(?P<set>.*?)(?:\bFROM\b|\bWHERE\b|\bRETURNING\b|$)",
+            flat,
+            re.I | re.S,
+        )
+        if update and not set(_set_columns(update.group("set"))) <= added:
+            hits.append("update-rows")
+        if re.search(
+            r"\bINSERT\s+OR\s+REPLACE\b|\bREPLACE\s+INTO\b|\bDO\s+UPDATE\b", upper
+        ):
+            hits.append("replace-rows")
+        if re.search(r"\bALTER\s+TABLE\b", upper):
+            added.update(
+                _name(m.group("name"))
+                for m in re.finditer(
+                    rf"\bADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(?P<name>{_IDENT})",
+                    flat,
+                    re.I,
+                )
+            )
 
         for rule in hits:
             findings.append(Finding(rule, statement.line, summary))

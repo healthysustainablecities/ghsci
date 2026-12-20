@@ -1101,7 +1101,9 @@ NULL.
 `DROP TABLE`, `DROP COLUMN`, `DROP INDEX` or `DROP CONSTRAINT` (unless the same
 migration recreates it), dropping a view, function, type or policy, `RENAME`,
 `ALTER COLUMN … TYPE`, `ALTER TYPE`, `SET NOT NULL`, `ADD COLUMN … NOT NULL`
-without a default, `TRUNCATE`, `DELETE FROM` and `DETACH PARTITION`. CI fails on
+without a default, `TRUNCATE`, `DELETE FROM`, `DETACH PARTITION`, an `UPDATE` of a
+column the migration did not add, and `INSERT OR REPLACE`, `REPLACE INTO` or
+`ON CONFLICT … DO UPDATE`. CI fails on
 any of these unless the migration declares it in its header, naming each rule
 and the reason:
 
