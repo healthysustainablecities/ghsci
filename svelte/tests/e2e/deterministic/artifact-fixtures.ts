@@ -177,10 +177,10 @@ export const ARTIFACT_SCENARIOS = {
 	})
 } satisfies Record<string, ArtifactScenario>;
 
-const component = (status: Status, reasons: readonly Reason[] = []) => ({
+const component = (status: Status, reasons: readonly Reason[] = [], replaces = false) => ({
 	status,
 	run_id: status === 'running' || status === 'failed' ? 'run-fixture' : null,
-	completed_at: status === 'current' ? '2026-01-01T12:00:00Z' : null,
+	completed_at: status === 'current' || replaces ? '2026-01-01T12:00:00Z' : null,
 	reason_codes: reasons
 });
 
@@ -436,6 +436,9 @@ const POPULATION_URL = publishRaster(
 	keyOf('population_total'),
 	gridRaster(GRID_FIXTURE.cells.map((cell) => cell.population_total))
 );
+
+const WALK_KEY = keyOf('walk');
+publishRaster(WALK_KEY, gridRaster(GRID_FIXTURE.cells.map((_, i) => (i * 97) % 2000)));
 
 /** `?format=summary`: exact counts and a 101-point percentile sample. */
 const summaryOf = (resultSetId: string, slug: string) => ({
@@ -744,7 +747,8 @@ export async function installArtifactFixture(
 				project_id: FIXTURE_PROJECT_ID,
 				map_layers: component(scenario.mapLayers, scenario.reasons),
 				indicators: component(scenario.indicators, scenario.reasons),
-				results: component(scenario.results, scenario.reasons),
+				// A run dates the results it replaces.
+				results: component(scenario.results, scenario.reasons, scenario.hasRenderableResults),
 				overall_status: scenario.overall,
 				reasons: scenario.reasons ?? [],
 				active_run_id: scenario.overall === 'running' ? 'run-fixture' : null,
@@ -1045,14 +1049,42 @@ export async function installArtifactFixture(
 				body: openSpaceCollection(scenario.openSpaces)
 			});
 		}
-		// The Overview's city summary: the whole-city figure, when a scenario has one.
+		// The city's figures, when a scenario has them: a headline of the Overview's
+		// profile, and one only the comparison lists.
 		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/city-summary`) {
 			const city = scenario.hasComputedResults === true && !scenario.hasRenderableResults;
 			return json(route, {
 				computed_at: city ? '2026-01-01T12:00:00Z' : null,
-				figures: city ? [{ slug: 'city_access_to_fresh_food', value: 72.5, reference: null }] : []
+				figures: city
+					? [
+							{ slug: 'pop_pct_access_500m_pt_any_score', value: 81.3, reference: null },
+							{ slug: 'city_access_to_fresh_food', value: 72.5, reference: null }
+						]
+					: []
 			});
 		}
+		// The profile's walking maps: every square has a walk.
+		const access = new RegExp(`^/api/v1/projects/${FIXTURE_PROJECT_ID}/access/(\\w+)/view$`);
+		const destination = access.exec(path)?.[1];
+		if (destination)
+			return json(route, {
+				key: destination,
+				destination,
+				destination_indefinite: destination,
+				unit: '% with access',
+				published: {
+					threshold_m: 500,
+					scoring: 'binary',
+					statistic: 'share_within'
+				},
+				exploratory: false,
+				horizon_m: 2000,
+				area_files: [],
+				groups: [],
+				raster_key: null,
+				distance_raster_key: WALK_KEY,
+				no_result_raster_key: null
+			} satisfies components['schemas']['AccessViewResponse']);
 		// The data credits the results map shows before the basemap's.
 		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/attribution`) {
 			return json(route, {

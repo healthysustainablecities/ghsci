@@ -40,6 +40,7 @@
 		veilWhileLoading = false,
 		interactive = true,
 		attributionPosition = 'bottom-right',
+		compactAttribution = true,
 		credits = [],
 		showFitControl = false,
 		showStyleControl = false,
@@ -73,6 +74,8 @@
 		interactive?: boolean;
 		/** Where the compact credit sits, clear of anything overlaid on the map. */
 		attributionPosition?: ControlPosition;
+		/** The credit folds behind a button. Off keeps its text in view. */
+		compactAttribution?: boolean;
 		/** The credits of the project data drawn, as HTML (`creditHtml`), shown
 		 *  before the basemap's own. */
 		credits?: string[];
@@ -244,7 +247,11 @@
 	>
 		<!-- The basemap style credits the basemap; `credits` the project's data, from
 		     the server's attribution registry (the one the report prints). -->
-		<AttributionControl compact position={attributionPosition} customAttribution={credits} />
+		<AttributionControl
+			compact={compactAttribution}
+			position={attributionPosition}
+			customAttribution={credits}
+		/>
 		<!-- Added after the credit, so it stacks above it, and is tabbed to first. -->
 		{#if showNavigationControl && interactive}
 			<NavigationControl position={attributionPosition} />

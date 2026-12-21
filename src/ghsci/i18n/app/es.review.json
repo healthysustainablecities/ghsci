@@ -264,5 +264,7 @@
 	"destination.bar.noun": "draft",
 	"destination.bar.indefinite": "draft",
 	"destination.pt_any.noun": "draft",
-	"destination.pt_any.indefinite": "draft"
+	"destination.pt_any.indefinite": "draft",
+	"destination.daily_needs.noun": "draft",
+	"destination.daily_needs.indefinite": "draft"
 }

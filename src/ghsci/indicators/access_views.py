@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from itertools import accumulate
 from pathlib import Path
@@ -80,6 +80,25 @@ class BeyondHorizonError(ValueError):
 _PT_SOURCES = ("pt_osm_any", "pt_gtfs_any")
 """The two sources ``pt_any`` is the better of, in the kernel's alias order; the
 first, OpenStreetMap's, is always present."""
+
+
+DAILY_NEEDS = "daily_needs"
+DAILY_NEEDS_KEYS = ("fresh_food_market", "convenience")
+"""The virtual key ``daily_needs``: per sample point the longest of the walks to
+these two and to the nearest transport stop (``_PT_SOURCES``). It has no result sets
+of its own; its methodology and scoring are the first's (``fresh_food_market``)."""
+
+
+def daily_needs_distances(food: Any, convenience: Any, stops: Sequence[Any]) -> Any:
+    """Per point the longest of the walks to food, convenience and the nearer of
+    ``stops`` (one array per transport source present); NaN where any is."""
+    import numpy as np
+
+    stop = np.asarray(stops[0], dtype=np.float64)
+    for other in stops[1:]:
+        stop = np.fmin(stop, other)
+    # np.max, not fmax: a point missing any one distance has no result.
+    return np.max([food, convenience, stop], axis=0)
 
 
 class AccessView(BaseModel):
@@ -156,18 +175,11 @@ def cell_values(
     covering, cells = point_cells.covering, point_cells.cells
     inside = covering >= 0
     if view.statistic == "median_distance":
-        in_cell = covering[inside]
-        counts = np.bincount(in_cell, minlength=len(cells))
-        nearest = np.full(len(covering), np.inf)
-        for d in point_distances:
-            nearest = np.fmin(nearest, np.where(np.isfinite(d), d, np.inf))
-        order = np.argsort(in_cell, kind="stable")
-        groups = np.split(nearest[inside][order], np.cumsum(counts)[:-1])
-        medians = {
-            cells[p]: float(np.median(groups[p]))
-            for p in np.flatnonzero(counts).tolist()
+        nearest = _nearest(point_distances, len(covering))
+        return {
+            cells[p]: m if math.isfinite(m) else None
+            for p, m in _medians(nearest[inside], covering[inside], len(cells)).items()
         }
-        return {fid: m if math.isfinite(m) else None for fid, m in medians.items()}
     best = None
     for source, d in zip(sources, point_distances, strict=True):
         # The kernel's all-null column: a single destination's is judged over the
@@ -187,6 +199,54 @@ def cell_values(
         absent=best is None,
     )
     return {cells[p]: value for p, value in means.items()}
+
+
+def _nearest(point_distances: Sequence[Any], n: int) -> Any:
+    """Each point's nearest distance over the sources; ``inf`` where none is in
+    reach (NaN). The one place that says what counts as a result."""
+    import numpy as np
+
+    nearest = np.full(n, np.inf)
+    for d in point_distances:
+        nearest = np.fmin(nearest, np.where(np.isfinite(d), d, np.inf))
+    return nearest
+
+
+def _medians(values: Any, group: Any, n: int) -> dict[int, float]:
+    """The median of ``values`` in each of the ``n`` groups that has one, by group;
+    ``group`` is each value's (``inf`` counts as the farthest)."""
+    import numpy as np
+
+    ordered = values[np.lexsort((values, group))]
+    counts = np.bincount(group, minlength=n)
+    held = np.flatnonzero(counts)
+    size = counts[held]
+    first = np.cumsum(size) - size
+    middle = (ordered[first + (size - 1) // 2] + ordered[first + size // 2]) / 2
+    return dict(zip(held.tolist(), middle.tolist(), strict=True))
+
+
+def raster_cell_values(
+    kind: Literal["distance", "no_result"],
+    point_distances: Sequence[Any],
+    point_cells: PointCells,
+) -> dict[FeatureId, float | None]:
+    """The squares' values for the Overview's rasters, over the squares holding a
+    sample point. ``distance``: the median of the points' nearest distances that
+    reached one (a square with none has no value). ``no_result``: ``1.0`` where no
+    point reached one. NaN is the only "no result": the search horizon leaves a
+    point's distance NaN, as ``cell_values`` reads it."""
+    import numpy as np
+
+    covering, cells = point_cells.covering, point_cells.cells
+    nearest = _nearest(point_distances, len(covering))
+    inside = covering >= 0
+    found = inside & np.isfinite(nearest)
+    if kind == "no_result":
+        lacking = np.setdiff1d(covering[inside], covering[found])
+        return {cells[p]: 1.0 for p in lacking.tolist()}
+    medians = _medians(nearest[found], covering[found], len(cells))
+    return {cells[p]: m for p, m in medians.items()}
 
 
 def _array(values: Sequence[float | None]) -> Any:
@@ -333,13 +393,19 @@ def methodology_of(result_set: IndicatorResultSetRow) -> MethodologyPolicy:
 def _source_keys(key: str, sets: Mapping[str, IndicatorResultSetRow]) -> list[str]:
     """The destinations ``key``'s score is the better of: itself, or for ``pt_any``
     its sources that were computed."""
-    if key != "pt_any":
+    if key not in ("pt_any", DAILY_NEEDS):
         return [key]
-    return [
+    transport = [
         source
         for source in _PT_SOURCES
         if source == _PT_SOURCES[0] or distance_slug(source) in sets
     ]
+    return transport if key == "pt_any" else [*DAILY_NEEDS_KEYS, *transport]
+
+
+def scored_key(key: str) -> str:
+    """The key whose published scoring and methodology ``key`` borrows."""
+    return DAILY_NEEDS_KEYS[0] if key == DAILY_NEEDS else key
 
 
 def read_points(
@@ -379,14 +445,23 @@ def _measure(
     input_cache: RunScopedInputCache | None,
 ) -> tuple[list[Source], list[Any], PointCells, float]:
     """``key``'s sources, their per-point distances, the points' squares and its
-    search horizon (the farther of its sources'). A source's parameters are the
+    search horizon (``_combined_horizon``). A source's parameters are the
     ones its published figure scored with: the grid score's, or for ``pt_any``
     each source's sample-point score's."""
     sources = []
     distance_sets = {}
+    horizons: list[float] = []
     for source_key in _source_keys(key, sets):
         slug = distance_slug(source_key)
-        scored = grid_access_slug(key) if key != "pt_any" else score_slug(source_key)
+        if key == DAILY_NEEDS and source_key != DAILY_NEEDS_KEYS[0]:
+            distance_sets[slug] = _published(sets, slug)
+            horizons.append(horizon_of(distance_sets[slug]))
+            continue
+        scored = (
+            score_slug(source_key)
+            if key == "pt_any"
+            else grid_access_slug(scored_key(key))
+        )
         params = _published(sets, scored).parameters_json
         distance_sets[slug] = _published(sets, slug)
         sources.append(
@@ -396,9 +471,10 @@ def _measure(
                     threshold_m=params["threshold_m"],
                     slope=params["slope"],
                 ),
-                horizon=_horizon(distance_sets[slug]),
+                horizon=horizon_of(distance_sets[slug]),
             )
         )
+        horizons.append(sources[-1].horizon)
     load = partial(read_points, per_point, distance_sets)
     memo = (
         "access_view_points",
@@ -408,22 +484,37 @@ def _measure(
     point_cells, distances = (
         load() if input_cache is None else input_cache.get_or_load(memo, load)
     )
-    return sources, distances, point_cells, max(s.horizon for s in sources)
+    if key == DAILY_NEEDS:  # one combined source, scored as the food walk is
+        food, convenience, *stops = distances
+        distances = [daily_needs_distances(food, convenience, stops)]
+        # A longest-of is known only as far as its shortest search reaches.
+        sources = [replace(sources[0], horizon=min(horizons))]
+    return sources, distances, point_cells, _combined_horizon(key, horizons)
 
 
-def _horizon(distance_set: IndicatorResultSetRow) -> float:
+def _combined_horizon(key: str, horizons: Sequence[float]) -> float:
+    """The farther of ``pt_any``'s sources' (a better-of), but the shortest of
+    ``daily_needs``' (a longest-of: beyond it one walk is unknown)."""
+    return min(horizons) if key == DAILY_NEEDS else max(horizons)
+
+
+def horizon_of(distance_set: IndicatorResultSetRow) -> float:
+    """How far (metres) the search behind a distance result set went."""
     return float(distance_set.parameters_json["accessibility_distance_m"])
 
 
 def search_horizon(
     project_backend: Any, key: str, *, network_mode: str | None
 ) -> float:
-    """``key``'s search horizon (the farther of its sources'): the largest threshold
+    """``key``'s search horizon (``_combined_horizon``): the largest threshold
     a view can ask for, and the walking leg's cap under ``legacy_v4_16``."""
     sets = _current(project_backend, network_mode)
-    return max(
-        _horizon(_published(sets, distance_slug(source)))
-        for source in _source_keys(key, sets)
+    return _combined_horizon(
+        key,
+        [
+            horizon_of(_published(sets, distance_slug(source)))
+            for source in _source_keys(key, sets)
+        ],
     )
 
 
@@ -436,6 +527,7 @@ def _cell_values(
     per_point: Path,
     published: bool,
     input_cache: RunScopedInputCache | None,
+    raster: Literal["distance", "no_result"] | None = None,
 ) -> tuple[dict[FeatureId, float | None], float]:
     """``cell_values`` of ``key`` under ``view`` over the squares the methodology
     analyses (the worker's ``grid_cell_min_inside`` rule, by its own helper), and
@@ -443,13 +535,17 @@ def _cell_values(
     sources, distances, point_cells, horizon = _measure(
         sets, key, per_point, input_cache
     )
-    values = cell_values(
-        view,
-        sources,
-        distances,
-        point_cells,
-        published=published,
-        absent_category_score=policy.absent_category_score,
+    values = (
+        raster_cell_values(raster, distances, point_cells)
+        if raster
+        else cell_values(
+            view,
+            sources,
+            distances,
+            point_cells,
+            published=published,
+            absent_category_score=policy.absent_category_score,
+        )
     )
     min_inside = policy.grid_cell_min_inside
     if min_inside is not None:
@@ -474,10 +570,11 @@ def distance_set_ids(
     """The ids of the published distance result sets ``key``'s views are read from:
     what a view's figures stand on, as a cache key."""
     sets = _current(project_backend, network_mode)
-    return [
+    ids = [
         str(_published(sets, distance_slug(source)).id)
         for source in _source_keys(key, sets)
     ]
+    return sorted(ids) if key == DAILY_NEEDS else ids
 
 
 def square_values(
@@ -489,13 +586,23 @@ def square_values(
     per_point: Path,
     published: bool = False,
     input_cache: RunScopedInputCache | None = None,
+    raster: Literal["distance", "no_result"] | None = None,
 ) -> dict[FeatureId, float | None]:
     """``view`` of ``key`` per square the methodology analyses (``cell_values``),
-    as ``region_view`` reads them before aggregating."""
+    as ``region_view`` reads them before aggregating; ``raster`` instead the
+    Overview's distance or no-result squares (``raster_cell_values``)."""
     sets = _current(project_backend, network_mode)
-    policy = methodology_of(_published(sets, access_share_slug(key)))
+    policy = methodology_of(_published(sets, access_share_slug(scored_key(key))))
     values, _ = _cell_values(
-        project_backend, sets, key, view, policy, per_point, published, input_cache
+        project_backend,
+        sets,
+        key,
+        view,
+        policy,
+        per_point,
+        published,
+        input_cache,
+        raster,
     )
     return values
 
@@ -535,7 +642,7 @@ def region_view(
     squares, distances, members, people, shares) for the next view while the data
     stays the same."""
     sets = _current(project_backend, network_mode)
-    slug = access_share_slug(key)
+    slug = access_share_slug(scored_key(key))
     policy = methodology_of(_published(sets, slug))
     values, horizon = _cell_values(
         project_backend, sets, key, view, policy, per_point, published, input_cache
@@ -584,7 +691,7 @@ def area_view(
     ``area_pop_pct_access_500m_<key>_score`` (``published``: see ``cell_values``;
     ``input_cache``: see ``region_view``, here the areas' cell shares)."""
     sets = _current(project_backend, network_mode)
-    slug = area_slug(access_share_slug(key))
+    slug = area_slug(access_share_slug(scored_key(key)))
     policy = methodology_of(_published(sets, slug))
     rules = area_weighting_rules(policy)
     features = project_backend.feature
@@ -629,6 +736,7 @@ def area_view(
 
 
 __all__ = [
+    "DAILY_NEEDS_KEYS",
     "AccessView",
     "BeyondHorizonError",
     "PointCells",
@@ -636,11 +744,14 @@ __all__ = [
     "aggregate_view",
     "area_view",
     "cell_values",
+    "daily_needs_distances",
     "distance_set_ids",
+    "horizon_of",
     "methodology_of",
     "published_view",
     "read_points",
     "region_view",
+    "scored_key",
     "search_horizon",
     "square_values",
 ]

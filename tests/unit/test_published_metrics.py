@@ -337,3 +337,25 @@ def test_default_display_needs_a_publication() -> None:
 
     with pytest.raises(ValueError, match="default_display needs a publication"):
         numeric_spec(default_display="hidden")
+
+
+@pytest.mark.unit
+def test_the_overview_topics_name_published_metrics() -> None:
+    """The Overview's topics link to Analysis by metric key and read their figures and
+    maps by slug (``topics.ts``). Analysis opens its default on an unknown key and a
+    figure not found is left out, so a renamed one would go unnoticed."""
+    home = Path(__file__).parents[2] / "svelte/src/lib/components/project/home"
+    source = (home / "topics.ts").read_text(encoding="utf-8")
+    metrics = published_metrics()
+    keys = {metric.key for metric in metrics}
+    slugs = {(g.grain, g.slug) for metric in metrics for g in metric.grains}
+
+    linked = set(
+        re.findall(r"'(sp_(?:access|walk)\w+|urban_heat_guhvi_class)'", source)
+    )
+    figures = set(re.findall(r"'(pop_\w+|green_cover_pct)'", source))
+    maps = set(re.findall(r"grid: '(\w+)'", source))
+
+    assert len(linked) == 6 and linked <= keys
+    assert len(figures) == 12 and {("region", slug) for slug in figures} <= slugs
+    assert len(maps) == 2 and {("grid_cell", slug) for slug in maps} <= slugs

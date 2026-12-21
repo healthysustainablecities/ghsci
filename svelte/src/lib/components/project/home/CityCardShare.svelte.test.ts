@@ -6,7 +6,7 @@ test('Share opens a preview of the card with its PNG and PDF downloads', async (
 	const screen = await render(CityCardShare, { projectId: 'p1', name: 'Turin' });
 	expect(screen.getByRole('alertdialog').query()).toBeNull();
 
-	await screen.getByRole('button', { name: 'Share' }).click();
+	await screen.getByRole('button', { name: 'Share city card' }).click();
 
 	const dialog = screen.getByRole('alertdialog', { name: 'Share Turin’s city card' });
 	await expect.element(dialog).toBeVisible();

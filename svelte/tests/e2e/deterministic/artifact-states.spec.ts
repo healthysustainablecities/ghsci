@@ -16,13 +16,23 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		await installArtifactFixture(page, scenario);
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
 
-		const card = page.getByRole('article', { name: 'Deterministic City' });
-		await expect(card.getByText(scenario.expectedState)).toBeVisible();
 		await expect(page.getByRole('heading', { name: 'Deterministic City' })).toBeVisible();
 		await expect(page.locator('[data-role="next-action"]')).toHaveCount(1);
-		// Whole-city results alone are read on the Overview, not the map.
+		// Whole-city results are read on the Overview, as the city's profile; while a run
+		// replaces results, the page keeps the profile's place and says so above it. Every
+		// other state is the project card, which names it.
 		const city = scenario.hasComputedResults === true && !scenario.hasRenderableResults;
-		await expect(page.getByRole('heading', { name: 'City summary' })).toHaveCount(city ? 1 : 0);
+		await expect(page.getByRole('heading', { name: 'Share of residents' })).toHaveCount(
+			city ? 1 : 0
+		);
+		if (!city) {
+			const card = page.getByRole('article', { name: 'Deterministic City' });
+			const replacing = scenario.overall === 'running' && scenario.hasRenderableResults;
+			await expect(card).toHaveCount(replacing ? 0 : 1);
+			// The banner is what holds the way forward.
+			const banner = page.locator('div:has(> [data-role="next-action"])');
+			await expect((replacing ? banner : card).getByText(scenario.expectedState)).toBeVisible();
+		}
 
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 		// Zero-capability states have only negative locator assertions, which resolve
@@ -42,12 +52,10 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 	});
 }
 
-test('the Overview compares the city with others, side by side', async ({ page }) => {
+test('the comparison shows the city with others, side by side', async ({ page }) => {
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_without_map_results);
-	await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
-	await page.getByRole('link', { name: 'Compare' }).click();
+	await page.goto(`/compare?projects=${FIXTURE_PROJECT_ID}`);
 
-	await expect(page).toHaveURL(`/compare?projects=${FIXTURE_PROJECT_ID}`);
 	const table = page.getByTestId('city-comparison');
 	await expect(table.getByRole('columnheader', { name: /Deterministic City/ })).toBeVisible();
 	await expect(table.getByRole('rowheader', { name: /Access to fresh food/ })).toBeVisible();
@@ -947,13 +955,13 @@ test('the report opens in a new tab to read in the browser', async ({ page }) =>
 	await tab.close();
 });
 
-test('the report downloads from the Overview city summary', async ({ page }) => {
+test('the report downloads from the city profile', async ({ page }) => {
 	await installArtifactFixture(page, {
 		...ARTIFACT_SCENARIOS.current_without_map_results,
 		reports: REPORTS
 	});
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
-	await page.getByRole('button', { name: 'Report' }).click();
+	await page.getByRole('button', { name: 'Full spatial report (PDF)' }).click();
 
 	const [download] = await Promise.all([
 		page.waitForEvent('download'),
@@ -1171,18 +1179,15 @@ test.describe('the app language', () => {
 			await installArtifactFixture(page, scenario);
 			await page.addInitScript(() => localStorage.setItem('ghsci_ui_language', 'es'));
 		};
-		// The Overview: the city summary and the project card's actions.
-		const city = ARTIFACT_SCENARIOS.current_without_map_results;
-		await spanish(city);
+		// The Overview: the city profile and its actions.
+		await spanish(ARTIFACT_SCENARIOS.current_without_map_results);
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
-		await expect(page.getByRole('heading', { name: 'Resumen de la ciudad' })).toBeVisible();
-		await expect(page.getByRole('link', { name: 'Comparar' })).toBeVisible();
-		await expect(
-			page.getByRole('article', { name: 'Deterministic City' }).getByText(city.expectedState)
-		).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Porcentaje de residentes' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Compartir ficha de la ciudad' })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Abrir en Análisis' })).toBeVisible();
 
 		// Analysis: the tools' names, while the page's own text is not migrated yet.
-		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		// The newer routes win; the older stay for the tiles the Overview still asks for.
 		await spanish(ARTIFACT_SCENARIOS.current);
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 		const side = page.getByRole('complementary', { name: 'Indicadores' });

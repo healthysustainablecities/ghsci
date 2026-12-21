@@ -136,7 +136,8 @@ class AnalysisComponentState(BaseModel):
     run_id: str | None = None
     #: When the run behind this verdict finished. The UI needs it to say *when*
     #: what is on screen was produced ("Results computed 27 July") without a
-    #: second round-trip.
+    #: second round-trip. While ``running``, when the results being replaced were
+    #: computed; ``None`` when there were none (a first run).
     completed_at: datetime | None = None
     reason_codes: list[AnalysisReasonCode] = []
     #: What a run would do for this component, when it is not current: its
@@ -551,6 +552,11 @@ class AnalysisStateService:
                     # revision), so the output was built from population that no longer
                     # is what the settings resolve to.
                     reasons = ["population_source_changed"]
+            if phase_key == _INDICATOR_PHASE and state.invalidation_reason in (
+                "results_deleted",
+                "project_reset",
+            ):
+                completed_at = None  # What that run made is gone.
             return _component(
                 "stale",
                 run_id=run_id,
@@ -593,7 +599,10 @@ class AnalysisStateService:
             if replacing_indicators or (
                 executing is not None and executing.phase_key == _INDICATOR_PHASE
             ):
-                indicator_state = _component("running")
+                # When the results it replaces were computed: none, on a first run.
+                indicator_state = _component(
+                    "running", completed_at=indicator_state.completed_at
+                )
             elif executing is not None and executing.phase_key == _REPORT_PHASE:
                 report_state = _component("running")
             if (

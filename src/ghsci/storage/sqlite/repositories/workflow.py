@@ -1004,7 +1004,10 @@ class SqlitePhaseOutputRepository:
                 self._con.executemany(
                     "UPDATE project_phase_state SET stale_since = ?, "
                     "invalidated_by_output_id = ?, "
-                    "invalidation_reason = 'upstream_generation_changed', "
+                    # Results that were deleted stay so until computed again.
+                    "invalidation_reason = CASE WHEN invalidation_reason IN "
+                    "('results_deleted', 'project_reset') THEN invalidation_reason "
+                    "ELSE 'upstream_generation_changed' END, "
                     "updated_at = ? "
                     "WHERE project_id = ? AND scenario_key = ? AND phase_key = ?",
                     [

@@ -20,6 +20,7 @@ from ghsci.api.area_summary import AreaSummaryResponse, area_summary
 from ghsci.api.city_summary import (
     CitySummaryResponse,
     city_figures,
+    heat_window_of,
     region_result_set,
     region_value,
 )
@@ -284,6 +285,9 @@ def _city_summary(
         scope,
         listing.methodology,
         locale,
+        heat_window_of(
+            backend.feature.list_current_features(feature_type_slug="heat_season")
+        ),
     )
 
 

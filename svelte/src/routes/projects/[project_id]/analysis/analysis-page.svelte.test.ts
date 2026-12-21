@@ -1397,6 +1397,55 @@ test('a hidden first metric is not the one Analysis opens on', async () => {
 		.toHaveAttribute('data-raster-url', painted('walkability'));
 });
 
+const twoMetrics = (hidden?: string[]) =>
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [
+			densityItem,
+			{ ...densityItem, slug: 'walkability', name: 'Walkability', result_set_id: 'rs-w' }
+		],
+		hidden
+	});
+
+test('?metric= opens Analysis on that metric, hidden ones included', async () => {
+	twoMetrics(['population_per_sqkm']);
+	setUrl('/projects/p1/analysis?metric=population_per_sqkm');
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect
+		.element(screen.getByTestId('results-map'))
+		.toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
+});
+
+test('an unknown ?metric= falls back to the normal default', async () => {
+	twoMetrics(['population_per_sqkm']);
+	setUrl('/projects/p1/analysis?metric=nope');
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect
+		.element(screen.getByTestId('results-map'))
+		.toHaveAttribute('data-raster-url', painted('walkability'));
+});
+
+test('a pick made after ?metric= sticks, and a later link to another metric still applies', async () => {
+	twoMetrics();
+	setUrl('/projects/p1/analysis?metric=walkability');
+	const client = new QueryClient();
+	const screen = await render(Harness, { client });
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-raster-url', painted('walkability'));
+	await screen
+		.getByTestId('indicators-panel')
+		.getByRole('option', { name: 'Population density' })
+		.click();
+	await expect.element(map).toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
+	// A metrics refetch must not re-apply the link.
+	await client.invalidateQueries();
+	await expect.element(map).toHaveAttribute('data-raster-url', painted('population_per_sqkm'));
+	// A client-side navigation to a link is a new request, even to the same metric.
+	setUrl('/projects/p1/analysis');
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	setUrl('/projects/p1/analysis?metric=walkability');
+	await expect.element(map).toHaveAttribute('data-raster-url', painted('walkability'));
+});
+
 test('a full re-run repaints the indicator the reader chose, not the first one', async () => {
 	// Data preparation withdraws every metric while it re-publishes; they come back
 	// under new result_set ids. The pick is the reader's and outlives the gap.

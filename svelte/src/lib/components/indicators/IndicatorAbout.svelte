@@ -1,8 +1,6 @@
 <script lang="ts">
 	// ⓘ beside an indicator's name: what it measures, its unit and grain, and how
-	// the figure was formed, on demand. One control wherever an indicator is named
-	// (the Analysis legend, the Overview's city summary), so the explanation reads
-	// and behaves the same everywhere and the name can stay one line.
+	// the figure was formed, on demand, so the name can stay one line.
 	import { Info } from '@lucide/svelte';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import * as m from '#lib/paraglide/messages.js';

@@ -218,8 +218,8 @@ export async function suppressOnboarding(page: Page): Promise<void> {
  *  It fades via `opacity-0` and stays in the layout, so `toBeHidden()` would never
  *  pass; `data-revealed` is the state itself. */
 export async function waitForMapReady(page: Page): Promise<void> {
-	await expect(page.locator('.maplibregl-canvas')).toBeAttached();
-	await expect(page.getByTestId('map-curtain')).toHaveAttribute('data-revealed', 'true');
+	await expect(page.locator('.maplibregl-canvas').first()).toBeAttached();
+	await expect(page.getByTestId('map-curtain').first()).toHaveAttribute('data-revealed', 'true');
 }
 
 export { expect };

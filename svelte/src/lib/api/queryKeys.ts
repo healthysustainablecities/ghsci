@@ -89,12 +89,17 @@ export const queryKeys = {
 	// key and the old entry is never served for it.
 	citySummary: (projectId: string, version: string) =>
 		['city-summary', projectId, version] as const,
+	citySummaries: (projectId: string) => ['city-summary', projectId] as const,
+	accessViews: (projectId: string) => ['access-view', projectId] as const,
+	accessView: (projectId: string, key: string, version: string) =>
+		['access-view', projectId, key, version] as const,
 	cityCompare: (projectIds: readonly string[]) => ['city-compare', ...projectIds] as const,
 	areaSummary: (projectId: string, version: string) =>
 		['area-summary', projectId, version] as const,
 
 	projectAssets: (projectId: string) => ['project-assets', projectId] as const,
 	// `generation` names the published map whose data the credits are of.
+	projectAttributions: (projectId: string) => ['project-attribution', projectId] as const,
 	projectAttribution: (projectId: string, generation: string) =>
 		['project-attribution', projectId, generation] as const,
 	analysisState: (projectId: string) => ['analysis-state', projectId] as const,

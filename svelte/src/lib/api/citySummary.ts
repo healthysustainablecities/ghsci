@@ -38,11 +38,11 @@ export function cityCompareQuery(projectIds: () => string[]) {
 			Promise.all(
 				projectIds().map(
 					async (projectId) =>
-						(
+						((
 							await api.GET('/api/v1/projects/{project_id}/city-summary', {
 								params: { path: { project_id: projectId } }
 							})
-						).data ?? null
+						).data ?? null) as CitySummary | null
 				)
 			)
 	}));

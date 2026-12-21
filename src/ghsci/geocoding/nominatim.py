@@ -34,6 +34,7 @@ from typing import Any
 from ghsci._hashing import canonical_digest
 from ghsci.caching import Cache
 from ghsci.geocoding import (
+    AddressPoint,
     GeocodeCandidate,
     GeocodeResult,
     GeocodeSearchResult,
@@ -366,6 +367,59 @@ class NominatimGeocoder:
             return found
         finally:
             self._request_lock.release()
+
+    def locate_address(
+        self, query: str, *, viewbox: tuple[float, float, float, float]
+    ) -> AddressPoint | None:
+        """The best match for a street address inside ``viewbox`` (west, south,
+        east, north), or ``None``.
+
+        A person's address: it never touches ``self._cache`` and is in no log
+        record or exception text (``_get`` and ``_parse`` put the response body
+        and URL in theirs, so every failure is re-raised generic, ``from None``).
+        Bounded like ``search``: one attempt, a short timeout, no queueing behind
+        the 1 req/s throttle.
+        """
+        # httpx logs each request's full URL, query included, at INFO;
+        # observability.configure_logging holds it at WARNING. Keep that.
+        if not self._request_lock.acquire(timeout=_SEARCH_LOCK_TIMEOUT_S):
+            raise GeocodingUnavailable("Nominatim is busy; retry the lookup.")
+        try:
+            url = f"{self._endpoint}/search"
+            params = {
+                "q": query,
+                "format": "jsonv2",
+                "limit": 1,
+                "bounded": 1,
+                "viewbox": ",".join(str(v) for v in viewbox),
+            }
+            try:
+                found = self._parse(
+                    self._get(
+                        url,
+                        params,
+                        attempts=_SEARCH_ATTEMPTS,
+                        timeout_s=_SEARCH_TIMEOUT_S,
+                    ),
+                    url,
+                )
+            except GeocodingUnavailable:
+                raise GeocodingUnavailable(
+                    "The address lookup is unavailable."
+                ) from None
+        finally:
+            self._request_lock.release()
+        if not found:
+            return None
+        try:
+            top = found[0]
+            return AddressPoint(
+                label=top["display_name"].strip(),
+                lon=float(top["lon"]),
+                lat=float(top["lat"]),
+            )
+        except (AttributeError, KeyError, TypeError, ValueError):
+            raise GeocodingUnavailable("The address lookup is unavailable.") from None
 
     def reverse_country_code(self, lon: float, lat: float) -> str | None:
         """Reverse-geocode a lon/lat point to an ISO alpha-2 country code."""

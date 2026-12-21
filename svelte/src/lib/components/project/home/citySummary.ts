@@ -1,104 +1,29 @@
-// The Overview's city summary: the published catalog's region grains joined to the
-// project's whole-city figures. The project card holds the city's own facts; the
-// boxes below hold its results, one per catalog topic, each figure the per-person
-// one the spatial report prints, and each share with a 25-city reference beside it.
+// The city's own facts for the project card: the published catalog's names joined to
+// the project's whole-city figures.
 import type { CityFigure } from '#lib/api/citySummary.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
-import * as m from '#lib/paraglide/messages.js';
 
-export type CityTile = {
-	key: string;
-	slug: string;
-	label: string;
-	summary: string;
-	value: number;
-	unit: string;
-	/** The grain's name ("Whole city") and how its figure was formed, for ⓘ. */
-	grainLabel: string;
-	basis: string;
-	/** A 0–100 share, drawn as a bar. */
-	share: boolean;
-	reference: CityFigure['reference'];
-};
-
-export type CitySection = { topic: string; label: string; tiles: CityTile[] };
+export type CityFact = { key: string; label: string; value: number; unit: string };
 
 /** What the project card states about the city itself, in this order. */
 const CARD_FACTS = ['region_population', 'region_area_sqkm', 'pop_per_sqkm', 'intersection_count'];
-
-/** Topics with no box of their own on the Overview. */
-const OVERVIEW_SKIPS = ['city_profile'];
-
-/** Public transport leaves `access` for a box of its own. */
-const isTransit = (slug: string) => slug.includes('_pt_');
-
-/** The catalog spells every share's unit with a leading '%' ("% with access",
- *  "% of people"); counts, densities and scores never do. */
-const isShare = (unit: string) => unit.trimStart().startsWith('%');
-
-function tile(metric: ProjectMetric, figure: CityFigure): CityTile {
-	const grain = metric.grains.find((g) => g.grain === 'region')!;
-	return {
-		key: metric.key,
-		slug: grain.slug,
-		label: metric.label,
-		summary: metric.summary,
-		value: figure.value,
-		unit: grain.unit_label,
-		grainLabel: grain.label,
-		basis: figure.basis_note ?? grain.basis_note,
-		share: isShare(grain.unit_label),
-		reference: figure.reference
-	};
-}
-
-/** Every metric whose whole-city figure exists, in catalog order. */
-function tiles(metrics: readonly ProjectMetric[], figures: readonly CityFigure[]) {
-	const bySlug = new Map(figures.map((figure) => [figure.slug, figure]));
-	return metrics.flatMap((metric) => {
-		const grain = metric.grains.find((g) => g.grain === 'region');
-		const figure = grain && bySlug.get(grain.slug);
-		return figure
-			? [{ topic: metric.topic, topicLabel: metric.topic_label, tile: tile(metric, figure) }]
-			: [];
-	});
-}
 
 /** The card's facts about the city, each shown only when the city has it. */
 export function cityFacts(
 	metrics: readonly ProjectMetric[],
 	figures: readonly CityFigure[]
-): CityTile[] {
-	// The card describes the city: a hidden figure stays on it, an off one has no
-	// current result to state.
-	const kept = metrics.filter((metric) => metric.display !== 'off');
-	const bySlug = new Map(tiles(kept, figures).map(({ tile }) => [tile.slug, tile]));
-	return CARD_FACTS.flatMap((slug) => bySlug.get(slug) ?? []);
-}
-
-/** The result boxes, in catalog order with public transport after access.
- *  Left out: City profile (the card states it) and the card's facts. */
-export function citySections(
-	metrics: readonly ProjectMetric[],
-	figures: readonly CityFigure[]
-): CitySection[] {
-	const sections = new Map<string, CitySection>();
-	const shown = metrics.filter((metric) => metric.display === 'shown');
-	for (const { topic, topicLabel, tile } of tiles(shown, figures)) {
-		if (OVERVIEW_SKIPS.includes(topic) || CARD_FACTS.includes(tile.slug)) continue;
-		const transit = topic === 'access' && isTransit(tile.slug);
-		const key = transit ? 'public_transport' : topic;
-		if (transit && !sections.has('access')) {
-			// Keep public transport right after access whichever figure comes first.
-			sections.set('access', { topic: 'access', label: topicLabel, tiles: [] });
-		}
-		const section = sections.get(key) ?? {
-			topic: key,
-			label: transit ? m.city_summary_public_transport() : topicLabel,
-			tiles: []
-		};
-		section.tiles.push(tile);
-		sections.set(key, section);
-	}
-	return [...sections.values()].filter((section) => section.tiles.length);
+): CityFact[] {
+	const values = new Map(figures.map((figure) => [figure.slug, figure.value]));
+	return CARD_FACTS.flatMap((slug) => {
+		// The card describes the city: a hidden figure stays on it, an off one has no
+		// current result to state.
+		const metric = metrics.find(
+			(each) => each.display !== 'off' && each.grains.some((g) => g.slug === slug)
+		);
+		const grain = metric?.grains.find((g) => g.slug === slug);
+		const value = values.get(slug);
+		return metric && grain && value !== undefined
+			? [{ key: metric.key, label: metric.label, value, unit: grain.unit_label }]
+			: [];
+	});
 }

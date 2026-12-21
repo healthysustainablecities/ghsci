@@ -76,7 +76,11 @@
 
 	const projectId = () => projectStore.id;
 	const projectWorkspace = projectWorkspaceQuery(projectId);
-	const results = createAnalysisResultsController(projectId, () => projectWorkspace.data);
+	const results = createAnalysisResultsController(
+		projectId,
+		() => projectWorkspace.data,
+		() => page.url.searchParams.get('metric')
+	);
 	const layerState = createAnalysisLayersController(
 		projectId,
 		() => projectWorkspace.data?.prepared_layers,

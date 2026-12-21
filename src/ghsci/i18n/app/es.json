@@ -264,5 +264,7 @@
 	"destination.bar.noun": "bar",
 	"destination.bar.indefinite": "un bar",
 	"destination.pt_any.noun": "parada de transporte público",
-	"destination.pt_any.indefinite": "una parada de transporte público"
+	"destination.pt_any.indefinite": "una parada de transporte público",
+	"destination.daily_needs.noun": "mercado de alimentos, tienda de barrio y parada de transporte público",
+	"destination.daily_needs.indefinite": "un mercado de alimentos, una tienda de barrio y una parada de transporte público"
 }

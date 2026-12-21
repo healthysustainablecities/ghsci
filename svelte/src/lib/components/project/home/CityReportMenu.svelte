@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The project's report, one PDF per language, from the city summary: the same
+	// The project's report, one PDF per language, from the city profile: the same
 	// published files the Analysis Download tool lists, to view in the browser's
 	// own PDF viewer (a new tab) or to save. Making or updating the report is a
 	// run, and runs start from Analysis. The viewer's own language comes first.

@@ -22,7 +22,9 @@ const view = (threshold: number, unit = 'region'): AccessView => ({
 		unit === 'region'
 			? [{ feature_id: 'r', name: null, value: threshold / 100 }]
 			: [{ feature_id: unit, name: unit, value: threshold / 10 }],
-	raster_key: unit === 'region' ? `view-${threshold}` : null
+	raster_key: unit === 'region' ? `view-${threshold}` : null,
+	distance_raster_key: null,
+	no_result_raster_key: null
 });
 
 /** Answers at once with the view of the asked threshold (the published one without). */

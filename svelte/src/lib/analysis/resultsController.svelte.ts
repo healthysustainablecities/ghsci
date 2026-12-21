@@ -78,7 +78,9 @@ interface AnalysisResultsController {
  * TanStack observers. Dependencies are getters so project/manifest changes remain live. */
 export function createAnalysisResultsController(
 	projectId: () => string,
-	manifest: () => PublishedIndicators | undefined
+	manifest: () => PublishedIndicators | undefined,
+	/** The `?metric=` of the address: a metric key to open on, or null. */
+	requestedMetric: () => string | null = () => null
 ): AnalysisResultsController {
 	const published = $derived([
 		...(manifest()?.map_indicators.items ?? []),
@@ -97,6 +99,9 @@ export function createAnalysisResultsController(
 	let selectedFamilyKey = $state<string | null>(null);
 	let indicatorVisible = $state(true);
 	let lastProjectId: string | null = null;
+	/** The `?metric=` link already acted on; a new link is a new request, the same
+	 *  one is never re-applied after the reader picks another metric. */
+	let appliedRequest: string | null = null;
 	/** Result sets a run is replacing; see the recompute effect below. */
 	let replaced: string[] | null = null;
 
@@ -120,12 +125,22 @@ export function createAnalysisResultsController(
 		if (id === lastProjectId) return;
 		lastProjectId = id;
 		selectedFamilyKey = null;
+		appliedRequest = null;
 		replaced = null;
 		selection.clear();
 		heldFrame.reset();
 	});
 
 	$effect(() => {
+		const requested = requestedMetric();
+		if (requested !== appliedRequest && metrics.length) {
+			appliedRequest = requested;
+			// An unknown key falls through to the default below.
+			if (requested && metricByKey.has(requested)) {
+				selectFamily(requested);
+				return;
+			}
+		}
 		if (!selectedItem) {
 			// Data preparation withdraws every metric while it re-publishes. The
 			// reader's pick is kept, so the same metric repaints when they return.

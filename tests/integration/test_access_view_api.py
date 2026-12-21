@@ -82,11 +82,11 @@ def city(
     tmp = tmp_path_factory.mktemp(f"view-api-{methodology}")
     slugs = [
         slug
-        for key in KEYS
+        for key in (*KEYS, "fresh_food_market", "pt_any")
         for slug in (
             access_share_slug(key),
             area_slug(access_share_slug(key)),
-            distance_slug(key),
+            *([distance_slug(key)] if key != "pt_any" else []),
         )
     ]
     with isolate_loaders(), open_backend("duckdb", tmp / "backend") as backend:
@@ -455,3 +455,151 @@ def test_the_view_names_its_destination_in_the_reader_s_language(city: City) -> 
     ).json()
     assert spanish["destination"] == "tienda de barrio"
     assert spanish["destination_indefinite"] == "una tienda de barrio"
+
+
+def test_daily_needs_is_the_longest_of_its_walks(city: City) -> None:
+    body = _ok(city, "daily_needs")
+    assert body["key"] == "daily_needs"
+    assert body["raster_key"] is not None
+    assert body["groups"]
+    assert _ok(city, "daily_needs", statistic="median_distance")["groups"]
+    # Backend level: a square whose longest walk is within reach has each walk so.
+    view = AccessView(threshold_m=500, scoring="binary", statistic="share_within")
+
+    def squares(key: str) -> dict[Any, float | None]:
+        return square_values(
+            city.project,
+            key,
+            view,
+            network_mode=city.network_mode,
+            per_point=city.per_point,
+        )
+
+    needs = squares("daily_needs")
+    food, convenience = squares("fresh_food_market"), squares("convenience")
+    for square, value in needs.items():
+        assert value is not None
+        assert value <= min(food[square] or 0.0, convenience[square] or 0.0) + 1e-9
+
+
+def test_daily_needs_names_its_three_walks_in_the_reader_s_language(city: City) -> None:
+    english = _ok(city, "daily_needs")
+    assert english["destination"] == (
+        "fresh food market, convenience store and public transport stop"
+    )
+    spanish = city.client.get(
+        f"/api/v1/projects/{city.project_id}/access/daily_needs/view",
+        headers={"Accept-Language": "es"},
+    ).json()
+    assert spanish["destination"] == (
+        "mercado de alimentos, tienda de barrio y parada de transporte público"
+    )
+
+
+def test_access_view_returns_distance_and_no_result_rasters(city: City) -> None:
+    body = _ok(city, "daily_needs")
+    # The city reaches every point, so no square lacks a result: no raster to draw.
+    assert body["distance_raster_key"] != body["raster_key"]
+    assert body["no_result_raster_key"] is None
+    response = city.client.get(
+        f"/api/v1/projects/{city.project_id}/rasters/{body['distance_raster_key']}.json"
+    )
+    assert response.status_code == 200, response.text
+    area = _ok(city, "convenience", unit=f"area:{city.file_id}")
+    assert area["distance_raster_key"] is None and area["no_result_raster_key"] is None
+
+
+def test_distance_and_no_result_rasters_do_not_follow_the_threshold(
+    city: City,
+) -> None:
+    """They hold distances, not shares: another threshold writes neither again."""
+    near, far = (
+        [
+            rasters.view_raster_key(
+                city.project,
+                city.root,
+                "bar",
+                _share(threshold_m),
+                network_mode=city.network_mode,
+                per_point=city.per_point,
+                published=published,
+                raster=raster,
+            )
+            for raster in ("distance", "no_result", None)
+        ]
+        for threshold_m, published in ((500, True), (400, False))
+    )
+    assert near[:2] == far[:2] and near[0] is not None
+    assert near[2] != far[2]
+
+
+def test_no_result_raster_marks_only_squares_whose_points_all_lack_a_distance() -> None:
+    from ghsci.indicators.access_views import PointCells, raster_cell_values
+
+    nan = float("nan")
+    cells = ["A", "B", "C", "D"]  # C holds no sample point
+    covering = np.array([0, 0, 1, 1, -1, 3, 3, 3, 3])
+    distances = [
+        np.array([nan, nan, nan, 300.0, 50.0, 90.0, nan, nan, 10.0]),
+        np.array([nan, nan, nan, nan, nan, nan, nan, 40.0, 20.0]),
+    ]
+    point_cells = PointCells(cells=cells, covering=covering)  # type: ignore[arg-type]
+    assert raster_cell_values("no_result", distances, point_cells) == {"A": 1.0}
+    assert raster_cell_values("distance", distances, point_cells) == {
+        "B": 300.0,
+        "D": 40.0,
+    }
+
+
+def test_a_square_with_no_distance_is_drawn_only_in_the_no_result_raster(
+    city: City, tmp_path: Path
+) -> None:
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    # The published per-point file, with every distance of one square left out.
+    table = pq.read_table(city.per_point)
+    target = table["grid_id"][0].as_py()
+    mask = pc.equal(table["grid_id"], target)
+    columns = {
+        name: (
+            pc.if_else(mask, pa.scalar(None, table[name].type), table[name])
+            if name == distance_slug("convenience")
+            else table[name]
+        )
+        for name in table.column_names
+    }
+    edited = tmp_path / "per_point.parquet"
+    pq.write_table(pa.table(columns, schema=table.schema), edited)
+    kwargs: dict[str, Any] = {
+        "network_mode": city.network_mode,
+        "per_point": edited,
+    }
+    view = AccessView(threshold_m=500, scoring="binary", statistic="share_within")
+    key = rasters.view_raster_key(
+        city.project, city.root, "convenience", view, raster="no_result", **kwargs
+    )
+    assert key is not None
+    response = city.client.get(f"/api/v1/projects/{city.project_id}/rasters/{key}.json")
+    assert response.status_code == 200, response.text
+    files = rasters.raster_files(city.root, key)
+    assert files is not None and files.rule == "mean"
+    with rasterio.open(files.value) as src:
+        value = src.read(1)
+    index = city.project.grid_layers._need_index()
+    drawn = {
+        fid: float(v)
+        for fid, v in zip(index.ids, value[index.rows, index.cols], strict=True)
+        if not np.isnan(v)
+    }
+    [square] = drawn
+    assert drawn[square] == 1.0 and str(square) == target
+    distances = square_values(
+        city.project,
+        "convenience",
+        view,
+        raster="distance",
+        **kwargs,
+    )
+    assert square not in distances and distances

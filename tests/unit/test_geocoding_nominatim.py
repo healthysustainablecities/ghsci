@@ -664,3 +664,114 @@ def test_candidate_bbox_is_reordered_to_lon_lat(
     assert candidate.bbox == (-15.5, 28.0, -15.3, 28.2)
     assert candidate.place_type == "city"
     assert candidate.country_code == "ES"
+
+
+# ---- locate_address: one address, never cached, never logged -----------------
+
+_ADDRESS = "Calle Mayor de Triana 50"
+_HIT = json.dumps(
+    [{"lat": "28.1", "lon": "-15.4", "display_name": "Triana 50, Las Palmas"}]
+).encode()
+
+
+class _ExplodingCache:
+    def get(self, key: str) -> Any:
+        raise AssertionError("an address must never be looked up in the cache")
+
+    def set(self, key: str, value: Any, timeout: int | None = None) -> None:
+        raise AssertionError("an address must never be written to the cache")
+
+
+@pytest.mark.unit
+def test_locate_address_bypasses_cache_and_sends_bounded_viewbox(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _capture_get(monkeypatch, [_FakeResponse(content=_HIT)])
+    found = _geocoder(cache=_ExplodingCache()).locate_address(
+        _ADDRESS, viewbox=(-15.5, 28.0, -15.3, 28.2)
+    )
+
+    assert found is not None
+    assert (found.lon, found.lat, found.label) == (-15.4, 28.1, "Triana 50, Las Palmas")
+    assert calls[0]["url"] == "https://nominatim.example.org/search"
+    params = calls[0]["params"]
+    assert params["q"] == _ADDRESS
+    assert (params["format"], params["limit"], params["bounded"]) == ("jsonv2", 1, 1)
+    assert params["viewbox"] == "-15.5,28.0,-15.3,28.2"
+    assert calls[0]["headers"]["User-Agent"] == "ghsci-test/1 (+contact)"
+
+
+@pytest.mark.unit
+def test_locate_address_without_a_hit_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    _capture_get(monkeypatch, [_FakeResponse(content=b"[]")])
+    assert _geocoder().locate_address(_ADDRESS, viewbox=(0, 0, 1, 1)) is None
+
+
+@pytest.mark.unit
+def test_locate_address_is_one_attempt_and_sheds_when_busy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _capture_get(monkeypatch, [_FakeResponse(status_code=503)] * 4)
+    with pytest.raises(GeocodingUnavailable):
+        _geocoder().locate_address(_ADDRESS, viewbox=(0, 0, 1, 1))
+    assert len(calls) == 1
+
+    geocoder = _geocoder()
+    geocoder._request_lock.acquire()
+    monkeypatch.setattr("ghsci.geocoding.nominatim._SEARCH_LOCK_TIMEOUT_S", 0.01)
+    with pytest.raises(GeocodingUnavailable):
+        geocoder.locate_address(_ADDRESS, viewbox=(0, 0, 1, 1))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        _FakeResponse(content=_HIT),
+        _FakeResponse(status_code=400, content=f"bad q={_ADDRESS}".encode()),
+        _FakeResponse(status_code=500, content=_ADDRESS.encode()),
+        _FakeResponse(content=f"not json {_ADDRESS}".encode()),
+        httpx.ConnectError(f"cannot reach for {_ADDRESS}"),
+    ],
+    ids=["hit", "4xx-echo", "5xx", "non-json", "connect-error"],
+)
+def test_locate_address_keeps_the_address_out_of_logs_and_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    outcome: Any,
+) -> None:
+    def fake_get(url: str, **kwargs: Any) -> Any:
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    caplog.set_level("DEBUG")
+    try:
+        _geocoder().locate_address(_ADDRESS, viewbox=(0, 0, 1, 1))
+    except GeocodingUnavailable as exc:
+        import traceback
+
+        shown = "".join(traceback.format_exception(exc))
+        assert "Triana" not in shown
+        assert exc.__cause__ is None and exc.__suppress_context__
+    assert "Triana" not in caplog.text
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "hit",
+    [
+        {"lat": "28.1", "lon": "-15.4"},
+        {"lat": "north", "lon": "-15.4", "display_name": "x"},
+        {"lat": "28.1", "display_name": "x"},
+        {"lat": "28.1", "lon": "-15.4", "display_name": None},
+    ],
+)
+def test_locate_address_malformed_hit_is_unavailable_not_not_found(
+    monkeypatch: pytest.MonkeyPatch, hit: dict[str, Any]
+) -> None:
+    _capture_get(monkeypatch, [_FakeResponse(content=json.dumps([hit]).encode())])
+    with pytest.raises(GeocodingUnavailable) as raised:
+        _geocoder().locate_address(_ADDRESS, viewbox=(0, 0, 1, 1))
+    assert raised.value.__cause__ is None

@@ -13,6 +13,7 @@ while ``results.status`` prevents clients from treating them as current output.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -177,7 +178,14 @@ def _phase(
 
 
 def _publish(
-    plane: Any, workflow_id: str, key: str, fingerprint: str, *, position: int
+    plane: Any,
+    workflow_id: str,
+    key: str,
+    fingerprint: str,
+    *,
+    position: int,
+    generation: int = 1,
+    invalidates: Sequence[str] = (),
 ) -> PhaseRunRow:
     phase = _phase(plane, workflow_id, key, status="succeeded", position=position)
     plane.phase_output.publish(
@@ -188,12 +196,12 @@ def _publish(
             scenario_key="",
             phase_key=key,
             phase_version=1,
-            generation=1,
+            generation=generation,
             phase_run_id=phase.id,
             input_fingerprint=fingerprint,
             created_at=NOW,
         ),
-        invalidates=[],
+        invalidates=list(invalidates),
         now=NOW,
     )
     return phase
@@ -547,6 +555,22 @@ def test_editing_the_report_stales_only_the_report(plane: Any) -> None:
     assert state.overall_status == "current" and state.reasons == []
 
 
+def test_deleting_results_keeps_the_date_of_the_reports(plane: Any) -> None:
+    """The deletion leaves the written reports where they are."""
+    service = _service(plane, stored_results=set(), reports=True)
+    desired, workflow = _analysed(plane, service)
+    _publish(plane, workflow.id, REPORTS, desired.reports, position=300)
+    for phase in (INDICATORS, REPORTS):
+        plane.phase_output.invalidate_current(
+            str(PROJECT_ID), "", phase, now=NOW, reason="results_deleted"
+        )
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.indicators.completed_at is None
+    assert state.reports.status == "stale" and state.reports.completed_at is not None
+
+
 def test_a_running_report_phase_is_reported_as_running(plane: Any) -> None:
     service = _service(plane, stored_results={"walkability"}, reports=True)
     desired, workflow = _analysed(plane, service)
@@ -644,6 +668,46 @@ def test_indicators_are_updating_while_a_run_that_recomputes_them_prepares(
 
     assert state.map_layers.status == "running"
     assert state.results.status == "running"
+    # The results it will replace exist, whether or not they can be read now.
+    assert state.results.completed_at is not None
+
+
+@pytest.mark.parametrize("reason", ["results_deleted", "project_reset"])
+def test_a_run_after_a_deletion_replaces_no_results(plane: Any, reason: str) -> None:
+    """Also once its data preparation has published, which marks what follows it."""
+    service = _service(plane, stored_results=None)
+    desired = _desired(service)
+    done = _workflow(plane)
+    _publish(plane, done.id, DATA, desired.map_layers, position=100)
+    _publish(plane, done.id, INDICATORS, desired.indicators, position=200)
+    assert plane.phase_output.invalidate_current(
+        str(PROJECT_ID), "", INDICATORS, now=NOW, reason=reason
+    )
+    active = _workflow(plane, status="running")
+    _publish(
+        plane,
+        active.id,
+        DATA,
+        desired.map_layers,
+        position=100,
+        generation=2,
+        invalidates=[INDICATORS],
+    )
+    _phase(plane, active.id, INDICATORS, status="running", position=200)
+
+    results = service.get_state(PROJECT_ID).results
+
+    assert results.status == "running" and results.completed_at is None
+
+
+def test_a_first_run_replaces_no_results(plane: Any) -> None:
+    active = _workflow(plane, status="running")
+    _phase(plane, active.id, DATA, status="running", position=100)
+    _phase(plane, active.id, INDICATORS, status="blocked", position=200)
+
+    results = _service(plane, stored_results=set()).get_state(PROJECT_ID).results
+
+    assert results.status == "running" and results.completed_at is None
 
 
 def _never_run(plane: Any, service: AnalysisStateService) -> None:
