@@ -431,7 +431,7 @@ test('results up to date: the city profile, its map and its legend', async () =>
 	])
 		await expect.element(screen.getByText(text, { exact: true }).first()).toBeInTheDocument();
 
-	expect(cta()?.textContent?.trim()).toBe('Open in Analysis');
+	expect(cta()?.textContent?.trim()).toBe('Explore in Analysis');
 	expect(cta()?.getAttribute('href')).toBe('/projects/p1/analysis');
 	expect(screen.getByTestId('project-state').query()).toBeNull();
 	expectOneWayForward();
@@ -494,7 +494,9 @@ test('results out of date: a banner says why, over the profile and its date', as
 	expect(document.querySelectorAll('[data-testid="project-state"] li')).toHaveLength(1);
 	expect(cta()?.textContent?.trim()).toMatch(/^update analysis$/i);
 	expect(cta()?.getAttribute('href')).toBe('/projects/p1/analysis?autorun=1');
-	await expect.element(screen.getByRole('link', { name: 'Open in Analysis' })).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('link', { name: 'Explore in Analysis' }).first())
+		.toBeInTheDocument();
 	expectOneWayForward();
 });
 

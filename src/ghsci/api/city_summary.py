@@ -11,7 +11,7 @@ the same numbers. Labels, units and topics are the portal metric catalog's
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.api.indicator_service import IndicatorListItem
 from ghsci.api.vocabulary import localized_metrics
 from ghsci.i18n import BASE_LOCALE
+from ghsci.indicators.access_views import WalkRule
 from ghsci.indicators.builtins.walkability_benchmark import load_25city_reference
 from ghsci.storage.ids import FeatureId
 
@@ -44,6 +45,8 @@ class CityFigure(BaseModel):
     basis_note: str | None = None
     """How the figure was formed: the catalog's region note. None for a figure the
     catalog does not publish."""
+    walk: WalkRule | None = None
+    """The walk an access share was scored with; None for any other figure."""
 
 
 class CitySummaryResponse(BaseModel):
@@ -128,10 +131,11 @@ def city_figures(
     methodology: str | None = None,
     locale: str = BASE_LOCALE,
     heat_window: tuple[date, date] | None = None,
+    walks: Mapping[str, WalkRule] | None = None,
 ) -> CitySummaryResponse:
     """The computed numeric region results, each at the region in ``scope``
     (the analysis region; ``None`` = no scope recorded, every region counts),
-    with its basis note, in ``locale``. A result with no
+    with its basis note, in ``locale``, and its walk of ``walks``. A result with no
     finite value there is left out."""
     from ghsci.indicators.metrics import published_metrics
 
@@ -164,6 +168,7 @@ def city_figures(
                     else None
                 ),
                 basis_note=notes.get(item.slug),
+                walk=(walks or {}).get(item.slug),
             )
         )
         if item.completed_at is not None:

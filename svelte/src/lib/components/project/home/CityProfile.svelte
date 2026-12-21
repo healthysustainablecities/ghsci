@@ -2,7 +2,7 @@
 	// The city at a glance: who it is, five headline shares of its residents, and what
 	// to take away. Figures are the stored whole-city results; one the project has not
 	// computed, or hides, has no row.
-	import { ArrowRight } from '@lucide/svelte';
+	import { ArrowRight, Map } from '@lucide/svelte';
 	import type { CityFigure } from '#lib/api/citySummary.js';
 	import type { WorkspaceReports } from '#lib/api/workspace.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -92,11 +92,11 @@
 				{m.profile_share_of_residents()}
 			</h2>
 			<dl>
-				{#each headlines as { slug, icon: Icon, label, value } (slug)}
+				{#each headlines as { slug, icon: Icon, label, value, walk } (slug)}
 					<div class="flex items-center gap-3 border-b py-2.5">
 						<dt class="flex min-w-0 flex-1 items-center gap-3 text-sm">
 							<Icon class="text-muted-foreground size-4.5 shrink-0" aria-hidden="true" />
-							{label()}
+							{label(walk)}
 						</dt>
 						<dd class="text-xl font-semibold tracking-[-0.01em] tabular-nums">{share(value)}</dd>
 					</div>
@@ -105,22 +105,23 @@
 		{/if}
 	{/if}
 
-	<div class="mt-auto flex flex-wrap items-center gap-2 pt-5">
-		{#if !pending}
-			<CityCardShare {projectId} {name} variant="default" />
-			{#if reports?.items?.length}
-				<CityReportMenu {reports} />
-			{/if}
-		{/if}
+	<div class="mt-auto pt-5">
 		<Button
 			href={analysisHref}
-			variant="outline"
-			size="sm"
-			class="xl:ml-auto"
+			class="h-14 w-full justify-start gap-3 rounded-xl px-5 text-base [&_svg:not([class*='size-'])]:size-5"
 			data-role={nextAction ? 'next-action' : undefined}
 		>
-			{m.profile_open_analysis()}
-			<ArrowRight aria-hidden="true" />
+			<Map aria-hidden="true" />
+			{m.topic_explore()}
+			<ArrowRight class="ml-auto" aria-hidden="true" />
 		</Button>
+		{#if !pending}
+			<div class="mt-3 flex flex-wrap items-center gap-2">
+				<CityCardShare {projectId} {name} />
+				{#if reports?.items?.length}
+					<CityReportMenu {reports} />
+				{/if}
+			</div>
+		{/if}
 	</div>
 </section>

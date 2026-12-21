@@ -3569,6 +3569,7 @@ export interface components {
             reference?: components["schemas"]["CityReference"] | null;
             /** Basis Note */
             basis_note?: string | null;
+            walk?: components["schemas"]["WalkRule"] | null;
         };
         /**
          * CityReference
@@ -6383,6 +6384,16 @@ export interface components {
             storage_bytes: number | null;
             /** Storage Measured At */
             storage_measured_at: string | null;
+        };
+        /**
+         * WalkRule
+         * @description What a published access share counts as access.
+         */
+        WalkRule: {
+            /** Distances M */
+            distances_m: number[];
+            /** Gradual */
+            gradual: boolean;
         };
         /**
          * WorkerCapacityState

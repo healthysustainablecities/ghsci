@@ -7,11 +7,11 @@
 	import { tick } from 'svelte';
 	import { lookupAddress, type AddressLookupResponse } from '#lib/api/addressLookup.js';
 	import { problemOf, statusOf } from '#lib/api/submit.js';
-	import { featureCollectionBounds } from '#lib/components/map/bounds.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import AddressCard from './AddressCard.svelte';
+	import { cardSide } from './profile.js';
 
 	let {
 		projectId,
@@ -37,15 +37,7 @@
 
 	const open = $derived(result !== null || problem !== '');
 	// The map is centred on the region, so the card stands in the other half.
-	const side = $derived.by(() => {
-		const bounds =
-			region &&
-			featureCollectionBounds({
-				type: 'FeatureCollection',
-				features: [{ type: 'Feature', geometry: region, properties: {} }]
-			});
-		return pin && bounds && pin.lon < (bounds[0] + bounds[2]) / 2 ? 'right' : 'left';
-	});
+	const side = $derived(cardSide(region, pin));
 
 	/** The card and its pin go, and an answer still on its way is no longer wanted. */
 	function clear(): void {

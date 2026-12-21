@@ -43,6 +43,8 @@
 		compactAttribution = true,
 		credits = [],
 		showFitControl = false,
+		onFit,
+		controlsSide = 'left',
 		showStyleControl = false,
 		showNavigationControl = false,
 		viewControl = true,
@@ -80,6 +82,10 @@
 		 *  before the basemap's own. */
 		credits?: string[];
 		showFitControl?: boolean;
+		/** The reader asked for the whole content back. */
+		onFit?: () => void;
+		/** The edge the control group stands at, clear of anything over the map. */
+		controlsSide?: 'left' | 'right';
 		showStyleControl?: boolean;
 		/** MapLibre's zoom and compass buttons, beside the credit. An interactive map
 		 *  only; its keyboard handler (arrows pan, + and − zoom) is on either way. */
@@ -206,6 +212,7 @@
 
 	function fitContent(): void {
 		fitMapToBbox(map, contentBounds, { animate: true, ...fitOptions });
+		onFit?.();
 	}
 
 	function chooseStyle(url: string): void {
@@ -288,7 +295,10 @@
 
 	{#if showFitControl || showMapDisplay || controls}
 		<div
-			class="absolute left-3 top-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-y-1/2 items-center gap-2 sm:max-w-none"
+			class={cn(
+				'absolute top-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-y-1/2 items-center gap-2 sm:max-w-none',
+				controlsSide === 'left' ? 'left-3' : 'right-3'
+			)}
 			aria-label="Map controls"
 		>
 			<div
