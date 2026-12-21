@@ -43,7 +43,6 @@ from ghsci.api.layers_service import (
     choropleth_values,
     composite_unlisted,
     feature_collection,
-    grid_layers_changed,
     manifest_cache_miss,
     served_manifest,
 )
@@ -247,9 +246,8 @@ async def get_layers_manifest(
         )
 
         composites = published_composites(resolve_paths(request, pid).artifact_root)
-        # Fast path — serve the MATERIALIZED manifest from the global DB. A locked
-        # per-project DB is never opened; a free one only says whether the list still
-        # names the grid layers it stores. Only for the baseline
+        # Fast path — serve the MATERIALIZED manifest from the global DB without
+        # opening the (possibly locked) per-project DB. Only for the baseline
         # scenario (the cache is keyed by build version, not scenario) and only when
         # the cached build matches the current one. The run-state fields are recomputed
         # fresh and overwrite whatever was stored at build time.
@@ -266,15 +264,10 @@ async def get_layers_manifest(
             if (
                 cached is not None
                 and miss is None
+                and composite_unlisted(cached, composites)
                 and not project_db_locked(request, project_id)
-                and (
-                    composite_unlisted(cached, composites)
-                    or grid_layers_changed(
-                        cached, open_project_backend_or_404(request, project_id)
-                    )
-                )
             ):
-                miss = "layers_changed"
+                miss = "composite_unlisted"
             if cached is not None and miss is None:
                 payload = {
                     **served(cached),

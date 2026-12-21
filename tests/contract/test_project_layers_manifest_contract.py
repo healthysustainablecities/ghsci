@@ -23,7 +23,7 @@ from ghsci.api.layers_service import (
     LayerManifestEntry,
     MaterializedLayersManifest,
     build_layers_manifest,
-    grid_layers_changed,
+    served_manifest,
 )
 from ghsci.orchestration.rasters import composite_raster_key, current_raster_keys
 from ghsci.storage.ids import ProjectId
@@ -200,20 +200,16 @@ def test_population_raster_key_matches_published_record(city: Any) -> None:
 
 
 @pytest.mark.contract
-def test_a_heat_layer_stored_or_retired_after_the_manifest_is_news(city: Any) -> None:
-    """A data preparation that is stopped keeps its generation, with the grid layers
-    it stored; the cached list is then not the project's."""
-
-    def cached() -> dict[str, Any]:
-        return _build(city)[0].model_dump(mode="json")
-
-    before = cached()
-    assert not grid_layers_changed(before, city)
-
+def test_only_population_is_served_without_a_raster_file(
+    city: Any, tmp_path: Path
+) -> None:
     _store(city, "pop_density")
-    assert grid_layers_changed(before, city)
-    after = cached()
-    assert not grid_layers_changed(after, city)
+    manifest, by_id = _build(city)
+    assert "heat_pop_density" in by_id
 
-    city.grid_layers.retire(["pop_density"])
-    assert grid_layers_changed(after, city)
+    served = served_manifest(manifest, artifact_root=tmp_path / "no-rasters")
+
+    assert {e.id: e.raster_url for e in served.layers} == {
+        "region": None,
+        "population": None,
+    }

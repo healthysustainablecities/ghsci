@@ -28,7 +28,6 @@ from ghsci.api.layers_service import (
     MaterializedLayersManifest,
     build_layers_manifest,
     composite_unlisted,
-    grid_layers_changed,
     manifest_cache_miss,
     raster_tilejson_url,
     served_manifest,
@@ -235,10 +234,7 @@ def _layers(
             and manifest_cache_miss(cached, generation, published) is None
         ):
             manifest = MaterializedLayersManifest.model_validate(cached)
-            news = composite_unlisted(cached, composites) or (
-                project_backend_factory is not None
-                and grid_layers_changed(cached, project_backend_factory())
-            )
+            news = composite_unlisted(cached, composites)
 
     if (
         (manifest is None or news)

@@ -35,7 +35,6 @@ from ghsci.spatial.layer_registry import (
     LayerTheme,
     TransportHint,
     ValueUnit,
-    grid_attribute_layers,
     layer_rule,
 )
 from ghsci.spatial.pmtiles import DEFAULT_TILE_BUILDS
@@ -181,8 +180,8 @@ def served_manifest(
     materialized: MaterializedLayersManifest, *, artifact_root: Path
 ) -> LayersManifestResponse:
     """``materialized`` as the map is served it: each raster layer's TileJSON
-    resolved against the files on disk, and a composite with no file left out.
-    Population stays listed without one: its counts and stats."""
+    resolved against the files on disk, and one with no file left out. Only Population
+    stays listed without one: its counts and stats."""
     project_id = ProjectId(UUID(materialized.project_id))
     layers: list[LayerManifestEntry] = []
     for layer in materialized.layers:
@@ -190,9 +189,8 @@ def served_manifest(
             url = raster_tilejson_url(
                 project_id, artifact_root, materialized.raster_keys.get(layer.id)
             )
-            style = LAYER_REGISTRY.get(layer.id)
-            if url is None and style is not None and style.raster_band is not None:
-                continue  # a composite that found no scene, or is not linked yet
+            if url is None and layer.id != "population":
+                continue  # nothing to draw: no scene, no value, or not published yet
             layer = layer.model_copy(update={"raster_url": url})
         layers.append(layer)
     public = {
@@ -314,36 +312,6 @@ def composite_unlisted(cached: Mapping[str, Any], composites: Set[str]) -> bool:
     does not rebuild it at every read."""
     known = {*cached["composites"], *cached["raster_keys"].values()}
     return not composites <= known
-
-
-_OPTIONAL_GRID_LAYERS = {
-    layer_id: style.choropleth_attribute
-    for layer_id, style in grid_attribute_layers()
-    if style.choropleth_attribute and style.choropleth_attribute != POPULATION
-}
-"""Layer id → grid layer, of those listed only when that grid layer is stored. Population
-is listed with the grid, for its counts."""
-
-
-def _stored_grid_layers(project_backend: ProjectBackend) -> set[str]:
-    """The ids of the ``_OPTIONAL_GRID_LAYERS`` the project has."""
-    digest = project_backend.grid_layers.digest
-    return {
-        layer_id
-        for layer_id, attribute in _OPTIONAL_GRID_LAYERS.items()
-        if digest(attribute) is not None
-    }
-
-
-def grid_layers_changed(
-    cached: Mapping[str, Any], project_backend: ProjectBackend
-) -> bool:
-    """Whether the project's ``_OPTIONAL_GRID_LAYERS`` are not those the materialized
-    manifest ``cached`` lists: ``composite_unlisted`` for the grid, after the same
-    stopped run. No file on disk says which layer it draws, so this reads the project
-    DB (a few small rows): only for a caller that may."""
-    listed = {layer["id"] for layer in cached["layers"]} & _OPTIONAL_GRID_LAYERS.keys()
-    return listed != _stored_grid_layers(project_backend)
 
 
 @functools.lru_cache(maxsize=1)
@@ -500,13 +468,17 @@ def build_layers_manifest(
 
     layers: list[LayerManifestEntry] = []
     raster_keys: dict[str, str] = {}
-    stored = _stored_grid_layers(project_backend)
     for layer_id, style in LAYER_REGISTRY.items():
         slug = style.feature_type
         count = counts.get(slug, 0)
         if count == 0:
             continue
-        if layer_id in _OPTIONAL_GRID_LAYERS and layer_id not in stored:
+        attribute = style.choropleth_attribute
+        if (
+            attribute is not None
+            and attribute != POPULATION
+            and project_backend.grid_layers.digest(attribute) is None
+        ):
             continue  # the project has the grid, not this layer of it
         if slug == "network":
             # The sentinel counts as one feature; surface the real edge count
@@ -642,7 +614,6 @@ __all__ = [
     "build_layers_manifest",
     "choropleth_values",
     "feature_collection",
-    "grid_layers_changed",
     "manifest_cache_miss",
     "raster_tilejson_url",
     "resolve_transport",
