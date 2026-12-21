@@ -7034,7 +7034,7 @@
           "layers"
         ],
         "summary": "Export Layer",
-        "description": "Download one feature type whole, as GeoJSON: every current feature. Each grid\nsquare has its population (``population_total``) and the inputs of the heat\nvulnerability index the project has stored; a square with no value of one omits\nit. The ``/geojson`` feed above is capped for drawing; this is the file a user\ntakes away, so it carries the data's credits (``catalog.attribution``) in a\ntop-level ``attribution`` member. A top-level ``missing_layers`` names the values\nthe project has stored but that could not be read; one it never stored is not\nnamed.\n\n- 404 ``not_found`` for an unknown feature type or project.\n- 409 ``pipeline_running`` while a run holds the project DB.",
+        "description": "Download one feature type whole. A satellite image (``ndvi_year``,\n``landsat_hot_season``, ``s2_hot_season``) is a GeoTIFF of its stored pixels, each\nband named, its credit and period in the tags.\n\nThe others are GeoJSON: every current feature. Each grid\nsquare has its population (``population_total``) and the inputs of the heat\nvulnerability index the project has stored; a square with no value of one omits\nit. The ``/geojson`` feed above is capped for drawing; this is the file a user\ntakes away, so it carries the data's credits (``catalog.attribution``) in a\ntop-level ``attribution`` member. A top-level ``missing_layers`` names the values\nthe project has stored but that could not be read; one it never stored is not\nnamed.\n\n- 404 ``not_found`` for an unknown feature type or project, and for a satellite\n  image the project does not have.\n- 409 ``pipeline_running`` while a run holds the project DB.",
         "operationId": "export_layer",
         "security": [
           {
@@ -7074,6 +7074,12 @@
               "application/geo+json": {
                 "schema": {
                   "type": "object"
+                }
+              },
+              "image/tiff": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }

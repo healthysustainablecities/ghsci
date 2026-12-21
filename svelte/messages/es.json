@@ -359,7 +359,7 @@
 	"download_legacy_region": "Ciudad",
 	"download_make_report": "Generar el informe",
 	"download_not_made": "Aún no se ha generado.",
-	"download_note": "Un archivo por capa. El CSV recoge los valores de los indicadores por celda de la cuadrícula; las capas de entrada siempre son GeoJSON.",
+	"download_note": "Un archivo por capa. El CSV recoge los valores de los indicadores por celda de la cuadrícula; las capas de entrada siempre son GeoJSON y las imágenes de satélite, GeoTIFF.",
 	"download_on_map": "En el mapa",
 	"download_report": "Informe",
 	"download_stale": "Desactualizado: un ajuste ha cambiado desde que se generó.",

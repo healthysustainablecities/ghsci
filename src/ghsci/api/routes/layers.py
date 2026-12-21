@@ -27,7 +27,7 @@ from ghsci.api.analysis_state import AnalysisStateService, AnalysisStatus
 from ghsci.api.attribution import published_credits
 from ghsci.api.bbox import BBoxDep
 from ghsci.api.dependencies import get_control_plane, get_db_gate
-from ghsci.api.downloads import geojson_file, immutable_file
+from ghsci.api.downloads import file_response, geojson_file, immutable_file
 from ghsci.api.errors import SupersededGenerationError, TileUnavailableError
 from ghsci.api.etag import (
     PRIVATE_IMMUTABLE,
@@ -62,7 +62,7 @@ from ghsci.api.project_db import (
 )
 from ghsci.api.vocabulary import LocaleDep, localized_layer_names
 from ghsci.launch.run_launcher import resolve_paths
-from ghsci.orchestration.rasters import published_composites
+from ghsci.orchestration.rasters import composite_geotiff, published_composites
 from ghsci.spatial.layer_registry import (
     GRID,
     LAYER_REGISTRY,
@@ -421,10 +421,21 @@ async def get_layer_geojson(
     "/{project_id}/layers/{type_slug}/export",
     status_code=status.HTTP_200_OK,
     response_class=Response,
-    responses={200: content("application/geo+json"), **problem_responses(409)},
+    responses={
+        200: {
+            "description": "Successful Response",
+            "content": content("application/geo+json")["content"]
+            | content("image/tiff", binary=True)["content"],
+        },
+        **problem_responses(409),
+    },
 )
 async def export_layer(project_id: UUID, type_slug: str, request: Request) -> Response:
-    """Download one feature type whole, as GeoJSON: every current feature. Each grid
+    """Download one feature type whole. A satellite image (``ndvi_year``,
+    ``landsat_hot_season``, ``s2_hot_season``) is a GeoTIFF of its stored pixels, each
+    band named, its credit and period in the tags.
+
+    The others are GeoJSON: every current feature. Each grid
     square has its population (``population_total``) and the inputs of the heat
     vulnerability index the project has stored; a square with no value of one omits
     it. The ``/geojson`` feed above is capped for drawing; this is the file a user
@@ -433,16 +444,28 @@ async def export_layer(project_id: UUID, type_slug: str, request: Request) -> Re
     the project has stored but that could not be read; one it never stored is not
     named.
 
-    - 404 ``not_found`` for an unknown feature type or project.
+    - 404 ``not_found`` for an unknown feature type or project, and for a satellite
+      image the project does not have.
     - 409 ``pipeline_running`` while a run holds the project DB.
     """
-    _layer_or_404(type_slug, project_id)
+    style = _layer_or_404(type_slug, project_id)
     ensure_project_readable(request, project_id)
 
     def _export() -> Response:
         # ponytail: built in memory like the indicator export; stream it if a
         # metro-scale street network ever makes this response too large.
         project_backend = open_project_backend_or_404(request, project_id)
+        if style.raster_band is not None:
+            root = resolve_paths(request, ProjectId(project_id)).artifact_root
+            image = composite_geotiff(project_backend, root, type_slug)
+            if image is None:
+                raise NotFoundError(
+                    f"the project has no satellite image {type_slug!r} to download",
+                    context={"type_slug": type_slug, "project_id": str(project_id)},
+                )
+            return file_response(
+                image, media_type="image/tiff", filename=f"{type_slug}.tif"
+            )
         rows = project_backend.feature.list_current_features_geojson(
             feature_type_slug=type_slug
         )
