@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Analysis map: walkability, daily living amenities, neighbourhood population density, neighbourhood street connectivity and the four heat scores now show how residents are spread over their values, in a small chart at the top of the map, with the city's figure beside it: the share of residents who meet the walking target where there is one, else their average. Hover or tap the figure for the full chart. No project needs a new run.
 - `deploy/postgres-auto-explain.sh verify` works on the production server. It stopped with no message where `.env` sets only `GHSCI_STORAGE__DSN`, and could not read a DSN with an escaped `&`. It now connects as the API does, and says so when there is no DSN.
 - A new account starts with no projects, on the page made for that: a form for the first city, and the Las Palmas example beside it (**Use the example** makes your own copy). It used to start with two projects nobody had made, blank until run: a copy of the example and one of the 2025 legacy reference run. Copies already in an account stay and can be deleted. The example's description is shorter.
 - Overview: the address search has a clear button. It empties the field, closes the address card, removes the pin and brings the whole city back; so does deleting the text by hand.

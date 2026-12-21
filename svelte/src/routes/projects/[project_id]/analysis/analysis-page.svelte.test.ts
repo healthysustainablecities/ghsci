@@ -15,8 +15,9 @@ vi.mock('#lib/api/client.js', () => ({
 // legend's class counts come from the same module; every cell lands in one class.
 const { fetchSummary, fetchClasses } = vi.hoisted(() => ({
 	fetchSummary: vi.fn(),
-	fetchClasses: vi.fn((_projectId: string, _rsid: string, breaks: readonly number[]) =>
+	fetchClasses: vi.fn((_projectId: string, rsid: string, breaks: readonly number[]) =>
 		Promise.resolve({
+			resultSetId: rsid,
 			breaks: [...breaks],
 			cells: [...breaks.map(() => 0), 1],
 			population: null
@@ -211,6 +212,7 @@ function wireGet(
 						result_set_id: item.result_set_id,
 						completed_at: item.completed_at ?? null,
 						network_mode: item.network_mode ?? 'walking',
+						distribution: item.distribution ?? null,
 						// The server names the raster by the result set; `null` until written.
 						raster_url:
 							item.raster_url === undefined
@@ -985,7 +987,7 @@ function wireAreas() {
 	};
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [
-			densityItem,
+			{ ...densityItem, distribution: { city_slug: 'pop_per_sqkm', target: null } },
 			areaItem,
 			walkabilityItem,
 			{ ...densityItem, slug: 'pop_per_sqkm', result_grain: 'region', result_set_id: 'rs-city' }
@@ -1029,15 +1031,18 @@ function wireAreas() {
 }
 
 test('a measure moves the map to the areas, and a grid metric moves it back', async () => {
+	withPeople();
 	wireAreas();
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
+	await expect.poll(distribution).not.toBeNull();
 
 	await screen.getByRole('button', { name: 'Areas' }).click();
 	await screen.getByRole('combobox').selectOptions('Population density');
 
 	const map = screen.getByTestId('results-map');
 	await expect.element(map).toHaveAttribute('data-visible', 'false');
+	expect(distribution()).toBeNull();
 	expect(screen.getByTestId('results-legend').query()).toBeNull();
 	const legend = screen.getByTestId('areas-legend');
 	await expect.element(legend.getByText('Population density')).toBeVisible();
@@ -2686,4 +2691,184 @@ test('under soft scoring the readout explains nothing, as a plain figure', async
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText('50.0 %', { exact: true })).toBeVisible();
 	expect(screen.getByRole('button', { name: '50.0 %' }).query()).toBeNull();
+});
+
+// --- the distribution of residents over the painted metric --------------------
+const spreadItem: ListItem = {
+	...densityItem,
+	distribution: { city_slug: 'pop_nh_pop_density', target: null }
+};
+const cityMean: ListItem = {
+	...cityItem,
+	slug: 'pop_nh_pop_density',
+	result_set_id: 'rs-mean'
+};
+const distribution = () => document.querySelector('[data-slot="metric-distribution"]');
+const withPeople = () =>
+	fetchClasses.mockImplementation((_projectId, rsid, breaks) =>
+		Promise.resolve({
+			resultSetId: rsid,
+			breaks: [...breaks],
+			cells: [...breaks.map(() => 1), 1],
+			population: [...breaks.map(() => 10), 10] as unknown as null
+		})
+	);
+
+test('a metric with a distribution shows it with its city figure, until the surface is hidden', async () => {
+	withPeople();
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [spreadItem, cityMean],
+		values: { c0: 1000, c1: 3000 },
+		cityFigures: [{ slug: 'pop_nh_pop_density', value: 2345 }]
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	// This project has no custom areas: the city figures are read all the same.
+	await expect.element(screen.getByRole('button', { name: 'Average 2.3k' })).toBeVisible();
+
+	const legend = screen.getByTestId('results-legend');
+	await legend.getByRole('button', { name: 'Hide indicator layer' }).click();
+	await expect.poll(distribution).toBeNull();
+	await legend.getByRole('button', { name: 'Show indicator layer' }).click();
+	await expect.poll(distribution).not.toBeNull();
+});
+
+test('a metric without a distribution shows none, and reads no city figure', async () => {
+	withPeople();
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem, cityMean],
+		values: { c0: 1000, c1: 3000 }
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
+	await expect.poll(() => fetchClasses.mock.calls.length).toBeGreaterThan(0);
+	expect(distribution()).toBeNull();
+	expect(get.mock.calls.filter((c) => String(c[0]).endsWith('/city-summary'))).toEqual([]);
+});
+
+test('a failed indicator shows no distribution', async () => {
+	withPeople();
+	const failed = indicatorRunState('w1', 'failed', [failedStep('population_per_sqkm')]);
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [spreadItem, cityMean],
+		values: { c0: 1000, c1: 3000 },
+		cityFigures: [{ slug: 'pop_nh_pop_density', value: 2345 }],
+		workflow: failed,
+		history: [failed]
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('indicator-failed')).toBeVisible();
+	expect(distribution()).toBeNull();
+});
+
+test('another metric brings its own distribution with it', async () => {
+	// Answers that take a moment, as over a network: the chart must follow each one
+	// without waiting for something else to redraw the page.
+	fetchClasses.mockImplementation(async (_projectId, rsid, breaks) => {
+		await new Promise((done) => setTimeout(done, 40));
+		return {
+			resultSetId: rsid,
+			breaks: [...breaks],
+			cells: [...breaks.map(() => 1), 1],
+			population: [...breaks.map(() => 10), 10] as unknown as null
+		};
+	});
+	const walk = 'local_walkability';
+	const family = (key: string, label: string) => ({
+		key,
+		label,
+		summary: '',
+		unit_label: '',
+		topic: 'walkability',
+		topic_label: 'Walkability',
+		grains: [{ grain: 'grid_cell', slug: key, label: 'Map grid', unit_label: '', basis_note: '' }]
+	});
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [
+			spreadItem,
+			cityMean,
+			{
+				...spreadItem,
+				slug: walk,
+				name: 'Walkability',
+				result_set_id: 'rs-walk',
+				distribution: { city_slug: 'pop_walkability', target: null }
+			}
+		],
+		families: [family('population_per_sqkm', 'Population density'), family(walk, 'Walkability')],
+		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 }, 'rs-walk': { c0: 1, c1: 9 } },
+		cityFigures: [
+			{ slug: 'pop_nh_pop_density', value: 2345 },
+			{ slug: 'pop_walkability', value: 678 }
+		]
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByRole('button', { name: 'Average 2.3k' })).toBeVisible();
+
+	await screen.getByRole('option', { name: 'Walkability' }).click();
+	await expect.element(screen.getByRole('button', { name: 'Average 678' })).toBeVisible();
+	await screen.getByRole('option', { name: 'Population density' }).click();
+	await expect.element(screen.getByRole('button', { name: 'Average 2.3k' })).toBeVisible();
+
+	// Back to a metric already read: every answer is there at once.
+	await screen.getByRole('option', { name: 'Walkability' }).click();
+	await expect.element(screen.getByRole('button', { name: 'Average 678' })).toBeVisible();
+});
+
+test('two metrics on the same fixed scale never mix their people', async () => {
+	const other = 'heat_two';
+	const share = { 'rs-1': [100, 1], 'rs-two': [1, 100] } as Record<string, number[]>;
+	fetchClasses.mockImplementation(async (_projectId, rsid, breaks) => {
+		await new Promise((done) => setTimeout(done, rsid === 'rs-two' ? 200 : 0));
+		const [first, rest] = share[rsid as string];
+		return {
+			resultSetId: rsid,
+			breaks: [...breaks],
+			cells: [...breaks.map(() => 1), 1],
+			population: [first, ...breaks.map(() => rest)] as unknown as null
+		};
+	});
+	const family = (key: string, label: string) => ({
+		key,
+		label,
+		summary: '',
+		unit_label: '',
+		topic: 'heat',
+		topic_label: 'Heat',
+		grains: [{ grain: 'grid_cell', slug: key, label: 'Map grid', unit_label: '', basis_note: '' }]
+	});
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [
+			{ ...spreadItem, unit: 'score_0_100' },
+			cityMean,
+			{
+				...spreadItem,
+				unit: 'score_0_100',
+				slug: other,
+				result_set_id: 'rs-two',
+				distribution: { city_slug: 'two', target: null }
+			}
+		],
+		families: [family('population_per_sqkm', 'Heat one'), family(other, 'Heat two')],
+		valuesByRsid: { 'rs-1': { c0: 10, c1: 90 }, 'rs-two': { c0: 20, c1: 80 } },
+		cityFigures: [
+			{ slug: 'pop_nh_pop_density', value: 23 },
+			{ slug: 'two', value: 67 }
+		]
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	const seen = () => {
+		const bars = [...(distribution()?.querySelectorAll('[data-bar]') ?? [])];
+		const tall = bars.map((bar) => Number(bar.getAttribute('height')));
+		return `${distribution()?.querySelector('button')?.textContent?.trim()} first ${
+			tall[0] > tall[1] ? 'tall' : 'short'
+		}`;
+	};
+	await expect.poll(seen).toMatch(/^Average 23(\.0)? first tall$/);
+	const states = new Set<string>();
+	const watch = setInterval(() => states.add(seen()), 10);
+	await screen.getByRole('option', { name: 'Heat two' }).click();
+	await expect.poll(seen, { timeout: 5000 }).toMatch(/^Average 67(\.0)? first short$/);
+	clearInterval(watch);
+	// Only ever one metric or the other, whole.
+	for (const state of states) expect(state).toMatch(/Average (23\S* first tall|67\S* first short)/);
 });

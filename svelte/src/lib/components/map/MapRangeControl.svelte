@@ -3,9 +3,7 @@
 	// readout whose explanation opens on hover (mouse) or tap. Generic: the
 	// caller supplies every word.
 	import { Slider } from '#lib/components/ui/slider/index.js';
-	import * as Popover from '#lib/components/ui/popover/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
-	import { cn } from '#lib/utils.js';
+	import MapControlBar from './MapControlBar.svelte';
 
 	/** Snap reach on release: 1 min on foot. */
 	const SNAP_M = 80;
@@ -115,12 +113,19 @@
      one (a cancelled touch), which would otherwise snap the next keyboard step. -->
 <svelte:window onpointerup={() => (dragging = false)} onpointercancel={() => (dragging = false)} />
 
-<div
-	data-slot="map-range-control"
-	class={cn(
-		'bg-card text-card-foreground absolute top-4 left-1/2 z-10 flex h-10 w-[26rem] -translate-x-1/2 items-center gap-3 rounded-full border px-4 text-sm whitespace-nowrap shadow-md max-sm:inset-x-2 max-sm:top-2 max-sm:w-auto max-sm:translate-x-0',
-		className
-	)}
+{#snippet sentence()}
+	<!-- Escaped above; only <b> survives. -->
+	<!-- eslint-disable-next-line svelte/no-at-html-tags -->
+	<p class="text-muted-foreground [&_b]:text-foreground">{@html shown?.html}</p>
+{/snippet}
+
+<MapControlBar
+	slotName="map-range-control"
+	readout={shown?.readout ?? null}
+	{reading}
+	{widestReadout}
+	details={shown?.html ? sentence : null}
+	class={className}
 >
 	<div class="relative flex min-w-12 flex-1 items-center" onpointerdowncapture={startDrag}>
 		<!-- `exact`: the thumb sits on the dot of the distance it holds. -->
@@ -157,37 +162,4 @@
 		></span>
 		<span class="[grid-area:1/1]">{format(value)}</span>
 	</span>
-	<span
-		class="inline-grid justify-items-center border-l pl-3 tabular-nums"
-		aria-busy={reading && shown !== null}
-	>
-		<span
-			data-sizer={widestReadout}
-			class="invisible font-medium [grid-area:1/1] before:content-[attr(data-sizer)]"
-		></span>
-		<span class={['[grid-area:1/1] transition-opacity', reading && 'opacity-50']}>
-			{#if !shown}
-				<Spinner class="text-muted-foreground" />
-			{:else if shown.html}
-				<Popover.Root>
-					<Popover.Trigger
-						type="button"
-						openOnHover
-						openDelay={0}
-						class="focus-visible:ring-ring rounded font-medium underline decoration-dotted underline-offset-4 outline-hidden focus-visible:ring-2"
-					>
-						{shown.readout}
-					</Popover.Trigger>
-					<Popover.Content sideOffset={8} class="w-72 p-3 text-sm leading-relaxed">
-						<!-- Escaped above; only <b> survives. -->
-						<!-- eslint-disable-next-line svelte/no-at-html-tags -->
-						<p class="text-muted-foreground [&_b]:text-foreground">{@html shown.html}</p>
-					</Popover.Content>
-				</Popover.Root>
-			{:else}
-				<!-- Nothing to explain: plain text, not a button that opens nothing. -->
-				<span class="font-medium">{shown.readout}</span>
-			{/if}
-		</span>
-	</span>
-</div>
+</MapControlBar>

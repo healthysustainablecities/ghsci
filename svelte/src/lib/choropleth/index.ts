@@ -13,3 +13,4 @@ export {
 export { choroplethScale, type ChoroplethScale } from './scale';
 export { emptyBelowFor, fixedScaleFor, isCount } from './fixedScales';
 export { legendClasses, type ClassTally, type LegendClass } from './legend';
+export { distributionBars, distributionLimits, type DistributionBar } from './distribution';
