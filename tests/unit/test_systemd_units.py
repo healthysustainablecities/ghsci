@@ -128,9 +128,11 @@ def test_the_api_watchdog_still_restarts_only_the_api() -> None:
 
 
 def test_the_api_cannot_write_what_root_runs() -> None:
-    """Root runs the releases and the deploy scripts. The API runs as the user
-    that builds a release, so its own sandbox keeps it out of both, even while a
-    release is still being built."""
+    """Root runs the releases and the deploy scripts, and trusts the lock, the
+    `current` link and the `.previous-release` record beside them. The API runs as
+    the user that builds a release, so its own sandbox keeps it out of all of it."""
     directives = _directives("ghsci-api.service")
-    assert directives["ReadOnlyPaths"] == ["-/opt/ghsci/releases -/opt/ghsci/deploy"]
+    assert directives["ReadOnlyPaths"] == ["-/opt/ghsci"]
+    assert directives["ReadWritePaths"] == ["-/opt/ghsci/data -/opt/ghsci/logs"]
+    assert directives["InaccessiblePaths"] == ["-/var/lib/ghsci-deploy"]
     assert directives["NoNewPrivileges"] == ["yes"]

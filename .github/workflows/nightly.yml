@@ -44,6 +44,8 @@ jobs:
       # The cluster below is the job's own; without it the run fails rather
       # than skipping the Postgres legs (tests/_support/backends.py).
       GHSCI_REQUIRE_POSTGRES: "1"
+      # One DuckDB thread per xdist worker, not cores-1 each (#1033).
+      GHSCI_EXECUTOR__CPU_WORKERS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

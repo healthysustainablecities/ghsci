@@ -341,7 +341,8 @@ Node server, along with the undici dispatcher that existed purely to stop its
 **One-time bootstrap** (on the server): install Python 3.12+ / Node 22+ / nginx / git / tippecanoe; `useradd -r -m -d
 /opt/ghsci ghsci`; clone (private repo) to `/opt/ghsci`; `python -m venv .venv && .venv/bin/pip install -e .`;
 `cd svelte && npm ci && npm run build`; `cp deploy/.env.production.example /opt/ghsci/.env` and fill it; install
-the unit + `systemctl enable --now ghsci-api`; create the asset store
+the unit + `systemctl enable --now ghsci-api`; give the folder to root
+([Who owns `/opt/ghsci`](#who-owns-optghsci)); create the asset store
 (`install -d -m 0755 -o ghsci /opt/ghsci/assets`); install the nginx vhost and its
 two includes (TLS via the `*.hpc4ai`
 wildcard or `certbot --nginx -d ghsci.hpc4ai.unito.it`); then set up the
@@ -475,8 +476,12 @@ journalctl -fu ghsci-deploy                       # merge a trivial PR and watch
 
 A commit that failed to build or switch is not retried every minute; the next
 promoted commit is deployed instead. `/var/lib/ghsci-deploy/state` holds the
-last `<sha> <phase>`. A killed deploy is retried once, and its admission marker
-and stopped watchdog are repaired on the next run. A release held for a
+last `<sha> <phase>`. A switch that gave up waiting for running work records
+`<sha> deferred <time>` and the timer tries it again 30 minutes later. A killed
+deploy is retried once, and its admission marker and stopped watchdog are
+repaired on the next run (`switch.sh` leaves `/opt/ghsci/.switch-in-progress`
+while it holds them). A marker or a stopped watchdog without that file is a
+person's maintenance, and the timer leaves it alone. A release held for a
 destructive migration records `<sha> held`: it is built once, the timer leaves
 it alone, the journal says why (`journalctl -t ghsci-deploy`), and
 `ops-status.yml`'s deploy check goes red 30 minutes after the promotion, so the
@@ -512,6 +517,21 @@ revert) adds a line for it, `<email> <key type> <public key>`, to
 When GitHub rotates its key, import the new one the same way. If a commit signed
 with a key the box does not have yet must ship first, `GHSCI_DEPLOY_ALLOW_UNSIGNED=1
 deploy/deploy.sh <sha>` ships it, loudly, in the journal too.
+
+### Who owns `/opt/ghsci`
+
+Root runs what `/opt/ghsci` holds and trusts `.deploy.lock`, `.previous-release`,
+`current` and `.env` there, while the API runs as `ghsci`. So **root owns the folder
+itself** and those files; `ghsci` owns only the folders it writes (`releases/`,
+`assets/`, `backups/`, `logs/`, `secrets/`). If `ghsci` owned the folder, code
+execution in the API could become root. `ghsci-api.service` also makes the folder
+read-only to the API apart from `data/` and `logs/`, and releases are built in a home
+the API cannot see (`/var/lib/ghsci-deploy/build-home`). On a box where `ghsci` owns
+the folder, once:
+
+```bash
+sudo sh -c 'cd /opt/ghsci && chown root:ghsci . .env* .deploy.lock .previous-release && chmod 0755 . && chmod 0640 .env*'
+```
 
 ## Red means an issue (`ops-status.yml`)
 
@@ -552,6 +572,7 @@ the API and atomically repoints `/opt/ghsci/current` at it.
   data/  .env                   # host-level, outside every release
   .apply-blocked                # admission marker (path configurable)
   .deploy.lock                  # flock target, serialises release + switch
+  .switch-in-progress           # there only while switch.sh holds the marker and the watchdog
 ```
 
 **Why.** The previous deploy ran `git reset --hard` inside the tree the running
@@ -1076,6 +1097,7 @@ rest. It bumps the session generation and re-mirrors the activation marker, whic
 copying the files back would not:
 
 ```bash
+sudo systemctl disable --now ghsci-deploy.timer ghsci-watchdog.timer   # or they restart the API mid-restore
 sudo systemctl stop ghsci-api ghsci-litestream
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 for db in auth.sqlite global.sqlite; do
@@ -1084,6 +1106,7 @@ for db in auth.sqlite global.sqlite; do
 done
 sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.restore --stamp $stamp
 sudo systemctl start ghsci-api ghsci-litestream
+sudo systemctl enable --now ghsci-deploy.timer ghsci-watchdog.timer
 ```
 
 ### Writing migrations that roll back
@@ -1383,7 +1406,8 @@ sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.bootstrap \
     --email you@your-institution.example --adopt-unowned
 
 # 8. Stop serving. The next two steps open the databases directly.
-touch /opt/ghsci/.apply-blocked      # admission barrier: refuse NEW applies
+sudo systemctl disable --now ghsci-deploy.timer ghsci-watchdog.timer   # or they restart the API
+sudo touch /opt/ghsci/.apply-blocked # admission barrier: refuse NEW applies
 #    ...wait for in-flight applies to drain...
 sudo systemctl stop ghsci-api
 
@@ -1395,15 +1419,18 @@ sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.migrate_uploads
 sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.backup
 sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.restore --list
 
-# 11. Arm the sentinel. Refuses unless every validation passes.
+# 11. Arm the sentinel. Refuses unless every validation passes. It writes
+#    /opt/ghsci/.auth-enforced as ghsci, so the folder is ghsci's for this step only.
+sudo chown ghsci /opt/ghsci
 sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.activate \
     --backup /opt/ghsci/backups/auth/auth.sqlite.<stamp> \
     --ownership-snapshot /opt/ghsci/backups/auth/ownership-precutover.json
+sudo chown root /opt/ghsci
 
 # 12. GHSCI_AUTH__MODE=enforced in /opt/ghsci/.env, then:
-rm -f /opt/ghsci/.apply-blocked
+sudo rm -f /opt/ghsci/.apply-blocked
 sudo systemctl start ghsci-api
-sudo systemctl enable --now ghsci-auth-backup.timer
+sudo systemctl enable --now ghsci-auth-backup.timer ghsci-deploy.timer ghsci-watchdog.timer
 ```
 
 Then verify from a browser, signed in as a second, non-admin account: it sees
