@@ -1,7 +1,7 @@
 """Built-in example fixtures — declarative seed reconciliation on startup.
 
 A built-in example (currently just Las Palmas) is a **fixture**: an UNOWNED row
-(``is_builtin_fixture``) that must always exist in a running install and that
+(``is_builtin_fixture``) that must always exist in an install with sign-in off, and that
 nobody can remove or persistently modify. Its definition lives in one place — the
 frozen ``las_palmas_template()`` factory (``ghsci.settings.examples``). When that
 definition changes *in code*, the running app must notice and self-heal: wipe the
