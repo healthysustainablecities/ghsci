@@ -93,6 +93,7 @@
 	"account_signing_out": "Signing out…",
 	"address_any_stop": "Any transport stop",
 	"address_busy": "Address lookup is unavailable while an analysis is running.",
+	"address_clear": "Clear address",
 	"address_close": "Close address card",
 	"address_convenience": "Convenience store",
 	"address_daily": "Daily needs",
