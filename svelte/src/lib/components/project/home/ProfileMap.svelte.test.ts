@@ -20,7 +20,10 @@ vi.mock('#lib/components/map/basemap.js', async (importOriginal) => {
 				attribution: 'Basemap credit'
 			}
 		},
-		layers: [{ id: 'base', type: 'line', source: 'base' }]
+		layers: [
+			{ id: 'names', type: 'symbol', source: 'base' },
+			{ id: 'base', type: 'line', source: 'base' }
+		]
 	};
 	return {
 		...actual,
@@ -34,6 +37,7 @@ vi.mock('#lib/components/map/ValueRasterLayer.svelte', async () => ({
 import { themeStore } from '#lib/stores/theme.svelte.js';
 import Harness from '#lib/test/EditorQueryHarness.svelte';
 import ProfileMap from './ProfileMap.svelte';
+import ProfileMapHarness from './ProfileMapHarness.svelte';
 import { MAP_INK, METRES_PER_MINUTE, MINUTE_BREAKS, MINUTE_RAMP } from './profile.js';
 
 const region = {
@@ -133,6 +137,49 @@ test('two maps on one page each draw their own rasters', async () => {
 	await expect
 		.poll(() => rasters().map((raster) => raster.url), { timeout: 10_000 })
 		.toEqual([url('none'), url('distance'), url('green')]);
+});
+
+test('the names of the basemap are over the study-area line, and the pin over them', async () => {
+	const layer = vi.spyOn(MlMap.prototype, 'addLayer');
+	await mount({ pin: { lon: 10.1, lat: 44.1 } });
+	await expect
+		.poll(() => (layer.mock.contexts[0] as MlMap | undefined)?.getLayersOrder(), {
+			timeout: 10_000
+		})
+		.toEqual(['base', 'profile-region:line', 'names', 'profile-pin:circle']);
+});
+
+test('zooms to the pin, with the button of the results map back to the whole area', async () => {
+	const layer = vi.spyOn(MlMap.prototype, 'addLayer');
+	const screen = await render(ProfileMapHarness, { props });
+	const map = () => layer.mock.contexts[0] as MlMap;
+	await expect.poll(map, { timeout: 10_000 }).toBeTruthy();
+	const back = screen.getByRole('button', { name: 'Fit map to content' });
+	expect(back.query()).toBeNull();
+	const city = map().getZoom();
+
+	await screen.rerender({ pin: { lon: 10.1, lat: 44.1 } });
+	await expect.poll(() => map().getZoom(), { timeout: 10_000 }).toBeCloseTo(14.5);
+	expect(map().getCenter().lng).toBeCloseTo(10.1);
+	expect(rasters().map(({ opacity }) => opacity)).toEqual([0.6, 0.6]);
+
+	await back.click();
+	await expect.poll(() => map().getZoom(), { timeout: 10_000 }).toBeCloseTo(city);
+	expect(rasters().map(({ opacity }) => opacity)).toEqual([1, 1]);
+	await expect.element(back).toBeVisible();
+
+	// Closed, the address takes the button with it.
+	await screen.rerender({ pin: null });
+	await expect.element(back).not.toBeInTheDocument();
+});
+
+test('an address outside the study area does not take the map there', async () => {
+	const layer = vi.spyOn(MlMap.prototype, 'addLayer');
+	const screen = await mount({ pin: { lon: 2.35, lat: 48.85 } });
+	const map = () => layer.mock.contexts[0] as MlMap;
+	await expect.poll(map, { timeout: 10_000 }).toBeTruthy();
+	expect(map().getCenter().lng).toBeCloseTo(10.1);
+	expect(screen.getByRole('button').query()).toBeNull();
 });
 
 for (const theme of ['light', 'dark'] as const) {

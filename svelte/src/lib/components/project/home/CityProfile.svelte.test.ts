@@ -93,7 +93,7 @@ test('share, report and Analysis; Analysis is the next action unless a banner ha
 	await expect
 		.element(screen.getByRole('button', { name: 'Full spatial report (PDF)' }))
 		.toBeVisible();
-	const analysis = screen.getByRole('link', { name: 'Open in Analysis' });
+	const analysis = screen.getByRole('link', { name: 'Explore in Analysis' });
 	await expect.element(analysis).toHaveAttribute('href', '/projects/p1/analysis');
 	await expect.element(analysis).toHaveAttribute('data-role', 'next-action');
 
@@ -141,4 +141,21 @@ test('a hidden metric leaves the headlines but not the facts; an off one leaves 
 	expect(shown).toContain('region_population');
 	expect(shown).not.toContain('region_area_sqkm');
 	expect(headlineRows(FIGURES).map((row) => row.slug)).toEqual(HEADLINES.map((h) => h.slug));
+});
+
+test('an access share names the walk it was scored with', async () => {
+	const walked = (distances_m: number[], gradual = false) => ({
+		...props,
+		figures: [
+			{ slug: 'pop_pct_access_500m_pt_any_score', value: 60, walk: { distances_m, gradual } }
+		]
+	});
+	const screen = await render(CityProfile, walked([800]));
+	expect(terms()).toEqual(['800 m walk to any transport stop']);
+	await screen.rerender(walked([400, 500]));
+	expect(terms()).toEqual(['400 m or 500 m walk to any transport stop']);
+	await screen.rerender(walked([500], true));
+	expect(terms()).toEqual([
+		'500 m walk to any transport stop (average of a gradual score, one half at that distance)'
+	]);
 });

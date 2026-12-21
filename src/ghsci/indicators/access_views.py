@@ -626,6 +626,48 @@ def published_view(
     )
 
 
+class WalkRule(BaseModel):
+    """What a published access share counts as access."""
+
+    model_config = ConfigDict(frozen=True)
+
+    distances_m: list[int]
+    """The walking distances scored at, shortest first: more than one where the
+    metric's sources were given different ones."""
+    gradual: bool
+    """The share averages a gradual score (one half at that distance), not a count
+    of residents."""
+
+
+def published_walk_rules(
+    sets: Mapping[str, IndicatorResultSetRow],
+) -> dict[str, WalkRule]:
+    """Per published ``pop_pct_access_500m_<key>_score`` of ``sets``, the walk it was
+    scored with (its sources' stored parameters), whatever the project overrode. A
+    share whose scores are not published has none."""
+    prefix, suffix = access_share_slug("|").split("|")
+    rules = {}
+    for slug in sets:
+        if not (slug.startswith(prefix) and slug.endswith(suffix)):
+            continue
+        key = slug.removeprefix(prefix).removesuffix(suffix)
+        scored = (
+            [score_slug(source) for source in _source_keys(key, sets)]
+            if key == "pt_any"
+            else [grid_access_slug(key)]
+        )
+        if any(source not in sets for source in scored):
+            continue
+        params = [sets[source].parameters_json for source in scored]
+        if any("threshold_m" not in given for given in params):
+            continue
+        rules[slug] = WalkRule(
+            distances_m=sorted({given["threshold_m"] for given in params}),
+            gradual=any(given.get("scoring") == "soft_threshold" for given in params),
+        )
+    return rules
+
+
 def region_view(
     project_backend: Any,
     key: str,
@@ -741,6 +783,7 @@ __all__ = [
     "BeyondHorizonError",
     "PointCells",
     "Source",
+    "WalkRule",
     "aggregate_view",
     "area_view",
     "cell_values",
@@ -749,6 +792,7 @@ __all__ = [
     "horizon_of",
     "methodology_of",
     "published_view",
+    "published_walk_rules",
     "read_points",
     "region_view",
     "scored_key",
