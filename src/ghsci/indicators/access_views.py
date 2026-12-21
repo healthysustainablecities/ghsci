@@ -208,6 +208,34 @@ def cell_values(
     return {cells[p]: value for p, value in means.items()}
 
 
+def raster_cell_values(
+    kind: Literal["distance", "no_result"],
+    point_distances: Sequence[Any],
+    point_cells: PointCells,
+) -> dict[FeatureId, float | None]:
+    """The squares' values for the Overview's rasters, over the squares holding a
+    sample point. ``distance``: the median of the points' nearest distances that
+    reached one (a square with none has no value). ``no_result``: ``1.0`` where no
+    point reached one. NaN is the only "no result": the search horizon leaves a
+    point's distance NaN, as ``cell_values`` reads it."""
+    import numpy as np
+
+    covering = point_cells.covering
+    nearest = np.full(len(covering), np.inf)
+    for d in point_distances:
+        nearest = np.fmin(nearest, np.where(np.isfinite(d), d, np.inf))
+    out: dict[FeatureId, float | None] = {}
+    for p in np.unique(covering[covering >= 0]).tolist():
+        found = nearest[covering == p]
+        found = found[np.isfinite(found)]
+        if kind == "no_result":
+            if not len(found):
+                out[point_cells.cells[p]] = 1.0
+        elif len(found):
+            out[point_cells.cells[p]] = float(np.median(found))
+    return out
+
+
 def _array(values: Sequence[float | None]) -> Any:
     import numpy as np
 
@@ -485,6 +513,7 @@ def _cell_values(
     per_point: Path,
     published: bool,
     input_cache: RunScopedInputCache | None,
+    raster: Literal["distance", "no_result"] | None = None,
 ) -> tuple[dict[FeatureId, float | None], float]:
     """``cell_values`` of ``key`` under ``view`` over the squares the methodology
     analyses (the worker's ``grid_cell_min_inside`` rule, by its own helper), and
@@ -492,13 +521,17 @@ def _cell_values(
     sources, distances, point_cells, horizon = _measure(
         sets, key, per_point, input_cache
     )
-    values = cell_values(
-        view,
-        sources,
-        distances,
-        point_cells,
-        published=published,
-        absent_category_score=policy.absent_category_score,
+    values = (
+        raster_cell_values(raster, distances, point_cells)
+        if raster
+        else cell_values(
+            view,
+            sources,
+            distances,
+            point_cells,
+            published=published,
+            absent_category_score=policy.absent_category_score,
+        )
     )
     min_inside = policy.grid_cell_min_inside
     if min_inside is not None:
@@ -539,13 +572,23 @@ def square_values(
     per_point: Path,
     published: bool = False,
     input_cache: RunScopedInputCache | None = None,
+    raster: Literal["distance", "no_result"] | None = None,
 ) -> dict[FeatureId, float | None]:
     """``view`` of ``key`` per square the methodology analyses (``cell_values``),
-    as ``region_view`` reads them before aggregating."""
+    as ``region_view`` reads them before aggregating; ``raster`` instead the
+    Overview's distance or no-result squares (``raster_cell_values``)."""
     sets = _current(project_backend, network_mode)
     policy = methodology_of(_published(sets, access_share_slug(scored_key(key))))
     values, _ = _cell_values(
-        project_backend, sets, key, view, policy, per_point, published, input_cache
+        project_backend,
+        sets,
+        key,
+        view,
+        policy,
+        per_point,
+        published,
+        input_cache,
+        raster,
     )
     return values
 

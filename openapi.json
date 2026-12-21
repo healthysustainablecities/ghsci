@@ -8282,6 +8282,28 @@
               }
             ],
             "title": "Raster Key"
+          },
+          "distance_raster_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance Raster Key"
+          },
+          "no_result_raster_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Result Raster Key"
           }
         },
         "additionalProperties": false,
@@ -8296,7 +8318,9 @@
           "horizon_m",
           "area_files",
           "groups",
-          "raster_key"
+          "raster_key",
+          "distance_raster_key",
+          "no_result_raster_key"
         ],
         "title": "AccessViewResponse"
       },

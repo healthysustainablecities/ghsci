@@ -97,6 +97,12 @@ class AccessViewResponse(BaseModel):
     raster_key: str | None
     """The key of the squares' share at the view's threshold and scoring, served by
     the raster routes (``/rasters/{key}.json``); ``None`` for an area file's view."""
+    distance_raster_key: str | None
+    """The key of the squares' median nearest distance, in metres, at the view;
+    ``None`` for an area file's view."""
+    no_result_raster_key: str | None
+    """The key of the squares with sample points none of which has a distance
+    (value ``1.0``, no value elsewhere); ``None`` for an area file's view."""
 
 
 @lru_cache(maxsize=4)
@@ -249,19 +255,29 @@ async def get_access_view(
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
             ) from exc
-        raster_key = None
+        raster_key = distance_key = no_result_key = None
         if area_file is None:
             shares = view.model_copy(update={"statistic": "share_within"})
-            raster_key = view_raster_key(
-                backend,
-                resolve_paths(request, ProjectId(project_id)).artifact_root,
-                key,
-                shares,
-                network_mode=network_mode,
-                per_point=per_point,
-                published=shares == published,
-                input_cache=cache,
-            )
+            root = resolve_paths(request, ProjectId(project_id)).artifact_root
+
+            def raster(
+                raster: Literal["distance", "no_result"] | None,
+            ) -> str | None:
+                return view_raster_key(
+                    backend,
+                    root,
+                    key,
+                    shares,
+                    network_mode=network_mode,
+                    per_point=per_point,
+                    published=shares == published,
+                    input_cache=cache,
+                    raster=raster,
+                )
+
+            raster_key = raster(None)
+            distance_key = raster("distance")
+            no_result_key = raster("no_result")
         noun, indefinite = destination_names(key)
         return AccessViewResponse(
             key=key,
@@ -280,6 +296,8 @@ async def get_access_view(
                 if fid in values
             ],
             raster_key=raster_key,
+            distance_raster_key=distance_key,
+            no_result_raster_key=no_result_key,
         )
 
     return await get_db_gate(request).run(_read, label="access:view")

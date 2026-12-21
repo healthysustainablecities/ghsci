@@ -494,3 +494,28 @@ def test_daily_needs_names_its_three_walks_in_the_reader_s_language(city: City) 
     assert spanish["destination"] == (
         "mercado de alimentos, tienda de barrio y parada de transporte público"
     )
+
+
+def test_access_view_returns_distance_and_no_result_rasters(city: City) -> None:
+    body = _ok(city, "daily_needs")
+    # The city reaches every point, so no square lacks a result: no raster to draw.
+    assert body["distance_raster_key"] != body["raster_key"]
+    assert body["no_result_raster_key"] is None
+    response = city.client.get(
+        f"/api/v1/projects/{city.project_id}/rasters/{body['distance_raster_key']}.json"
+    )
+    assert response.status_code == 200, response.text
+    area = _ok(city, "convenience", unit=f"area:{city.file_id}")
+    assert area["distance_raster_key"] is None and area["no_result_raster_key"] is None
+
+
+def test_no_result_raster_marks_only_squares_whose_points_all_lack_a_distance() -> None:
+    from ghsci.indicators.access_views import PointCells, raster_cell_values
+
+    nan = float("nan")
+    cells = ["A", "B", "C"]  # C holds no sample point
+    covering = np.array([0, 0, 1, 1, -1])
+    distances = [np.array([nan, nan, nan, 300.0, 50.0])]
+    point_cells = PointCells(cells=cells, covering=covering)  # type: ignore[arg-type]
+    assert raster_cell_values("no_result", distances, point_cells) == {"A": 1.0}
+    assert raster_cell_values("distance", distances, point_cells) == {"B": 300.0}

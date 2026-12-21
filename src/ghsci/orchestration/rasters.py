@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, NamedTuple
+from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple
 from uuid import UUID
 
 import numpy as np
@@ -237,13 +237,15 @@ def view_raster_key(
     per_point: Path,
     published: bool = False,
     input_cache: RunScopedInputCache | None = None,
+    raster: Literal["distance", "no_result"] | None = None,
 ) -> str | None:
     """The key of the square raster of ``view`` of ``key`` (``square_values``, its
     arguments), drawn as the published ``pct_access_500m_<key>_score`` raster is: on
     the grid's lattice, its scope and its block rule (people-weighted for a
     ``weighted_mean``). Written once, named by the grid, the distances it reads and
     the view; the newest ``VIEW_RASTERS_KEPT`` stay. ``None`` with no grid, or no
-    population to weight by."""
+    population to weight by. ``raster``: the median-distance (metres, a plain mean
+    block rule) or no-result (``1.0``) squares instead of the share; ``None`` when there are none."""
     from ghsci.indicators.access_views import (
         distance_set_ids,
         scored_key,
@@ -258,7 +260,7 @@ def view_raster_key(
         grid_access_slug(scored_key(key))
     )
     digest = tagged_digest(
-        "access_view_raster",
+        "access_view_raster" if raster is None else f"access_{raster}_raster",
         RASTER_FORMAT_VERSION,
         grid.digest,
         distance_set_ids(project_backend, key, network_mode=network_mode),
@@ -267,7 +269,10 @@ def view_raster_key(
         published,
     )
     record = grid.record(
-        digest, block_rule(definition.unit, definition.aggregation_method)
+        digest,
+        block_rule(definition.unit, definition.aggregation_method)
+        if raster is None
+        else "mean",
     )
     if record is None:
         return None
@@ -287,7 +292,10 @@ def view_raster_key(
         per_point=per_point,
         published=published,
         input_cache=input_cache,
+        raster=raster,
     )
+    if raster and not values:  # nothing to draw: the tile routes would 404 it
+        return None
     path.parent.mkdir(parents=True, exist_ok=True)
     project_backend.grid_layers.write_file(
         path,

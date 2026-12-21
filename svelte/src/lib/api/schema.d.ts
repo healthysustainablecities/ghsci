@@ -2931,6 +2931,10 @@ export interface components {
             groups: components["schemas"]["AccessViewGroup"][];
             /** Raster Key */
             raster_key: string | null;
+            /** Distance Raster Key */
+            distance_raster_key: string | null;
+            /** No Result Raster Key */
+            no_result_raster_key: string | null;
         };
         /**
          * AccountDeleteBody
