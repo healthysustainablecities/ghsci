@@ -380,6 +380,8 @@ class NominatimGeocoder:
         Bounded like ``search``: one attempt, a short timeout, no queueing behind
         the 1 req/s throttle.
         """
+        # httpx logs each request's full URL, query included, at INFO;
+        # observability.configure_logging holds it at WARNING. Keep that.
         if not self._request_lock.acquire(timeout=_SEARCH_LOCK_TIMEOUT_S):
             raise GeocodingUnavailable("Nominatim is busy; retry the lookup.")
         try:
@@ -407,15 +409,17 @@ class NominatimGeocoder:
                 ) from None
         finally:
             self._request_lock.release()
+        if not found:
+            return None
         try:
             top = found[0]
             return AddressPoint(
-                label=str(top["display_name"]),
+                label=top["display_name"].strip(),
                 lon=float(top["lon"]),
                 lat=float(top["lat"]),
             )
-        except (IndexError, KeyError, TypeError, ValueError):
-            return None
+        except (AttributeError, KeyError, TypeError, ValueError):
+            raise GeocodingUnavailable("The address lookup is unavailable.") from None
 
     def reverse_country_code(self, lon: float, lat: float) -> str | None:
         """Reverse-geocode a lon/lat point to an ISO alpha-2 country code."""

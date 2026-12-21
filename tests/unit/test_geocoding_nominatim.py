@@ -756,3 +756,22 @@ def test_locate_address_keeps_the_address_out_of_logs_and_errors(
         assert "Triana" not in shown
         assert exc.__cause__ is None and exc.__suppress_context__
     assert "Triana" not in caplog.text
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "hit",
+    [
+        {"lat": "28.1", "lon": "-15.4"},
+        {"lat": "north", "lon": "-15.4", "display_name": "x"},
+        {"lat": "28.1", "display_name": "x"},
+        {"lat": "28.1", "lon": "-15.4", "display_name": None},
+    ],
+)
+def test_locate_address_malformed_hit_is_unavailable_not_not_found(
+    monkeypatch: pytest.MonkeyPatch, hit: dict[str, Any]
+) -> None:
+    _capture_get(monkeypatch, [_FakeResponse(content=json.dumps([hit]).encode())])
+    with pytest.raises(GeocodingUnavailable) as raised:
+        _geocoder().locate_address(_ADDRESS, viewbox=(0, 0, 1, 1))
+    assert raised.value.__cause__ is None

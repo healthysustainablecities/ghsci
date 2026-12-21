@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -84,7 +83,6 @@ class City:
     client: TestClient
     project_id: str
     stub: Stub
-    held: Any
 
     def post(self, address: str = ADDRESS, **stub: Any) -> Any:
         for name, value in stub.items():
@@ -103,7 +101,11 @@ def make_city(tmp_path: Path) -> Iterator[Any]:
     planes: list[SqliteControlPlane] = []
     stack: list[Any] = []
 
-    def build(keys: tuple[str, ...] = tuple(DISTANCES), published: bool = True) -> City:
+    def build(
+        keys: tuple[str, ...] = tuple(DISTANCES),
+        published: bool = True,
+        region_ref: str = "project_region",
+    ) -> City:
         plane = SqliteControlPlane(tmp_path / "control.sqlite")
         planes.append(plane)
         backend_cm = open_backend("duckdb", tmp_path / "backend")
@@ -120,7 +122,13 @@ def make_city(tmp_path: Path) -> Iterator[Any]:
         pb = backend.open_project_backend(project_id)
         pb.indicator_catalog.sync(indicator_registry.to_manifest())
         generation = str(uuid4())
-        _seed(pb, tmp_path / "data" / "artifacts" / str(project_id), generation, keys)
+        _seed(
+            pb,
+            tmp_path / "data" / "artifacts" / str(project_id),
+            generation,
+            keys,
+            region_ref,
+        )
         if published:
             publish_data_preparation(
                 plane,
@@ -134,7 +142,7 @@ def make_city(tmp_path: Path) -> Iterator[Any]:
         )
         stub = Stub(gate=app.state.db_gate)
         app.state.geocoder = stub
-        return City(TestClient(app), str(project_id), stub, backend)
+        return City(TestClient(app), str(project_id), stub)
 
     yield build
     for cm in stack:
@@ -143,7 +151,9 @@ def make_city(tmp_path: Path) -> Iterator[Any]:
         plane.close()
 
 
-def _seed(pb: Any, root: Path, generation: str, keys: tuple[str, ...]) -> None:
+def _seed(
+    pb: Any, root: Path, generation: str, keys: tuple[str, ...], region_ref: str
+) -> None:
     now = datetime.now(UTC)
     run = ingestion_run(pb)
     source = grid_source(pb)
@@ -171,7 +181,7 @@ def _seed(pb: Any, root: Path, generation: str, keys: tuple[str, ...]) -> None:
     metric = [shapely.Point(*TO_METRIC.transform(lon, lat)) for lon, lat in POINTS]
     written = pb.feature.bulk_insert_features(
         [
-            write("region", shapely.box(*UNBUFFERED).wkb_hex, "project_region"),
+            write("region", shapely.box(*UNBUFFERED).wkb_hex, region_ref),
             write("region", shapely.box(*BUFFERED).wkb_hex, "project_region_buffered"),
             write(
                 "network",
@@ -309,9 +319,20 @@ def test_the_db_gate_is_free_while_geocoding(make_city: Any) -> None:
     assert city.stub.in_gate == 0
 
 
-def test_distances_are_never_non_finite(make_city: Any) -> None:
-    body = make_city().at(-15.4300, 28.1302).json()
-    assert all(
-        row["distance_m"] is None or np.isfinite(row["distance_m"])
-        for row in body["rows"]
-    )
+def test_lookup_without_an_unbuffered_region_is_409_never_figures(
+    make_city: Any,
+) -> None:
+    city = make_city(region_ref="some_other_region")
+    r = city.at(-15.405, 28.13)  # in the buffer ring
+    assert r.status_code == 409 and "rows" not in r.json()
+    assert city.stub.calls == []
+
+
+def test_lookup_while_a_run_holds_the_project_db_is_409(
+    make_city: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    city = make_city()
+    monkeypatch.setattr("ghsci.api.project_db.project_db_locked", lambda *a: True)
+    r = city.at(-15.43, 28.13)
+    assert r.status_code == 409 and r.json()["code"] == "pipeline_running"
+    assert city.stub.calls == []

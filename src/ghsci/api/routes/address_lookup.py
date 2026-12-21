@@ -3,8 +3,9 @@ is from what the city profile counts, read from the published analysis.
 
 The address is geocoded inside the unbuffered study area, matched to the nearest
 sample point of the published snapshot (``sample_point.parquet``), and that point's
-walking distances are read from the per-point file: no project database for the
-points, so it works during a run. The address is never stored, cached, logged or put
+walking distances are read from the per-point file: the points never touch the
+project database. The unbuffered region polygon does, so while a run holds that
+database the route answers 409 ``pipeline_running``. The address is never stored, cached, logged or put
 in an error; a POST body keeps it out of every URL.
 """
 
@@ -125,7 +126,7 @@ async def lookup_address(
     def _read() -> tuple[Any, dict[str, Any]]:
         backend = open_project_backend_or_404(request, project_id)
         rows = backend.feature.list_current_features(feature_type_slug="region")
-        region = analysis_region(rows) or (rows[0] if rows else None)
+        region = analysis_region(rows)
         sets = backend.indicator_result.current_succeeded_sets_by_slug(
             network_mode=network_mode
         )
@@ -147,7 +148,9 @@ async def lookup_address(
             "no published distances: run the analysis",
             context={"project_id": str(project_id)},
         )
-    per_point = _per_point_file(request, project_id, generation)
+    per_point = await run_in_threadpool(
+        _per_point_file, request, project_id, generation
+    )
 
     try:
         found: AddressPoint | None = await run_in_threadpool(
@@ -161,13 +164,12 @@ async def lookup_address(
         ) from None
     if found is None:
         return AddressLookupResponse(status="not_found")
-    here = AddressPoint(label=found.label, lon=found.lon, lat=found.lat)
     if not region.covers(shapely.Point(found.lon, found.lat)):
         return AddressLookupResponse(
-            status="outside", label=here.label, lon=here.lon, lat=here.lat
+            status="outside", label=found.label, lon=found.lon, lat=found.lat
         )
     root = resolve_paths(request, ProjectId(project_id)).artifact_root
-    return await run_in_threadpool(_figures, here, per_point, sets, root, generation)
+    return await run_in_threadpool(_figures, found, per_point, sets, root, generation)
 
 
 def _figures(
@@ -178,6 +180,7 @@ def _figures(
     generation: str,
 ) -> AddressLookupResponse:
     import numpy as np
+    import pyarrow.compute as pc
     import pyarrow.parquet as pq
     import shapely
     from pyproj import Transformer
@@ -205,24 +208,26 @@ def _figures(
         return located
     point_id = points["id"][nearest].as_py()
 
-    ids = pq.read_table(per_point, columns=["feature_id"])["feature_id"].to_pylist()
-    if point_id not in ids:
-        return located
-    row = ids.index(point_id)
+    row = pc.index(
+        pq.read_table(per_point, columns=["feature_id"])["feature_id"], point_id
+    ).as_py()
+    if row < 0:
+        raise PreconditionFailedError(
+            "the published per-point results lack a sample point: run the analysis"
+        )
     _, columns = read_points(per_point, sets)
     value = {slug: columns[i][row] for i, slug in enumerate(sets)}
 
+    stops = [value[s] for s in _STOPS if s in value]
     distances: dict[Key, float | None] = {}
     for key in _KEYS:
         if key == "pt_any":
-            stops = [value[s] for s in _STOPS if s in value]
             if stops:
                 distances[key] = _finite(np.fmin.reduce(stops))
         elif distance_slug(key) in value:
             distances[key] = _finite(value[distance_slug(key)])
     daily = None
     if {"fresh_food_market", "convenience", "pt_any"} <= distances.keys():
-        stops = [value[s] for s in _STOPS if s in value]
         daily = _finite(
             daily_needs_distances(
                 value[distance_slug("fresh_food_market")],
