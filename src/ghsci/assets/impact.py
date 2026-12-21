@@ -22,7 +22,9 @@ counts as one to rebuild.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import importlib
+import pkgutil
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -95,6 +97,40 @@ def deployed_codes(project_config: Any) -> dict[str, str]:
     for spec in indicator_registry.all_specs():
         codes[indicator_node(spec.slug)] = indicator_code_version(spec)
     return codes
+
+
+def import_loaders() -> None:
+    """Import every builtin loader. They register when imported, and importing the
+    package brings in only the ones a user picks."""
+    import ghsci.loaders.builtins as builtins
+
+    for module in pkgutil.iter_modules(builtins.__path__):
+        if not module.name.startswith("_"):
+            importlib.import_module(f"{builtins.__name__}.{module.name}")
+
+
+def warm_code_identities(stopping: Callable[[], bool] = lambda: False) -> int:
+    """Hash the code of every registered loader and every indicator, so the first
+    :func:`deployed_codes` after a start finds them hashed; how many it hashed.
+    Asks ``stopping`` before each. Call :func:`import_loaders` first."""
+    import ghsci.indicators.builtins  # noqa: F401 - the catalog
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators._input_fingerprint import indicator_code_version
+    from ghsci.loaders._ingestion import loader_code_version
+    from ghsci.loaders.registry import loader_registry
+
+    hashed = 0
+    for cls, _ in loader_registry.all_specs():
+        if stopping():
+            return hashed
+        loader_code_version(cls)
+        hashed += 1
+    for spec in indicator_registry.all_specs():
+        if stopping():
+            return hashed
+        indicator_code_version(spec)
+        hashed += 1
+    return hashed
 
 
 def _loader_reason(role: str, before: Any, after: Any) -> str:
@@ -247,5 +283,7 @@ __all__ = [
     "Built",
     "deployed_codes",
     "impact",
+    "import_loaders",
     "phase_of",
+    "warm_code_identities",
 ]

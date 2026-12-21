@@ -21,6 +21,7 @@ from ghsci.api.auth_dependencies import AuthRuntime
 from ghsci.api.errors import MaintenanceInProgressError
 from ghsci.api.region_thumbnails import fill_missing_region_thumbnails
 from ghsci.api.usage_sweep import sweep_forever
+from ghsci.assets import impact
 from ghsci.auth.sessions import SESSION_SWEEP_INTERVAL_S, utcnow
 from ghsci.auth.tokens import ENDED_TOKEN_RETENTION
 from ghsci.settings.deployment import DeploymentConfig
@@ -31,6 +32,7 @@ from ghsci.storage.sqlite.auth_store import AuthStore
 # a function-local ``import logging`` shadows a closure's name.
 _auth_log = logging.getLogger("ghsci.auth")
 _cache_log = logging.getLogger("ghsci.cache")
+_code_log = logging.getLogger("ghsci.assets.impact")
 _deletion_log = logging.getLogger("ghsci.deletion")
 _link_keys_log = logging.getLogger("ghsci.gtfs.link_keys")
 _recovery_log = logging.getLogger("ghsci.workflow.recovery")
@@ -210,6 +212,16 @@ def build_lifespan(
                 tasks.create_task(
                     _fill_region_thumbnails(app, backend), name="region-thumbnails"
                 )
+                tasks.create_task(
+                    _fail_open(
+                        _code_log,
+                        "hashing the deployed code failed; the first request "
+                        "that needs it will",
+                        impact.warm_code_identities,
+                        stop.is_set,
+                    ),
+                    name="code-identity-warm-up",
+                )
                 try:
                     yield
                 finally:
@@ -298,6 +310,15 @@ async def _converge_at_startup(
             "out of their configuration",
             moved,
         )
+
+    # Every loader imported before the first request: the code hashing started
+    # beside the requests needs them, and first imports on two threads at once
+    # can deadlock (``orchestration/preload.py``).
+    await _fail_open(
+        _code_log,
+        "importing the loaders failed; the ones a request needs are imported by it",
+        impact.import_loaders,
+    )
 
     # Publications stamped before the phase fingerprints followed node
     # identities get the new encoding of the same build, so a project that was

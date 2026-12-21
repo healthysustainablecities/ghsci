@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -258,3 +260,54 @@ def test_a_code_edit_moves_the_identities_that_hash_it(
     moved = {slug for slug in before if after[slug] != before[slug]}
     assert moved and not moved & loaders
     assert moved < set(before)
+
+
+def test_a_file_is_parsed_for_its_imports_once() -> None:
+    _code_identity._imports.cache_clear()
+    root = Path(_code_identity.__file__)
+    first = _code_identity.import_closure([root])
+    misses = _code_identity._imports.cache_info().misses
+    assert _code_identity.import_closure([root]) == first
+    assert _code_identity._imports.cache_info().misses == misses
+
+
+def test_an_edited_file_is_read_again() -> None:
+    package = ("ghsci", "loaders")
+    assert _code_identity._imports(b"from . import runner", package) == (
+        ("ghsci.loaders", ("ghsci.loaders.runner",)),
+    )
+    assert _code_identity._imports(b"import ghsci.api, os", package) == (
+        (None, ("ghsci.api", "os")),
+    )
+
+
+def test_concurrent_callers_share_one_computation() -> None:
+    calls = []
+
+    @_code_identity.cache_once
+    def slow(key: str) -> str:
+        calls.append(key)
+        time.sleep(0.05)
+        return key
+
+    with ThreadPoolExecutor(4) as pool:
+        assert list(pool.map(slow, ["a"] * 4)) == ["a"] * 4
+    assert calls == ["a"]
+    slow.cache_clear()
+    slow("a")
+    assert calls == ["a", "a"]
+
+
+def test_a_failed_computation_is_tried_again() -> None:
+    calls = []
+
+    @_code_identity.cache_once
+    def fails_once(key: str) -> str:
+        calls.append(key)
+        if len(calls) == 1:
+            raise OSError(key)
+        return key
+
+    with pytest.raises(OSError):
+        fails_once("a")
+    assert fails_once("a") == "a"
