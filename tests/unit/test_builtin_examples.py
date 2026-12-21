@@ -24,7 +24,7 @@ from ghsci.api.builtin_examples import (
     reconcile_builtin_examples,
 )
 from ghsci.catalog.resolution import hash_project_config
-from ghsci.settings import examples
+from ghsci.settings import DeploymentConfig, examples
 from ghsci.settings.examples import (
     LAS_PALMAS_2025_CODENAME,
     LAS_PALMAS_CODENAME,
@@ -407,3 +407,34 @@ def test_every_builtin_example_is_seeded(
         assert sorted(
             (p.codename, p.owner_id) for p in plane.project_config.list_projects()
         ) == [(LAS_PALMAS_CODENAME, None), (LAS_PALMAS_2025_CODENAME, None)]
+
+
+@pytest.mark.parametrize(
+    ("mode", "seeded"), [("disabled", True), ("bootstrap", False), ("enforced", False)]
+)
+def test_startup_seeds_the_fixtures_only_with_sign_in_off(
+    monkeypatch: pytest.MonkeyPatch, mode: str, seeded: bool
+) -> None:
+    """With sign-in on the fixtures belong to nobody and nobody sees them, so
+    seeding them at every boot only recreates rows an operator deleted."""
+    from types import SimpleNamespace
+
+    import anyio
+
+    from ghsci.api import builtin_examples, lifespan
+
+    calls: list[object] = []
+    monkeypatch.setattr(
+        builtin_examples, "reconcile_builtin_examples", lambda *a: calls.append(a)
+    )
+    app = SimpleNamespace(
+        state=SimpleNamespace(
+            deployment=DeploymentConfig.model_validate({"auth": {"mode": mode}}),
+            control_plane="plane",
+            maintenance_backend=SimpleNamespace(project_anchor="anchor"),
+        )
+    )
+
+    anyio.run(lifespan._seed_builtin_examples, app, "backend")
+
+    assert calls == ([("backend", "plane", "anchor")] if seeded else [])

@@ -836,7 +836,7 @@ sudo /opt/ghsci/deploy/reset-db.sh            # type-to-confirm; --yes to skip
 ```
 
 It stops the services, deletes the DuckDB files + derived caches/uploads under `GHSCI_STORAGE__DATA_DIR`, and
-restarts; the API rebuilds a fresh DB and re-seeds the example → first-run state. **Irreversible** — all projects,
+restarts; the API rebuilds a fresh DB (and, with sign-in off, re-seeds the example) → first-run state. **Irreversible** — all projects,
 runs, and uploads are destroyed.
 
 **Orphaned smoke servers.** `release.sh` starts a real uvicorn to smoke-test each candidate. If one is ever
