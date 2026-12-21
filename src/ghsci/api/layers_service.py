@@ -602,7 +602,8 @@ def feature_collection(
 ) -> LayerFeatureCollection:
     """Shape ``FeatureGeoJSONRow``s into a GeoJSON FeatureCollection,
     truncating to ``cap`` and flagging when the cap was hit. ``values`` are extra
-    properties, each by feature; a feature with no value of one omits it."""
+    properties, each by feature; a feature with no value of one omits it. Where the
+    server keeps a feature's file (``path``, ``*_path``) stays on the server."""
     truncated = len(rows) > cap
     kept = rows[:cap]
     values = values or {}
@@ -612,7 +613,11 @@ def feature_collection(
             "id": str(row.id),
             "geometry": row.geometry,
             "properties": {
-                **row.properties,
+                **{
+                    key: value
+                    for key, value in row.properties.items()
+                    if key != "path" and not key.endswith("_path")
+                },
                 **{
                     key: value
                     for key, of in values.items()

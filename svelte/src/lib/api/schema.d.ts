@@ -2484,7 +2484,11 @@ export interface paths {
         };
         /**
          * Export Layer
-         * @description Download one feature type whole, as GeoJSON: every current feature. Each grid
+         * @description Download one feature type whole. A satellite image (``ndvi_year``,
+         *     ``landsat_hot_season``, ``s2_hot_season``) is a GeoTIFF of its stored pixels, each
+         *     band named, its credit and period in the tags.
+         *
+         *     The others are GeoJSON: every current feature. Each grid
          *     square has its population (``population_total``) and the inputs of the heat
          *     vulnerability index the project has stored; a square with no value of one omits
          *     it. The ``/geojson`` feed above is capped for drawing; this is the file a user
@@ -2493,7 +2497,8 @@ export interface paths {
          *     the project has stored but that could not be read; one it never stored is not
          *     named.
          *
-         *     - 404 ``not_found`` for an unknown feature type or project.
+         *     - 404 ``not_found`` for an unknown feature type or project, and for a satellite
+         *       image the project does not have.
          *     - 409 ``pipeline_running`` while a run holds the project DB.
          */
         get: operations["export_layer"];
@@ -10052,6 +10057,7 @@ export interface operations {
                 };
                 content: {
                     "application/geo+json": Record<string, never>;
+                    "image/tiff": string;
                 };
             };
             400: components["responses"]["BadRequest"];

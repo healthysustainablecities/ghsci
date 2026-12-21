@@ -78,8 +78,8 @@ test('ticking a layer row and choosing CSV downloads the ticked files', async ()
 });
 
 test('one row, and one file, for each feature type', async () => {
-	const entry = (id: string, type_slug: string, name: string) =>
-		({ id, type_slug, name, count: 1 }) as VisibleLayer;
+	const entry = (id: string, type_slug: string, name: string, render_as = 'fill') =>
+		({ id, type_slug, name, count: 1, render_as }) as VisibleLayer;
 	const population = entry('population', 'grid_cell', 'Population');
 	const withLayers = (layers: VisibleLayer[]) => ({
 		workspace: { ...workspace, selectedFamilyKey: null, layers } as AnalysisWorkspace
@@ -89,8 +89,8 @@ test('one row, and one file, for each feature type', async () => {
 		withLayers([
 			population,
 			entry('heat_pop_density', 'grid_cell', 'Population density around each square'),
-			entry('heat_lst', 'landsat_hot_season', 'Land surface temperature'),
-			entry('heat_albedo', 'landsat_hot_season', 'Surface reflectivity')
+			entry('heat_lst', 'landsat_hot_season', 'Land surface temperature', 'raster'),
+			entry('heat_albedo', 'landsat_hot_season', 'Surface reflectivity', 'raster')
 		])
 	);
 	const grid = screen.getByRole('checkbox', { name: 'Population and heat index inputs' });
@@ -98,6 +98,8 @@ test('one row, and one file, for each feature type', async () => {
 		name: 'Land surface temperature, Surface reflectivity'
 	});
 	await expect.element(landsat).toBeVisible();
+	// The satellite image says what it is; the grid's row keeps its count.
+	expect(screen.getByText('GeoTIFF').elements()).toHaveLength(1);
 	expect(screen.getByRole('checkbox').elements()).toHaveLength(4); // and the two indicators
 	await grid.click();
 	await landsat.click();
