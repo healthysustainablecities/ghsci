@@ -41,6 +41,11 @@ esac
 # The user the API and its workers run as. The drain counts only THEIR worker
 # processes: CI runs on this host too, and its tests spawn the same module.
 SERVICE_USER="${GHSCI_SERVICE_USER:-ghsci}"
+# Present while this script holds the marker up and the watchdog stopped, so
+# deploy.sh can tell a killed switch from an operator's own maintenance.
+IN_PROGRESS="$APP_DIR/.switch-in-progress"
+# The site as visitors reach it; the frontend monitor's variable and default.
+PUBLIC="${GHSCI_MONITOR_BASE:-https://ghsci.hpc4ai.unito.it}"
 # Overridable only so tests can point them at a scratch tree.
 SYSTEMD_DIR="${GHSCI_SYSTEMD_DIR:-/etc/systemd/system}"
 NGINX_DIR="${GHSCI_NGINX_DIR:-/etc/nginx}"
@@ -207,6 +212,7 @@ cleanup() {
     echo "     The API has no liveness watchdog — a wedged event loop will stay" >&2
     echo "     wedged. Start it: sudo systemctl enable --now ghsci-watchdog.timer" >&2
   fi
+  if [ -n "${IN_PROGRESS:-}" ]; then rm -f "$IN_PROGRESS"; fi
 }
 trap cleanup EXIT
 # Signals have to EXIT rather than fall through. Bash resumes the script exactly
@@ -221,14 +227,18 @@ trap cleanup EXIT
 # this runs on whatever bash the box has. Being explicit does not rely on it.
 #
 # This narrows the window; it does not close it. SIGKILL cannot be trapped, so a
-# hard-killed run still strands the marker — which is why deploy.sh removes it
-# unconditionally on the next run, and why that belt-and-braces stays.
+# hard-killed run still strands the marker — which is why deploy.sh repairs it on
+# the next run when it finds $IN_PROGRESS.
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
 if [ "${1:-}" = "--rollback" ]; then
   PREV="$(cat "$APP_DIR/.previous-release" 2>/dev/null || true)"
   [ -n "$PREV" ] || die "no .previous-release recorded"
+  # Root runs what this names, so it must name a release and nothing else.
+  case "$PREV" in
+    */* | .*) die ".previous-release does not hold a release id: '$PREV'" ;;
+  esac
   TARGET="$APP_DIR/releases/$PREV"
 else
   ID="${1:?usage: switch.sh <release-id> | --rollback}"
@@ -361,7 +371,9 @@ fi
 say "blocking admission and stopping the watchdog"
 # Watchdog FIRST. ghsci-watchdog.sh restarts the API when its DB probe hangs;
 # restarting it mid-switch would bring up a process against a half-flipped tree.
-sudo systemctl stop ghsci-watchdog.timer
+# The service too: stopping the timer leaves a run already under way.
+: > "$IN_PROGRESS"
+sudo systemctl stop ghsci-watchdog.timer ghsci-watchdog.service
 start_keepalive
 : > "$MARKER"
 
@@ -461,14 +473,16 @@ while :; do
   else
     quiet_polls=0
   fi
-  [ "$(date +%s)" -lt "$deadline" ] || die "drain timed out after ${DRAIN_TIMEOUT_S}s
+  # 75 (EX_TEMPFAIL), not 1: nothing is wrong with the release, so deploy.sh
+  # tries it again later instead of giving up on the commit.
+  [ "$(date +%s)" -lt "$deadline" ] || { echo "FAIL: drain timed out after ${DRAIN_TIMEOUT_S}s
    (leases=${leases:-?} executing=${executing:-?} workers=${workers:-?}). Still holding the drain:
 $(describe_workers)
    A worker whose PARENT is 1 is an orphan: the API that spawned it is gone, so
    nothing will ever reap it and waiting longer cannot help — kill it by PID and
    re-run. A worker with a live parent and a short ELAPSED is a real run; give it
    room with GHSCI_DRAIN_TIMEOUT_S (deploy.sh <sha> --drain-timeout N on a
-   manual redeploy), or cancel the run and re-run the deploy."
+   manual redeploy), or cancel the run and re-run the deploy." >&2; exit 75; }
   echo "    leases=${leases:-?} executing=${executing:-0} workers=${workers:-0} — waiting"
   sleep 3
 done
@@ -576,6 +590,14 @@ if [ "$NGINX_INSTALLED" = 1 ]; then
   sudo systemctl reload nginx || die "nginx did not reload the new ghsci-app.conf"
   NGINX_RELOADED=1
   say "nginx reloaded"
+  # Every check above asked the API directly. `nginx -t` passes a config that
+  # proxies to the wrong place, so ask once through nginx while a failure still
+  # rolls back. Retried: old nginx workers answer for a moment after a reload.
+  PUBLIC_HOST="${PUBLIC#*://}"
+  curl -fsS -m 10 --retry 5 --retry-delay 2 --retry-all-errors \
+    --resolve "${PUBLIC_HOST%%/*}:443:127.0.0.1" "$PUBLIC/api/v1/health" \
+    | grep -F "\"code_version\":\"$EXPECTED\"" >/dev/null \
+    || die "nginx does not serve this release at $PUBLIC with the new ghsci-app.conf"
 fi
 
 # The new release has passed every check: nothing after this point rolls back.

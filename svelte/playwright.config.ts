@@ -45,6 +45,9 @@ export default defineConfig({
 	// One retry, so a failure leaves a trace. A test that then passes still fails
 	// the run: a flaky journey is a finding.
 	retries: process.env.CI && !qualification ? 1 : 0,
+	// Something every journey needs is broken: stop, rather than run into the job's
+	// time limit, which cancels the job and uploads no traces.
+	maxFailures: process.env.CI && !qualification ? 10 : 0,
 	failOnFlakyTests: !!process.env.CI && !qualification,
 	reporter: [
 		...(process.env.CI ? ([['github']] as const) : []),

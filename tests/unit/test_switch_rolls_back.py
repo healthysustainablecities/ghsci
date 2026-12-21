@@ -46,6 +46,7 @@ _CURL = """#!/usr/bin/env bash
 url=""; out=""; w=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --resolve) if [ -n "${FAIL_PUBLIC:-}" ]; then exit 22; fi; shift ;;
     -o) out="$2"; shift ;;
     -w) w="$2"; shift ;;
     -m|--retry|--retry-delay|-H) shift ;;
@@ -150,6 +151,8 @@ def _switch(
     fail_health_for: str = "",
     nginx_t_rc: int = 0,
     new_destructive: bool = False,
+    fail_public: bool = False,
+    rollback_to: str | None = None,
 ) -> tuple[int, str, dict[str, Path]]:
     app = tmp_path / "app"
     _release(app, "old", "server_tokens off; # old\n")
@@ -186,9 +189,12 @@ def _switch(
         (stubs / "mv").write_text(_DARWIN_MV)
         (stubs / "mv").chmod(0o755)
 
+    if rollback_to is not None:
+        (app / ".previous-release").write_text(rollback_to)
+
     log = tmp_path / "host.log"
     proc = subprocess.run(
-        ["bash", str(_SWITCH), "new"],
+        ["bash", str(_SWITCH), "new" if rollback_to is None else "--rollback"],
         capture_output=True,
         text=True,
         timeout=120,
@@ -198,6 +204,7 @@ def _switch(
             "APP": str(app),
             "LOG": str(log),
             "FAIL_HEALTH_FOR": fail_health_for,
+            "FAIL_PUBLIC": "1" if fail_public else "",
             "NGINX_T_RC": str(nginx_t_rc),
             "GHSCI_APP_DIR": str(app),
             "GHSCI_DEPLOY_LOCK_HELD": "1",
@@ -229,6 +236,33 @@ def test_a_healthy_switch_activates_everything_and_only_then_reloads_nginx(
     assert (p["app"] / ".previous-release").read_text().strip() == "old"
     assert (p["app"] / "deploy" / "systemd" / "ghsci-watchdog.sh").exists()
     assert not (p["app"] / ".apply-blocked").exists()
+    assert not (p["app"] / ".switch-in-progress").exists()
+    # A watchdog run already under way could restart the API mid-switch.
+    assert "stop ghsci-watchdog.timer ghsci-watchdog.service" in host
+
+
+def test_a_release_nginx_does_not_serve_is_rolled_back(tmp_path: Path) -> None:
+    """`nginx -t` passes a config that proxies to the wrong place."""
+    rc, out, p = _switch(tmp_path, fail_public=True)
+
+    assert rc != 0
+    assert "nginx does not serve this release" in out
+    assert _live(p["app"]) == "old"
+    assert "# old" in (p["nginx"] / "ghsci-app.conf").read_text()
+    # Once for the new config, once for the restored one.
+    assert p["log"].read_text().splitlines().count("reload nginx") == 2
+
+
+@pytest.mark.parametrize("record", ["../../tmp/x", "/tmp/x", ".."])
+def test_a_rollback_record_that_is_not_a_release_id_is_refused(
+    tmp_path: Path, record: str
+) -> None:
+    """Root runs the python of whatever this file names."""
+    rc, out, p = _switch(tmp_path, rollback_to=record)
+
+    assert rc != 0
+    assert "does not hold a release id" in out
+    assert _live(p["app"]) == "old"
 
 
 def test_a_release_that_fails_its_health_check_is_rolled_back(tmp_path: Path) -> None:
