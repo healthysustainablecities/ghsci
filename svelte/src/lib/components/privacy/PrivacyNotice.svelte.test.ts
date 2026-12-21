@@ -101,7 +101,11 @@ test('what the application does is stated from the settings it enforces', async 
 	await expect.element(screen.getByText(/If you sign in with Google:/)).toBeVisible();
 	await expect.element(screen.getByText(/The application sends no email/)).toBeVisible();
 	await expect.element(screen.getByText(/OpenFreeMap \(tiles\.openfreemap\.org\)/)).toBeVisible();
-	await expect.element(screen.getByText(/to nominatim\.openstreetmap\.org/)).toBeVisible();
+	await expect
+		.element(
+			screen.getByText(/street addresses you look up are sent .* to nominatim\.openstreetmap\.org/)
+		)
+		.toBeVisible();
 	await expect
 		.element(screen.getByRole('link', { name: 'Preferences › Account' }))
 		.toHaveAttribute('href', '/preferences/account');

@@ -18,6 +18,7 @@
 		ramp,
 		noResultRaster = null,
 		legend,
+		overlay,
 		alt,
 		pin = null,
 		missing = m.profile_map_missing(),
@@ -35,6 +36,8 @@
 		noResultRaster?: string | null;
 		/** Under the map, unless it places itself over it. */
 		legend: Snippet;
+		/** Shown with the map and not without it: placed by itself, over or after it. */
+		overlay?: Snippet;
 		alt: string;
 		pin?: { lon: number; lat: number } | null;
 		/** What stands in for a map that cannot be drawn. */
@@ -68,4 +71,5 @@
 		</div>
 		<figcaption>{@render legend()}</figcaption>
 	</figure>
+	{@render overlay?.()}
 {/if}

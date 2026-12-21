@@ -21,6 +21,7 @@ vi.mock('#lib/components/project/home/ProfileMap.svelte', async () => ({
 
 import Harness from './ProjectOverviewTestHarness.svelte';
 import { projectStore } from '#lib/stores/project.svelte.js';
+import { FOUND } from '#lib/test/addressLookup.js';
 
 function wireGet(overallStatus: string) {
 	get.mockImplementation((path: string) => {
@@ -67,8 +68,8 @@ beforeEach(() => {
 	localStorage.clear();
 	get.mockReset();
 	post.mockReset();
-	// The only POST this page makes is /regions/preview — a read dressed as a POST,
-	// because a region can be a whole geometry. The hero formats `area_sqkm` from it.
+	// The only POST this page makes by itself is /regions/preview — a read dressed as a
+	// POST, because a region can be a whole geometry (the other is the address lookup). The hero formats `area_sqkm` from it.
 	post.mockResolvedValue({
 		data: {
 			area_sqkm: 130.2,
@@ -370,6 +371,47 @@ test('results up to date: the city profile, its map and its legend', async () =>
 	expect(views[0][1].params.path).toEqual({ project_id: 'p1', key: 'daily_needs' });
 });
 
+test('an address looked up puts its card and pin on the map, until it is closed', async () => {
+	wirePublished('current', { results: 'current' });
+	const preview = post.getMockImplementation()!;
+	const lookups = () =>
+		post.mock.calls.filter(([path]) => String(path).endsWith('/address-lookup')).length;
+	post.mockImplementation((path: string) =>
+		path.endsWith('/address-lookup')
+			? Promise.resolve({ data: FOUND, error: undefined, response: new Response() })
+			: preview(path)
+	);
+	const client = new QueryClient();
+	const screen = await render(Harness, { client });
+	const field = screen.getByRole('textbox', { name: 'Search an address' });
+	await field.fill('Triana 50');
+	expect(lookups()).toBe(0);
+	await screen.getByRole('button', { name: 'Look up address' }).click();
+
+	await expect
+		.element(screen.getByRole('heading', { name: 'Calle Mayor de Triana 50' }))
+		.toBeInTheDocument();
+	expect(lookups()).toBe(1);
+	const map = screen.getByTestId('profile-map');
+	await expect.element(map).toHaveAttribute('data-pin', '7.02,45.05');
+	expectOneWayForward();
+	// In no cache, typed or found.
+	const cached = [
+		...client
+			.getQueryCache()
+			.getAll()
+			.map((query) => [query.queryKey, query.state.data]),
+		...client
+			.getMutationCache()
+			.getAll()
+			.map((mutation) => mutation.state)
+	];
+	expect(JSON.stringify(cached)).not.toContain('Triana');
+
+	await screen.getByRole('button', { name: 'Close address card' }).click();
+	await expect.element(map).not.toHaveAttribute('data-pin');
+});
+
 test('results out of date: a banner says why, over the profile and its date', async () => {
 	wirePublished('stale', { reasons: ['region_changed'] });
 	const screen = await render(Harness, { client: new QueryClient() });
@@ -393,6 +435,7 @@ test('no access view for these results: the profile stands, without its map', as
 	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
 	// The map is told there is no raster, and says so itself.
 	await expect.element(screen.getByTestId('profile-map')).not.toHaveAttribute('data-value-raster');
+	expect(screen.getByRole('textbox', { name: 'Search an address' }).query()).toBeNull();
 	expect(screen.getByRole('alert').query()).toBeNull();
 });
 

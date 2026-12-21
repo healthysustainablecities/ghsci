@@ -140,6 +140,16 @@ for (const theme of ['light', 'dark'] as const) {
 	});
 }
 
+test('what goes over the map shows with it, and not without one', async () => {
+	const overlay = createRawSnippet(() => ({ render: () => '<p>Over the map</p>' }));
+	const screen = await mount({ overlay });
+	await expect.element(screen.getByText('Over the map')).toBeVisible();
+	await screen.unmount();
+	const without = await mount({ overlay, valueRaster: null });
+	await expect.element(without.getByText(/not available for the current results/)).toBeVisible();
+	expect(without.getByText('Over the map').query()).toBeNull();
+});
+
 test('the caller can say why there is no map', async () => {
 	const screen = await mount({ valueRaster: null, missing: 'Wait for the run.' });
 	await expect.element(screen.getByText('Wait for the run.')).toBeVisible();

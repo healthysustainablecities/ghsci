@@ -16,6 +16,7 @@
 	import { isWorkflowTerminal, projectWorkflowStateQuery } from '#lib/api/workflow.js';
 	import { BUFFER_PROP } from '#lib/components/map/aoi.js';
 	import { featureCollectionBounds } from '#lib/components/map/bounds.js';
+	import AddressLookup from '#lib/components/project/home/AddressLookup.svelte';
 	import CityProfile from '#lib/components/project/home/CityProfile.svelte';
 	import { cityFacts } from '#lib/components/project/home/citySummary.js';
 	import MinuteLegend from '#lib/components/project/home/MinuteLegend.svelte';
@@ -62,7 +63,7 @@
 	// phase, so a second bar here could only disagree with it.
 	//
 	// It holds no run CONTROL — Analysis still owns every one, and this page sends
-	// no request. But two of its branches now ISSUE the command, by linking to
+	// no request that starts work (the address lookup only reads). But two of its branches now ISSUE the command, by linking to
 	// `analysis?autorun=1`: a CTA reading "Run analysis" that lands the user on a
 	// page where they must find a second, much smaller button also reading "Run
 	// analysis" asks for one decision twice. Analysis consumes that intent exactly
@@ -299,6 +300,8 @@
 	);
 	// Tailwind `lg`, where the legend sits over the map.
 	const wide = new MediaQuery('min-width: 64rem', true);
+	// Where the address looked up is.
+	let pin = $state<{ lon: number; lat: number } | null>(null);
 
 	// --- setup steps (branch a) ----------------------------------------------
 
@@ -516,7 +519,7 @@
 	{/if}
 	<!-- The profile comes first in the page, so a phone shows it above the map. -->
 	<div
-		class="bg-card text-card-foreground grid border-b lg:min-h-[41rem] lg:grid-cols-[1.25fr_1fr]"
+		class="bg-card text-card-foreground grid border-b lg:min-h-[45rem] xl:min-h-[41rem] lg:grid-cols-[1.25fr_1fr]"
 		class:mt-4={bannered}
 		class:border-t={bannered}
 	>
@@ -543,7 +546,10 @@
 					ramp={MINUTE_RAMP}
 					alt={m.profile_map_alt({ name: cfg.name })}
 					missing={mapWithheld ? m.profile_map_busy() : undefined}
-					padding={wide.current ? { top: 40, left: 32, right: 32, bottom: 160 } : 24}
+					{pin}
+					padding={wide.current
+						? { top: 72, left: 32, right: 32, bottom: 160 }
+						: { top: 72, left: 24, right: 24, bottom: 24 }}
 					class="min-h-[60vh] lg:min-h-0"
 				>
 					{#snippet legend()}
@@ -552,6 +558,14 @@
 						>
 							<MinuteLegend title={m.profile_map_title()} subtitle={m.profile_map_subtitle()} />
 						</div>
+					{/snippet}
+					{#snippet overlay()}
+						<AddressLookup
+							projectId={projectStore.id}
+							city={cfg.name}
+							region={studyArea}
+							bind:pin
+						/>
 					{/snippet}
 				</ProfileMap>
 			{/if}
