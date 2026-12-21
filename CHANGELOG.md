@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- `deploy/postgres-auto-explain.sh verify` works on the production server. It stopped with no message where `.env` sets only `GHSCI_STORAGE__DSN`, and could not read a DSN with an escaped `&`. It now connects as the API does, and says so when there is no DSN.
 - A new account starts with no projects, on the page made for that: a form for the first city, and the Las Palmas example beside it (**Use the example** makes your own copy). It used to start with two projects nobody had made, blank until run: a copy of the example and one of the 2025 legacy reference run. Copies already in an account stay and can be deleted. The example's description is shorter.
 - Overview: the address search has a clear button. It empties the field, closes the address card, removes the pin and brings the whole city back; so does deleting the text by hand.
 - Deploys disturb the site less: a release is built at low priority, so people using the site come first (the switch itself is not slowed). The build also no longer runs compiled code from a folder in `/tmp` that the API could write to. The low priority starts with the deploy after this one.

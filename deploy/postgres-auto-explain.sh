@@ -38,6 +38,7 @@ set -euo pipefail
 DB="${GHSCI_PG_DATABASE:-ghsci}"
 PORT="${GHSCI_PG_PORT:-5433}"
 APP_DIR="${GHSCI_APP_DIR:-/opt/ghsci}"
+SERVICE_USER="${GHSCI_SERVICE_USER:-ghsci}"
 LOG_DIR="${GHSCI_PG_LOG_DIR:-/var/log/postgresql}"
 # The diagnostic profile logs every statement over 5 s; refuse it on a disk
 # that cannot take a busy window. (The host's root filesystem has run at 96%.)
@@ -73,6 +74,17 @@ fi
 
 psql_db() {
 	sudo -n -u postgres psql -p "$PORT" -d "$DB" -X -q -At -v ON_ERROR_STOP=1 "$@"
+}
+
+# One query as the API connects. systemd reads the .env and drops to the service
+# user, as it does for ghsci-api: a DSN there may hold escapes (`\&`) that only
+# systemd undoes, and one that names no user connects as whoever runs psql.
+# shellcheck disable=SC2016  # expanded by the inner sh, in the unit
+psql_app() {
+	systemd-run --quiet --wait --pipe --collect --uid="$SERVICE_USER" \
+		-p EnvironmentFile="$APP_DIR/.env" \
+		sh -c 'exec psql "${GHSCI_STORAGE__APP_DSN:-${GHSCI_STORAGE__DSN:?not set in .env}}" -X -q -At -c "$1"' \
+		sh "$1"
 }
 
 # The postgres database: a preload list set on $DB never applies here, so a
@@ -169,14 +181,10 @@ apply() {
 # Checked from a session like the application's own (its DSN, so its role), so
 # a role-level override would show here.
 verify() {
-	local name=${1:-permanent} dsn expected actual setting failed=0
-	dsn="$(grep -E '^GHSCI_STORAGE__APP_DSN=' "$APP_DIR/.env" | tail -1 | cut -d= -f2-)"
-	if [ -z "$dsn" ]; then
-		dsn="$(grep -E '^GHSCI_STORAGE__DSN=' "$APP_DIR/.env" | tail -1 | cut -d= -f2-)"
-	fi
+	local name=${1:-permanent} expected actual setting failed=0
 	while IFS= read -r setting; do
 		expected="${setting#*=}"
-		actual="$(psql "$dsn" -X -q -At -c \
+		actual="$(psql_app \
 			"SELECT setting FROM pg_settings WHERE name = '${setting%%=*}'")"
 		if [ "$actual" != "$expected" ]; then
 			echo "MISMATCH ${setting%%=*}: '$actual', expected '$expected'"
@@ -184,7 +192,7 @@ verify() {
 		fi
 	done < <(profile "$name")
 	echo "sessions to recycle if they started before the last apply:"
-	psql "$dsn" -X -q -At -c "SELECT application_name || '  ' || backend_start
+	psql_app "SELECT application_name || '  ' || backend_start
 		FROM pg_stat_activity WHERE datname = current_database()
 		AND application_name LIKE 'ghsci%' ORDER BY backend_start"
 	echo "free under $LOG_DIR: $(df -Ph "$LOG_DIR" | awk 'NR == 2 {print $4}')"
