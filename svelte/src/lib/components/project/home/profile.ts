@@ -92,6 +92,16 @@ export const minutes = (metres: number): string =>
 			metres < METRES_PER_MINUTE ? '<1' : formatNumber(Math.round(metres / METRES_PER_MINUTE))
 	});
 
+/** Why a place has no walk: the search, which went `horizon` metres, ended without one. */
+export const noResult = (horizon: number): string =>
+	m.profile_no_result({
+		distance: formatNumber(horizon / 1000, {
+			style: 'unit',
+			unit: 'kilometer',
+			maximumFractionDigits: 2
+		})
+	});
+
 /** Class breaks of every walking map, in minutes, and the bands they make. */
 export const MINUTE_BREAKS = [5, 10, 15, 20, 25];
 export const MINUTE_BANDS = ['<5', '5–10', '10–15', '15–20', '20–25', '≥25'];
@@ -113,9 +123,9 @@ export const HEAT_BREAKS = [1.5, 2.5, 3.5, 4.5];
 export const HEAT_RAMP = ['#fbdc8f', '#f7a94f', '#e86f45', '#c03a55', '#96296d'];
 
 /** The maps' neutral ink per theme: MapLibre cannot read the app's tokens. The grey of
- *  a square with no result matches no band, colour-blind or not; the pin's halo keeps
+ *  a square with no result matches no band, colour-blind or not, nor the basemap; the pin's halo keeps
  *  it apart from every band. */
 export const MAP_INK = {
 	light: { noResult: '#a4a7ad', outline: '#334155', pin: '#0f172a', pinHalo: '#ffffff' },
-	dark: { noResult: '#3c3f45', outline: '#e2e8f0', pin: '#f8fafc', pinHalo: '#0f172a' }
+	dark: { noResult: '#5e5e5e', outline: '#e2e8f0', pin: '#f8fafc', pinHalo: '#0f172a' }
 } as const;

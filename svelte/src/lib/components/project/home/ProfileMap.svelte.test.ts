@@ -7,6 +7,7 @@ import { Map as MlMap } from 'maplibre-gl';
 import { createRawSnippet } from 'svelte';
 import { render } from 'vitest-browser-svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { page } from 'vitest/browser';
 
 vi.mock('#lib/components/map/basemap.js', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('#lib/components/map/basemap.js')>();
@@ -109,6 +110,21 @@ test('is a labelled picture, not a control, and keeps the basemap credit in view
 	expect(canvas.hasAttribute('tabindex')).toBe(false);
 	expect(document.querySelector('.maplibregl-interactive')).toBeNull();
 	expect(screen.getByRole('button').query()).toBeNull();
+});
+
+test('on a phone what follows the map does not stretch it', async () => {
+	await page.viewport(390, 844);
+	const overlay = createRawSnippet(() => ({
+		render: () => '<div style="height:300px">Card</div>'
+	}));
+	await mount({ overlay, class: 'min-h-80' });
+	const figure = document.querySelector('figure')!;
+	// As on the Overview: the map and the card in one cell of a grid.
+	Object.assign(figure.parentElement!.style, { height: '900px' });
+	await expect.poll(() => document.querySelector('canvas'), { timeout: 10_000 }).toBeTruthy();
+	expect(figure.firstElementChild!.getBoundingClientRect().height).toBe(320);
+	await page.viewport(1280, 800);
+	expect(figure.getBoundingClientRect().height).toBe(900);
 });
 
 test('two maps on one page each draw their own rasters', async () => {

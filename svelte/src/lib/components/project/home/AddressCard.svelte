@@ -16,7 +16,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn, formatNumber } from '#lib/utils.js';
-	import { METRES_PER_MINUTE, MINUTE_BREAKS, MINUTE_RAMP, minutes } from './profile.js';
+	import { METRES_PER_MINUTE, MINUTE_BREAKS, MINUTE_RAMP, minutes, noResult } from './profile.js';
 
 	let {
 		result = null,
@@ -84,14 +84,18 @@
 				return '';
 		}
 	});
+	/** The card says more than its title in one line. */
+	const summarised = $derived(
+		message ? !!result?.label : result?.status === 'ok' && result.longest_daily_m != null
+	);
 	// A destination the project did not compute has no row.
 	const groups = $derived.by(() => {
-		const walks = new Map((result?.rows ?? []).map((row) => [row.key, row.distance_m]));
+		const walks = new Map((result?.rows ?? []).map((row) => [row.key, row]));
 		return GROUPS.map(({ label, rows }) => ({
 			label,
 			rows: rows
 				.filter(([key]) => walks.has(key))
-				.map(([key, icon, name]) => ({ key, icon, name, metres: walks.get(key) }))
+				.map(([key, icon, name]) => ({ key, icon, name, walk: walks.get(key)! }))
 		})).filter(({ rows }) => rows.length);
 	});
 </script>
@@ -107,7 +111,7 @@
 			<h2
 				bind:this={heading}
 				id="{uid}-title"
-				aria-describedby="{uid}-summary"
+				aria-describedby={summarised ? `${uid}-summary` : undefined}
 				tabindex="-1"
 				class="line-clamp-2 text-sm font-semibold outline-hidden"
 				title={result?.label}
@@ -157,13 +161,14 @@
 					{group.label()}
 				</h3>
 				<ul class="col-span-full grid grid-cols-subgrid">
-					{#each group.rows as { key, icon: Icon, name, metres } (key)}
+					{#each group.rows as { key, icon: Icon, name, walk } (key)}
+						{@const metres = walk.distance_m}
 						<li class="col-span-full grid grid-cols-subgrid items-center py-1">
 							<Icon class="text-muted-foreground size-4" aria-hidden="true" />
 							{#if metres == null}
 								<span>{name()}</span>
 								<span class="text-muted-foreground col-span-2 text-right">
-									{m.profile_no_route()}
+									{noResult(walk.horizon_m)}
 								</span>
 							{:else}
 								<span class="@max-[17.5rem]:col-span-2">{name()}</span>

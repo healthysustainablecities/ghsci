@@ -9,8 +9,7 @@
 	// map, and the request for it, wait until the reader is near.
 	import { ArrowRight } from '@lucide/svelte';
 	import type { Geometry } from 'geojson';
-	import { accessViewQuery } from '#lib/api/access.js';
-	import { statusOf } from '#lib/api/submit.js';
+	import { accessViewQuery, walkingMap } from '#lib/api/access.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
@@ -68,20 +67,10 @@
 		() => accessKey,
 		() => (near ? version : null)
 	);
-	const rasterUrl = (key: string | null | undefined) =>
-		key ? `/api/v1/projects/${projectId}/rasters/${key}.json` : null;
-	const raster = $derived<GridRaster & { none: string | null }>(
+	const raster = $derived(
 		accessKey
-			? {
-					url: rasterUrl(view.data?.distance_raster_key),
-					none: rasterUrl(view.data?.no_result_raster_key),
-					state: view.isPending
-						? 'pending'
-						: unsettled && view.data === undefined && statusOf(view.error) === 409
-							? 'busy'
-							: 'ready'
-				}
-			: { ...gridRaster, none: null }
+			? walkingMap(projectId, view, unsettled)
+			: { ...gridRaster, none: null, horizon: null }
 	);
 	const headingId = $derived(`profile-topic-${topic.id}`);
 </script>
@@ -89,14 +78,17 @@
 <section
 	aria-labelledby={headingId}
 	data-testid="profile-topic"
-	class="grid gap-8 border-b px-5 py-10 lg:grid-cols-2 lg:gap-11 lg:px-14 lg:py-11"
+	class={cn(
+		'grid gap-8 border-b px-5 py-10 lg:gap-11 lg:px-14 lg:py-11',
+		topic.map && 'lg:grid-cols-2'
+	)}
 >
 	<div class={cn('min-w-0', flip && 'lg:order-last')}>
 		<h2 id={headingId} class="text-xl font-semibold tracking-[-0.01em] text-balance">
 			{topic.title}
 		</h2>
 		<p class="text-muted-foreground mt-2 max-w-lg text-sm">{topic.intro}</p>
-		<dl class="mt-4 max-w-lg border-t">
+		<dl class={cn('mt-4 border-t', topic.map && 'max-w-lg')}>
 			{#each topic.figures as { slug, label, text } (slug)}
 				<div class="flex flex-row-reverse items-baseline justify-end gap-3.5 border-b py-2">
 					<dt class="min-w-0 flex-1 text-sm font-medium">{label}</dt>
@@ -147,7 +139,7 @@
 				>
 					{#snippet legend()}
 						<div class="mt-2 max-w-md">
-							<ClassLegend {title} {subtitle} {bands} {ramp} noRoute={accessKey !== null} />
+							<ClassLegend {title} {subtitle} {bands} {ramp} horizon={raster.horizon} />
 						</div>
 					{/snippet}
 				</ProfileMap>

@@ -54,7 +54,7 @@
 {#if !region || !valueRaster || tileJson.failed}
 	<p class="text-muted-foreground p-4 text-sm">{missing}</p>
 {:else}
-	<figure class="relative flex h-full min-w-0 flex-col">
+	<figure class="relative flex min-w-0 flex-col lg:h-full">
 		<div class={cn('relative grow', className)}>
 			<DeferredComponent
 				load={() => import('./ProfileMapImplementation.svelte')}

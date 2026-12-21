@@ -3,7 +3,7 @@
 	import { ArrowRight } from '@lucide/svelte';
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { accessViewQuery } from '#lib/api/access.js';
+	import { accessViewQuery, walkingMap } from '#lib/api/access.js';
 	import { analysisStateQuery } from '#lib/api/analysis.js';
 	import { citySummaryQuery } from '#lib/api/citySummary.js';
 	import { projectIndicatorsQuery } from '#lib/api/indicators.js';
@@ -159,9 +159,16 @@
 		hasProfile &&
 			['data_preparation', 'indicator_computation'].includes(executingPhase?.phase_key ?? '')
 	);
-	const withheld = $derived(
+	// A run reports its results as running, a first one too; then only the date of those
+	// it replaces says that there are any.
+	const hasResults = $derived(
 		!!analysis &&
-			analysis.results.status !== 'missing' &&
+			(analysis.results.status === 'running'
+				? analysis.results.completed_at != null
+				: analysis.results.status !== 'missing')
+	);
+	const withheld = $derived(
+		hasResults &&
 			!hasProfile &&
 			!catalog.isError &&
 			(relisting || (running && (listedVersion === null || statusOf(citySummary.error) === 409)))
@@ -255,7 +262,7 @@
 	const profiled = $derived(
 		readiness.complete &&
 			!!analysis &&
-			analysis.results.status !== 'missing' &&
+			hasResults &&
 			(running || ['current', 'stale'].includes(analysis.overall_status))
 	);
 	const profilePending = $derived(
@@ -274,8 +281,7 @@
 		() => 'daily_needs',
 		() => (showProfile ? cityVersion : null)
 	);
-	const rasterUrl = (key: string | null | undefined) =>
-		key ? `/api/v1/projects/${projectStore.id}/rasters/${key}.json` : null;
+	const heroMap = $derived(walkingMap(projectStore.id, dailyNeeds, unsettled));
 
 	// The area the results were computed over. The settings' own can have changed
 	// since, which is one way results go out of date; it stands in when the published
@@ -296,11 +302,7 @@
 	const regionPending = $derived(
 		manifest.isPending || publishedRegion.isLoading || (!studyArea && previewLoading)
 	);
-	const mapPending = $derived(profilePending || dailyNeeds.isPending || regionPending);
-	// Refused because of the run, which says nothing about the results.
-	const mapWithheld = $derived(
-		unsettled && dailyNeeds.data === undefined && statusOf(dailyNeeds.error) === 409
-	);
+	const mapPending = $derived(profilePending || heroMap.state === 'pending' || regionPending);
 	// Tailwind `lg`, where the legend sits over the map.
 	const wide = new MediaQuery('min-width: 64rem', true);
 	// Where the address looked up is.
@@ -591,12 +593,12 @@
 			{:else}
 				<ProfileMap
 					region={studyArea}
-					valueRaster={rasterUrl(dailyNeeds.data?.distance_raster_key)}
-					noResultRaster={rasterUrl(dailyNeeds.data?.no_result_raster_key)}
+					valueRaster={heroMap.url}
+					noResultRaster={heroMap.none}
 					breaks={MINUTE_BREAKS.map((minute) => minute * METRES_PER_MINUTE)}
 					ramp={MINUTE_RAMP}
 					alt={m.profile_map_alt({ name: cfg.name })}
-					missing={mapWithheld ? m.profile_map_busy() : undefined}
+					missing={heroMap.state === 'busy' ? m.profile_map_busy() : undefined}
 					{pin}
 					padding={wide.current
 						? { top: 72, left: 32, right: 32, bottom: 160 }
@@ -607,7 +609,11 @@
 						<div
 							class="bg-card text-card-foreground px-5 py-3 lg:absolute lg:right-4 lg:bottom-9 lg:w-80 lg:rounded-xl lg:border lg:px-3 lg:py-2.5 lg:shadow-sm"
 						>
-							<MinuteLegend title={m.profile_map_title()} subtitle={m.profile_map_subtitle()} />
+							<MinuteLegend
+								title={m.profile_map_title()}
+								subtitle={m.profile_map_subtitle()}
+								horizon={heroMap.horizon}
+							/>
 						</div>
 					{/snippet}
 					{#snippet overlay()}

@@ -2,6 +2,7 @@
 // beside it, and how its figures are measured. A figure the project has not computed,
 // or hides, takes its row, and everything said only about it, with it.
 import type { CityFigure } from '#lib/api/citySummary.js';
+import { windowDays, type TimeWindow } from '#lib/api/gtfs.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
 import * as m from '#lib/paraglide/messages.js';
 import { getLocale } from '#lib/paraglide/runtime.js';
@@ -87,6 +88,7 @@ const CONNECTIVITY = 'pop_pct_nh_intersection_density_meets_threshold';
 const EVERY_20 = 'pop_pct_access_500m_pt_gtfs_freq_20_score';
 const EVERY_30 = 'pop_pct_access_500m_pt_gtfs_freq_30_score';
 const GREEN_SPACE = 'pop_pct_access_500m_large_public_green_space_score';
+const OPEN_SPACE = 'pop_pct_access_500m_public_open_space_any_score';
 const VEGETATION = 'green_cover_pct';
 const HEAT = 'pop_pct_urban_heat_guhvi_class_5_most_vulnerable';
 const SURFACE_TEMPERATURE = 'pop_urban_heat_land_surface_temp_c';
@@ -141,13 +143,16 @@ function hundredMetreGrid({ aggregation: grid }: ProjectDraftConfig): boolean {
 
 const weekdayTimetable = ({ sources }: ProjectDraftConfig): boolean =>
 	(sources?.gtfs ?? []).every(({ params }) =>
-		(params.service_days?.length ? params.service_days : [params.time_window]).every(
-			(day) => typeof day !== 'string' || !/^(saturday|sunday)/.test(day)
-		)
+		(params.service_days?.length
+			? params.service_days
+			: windowDays(params.time_window as TimeWindow | undefined)
+		).every((day) => day !== 'saturday' && day !== 'sunday')
 	);
 
-const publishedNdvi = ({ green_space }: ProjectDraftConfig): boolean =>
-	(green_space?.ndvi_threshold ?? 0.2) === 0.2;
+/** The vegetation index from which land counts as green. */
+const greenFrom = ({ green_space }: ProjectDraftConfig) => ({
+	ndvi: formatNumber(green_space?.ndvi_threshold ?? 0.2)
+});
 
 /** The heat period for a reader: whole months by name where `months` allows it,
  *  otherwise its first and last day. */
@@ -212,7 +217,6 @@ export const TOPICS: readonly Topic[] = [
 		],
 		sources: ({ has }) => [
 			m.profile_source_osm(),
-			m.profile_source_population(),
 			has(DENSITY, CONNECTIVITY) && m.profile_source_walking()
 		]
 	},
@@ -248,23 +252,30 @@ export const TOPICS: readonly Topic[] = [
 		figures: [
 			{ slug: GREEN_SPACE, label: () => m.topic_figure_green_space() },
 			{
-				slug: 'pop_pct_access_500m_public_open_space_any_score',
+				slug: OPEN_SPACE,
 				label: () => m.topic_figure_open_space()
 			},
 			{ slug: VEGETATION, label: () => m.topic_figure_vegetation() }
 		],
-		map: ({ figures }) =>
-			figures.some((figure) => figure.slug === GREEN_SPACE)
+		map: ({ has }) =>
+			has(GREEN_SPACE)
 				? walkMap(
 						'large_public_green_space',
 						'sp_access_large_public_green_space_score',
 						m.topic_green_space_map(),
 						m.topic_green_space_alt
 					)
-				: undefined,
+				: has(OPEN_SPACE)
+					? walkMap(
+							'public_open_space_any',
+							'sp_access_public_open_space_any_score',
+							m.topic_open_space_map(),
+							m.topic_open_space_alt
+						)
+					: undefined,
 		definition: ({ has, config }) => [
-			[has(GREEN_SPACE) && publishedNdvi(config) && m.topic_measured_green_space()],
-			[has(VEGETATION) && publishedNdvi(config) && m.topic_measured_vegetation()],
+			[has(GREEN_SPACE) && m.topic_measured_green_space(greenFrom(config))],
+			[has(VEGETATION) && m.topic_measured_vegetation(greenFrom(config))],
 			[has(GREEN_SPACE, VEGETATION) ? m.topic_sources_green() : m.topic_sources_osm()]
 		],
 		sources: ({ has }) => [
@@ -315,9 +326,15 @@ export const TOPICS: readonly Topic[] = [
 				[(config.urban_heat?.method ?? 'legacy_ee') === 'legacy_ee' && m.topic_sources_heat()]
 			];
 		},
-		sources: () => [
+		// What both methods read (`HEAT_METHOD_DATASETS`), then the open one's own.
+		sources: ({ config }) => [
 			m.profile_source_sentinel(),
 			m.profile_source_landsat(),
+			m.profile_source_modis(),
+			m.profile_source_worldpop(),
+			m.profile_source_lcz(),
+			m.profile_source_shdi(),
+			config.urban_heat?.method === 'legacy_open' && m.profile_source_grdi(),
 			m.profile_source_heat_index()
 		]
 	}
@@ -362,7 +379,11 @@ export function topicViews(input: TopicInput): TopicView[] {
 					.definition(context)
 					.map((sentences) => stated(sentences).join(' '))
 					.filter(Boolean),
-				sources: stated(topic.sources(context))
+				sources: stated([
+					...topic.sources(context),
+					// Every `pop_` figure weights by residents.
+					figures.some(({ slug }) => slug.startsWith('pop_')) && m.profile_source_population()
+				])
 			}
 		];
 	});

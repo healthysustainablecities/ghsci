@@ -51,7 +51,7 @@ const refused = (code: string) => ({
 beforeEach(() => {
 	get.mockReset();
 	get.mockResolvedValue({
-		data: { distance_raster_key: 'walk', no_result_raster_key: 'none' },
+		data: { distance_raster_key: 'walk', no_result_raster_key: 'none', horizon_m: 1500 },
 		response: new Response()
 	});
 });
@@ -82,7 +82,7 @@ test('a topic: its figures, its walking map, its definition and its way into Ana
 	await expect
 		.element(screen.getByText('Walk to a stop with average service every 20 min or less'))
 		.toBeVisible();
-	await expect.element(screen.getByText('No route result')).toBeVisible();
+	await expect.element(screen.getByText('No result within the 1.5 km search')).toBeVisible();
 
 	await expect
 		.element(screen.getByRole('link', { name: 'Explore in Analysis' }))
@@ -109,7 +109,7 @@ test('a map of results: the raster it is given, classes named, no request', asyn
 	await expect.element(screen.getByText('37.7 °C')).toBeVisible();
 	for (const name of ['1', '2', '3', '4', '5'])
 		await expect.element(screen.getByText(name, { exact: true })).toBeVisible();
-	expect(screen.getByText('No route result').query()).toBeNull();
+	expect(screen.getByText(/No result within/).query()).toBeNull();
 	expect(get).not.toHaveBeenCalled();
 });
 

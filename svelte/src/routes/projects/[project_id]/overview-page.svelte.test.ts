@@ -206,6 +206,8 @@ type Published = {
 	resultSet?: () => string;
 	reasons?: string[];
 	results?: string;
+	/** The run is the project's first: it replaces no results. */
+	first?: boolean;
 	/** Whole-city figures besides the standard two. */
 	figures?: Record<string, number>;
 	heatWindow?: [string, string];
@@ -229,12 +231,19 @@ function wirePublished(overall: string, options: Published = {}) {
 				response: new Response(null, { status: 409 })
 			});
 		if (path.endsWith('/analysis/state')) {
-			const comp = (status: string) => ({ status, run_id: null, reason_codes: [] });
+			const comp = (status: string, completed_at: string | null = null) => ({
+				status,
+				run_id: null,
+				completed_at,
+				reason_codes: []
+			});
+			// As the server says it: results a run replaces are `running`, with their date.
+			const replaced = options.workflow?.() ? 'running' : (options.results ?? 'stale');
 			return ok({
 				project_id: 'p1',
 				map_layers: comp('current'),
 				indicators: comp('stale'),
-				results: comp(options.results ?? 'stale'),
+				results: comp(replaced, options.first ? null : '2026-10-11T12:00:00Z'),
 				overall_status: options.workflow && !options.workflow() ? 'current' : overall,
 				reasons: options.reasons ?? [],
 				active_run_id: null
@@ -296,7 +305,11 @@ function wirePublished(overall: string, options: Published = {}) {
 						error: { status: 409, code: 'precondition_failed' },
 						response: new Response(null, { status: 409 })
 					})
-				: ok({ distance_raster_key: view.distance, no_result_raster_key: view.none });
+				: ok({
+						distance_raster_key: view.distance,
+						no_result_raster_key: view.none,
+						horizon_m: 2000
+					});
 		return answer(path);
 	});
 }
@@ -384,7 +397,7 @@ test('results up to date: the city profile, its map and its legend', async () =>
 		'15–20',
 		'20–25',
 		'≥25',
-		'No route result',
+		'No result within the 2 km search',
 		'Study area'
 	])
 		await expect.element(screen.getByText(text, { exact: true }).first()).toBeInTheDocument();
@@ -703,6 +716,56 @@ test('a page opened during such a run holds the place of the results until it en
 	await expect.element(screen.getByText('64.9%').first()).toBeInTheDocument();
 	page.stop();
 	expect(page.seen.some((text) => text.includes('Edit region'))).toBe(false);
+});
+
+test('a first run is told on the project card: it has no results to bring back', async () => {
+	wirePublished('running', {
+		locked: () => true,
+		first: true,
+		workflow: () => runIn('indicator_computation')
+	});
+	const page = watchText();
+	const screen = await render(Harness, { client: strictClient() });
+
+	await expect.element(screen.getByRole('link', { name: 'Edit region' })).toBeInTheDocument();
+	await expect.element(screen.getByRole('link', { name: /follow progress/i })).toBeInTheDocument();
+	page.stop();
+	expect(page.seen.some((text) => text.includes('results come back here'))).toBe(false);
+	expect(document.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0);
+	expectOneWayForward();
+});
+
+test('a map is asked for again on each visit, and stands through a run that refuses it', async () => {
+	let phase: string | null = null;
+	wirePublished('running', { locked: () => phase !== null, workflow: () => phase && runIn(phase) });
+	const client = strictClient();
+	const drawn = ['data-value-raster', '/api/v1/projects/p1/rasters/walk.json'] as const;
+	let screen = await render(Harness, { client });
+	await expect.element(screen.getByTestId('profile-map').first()).toHaveAttribute(...drawn);
+	await screen.unmount();
+
+	// The server may have dropped the raster since: nothing is drawn before it answers.
+	const views = asked('/view');
+	const answer = get.getMockImplementation()!;
+	let release!: () => void;
+	const held = new Promise<void>((resolve) => (release = resolve));
+	get.mockImplementation(async (path: string) => {
+		if (path.endsWith('/view')) await held;
+		return answer(path);
+	});
+	screen = await render(Harness, { client });
+	await expect.poll(() => asked('/view')).toBeGreaterThan(views);
+	await expect.element(screen.getByText('64.9%').first()).toBeInTheDocument();
+	expect(mapSources()).toEqual([]);
+	release();
+	await expect.element(screen.getByTestId('profile-map').first()).toHaveAttribute(...drawn);
+	await screen.unmount();
+
+	phase = 'indicator_computation';
+	const refused = asked('/view');
+	screen = await render(Harness, { client });
+	await expect.poll(() => asked('/view')).toBeGreaterThan(refused);
+	await expect.element(screen.getByTestId('profile-map').first()).toHaveAttribute(...drawn);
 });
 
 test('a summary refused by a run is read again when the run lets go', async () => {

@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import type { ProjectMetric } from '#lib/api/metrics.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
-import { HEAT_BREAKS, HEAT_RAMP, MINUTE_RAMP, WALK_BREAKS, WALK_RAMP } from './profile.js';
+import { HEAT_BREAKS, HEAT_RAMP, MAP_INK, MINUTE_RAMP, WALK_BREAKS, WALK_RAMP } from './profile.js';
 import { heatPeriod, sourcesLine, topicViews } from './topics.js';
 
 const DENSITY = 'pop_pct_nh_population_density_meets_threshold';
@@ -129,9 +129,17 @@ test('without heat or greenness results nothing of them is left', () => {
 
 	const plain = views({ slugs: [OPEN_SPACE] });
 	expect(ids(plain)).toEqual(['green']);
-	expect(mapOf(plain, 'green')).toBeNull();
+	// The walk to any public open space stands in for the one to a large green space.
+	const map = mapOf(plain, 'green')!;
+	expect(map.source).toEqual({ access: 'public_open_space_any' });
+	expect(map.title).toBe('Walk to any public open space');
+	expect(map.alt('Parma')).toMatch(/public open space of any kind/);
+	expect(plain[0].metric).toBe('sp_access_public_open_space_any_score');
+	expect(mapOf(views({ slugs: [COVER] }), 'green')).toBeNull();
 	expect(definitionOf(plain, 'green')).toBe('Sources: OpenStreetMap.');
-	expect(sourcesLine(plain)).toBe('© OpenStreetMap contributors (ODbL)');
+	expect(sourcesLine(plain)).toBe(
+		'© OpenStreetMap contributors (ODbL) · population raster estimate'
+	);
 });
 
 test('a metric hidden or off takes its row, its map and its topic', () => {
@@ -210,8 +218,8 @@ test('a sentence that states a setting goes when the project sets it otherwise',
 	expect(panel('transport', feed({ service_days: ['monday', 'sunday'] }))).not.toMatch(/weekday/);
 	expect(panel('transport', feed({ time_window: 'weekday_am_peak' }))).toMatch(/weekday/);
 
-	expect(panel('green', { green_space: { ndvi_threshold: 0.3 } })).toBe(
-		'Sources: OpenStreetMap; Copernicus Sentinel-2.'
+	expect(panel('green', { green_space: { ndvi_threshold: 0.35 } })).toBe(
+		'Large green space: public open space of 1 ha+ with vegetation index 0.35+. Vegetation cover: share of valid Sentinel-2 pixels with annual mean vegetation index 0.35+. Sources: OpenStreetMap; Copernicus Sentinel-2.'
 	);
 	expect(panel('heat', { urban_heat: { method: 'legacy_open' } })).not.toMatch(/Earth Engine/);
 
@@ -222,6 +230,29 @@ test('a sentence that states a setting goes when the project sets it otherwise',
 			'walkability'
 		)
 	).toBeNull();
+});
+
+test('the footer credits the residents and the data of the heat method', () => {
+	const credits = (slugs: string[], config: Partial<ProjectDraftConfig> = {}) =>
+		sourcesLine(views({ slugs, config })).split(' · ');
+	const population = 'population raster estimate';
+	for (const slug of [ANY_STOP, OPEN_SPACE, HEAT, SURFACE])
+		expect(credits([slug])).toContain(population);
+	expect(credits([COVER])).not.toContain(population);
+	expect(credits(ALL).filter((credit) => credit === population)).toHaveLength(1);
+
+	const heat = [
+		'MODIS (NASA LP DAAC)',
+		'WorldPop age structure (CC BY 4.0)',
+		'Global LCZ map (Demuzere et al., 2022, CC BY 4.0)',
+		'Subnational Human Development Index (Global Data Lab)'
+	];
+	const grdi = 'GRDI v1 (CIESIN, NASA SEDAC, CC BY 4.0)';
+	expect(credits([HEAT])).toEqual(expect.arrayContaining(heat));
+	expect(credits([HEAT])).not.toContain(grdi);
+	expect(credits([HEAT], { urban_heat: { method: 'legacy_open' } })).toEqual(
+		expect.arrayContaining([...heat, grdi])
+	);
 });
 
 // Machado et al. (2009), full severity, on linear RGB.
@@ -262,19 +293,32 @@ function seen(hex: string, matrix: number[]): number[] {
 	];
 }
 
+const apart = (a: string, b: string, matrix: number[]) => {
+	const [x, y] = [seen(a, matrix), seen(b, matrix)];
+	return Math.hypot(...x.map((value, i) => value - y[i]));
+};
+
+test('the grey of no result stays apart from every band and shows on its basemap', () => {
+	for (const matrix of Object.values(VISION))
+		for (const [grey, basemap] of [
+			[MAP_INK.light.noResult, '#f2f3f0'],
+			[MAP_INK.dark.noResult, '#0e0e0e']
+		]) {
+			for (const band of MINUTE_RAMP) expect(apart(grey, band, matrix)).toBeGreaterThan(0.07);
+			expect(apart(grey, basemap, matrix)).toBeGreaterThan(0.23);
+		}
+});
+
 test('classes stay apart from each other and from both basemaps, colour-blind or not', () => {
 	expect(WALK_RAMP).toHaveLength(WALK_BREAKS.length + 1);
 	expect(HEAT_RAMP).toHaveLength(HEAT_BREAKS.length + 1);
 	for (const ramp of [MINUTE_RAMP, WALK_RAMP, HEAT_RAMP])
 		for (const matrix of Object.values(VISION)) {
-			const apart = (a: string, b: string) => {
-				const [x, y] = [seen(a, matrix), seen(b, matrix)];
-				return Math.hypot(...x.map((value, i) => value - y[i]));
-			};
 			ramp.forEach((colour, i) => {
-				for (const other of ramp.slice(i + 1)) expect(apart(colour, other)).toBeGreaterThan(0.07);
+				for (const other of ramp.slice(i + 1))
+					expect(apart(colour, other, matrix)).toBeGreaterThan(0.07);
 				for (const basemap of ['#f2f3f0', '#0e0e0e'])
-					expect(apart(colour, basemap)).toBeGreaterThan(0.07);
+					expect(apart(colour, basemap, matrix)).toBeGreaterThan(0.07);
 			});
 		}
 });

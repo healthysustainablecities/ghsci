@@ -52,7 +52,7 @@ export function bandProblem(start: string, end: string): 'time' | 'order' | null
 
 /** The weekdays a window measures when no `service_days` are set: a TCQSM
  *  bucket's own day, Monday to Friday otherwise (`time_window_to_days`). */
-export function windowDays(window: TimeWindow): readonly string[] {
+export function windowDays(window: TimeWindow | undefined): readonly string[] {
 	if (window === 'saturday_daytime') return ['saturday'];
 	if (window === 'sunday_daytime') return ['sunday'];
 	return ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'];

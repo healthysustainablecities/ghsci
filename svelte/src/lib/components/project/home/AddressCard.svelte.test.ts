@@ -24,6 +24,8 @@ test('says how far the address is from each place, in metres and minutes', async
 		.toBeVisible();
 	await expect.element(screen.getByText('Nearest street point 14 m away')).toBeVisible();
 	expect(texts('[data-testid="longest-walk"]')).toEqual(['3 min · longest walk to a daily need']);
+	const describedBy = document.querySelector('h2')!.getAttribute('aria-describedby')!;
+	expect(document.getElementById(describedBy)?.textContent).toContain('longest walk');
 	expect(texts('h3')).toEqual(['Daily needs', 'Also nearby']);
 	const [daily, nearby] = [...document.querySelectorAll('ul')].map((list) =>
 		[...list.querySelectorAll('li')].map((row) => row.textContent!.replace(/\s+/g, ' ').trim())
@@ -39,16 +41,20 @@ test('says how far the address is from each place, in metres and minutes', async
 		'Large green space 889 m · 11 min'
 	]);
 	await expect
-		.element(screen.getByText('Along streets, at 4.8 km/h. Address not stored.'))
+		.element(
+			screen.getByText(
+				'Along streets, at 4.8 km/h. Address looked up with OpenStreetMap, not stored.'
+			)
+		)
 		.toBeVisible();
 });
 
 test('bars run to 1.2 km in the map’s band colours, marked at 500 m', async () => {
 	await mount({
 		rows: [
-			{ key: 'convenience', distance_m: 399 },
-			{ key: 'fresh_food_market', distance_m: 400 },
-			{ key: 'pt_any', distance_m: 2400 }
+			{ key: 'convenience', distance_m: 399, horizon_m: 2000 },
+			{ key: 'fresh_food_market', distance_m: 400, horizon_m: 2000 },
+			{ key: 'pt_any', distance_m: 2400, horizon_m: 2000 }
 		]
 	});
 	const [food, store, stop] = bars();
@@ -64,20 +70,22 @@ test('bars run to 1.2 km in the map’s band colours, marked at 500 m', async ()
 	for (const bar of bars()) expect(bar.getAttribute('aria-hidden')).toBe('true');
 });
 
-test('a place with no route says so, and no longest walk is claimed', async () => {
+test('a place the search did not reach says so, and no longest walk is claimed', async () => {
 	await mount({
 		rows: [
-			{ key: 'fresh_food_market', distance_m: null },
-			{ key: 'convenience', distance_m: 184 }
+			{ key: 'fresh_food_market', distance_m: null, horizon_m: 1500 },
+			{ key: 'convenience', distance_m: 184, horizon_m: 2000 }
 		],
 		longest_daily_m: null
 	});
 	expect(texts('li')).toEqual([
-		'Fresh food market No route result',
+		'Fresh food market No result within the 1.5 km search',
 		'Convenience store 184 m · 2 min'
 	]);
 	expect(bars()).toHaveLength(1);
 	expect(texts('[data-testid="longest-walk"]')).toEqual([]);
+	// The title is described by the longest walk, so by nothing here.
+	expect(document.querySelector('h2')!.hasAttribute('aria-describedby')).toBe(false);
 	// Nothing nearby was computed: no empty group.
 	expect(texts('h3')).toEqual(['Daily needs']);
 });
@@ -97,6 +105,10 @@ for (const [status, message, label] of [
 		});
 		await expect.element(screen.getByText(message)).toBeVisible();
 		if (label) await expect.element(screen.getByRole('heading', { name: label })).toBeVisible();
+		const describedBy = document.querySelector('h2')!.getAttribute('aria-describedby');
+		expect(describedBy && document.getElementById(describedBy)?.textContent).toBe(
+			label ? message : null
+		);
 		expect(texts('li, h3')).toEqual([]);
 		expect(screen.getByText(/Nearest street point/).query()).toBeNull();
 		expect(screen.getByText(/Along streets/).query()).toBeNull();

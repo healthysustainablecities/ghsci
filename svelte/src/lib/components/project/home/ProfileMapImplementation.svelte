@@ -71,7 +71,7 @@
 	reveal
 	interactive={false}
 	compactAttribution={false}
-	class="absolute inset-0"
+	class="[&_.maplibregl-ctrl-attrib]:bg-card/80! [&_.maplibregl-ctrl-attrib_a]:text-card-foreground! [&_.maplibregl-ctrl-attrib]:text-card-foreground absolute inset-0"
 >
 	<GeoJSONSource id="profile-region" data={outline}>
 		<LineLayer id={OUTLINE} paint={{ 'line-color': ink.outline, 'line-width': 1.5 }} />

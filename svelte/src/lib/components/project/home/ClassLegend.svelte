@@ -3,21 +3,21 @@
 	// marks the map carries besides them.
 	import * as m from '#lib/paraglide/messages.js';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
-	import { MAP_INK } from './profile.js';
+	import { MAP_INK, noResult } from './profile.js';
 
 	let {
 		title,
 		subtitle,
 		bands,
 		ramp,
-		noRoute = false
+		horizon = null
 	}: {
 		title: string;
 		subtitle: string;
 		bands: string[];
 		ramp: string[];
-		/** The map draws the squares with no route result. */
-		noRoute?: boolean;
+		/** The map draws the squares with no result, whose search went this far (metres). */
+		horizon?: number | null;
 	} = $props();
 	const ink = $derived(MAP_INK[themeStore.resolved]);
 </script>
@@ -33,10 +33,10 @@
 	{/each}
 </ul>
 <ul class="mt-1.5 flex flex-wrap gap-x-4 text-xs">
-	{#if noRoute}
+	{#if horizon !== null}
 		<li class="flex items-center gap-1.5">
 			<span class="size-3 rounded-xs" style:background-color={ink.noResult}></span>
-			{m.profile_no_route()}
+			{noResult(horizon)}
 		</li>
 	{/if}
 	<li class="flex items-center gap-1.5">

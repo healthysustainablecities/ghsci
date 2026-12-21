@@ -5,7 +5,7 @@ import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { unwrap } from '#lib/api/submit.js';
+import { statusOf, unwrap } from '#lib/api/submit.js';
 import type { components, operations } from '#lib/api/schema.js';
 
 export type AccessView = components['schemas']['AccessViewResponse'];
@@ -48,6 +48,8 @@ export function accessViewQuery(
 			queryKey: queryKeys.accessView(id, destination ?? '', results ?? ''),
 			enabled: browser && !!id && !!destination && !!results,
 			staleTime: Infinity,
+			// The server keeps the newest rasters only; asking again writes a dropped one.
+			refetchOnMount: 'always' as const,
 			queryFn: async ({ signal }) => {
 				const result = await getAccessView(id, destination!, {}, signal);
 				if ((result.error as { code?: string } | undefined)?.code === 'precondition_failed')
@@ -56,4 +58,29 @@ export function accessViewQuery(
 			}
 		};
 	});
+}
+
+/** The walking map of `view`: its rasters' addresses, null for none, how far its search
+ *  went, and where it stands: still to be read, kept from readers by a run
+ *  (`unsettled`: there may be one), or known. */
+export function walkingMap(
+	projectId: string,
+	view: ReturnType<typeof accessViewQuery>,
+	unsettled: boolean
+) {
+	const { data } = view;
+	const url = (key: string | null | undefined) =>
+		key ? `/api/v1/projects/${projectId}/rasters/${key}.json` : null;
+	return {
+		url: url(data?.distance_raster_key),
+		none: url(data?.no_result_raster_key),
+		horizon: data?.horizon_m ?? null,
+		state:
+			// Keys read before this mount wait for the server to say they stand.
+			view.isPending || (view.isFetching && !view.isFetchedAfterMount)
+				? 'pending'
+				: unsettled && data === undefined && statusOf(view.error) === 409
+					? 'busy'
+					: 'ready'
+	} as const;
 }
