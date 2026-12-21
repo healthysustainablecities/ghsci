@@ -53,6 +53,7 @@ from ghsci.api.project_db import (
 from ghsci.distributions import class_totals, painted, percentile_sample
 from ghsci.indicators.methodology import recorded_methodology
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
+from ghsci.settings.project_config import ProjectConfig
 from ghsci.spatial.layer_registry import LAYER_REGISTRY
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.grid_layers import result_set_values
@@ -565,6 +566,7 @@ async def export_legacy_layer(
       the problem's ``detail``.
     """
     from ghsci.analytics.snapshots import (
+        GenerationSnapshot,
         SnapshotNotFoundError,
         open_generation_snapshot,
     )
@@ -580,45 +582,52 @@ async def export_legacy_layer(
 
     ensure_project_readable(request, project_id)
     pid = ProjectId(project_id)
-    plane = get_control_plane(request)
-    project = plane.project_config.get_project(pid)  # 404
-    if layer not in LEGACY_COLUMNS:
-        raise NotFoundError("unknown legacy layer", context={"layer": layer})
-    published = published_snapshot(plane, pid)
-    try:
-        if published is None:
-            raise SnapshotNotFoundError("the project has no published analysis yet")
-        snapshot = open_generation_snapshot(
-            resolve_paths(request, pid).artifact_root, published[0].output.phase_run_id
-        )
-    except SnapshotNotFoundError as exc:
-        raise PreconditionFailedError(
-            f"no published snapshot to export: {exc}",
-            context={"project_id": str(project_id)},
-        ) from exc
-    config = project_config_from_stored_json(published[1].config_json)
-    if layer == "indicators_sample_points":
-        reason = per_point_unavailable(snapshot)
-        if reason is not None:
+
+    def _published() -> tuple[str, ProjectConfig, GenerationSnapshot, str]:
+        plane = get_control_plane(request)
+        project = plane.project_config.get_project(pid)  # 404
+        if layer not in LEGACY_COLUMNS:
+            raise NotFoundError("unknown legacy layer", context={"layer": layer})
+        published = published_snapshot(plane, pid)
+        try:
+            if published is None:
+                raise SnapshotNotFoundError("the project has no published analysis yet")
+            snapshot = open_generation_snapshot(
+                resolve_paths(request, pid).artifact_root,
+                published[0].output.phase_run_id,
+            )
+        except SnapshotNotFoundError as exc:
             raise PreconditionFailedError(
-                f"no per-point results: {reason}",
+                f"no published snapshot to export: {exc}",
+                context={"project_id": str(project_id)},
+            ) from exc
+        config = project_config_from_stored_json(published[1].config_json)
+        if layer == "indicators_sample_points":
+            reason = per_point_unavailable(snapshot)
+            if reason is not None:
+                raise PreconditionFailedError(
+                    f"no per-point results: {reason}",
+                    context={"project_id": str(project_id)},
+                )
+        mode = config.street_network.profile
+        missing = missing_slugs(snapshot, layer, mode)
+        if missing:
+            raise PreconditionFailedError(
+                f"the published snapshot lacks {', '.join(missing)}, which this table "
+                "needs; run the analysis",
+                context={"project_id": str(project_id), "indicator_slugs": missing},
+            )
+        set_id = layer_result_set(snapshot, layer, mode)
+        if set_id is None:
+            raise PreconditionFailedError(
+                "the published snapshot holds none of this table's results; "
+                "run the analysis",
                 context={"project_id": str(project_id)},
             )
+        return project.name, config, snapshot, set_id
+
+    project_name, config, snapshot, set_id = await run_in_threadpool(_published)
     mode = config.street_network.profile
-    missing = await run_in_threadpool(missing_slugs, snapshot, layer, mode)
-    if missing:
-        raise PreconditionFailedError(
-            f"the published snapshot lacks {', '.join(missing)}, which this table "
-            "needs; run the analysis",
-            context={"project_id": str(project_id), "indicator_slugs": missing},
-        )
-    set_id = await run_in_threadpool(layer_result_set, snapshot, layer, mode)
-    if set_id is None:
-        raise PreconditionFailedError(
-            "the published snapshot holds none of this table's results; "
-            "run the analysis",
-            context={"project_id": str(project_id)},
-        )
 
     def _identity() -> dict[str, Any]:
         project_backend = open_project_backend_or_404(request, project_id)
@@ -642,7 +651,7 @@ async def export_legacy_layer(
             layer,
             fmt=fmt,
             output_path=path,
-            study_region=project.name,
+            study_region=project_name,
             country_code=config.country.code if config.country else None,
             network_mode=mode,
             round_distances=identity["methodology"].get("version") == "legacy_v4_16",

@@ -19,9 +19,9 @@ from fastapi import APIRouter, Request, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
-from ghsci.api.dependencies import get_control_plane, get_db_gate, get_geocoder
+from ghsci.api.attribution import published_generation
+from ghsci.api.dependencies import get_db_gate, get_geocoder
 from ghsci.api.errors import GeocoderUnavailableError
-from ghsci.api.map_generation import published_snapshot
 from ghsci.api.openapi import problem_responses
 from ghsci.api.project_db import ensure_project_readable, open_project_backend_or_404
 from ghsci.api.routes.access import _per_point_file
@@ -34,7 +34,6 @@ from ghsci.indicators.access_views import (
 from ghsci.indicators.builtins.destinations import distance_slug
 from ghsci.launch.run_launcher import resolve_paths
 from ghsci.loaders.builtins.region import analysis_region
-from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.storage.errors import PreconditionFailedError
 from ghsci.storage.ids import ProjectId
 
@@ -123,33 +122,33 @@ async def lookup_address(
     import shapely
 
     ensure_project_readable(request, project_id)
-    built = published_snapshot(get_control_plane(request), project_id)
-    if built is None:
-        raise PreconditionFailedError(
-            "the project has no published analysis yet",
-            context={"project_id": str(project_id)},
-        )
-    network_mode = project_config_from_stored_json(
-        built[1].config_json
-    ).street_network.profile
-    generation = built[0].output.phase_run_id
 
-    def _read() -> tuple[Any, dict[str, Any]]:
+    def _read() -> tuple[Any, dict[str, Any], str]:
+        built = published_generation(request, project_id)
+        if built is None:
+            raise PreconditionFailedError(
+                "the project has no published analysis yet",
+                context={"project_id": str(project_id)},
+            )
+        generation, config = built
         backend = open_project_backend_or_404(request, project_id)
         rows = backend.feature.list_current_features(feature_type_slug="region")
         region = analysis_region(rows)
         sets = backend.indicator_result.current_succeeded_sets_by_slug(
-            network_mode=network_mode
+            network_mode=config.street_network.profile
         )
         wanted = {slug for key in _KEYS for slug in _slugs(key)}
         return (
             shapely.from_wkb(region.geometry_wkb_hex) if region else None,
             {slug: sets[slug] for slug in wanted if slug in sets},
+            generation,
         )
 
     # Only the region and the result-set ids come from the project database; the
     # gate is released before the geocoder and the parquet are touched.
-    region, sets = await get_db_gate(request).run(_read, label="address:lookup")
+    region, sets, generation = await get_db_gate(request).run(
+        _read, label="address:lookup"
+    )
     if region is None or not sets:
         raise PreconditionFailedError(
             "no published distances: run the analysis",
