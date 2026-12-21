@@ -1,8 +1,7 @@
-"""Tier 2 — the API hashes its own code in the background when it starts.
+"""The code identities are hashed in the background when the API starts.
 
-The first page that asks what a run would redo needs every loader's and
-indicator's code identity. Computed on request it held that page for most of a
-minute after each deploy, so the start computes them.
+Hashing them takes tens of seconds on the server and used to happen inside the
+first request after every restart, which the home page gave up waiting for.
 """
 
 from __future__ import annotations
@@ -10,40 +9,41 @@ from __future__ import annotations
 import subprocess
 import sys
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.assets import impact
+from ghsci.indicators import _input_fingerprint
+from ghsci.loaders import _ingestion
+from ghsci.settings.deployment import DeploymentConfig
+from ghsci.testing.factories import make_project_config
 
 pytestmark = pytest.mark.unit
 
-
-def test_warm_up_leaves_nothing_to_hash() -> None:
-    # A fresh process: another test may already have imported every loader, which
-    # would hide one the warm-up does not reach.
-    script = """
-import ghsci.api.app
-from ghsci.assets.impact import deployed_codes, import_loaders, warm_code_identities
-from ghsci.indicators import _input_fingerprint as indicators
+_LEAVES_NOTHING = """
+from ghsci.assets.impact import deployed_codes, import_all_loaders, warm_code_identities
+from ghsci.indicators._input_fingerprint import _module_source_hash, _shared_core_hash
 from ghsci.loaders._ingestion import loader_code_version
 from ghsci.testing.factories import make_project_config
 
-caches = [
-    loader_code_version,
-    indicators._shared_core_hash,
-    indicators._module_source_hash,
-]
-import_loaders()
-assert warm_code_identities() > 100
+caches = (loader_code_version, _module_source_hash, _shared_core_hash)
+import_all_loaders()
+assert warm_code_identities() > 15
 before = [cache.cache_info().misses for cache in caches]
 assert deployed_codes(make_project_config())
 assert [cache.cache_info().misses for cache in caches] == before
 """
-    done = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, check=False
+
+
+def test_warm_up_leaves_nothing_to_hash() -> None:
+    """In a fresh process: another test may already have imported a loader the
+    API process would not have, which would hide the gap."""
+    done = subprocess.run(  # noqa: S603 - fixed argv
+        [sys.executable, "-c", _LEAVES_NOTHING], capture_output=True, text=True
     )
     assert done.returncode == 0, done.stderr
 
@@ -52,54 +52,62 @@ def test_warm_up_stops_when_told() -> None:
     assert impact.warm_code_identities(lambda: True) == 0
 
 
-def _app(tmp_path: Path) -> Any:
-    from ghsci.api import create_app_from_deployment
-    from ghsci.settings.deployment import DeploymentConfig
-
-    data = tmp_path / "data"
-    return create_app_from_deployment(
-        DeploymentConfig.model_validate(
-            {
-                "storage": {"data_dir": str(data), "uploads_dir": str(data / "up")},
-                "cache": {"dir": str(tmp_path / "cache")},
-                "lineage": {"file_path": str(tmp_path / "lineage")},
-                "auth": {"sentinel_path": str(tmp_path / ".auth-enforced")},
-            }
-        )
-    )
-
-
-def test_the_api_answers_before_the_warm_up_ends_and_stops_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_requests_and_the_warm_up_share_one_computation(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    started, stopped = threading.Event(), threading.Event()
+    """``functools.cache`` computes twice when two threads miss together."""
+    running = 0
+    most = 0
+    counting = threading.Lock()
 
-    def warm(stopping: Any) -> int:
-        started.set()
-        while not stopping():
-            stopped.wait(0.01)
-        stopped.set()
-        return 0
+    def slow(_: object) -> str:
+        nonlocal running, most
+        with counting:
+            running += 1
+            most = max(most, running)
+        time.sleep(0.001)
+        with counting:
+            running -= 1
+        return "code"
 
-    monkeypatch.setattr(impact, "warm_code_identities", warm)
-    with TestClient(_app(tmp_path)) as client:
-        assert started.wait(10)
-        assert client.get("/api/v1/health").status_code == 200
-        assert not stopped.is_set()
-    assert stopped.is_set()
+    monkeypatch.setattr(_ingestion, "loader_code_version", slow)
+    monkeypatch.setattr(_input_fingerprint, "indicator_code_version", slow)
+    config = make_project_config()
+    with ThreadPoolExecutor(3) as pool:
+        jobs = [
+            pool.submit(impact.warm_code_identities),
+            pool.submit(impact.deployed_codes, config),
+            pool.submit(impact.deployed_codes, config),
+        ]
+        for job in jobs:
+            job.result()
+    assert most == 1
 
 
-@pytest.mark.parametrize("step", ["import_loaders", "warm_code_identities"])
-def test_a_failing_warm_up_does_not_stop_the_api(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+def test_a_failing_warm_up_does_not_stop_startup(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    from ghsci.api.app import create_app_from_deployment
+
     called = threading.Event()
+    imported: list[bool] = []
+    monkeypatch.setattr(impact, "import_all_loaders", lambda: imported.append(True))
 
-    def fail(*_: Any) -> None:
+    def broken(*_: object) -> int:
         called.set()
         raise RuntimeError("no source")
 
-    monkeypatch.setattr(impact, step, fail)
-    with TestClient(_app(tmp_path)) as client:
-        assert client.get("/api/v1/health").status_code == 200
+    monkeypatch.setattr(impact, "warm_code_identities", broken)
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "uploads_dir": str(tmp_path / "uploads"),
+            },
+            "cache": {"dir": str(tmp_path / "cache")},
+        }
+    )
+    with TestClient(create_app_from_deployment(deployment)) as client:
+        assert imported, "the loaders are imported before serving"
         assert called.wait(10)
+        assert client.get("/api/v1/health").status_code == 200

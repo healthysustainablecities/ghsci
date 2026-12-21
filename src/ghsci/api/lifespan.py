@@ -32,11 +32,11 @@ from ghsci.storage.sqlite.auth_store import AuthStore
 # a function-local ``import logging`` shadows a closure's name.
 _auth_log = logging.getLogger("ghsci.auth")
 _cache_log = logging.getLogger("ghsci.cache")
-_code_log = logging.getLogger("ghsci.assets.impact")
 _deletion_log = logging.getLogger("ghsci.deletion")
 _link_keys_log = logging.getLogger("ghsci.gtfs.link_keys")
 _recovery_log = logging.getLogger("ghsci.workflow.recovery")
 _thumbnail_log = logging.getLogger("ghsci.api.region_thumbnails")
+_code_log = logging.getLogger("ghsci.api.code_identities")
 _fingerprint_log = logging.getLogger("ghsci.api.fingerprint_backfill")
 
 #: How often each loop wakes to check for a stop, and the period of cache
@@ -212,11 +212,13 @@ def build_lifespan(
                 tasks.create_task(
                     _fill_region_thumbnails(app, backend), name="region-thumbnails"
                 )
+                # Otherwise the first person to open an out-of-date project after
+                # a restart waits for it.
                 tasks.create_task(
                     _fail_open(
                         _code_log,
-                        "hashing the deployed code failed; the first request "
-                        "that needs it will",
+                        "hashing the code identities failed; the first request "
+                        "that needs them hashes them",
                         impact.warm_code_identities,
                         stop.is_set,
                     ),
@@ -250,6 +252,12 @@ async def _converge_at_startup(
     app: FastAPI, *, backend: GlobalBackend, auth_store: AuthStore | None
 ) -> None:
     """Bring stored state to its current shape before the first request."""
+
+    # Before serving, because first imports on two threads at once can deadlock
+    # (``ghsci.orchestration.preload``) and a request imports loaders too.
+    await _fail_open(
+        _code_log, "importing the loaders failed", impact.import_all_loaders
+    )
 
     # Every TOTP secret bound to its user before the first request (plan
     # SEC-8): ciphertexts sealed before binding are re-sealed, and from then
@@ -310,15 +318,6 @@ async def _converge_at_startup(
             "out of their configuration",
             moved,
         )
-
-    # Every loader imported before the first request: the code hashing started
-    # beside the requests needs them, and first imports on two threads at once
-    # can deadlock (``orchestration/preload.py``).
-    await _fail_open(
-        _code_log,
-        "importing the loaders failed; the ones a request needs are imported by it",
-        impact.import_loaders,
-    )
 
     # Publications stamped before the phase fingerprints followed node
     # identities get the new encoding of the same build, so a project that was
