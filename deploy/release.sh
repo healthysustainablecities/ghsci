@@ -181,6 +181,9 @@ say "7/11 probing DuckDB geometry storage from the INSTALLED wheel"
 say "8/11 building the frontend"
 # Built with the host's Node; no version is pinned. The versions go into the
 # manifest, so a byte difference between two releases can be traced to them.
+# npm keeps compiled code in /tmp/node-compile-cache, which the API can write (it runs
+# as this user) and which nothing empties: planted code there would run in the build.
+export NODE_DISABLE_COMPILE_CACHE=1
 NODE_VERSION="$(node --version)"
 NPM_VERSION="$(npm --version)"
 cp -a "$R/source/svelte" "$R/web"

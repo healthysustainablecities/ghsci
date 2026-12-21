@@ -265,6 +265,16 @@ def test_the_city_summary_says_the_share_is_per_person(city: City) -> None:
     assert notes[access_share_slug(SHORT)] == BASIS_NOTES["per_person"]
 
 
+def test_the_city_summary_says_which_walk_a_share_was_scored_with(city: City) -> None:
+    body = city.client.get(f"/api/v1/projects/{city.project_id}/city-summary").json()
+    walks = {f["slug"]: f["walk"] for f in body["figures"]}
+    assert walks[access_share_slug("pt_any")] == {
+        "distances_m": [500],
+        "gradual": False,
+    }
+    assert not any(walk for slug, walk in walks.items() if "access" not in slug)
+
+
 # --- A small city seeded at the repositories: states a run does not reach. ---
 
 

@@ -10,8 +10,7 @@ whether to run it. It is **not** a project row (21_MULTI_USER.md §6.4):
   computed, never seeded, so there is no backfill and no migration.
 
 The built-in example is *also* a project row, by a separate mechanism:
-``ghsci.api.builtin_examples`` seeds an unowned fixture from the same factory
-and gives every new account its own copy.
+``ghsci.api.builtin_examples`` seeds an unowned fixture from the same factory.
 
 Anonymous visitors may read a template and its static preview. Running one
 requires authentication and **instantiates a new private project** — the two
@@ -192,11 +191,7 @@ LAS_PALMAS = ProjectTemplate(
     # (ADR 0021). Same bump rule.
     version="8",
     name="Las Palmas de Gran Canaria",
-    description=(
-        "A complete worked example — published boundary, population raster and "
-        "transit feed, all bundled; the street map is the latest OpenStreetMap "
-        "extract, fetched when the data are prepared."
-    ),
+    description="A finished setup, ready to run. Good for a first try.",
     config=las_palmas_template(),
     estimated_runtime_minutes=45,
     estimated_storage_gb=3.0,

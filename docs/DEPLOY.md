@@ -257,8 +257,9 @@ registry, so a new administrative route outside them fails the build.
   `/etc/fstab` should mount vdb by `UUID=`, not `/dev/vdb`: device names can move
   when volumes are attached or reordered in OpenStack, and storage depends on it.
 
-- **Leave `GHSCI_EXECUTOR__INDICATOR_WORKERS` alone.** On a 16 vCPU box it looks
-  like free throughput and it is not. Swept on Las Palmas, one full forced
+- **On DuckDB, leave `GHSCI_EXECUTOR__INDICATOR_WORKERS` alone** (on Postgres, set it
+  to 4: [Server edition](#server-edition-postgrespostgis-storage)). On a 16 vCPU box more
+  looks like free throughput and it is not. Swept on Las Palmas, one full forced
   recompute per point, `data_preparation` carried as a control:
 
   | workers | indicator phase | `db_wait` | `db_exec` | wait:exec | accum. kernel |
@@ -309,7 +310,7 @@ Committed artifacts under [`deploy/`](../deploy/) turn the above into a specific
   asset permissions, TLS, a half-applied switch) is one that restarting uvicorn
   cannot repair, and a restart loop would turn a broken page into a broken API.
 - `deploy/nginx/ghsci-app.conf` — the app's nginx config (assets off disk, the
-  rest to uvicorn, SSE-safe, `client_max_body_size 1024m`), included from the
+  rest to uvicorn, SSE-safe, bodies up to 10m and uploads up to 1025m), included from the
   certbot-managed vhost and installed by `switch.sh`.
 - `deploy/.env.production.example` — host `.env` template.
 - `deploy/release.sh`, `deploy/switch.sh`, `deploy/deploy.sh`, `deploy/systemd/ghsci-deploy.{service,timer}`
@@ -690,6 +691,16 @@ anything stops. A rejected config is put back immediately and the deploy fails
 with the old release still serving. A config that passes is reloaded only after
 the new release has passed every check. `/opt/ghsci/deploy` is refreshed only
 after a successful switch, because root's watchdog runs those files.
+
+The box keeps the newest three releases (about 1.9 GB each) and never deletes the live
+one or the one `--rollback` goes to. To keep fewer, set `GHSCI_KEEP_RELEASES` in a
+drop-in, which deploys leave alone; hpc4ai keeps two:
+
+```ini
+# /etc/systemd/system/ghsci-deploy.service.d/keep-releases.conf
+[Service]
+Environment=GHSCI_KEEP_RELEASES=2
+```
 
 **Manual**, to go back to the previous release on purpose:
 
@@ -1434,8 +1445,8 @@ sudo systemctl enable --now ghsci-auth-backup.timer ghsci-deploy.timer ghsci-wat
 ```
 
 Then verify from a browser, signed in as a second, non-admin account: it sees
-only its own copy of the built-in Las Palmas example (every account is created
-with one), and a direct URL to somebody else's project returns **404**, not
+no projects, only the form for a first one with the Las Palmas example beside it,
+and a direct URL to somebody else's project returns **404**, not
 403 — the API never confirms that a project it will not show you exists.
 
 ### What activation refuses, and why

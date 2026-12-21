@@ -10166,6 +10166,16 @@
               }
             ],
             "title": "Basis Note"
+          },
+          "walk": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WalkRule"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -17549,6 +17559,28 @@
         ],
         "title": "UserUsage",
         "description": "What one account is HOLDING. Not a quota: there is no limit anywhere in\nthis model, and nothing refuses anything on the strength of it.\n\n``None`` means NOT MEASURED / NOT AVAILABLE, never zero \u2014 no field defaults\nto 0, so a construction path that omits one cannot claim the account owns\nnothing."
+      },
+      "WalkRule": {
+        "properties": {
+          "distances_m": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Distances M"
+          },
+          "gradual": {
+            "type": "boolean",
+            "title": "Gradual"
+          }
+        },
+        "type": "object",
+        "required": [
+          "distances_m",
+          "gradual"
+        ],
+        "title": "WalkRule",
+        "description": "What a published access share counts as access."
       },
       "WorkerCapacityState": {
         "properties": {

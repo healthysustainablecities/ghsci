@@ -2,16 +2,16 @@
 	// One street address, looked up on the reader's Enter (never as they type: the
 	// public geocoder forbids it), and the card with its answer. The address lives in
 	// this component alone and only until its card is closed.
-	import { Search } from '@lucide/svelte';
+	import { Search, X } from '@lucide/svelte';
 	import type { Geometry } from 'geojson';
 	import { tick } from 'svelte';
 	import { lookupAddress, type AddressLookupResponse } from '#lib/api/addressLookup.js';
 	import { problemOf, statusOf } from '#lib/api/submit.js';
-	import { featureCollectionBounds } from '#lib/components/map/bounds.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import AddressCard from './AddressCard.svelte';
+	import { cardSide } from './profile.js';
 
 	let {
 		projectId,
@@ -37,15 +37,7 @@
 
 	const open = $derived(result !== null || problem !== '');
 	// The map is centred on the region, so the card stands in the other half.
-	const side = $derived.by(() => {
-		const bounds =
-			region &&
-			featureCollectionBounds({
-				type: 'FeatureCollection',
-				features: [{ type: 'Feature', geometry: region, properties: {} }]
-			});
-		return pin && bounds && pin.lon < (bounds[0] + bounds[2]) / 2 ? 'right' : 'left';
-	});
+	const side = $derived(cardSide(region, pin));
 
 	/** The card and its pin go, and an answer still on its way is no longer wanted. */
 	function clear(): void {
@@ -70,6 +62,11 @@
 	function close(): void {
 		forget();
 		field?.focus();
+	}
+
+	/** An address deleted by hand goes as with the button: no pin without its address. */
+	function oninput(event: Event & { currentTarget: HTMLInputElement }): void {
+		if (event.currentTarget.value === '') clear();
 	}
 
 	function onkeydown(event: KeyboardEvent): void {
@@ -125,6 +122,7 @@
 		<input
 			bind:this={field}
 			bind:value={address}
+			{oninput}
 			id="address-lookup"
 			type="text"
 			enterkeyhint="search"
@@ -135,6 +133,17 @@
 			placeholder={m.address_placeholder({ city })}
 			class="placeholder:text-muted-foreground h-full min-w-0 flex-1 truncate bg-transparent text-base outline-hidden md:text-sm"
 		/>
+		{#if address || open || pending}
+			<Button
+				variant="ghost"
+				size="icon-sm"
+				class="rounded-full"
+				aria-label={m.address_clear()}
+				onclick={close}
+			>
+				<X aria-hidden="true" />
+			</Button>
+		{/if}
 		<Button
 			type="submit"
 			variant="ghost"

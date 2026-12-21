@@ -102,61 +102,6 @@ def reconcile_builtin_examples(
             _log.exception("failed to reconcile a built-in example fixture")
 
 
-def ensure_builtin_example(
-    plane: SqliteControlPlane, anchor: ProjectAnchor, owner_id: str
-) -> None:
-    """Give one user their own copy of each built-in example (21_MULTI_USER.md §6.4).
-
-    Ownership is fail-closed, so the server-seeded fixture — owned by nobody —
-    is invisible to every account: a user who signed in saw an empty project
-    list and no example at all. Each account therefore gets its own clone when
-    it comes into existence.
-
-    A clone, not a shared read-only exception: the example ships *configured,
-    not computed*, so this is a draft-JSON copy with no materialized data
-    behind it, and the copy is the user's — editable, runnable, deletable.
-    The clone keeps the example's own codename: ``free_codename`` uniquifies
-    per OWNER, and the seeded row is unowned, so nothing collides. That is
-    also why delete-protection keys on ``owner_id IS NULL`` rather than on the
-    codename — otherwise this copy would inherit the guard and the user could
-    not delete their own project.
-
-    Idempotent per owner, and never fatal: a caller is mid-acceptance, and an
-    account that exists without its example is a far better outcome than a
-    redeemed invite that reports failure.
-    """
-    for factory in BUILTIN_EXAMPLES:
-        try:
-            _clone_for_owner(plane, anchor, factory(), owner_id)
-        except Exception:  # noqa: BLE001 - an example must never fail a sign-up
-            _log.exception("failed to clone a built-in example for a new account")
-
-
-def _clone_for_owner(
-    plane: SqliteControlPlane,
-    anchor: ProjectAnchor,
-    desired: ProjectConfig,
-    owner_id: str,
-) -> None:
-    # Recognise an existing copy by codename, which is what `free_codename`
-    # varies (`base`, `base_2`, …). Cheap, and it makes a retry after a partial
-    # failure hand the user one Las Palmas rather than a second.
-    base = desired.codename
-    owned = plane.project_config.list_projects_for_owner(owner_id)
-    if any(p.codename == base or p.codename.startswith(f"{base}_") for p in owned):
-        return
-    record = plane.project_config.save_draft(
-        ProjectId(uuid4()),
-        name=desired.name,
-        codename=base,
-        config=desired.model_dump(mode="json", by_alias=True),
-        create_if_absent=True,
-        owner_id=owner_id,
-    )
-    anchor.ensure(record)
-    _log.info("cloned built-in example %r for a new account", base)
-
-
 def _reconcile_one(
     backend: GlobalBackend,
     plane: SqliteControlPlane,

@@ -19,6 +19,7 @@ import {
 	visibleFigures,
 	WALK_BREAKS,
 	WALK_RAMP,
+	walkLabel,
 	withValues
 } from './profile.js';
 
@@ -73,7 +74,7 @@ type Topic = {
 	intro: () => string;
 	figures: {
 		slug: string;
-		label: (heatWindow: TopicInput['heatWindow']) => string;
+		label: (walk: CityFigure['walk'], heatWindow: TopicInput['heatWindow']) => string;
 		text?: (value: number) => string;
 	}[];
 	/** Undefined: these results have no such map. */
@@ -186,11 +187,11 @@ export const TOPICS: readonly Topic[] = [
 			{ slug: CONNECTIVITY, label: () => m.topic_figure_connectivity() },
 			{
 				slug: 'pop_pct_access_500m_fresh_food_market_score',
-				label: () => m.topic_figure_fresh_food()
+				label: walkLabel(m.topic_figure_fresh_food)
 			},
 			{
 				slug: 'pop_pct_access_500m_convenience_score',
-				label: () => m.topic_figure_convenience()
+				label: walkLabel(m.topic_figure_convenience)
 			}
 		],
 		map: ({ config }) =>
@@ -225,9 +226,9 @@ export const TOPICS: readonly Topic[] = [
 		title: m.topic_transport_title,
 		intro: m.topic_transport_intro,
 		figures: [
-			{ slug: 'pop_pct_access_500m_pt_any_score', label: () => m.topic_figure_any_stop() },
-			{ slug: EVERY_20, label: () => m.topic_figure_every_20() },
-			{ slug: EVERY_30, label: () => m.topic_figure_every_30() }
+			{ slug: 'pop_pct_access_500m_pt_any_score', label: walkLabel(m.topic_figure_any_stop) },
+			{ slug: EVERY_20, label: walkLabel(m.topic_figure_every_20) },
+			{ slug: EVERY_30, label: walkLabel(m.topic_figure_every_30) }
 		],
 		map: ({ gtfs }) =>
 			gtfs
@@ -249,10 +250,10 @@ export const TOPICS: readonly Topic[] = [
 		title: m.topic_green_title,
 		intro: m.topic_green_intro,
 		figures: [
-			{ slug: GREEN_SPACE, label: () => m.topic_figure_green_space() },
+			{ slug: GREEN_SPACE, label: walkLabel(m.topic_figure_green_space) },
 			{
 				slug: OPEN_SPACE,
-				label: () => m.topic_figure_open_space()
+				label: walkLabel(m.topic_figure_open_space)
 			},
 			{ slug: VEGETATION, label: () => m.topic_figure_vegetation() }
 		],
@@ -286,7 +287,7 @@ export const TOPICS: readonly Topic[] = [
 			{ slug: HEAT, label: () => m.topic_figure_heat() },
 			{
 				slug: SURFACE_TEMPERATURE,
-				label: (window) => {
+				label: (_, window) => {
 					const period = heatPeriod(window, true);
 					return period
 						? m.topic_figure_surface_temperature_period({ period })
@@ -348,9 +349,9 @@ export function topicViews(input: TopicInput): TopicView[] {
 				id: topic.id,
 				title: topic.title(),
 				intro: topic.intro(),
-				figures: figures.map(({ slug, label, value, text = share }) => ({
+				figures: figures.map(({ slug, label, value, walk, text = share }) => ({
 					slug,
-					label: label(input.heatWindow),
+					label: label(walk, input.heatWindow),
 					text: text(value)
 				})),
 				map,

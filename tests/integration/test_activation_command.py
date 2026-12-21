@@ -26,7 +26,6 @@ from pathlib import Path
 import pytest
 
 from ghsci.api.builtin_examples import (
-    ensure_builtin_example,
     reconcile_builtin_examples,
 )
 from ghsci.auth.activate import activate
@@ -37,6 +36,7 @@ from ghsci.storage.ids import AuthUserId
 from ghsci.storage.interfaces.identity import META_ACTIVATION
 from ghsci.storage.manager import StorageManager
 from ghsci.storage.sqlite.auth_store import default_auth_db_path
+from tests._support.examples import own_example_copy
 
 pytestmark = pytest.mark.integration
 
@@ -189,8 +189,8 @@ def test_dry_run_validates_and_writes_nothing(
 def test_the_cutover_completes_beside_the_builtin_example(
     deployment: DeploymentConfig, tmp_path: Path
 ) -> None:
-    """Boot seeds the unowned ``las-palmas`` fixture, and the admin's accepted
-    invite gave them their own ``las-palmas``. ``--adopt-unowned`` used to adopt
+    """Boot seeds the unowned ``las-palmas`` fixture, and the admin has their
+    own ``las-palmas`` copy. ``--adopt-unowned`` used to adopt
     the fixture too, which collided on the per-owner codename key and rolled the
     whole adoption back, so activation then refused every unowned project."""
 
@@ -202,7 +202,7 @@ def test_the_cutover_completes_beside_the_builtin_example(
         plane = manager.open_control_plane()
         anchor = backend.project_anchor
         reconcile_builtin_examples(backend, plane, anchor)  # every boot
-        ensure_builtin_example(plane, anchor, owner)  # the admin's invite acceptance
+        own_example_copy(plane, owner)
         fixtures = [
             p for p in plane.project_config.list_projects() if is_builtin_fixture(p)
         ]
