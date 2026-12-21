@@ -22,8 +22,12 @@ counts as one to rebuild.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import importlib
+import pkgutil
+import threading
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Literal
 
 from ghsci.assets.graph import REPORT, AssetGraph, indicator_node, loader_node
@@ -79,6 +83,47 @@ def _kind(node: str) -> AffectedKind:
     }[phase_of(node)]  # type: ignore[return-value]
 
 
+# Hashing the code identities is seconds of pure Python, once per process, and
+# ``functools.cache`` computes twice when two threads miss together. Held here,
+# not beside the hashing: those files are part of the identities, so an edit to
+# them marks every project out of date.
+_hashing = threading.Lock()
+
+
+def import_all_loaders() -> None:
+    """Import every builtin loader, so each is registered. The API process
+    otherwise imports the heavier ones inside its first request."""
+    import ghsci.loaders.builtins as builtins
+
+    for module in pkgutil.iter_modules(builtins.__path__):
+        if not module.name.startswith("_"):
+            importlib.import_module(f"{builtins.__name__}.{module.name}")
+
+
+def warm_code_identities(stopping: Callable[[], bool] = lambda: False) -> int:
+    """Hash every registered loader's and indicator's code identity, so that
+    :func:`deployed_codes` finds them all. Returns how many it hashed; checks
+    ``stopping`` before each."""
+    import ghsci.indicators.builtins  # noqa: F401 - the catalog
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators._input_fingerprint import indicator_code_version
+    from ghsci.loaders._ingestion import loader_code_version
+    from ghsci.loaders.registry import loader_registry
+
+    work: list[Callable[[], str]] = [
+        partial(loader_code_version, cls) for cls, _ in loader_registry.all_specs()
+    ]
+    work += [
+        partial(indicator_code_version, spec) for spec in indicator_registry.all_specs()
+    ]
+    for done, hash_one in enumerate(work):
+        if stopping():
+            return done
+        with _hashing:
+            hash_one()
+    return len(work)
+
+
 def deployed_codes(project_config: Any) -> dict[str, str]:
     """Each loader's and indicator's own code identity, as its reuse key hashes
     it, in the code deployed now."""
@@ -88,12 +133,14 @@ def deployed_codes(project_config: Any) -> dict[str, str]:
     from ghsci.loaders._ingestion import loader_code_version
     from ghsci.orchestration.resolver.apply_resolution import planned_loader_classes
 
-    codes = {
-        loader_node(cls.__loader_spec__.integration_role): loader_code_version(cls)  # type: ignore[attr-defined]
-        for cls in planned_loader_classes(project_config)
-    }
-    for spec in indicator_registry.all_specs():
-        codes[indicator_node(spec.slug)] = indicator_code_version(spec)
+    classes = planned_loader_classes(project_config)
+    with _hashing:
+        codes = {
+            loader_node(cls.__loader_spec__.integration_role): loader_code_version(cls)  # type: ignore[attr-defined]
+            for cls in classes
+        }
+        for spec in indicator_registry.all_specs():
+            codes[indicator_node(spec.slug)] = indicator_code_version(spec)
     return codes
 
 
@@ -247,5 +294,7 @@ __all__ = [
     "Built",
     "deployed_codes",
     "impact",
+    "import_all_loaders",
     "phase_of",
+    "warm_code_identities",
 ]
