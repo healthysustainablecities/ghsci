@@ -748,7 +748,7 @@
           "auth"
         ],
         "summary": "Signup",
-        "description": "PUBLIC. Create an account with an email and a password (\u00a74.5).\n\n**Always the same 202**, except a weak password (400, checked before\nanything is counted or looked up). The handler only counts the request,\nhashes the password and schedules the rest; a background task then looks\nthe address up: one with a live member approval and no account is mailed\na confirmation link, any other unknown address becomes an ordinary access\nrequest, and an existing account gets nothing. So neither the response\nnor its timing depends on the address.",
+        "description": "PUBLIC. Create an account with an email and a password (\u00a74.5).\n\n**Always the same 202**, except a weak password (400, checked before\nanything is counted or looked up). The handler only counts the request,\nhashes the password and schedules the rest; a background task then looks\nthe address up: one with a live member approval and no account is mailed\na confirmation link, any other unknown address becomes an ordinary access\nrequest, and the owner of an existing account is mailed that they have\none. So neither the response nor its timing depends on the address.",
         "operationId": "signup",
         "requestBody": {
           "content": {
@@ -817,6 +817,131 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/SignupConfirmBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ghsci__api__routes__auth__UserOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/password-reset": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Request Password Reset",
+        "description": "PUBLIC. Mail a link to choose a new password (\u00a74.5). **Always the same\n202**: a background task looks the address up, and only an active account\nis mailed. Available where sign-up is, since both need mail.",
+        "operationId": "request_password_reset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordResetBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "headers": {
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Request Password Reset"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password-reset/confirm": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Confirm Password Reset",
+        "description": "PUBLIC. Set a new password from a mailed link and sign in (\u00a74.5). Ends\nevery other session and personal access token, as recovery does; an\nadministrator still has to pass the authenticator challenge. Every refused\nlink is ``reset_link_invalid``.",
+        "operationId": "confirm_password_reset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordResetConfirmBody"
               }
             }
           },
@@ -13061,6 +13186,40 @@
           "new_password"
         ],
         "title": "PasswordChangeRequest"
+      },
+      "PasswordResetBody": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "PasswordResetBody"
+      },
+      "PasswordResetConfirmBody": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "password": {
+            "type": "string",
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token",
+          "password"
+        ],
+        "title": "PasswordResetConfirmBody"
       },
       "PhaseSummary": {
         "properties": {

@@ -10,7 +10,7 @@
 	import { api } from '#lib/api/client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
+	import { PasswordInput } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { authStore } from '#lib/stores/auth.svelte.js';
@@ -79,9 +79,8 @@
 		<form class="space-y-4" onsubmit={confirm} novalidate>
 			<div class="space-y-2">
 				<Label for="confirm-password">{m.signup_confirm_password()}</Label>
-				<Input
+				<PasswordInput
 					id="confirm-password"
-					type="password"
 					bind:value={password}
 					autocomplete="current-password"
 					required

@@ -38,4 +38,8 @@ describe('auth routes', () => {
 		expect(isAuthPath('/signup/confirm')).toBe(true);
 		expect(isAuthPath('/signups')).toBe(false);
 	});
+
+	test('the password reset is reachable signed out', () => {
+		expect(isAuthPath('/reset-password')).toBe(true);
+	});
 });

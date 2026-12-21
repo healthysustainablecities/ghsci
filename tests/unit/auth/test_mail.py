@@ -591,6 +591,29 @@ def test_render_signup_confirmation_wording() -> None:
     assert '<html lang="en">' in html
 
 
+@pytest.mark.parametrize(
+    ("purpose", "subject", "button"),
+    [
+        ("signup_existing_account", "You already have a GHSCI account", "Sign in"),
+        ("password_reset", "Reset your GHSCI password", "Choose a new password"),
+    ],
+)
+def test_account_mails(purpose: str, subject: str, button: str) -> None:
+    url = "https://ghsci.example/somewhere#token=RAW"
+    message, text, html = _signup_parts(
+        Invitation(
+            email="ada@example.org",
+            invite_url=url,
+            purpose=purpose,
+            expires_at=datetime(2027, 1, 1, 9, 0, tzinfo=UTC),
+        )
+    )
+    assert message["Subject"] == subject
+    assert f"{button}:\n{url}\n" in text and f">{button}</a>" in html
+    assert "you can ignore this email" in text and "ada@example.org" in text
+    assert "http" not in html.lower().replace(url.lower(), "")
+
+
 def test_signup_footer_without_a_public_host() -> None:
     _, text, _ = _signup_parts(_signup(url="/signup/confirm#token=RAW"))
     assert "GHSCI · Global Healthy and Sustainable City Indicators\n" in text

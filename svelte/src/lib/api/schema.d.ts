@@ -325,8 +325,8 @@ export interface paths {
          *     hashes the password and schedules the rest; a background task then looks
          *     the address up: one with a live member approval and no account is mailed
          *     a confirmation link, any other unknown address becomes an ordinary access
-         *     request, and an existing account gets nothing. So neither the response
-         *     nor its timing depends on the address.
+         *     request, and the owner of an existing account is mailed that they have
+         *     one. So neither the response nor its timing depends on the address.
          */
         post: operations["signup"];
         delete?: never;
@@ -352,6 +352,51 @@ export interface paths {
          *     is ``signup_link_invalid``.
          */
         post: operations["confirm_signup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Password Reset
+         * @description PUBLIC. Mail a link to choose a new password (§4.5). **Always the same
+         *     202**: a background task looks the address up, and only an active account
+         *     is mailed. Available where sign-up is, since both need mail.
+         */
+        post: operations["request_password_reset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password-reset/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Password Reset
+         * @description PUBLIC. Set a new password from a mailed link and sign in (§4.5). Ends
+         *     every other session and personal access token, as recovery does; an
+         *     administrator still has to pass the authenticator challenge. Every refused
+         *     link is ``reset_link_invalid``.
+         */
+        post: operations["confirm_password_reset"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4656,6 +4701,21 @@ export interface components {
             /** New Password */
             new_password: string;
         };
+        /** PasswordResetBody */
+        PasswordResetBody: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+        };
+        /** PasswordResetConfirmBody */
+        PasswordResetConfirmBody: {
+            /** Token */
+            token: string;
+            /** Password */
+            password: string;
+        };
         /** PhaseSummary */
         PhaseSummary: {
             /** Id */
@@ -7208,6 +7268,72 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SignupConfirmBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ghsci__api__routes__auth__UserOut"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    request_password_reset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    confirm_password_reset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetConfirmBody"];
             };
         };
         responses: {

@@ -1,0 +1,185 @@
+"""Tier 5 — a forgotten password, reset by mail (§4.5)."""
+
+from __future__ import annotations
+
+import re
+from datetime import timedelta
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+import ghsci.api.routes.auth as auth_routes
+from tests.e2e import test_signup as signup
+
+pytestmark = pytest.mark.e2e
+
+make_admin = signup.make_admin
+make_portal = signup.make_portal
+portal = signup.portal
+
+Portal = signup.Portal
+_RESET = "/api/v1/auth/password-reset"
+_CONFIRM = "/api/v1/auth/password-reset/confirm"
+_NEW = "a-second-brand-new-passphrase"
+
+
+@pytest.fixture
+def member(portal: Portal) -> Portal:
+    portal.approve("ada@x.it")
+    assert portal.signup("ada@x.it").status_code == 202
+    assert portal.confirm(portal.token()).status_code == 200
+    portal.mail.sent.clear()
+    return portal
+
+
+def _browser(portal: Portal, host: str = "testclient") -> TestClient:
+    return TestClient(portal.app, raise_server_exceptions=False, client=(host, 50000))
+
+
+def _ask(portal: Portal, email: str = "ada@x.it", host: str = "testclient") -> None:
+    response = _browser(portal, host).post(_RESET, json={"email": email})
+    assert response.status_code == 202, response.text
+    assert response.json() == {"status": "accepted"}
+
+
+def _token(portal: Portal, index: int = -1) -> str:
+    match = re.search(
+        r"/reset-password#token=(.+)$", portal.mail.sent[index].invite_url
+    )
+    assert match
+    return match.group(1)
+
+
+def _use(portal: Portal, token: str, password: str = _NEW) -> Any:
+    return _browser(portal).post(_CONFIRM, json={"token": token, "password": password})
+
+
+def _login(portal: Portal, password: str, email: str = "ada@x.it") -> int:
+    return (
+        _browser(portal)
+        .post("/api/v1/auth/login", json={"email": email, "password": password})
+        .status_code
+    )
+
+
+def _refused(response: Any) -> None:
+    assert response.status_code == 404, response.text
+    assert response.json()["code"] == "reset_link_invalid"
+
+
+def test_reset_sets_the_password_and_signs_in(member: Portal) -> None:
+    old = _browser(member)
+    old.post("/api/v1/auth/login", json={"email": "ada@x.it", "password": "x"})
+    assert (
+        old.post(
+            "/api/v1/auth/login",
+            json={"email": "ada@x.it", "password": signup._PASSWORD},
+        ).status_code
+        == 200
+    )
+
+    _ask(member, "ADA@x.it")
+    (mail,) = member.mail.sent
+    assert mail.purpose == "password_reset" and mail.email == "ada@x.it"
+    fresh = _browser(member)
+    done = fresh.post(_CONFIRM, json={"token": _token(member), "password": _NEW})
+
+    assert done.status_code == 200, done.text
+    assert fresh.get("/api/v1/auth/me").status_code == 200
+    # Every earlier session and the old password are gone.
+    assert old.get("/api/v1/auth/me").status_code == 401
+    assert _login(member, signup._PASSWORD) == 401
+    assert _login(member, _NEW) == 200
+
+
+def test_a_link_works_once_and_ends_its_siblings(member: Portal) -> None:
+    _ask(member)
+    _ask(member)
+    first, second = _token(member, 0), _token(member, 1)
+    # Asking again does not cancel the link already sent.
+    assert _use(member, first).status_code == 200
+
+    _refused(_use(member, first, "a-third-brand-new-passphrase"))
+    _refused(_use(member, second, "a-third-brand-new-passphrase"))
+    assert _login(member, _NEW) == 200
+
+
+def test_unknown_or_unconfirmed_address_gets_no_mail(portal: Portal) -> None:
+    portal.approve("new@x.it")
+    _ask(portal, "stranger@x.it")
+    _ask(portal, "new@x.it")
+    assert portal.mail.sent == []
+
+
+def test_disabled_account_gets_no_mail_and_its_link_dies(member: Portal) -> None:
+    _ask(member)
+    token = _token(member)
+    with member.admin.store.repository() as repo:
+        user = repo.get_user_by_email("ada@x.it")
+        assert user is not None
+    disabled = member.admin.client.patch(
+        f"/api/v1/admin/users/{user.id}", json={"status": "disabled"}
+    )
+    assert disabled.status_code == 200, disabled.text
+
+    _refused(_use(member, token))
+    _ask(member)
+    assert len(member.mail.sent) == 1
+
+
+def test_weak_password_keeps_the_link(member: Portal) -> None:
+    _ask(member)
+    assert _use(member, _token(member), "short").json()["code"] == "password_policy"
+    assert _use(member, _token(member)).status_code == 200
+
+
+def test_expired_and_junk_links_are_refused(
+    member: Portal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ask(member)
+    _refused(_use(member, "junk"))
+    _refused(_use(member, _token(member)[:-1] + "x"))
+    later = auth_routes.utcnow() + timedelta(hours=1, minutes=1)
+    monkeypatch.setattr(auth_routes, "utcnow", lambda: later)
+    _refused(_use(member, _token(member)))
+
+
+def test_administrator_still_needs_the_authenticator(portal: Portal) -> None:
+    with portal.admin.store.repository() as repo:
+        (admin,) = [u for u in repo.list_users() if u.role == "admin"]
+    _ask(portal, admin.email)
+    browser = _browser(portal)
+    done = browser.post(_CONFIRM, json={"token": _token(portal), "password": _NEW})
+    assert done.status_code == 200, done.text
+    assert done.json()["mfa_required"] is True
+    assert browser.get("/api/v1/admin/users").status_code in (401, 403)
+
+
+def test_administrator_without_authenticator_gets_no_mail(portal: Portal) -> None:
+    with portal.admin.store.repository() as repo:
+        repo.create_user(
+            user_id=auth_routes.AuthUserId(auth_routes.new_row_id()),
+            email="new-admin@x.it",
+            email_normalized="new-admin@x.it",
+            email_verified=True,
+            display_name=None,
+            password_hash=None,
+            role="admin",
+            created_at=auth_routes.utcnow(),
+        )
+    _ask(portal, "new-admin@x.it")
+    assert portal.mail.sent == []
+
+
+def test_a_stranger_cannot_use_up_the_owners_mails(member: Portal) -> None:
+    for _ in range(5):
+        _ask(member, host="203.0.113.9")
+    assert len(member.mail.sent) == 3
+    _ask(member, host="198.51.100.7")
+    assert len(member.mail.sent) == 4
+
+
+def test_off_without_mail(make_portal: Any) -> None:
+    portal = make_portal(signup_enabled=False)
+    assert portal.visitor.post(_RESET, json={"email": "a@x.it"}).status_code == 404

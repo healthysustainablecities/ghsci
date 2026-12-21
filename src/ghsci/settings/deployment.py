@@ -974,16 +974,16 @@ class AuthSettings(BaseModel):
     way — bounded by that shared ceiling and the pending-queue cap."""
 
     signup_max_per_address_per_hour: int = 3
-    """Confirmation emails ``POST /auth/signup`` sends one address per hour
-    **from one client address**: keyed on the (address, source) pair, so
+    """Emails ``POST /auth/signup`` sends one address per hour, and apart from
+    those the ones ``POST /auth/password-reset`` does, **from one client address**: keyed on the (address, source) pair, so
     someone else typing the colleague's address cannot use up the colleague's
     own budget. Past it the request still answers the same 202 and sends
     nothing: a visible 429 keyed on an address the caller typed would say
     whether it is approved."""
 
     signup_max_per_address_all_sources_per_hour: int = 20
-    """Confirmation emails one address can be sent per hour from every client
-    address together: the ceiling on mailbox flooding. Denying a colleague
+    """Emails of each of those two kinds one address can be sent per hour from
+    every client address together: the ceiling on mailbox flooding. Denying a colleague
     their mail then takes this many requests an hour, sustained, from several
     addresses. Past it the same silent 202."""
 
@@ -1091,7 +1091,8 @@ class AuthSettings(BaseModel):
 
     public_auth_max_per_ip_per_hour: int = Field(default=120, ge=1)
     public_auth_max_per_hour: int = Field(default=2000, ge=1)
-    """Request-count budgets for invite probe/accept and OAuth start/callback.
+    """Request-count budgets for invite probe/accept, sign-up confirm, password
+    reset and OAuth start/callback.
 
     These endpoints have no reliable authentication-failure signal, so the
     login backoff limiter cannot protect them. The per-IP budget bounds one

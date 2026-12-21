@@ -446,6 +446,9 @@ def test_public_set_is_the_reviewed_closed_list(app: FastAPI) -> None:
         ("POST", "/api/v1/auth/invites/accept"),
         ("POST", "/api/v1/auth/invites/probe"),
         ("POST", "/api/v1/auth/login"),
+        # Forgotten password (§4.5): the same two rules as Create account.
+        ("POST", "/api/v1/auth/password-reset"),
+        ("POST", "/api/v1/auth/password-reset/confirm"),
         # Create account (§4.5): one 202 for every address; the link is a token.
         ("POST", "/api/v1/auth/signup"),
         ("POST", "/api/v1/auth/signup/confirm"),
