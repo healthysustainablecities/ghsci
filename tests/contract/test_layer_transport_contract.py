@@ -297,6 +297,43 @@ def test_manifest_prefers_matching_pmtiles_generation(
 
 
 @pytest.mark.contract
+def test_manifest_minzoom_is_the_archives_when_built_from_deeper(
+    project_backend: Any,
+) -> None:
+    """An archive built from z9 has no tiles below it, so the manifest must not
+    let the map draw the layer at z0-8 (the style's own minzoom is 0)."""
+    backend = project_backend
+    _seed_sample_point(backend)
+    generation = MapGeneration(
+        config_hash="a" * 64, apply_run_id=uuid4(), schema_version="b" * 12
+    )
+    run_id = generation.apply_run_id
+    backend.file_asset.register_file_asset(
+        source_id=None,
+        ingestion_run_id=None,
+        zone="serving",
+        storage_uri=(Path("/tmp") / f"{run_id}.pmtiles").as_uri(),
+        format="pmtiles",
+        metadata_json={
+            "type_slug": "sample_point",
+            "data_generation": str(run_id),
+            "minzoom": 9,
+            "maxzoom": 14,
+            "detail_minzoom": 14,
+        },
+    )
+
+    manifest = build_layers_manifest(
+        backend, project_id=ProjectId(uuid4()), generation=generation
+    )
+    [layer] = manifest.layers
+    assert layer.pmtiles_url is not None
+    assert (layer.minzoom, layer.maxzoom) == (9, 14)
+    # Where the map switches from density shading to dots travels with it.
+    assert layer.detail_minzoom == 14
+
+
+@pytest.mark.contract
 def test_manifest_advertises_the_archive_revision_published_on_disk(
     project_backend: Any, tmp_path: Path
 ) -> None:

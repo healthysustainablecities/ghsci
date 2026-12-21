@@ -13136,6 +13136,17 @@
             ],
             "title": "Maxzoom"
           },
+          "detail_minzoom": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail Minzoom"
+          },
           "cluster": {
             "type": "boolean",
             "title": "Cluster"

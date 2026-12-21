@@ -12,7 +12,7 @@
 // changes (the registry changes only on release). Sizes/opacities are a frontend
 // display concern and live only here.
 import { poiColorExpression } from './poiCategories';
-import { circlePaint, fillPaint, linePaint } from './paint';
+import { circlePaint, densityPaint, fillPaint, linePaint } from './paint';
 import { paletteRamp } from './palettes';
 import {
 	choroplethScale,
@@ -468,6 +468,7 @@ export function legendFormatter(
 export function layerPaint(layer: LayerManifestEntry, prefs: MapPrefs, theme: PaintTheme = 'dark') {
 	const style = resolveLayerStyle(layer.id, layer.color, prefs);
 	return {
+		density: layer.detail_minzoom != null ? densityPaint(style, layer.detail_minzoom) : undefined,
 		fill: fillPaint(style, prefs.zoomScaling, theme),
 		line: linePaint(style, prefs.zoomScaling, theme),
 		circle: {

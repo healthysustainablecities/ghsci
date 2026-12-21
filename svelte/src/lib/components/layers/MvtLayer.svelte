@@ -11,7 +11,13 @@
 	// on zoom-in instead of overzooming the deepest zoom it actually has.
 	import type { FilterSpecification } from 'maplibre-gl';
 	import { browser } from '$app/env';
-	import { VectorTileSource, FillLayer, LineLayer, CircleLayer } from 'svelte-maplibre-gl';
+	import {
+		VectorTileSource,
+		FillLayer,
+		LineLayer,
+		CircleLayer,
+		HeatmapLayer
+	} from 'svelte-maplibre-gl';
 	import { type LayerManifestEntry } from '#lib/api/layers.js';
 	import { layerPaint, sourceZoomRange, tileSourceUrls } from './layerCatalog';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
@@ -63,9 +69,22 @@
 		{:else if layer.render_as === 'line'}
 			<LineLayer id={`${layer.id}:line`} sourceLayer={layer.type_slug} paint={paint.line} />
 		{:else}
+			<!-- A layer with `detail_minzoom` (sample points) is a density shading below
+				 it, where its points merge on screen and the tiles carry no ids to hover,
+				 and dots from it. The shading fades out as the dots arrive. -->
+			{#if paint.density && layer.detail_minzoom != null}
+				<HeatmapLayer
+					id={`${layer.id}:density`}
+					sourceLayer={layer.type_slug}
+					maxzoom={layer.detail_minzoom + 1}
+					paint={paint.density}
+					{filter}
+				/>
+			{/if}
 			<CircleLayer
 				id={`${layer.id}:circle`}
 				sourceLayer={layer.type_slug}
+				minzoom={layer.detail_minzoom ?? undefined}
 				paint={paint.circle}
 				{filter}
 			/>

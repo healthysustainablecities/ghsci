@@ -90,6 +90,12 @@ class LayerManifestEntry(BaseModel):
     this rather than assume a maximum: asking an archive for tiles above its top
     zoom returns nothing and the layer disappears, instead of overzooming the
     last zoom it does have."""
+    detail_minzoom: int | None = None
+    """For a point layer served from an archive split by detail (see
+    ``TileBuildSpec.detail_minzoom``): the first zoom whose features keep their
+    properties. Below it the map draws the layer as a density shading, since the
+    features there carry nothing to hover; from it, as dots. ``None``: dots at
+    every zoom."""
     cluster: bool
     default_visible: bool
     scenario_aware: bool
@@ -370,6 +376,21 @@ def manifest_schema_version() -> str:
     return canonical_digest(identity)[:12]
 
 
+def _tile_minzoom(style_minzoom: int, archive: dict[str, Any] | None) -> int:
+    """The shallowest zoom to draw this layer at: the style's, or the archive's
+    when it was built from deeper. An archive has no tiles below its ``minzoom``,
+    so the map must not draw the layer there either."""
+    minzoom = archive.get("minzoom") if archive is not None else None
+    return max(style_minzoom, minzoom) if isinstance(minzoom, int) else style_minzoom
+
+
+def _detail_minzoom(archive: dict[str, Any] | None) -> int | None:
+    """The archive's ``detail_minzoom`` (``None``: no archive, or one built with
+    properties at every zoom)."""
+    value = archive.get("detail_minzoom") if archive is not None else None
+    return value if isinstance(value, int) else None
+
+
 def _tile_maxzoom(tiles_available: bool, archive: dict[str, Any] | None) -> int | None:
     """The deepest zoom this layer's tiles actually exist at.
 
@@ -553,8 +574,9 @@ def build_layers_manifest(
                 render_as=style.render_as,
                 color=style.color,
                 z_index=style.z_index,
-                minzoom=style.minzoom,
+                minzoom=_tile_minzoom(style.minzoom, archive),
                 maxzoom=_tile_maxzoom(tiles_available, archive),
+                detail_minzoom=_detail_minzoom(archive),
                 cluster=style.cluster and transport == "geojson",
                 default_visible=style.default_visible,
                 scenario_aware=style.scenario_aware,
