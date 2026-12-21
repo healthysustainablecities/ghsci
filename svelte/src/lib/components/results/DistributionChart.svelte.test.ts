@@ -1,5 +1,4 @@
 import { render } from 'vitest-browser-svelte';
-import { userEvent } from 'vitest/browser';
 import { expect, test } from 'vitest';
 import DistributionChart from './DistributionChart.svelte';
 
@@ -15,8 +14,13 @@ const props = {
 	size: 'full' as 'small' | 'full'
 };
 /** The test browser's real mouse stays wherever an earlier test left it, and a bar
- *  drawn under it is entered mid-test. Rest it on the readout, which is no bar. */
-const restMouse = () => userEvent.hover(document.querySelector<HTMLElement>('[data-readout]')!);
+ *  drawn under it is entered mid-test. Pointer tests draw the chart off-screen,
+ *  where no mouse can be. */
+function offScreen() {
+	const container = document.createElement('div');
+	container.style.cssText = 'position: fixed; left: -10000px; top: 0; width: 600px';
+	return document.body.appendChild(container);
+}
 const bars = () => [...document.querySelectorAll<SVGRectElement>('[data-bar]')];
 
 test('the full chart is also a table of ranges and shares', async () => {
@@ -47,8 +51,7 @@ test('the target stands between the bars it divides, and is named', async () => 
 });
 
 test('pointing at a bar reads its range and share', async () => {
-	await render(DistributionChart, { props });
-	await restMouse();
+	await render(DistributionChart, { props, target: offScreen() });
 	document
 		.querySelectorAll('[data-hit]')[1]
 		.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false }));
@@ -58,8 +61,7 @@ test('pointing at a bar reads its range and share', async () => {
 });
 
 test('a tapped bar is still read once the finger is up; a mouse that leaves is not', async () => {
-	await render(DistributionChart, { props });
-	await restMouse();
+	await render(DistributionChart, { props, target: offScreen() });
 	const hit = document.querySelectorAll('[data-hit]')[1];
 	const send = (type: string, pointerType: string) =>
 		hit.dispatchEvent(new PointerEvent(type, { bubbles: false, pointerType }));
