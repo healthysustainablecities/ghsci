@@ -26,7 +26,9 @@
 	} = $props();
 </script>
 
-<div
+<!-- A figure where the real map would draw one: what it draws from, as `ProfileMap`. -->
+<svelte:element
+	this={(valueRaster ?? noResultRaster) ? 'figure' : 'div'}
 	data-testid="profile-map"
 	data-region={JSON.stringify(region)}
 	data-value-raster={valueRaster}
@@ -36,6 +38,6 @@
 	data-breaks={breaks.join(',')}
 	role="img"
 	aria-label={alt}
-></div>
+></svelte:element>
 {@render legend()}
 {#if valueRaster}{@render overlay?.()}{/if}

@@ -105,6 +105,14 @@ test('a city where every square has a result draws no second raster', async () =
 	await expect.poll(() => rasters().length, { timeout: 10_000 }).toBe(1);
 });
 
+test('a city where no point reached the destination draws its no-result squares', async () => {
+	const screen = await mount({ valueRaster: null });
+	await expect.poll(() => rasters().length, { timeout: 10_000 }).toBe(1);
+	expect(rasters()[0].url).toBe(url('none'));
+	await expect.element(screen.getByText('The legend')).toBeVisible();
+	expect(screen.getByText(/not available for the current results/).query()).toBeNull();
+});
+
 test('is a labelled picture, not a control, and keeps the basemap credit in view', async () => {
 	const screen = await mount();
 	await expect.element(screen.getByRole('img', { name: 'Map of walks in Parma' })).toBeVisible();
@@ -208,19 +216,23 @@ test('what goes over the map shows with it, and not without one', async () => {
 	const screen = await mount({ overlay });
 	await expect.element(screen.getByText('Over the map')).toBeVisible();
 	await screen.unmount();
-	const without = await mount({ overlay, valueRaster: null });
+	const without = await mount({ overlay, valueRaster: null, noResultRaster: null });
 	await expect.element(without.getByText(/not available for the current results/)).toBeVisible();
 	expect(without.getByText('Over the map').query()).toBeNull();
 });
 
 test('the caller can say why there is no map', async () => {
-	const screen = await mount({ valueRaster: null, missing: 'Wait for the run.' });
+	const screen = await mount({
+		valueRaster: null,
+		noResultRaster: null,
+		missing: 'Wait for the run.'
+	});
 	await expect.element(screen.getByText('Wait for the run.')).toBeVisible();
 	expect(screen.getByText(/not available for the current results/).query()).toBeNull();
 });
 
 test('without its raster a line of text stands in, with no empty frame', async () => {
-	const screen = await mount({ valueRaster: null });
+	const screen = await mount({ valueRaster: null, noResultRaster: null });
 	await expect
 		.element(screen.getByText('This map is not available for the current results.'))
 		.toBeVisible();

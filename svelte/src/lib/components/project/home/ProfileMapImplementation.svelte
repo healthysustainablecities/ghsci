@@ -24,7 +24,7 @@
 		pinPadding
 	}: {
 		region: Geometry;
-		valueRaster: string;
+		valueRaster: string | null;
 		breaks: number[];
 		ramp: string[];
 		noResultRaster: string | null;
@@ -156,13 +156,15 @@
 			beforeId={OUTLINE}
 		/>
 	{/if}
-	<ValueRasterLayer
-		url={valueRaster}
-		scale={scaleOf(breaks, ramp)}
-		{opacity}
-		hoverSlot="value"
-		beforeId={OUTLINE}
-	/>
+	{#if valueRaster}
+		<ValueRasterLayer
+			url={valueRaster}
+			scale={scaleOf(breaks, ramp)}
+			{opacity}
+			hoverSlot="value"
+			beforeId={OUTLINE}
+		/>
+	{/if}
 	{#if pin}
 		<GeoJSONSource
 			id="profile-pin"
