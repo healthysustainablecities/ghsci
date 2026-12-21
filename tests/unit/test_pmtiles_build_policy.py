@@ -74,6 +74,17 @@ def test_sample_points_are_complete_wherever_the_budget_allows() -> None:
     assert "--no-feature-limit" not in command
     # The zoom range is fixed by the spec; extending it re-introduces drops.
     assert "--extend-zooms-if-still-dropping" not in command
+    # Ids only where the map draws dots (z14); below, the density shading needs
+    # positions only. The split pass, not this one, drops the properties.
+    assert (spec.minzoom, spec.detail_minzoom, spec.maxzoom) == (9, 14, 14)
+    assert "--exclude-all" not in command
+    assert "--exclude-all" in _tippecanoe_command(
+        executable="tippecanoe",
+        source=Path("in.fgb"),
+        output=Path("out.pmtiles"),
+        spec=spec,
+        exclude_all=True,
+    )
 
 
 def test_the_drop_policy_is_per_layer_and_reaches_the_command() -> None:

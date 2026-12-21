@@ -14,6 +14,7 @@ import type {
 	CircleLayerSpecification,
 	ExpressionSpecification,
 	FillLayerSpecification,
+	HeatmapLayerSpecification,
 	LineLayerSpecification
 } from 'maplibre-gl';
 
@@ -327,5 +328,54 @@ export function circlePaint(
 		'circle-opacity': hoverCase(style.opacity, 1),
 		'circle-stroke-color': HOVER_HALO[theme],
 		'circle-stroke-width': hoverCase(0, HOVER.haloWidth)
+	};
+}
+
+/** `#rrggbb` at `alpha`; any other colour string is returned as is (its opacity is
+ *  then the shading's overall `heatmap-opacity` alone). */
+function withAlpha(color: string, alpha: number): string {
+	const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color);
+	if (!hex) return color;
+	const [r, g, b] = hex.slice(1).map((part) => parseInt(part, 16));
+	return `rgba(${r},${g},${b},${alpha})`;
+}
+
+/** Paint for the density shading a dense point layer shows below `detailMinzoom`,
+ *  where its points (30 m apart for sample points) merge on screen and the tiles
+ *  carry no ids to hover. It keeps full strength up to `detailMinzoom`, where the
+ *  dots (`circlePaint`) start, and fades out under them over the next zoom. The
+ *  intensity rises with zoom because the points spread apart on screen as the map
+ *  zooms in; without it the shading would vanish before the dots arrive. The
+ *  layer's colour is the shading's, deepest where the points are densest. */
+export function densityPaint(
+	style: ResolvedLayerStyle,
+	detailMinzoom: number
+): HeatmapLayerSpecification['paint'] {
+	return {
+		'heatmap-weight': 0.03,
+		'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 9, 0.5, detailMinzoom, 2],
+		'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 9, 3, 12, 8, detailMinzoom, 14],
+		'heatmap-color': [
+			'interpolate',
+			['linear'],
+			['heatmap-density'],
+			0,
+			withAlpha(style.color, 0),
+			0.2,
+			withAlpha(style.color, 0.25),
+			0.5,
+			withAlpha(style.color, 0.5),
+			1,
+			withAlpha(style.color, 0.8)
+		],
+		'heatmap-opacity': [
+			'interpolate',
+			['linear'],
+			['zoom'],
+			detailMinzoom,
+			style.opacity,
+			detailMinzoom + 1,
+			0
+		]
 	};
 }

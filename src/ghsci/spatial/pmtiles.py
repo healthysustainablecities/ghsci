@@ -15,7 +15,7 @@ import subprocess
 import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -65,12 +65,27 @@ class TileBuildSpec:
     max_tile_bytes: int = 1_250_000
     """Uncompressed per-tile budget for ``adaptive_drop`` (~350-500 KB gzipped
     on the wire)."""
+    detail_minzoom: int | None = None
+    """First zoom whose features keep their properties (``id``, ``name``). Below
+    it the archive holds the same features with none, built as a second pass and
+    joined: enough for the map's density shading, at a fraction of the bytes (an
+    ``id`` is a 36-character string per point per zoom). ``None``: every zoom
+    keeps them. The manifest passes it on, so the map knows where dots start."""
 
 
 DEFAULT_TILE_BUILDS = (
     TileBuildSpec("network", minzoom=0, maxzoom=14, feature_policy="drop_densest"),
+    # The map draws sample points as a density shading below z14 and as dots from
+    # z14, where 30 m apart they separate on screen. The shading needs positions,
+    # not ids, so z9-13 carry no properties; below z9 a city is a few centimetres
+    # wide and nothing is built. Girona: 20.0 MB at z0-14 with ids -> 2.2 MB, z14
+    # byte-identical. A single city fits its region at z9 or closer.
     TileBuildSpec(
-        "sample_point", minzoom=0, maxzoom=14, feature_policy="adaptive_drop"
+        "sample_point",
+        minzoom=9,
+        maxzoom=14,
+        feature_policy="adaptive_drop",
+        detail_minzoom=14,
     ),
 )
 
@@ -150,6 +165,7 @@ def _tippecanoe_command(
     source: Path,
     output: Path,
     spec: TileBuildSpec,
+    exclude_all: bool = False,
 ) -> list[str]:
     command = [
         executable,
@@ -161,6 +177,8 @@ def _tippecanoe_command(
         "--read-parallel",
         "--generate-ids",
     ]
+    if exclude_all:
+        command.append("--exclude-all")
     if spec.feature_policy == "drop_densest":
         command.extend(
             [
@@ -238,6 +256,7 @@ def _archive_inputs(
         "maxzoom": spec.maxzoom,
         "max_tile_bytes": spec.max_tile_bytes,
         "feature_policy": spec.feature_policy,
+        "detail_minzoom": spec.detail_minzoom,
         "features": project_backend.feature.digest_current_features(
             feature_type_slug=spec.type_slug
         ),
@@ -451,12 +470,12 @@ def _build_archive(
         )
         export_s = time.perf_counter() - started
         started = time.perf_counter()
-        _run_build_tool(
-            _tippecanoe_command(
-                executable=executable, source=source, output=temporary, spec=spec
-            ),
+        _build_tiles(
+            executable=executable,
+            source=source,
+            output=temporary,
+            spec=spec,
             timeout_s=timeout_s,
-            label=spec.type_slug,
         )
         build_s = time.perf_counter() - started
         _durable_replace(temporary, destination)
@@ -464,6 +483,65 @@ def _build_archive(
         source.unlink(missing_ok=True)
         temporary.unlink(missing_ok=True)
     return export_s, build_s
+
+
+def _build_tiles(
+    *, executable: str, source: Path, output: Path, spec: TileBuildSpec, timeout_s: int
+) -> None:
+    """One tippecanoe pass, or, for a spec with ``detail_minzoom``, two (the zooms
+    below it with no properties, the rest with them) joined into ``output``."""
+    if spec.detail_minzoom is None:
+        _run_build_tool(
+            _tippecanoe_command(
+                executable=executable, source=source, output=output, spec=spec
+            ),
+            timeout_s=timeout_s,
+            label=spec.type_slug,
+        )
+        return
+    tile_join = Path(executable).with_name("tile-join")
+    if not tile_join.is_file():
+        raise TippecanoeUnavailableError(
+            f"tile-join not found next to tippecanoe at {executable!r}; it ships "
+            "with tippecanoe and joins the two passes of a split build"
+        )
+    coarse = replace(spec, maxzoom=spec.detail_minzoom - 1, detail_minzoom=None)
+    detail = replace(spec, minzoom=spec.detail_minzoom, detail_minzoom=None)
+    # ``.pmtiles`` last: tippecanoe picks the format from it, and the stale-temp
+    # sweep matches it.
+    parts = [output.with_suffix(f".{part}.pmtiles") for part in ("coarse", "detail")]
+    try:
+        for part_spec, part, exclude_all in zip(
+            (coarse, detail), parts, (True, False), strict=True
+        ):
+            _run_build_tool(
+                _tippecanoe_command(
+                    executable=executable,
+                    source=source,
+                    output=part,
+                    spec=part_spec,
+                    exclude_all=exclude_all,
+                ),
+                timeout_s=timeout_s,
+                label=spec.type_slug,
+            )
+        # Each pass already met its per-tile budget; tile-join's own default
+        # limit (500 KB) would silently drop a budgeted tile above it.
+        _run_build_tool(
+            [
+                str(tile_join),
+                "--force",
+                "--quiet",
+                "--no-tile-size-limit",
+                f"--output={output}",
+                *map(str, parts),
+            ],
+            timeout_s=timeout_s,
+            label=spec.type_slug,
+        )
+    finally:
+        for part in parts:
+            part.unlink(missing_ok=True)
 
 
 def materialize_pmtiles(
@@ -598,6 +676,7 @@ def materialize_pmtiles(
                     "data_generation": data_generation,
                     "minzoom": spec.minzoom,
                     "maxzoom": spec.maxzoom,
+                    "detail_minzoom": spec.detail_minzoom,
                     "builder": "tippecanoe",
                     "revision": revision,
                     "inputs": inputs,
