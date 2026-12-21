@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { api } from '#lib/api/client.js';
+	import { settled } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -31,9 +32,11 @@
 		event.preventDefault();
 		error = null;
 		busy = true;
-		const { error: err, response } = await api.POST('/api/v1/auth/access-requests', {
-			body: { email, note: note.trim() || null, company: company || null }
-		});
+		const { error: err, response } = await settled(
+			api.POST('/api/v1/auth/access-requests', {
+				body: { email, note: note.trim() || null, company: company || null }
+			})
+		);
 		busy = false;
 		if (err) {
 			// 429 is the only failure a normal person meets here, and it is the

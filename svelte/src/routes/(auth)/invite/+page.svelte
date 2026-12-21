@@ -102,8 +102,8 @@
 			// Same three cases as the probe: a refused origin or an unreachable
 			// store must not be reported as a spent invitation.
 			error =
-				response?.status === 403 || response?.status === 503
-					? inviteFailureMessage(response.status, window.location.origin)
+				!response || response.status === 403 || response.status === 503
+					? inviteFailureMessage(response?.status, window.location.origin)
 					: 'Could not complete sign-up. The invite may have expired; ask for a new one.';
 			return;
 		}

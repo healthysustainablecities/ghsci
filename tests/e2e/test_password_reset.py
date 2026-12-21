@@ -248,10 +248,13 @@ def test_a_stored_fingerprint_is_not_a_link(member: Portal) -> None:
         assert sessions.fingerprint(text) != sessions.sign_reset(text)
 
 
-def test_an_earlier_recovery_invitation_ends_with_the_reset(member: Portal) -> None:
+@pytest.mark.parametrize("purpose", ["account_recovery", "invite"])
+def test_an_earlier_invitation_ends_with_the_reset(
+    member: Portal, purpose: str
+) -> None:
     minted = member.admin.client.post(
         "/api/v1/admin/invites",
-        json={"email": "ada@x.it", "role": "member", "purpose": "account_recovery"},
+        json={"email": "ada@x.it", "role": "member", "purpose": purpose},
     )
     raw = minted.json()["invite_url"].split("token=")[1]
     member.mail.sent.clear()
@@ -273,3 +276,28 @@ def test_a_malformed_password_says_nothing_about_the_address(member: Portal) -> 
             headers={"content-type": "application/json"},
         )
         assert answer.status_code == 401, email
+
+
+def test_an_authenticator_check_racing_the_reset_gets_no_session(
+    portal: Portal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with portal.admin.store.repository() as repo:
+        (admin,) = [u for u in repo.list_users() if u.role == "admin"]
+    _ask(portal, admin.email)
+    assert _use(portal, _token(portal), signup._PASSWORD).status_code == 200
+    intruder = _browser(portal)
+    credentials = {"email": admin.email, "password": signup._PASSWORD}
+    assert intruder.post("/api/v1/auth/login", json=credentials).status_code == 200
+    _ask(portal, admin.email)
+
+    def right_code_after_the_reset(*args: object, **kwargs: object) -> bool:
+        assert _use(portal, _token(portal)).status_code == 200
+        return True
+
+    totp = portal.app.state.auth_runtime.totp
+    monkeypatch.setattr(totp, "verify_code", right_code_after_the_reset)
+
+    refused = intruder.post("/api/v1/auth/totp/verify", json={"code": "123456"})
+
+    assert refused.status_code == 401, refused.text
+    assert intruder.get("/api/v1/auth/me").status_code == 401

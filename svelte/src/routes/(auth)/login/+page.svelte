@@ -154,14 +154,19 @@
 		event.preventDefault();
 		error = null;
 		busy = true;
-		const { data, error: err } = await settled(
+		const {
+			data,
+			error: err,
+			response
+		} = await settled(
 			api.POST('/api/v1/auth/totp/verify', {
 				body: useRecovery ? { recovery_code: recoveryCode } : { code }
 			})
 		);
 		busy = false;
 		if (err || !data) {
-			error = useRecovery ? 'Invalid recovery code.' : 'Invalid authentication code.';
+			if (!response || response.status >= 500) error = m.reset_failed();
+			else error = useRecovery ? 'Invalid recovery code.' : 'Invalid authentication code.';
 			return;
 		}
 		authStore.setUser(data);

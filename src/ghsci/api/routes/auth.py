@@ -388,6 +388,8 @@ def login(
                 else None
             )
             with repo.transaction():
+                # After an Argon2 parameter change, one of two sign-ins at the
+                # same moment is refused too: the other just upgraded the hash.
                 user = reread_verified_user(repo, user)
                 if rehashed is not None:
                     repo.set_password(user.id, rehashed, changed_at=now)
@@ -745,17 +747,18 @@ def totp_verify(
                 raise InvalidCredentialsError()
             runtime.limiter_account.record_success(identity.user.email_normalized)
             if pending:
-                _establish_session(
-                    runtime,
-                    repo,
-                    response,
-                    identity.user,
-                    old=identity,
-                    now=now,
-                    request=request,
-                    state="active",
-                    mfa_verified_at=now,
-                )
+                with repo.transaction():
+                    _establish_session(
+                        runtime,
+                        repo,
+                        response,
+                        reread_verified_user(repo, identity.user),
+                        old=identity,
+                        now=now,
+                        request=request,
+                        state="active",
+                        mfa_verified_at=now,
+                    )
             else:
                 repo.record_mfa_verified(identity.session.id_hash, now)
     audit(
@@ -1721,13 +1724,10 @@ def confirm_password_reset(
                 repo.set_password(user.id, password_hash, changed_at=now)
                 repo.revoke_sessions_for_user(user.id, now)
                 repo.revoke_access_tokens_for_user(user.id, at=now)
-                # A recovery link mailed earlier could set yet another one.
+                # An invitation of either kind, accepted by an existing
+                # account, would set yet another one.
                 for invite in repo.list_invites_for_email(user.email_normalized):
-                    if (
-                        invite.purpose == "account_recovery"
-                        and invite.accepted_at is None
-                        and invite.revoked_at is None
-                    ):
+                    if invite.accepted_at is None and invite.revoked_at is None:
                         repo.revoke_invite(invite.id, now)
                 repo.record_login(user.id, now)
                 state = _session_state_for(user)
