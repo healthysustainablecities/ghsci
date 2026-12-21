@@ -2791,7 +2791,7 @@ test('another metric brings its own distribution with it', async () => {
 				distribution: { city_slug: 'pop_walkability', target: null }
 			}
 		],
-		families: [family(spreadItem.slug, 'Population density'), family(walk, 'Walkability')],
+		families: [family('population_per_sqkm', 'Population density'), family(walk, 'Walkability')],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 }, 'rs-walk': { c0: 1, c1: 9 } },
 		cityFigures: [
 			{ slug: 'pop_nh_pop_density', value: 2345 },
