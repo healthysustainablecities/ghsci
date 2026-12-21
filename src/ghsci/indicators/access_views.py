@@ -82,6 +82,25 @@ _PT_SOURCES = ("pt_osm_any", "pt_gtfs_any")
 first, OpenStreetMap's, is always present."""
 
 
+DAILY_NEEDS = "daily_needs"
+DAILY_NEEDS_KEYS = ("fresh_food_market", "convenience", "pt_any")
+"""The virtual key ``daily_needs``: per sample point the longest of the walks to
+these three. It has no result sets of its own; its methodology and scoring are the
+first's (``fresh_food_market``)."""
+
+
+def daily_needs_distances(food: Any, convenience: Any, stops: Sequence[Any]) -> Any:
+    """Per point the longest of the walks to food, convenience and the nearer of
+    ``stops`` (one array per transport source present); NaN where any is."""
+    import numpy as np
+
+    stop = np.asarray(stops[0], dtype=np.float64)
+    for other in stops[1:]:
+        stop = np.fmin(stop, other)
+    # np.max, not fmax: a point missing any one distance has no result.
+    return np.max([food, convenience, stop], axis=0)
+
+
 class AccessView(BaseModel):
     """One reading of the walking distance: threshold, scoring and statistic."""
 
@@ -333,13 +352,19 @@ def methodology_of(result_set: IndicatorResultSetRow) -> MethodologyPolicy:
 def _source_keys(key: str, sets: Mapping[str, IndicatorResultSetRow]) -> list[str]:
     """The destinations ``key``'s score is the better of: itself, or for ``pt_any``
     its sources that were computed."""
-    if key != "pt_any":
+    if key not in ("pt_any", DAILY_NEEDS):
         return [key]
-    return [
+    transport = [
         source
         for source in _PT_SOURCES
         if source == _PT_SOURCES[0] or distance_slug(source) in sets
     ]
+    return transport if key == "pt_any" else list(DAILY_NEEDS_KEYS[:2]) + transport
+
+
+def _scored(key: str) -> str:
+    """The key whose published scoring and methodology ``key`` borrows."""
+    return DAILY_NEEDS_KEYS[0] if key == DAILY_NEEDS else key
 
 
 def read_points(
@@ -384,9 +409,18 @@ def _measure(
     each source's sample-point score's."""
     sources = []
     distance_sets = {}
+    horizons: list[float] = []
     for source_key in _source_keys(key, sets):
         slug = distance_slug(source_key)
-        scored = grid_access_slug(key) if key != "pt_any" else score_slug(source_key)
+        if key == DAILY_NEEDS and source_key != DAILY_NEEDS_KEYS[0]:
+            distance_sets[slug] = _published(sets, slug)
+            horizons.append(_horizon(distance_sets[slug]))
+            continue
+        scored = (
+            score_slug(source_key)
+            if key == "pt_any"
+            else grid_access_slug(_scored(key))
+        )
         params = _published(sets, scored).parameters_json
         distance_sets[slug] = _published(sets, slug)
         sources.append(
@@ -399,6 +433,7 @@ def _measure(
                 horizon=_horizon(distance_sets[slug]),
             )
         )
+        horizons.append(sources[-1].horizon)
     load = partial(read_points, per_point, distance_sets)
     memo = (
         "access_view_points",
@@ -408,7 +443,10 @@ def _measure(
     point_cells, distances = (
         load() if input_cache is None else input_cache.get_or_load(memo, load)
     )
-    return sources, distances, point_cells, max(s.horizon for s in sources)
+    if key == DAILY_NEEDS:  # one combined source, scored as the food walk is
+        food, convenience, *stops = distances
+        distances = [daily_needs_distances(food, convenience, stops)]
+    return sources, distances, point_cells, max(horizons)
 
 
 def _horizon(distance_set: IndicatorResultSetRow) -> float:
@@ -474,10 +512,11 @@ def distance_set_ids(
     """The ids of the published distance result sets ``key``'s views are read from:
     what a view's figures stand on, as a cache key."""
     sets = _current(project_backend, network_mode)
-    return [
+    ids = [
         str(_published(sets, distance_slug(source)).id)
         for source in _source_keys(key, sets)
     ]
+    return sorted(ids) if key == DAILY_NEEDS else ids
 
 
 def square_values(
@@ -493,7 +532,7 @@ def square_values(
     """``view`` of ``key`` per square the methodology analyses (``cell_values``),
     as ``region_view`` reads them before aggregating."""
     sets = _current(project_backend, network_mode)
-    policy = methodology_of(_published(sets, access_share_slug(key)))
+    policy = methodology_of(_published(sets, access_share_slug(_scored(key))))
     values, _ = _cell_values(
         project_backend, sets, key, view, policy, per_point, published, input_cache
     )
@@ -535,7 +574,7 @@ def region_view(
     squares, distances, members, people, shares) for the next view while the data
     stays the same."""
     sets = _current(project_backend, network_mode)
-    slug = access_share_slug(key)
+    slug = access_share_slug(_scored(key))
     policy = methodology_of(_published(sets, slug))
     values, horizon = _cell_values(
         project_backend, sets, key, view, policy, per_point, published, input_cache
@@ -584,7 +623,7 @@ def area_view(
     ``area_pop_pct_access_500m_<key>_score`` (``published``: see ``cell_values``;
     ``input_cache``: see ``region_view``, here the areas' cell shares)."""
     sets = _current(project_backend, network_mode)
-    slug = area_slug(access_share_slug(key))
+    slug = area_slug(access_share_slug(_scored(key)))
     policy = methodology_of(_published(sets, slug))
     rules = area_weighting_rules(policy)
     features = project_backend.feature
@@ -629,6 +668,7 @@ def area_view(
 
 
 __all__ = [
+    "DAILY_NEEDS_KEYS",
     "AccessView",
     "BeyondHorizonError",
     "PointCells",
@@ -636,6 +676,7 @@ __all__ = [
     "aggregate_view",
     "area_view",
     "cell_values",
+    "daily_needs_distances",
     "distance_set_ids",
     "methodology_of",
     "published_view",

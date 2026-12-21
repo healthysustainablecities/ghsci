@@ -20,6 +20,7 @@ from ghsci.indicators.access_views import (
     _as_stored,
     aggregate_view,
     cell_values,
+    daily_needs_distances,
     read_points,
 )
 from ghsci.indicators.builtins._params import AccessScoreParams
@@ -316,3 +317,39 @@ def test_a_group_without_a_figure_stays_none(slug: str) -> None:
     figures = _as_stored(_SHARE, slug, {"a": None, "b": 100.00000000000001, "c": 40.0})
     assert figures == {"a": None, "b": 100.0, "c": 40.0}
     assert _as_stored(_SHARE, slug, {"a": None}) == {"a": None}
+
+
+def test_daily_needs_point_distance_is_longest_of_three_with_nearer_stop() -> None:
+    food = _distances([230.0, 100.0])
+    conv = _distances([184.0, 90.0])
+    osm = _distances([155.0, 700.0])
+    gtfs = _distances([165.0, 300.0])
+    assert daily_needs_distances(food, conv, [osm, gtfs]).tolist() == [230.0, 300.0]
+
+
+def test_daily_needs_point_without_any_one_distance_has_no_result() -> None:
+    one = _distances([100.0, 100.0, 100.0])
+    missing = _distances([None, 100.0, 100.0])
+    got = daily_needs_distances(
+        missing, _distances([100.0, None, 100.0]), [_distances([100.0, 100.0, None])]
+    )
+    assert np.isnan(got).all()
+    assert daily_needs_distances(one, one, [one]).tolist() == [100.0] * 3
+
+
+def test_daily_needs_without_gtfs_uses_osm_stops_only() -> None:
+    got = daily_needs_distances(
+        _distances([50.0]), _distances([60.0]), [_distances([400.0])]
+    )
+    assert got.tolist() == [400.0]
+
+
+def test_daily_needs_square_median_distance_view() -> None:
+    # Two points in c0, one in c1: each square's median of the combined distances.
+    combined = daily_needs_distances(
+        _distances([100.0, 300.0, 50.0, 1.0]),
+        _distances([200.0, 100.0, 50.0, 1.0]),
+        [_distances([150.0, 500.0, 900.0, 1.0])],
+    )
+    values = cell_values(_MEDIAN, [Source(_BINARY, 2000.0)], [combined], _cells(2, 1))
+    assert values == {"c0": 350.0, "c1": 900.0}
