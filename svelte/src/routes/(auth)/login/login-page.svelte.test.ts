@@ -133,4 +133,7 @@ test('a refused sign-in points at the confirmation email and the reset page', as
 
 	await expect.element(screen.getByText('Incorrect email or password.')).toBeVisible();
 	await expect.element(screen.getByText(/First open the confirmation email/)).toBeVisible();
+
+	await screen.getByRole('button', { name: 'Create account' }).click();
+	await expect.element(screen.getByText('Incorrect email or password.')).not.toBeInTheDocument();
 });

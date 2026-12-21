@@ -58,6 +58,12 @@
 		});
 	});
 
+	function showPanel(next: typeof panel) {
+		panel = next;
+		// A refused sign-in says nothing about the other form.
+		error = null;
+	}
+
 	// Arriving from a FAILED OAuth callback. The server redirects here with a
 	// slug for every provider failure — a browser is mid-navigation, so JSON
 	// would strand it — and until this existed nobody read the parameter: the
@@ -172,7 +178,7 @@
 					class={panel === 'sign-in'
 						? 'bg-background rounded-md py-1.5 font-medium shadow-sm'
 						: 'text-muted-foreground hover:text-foreground rounded-md py-1.5'}
-					onclick={() => (panel = 'sign-in')}
+					onclick={() => showPanel('sign-in')}
 				>
 					Sign in
 				</button>
@@ -181,7 +187,7 @@
 					class={panel !== 'sign-in'
 						? 'bg-background rounded-md py-1.5 font-medium shadow-sm'
 						: 'text-muted-foreground hover:text-foreground rounded-md py-1.5'}
-					onclick={() => (panel = 'other')}
+					onclick={() => showPanel('other')}
 				>
 					{signup ? 'Create account' : 'Request access'}
 				</button>
