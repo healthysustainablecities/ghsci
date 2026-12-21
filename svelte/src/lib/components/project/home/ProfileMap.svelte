@@ -28,7 +28,8 @@
 	}: {
 		/** The study area: framed, and drawn as a line. */
 		region: Geometry | null;
-		/** The raster's TileJSON address; null when there is none. */
+		/** The raster's TileJSON address; null when there is none, and then the map is
+		 *  the no-result squares alone, if any. */
 		valueRaster: string | null;
 		/** Class breaks, in the raster's unit, and one colour more than breaks. */
 		breaks: number[];
@@ -51,10 +52,12 @@
 		class?: string;
 	} = $props();
 
-	const tileJson = useRasterTileJson(() => valueRaster);
+	// A city where no point reached the destination has only its no-result squares.
+	const drawn = $derived(valueRaster ?? noResultRaster);
+	const tileJson = useRasterTileJson(() => drawn);
 </script>
 
-{#if !region || !valueRaster || tileJson.failed}
+{#if !region || !drawn || tileJson.failed}
 	<p class="text-muted-foreground p-4 text-sm">{missing}</p>
 {:else}
 	<figure class="relative flex min-w-0 flex-col lg:h-full">

@@ -13,6 +13,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
+	import { MediaQuery } from 'svelte/reactivity';
 	import ClassLegend from './ClassLegend.svelte';
 	import ProfileMap from './ProfileMap.svelte';
 	import type { TopicView } from './topics.js';
@@ -26,8 +27,7 @@
 		regionPending = false,
 		unsettled = false,
 		gridRaster = { url: null, state: 'pending' },
-		analysisHref,
-		flip = false
+		analysisHref
 	}: {
 		projectId: string;
 		name: string;
@@ -41,9 +41,12 @@
 		/** For a map of a grid result. */
 		gridRaster?: GridRaster;
 		analysisHref: string;
-		/** The map on the left, where there is room for two columns. */
-		flip?: boolean;
 	} = $props();
+
+	// Wide: the map spans the page under the card, which keeps the study area clear of it.
+	const wide = new MediaQuery('min-width: 64rem', true);
+	/** The card's width and margins, in pixels. */
+	const CARD_PX = 24 + 400 + 24;
 
 	let near = $state(false);
 	function whenNear(node: HTMLElement) {
@@ -75,15 +78,14 @@
 	const headingId = $derived(`profile-topic-${topic.id}`);
 </script>
 
+<!-- Wide, with a map: the map across the page and the figures on a card over it, as
+	 in the hero. Without one, or on a phone, the card's content in the page's flow. -->
 <section
 	aria-labelledby={headingId}
 	data-testid="profile-topic"
-	class={cn(
-		'grid gap-8 border-b px-5 py-10 lg:gap-11 lg:px-14 lg:py-11',
-		topic.map && 'lg:grid-cols-2'
-	)}
+	class={cn('profile-topic relative border-b', !topic.map && 'px-5 py-10 lg:px-14 lg:py-11')}
 >
-	<div class={cn('min-w-0', flip && 'lg:order-last')}>
+	<div class={cn('profile-card min-w-0', topic.map && 'px-5 py-10 lg:px-14 lg:py-11')}>
 		<h2 id={headingId} class="text-xl font-semibold tracking-[-0.01em] text-balance">
 			{topic.title}
 		</h2>
@@ -123,9 +125,11 @@
 
 	{#if topic.map}
 		{@const { title, subtitle, alt, breaks, ramp, bands } = topic.map}
-		<div class="min-w-0 self-start" {@attach whenNear}>
+		<div class="min-w-0" {@attach whenNear}>
 			{#if !near || regionPending || raster.state === 'pending'}
-				<Skeleton class="h-105 rounded-xl" />
+				<div data-map-pending class="h-80 lg:h-150">
+					<Skeleton class="size-full rounded-none" />
+				</div>
 			{:else}
 				<ProfileMap
 					{region}
@@ -135,10 +139,13 @@
 					{ramp}
 					alt={alt(name)}
 					missing={raster.state === 'busy' ? m.profile_map_busy() : undefined}
-					class="h-105 overflow-hidden rounded-xl border"
+					padding={wide.current ? { top: 48, bottom: 160, right: 48, left: CARD_PX + 24 } : 24}
+					class="h-80 lg:h-150"
 				>
 					{#snippet legend()}
-						<div class="mt-2 max-w-md">
+						<div
+							class="bg-card text-card-foreground px-5 py-3 lg:absolute lg:right-4 lg:bottom-9 lg:w-max lg:max-w-md lg:rounded-xl lg:border lg:px-3 lg:py-2.5 lg:shadow-sm"
+						>
 							<ClassLegend {title} {subtitle} {bands} {ramp} horizon={raster.horizon} />
 						</div>
 					{/snippet}
@@ -147,3 +154,24 @@
 		</div>
 	{/if}
 </section>
+
+<style>
+	/* Over the map once there is one, or its placeholder: a map that cannot be drawn
+	   leaves the card in the page's flow, with the line that says so under it. */
+	@media (min-width: 64rem) {
+		.profile-topic:has(:global(figure), [data-map-pending]) > .profile-card {
+			position: absolute;
+			top: 1.5rem;
+			left: 1.5rem;
+			z-index: 10;
+			width: 25rem;
+			max-height: calc(100% - 3rem);
+			overflow-y: auto;
+			padding: 1.25rem 1.5rem;
+			border: 1px solid var(--border);
+			border-radius: var(--radius-xl);
+			background: var(--card);
+			box-shadow: var(--shadow-sm);
+		}
+	}
+</style>
