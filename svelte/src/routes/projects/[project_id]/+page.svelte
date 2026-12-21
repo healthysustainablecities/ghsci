@@ -645,7 +645,7 @@
 	</div>
 	{#if below}
 		<div class="bg-card text-card-foreground">
-			{#each below.topics as topic, index (topic.id)}
+			{#each below.topics as topic (topic.id)}
 				<ProfileTopic
 					projectId={projectStore.id}
 					name={cfg.name}
@@ -656,7 +656,6 @@
 					{unsettled}
 					gridRaster={gridRasterOf(topic.map)}
 					{analysisHref}
-					flip={index % 2 === 1}
 				/>
 			{/each}
 		</div>

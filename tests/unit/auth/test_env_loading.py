@@ -175,3 +175,23 @@ def test_the_cli_loader_reports_when_there_was_no_file(
 
     assert context.env_file is None
     assert "environment only" in context.describe()
+
+
+def test_the_cli_loader_registers_the_edition_s_storage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A server-edition box stores in Postgres, whose adapter only exists once the
+    edition registers it. The API and the apply worker load the edition; the
+    CLIs did not, so ``bootstrap --adopt-unowned`` on production stopped at
+    "unknown storage backend 'postgres'" before doing anything."""
+
+    from ghsci.storage import manager
+
+    # Unregistered for this test, whatever an earlier test in the process loaded.
+    monkeypatch.setattr(manager, "_BACKEND_FACTORIES", {"duckdb": manager._open_duckdb})
+    path = _env_file(tmp_path, "GHSCI_EDITION=server\n")
+
+    context = load_cli_context(path)
+
+    assert context.deployment.storage.backend == "postgres"
+    assert "postgres" in manager.registered_backends()
