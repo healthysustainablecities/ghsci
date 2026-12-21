@@ -396,7 +396,7 @@
 	"date_next_month": "Next month",
 	"date_previous_month": "Previous month",
 	"dialog_close": "Close",
-	"distribution_explain_average": "The average for residents is {value} {unit}. The bars show how residents are spread around it.",
+	"distribution_explain_average": "Average for residents: {value} {unit}. The bars show how residents are spread around it.",
 	"distribution_explain_target": "{share} of residents live where this is at least {target} {unit}, the level linked to walking for transport.",
 	"distribution_from": "{value} or more",
 	"distribution_label": "How residents are spread: {label}",

@@ -66,9 +66,9 @@ test('a bar takes its middle colour, an open bar the colour at its limit', () =>
 	]);
 });
 
-test('no people, or counts for other limits, give no bars', () => {
+test('no people: no bars; counts for other limits: not read yet', () => {
 	const counts = { breaks: [5], cells: [1, 1], population: [0, 0] };
 	expect(distributionBars([5], counts, scale)).toBeNull();
 	expect(distributionBars([5], { ...counts, population: null }, scale)).toBeNull();
-	expect(distributionBars([6], { ...counts, population: [1, 1] }, scale)).toBeNull();
+	expect(distributionBars([6], { ...counts, population: [1, 1] }, scale)).toBeUndefined();
 });

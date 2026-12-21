@@ -2757,3 +2757,56 @@ test('a failed indicator shows no distribution', async () => {
 	await expect.element(screen.getByTestId('indicator-failed')).toBeVisible();
 	expect(distribution()).toBeNull();
 });
+
+test('another metric brings its own distribution with it', async () => {
+	// Answers that take a moment, as over a network: the chart must follow each one
+	// without waiting for something else to redraw the page.
+	fetchClasses.mockImplementation(async (_projectId, _rsid, breaks) => {
+		await new Promise((done) => setTimeout(done, 40));
+		return {
+			breaks: [...breaks],
+			cells: [...breaks.map(() => 1), 1],
+			population: [...breaks.map(() => 10), 10] as unknown as null
+		};
+	});
+	const walk = 'local_walkability';
+	const family = (key: string, label: string) => ({
+		key,
+		label,
+		summary: '',
+		unit_label: '',
+		topic: 'walkability',
+		topic_label: 'Walkability',
+		grains: [{ grain: 'grid_cell', slug: key, label: 'Map grid', unit_label: '', basis_note: '' }]
+	});
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [
+			spreadItem,
+			cityMean,
+			{
+				...spreadItem,
+				slug: walk,
+				name: 'Walkability',
+				result_set_id: 'rs-walk',
+				distribution: { city_slug: 'pop_walkability', target: null }
+			}
+		],
+		families: [family(spreadItem.slug, 'Population density'), family(walk, 'Walkability')],
+		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 }, 'rs-walk': { c0: 1, c1: 9 } },
+		cityFigures: [
+			{ slug: 'pop_nh_pop_density', value: 2345 },
+			{ slug: 'pop_walkability', value: 678 }
+		]
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByRole('button', { name: 'Average 2.3k' })).toBeVisible();
+
+	await screen.getByRole('option', { name: 'Walkability' }).click();
+	await expect.element(screen.getByRole('button', { name: 'Average 678' })).toBeVisible();
+	await screen.getByRole('option', { name: 'Population density' }).click();
+	await expect.element(screen.getByRole('button', { name: 'Average 2.3k' })).toBeVisible();
+
+	// Back to a metric already read: every answer is there at once.
+	await screen.getByRole('option', { name: 'Walkability' }).click();
+	await expect.element(screen.getByRole('button', { name: 'Average 678' })).toBeVisible();
+});

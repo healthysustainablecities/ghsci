@@ -63,8 +63,6 @@
 	);
 
 	const exact = (value: number) => formatNumber(value, { maximumFractionDigits: 2 });
-	const figure = (slug: string | undefined) =>
-		city.data?.figures.find((entry) => entry.slug === slug)?.value;
 
 	interface Shown {
 		bars: DistributionBar[];
@@ -75,10 +73,16 @@
 	}
 	/** This metric's chart: undefined while it is read, null when it has none. */
 	const current = $derived.by<Shown | null | undefined>(() => {
-		if (!limits.length || counts.isError || city.isError) return null;
-		if (!counts.data || !city.data) return undefined;
-		const bars = distributionBars(limits, counts.data, scale);
-		if (!bars) return null;
+		// Both read every time, before any return: a query announces only the fields
+		// read so far, so one skipped while the other loads would never be seen.
+		const failed = [counts.isError, city.isError].includes(true);
+		const [tally, figures] = [counts.data, city.data?.figures];
+		if (!limits.length || failed) return null;
+		if (!tally || !figures) return undefined;
+		const figure = (slug: string | undefined) =>
+			figures.find((entry) => entry.slug === slug)?.value;
+		const bars = distributionBars(limits, tally, scale);
+		if (!bars) return bars;
 		const chart = {
 			bars,
 			target: target?.value ?? null,
@@ -106,9 +110,10 @@
 
 	// While the next metric is read the last one stays, whole and dimmed, so the
 	// chart, its headline and its target are always of the same metric.
-	let shown = $state.raw<Shown | null>(null);
-	$effect.pre(() => {
-		if (current !== undefined) shown = current;
+	let last: Shown | null = null;
+	const shown = $derived.by(() => {
+		if (current !== undefined) last = current;
+		return last;
 	});
 </script>
 

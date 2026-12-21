@@ -61,19 +61,20 @@ export function distributionLimits(
 	);
 }
 
-/** The bars between `limits`, or null when `counts` were taken at other limits or
- *  hold no people. */
+/** The bars between `limits`; null when `counts` hold no people. Undefined when they
+ *  were taken at other limits: the last metric's, still there while the next is read. */
 export function distributionBars(
 	limits: readonly number[],
 	counts: ClassTally,
 	scale: ChoroplethScale
-): DistributionBar[] | null {
+): DistributionBar[] | null | undefined {
 	const people = counts.population;
 	const total = people?.reduce((sum, n) => sum + n, 0) ?? 0;
 	const sameLimits =
 		counts.breaks.length === limits.length &&
 		counts.breaks.every((stop, index) => stop === limits[index]);
-	if (!people || !(total > 0) || !sameLimits) return null;
+	if (!sameLimits) return undefined;
+	if (!people || !(total > 0)) return null;
 	// As the map's `step` paints it: a value at a break is in the class above.
 	const colorOf = (value: number) =>
 		scale.colors[scale.breaks.filter((stop) => stop <= value).length];
