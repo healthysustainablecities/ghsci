@@ -4688,6 +4688,8 @@ export interface components {
             minzoom: number;
             /** Maxzoom */
             maxzoom?: number | null;
+            /** Detail Minzoom */
+            detail_minzoom?: number | null;
             /** Cluster */
             cluster: boolean;
             /** Default Visible */

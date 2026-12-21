@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import shutil
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -90,6 +92,49 @@ def test_pmtiles_build_is_atomic_and_catalogued(tmp_path: Path) -> None:
         assert assets[0].zone == "serving"
         assert assets[0].format == "pmtiles"
         assert assets[0].metadata_json["data_generation"] == "generation-1"
+
+
+@pytest.mark.integration
+def test_a_split_build_keeps_properties_only_from_its_detail_zoom(
+    tmp_path: Path,
+) -> None:
+    """Sample points ship ids only where the map draws dots and hovers them;
+    the zooms below hold the same features with no properties (the density
+    shading needs positions only). One archive, every zoom present."""
+    if shutil.which("tippecanoe") is None or shutil.which("tippecanoe-decode") is None:
+        pytest.skip("tippecanoe is not installed")
+
+    with duckdb_backend(tmp_path) as backend:
+        project = backend.open_project_backend(ProjectId(uuid4()))
+        _seed_one_cell(project)
+        [asset] = materialize_pmtiles(
+            project_backend=project,
+            artifact_root=tmp_path / "artifacts",
+            data_generation="generation-1",
+            specs=(TileBuildSpec("grid_cell", minzoom=0, maxzoom=3, detail_minzoom=2),),
+        )
+
+    archive = _published(tmp_path / "artifacts" / "tiles" / "generation-1")
+    decoded = json.loads(
+        subprocess.run(
+            ["tippecanoe-decode", str(archive)],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    )
+    keys_by_zoom: dict[int, set[str]] = {}
+    for tile in decoded["features"]:
+        for layer in tile["features"]:
+            for feature in layer["features"]:
+                keys_by_zoom.setdefault(tile["properties"]["zoom"], set()).update(
+                    feature["properties"]
+                )
+    assert sorted(keys_by_zoom) == [0, 1, 2, 3]
+    assert keys_by_zoom[0] == keys_by_zoom[1] == set()
+    assert "id" in keys_by_zoom[2] and "id" in keys_by_zoom[3]
+    assert asset.metadata_json["detail_minzoom"] == 2
+    assert not list(archive.parent.glob(".*.pmtiles"))
 
 
 @pytest.mark.integration

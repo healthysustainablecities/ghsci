@@ -9,6 +9,7 @@ import {
 	STROKE_SHAPE,
 	choroplethFillPaint,
 	circlePaint,
+	densityPaint,
 	fillPaint,
 	hoverCase,
 	hoverValue,
@@ -119,6 +120,22 @@ describe('circlePaint', () => {
 	it('themes the halo', () => {
 		expect(circlePaint(style({}), true, 'light')!['circle-stroke-color']).toBe(HOVER_HALO.light);
 		expect(HOVER_HALO.light).not.toBe(HOVER_HALO.dark);
+	});
+});
+
+describe('densityPaint', () => {
+	it("shades in the layer's colour and hands over to the dots at the detail zoom", () => {
+		const p = densityPaint(style({ color: '#b07aa1', opacity: 0.85 }), 14)!;
+		const ramp = p['heatmap-color'] as unknown[];
+		expect(ramp[4]).toBe('rgba(176,122,161,0)');
+		expect(ramp.at(-1)).toBe('rgba(176,122,161,0.8)');
+		// Full strength until the dots start, gone a zoom after.
+		expect(p['heatmap-opacity']).toEqual(['interpolate', ['linear'], ['zoom'], 14, 0.85, 15, 0]);
+	});
+
+	it('keeps a colour that is not #rrggbb as it is', () => {
+		const ramp = densityPaint(style({ color: 'red' }), 14)!['heatmap-color'] as unknown[];
+		expect(ramp.at(-1)).toBe('red');
 	});
 });
 
