@@ -344,12 +344,13 @@ def build_workspace_manifest(
         project_backend_factory=project_backend_factory,
     )
 
+    # A compute intermediate succeeds too, but has no values to serve.
+    intermediates = ephemeral_slugs_to_grain()
+
     # ``computed`` is backed exclusively by the atomically published generation.
     # During replacement it therefore remains one coherent prior snapshot while
     # artifact status communicates ``updating``; failure never masquerades as
     # absence and never exposes the private partial build.
-    # A compute intermediate succeeds too, but has no values to serve.
-    intermediates = ephemeral_slugs_to_grain()
     computed = [
         item
         for item in indicators.items
