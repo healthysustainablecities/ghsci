@@ -67,8 +67,7 @@ if TYPE_CHECKING:
 
 #: The template's own codename.
 LAS_PALMAS_CODENAME = "las-palmas"
-#: The reference run's codename. Not ``las-palmas_…``: an account's copies of the
-#: first example are recognised by that prefix (``_clone_for_owner``).
+#: The reference run's codename.
 LAS_PALMAS_2025_CODENAME = "las-palmas-2025-reference"
 LAS_PALMAS_2025_NAME = "Las Palmas 2025 — reference run (legacy 4.16 inputs)"
 #: The SHA-256 of the first example's population tile (``LAS_PALMAS_POP_TIF``). No
@@ -468,6 +467,6 @@ def is_builtin_fixture(project: ProjectRecord) -> bool:
     """Whether ``project`` is a server-seeded fixture row: UNOWNED, with a
     built-in codename. The one identity the reconcile, the delete guard, the
     cutover adoption and the activation check share. An owned row with the same
-    codename — an account's clone, a template instance, or the fixture handed to
-    a user by an ownership transfer — is that user's project."""
+    codename — a template instance, or the fixture handed to a user by an
+    ownership transfer — is that user's project."""
     return project.owner_id is None and project.codename in BUILTIN_EXAMPLE_CODENAMES
