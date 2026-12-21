@@ -32,7 +32,9 @@ const workspace = {
 	projectId: 'p1',
 	metrics: [metric('walk', 'Walkability', 'rs-walk'), metric('food', 'Access to food', 'rs-food')],
 	selectedFamilyKey: 'walk',
-	layers: [{ type_slug: 'network', name: 'Street network', count: 37559 } as VisibleLayer],
+	layers: [
+		{ id: 'network', type_slug: 'network', name: 'Street network', count: 37559 } as VisibleLayer
+	],
 	reports: { status: 'absent', items: [] } as AnalysisWorkspace['reports'],
 	updateReport: () => {},
 	runActive: false,
@@ -73,6 +75,43 @@ test('ticking a layer row and choosing CSV downloads the ticked files', async ()
 		])
 	);
 	vi.restoreAllMocks();
+});
+
+test('one row, and one file, for each feature type', async () => {
+	const entry = (id: string, type_slug: string, name: string) =>
+		({ id, type_slug, name, count: 1 }) as VisibleLayer;
+	const population = entry('population', 'grid_cell', 'Population');
+	const withLayers = (layers: VisibleLayer[]) => ({
+		workspace: { ...workspace, selectedFamilyKey: null, layers } as AnalysisWorkspace
+	});
+	const screen = await render(
+		GroupedDownloads,
+		withLayers([
+			population,
+			entry('heat_pop_density', 'grid_cell', 'Population density around each square'),
+			entry('heat_lst', 'landsat_hot_season', 'Land surface temperature'),
+			entry('heat_albedo', 'landsat_hot_season', 'Surface reflectivity')
+		])
+	);
+	const grid = screen.getByRole('checkbox', { name: 'Population and heat index inputs' });
+	const landsat = screen.getByRole('checkbox', {
+		name: 'Land surface temperature, Surface reflectivity'
+	});
+	await expect.element(landsat).toBeVisible();
+	expect(screen.getByRole('checkbox').elements()).toHaveLength(4); // and the two indicators
+	await grid.click();
+	await landsat.click();
+	await expect.element(screen.getByRole('button', { name: 'Download 2 layers' })).toBeEnabled();
+	// A layer is found by its own name inside a shared file.
+	await screen.getByRole('searchbox').fill('around each square');
+	await expect.element(grid).toBeVisible();
+	await expect.element(landsat).not.toBeInTheDocument();
+	await screen.unmount();
+
+	const without = await render(GroupedDownloads, withLayers([population]));
+	await expect
+		.element(without.getByRole('checkbox', { name: 'Population', exact: true }))
+		.toBeVisible();
 });
 
 test('the button is disabled with nothing ticked', async () => {

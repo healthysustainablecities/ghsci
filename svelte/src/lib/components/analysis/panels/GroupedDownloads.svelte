@@ -27,7 +27,7 @@
 		| { kind: 'report'; key: string; report: Report }
 		| { kind: 'note'; key: string }
 		| { kind: 'metric'; key: string; metric: Metric }
-		| { kind: 'layer'; key: string; layer: Layer }
+		| { kind: 'layer'; key: string; name: string; layers: Layer[] }
 		| { kind: 'legacy'; key: string; table: string };
 
 	const legacyTables: Record<string, string> = $derived({
@@ -39,6 +39,12 @@
 		['geoparquet', 'GeoParquet'],
 		['gpkg', 'GeoPackage']
 	];
+
+	// A feature type is one file, whatever the layers drawn from it.
+	const fileName = (type: string, layers: Layer[]) =>
+		type === 'grid_cell' && layers.some((layer) => layer.id.startsWith('heat_'))
+			? msg.download_grid_layers()
+			: layers.map((layer) => layer.name).join(', ');
 
 	const groups = $derived.by<ListGroup<Row>[]>(() => {
 		const out: ListGroup<Row>[] = [];
@@ -59,7 +65,9 @@
 			out.push({
 				key: 'layers',
 				label: msg.download_layers(),
-				items: workspace.layers.map((layer) => ({ kind: 'layer', key: layer.type_slug, layer }))
+				items: [...Map.groupBy(workspace.layers, (layer) => layer.type_slug)].map(
+					([key, layers]) => ({ kind: 'layer', key, name: fileName(key, layers), layers })
+				)
 			});
 		if (workspace.metrics.length)
 			out.push({
@@ -79,7 +87,7 @@
 				: row.kind === 'metric'
 					? [row.metric.label, row.metric.summary]
 					: row.kind === 'layer'
-						? [row.layer.name]
+						? [row.name, ...row.layers.map((layer) => layer.name)]
 						: [legacyTables[row.table]];
 
 	function flip(set: Set<string>, key: string): void {
@@ -145,14 +153,14 @@
 		{:else if row.kind === 'layer'}
 			<label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
 				<Checkbox
-					checked={dl.layerSlugs.has(row.layer.type_slug)}
-					onCheckedChange={() => flip(dl.layerSlugs, row.layer.type_slug)}
-					aria-label={row.layer.name}
+					checked={dl.layerSlugs.has(row.key)}
+					onCheckedChange={() => flip(dl.layerSlugs, row.key)}
+					aria-label={row.name}
 				/>
-				<span class="min-w-0 flex-1 truncate">{row.layer.name}</span>
+				<span class="min-w-0 flex-1 truncate" title={row.name}>{row.name}</span>
 			</label>
 			<span class="text-muted-foreground shrink-0 text-xs tabular-nums">
-				{formatNumber(row.layer.count)}
+				{formatNumber(row.layers[0].count)}
 			</span>
 		{:else}
 			<span class="flex min-w-0 flex-1 flex-col">

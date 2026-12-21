@@ -9,7 +9,9 @@ so downstream consumers recompute only when they actually need the values.
 This is storage policy, not a scientific-methodology switch. The run writes
 the sample-grain values it holds to the generation snapshot's per-point file
 (``spatial.snapshots.SAMPLE_POINT_RESULTS_NAME``); that file, not the database,
-is where they can be read after the run.
+is where they can be read after the run. An intermediate of another grain (the
+grid step of land surface temperature) is in no file: after the run only the
+results made from it can be read.
 """
 
 from __future__ import annotations

@@ -2,10 +2,11 @@
 // user's show/hide selection survives navigation + reload. This is display
 // state, NOT project config — it never touches the project draft/snapshot.
 //
-// Keyed by project id; layers are identified by their stable `type_slug`, so a
-// rebuild that adds layers leaves existing choices intact (a layer with no saved
-// flag falls back to its `default_visible`). Plain synchronous localStorage —
-// no runes/effects, so persistence never depends on effect scheduling.
+// Keyed by project id; layers are identified by their manifest `id`, so a rebuild
+// that adds layers leaves existing choices intact. A layer with no saved flag takes
+// its default (`seedAnalysisLayers`); a saved id that is no layer is ignored. Plain
+// synchronous localStorage: no runes/effects, so persistence never depends on effect
+// scheduling.
 import { readJson, writeJson } from './_localStore';
 
 // v2 resets the former "region-only" defaults once. Existing v1 blobs contain
@@ -13,14 +14,14 @@ import { readJson, writeJson } from './_localStore';
 // would make the new all-layers-visible policy ineffective for current users.
 const KEY = 'ghsci_explore_layers_v2';
 
-/** `{ [projectId]: { [type_slug]: visible } }` */
+/** `{ [projectId]: { [layerId]: visible } }` */
 type VisibilityBlob = Record<string, Record<string, boolean>>;
 
 function readBlob(): VisibilityBlob {
 	return readJson<VisibilityBlob>(KEY, {});
 }
 
-/** Saved show/hide flags for a project's layers (by `type_slug`); `{}` when none. */
+/** Saved show/hide flags for a project's layers (by layer `id`); `{}` when none. */
 export function loadLayerVisibility(projectId: string): Record<string, boolean> {
 	if (!projectId) return {};
 	return readBlob()[projectId] ?? {};
@@ -31,15 +32,15 @@ export function loadLayerVisibility(projectId: string): Record<string, boolean> 
 // as they are.
 const TOP_KEY = 'ghsci_explore_top_surface_v1';
 
-/** The surface a project last had on top, by `type_slug`; null when none is saved. */
+/** The surface a project last had on top, by `id`; null when none is saved. */
 export function loadTopSurface(projectId: string): string | null {
 	return readJson<Record<string, string>>(TOP_KEY, {})[projectId] ?? null;
 }
 
-export function saveTopSurface(projectId: string, slug: string | null): void {
+export function saveTopSurface(projectId: string, layerId: string | null): void {
 	if (!projectId) return;
 	const blob = readJson<Record<string, string>>(TOP_KEY, {});
-	if (slug) blob[projectId] = slug;
+	if (layerId) blob[projectId] = layerId;
 	else delete blob[projectId];
 	writeJson(TOP_KEY, blob);
 }

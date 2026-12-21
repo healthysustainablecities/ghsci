@@ -383,21 +383,27 @@ def _reference_shares() -> list[Rollup]:
 
 
 def _heat_rollups() -> list[Rollup]:
-    """The people's view of the heat index: each input, sub-index and the index, the
-    share of people in its most vulnerable class and the share who have an index at
-    all, as population-weighted means."""
+    """The people's view of the heat index: land surface temperature, the one input
+    published (here, its grid step being an intermediate), the sub-indices and the
+    index, the share of people in its most vulnerable class and the share who have an
+    index at all, as population-weighted means."""
+    [lst] = HEAT_INPUTS
     inputs = [
         Rollup(
-            base_slug=spec.slug,
+            base_slug=lst.slug,
             to_grain="region",
-            slug=f"pop_{spec.slug}",
+            slug=f"pop_{lst.slug}",
             category=Topic.URBAN_HEAT,
-            name=f"Population-weighted {spec.name.removeprefix('Grid cell ')}",
-            unit=spec.unit,
-            valid_min=spec.valid_min,
-            valid_max=spec.valid_max,
+            name=f"Population-weighted {lst.name.removeprefix('Grid cell ')}",
+            publication=MetricLabel(
+                label="Land surface temperature",
+                summary="How hot the ground gets in the hottest four months.",
+                unit_label="°C",
+            ),
+            unit=lst.unit,
+            valid_min=lst.valid_min,
+            valid_max=lst.valid_max,
         )
-        for spec in HEAT_INPUTS
     ]
     scores = [
         Rollup(

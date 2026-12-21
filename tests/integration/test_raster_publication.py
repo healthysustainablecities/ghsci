@@ -57,6 +57,7 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.backends import CONTRACT_BACKENDS, open_backend, open_project
+from tests._support.grid import write_layer
 from tests._support.indicator_results import (
     complete_on_grid,
     raster_key,
@@ -255,7 +256,7 @@ def test_each_grid_result_set_gets_one_record_named_by_its_key(
             "scope": mask.name.removesuffix(".scope.tif"),
             "grid": grid.grid_digest,
         }
-    population = _path(city, attribute_raster_key(pb, "population_total"))
+    population = _path(city, attribute_raster_key(pb, "population_total", "peak"))
     record = json.loads(population.read_text())
     assert (record["value"], record["rule"]) == (people, "peak")
     with rasterio.open(mask) as src:
@@ -319,14 +320,34 @@ def test_a_layer_with_no_finite_value_writes_no_file(city: dict[str, Any]) -> No
     assert not _path(city, key).exists()
 
 
+def test_a_stored_heat_input_gets_a_record_of_its_mean(city: dict[str, Any]) -> None:
+    """Each stored grid layer of the registry, by its own rule; one the project does
+    not have gets none."""
+    pb = city["pb"]
+    before = publish_rasters(pb, city["root"]).keys
+    cells = pb.feature.list_current_feature_ids(feature_type_slug="grid_cell")
+    write_layer(pb, "pop_density", {fid: float(i) for i, fid in enumerate(cells)})
+
+    published = publish_rasters(pb, city["root"])
+
+    key = attribute_raster_key(pb, "pop_density", "mean")
+    assert published == RasterKeys(before | {key}, complete=True)
+    assert current_raster_keys(pb).keys >= published.keys
+    assert json.loads(_path(city, key).read_text())["rule"] == "mean"
+    assert attribute_raster_key(pb, "pop_density", "peak") != key
+    assert attribute_raster_key(pb, "lcz_rank", "mean") is None
+
+
 _LAYER_KEY = "ab" * 32
 
 
-def _seed_composite(city: dict[str, Any], **attributes: Any) -> Path:
-    """An ``ndvi_year`` layer's file and sentinel feature (``attributes`` over the
+def _seed_composite(
+    city: dict[str, Any], feature_type: str = "ndvi_year", **attributes: Any
+) -> Path:
+    """A ``feature_type`` layer's file and sentinel feature (``attributes`` over the
     sentinel's own); the file's path."""
     pb, root = city["pb"], city["root"]
-    loader_file = root / "ndvi_year" / "ndvi_year" / _LAYER_KEY[:16] / "ndvi.tif"
+    loader_file = root / feature_type / feature_type / _LAYER_KEY[:16] / "ndvi.tif"
     loader_file.parent.mkdir(parents=True)
     with rasterio.open(
         loader_file,
@@ -342,7 +363,7 @@ def _seed_composite(city: dict[str, Any], **attributes: Any) -> Path:
         dst.write(np.ones((2, 2, 2), dtype=np.float32))
     [cell] = pb.feature.list_current_features(feature_type_slug="grid_cell", limit=1)
     ftype = pb.feature_type.upsert_feature_type(
-        type_slug="ndvi_year", name="NDVI", geometry_family="polygon"
+        type_slug=feature_type, name=feature_type, geometry_family="polygon"
     )
     facts = {
         "path": str(loader_file),
@@ -353,11 +374,11 @@ def _seed_composite(city: dict[str, Any], **attributes: Any) -> Path:
         [
             FeatureWrite(
                 feature_type_id=ftype.id,
-                type_slug="ndvi_year",
+                type_slug=feature_type,
                 source_id=cell.source_id,
                 ingestion_run_id=cell.ingestion_run_id,
                 geometry_wkb_hex=cell.geometry_wkb_hex,
-                source_record_ref="ndvi_year",
+                source_record_ref=feature_type,
                 attributes_json={
                     k: v for k, v in (facts | attributes).items() if v is not None
                 },
@@ -372,7 +393,7 @@ def _grid_keys(city: dict[str, Any]) -> set[str | None]:
     return {
         raster_key(city["pb"], city["sets"][slug])
         for slug in ("t_count", "t_weighted", "t_mean")
-    } | {attribute_raster_key(city["pb"], "population_total")}
+    } | {attribute_raster_key(city["pb"], "population_total", "peak")}
 
 
 def test_composite_band_is_a_hard_link(city: dict[str, Any]) -> None:
@@ -384,6 +405,20 @@ def test_composite_band_is_a_hard_link(city: dict[str, Any]) -> None:
     assert key in keys
     linked = _path(city, key)
     assert os.stat(linked).st_ino == os.stat(loader_file).st_ino
+
+
+def test_each_band_the_map_shows_of_one_composite_is_a_link(
+    city: dict[str, Any],
+) -> None:
+    """Two layers of one feature type are two bands of one file."""
+    loader_file = _seed_composite(city, "landsat_hot_season", bands=["lst", "albedo"])
+
+    keys = publish_rasters(city["pb"], city["root"]).keys
+
+    links = {composite_raster_key(_LAYER_KEY, band) for band in (1, 2)}
+    assert keys == _grid_keys(city) | links
+    for key in links:
+        assert _path(city, key).samefile(loader_file)
 
 
 def test_a_broken_composite_never_blocks_the_grid(city: dict[str, Any]) -> None:
@@ -435,7 +470,7 @@ def test_key_changes_with_format_version(
 ) -> None:
     rsid = city["sets"]["t_mean"]
     before = raster_key(city["pb"], rsid)
-    population = attribute_raster_key(city["pb"], "population_total")
+    population = attribute_raster_key(city["pb"], "population_total", "peak")
 
     composite = composite_raster_key(_LAYER_KEY, 2)
 
@@ -445,7 +480,7 @@ def test_key_changes_with_format_version(
 
     assert composite_raster_key(_LAYER_KEY, 2) != composite
     assert raster_key(city["pb"], rsid) != before
-    assert attribute_raster_key(city["pb"], "population_total") != population
+    assert attribute_raster_key(city["pb"], "population_total", "peak") != population
 
 
 def _served(city: dict[str, Any], **kwargs: Any) -> Any:
@@ -462,13 +497,13 @@ def test_population_and_composites_carry_tilejson_urls(city: dict[str, Any]) -> 
 
     manifest = _served(city)
 
-    by_slug = {entry.type_slug: entry for entry in manifest.layers}
-    population = attribute_raster_key(city["pb"], "population_total")
+    by_id = {entry.id: entry for entry in manifest.layers}
+    population = attribute_raster_key(city["pb"], "population_total", "peak")
     composite = composite_raster_key(_LAYER_KEY, 2)  # ``ndvi``, the band shown
-    assert by_slug["grid_cell"].raster_url == (
+    assert by_id["population"].raster_url == (
         f"/api/v1/projects/{pid}/rasters/{population}.json"
     )
-    assert by_slug["ndvi_year"].raster_url == (
+    assert by_id["ndvi_year"].raster_url == (
         f"/api/v1/projects/{pid}/rasters/{composite}.json"
     )
 
@@ -486,9 +521,9 @@ def test_a_scenario_manifest_lists_no_raster_layer(city: dict[str, Any]) -> None
 
     manifest = _served(city, scenario_id=scenario_id)
 
-    slugs = {entry.type_slug for entry in manifest.layers}
-    assert "region" in slugs
-    assert not {"grid_cell", "ndvi_year"} & slugs
+    ids = {entry.id for entry in manifest.layers}
+    assert "region" in ids
+    assert not {"population", "ndvi_year"} & ids
     assert all(entry.raster_url is None for entry in manifest.layers)
 
 
@@ -504,22 +539,22 @@ def test_a_cached_manifest_serves_the_rasters_on_disk(city: dict[str, Any]) -> N
 
     def urls() -> dict[str, str | None]:
         served = served_manifest(cached, artifact_root=root)
-        return {layer.type_slug: layer.raster_url for layer in served.layers}
+        return {layer.id: layer.raster_url for layer in served.layers}
 
     # nothing written yet: Population listed without a URL, the composite not
-    assert urls() == {"region": None, "grid_cell": None}
+    assert urls() == {"region": None, "population": None}
     keys = publish_rasters(city["pb"], city["root"]).keys
-    population = attribute_raster_key(city["pb"], "population_total")
+    population = attribute_raster_key(city["pb"], "population_total", "peak")
     composite = composite_raster_key(_LAYER_KEY, 2)
     assert urls() == {
         "region": None,
-        "grid_cell": f"/api/v1/projects/{pid}/rasters/{population}.json",
+        "population": f"/api/v1/projects/{pid}/rasters/{population}.json",
         "ndvi_year": f"/api/v1/projects/{pid}/rasters/{composite}.json",
     }
 
     assert population is not None
     prune_rasters(root, RasterKeys(keys - {population, composite}, complete=True))
-    assert urls() == {"region": None, "grid_cell": None}
+    assert urls() == {"region": None, "population": None}
 
 
 def _workspace(city: dict[str, Any], tmp_path: Path) -> Callable[..., Any]:
@@ -630,7 +665,7 @@ def test_runs_publish_rasters_after_data_preparation_and_indicators(
             assert outcome.status == "succeeded"
 
         run(with_indicator=False)
-        population = attribute_raster_key(pb, "population_total")
+        population = attribute_raster_key(pb, "population_total", "peak")
         assert _on_disk(root) == {population}
 
         stale = rasters_dir(root) / f"{'0' * 64}.json"
@@ -795,7 +830,7 @@ def test_a_file_a_map_record_names_is_not_pruned(
 
     pb, root, plane = city["pb"], city["root"], make_control_plane(tmp_path)
     publish_rasters(pb, root)
-    key = attribute_raster_key(pb, "population_total")
+    key = attribute_raster_key(pb, "population_total", "peak")
     file = _files(city, key).value
     pb.grid_layers.retire(["population_total"])
 
@@ -842,7 +877,7 @@ def test_without_the_population_only_the_rasters_that_need_it_are_gone(
     [layer] = pb.grid_layers.files()
     layer.unlink()
 
-    assert attribute_raster_key(pb, "population_total") is None
+    assert attribute_raster_key(pb, "population_total", "peak") is None
     assert raster_key(pb, city["sets"]["t_weighted"]) is None
     assert publish_rasters(pb, root) == RasterKeys(rest, complete=True)
     assert current_raster_keys(pb) == RasterKeys(rest | {ring_only}, complete=True)
@@ -861,7 +896,7 @@ def test_a_grid_with_no_lattice_prunes_nothing(
 
     # A read is asked on every page load: it says nothing.
     assert raster_key(pb, city["sets"]["t_mean"]) is None
-    assert attribute_raster_key(pb, "population_total") is None
+    assert attribute_raster_key(pb, "population_total", "peak") is None
     assert "no grid lattice recorded" not in caplog.text
 
     for keys in (lambda: publish_rasters(pb, root), lambda: current_raster_keys(pb)):
@@ -892,11 +927,11 @@ def test_a_scene_found_under_the_same_generation_joins_the_cached_manifest(
 
     def layers(**kwargs: Any) -> dict[str, str | None]:
         items = read(**kwargs).prepared_layers.items
-        return {item.type_slug: item.raster_url for item in items}
+        return {item.id: item.raster_url for item in items}
 
     publish_rasters(city["pb"], city["root"])
     before = layers()
-    assert "grid_cell" in before and "ndvi_year" not in before
+    assert "population" in before and "ndvi_year" not in before
     assert len(builds) == 1
 
     _seed_composite(city)

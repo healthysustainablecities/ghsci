@@ -47,7 +47,7 @@ def test_every_counted_indicator_is_shown_somewhere() -> None:
         for key in counted
         if all(grain.grain != "grid_cell" for grain in metrics[key].grains)
     }
-    assert city_only == {"region_area_sqkm"}
+    assert city_only == {"region_area_sqkm", "urban_heat_land_surface_temp_c"}
 
 
 def test_an_indicator_holds_every_way_of_reading_it() -> None:

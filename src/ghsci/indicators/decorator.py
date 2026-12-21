@@ -50,6 +50,17 @@ class IndicatorDefinitionError(ValueError):
 class IndicatorSpec(BaseModel):
     """The indicator's typed metadata, extracted by the decorator.
 
+    An indicator is a named, documented summary measure of a health- or
+    sustainability-relevant aspect of a city, computed by a stated method from data for a
+    reporting unit (a sample point, grid cell, area or the region) and expressed so values
+    compare across units and cities (a rate, share, density, distance, weighted mean or
+    score). A published sub-index of a composite is an indicator. A value used only as an
+    input, a denominator or a study-region fact is data or context, even when stored per
+    grid cell: it is not listed as an indicator, and where it has a map form it is a map
+    layer.
+
+    The known exceptions are listed in ``docs/architecture/08_INDICATOR_AUTHORING.md``.
+
     Stamped onto the kernel function as ``__indicator_spec__``. The
     catalog sync algorithm projects each spec into a
     ``curated.indicator_definition`` row.

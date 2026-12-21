@@ -486,6 +486,7 @@ const classesOf = (resultSetId: string, slug: string, breaks: number[]) => {
  *  from its value raster. */
 function gridLayer() {
 	return {
+		id: 'population',
 		type_slug: 'grid_cell',
 		name: 'Population',
 		role: 'input',
@@ -505,7 +506,8 @@ function gridLayer() {
 		geojson_url: null,
 		tile_url_template: null,
 		pmtiles_url: null,
-		raster_url: POPULATION_URL
+		raster_url: POPULATION_URL,
+		unit_label: 'people'
 	} satisfies components['schemas']['LayerManifestEntry'];
 }
 
@@ -513,6 +515,7 @@ function gridLayer() {
  *  at or under `GEOJSON_MAX_FEATURES`. */
 function openSpaceLayer(count: number) {
 	return {
+		id: 'open_space',
 		type_slug: 'open_space',
 		name: 'Open spaces',
 		role: 'input',
@@ -561,6 +564,7 @@ const NDVI_URL = (() => {
 /** The year's NDVI: a raster layer, as the server lists one that has a file. */
 function ndviLayer() {
 	return {
+		id: 'ndvi_year',
 		type_slug: 'ndvi_year',
 		name: 'NDVI, year',
 		role: 'input',

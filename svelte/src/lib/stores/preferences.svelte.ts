@@ -83,15 +83,15 @@ export class PreferencesStore {
 		this.persist();
 	}
 
-	/** Merge a per-layer style patch (color / size / opacity) for `typeSlug`. */
-	setLayerStyle(typeSlug: string, patch: Partial<LayerStyleOverride>): void {
-		this.prefs.layers[typeSlug] = { ...this.prefs.layers[typeSlug], ...patch };
+	/** Merge a per-layer style patch (color / size / opacity) for `layerId`. */
+	setLayerStyle(layerId: string, patch: Partial<LayerStyleOverride>): void {
+		this.prefs.layers[layerId] = { ...this.prefs.layers[layerId], ...patch };
 		this.persist();
 	}
 
 	/** Revert a single layer to its catalog defaults. */
-	resetLayer(typeSlug: string): void {
-		delete this.prefs.layers[typeSlug];
+	resetLayer(layerId: string): void {
+		delete this.prefs.layers[layerId];
 		this.persist();
 	}
 

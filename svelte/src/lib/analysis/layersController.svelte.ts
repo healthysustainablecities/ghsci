@@ -26,9 +26,9 @@ export function seedAnalysisLayers(
 ): VisibleLayer[] {
 	return entries.map((layer) => ({
 		...layer,
-		visible: saved[layer.type_slug] ?? layer.type_slug === 'region',
-		...(layer.type_slug === top ? { shownAt: nextShown() } : {}),
-		...(layer.categories ? { hiddenCategories: hidden[layer.type_slug] ?? [] } : {})
+		visible: saved[layer.id] ?? layer.id === 'region',
+		...(layer.id === top ? { shownAt: nextShown() } : {}),
+		...(layer.categories ? { hiddenCategories: hidden[layer.id] ?? [] } : {})
 	}));
 }
 
@@ -64,12 +64,12 @@ export function createAnalysisLayersController(
 	let layers = $state<VisibleLayer[]>([]);
 	let seededKey: string | null = null;
 	const prepared = $derived(preparedLayers());
-	const gridLayer = $derived(
+	const populationLayer = $derived(
 		(prepared?.items ?? []).find(
-			(layer) => layer.type_slug === 'grid_cell' && layer.choropleth_attribute
+			(layer) => layer.id === 'population' && layer.choropleth_attribute
 		) ?? null
 	);
-	const ready = $derived(!!gridLayer && prepared?.status !== 'updating');
+	const ready = $derived(!!populationLayer && prepared?.status !== 'updating');
 	// A run is rebuilding these layers, so whatever is drawn is the PREVIOUS
 	// generation's geometry — right up until the moment it is replaced. Showing
 	// it throughout gives no sign that anything is being recomputed, and on a
@@ -96,17 +96,14 @@ export function createAnalysisLayersController(
 	$effect(() => {
 		const id = projectId();
 		if (id && layers.length) {
-			saveLayerVisibility(
-				id,
-				Object.fromEntries(layers.map((layer) => [layer.type_slug, layer.visible]))
-			);
+			saveLayerVisibility(id, Object.fromEntries(layers.map((layer) => [layer.id, layer.visible])));
 			saveTopSurface(id, topSurface(layers));
 			saveHiddenCategories(
 				id,
 				Object.fromEntries(
 					layers
 						.filter((layer) => layer.hiddenCategories)
-						.map((layer) => [layer.type_slug, [...layer.hiddenCategories!]])
+						.map((layer) => [layer.id, [...layer.hiddenCategories!]])
 				)
 			);
 		}
@@ -137,7 +134,7 @@ export function createAnalysisLayersController(
 			return ready;
 		},
 		get regionInManifest() {
-			return (prepared?.items ?? []).some((layer) => layer.type_slug === 'region');
+			return (prepared?.items ?? []).some((layer) => layer.id === 'region');
 		},
 		get regionBounds() {
 			return regionBounds;

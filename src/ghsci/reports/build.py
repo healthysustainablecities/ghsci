@@ -37,6 +37,7 @@ from ghsci.indicators.builtins.destinations import ROUTED
 from ghsci.indicators.builtins.walkability_benchmark import load_25city_reference
 from ghsci.indicators.methodology import result_set_methodology
 from ghsci.loaders.builtins._custom_area_file import FILE_OVERLAPS_ATTRIBUTE
+from ghsci.loaders.builtins._heat_keys import INPUT_COLUMNS
 from ghsci.reports import figures as F
 from ghsci.reports.context import (
     AccessBar,
@@ -77,9 +78,9 @@ ACCESS: tuple[tuple[AccessDestination, str], ...] = (
         "pop_pct_access_500m_pt_gtfs_freq_20_score",
     ),
 )
-#: Each map and the grid indicator it shows. Public transport falls back to any
-#: stop where the city has no frequent-service share (legacy ``_utils.py``
-#: :834-860).
+#: Each map of an indicator and the grid indicator it shows. Public transport falls
+#: back to any stop where the city has no frequent-service share (legacy
+#: ``_utils.py`` :834-860).
 MAPS: dict[MapName, str] = {
     "walkability": "all_cities_walkability",
     "population_density": "local_nh_population_density",
@@ -88,8 +89,12 @@ MAPS: dict[MapName, str] = {
     "public_open_space": "pct_access_500m_public_open_space_large_score",
     "green_cover": "grid_green_cover_pct",
     "green_space_access": "pct_access_500m_large_public_green_space_score",
-    "land_surface_temperature": "urban_heat_land_surface_temp_c",
     "heat_vulnerability": "urban_heat_guhvi_class",
+}
+#: Each map of data and the grid layer it shows: no indicator, so read from the
+#: snapshot's observations.
+GRID_LAYER_MAPS: dict[MapName, str] = {
+    "land_surface_temperature": INPUT_COLUMNS["lst"][0],
 }
 _PT_ANY = "pct_access_500m_pt_any_score"
 _AREA_PT_ANY = area_slug(f"pop_{_PT_ANY}")
@@ -97,6 +102,9 @@ _REGION_POPULATION = "region_population"
 _GREEN_COVER = "green_cover_pct"
 _GREEN_ACCESS = "pop_pct_access_500m_large_public_green_space_score"
 _HEAT_MOST_VULNERABLE = "pop_pct_urban_heat_guhvi_class_5_most_vulnerable"
+#: Not printed: the temperature map's lineage, computed from the layer it draws. The
+#: map is drawn only with it (``grid_layers_drawn``).
+_HEAT_TEMPERATURE = "pop_urban_heat_land_surface_temp_c"
 #: Each page family's map, and what it cites: the published method, and the data.
 #: Green's scenes come from Earth Engine or Earth Search by the method of the run
 #: that computed the figures (ADR 0023), so its credit names neither.
@@ -118,7 +126,8 @@ _SHARES = (
 _AREA_SLUGS = frozenset(
     {*AREA_MAPS.values(), _AREA_PT_ANY, AREA_POPULATION_SLUG, _REGION_POPULATION}
 )
-#: Every indicator the report draws: its lineage, and its edges in the asset graph.
+#: Every indicator the report draws or stands on: its lineage, and its edges in the
+#: asset graph.
 REPORT_SLUGS: frozenset[str] = frozenset(
     {
         *MAPS.values(),
@@ -127,6 +136,7 @@ REPORT_SLUGS: frozenset[str] = frozenset(
         _GREEN_COVER,
         _GREEN_ACCESS,
         _HEAT_MOST_VULNERABLE,
+        _HEAT_TEMPERATURE,
         *(slug for _, slug in ACCESS),
         *_AREA_SLUGS,
     }
@@ -210,7 +220,7 @@ def build_context(
     overlapping = by_areas and any(o for _, o in areas_wgs84.values())
     # the areas' outline, the same on every map: computed once, in the maps' order
     edges = F.polygon_edges([shapes[i] for i in sorted(shapes)]) if by_areas else None
-    for name, slug in MAPS.items():
+    for name, slug in (MAPS | GRID_LAYER_MAPS).items():
         if name == "public_transport" and not frequent:
             slug = _PT_ANY
         if by_areas:
@@ -377,12 +387,14 @@ def _read(
     """The analysis region (WGS 84), the grid cells it covers by id (WGS 84),
     the results the report needs by slug, computed on the ``mode`` network
     (a snapshot carries every mode the project computed): grid and area values
-    by feature id, and the region's under ``_REGION_KEY``; and the custom areas
+    by feature id, and the region's under ``_REGION_KEY``, with the values of the
+    ``grid_layers_drawn`` by layer key; and the custom areas
     by id (WGS 84) with whether their file's areas overlap, none when the
     snapshot has no areas or the report is not ``by_areas``, which reads neither
     the areas nor their results. Cells and the region are the snapshot's reporting
     scope when it has one."""
     slugs = sorted(report_slugs(by_areas=by_areas))
+    layers = grid_layers_drawn(snapshot, mode)
     with snapshot.session() as con:
         tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
         scoped = "scope" in tables
@@ -432,6 +444,13 @@ def _read(
             "AND value_numeric IS NOT NULL AND network_mode = ?",
             [*slugs, mode],
         ).fetchall()
+        if layers:
+            found += con.execute(
+                "SELECT feature_id, attribute_key, value_numeric FROM observations "  # noqa: S608
+                f"WHERE attribute_key IN ({', '.join('?' for _ in layers)}) "
+                "AND value_numeric IS NOT NULL",
+                layers,
+            ).fetchall()
     results: dict[str, dict[str, float]] = {}
     for feature_id, slug, value in found:
         if isinstance(value, float) and math.isnan(value):
@@ -529,6 +548,14 @@ def reports_by_areas(project: ProjectConfig) -> bool:
 def report_slugs(*, by_areas: bool) -> frozenset[str]:
     """The indicators the report reads: the areas' only for a report drawn by areas."""
     return REPORT_SLUGS if by_areas else _GRID_SLUGS
+
+
+def grid_layers_drawn(snapshot: GenerationSnapshot, mode: str) -> list[str]:
+    """The ``GRID_LAYER_MAPS`` layers the report draws: temperature's only when the
+    project computed the city's temperature. Its data stays loaded when the indicator
+    is switched off, and an indicator that is off has no map."""
+    computed = _set_ids(snapshot, {_HEAT_TEMPERATURE}, mode)
+    return list(GRID_LAYER_MAPS.values()) if computed else []
 
 
 def result_set_ids(
@@ -646,6 +673,7 @@ def _picture(
 __all__ = [
     "ACCESS",
     "AREA_MAPS",
+    "GRID_LAYER_MAPS",
     "MAPS",
     "Imagery",
     "build_context",

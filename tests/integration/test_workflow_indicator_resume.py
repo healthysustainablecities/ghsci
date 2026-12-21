@@ -12,9 +12,9 @@ from ghsci.storage.ids import TaskId
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.workflow.progress import WorkflowProgressBackend
 from tests._support.backends import CONTRACT_BACKENDS, open_backend, open_project
+from tests._support.feature_seed import seed_region_and_cells
 from tests._support.grid import LATTICE, write_layer
 from tests._support.workflow_plane import open_running_phase
-from tests.contract.test_layer_transport_contract import _seed
 from tests.integration.test_ephemeral_sample_grain import _seed as _seed_intermediate
 
 pytestmark = pytest.mark.integration
@@ -41,7 +41,7 @@ def test_indicator_resume_adopts_a_completed_result_without_a_new_attempt(
             producer, consumer = "eph_sp_metric", "eph_grid_mean"
             siblings: list[str] = []
         else:
-            _seed(project)
+            seed_region_and_cells(project)
             producer, consumer = "grid_area_sqkm", "population_per_sqkm"
             # The density divides the cell's population too, computed fresh on resume.
             siblings = ["grid_population"]

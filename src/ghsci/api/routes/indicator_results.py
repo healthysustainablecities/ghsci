@@ -75,9 +75,10 @@ _MAX_BREAKS = 16
 def _reject_compute_intermediate(rs: Any) -> None:
     """404 a result_set that succeeded without keeping rows.
 
-    Sample-grain result sets are compute intermediates: consumed in memory by
-    the grid rollup that follows them, never persisted (see
-    ``indicators/_ephemeral.py``). Serving one through ``/values`` or
+    A compute intermediate, at any grain, is consumed in memory by the rollups
+    that follow it and keeps no rows (see ``indicators/_ephemeral.py``). Only the
+    sample-grain ones are in a file, the generation snapshot's per-point one, and
+    the message names it for them. Serving one through ``/values`` or
     ``/export`` would return no rows and a healthy 200 — indistinguishable from
     an indicator that genuinely produced nothing, and the caller would plot the
     emptiness. The
@@ -89,12 +90,17 @@ def _reject_compute_intermediate(rs: Any) -> None:
     grain = (rs.lineage_json or {}).get(EPHEMERAL_LINEAGE_KEY)
     if grain is None:
         return
-    raise NotFoundError(
+    message = (
         f"result_set {rs.id} ({rs.indicator_slug}) is a {grain} compute "
         "intermediate: it was computed and consumed in memory, and holds no "
-        "per-feature values to serve. Its run wrote them to the generation "
-        "snapshot's sample_point_results.parquet."
+        "per-feature values to serve."
     )
+    if grain == "sample_point":
+        message += (
+            " Its run wrote them to the generation snapshot's "
+            "sample_point_results.parquet."
+        )
+    raise NotFoundError(message)
 
 
 @router.delete(
@@ -346,7 +352,7 @@ async def get_indicator_result_values(
                 # the Population map shows it, not the region-overlap weight a city
                 # figure uses. Only the grid has people.
                 people = (
-                    choropleth_values(project_backend, LAYER_REGISTRY[grain])
+                    choropleth_values(project_backend, LAYER_REGISTRY["population"])
                     if grain == "grid_cell"
                     else None
                 )

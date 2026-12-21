@@ -22,7 +22,7 @@ export interface HoverLayer {
 	 *  turn in draw order with the hit-tested layers. It registers from the moment it is
 	 *  to be shown: until it is on the map, its answer is not ready. */
 	at?: (lngLat: [number, number], wake: () => void) => PlacedHit | Unavailable | null | undefined;
-	/** What a placed layer shows, whichever its file: an input layer's `type_slug`, or
+	/** What a placed layer shows, whichever its file: an input layer's `id`, or
 	 *  `result`. It tells the raster that takes its place from another layer's. */
 	slot?: string;
 	/** The layer a placed one goes under: its turn while it is not on the map yet. */
