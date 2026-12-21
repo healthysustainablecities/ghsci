@@ -555,6 +555,22 @@ def test_editing_the_report_stales_only_the_report(plane: Any) -> None:
     assert state.overall_status == "current" and state.reasons == []
 
 
+def test_deleting_results_keeps_the_date_of_the_reports(plane: Any) -> None:
+    """The deletion leaves the written reports where they are."""
+    service = _service(plane, stored_results=set(), reports=True)
+    desired, workflow = _analysed(plane, service)
+    _publish(plane, workflow.id, REPORTS, desired.reports, position=300)
+    for phase in (INDICATORS, REPORTS):
+        plane.phase_output.invalidate_current(
+            str(PROJECT_ID), "", phase, now=NOW, reason="results_deleted"
+        )
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.indicators.completed_at is None
+    assert state.reports.status == "stale" and state.reports.completed_at is not None
+
+
 def test_a_running_report_phase_is_reported_as_running(plane: Any) -> None:
     service = _service(plane, stored_results={"walkability"}, reports=True)
     desired, workflow = _analysed(plane, service)
