@@ -1,6 +1,6 @@
 <script lang="ts">
 	// A fixed map of one value raster over the study area, with its legend: a picture,
-	// not a control. It fetches nothing of its own beyond the raster it is given, and
+	// not a control, but for the way back from an address it zoomed to. It fetches nothing of its own beyond the raster it is given, and
 	// MapLibre loads only once one is on the page. A missing raster is a line of text.
 	import type { Geometry } from 'geojson';
 	import type { PaddingOptions } from 'maplibre-gl';
@@ -23,6 +23,7 @@
 		pin = null,
 		missing = m.profile_map_missing(),
 		padding = 24,
+		pinPadding = padding,
 		class: className
 	}: {
 		/** The study area: framed, and drawn as a line. */
@@ -44,6 +45,8 @@
 		missing?: string;
 		/** Room kept free around the study area, e.g. for a legend over the map. */
 		padding?: number | PaddingOptions;
+		/** The same around the pin, which the map zooms to. */
+		pinPadding?: number | PaddingOptions;
 		/** Sizes the map itself. */
 		class?: string;
 	} = $props();
@@ -58,7 +61,7 @@
 		<div class={cn('relative grow', className)}>
 			<DeferredComponent
 				load={() => import('./ProfileMapImplementation.svelte')}
-				props={{ region, valueRaster, breaks, ramp, noResultRaster, pin, padding }}
+				props={{ region, valueRaster, breaks, ramp, noResultRaster, pin, padding, pinPadding }}
 				failureTitle={m.boundary_map_failed()}
 			>
 				{#snippet pending()}

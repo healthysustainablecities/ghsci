@@ -1184,7 +1184,7 @@ test.describe('the app language', () => {
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
 		await expect(page.getByRole('heading', { name: 'Porcentaje de residentes' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Compartir ficha de la ciudad' })).toBeVisible();
-		await expect(page.getByRole('link', { name: 'Abrir en Análisis' })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Explorar en Análisis' }).first()).toBeVisible();
 
 		// Analysis: the tools' names, while the page's own text is not migrated yet.
 		// The newer routes win; the older stay for the tiles the Overview still asks for.

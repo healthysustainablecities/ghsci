@@ -22,6 +22,7 @@
 	import MinuteLegend from '#lib/components/project/home/MinuteLegend.svelte';
 	import {
 		factRows,
+		cardSide,
 		headlineRows,
 		METRES_PER_MINUTE,
 		MINUTE_BREAKS,
@@ -306,6 +307,8 @@
 	);
 	const mapPending = $derived(profilePending || heroMap.state === 'pending' || regionPending);
 	// Tailwind `lg`, where the legend sits over the map.
+	/** The room the address card takes from the map: its widest, and its margins. */
+	const ADDRESS_CARD_PX = 384;
 	const wide = new MediaQuery('min-width: 64rem', true);
 	// Where the address looked up is.
 	let pin = $state<{ lon: number; lat: number } | null>(null);
@@ -606,6 +609,15 @@
 					padding={wide.current
 						? { top: 72, left: 32, right: 32, bottom: 160 }
 						: { top: 72, left: 24, right: 24, bottom: 24 }}
+					pinPadding={wide.current
+						? {
+								top: 72,
+								bottom: 160,
+								left: 32,
+								right: 32,
+								[cardSide(studyArea, pin)]: ADDRESS_CARD_PX
+							}
+						: undefined}
 					class="min-h-[60vh] lg:min-h-0"
 				>
 					{#snippet legend()}

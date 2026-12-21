@@ -6,15 +6,11 @@
 	import { Copy, Download, Share2 } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
-	import { Button, buttonVariants, type ButtonVariant } from '#lib/components/ui/button/index.js';
+	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
 
-	let {
-		projectId,
-		name,
-		variant = 'outline'
-	}: { projectId: string; name: string; variant?: ButtonVariant } = $props();
+	let { projectId, name }: { projectId: string; name: string } = $props();
 
 	let open = $state(false);
 	const href = (format: 'png' | 'pdf') =>
@@ -37,7 +33,7 @@
 	}
 </script>
 
-<Button {variant} size="sm" onclick={() => (open = true)}>
+<Button variant="outline" size="sm" onclick={() => (open = true)}>
 	<Share2 />
 	{m.card_share()}
 </Button>

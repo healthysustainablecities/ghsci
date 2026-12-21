@@ -35,6 +35,7 @@ from ghsci.api.project_db import (
 )
 from ghsci.api.vocabulary import LocaleDep
 from ghsci.i18n import BASE_LOCALE
+from ghsci.indicators.access_views import published_walk_rules
 from ghsci.indicators.methodology import result_set_methodology
 from ghsci.indicators.metrics import (
     ProjectMetric,
@@ -287,6 +288,11 @@ def _city_summary(
         locale,
         heat_window_of(
             backend.feature.list_current_features(feature_type_slug="heat_season")
+        ),
+        published_walk_rules(
+            backend.indicator_result.current_succeeded_sets_by_slug(
+                network_mode=listing.network_mode
+            )
         ),
     )
 

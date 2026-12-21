@@ -215,7 +215,9 @@ pull_deploy() {
     # unit hides all of $pull_root.
     install -d -m 0700 "$pull_root/build-home"
     chown "$service_user:$service_user" "$pull_root/build-home"
-    if ! runuser -u "$service_user" -- env HOME="$pull_root/build-home" \
+    # `nice`: people using the site come before the build. Not the switch, whose
+    # length is the downtime.
+    if ! nice -n 10 runuser -u "$service_user" -- env HOME="$pull_root/build-home" \
       GHSCI_SOURCE_TARBALL="$work/source.tar" GHSCI_DEPLOY_LOCK_HELD=1 GHSCI_APP_DIR="$APP_DIR" \
       "$work/builder/deploy/release.sh" "$target" "$id"; then
       printf '%s failed\n' "$target" > "$state"
