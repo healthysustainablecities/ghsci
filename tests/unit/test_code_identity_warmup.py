@@ -90,6 +90,8 @@ def test_a_failing_warm_up_does_not_stop_startup(
     from ghsci.api.app import create_app_from_deployment
 
     called = threading.Event()
+    imported: list[bool] = []
+    monkeypatch.setattr(impact, "import_all_loaders", lambda: imported.append(True))
 
     def broken(*_: object) -> int:
         called.set()
@@ -106,5 +108,6 @@ def test_a_failing_warm_up_does_not_stop_startup(
         }
     )
     with TestClient(create_app_from_deployment(deployment)) as client:
+        assert imported, "the loaders are imported before serving"
         assert called.wait(10)
         assert client.get("/api/v1/health").status_code == 200

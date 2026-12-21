@@ -212,8 +212,8 @@ def build_lifespan(
                 tasks.create_task(
                     _fill_region_thumbnails(app, backend), name="region-thumbnails"
                 )
-                # Otherwise the first person to open the home page after a restart
-                # waits for it, longer than that page allows.
+                # Otherwise the first person to open an out-of-date project after
+                # a restart waits for it.
                 tasks.create_task(
                     _fail_open(
                         _code_log,
