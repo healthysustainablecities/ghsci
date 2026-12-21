@@ -552,6 +552,8 @@ class AnalysisStateService:
                     # revision), so the output was built from population that no longer
                     # is what the settings resolve to.
                     reasons = ["population_source_changed"]
+            if state.invalidation_reason in ("results_deleted", "project_reset"):
+                completed_at = None  # What that run made is gone.
             return _component(
                 "stale",
                 run_id=run_id,
