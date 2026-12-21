@@ -53,7 +53,7 @@ test('202 shows the check-your-email panel', async () => {
 	await expect
 		.element(
 			screen.getByText(
-				"If ada@example.org can join this portal, we've sent it a link to confirm your account. Otherwise an administrator will review your request. Already have an account? Sign in instead."
+				"If ada@example.org is approved, we've sent it a link to confirm your account. If it already has an account, we've sent it an email about signing in. Otherwise an administrator will review your request."
 			)
 		)
 		.toBeVisible();

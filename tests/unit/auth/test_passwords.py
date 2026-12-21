@@ -118,3 +118,11 @@ def test_verify_and_hash_compare_after_nfc(service: PasswordService) -> None:
     nfd = "café correct horse battery"
     assert service.verify(service.hash(nfc), nfd)
     assert service.verify(service.hash(nfd), nfc)
+
+
+def test_half_a_surrogate_pair_is_only_a_wrong_password(
+    service: PasswordService,
+) -> None:
+    # JSON can carry one; UTF-8 cannot, so Argon2 would raise.
+    assert not service.verify(service.hash("correct horse battery"), "x\ud800")
+    assert validate_new_password("correct horse battery\ud800").endswith("?")

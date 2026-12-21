@@ -27,7 +27,7 @@ jobs:
   live-upstreams:
     name: Live upstream fetches
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,4 +42,11 @@ jobs:
         uses: ./.github/actions/install-locked
 
       - name: Run live-provider smoke tests
-        run: make test-network PYTEST_ARGS="--durations=20"
+        # A provider out of reach for a moment is not news: only what still fails
+        # ten minutes later opens an alert.
+        run: |
+          make test-network PYTEST_ARGS="--durations=20" || {
+            echo "::warning::some providers failed; trying those again in 10 minutes"
+            sleep 600
+            make test-network PYTEST_ARGS="--last-failed --last-failed-no-failures=all"
+          }

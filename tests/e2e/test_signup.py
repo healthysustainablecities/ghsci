@@ -172,16 +172,23 @@ def test_unknown_address_with_requests_disabled_leaves_nothing(
         assert repo.list_access_requests_for_email("stranger@x.it") == []
 
 
-def test_existing_member_gets_nothing(portal: Portal) -> None:
+def test_existing_member_is_mailed_that_they_have_an_account(portal: Portal) -> None:
     portal.approve("ada@x.it")
     _accepted(portal.signup("ada@x.it"))
     assert portal.confirm(portal.token()).status_code == 200
     portal.mail.sent.clear()
 
-    _accepted(portal.signup("ada@x.it"))
+    _accepted(portal.signup("ada@x.it", "another-long-passphrase-9"))
 
-    assert portal.mail.sent == []
+    (mail,) = portal.mail.sent
+    assert mail.purpose == "signup_existing_account"
+    assert mail.invite_url.endswith("/login")
     assert _queue(portal) == []
+    # The password typed there changes nothing.
+    login = portal.visitor.post(
+        "/api/v1/auth/login", json={"email": "ada@x.it", "password": _PASSWORD}
+    )
+    assert login.status_code == 200
 
 
 @pytest.mark.parametrize(

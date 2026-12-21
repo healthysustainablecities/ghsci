@@ -61,6 +61,7 @@ def migrate_host_env(path: Path) -> list[str]:
             handle.write(updated)
             handle.flush()
             os.fsync(handle.fileno())
+        os.chown(temporary, stat.st_uid, stat.st_gid)
         os.chmod(temporary, stat.st_mode)
         os.replace(temporary, path)
     finally:

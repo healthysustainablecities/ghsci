@@ -434,7 +434,7 @@ RateLimit: "access-requests";r=4;t=3598
 | Policy | Routes | Counted per | Quota (default) |
 |---|---|---|---|
 | `sign-in` | `POST /api/v1/auth/login`, `POST /api/v1/auth/totp/verify` | client address | failed attempts: `login_rate_limit_source_attempts` per `login_rate_limit_window_s` (50 per 15 min), then backoff |
-| `public-auth` | invite probe and accept, sign-up confirm, both OAuth legs | client address | `public_auth_max_per_ip_per_hour` (120 an hour) |
+| `public-auth` | invite probe and accept, sign-up confirm, password reset request and confirm, both OAuth legs | client address | `public_auth_max_per_ip_per_hour` (120 an hour) |
 | `access-requests` | `POST /api/v1/auth/access-requests` | client address | `access_request_max_per_ip_per_hour` (5 an hour); the deployment-wide `access-requests-all` ceiling (`access_request_max_per_hour`) is shared with `signup` |
 | `signup` | `POST /api/v1/auth/signup` (charged once per request whatever the address; a weak-password `400` is not charged) | client address | `signup_max_per_ip_per_hour` (20 an hour), plus the shared access-request ceiling, reported as `signup-all`; a sign-up's confirmation mails are also capped, silently, at `signup_max_per_address_per_hour` (3) per (address, client address) and `signup_max_per_address_all_sources_per_hour` (20) per address: past either the same 202 and no mail |
 | `invite-mint` | create an invite, issue a new link, invite from an access request | invited address | `invite_mint_max_per_address_per_hour` (5 an hour) |

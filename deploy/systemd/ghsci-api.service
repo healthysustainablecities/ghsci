@@ -43,11 +43,14 @@ EnvironmentFile=-/opt/ghsci/current/release.env
 # operator's http-level snippet installed (deploy/nginx/ghsci-privacy-http.conf)
 # it keeps only the network.
 ExecStart=/opt/ghsci/current/venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips=127.0.0.1 --no-access-log
-# Root runs the releases and the deploy scripts (deploy.sh, switch.sh, the
-# watchdog). Root owns them, and this also keeps the API from writing there while
-# a release is being built by its own user, so code execution in the API cannot
-# become root.
-ReadOnlyPaths=-/opt/ghsci/releases -/opt/ghsci/deploy
+# Root runs the releases and the deploy scripts and trusts the files beside them
+# (.deploy.lock, .previous-release, current, .env), so code execution in the API
+# must not be able to write there, or it becomes root. Everything under
+# /opt/ghsci is read-only to it except its own data folders. The last line hides
+# the deploy's mirror and the home releases are built in (deploy.sh).
+ReadOnlyPaths=-/opt/ghsci
+ReadWritePaths=-/opt/ghsci/data -/opt/ghsci/logs
+InaccessiblePaths=-/var/lib/ghsci-deploy
 NoNewPrivileges=yes
 Restart=on-failure
 RestartSec=3

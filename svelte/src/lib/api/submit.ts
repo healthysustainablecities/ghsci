@@ -40,6 +40,19 @@ export function statusOf(error: unknown): number | undefined {
 	return typeof value === 'number' ? value : problemOf(error)?.status;
 }
 
+/** An openapi-fetch result for a form that shows its own errors: a request that
+ *  never got an answer (offline, server restarting) is an `error` with no
+ *  `response`, instead of a throw that leaves the form stuck as busy. */
+export async function settled<T extends { response: Response }>(
+	request: Promise<T>
+): Promise<Omit<T, 'response'> & { response?: Response }> {
+	try {
+		return await request;
+	} catch (error) {
+		return { error } as unknown as Omit<T, 'response'>;
+	}
+}
+
 /** Turn an openapi-fetch `{ data, error }` result into its data, or throw a
  *  human-readable error — the single result contract for queries + mutations. */
 export function unwrap<T>(

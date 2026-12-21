@@ -41,6 +41,7 @@ from ghsci.api.auth_errors import (
     translate_auth_errors,
 )
 from ghsci.api.errors import field_error
+from ghsci.api.routes.auth import reread_verified_user
 from ghsci.auth.audit import audit
 from ghsci.auth.errors import InvalidCredentialsError
 from ghsci.auth.sessions import utcnow
@@ -225,10 +226,10 @@ def create_token(
     with translate_auth_errors():
         runtime.limiter_token_create.record(str(identity.user.id), now)
         _reauthenticate(runtime, request, identity, body.current_password, now)
-        with runtime.store.repository() as repo:
+        with runtime.store.repository() as repo, repo.transaction():
             token, raw = runtime.tokens.issue(
                 repo,
-                identity.user,
+                reread_verified_user(repo, identity.user),
                 name=body.name,
                 scopes=body.scopes,
                 now=now,
