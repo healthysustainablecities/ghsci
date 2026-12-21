@@ -19,6 +19,7 @@ import pytest
 import rasterio
 
 from ghsci.indicators import indicator_registry
+from ghsci.indicators._ephemeral import RunScopedEphemeralResults
 from ghsci.indicators._input_resolver import InputResolver
 from ghsci.indicators._weights import ANALYSIS_REGION_OVERLAP_ATTRIBUTE
 from ghsci.indicators.worker import IndicatorWorker
@@ -131,12 +132,15 @@ class City:
         self, slug: str = "urban_heat_land_surface_temp_c", scenario_id: Any = None
     ) -> float:
         """The people's average of ``slug`` over the region, by the real worker."""
+        # The step's values, which are not stored: kept to resolve against after.
+        self.kept = RunScopedEphemeralResults()
         worker = IndicatorWorker(
             project_backend=self.backend,
             project_id=self.project.project_id,
             config_snapshot_id=self.backend.contract_snapshot_id,
             registry=indicator_registry,
             scratch_dir=self.tmp_path / "work",
+            ephemeral_results=self.kept,
         )
         worker.run_indicator(slug, scenario_id=scenario_id)
         done = worker.run_indicator(f"pop_{slug}", scenario_id=scenario_id)
@@ -316,7 +320,9 @@ def test_a_scenario_weighs_by_its_own_people(city: City, tmp_path: Path) -> None
     )
     moved = city.average(scenario_id=sid)
     # Its people are in what the result is recorded as made from.
-    resolved = InputResolver(backend, indicator_registry).resolve(
+    resolved = InputResolver(
+        backend, indicator_registry, ephemeral_results=city.kept
+    ).resolve(
         indicator_registry.get_spec("pop_urban_heat_land_surface_temp_c"),
         scenario_id=sid,
     )

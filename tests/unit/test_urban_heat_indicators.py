@@ -14,11 +14,14 @@ import pytest
 import ghsci.indicators.builtins  # noqa: F401  (registers the catalog)
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.builtins import urban_heat as heat
+from ghsci.indicators.config import disabled_slugs
 from ghsci.indicators.idl import ObservationInput
 from ghsci.indicators.metrics import published_metrics
 from ghsci.loaders.builtins._heat_keys import LEGACY_RESULT_KEYS
 from ghsci.orchestration.resolver import _resolve_schedulable_indicator_slugs
 from ghsci.orchestration.resolver.apply_resolution import planned_loader_classes
+from ghsci.settings.indicators import IndicatorSettings
+from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
@@ -48,7 +51,7 @@ def _observed(slug: str) -> list[str]:
     ]
 
 
-def test_inputs_publish_the_loaders_cell_value() -> None:
+def test_the_input_step_reads_the_loaders_cell_value() -> None:
     for spec in heat.HEAT_INPUTS:
         assert _observed(spec.slug) == [spec.key]
     batch = heat.urban_heat_land_surface_temp_c(CTX, {"value": {"a": 31.2}}, None)
@@ -97,14 +100,58 @@ def _family(backend: Any) -> set[str]:
 
 
 def test_the_family_is_scheduled_for_every_project(empty_backend: Any) -> None:
-    assert len(_family(empty_backend)) == 33
+    assert len(_family(empty_backend)) == 15
 
 
-def test_each_family_reaches_the_map_and_the_city_but_the_class() -> None:
+def test_each_family_reaches_the_map_and_the_city_but_two() -> None:
+    """The class is a map only; the temperature a city figure only (its map is a
+    layer)."""
     families = {m.key: m for m in published_metrics() if m.topic == "urban_heat"}
-    assert len(families) == 17
+    assert len(families) == 8
     for key, family in families.items():
         grains = {g.grain for g in family.grains}
-        assert grains == (
-            {"grid_cell"} if key == heat.CLASS_SLUG else {"grid_cell", "region"}
+        assert grains == {
+            heat.CLASS_SLUG: {"grid_cell"},
+            heat.HEAT_INPUTS[0].slug: {"region"},
+        }.get(key, {"grid_cell", "region"})
+
+
+_GONE = (
+    "urban_heat_land_surface_albedo",
+    "urban_heat_ndvi",
+    "urban_heat_ndbi",
+    "urban_heat_local_climate_zone_ordered",
+    "urban_heat_population_density_per_sqkm",
+    "urban_heat_vulnerable_pop_pct",
+    "urban_heat_child_dependency_ratio",
+    "urban_heat_subnational_hdi",
+    "urban_heat_infant_mortality_rate",
+)
+
+
+def test_only_lst_input_remains_and_is_intermediate() -> None:
+    specs = {s.slug: s for s in indicator_registry.all_specs()}
+    assert [h.slug for h in heat.HEAT_INPUTS] == ["urban_heat_land_surface_temp_c"]
+    lst = specs["urban_heat_land_surface_temp_c"]
+    assert lst.result_storage == "intermediate" and lst.publication is None
+    for gone in _GONE:
+        assert gone not in specs and f"pop_{gone}" not in specs
+        assert f"area_pop_{gone}" not in specs
+    assert "area_pop_urban_heat_land_surface_temp_c" in specs
+
+
+def test_lst_listed_at_region_only() -> None:
+    m = {p.key: p for p in published_metrics()}["urban_heat_land_surface_temp_c"]
+    assert [g.grain for g in m.grains] == ["region"]
+    assert m.label == "Land surface temperature" and m.unit_label == "°C"
+    assert m.default_display == "shown"
+
+
+def test_display_naming_deleted_input_fails() -> None:
+    config = make_project_config(
+        indicators=IndicatorSettings(
+            display={"urban_heat_land_surface_albedo": "hidden"}
         )
+    )
+    with pytest.raises(UnresolvableConfigError, match="urban_heat_land_surface_albedo"):
+        disabled_slugs(config)

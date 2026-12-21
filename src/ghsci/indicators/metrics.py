@@ -299,18 +299,21 @@ def published_metrics() -> list[PublishedMetric]:
         if family.key not in owners:
             continue
         owner = owners[family.key]
-        # One member a grain. A family can hold a second reading at a grain that only
-        # its coarser members are formed from (a heat input on the index's squares,
-        # beside its map on the cell's own pixels): the portal shows the one that
-        # declares the copy, else the one a coarser member is formed from (the access
-        # score the city share rolls up, not the walking distance beside it).
+        # One member a grain, never an intermediate (its values are not stored). A
+        # family can hold a second reading at a grain that only its coarser members
+        # are formed from: the portal shows the one that declares the copy, else the
+        # one a coarser member is formed from (the access score the city share rolls
+        # up, not the walking distance beside it).
         parents = {_aggregate_parent(specs[g.slug]) for g in family.grains}
         shown: dict[str, MetricGrainMember] = {}
         for member in sorted(
             family.grains,
             key=lambda g: (g.slug != owner.slug, g.slug not in parents),
         ):
-            if member.grain in PORTAL_GRAINS:
+            if (
+                member.grain in PORTAL_GRAINS
+                and specs[member.slug].result_storage != "intermediate"
+            ):
                 shown.setdefault(member.grain, member)
         grains = sorted(shown.values(), key=lambda g: _GRAIN_ORDER[g.grain])
         if not grains:
