@@ -93,9 +93,13 @@ def test_the_api_answers_before_the_warm_up_ends_and_stops_it(
 def test_a_failing_warm_up_does_not_stop_the_api(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
+    called = threading.Event()
+
     def fail(*_: Any) -> None:
+        called.set()
         raise RuntimeError("no source")
 
     monkeypatch.setattr(impact, step, fail)
     with TestClient(_app(tmp_path)) as client:
         assert client.get("/api/v1/health").status_code == 200
+        assert called.wait(10)
