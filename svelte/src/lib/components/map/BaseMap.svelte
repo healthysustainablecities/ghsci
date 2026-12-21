@@ -25,7 +25,7 @@
 	import { classifyMapError } from './mapErrors';
 	import { applyMapView, MAP_VIEWS, syncBuildings, type MapView } from './mapView';
 	import * as m from '#lib/paraglide/messages.js';
-	import { CATALOG_BY_SLUG } from '#lib/components/layers/layerCatalog.js';
+	import { CATALOG_BY_ID } from '#lib/components/layers/layerCatalog.js';
 
 	let {
 		map = $bindable(),
@@ -157,8 +157,8 @@
 	});
 
 	function layerName(sourceId: string): string {
-		const slug = sourceId.replace(/^mvt-/, '');
-		return CATALOG_BY_SLUG[slug]?.name ?? slug;
+		const id = sourceId.replace(/^mvt-/, '');
+		return CATALOG_BY_ID[id]?.name ?? id;
 	}
 
 	function onMapError(event: { error?: unknown; sourceId?: string }): void {

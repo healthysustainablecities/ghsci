@@ -2439,14 +2439,16 @@ export interface paths {
         };
         /**
          * Export Layer
-         * @description Download one input layer whole, as GeoJSON: every current feature, with the
-         *     attribute the map colours it by (population on the grid). The ``/geojson``
-         *     feed above is capped for drawing; this is the file a user takes away, so it
-         *     carries the data's credits (``catalog.attribution``) in a top-level
-         *     ``attribution`` member. A top-level ``missing_layers`` names that attribute when
-         *     the project has no values of it to export.
+         * @description Download one feature type whole, as GeoJSON: every current feature. Each grid
+         *     square has its population (``population_total``) and the inputs of the heat
+         *     vulnerability index the project has stored; a square with no value of one omits
+         *     it. The ``/geojson`` feed above is capped for drawing; this is the file a user
+         *     takes away, so it carries the data's credits (``catalog.attribution``) in a
+         *     top-level ``attribution`` member. A top-level ``missing_layers`` names the values
+         *     the project has stored but that could not be read; one it never stored is not
+         *     named.
          *
-         *     - 404 ``not_found`` for an unknown layer or project.
+         *     - 404 ``not_found`` for an unknown feature type or project.
          *     - 409 ``pipeline_running`` while a run holds the project DB.
          */
         get: operations["export_layer"];
@@ -4514,6 +4516,8 @@ export interface components {
         };
         /** LayerManifestEntry */
         LayerManifestEntry: {
+            /** Id */
+            id: string;
             /** Type Slug */
             type_slug: string;
             /** Name */
@@ -4569,6 +4573,8 @@ export interface components {
             raster_url?: string | null;
             /** Value Unit */
             value_unit?: ("ndvi" | "celsius" | "index") | null;
+            /** Unit Label */
+            unit_label?: string | null;
             /** Categories */
             categories?: components["schemas"]["PoiCategory"][] | null;
         };
@@ -10099,7 +10105,10 @@ export interface operations {
     };
     get_workspace_manifest: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
+                lang?: string | null;
+            };
             header?: never;
             path: {
                 project_id: string;

@@ -4,6 +4,9 @@
 // section per layer WITHOUT a project open (a project manifest is only available
 // on the Analysis page).
 //
+// The urban-heat inputs are not here: the manifest has their name, unit and colour,
+// translated, and as surfaces they need nothing else.
+//
 // The default COLORS mirror the backend `LAYER_REGISTRY`
 // (src/ghsci/spatial/layer_registry.py). Keep them in sync if a layer's registry color
 // changes (the registry changes only on release). Sizes/opacities are a frontend
@@ -28,7 +31,7 @@ import type { LayerManifestEntry } from '#lib/api/layers.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 import { fmt, type TooltipDescriptor } from '#lib/components/map/tooltip.js';
 import * as m from '#lib/paraglide/messages.js';
-import { formatNumber } from '#lib/utils.js';
+import { formatHeadline, formatNumber } from '#lib/utils.js';
 import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
 
 /** The resolved display cutoff for a choropleth layer: show cells whose value is
@@ -38,7 +41,8 @@ import type { HoverLayer } from '#lib/components/map/featureHover.svelte.js';
 type DisplayCutoff = { min: number };
 
 interface LayerCatalogEntry {
-	slug: string;
+	/** The manifest entry's `id`. */
+	id: string;
 	name: string;
 	renderAs: RenderKind;
 	/** Default color (mirrors the backend registry). */
@@ -71,20 +75,10 @@ const PUB_ACCESS = {
 	}
 };
 
-/** Observation attribute key → human label, shared by the choropleth legend AND the
- *  hover tooltip (single source). */
-const ATTR_LABEL: Record<string, () => string> = { population_total: m.map_layer_population };
-
-/** Human label for an observation attribute key (population_total → "Population";
- *  unknown keys → underscores-to-spaces fallback). */
-function attrLabel(attr: string): string {
-	return ATTR_LABEL[attr]?.() ?? attr.replace(/_/g, ' ');
-}
-
 /** Ordered by z_index (= the layer-panel order). */
 export const LAYER_CATALOG: LayerCatalogEntry[] = [
 	{
-		slug: 'region',
+		id: 'region',
 		get name() {
 			return m.map_layer_region();
 		},
@@ -117,11 +111,10 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 			]
 		}
 	},
-	// Population is backed by the grid_cell feature type and rendered as a
-	// choropleth, so the fill is near-opaque — a low overlay opacity would wash the
-	// colour ramp out. Its tooltip is derived from the choropleth (`tooltipFor`).
+	// Population is one attribute of the grid, drawn as a value raster: near-opaque, as
+	// every surface is (`SURFACE_OPACITY`). Its card is `rasterTooltip`.
 	{
-		slug: 'grid_cell',
+		id: 'population',
 		get name() {
 			return m.map_layer_population();
 		},
@@ -131,7 +124,7 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 		opacity: 0.85
 	},
 	{
-		slug: 'open_space',
+		id: 'open_space',
 		get name() {
 			return m.map_layer_open_space();
 		},
@@ -167,7 +160,7 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 	},
 	// Network MVT edges expose only an id → highlight-only.
 	{
-		slug: 'network',
+		id: 'network',
 		get name() {
 			return m.map_layer_network();
 		},
@@ -176,7 +169,7 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 		size: 1
 	},
 	{
-		slug: 'pt_stop',
+		id: 'pt_stop',
 		get name() {
 			return m.map_layer_pt_stop();
 		},
@@ -187,7 +180,7 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 		tooltip: transitStopTooltip()
 	},
 	{
-		slug: 'poi',
+		id: 'poi',
 		get name() {
 			return m.map_layer_poi();
 		},
@@ -215,7 +208,7 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 	},
 	// Sample points carry only routing-internal indices → highlight-only.
 	{
-		slug: 'sample_point',
+		id: 'sample_point',
 		get name() {
 			return m.map_layer_sample_point();
 		},
@@ -224,35 +217,13 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 		size: 4,
 		opacity: 0.85
 	},
-	// The satellite composites, one band each (`transport: 'raster'`). They fill the
-	// city as a choropleth does, so they take its near-opaque fill.
 	{
-		slug: 'ndvi_year',
+		id: 'ndvi_year',
 		get name() {
 			return m.layer_ndvi_year();
 		},
 		renderAs: 'fill',
 		color: '#16a34a',
-		size: 1,
-		opacity: 0.85
-	},
-	{
-		slug: 'landsat_hot_season',
-		get name() {
-			return m.layer_landsat_hot_season();
-		},
-		renderAs: 'fill',
-		color: '#dc2626',
-		size: 1,
-		opacity: 0.85
-	},
-	{
-		slug: 's2_hot_season',
-		get name() {
-			return m.map_layer_built_up();
-		},
-		renderAs: 'fill',
-		color: '#78716c',
 		size: 1,
 		opacity: 0.85
 	}
@@ -292,15 +263,19 @@ function transitStopTooltip(): TooltipDescriptor {
 	};
 }
 
-export const CATALOG_BY_SLUG: Record<string, LayerCatalogEntry> = Object.fromEntries(
-	LAYER_CATALOG.map((e) => [e.slug, e])
+export const CATALOG_BY_ID: Record<string, LayerCatalogEntry> = Object.fromEntries(
+	LAYER_CATALOG.map((e) => [e.id, e])
 );
+
+/** What the app calls a layer: its own word for the ones it names, else the manifest's. */
+export const layerDisplayName = (layer: LayerManifestEntry): string =>
+	CATALOG_BY_ID[layer.id]?.name ?? layer.name;
 
 /** The hover-tooltip descriptor for a manifest layer, or `null` for highlight-only.
  *  Resolution: the layer's static catalog tooltip, else `null`. A raster layer has its own
  *  (`rasterTooltip`). */
 export function tooltipFor(layer: LayerManifestEntry): TooltipDescriptor | null {
-	const staticTip = CATALOG_BY_SLUG[layer.type_slug]?.tooltip;
+	const staticTip = CATALOG_BY_ID[layer.id]?.tooltip;
 	if (staticTip) return staticTip;
 	return null;
 }
@@ -308,31 +283,35 @@ export function tooltipFor(layer: LayerManifestEntry): TooltipDescriptor | null 
 /** The effective classification for a layer = the global default merged with any
  *  per-layer override (a sparse `{method?, classes?}`). The single resolver shared
  *  by the map paint + the legend so they classify identically. */
-function resolveClassification(slug: string, prefs: MapPrefs): Classification {
-	return { ...prefs.classification, ...(prefs.layers[slug]?.classification ?? {}) };
+function resolveClassification(id: string, prefs: MapPrefs): Classification {
+	return { ...prefs.classification, ...(prefs.layers[id]?.classification ?? {}) };
 }
 
-/** Generic fallbacks for a slug not in the catalog (e.g. a future manifest layer),
- *  so resolution never returns undefined. */
+/** Generic fallbacks for a layer not in the catalog, so resolution never returns
+ *  undefined. */
 const FALLBACK_SIZE = 2;
 const FALLBACK_OPACITY = 1;
+/** A layer that paints the whole city: near-opaque, as a low opacity would wash its
+ *  colour ramp out. */
+const SURFACE_OPACITY = 0.85;
 
 /** Merge a layer's sparse override over its catalog default into a full style.
  *
  *  color:   override → caller `baseColor` (the manifest color) → catalog.
  *  size:    override → catalog → generic fallback.
- *  opacity: override → catalog → generic fallback (1 for lines / unknown layers). */
+ *  opacity: override → catalog → `SURFACE_OPACITY` for a surface, else fully opaque. */
 export function resolveLayerStyle(
-	slug: string,
+	id: string,
 	baseColor: string | undefined,
-	prefs: MapPrefs
+	prefs: MapPrefs,
+	surface = false
 ): ResolvedLayerStyle {
-	const cat: LayerCatalogEntry | undefined = CATALOG_BY_SLUG[slug];
-	const o: LayerStyleOverride = prefs.layers[slug] ?? {};
+	const cat: LayerCatalogEntry | undefined = CATALOG_BY_ID[id];
+	const o: LayerStyleOverride = prefs.layers[id] ?? {};
 	return {
 		color: o.color ?? baseColor ?? cat?.color ?? '#888888',
 		size: o.size ?? cat?.size ?? FALLBACK_SIZE,
-		opacity: o.opacity ?? cat?.opacity ?? FALLBACK_OPACITY
+		opacity: o.opacity ?? cat?.opacity ?? (surface ? SURFACE_OPACITY : FALLBACK_OPACITY)
 	};
 }
 
@@ -373,14 +352,14 @@ export function clampLayerSize(raw: string | number, renderAs: RenderKind): numb
  *  it has one (NDVI), else the reader's classification of the band's own values.
  *  `null` for a band with no value at all. */
 export function rasterScale(
-	slug: string,
+	id: string,
 	unit: string | null | undefined,
 	prefs: MapPrefs,
 	values: number[]
 ): ChoroplethScale | null {
 	if (values.length === 0) return null;
 	const fixed = fixedScaleFor(unit);
-	const cls = fixed?.classification ?? resolveClassification(slug, prefs);
+	const cls = fixed?.classification ?? resolveClassification(id, prefs);
 	return choroplethScale(values, cls, paletteRamp(prefs.palette, cls.classes), fixed?.domain);
 }
 
@@ -395,39 +374,34 @@ export function rasterLayerPaint(
 ): { scale: ChoroplethScale | null; transparentBelow: number | null } {
 	const cutoff = resolveDisplayCutoff(layer, config);
 	return {
-		scale: rasterScale(
-			layer.type_slug,
-			layer.value_unit,
-			prefs,
-			displayedValues(percentiles, cutoff)
-		),
+		scale: rasterScale(layer.id, layer.value_unit, prefs, displayedValues(percentiles, cutoff)),
 		transparentBelow: cutoff?.min ?? null
 	};
 }
 
-/** A raster layer's hover card: its name, and the value under the pointer (`v`). */
+/** A raster layer's hover card: its name, and the value under the pointer (`v`) beside
+ *  what it is counted in. A temperature carries its unit already. */
 export function rasterTooltip(layer: LayerManifestEntry): TooltipDescriptor {
-	const unit = layer.value_unit;
 	return {
-		title: CATALOG_BY_SLUG[layer.type_slug]?.name ?? layer.name,
+		title: layerDisplayName(layer),
 		fields: [
 			{
 				key: 'v',
 				get label() {
-					return layer.choropleth_attribute
-						? attrLabel(layer.choropleth_attribute)
-						: m.map_tooltip_value();
+					return (layer.value_unit !== 'celsius' && layer.unit_label) || m.map_tooltip_value();
 				},
-				format: (value) => formatRasterValue(Number(value), unit)
+				format: (value) => formatRasterValue(Number(value), layer)
 			}
 		]
 	};
 }
 
-/** A raster's value as the legend and the pointer say it; with no unit, a count
- *  (Population's people per cell). */
-export function formatRasterValue(value: number, unit: string | null | undefined): string {
-	if (!unit) return fmt.count(value);
+/** A raster's value as the legend and the pointer say it: Population is a count; any
+ *  other layer without a `value_unit` is a level, written as an indicator's is. */
+export function formatRasterValue(value: number, layer: LayerManifestEntry): string {
+	const unit = layer.value_unit;
+	if (!unit)
+		return layer.id === 'population' ? fmt.count(value) : formatHeadline(value, layer.unit_label);
 	const digits = unit === 'celsius' ? 1 : 2;
 	const text = formatNumber(value, {
 		minimumFractionDigits: digits,
@@ -441,7 +415,7 @@ export function formatRasterValue(value: number, unit: string | null | undefined
  *  reactive at the call site. Lives in layerCatalog (not paint.ts) so it can use
  *  `resolveLayerStyle` without a paint↔catalog cycle. */
 export function layerPaint(layer: LayerManifestEntry, prefs: MapPrefs, theme: PaintTheme = 'dark') {
-	const style = resolveLayerStyle(layer.type_slug, layer.color, prefs);
+	const style = resolveLayerStyle(layer.id, layer.color, prefs);
 	return {
 		fill: fillPaint(style, prefs.zoomScaling, theme),
 		line: linePaint(style, prefs.zoomScaling, theme),
@@ -538,7 +512,7 @@ export function manifestHoverLayers(
 		.filter((layer) => layer.visible && layer.transport !== 'raster')
 		.flatMap((layer) => {
 			const registration: HoverLayer = { tooltip: tooltipFor(layer) ?? undefined };
-			return paintLayerIds(layer.type_slug, layer.render_as as RenderKind).map(
+			return paintLayerIds(layer.id, layer.render_as as RenderKind).map(
 				(id): [string, HoverLayer] => [id, registration]
 			);
 		});
@@ -547,8 +521,8 @@ export function manifestHoverLayers(
 /** The deterministic MapLibre layer id(s) a layer renders as, by render kind. The
  *  SINGLE source for this scheme: `GeoJsonLayer`/`MvtLayer` set these ids on their
  *  paint layers, and the hover controller hit-tests exactly this set. */
-export function paintLayerIds(slug: string, renderAs: RenderKind): string[] {
-	if (renderAs === 'fill') return [`${slug}:fill`, `${slug}:outline`];
-	if (renderAs === 'line') return [`${slug}:line`];
-	return [`${slug}:circle`];
+export function paintLayerIds(id: string, renderAs: RenderKind): string[] {
+	if (renderAs === 'fill') return [`${id}:fill`, `${id}:outline`];
+	if (renderAs === 'line') return [`${id}:line`];
+	return [`${id}:circle`];
 }

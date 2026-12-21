@@ -57,9 +57,9 @@
 	const top = $derived(topSurface(layers));
 </script>
 
-{#each ordered as layer (layer.type_slug)}
-	{#if layer.visible && (!layer.surface || layer.type_slug === top)}
-		{#if layer.type_slug === 'region'}
+{#each ordered as layer (layer.id)}
+	{#if layer.visible && (!layer.surface || layer.id === top)}
+		{#if layer.id === 'region'}
 			<!-- The region IS the AOI: render the canonical depiction — solid analysis
 				 boundary + dashed acquisition halo — the SAME pair the Region settings
 				 preview draws, instead of a generic single line. Turning Region on in the

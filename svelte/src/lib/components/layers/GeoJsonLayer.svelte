@@ -76,16 +76,16 @@
 {#if url}
 	<!-- promoteId='_id' makes the feature's `_id` (its uuid) the MapLibre feature
 		 id, so `feature-state` hover-highlight + tooltip lookups have a stable key.
-		 Deterministic layer ids ({slug}:fill|outline|circle) let the hover
+		 Deterministic layer ids ({id}:fill|outline|circle) let the hover
 		 controller hit-test exactly these layers (see layerCatalog.paintLayerIds). -->
-	<GeoJSONSource id={layer.type_slug} data={url} promoteId="_id" bind:source>
+	<GeoJSONSource id={layer.id} data={url} promoteId="_id" bind:source>
 		{#if layer.render_as === 'fill'}
-			<FillLayer id={`${layer.type_slug}:fill`} paint={paint.fill.fill} />
-			<LineLayer id={`${layer.type_slug}:outline`} paint={paint.fill.outline} />
+			<FillLayer id={`${layer.id}:fill`} paint={paint.fill.fill} />
+			<LineLayer id={`${layer.id}:outline`} paint={paint.fill.outline} />
 		{:else if layer.render_as === 'line'}
-			<LineLayer id={`${layer.type_slug}:line`} paint={paint.line} />
+			<LineLayer id={`${layer.id}:line`} paint={paint.line} />
 		{:else}
-			<CircleLayer id={`${layer.type_slug}:circle`} paint={paint.circle} {filter} />
+			<CircleLayer id={`${layer.id}:circle`} paint={paint.circle} {filter} />
 		{/if}
 	</GeoJSONSource>
 {/if}

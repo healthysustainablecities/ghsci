@@ -13,7 +13,7 @@ const lineStyle = { color: '#737373', size: 1, opacity: 1 };
 
 test('a typed size is clamped to the render kind and written as an override', async () => {
 	const screen = await render(LayerStyleMenu, {
-		slug: 'network',
+		id: 'network',
 		label: 'Street network',
 		renderAs: 'line' as const,
 		style: lineStyle
@@ -34,7 +34,7 @@ test('a typed size is clamped to the render kind and written as an override', as
 
 test('reset appears only for an overridden layer and clears it', async () => {
 	const screen = await render(LayerStyleMenu, {
-		slug: 'poi',
+		id: 'poi',
 		label: 'Points of interest',
 		renderAs: 'circle' as const,
 		style: { color: '#ef4444', size: 4, opacity: 0.9 },
