@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ghsci._hashing import canonical_digest
 from ghsci.api.analysis_state import AnalysisStatus
+from ghsci.loaders.builtins._heat_keys import INPUT_COLUMNS, LAND_SHARE_KEY
 from ghsci.orchestration.rasters import (
     attribute_raster_key,
     composite_raster_source,
@@ -103,8 +104,8 @@ class LayerManifestEntry(BaseModel):
     tile_url_template: str | None = None
     pmtiles_url: str | None = None
     raster_url: str | None = None
-    """For a ``raster`` layer (Population and the composites): the TileJSON of the
-    value raster the layer shows, present only once its file is written. It names
+    """For a ``raster`` layer (a grid attribute or a composite band): the TileJSON of
+    the value raster the layer shows, present only once its file is written. It names
     the file, so the answer can be kept for good (ADR 0027)."""
     value_unit: ValueUnit | None = None
     unit_label: str | None = None
@@ -189,7 +190,7 @@ def served_manifest(
             url = raster_tilejson_url(
                 project_id, artifact_root, materialized.raster_keys.get(layer.id)
             )
-            if url is None and layer.id != "population":
+            if url is None and layer.choropleth_attribute != POPULATION:
                 continue  # nothing to draw: no scene, no value, or not published yet
             layer = layer.model_copy(update={"raster_url": url})
         layers.append(layer)
@@ -226,6 +227,28 @@ def choropleth_values(
     except GridLayerUnavailable as exc:
         _log.warning("not shown: %s", exc)
         return None
+
+
+def grid_export_values(
+    project_backend: ProjectBackend,
+) -> tuple[dict[str, dict[FeatureId, float | None]], list[str]]:
+    """The values the grid's export gives each square, by grid layer: Population and
+    the heat index's inputs, those the project has stored. Then the ones it has stored
+    but cannot read."""
+    inputs = [key for key, _ in INPUT_COLUMNS.values() if key != LAND_SHARE_KEY]
+    # ``keys`` and not ``digest``, which is None for a stored layer whose file is gone.
+    stored = set(project_backend.grid_layers.keys())
+    values: dict[str, dict[FeatureId, float | None]] = {}
+    missing: list[str] = []
+    for key in (POPULATION, *inputs):
+        if key not in stored:
+            continue
+        try:
+            values[key] = grid_values(project_backend, key)
+        except GridLayerUnavailable as exc:
+            _log.warning("left out of the export: %s", exc)
+            missing.append(key)
+    return values, missing
 
 
 ARCHIVED_LAYERS = frozenset(spec.type_slug for spec in DEFAULT_TILE_BUILDS)
@@ -499,7 +522,7 @@ def build_layers_manifest(
         if raster_key is not None:
             raster_keys[layer_id] = raster_key
         if style.raster_band is not None and raster_key is None:
-            continue  # a composite that found no scene: never anything to draw
+            continue  # no scene, or no such band: never anything to draw
         # An archive is advertised whenever one was BUILT, independently of
         # ``transport``. The two answer different questions: ``transport`` is how the
         # input-layer UI should draw this layer, while the tile URLs are whether the
@@ -571,12 +594,11 @@ def feature_collection(
     rows: list[Any],
     *,
     cap: int,
-    attribute: str | None = None,
-    values: Mapping[FeatureId, float | None] | None = None,
+    values: Mapping[str, Mapping[FeatureId, float | None]] | None = None,
 ) -> LayerFeatureCollection:
     """Shape ``FeatureGeoJSONRow``s into a GeoJSON FeatureCollection,
-    truncating to ``cap`` and flagging when the cap was hit. ``values`` by feature
-    become the property ``attribute``; a feature with none omits it."""
+    truncating to ``cap`` and flagging when the cap was hit. ``values`` are extra
+    properties, each by feature; a feature with no value of one omits it."""
     truncated = len(rows) > cap
     kept = rows[:cap]
     values = values or {}
@@ -587,11 +609,11 @@ def feature_collection(
             "geometry": row.geometry,
             "properties": {
                 **row.properties,
-                **(
-                    {attribute: value}
-                    if attribute and (value := values.get(row.id)) is not None
-                    else {}
-                ),
+                **{
+                    key: value
+                    for key, of in values.items()
+                    if (value := of.get(row.id)) is not None
+                },
                 "name": row.name,
                 "_id": str(row.id),
             },
@@ -614,6 +636,7 @@ __all__ = [
     "build_layers_manifest",
     "choropleth_values",
     "feature_collection",
+    "grid_export_values",
     "manifest_cache_miss",
     "raster_tilejson_url",
     "resolve_transport",

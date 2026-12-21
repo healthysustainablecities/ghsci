@@ -234,7 +234,7 @@ def test_geojson_carries_the_choropleth_value(project_backend: Any) -> None:
     features = {
         f["id"]: f["properties"]
         for f in feature_collection(
-            rows, cap=2, attribute=style.choropleth_attribute, values=values
+            rows, cap=2, values={"population_total": values}
         ).features
     }
     assert features[str(first)]["population_total"] == 1234.0
