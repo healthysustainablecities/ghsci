@@ -67,6 +67,8 @@ export async function fetchValueSummary(
 
 /** Each class's cells and people, for the breaks one scale classed the map with. */
 export type ClassCounts = {
+	/** Whose people these are: two metrics can share their breaks. */
+	resultSetId: string;
 	/** The breaks these were counted at; counts for other breaks describe another scale. */
 	breaks: number[];
 	/** `breaks.length + 1` classes, low to high. */
@@ -111,6 +113,7 @@ export async function fetchValueClasses(
 	if (!counts(body.cells, true) || (population !== null && !counts(population, false)))
 		throw new Error('values classes: invalid counts');
 	return {
+		resultSetId,
 		breaks: [...breaks],
 		cells: body.cells as number[],
 		population: population as number[] | null

@@ -21,8 +21,9 @@
 	import { legendClasses, type ChoroplethScale, type ClassTally } from '#lib/choropleth/index.js';
 	import IndicatorAbout from '#lib/components/indicators/IndicatorAbout.svelte';
 	import * as m from '#lib/paraglide/messages.js';
-	import { compact, formatHeadline, formatNumber, WIDE_SCREEN } from '#lib/utils.js';
+	import { compact, formatHeadline, WIDE_SCREEN } from '#lib/utils.js';
 	import PaletteSwatches from './PaletteSwatches.svelte';
+	import { shareText } from './shareText.js';
 
 	let {
 		scale,
@@ -72,17 +73,6 @@
 
 	const iconButton =
 		'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2';
-
-	const percent = (share: number) =>
-		formatNumber(share, { style: 'percent', maximumFractionDigits: 0 });
-	// A share rounding to 0% or 100% that is neither says so, rather than hide a
-	// class's few people or claim it has them all.
-	function shareText(share: number | null): string {
-		if (share === null) return '';
-		if (share > 0 && share < 0.005) return m.legend_share_under({ share: percent(0.01) });
-		if (share < 1 && share >= 0.995) return m.legend_share_over({ share: percent(0.99) });
-		return percent(share);
-	}
 </script>
 
 <div class="space-y-1">

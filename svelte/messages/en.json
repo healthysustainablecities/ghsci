@@ -397,6 +397,15 @@
 	"date_next_month": "Next month",
 	"date_previous_month": "Previous month",
 	"dialog_close": "Close",
+	"distribution_explain_average": "Average for residents: {value} {unit}. The bars show how residents are spread around it.",
+	"distribution_explain_target": "{share} of residents live where this is at least {target} {unit}, the level linked to walking for transport.",
+	"distribution_from": "{value} or more",
+	"distribution_label": "How residents are spread: {label}",
+	"distribution_note": "Map squares with no value are left out.",
+	"distribution_readout_average": "Average {value}",
+	"distribution_readout_target": "{share} meet the target",
+	"distribution_target": "Walking target: {value}",
+	"distribution_under": "Under {value}",
 	"download_being_made": "Being made…",
 	"download_button": [
 		{

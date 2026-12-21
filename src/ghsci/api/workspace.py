@@ -33,6 +33,7 @@ from ghsci.api.layers_service import (
     served_manifest,
 )
 from ghsci.api.map_generation import resolve_current_map_generation
+from ghsci.api.metric_distribution import MetricDistribution, metric_distributions
 from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
 from ghsci.orchestration.rasters import grid_raster_keys, published_composites
 from ghsci.settings import ProjectConfig
@@ -90,6 +91,9 @@ class WorkspaceIndicatorDescriptor(BaseModel):
     raster_url: str | None = None
     """For a ``grid_cell`` result: the TileJSON of its value raster, present only
     once its file is written (ADR 0027)."""
+    distribution: MetricDistribution | None = None
+    """For a ``grid_cell`` result whose city figure is an average over residents:
+    what the map's distribution chart reads it against."""
 
 
 class WorkspaceReportDescriptor(BaseModel):
@@ -295,6 +299,7 @@ def _indicator_descriptor(
         | {
             "network_mode": item.network_mode or default_network_mode,
             "raster_url": raster_url,
+            "distribution": metric_distributions().get(item.slug),
         }
     )
 
