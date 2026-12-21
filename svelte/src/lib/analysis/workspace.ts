@@ -71,9 +71,9 @@ export type AnalysisWorkspace = {
 	// --- input layers --------------------------------------------------------
 	/** Mutated in place by GroupedLayers' `bind:checked` — see the note above. */
 	readonly layers: VisibleLayer[];
-	/** The result drawn over every input layer, by name, while it shows; else null.
-	 *  A surface under it says so in the panel. */
-	readonly surfaceAbove: string | null;
+	/** Whether a result is drawn over every input layer; the panel then opens no
+	 *  legend for a surface under it. */
+	readonly resultAbove: boolean;
 
 	// --- reports -------------------------------------------------------------
 	/** The project's rendered reports, one PDF per language, and whether they are

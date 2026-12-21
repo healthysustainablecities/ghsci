@@ -189,7 +189,8 @@ _MEDIA_TYPES: dict[tuple[str, str], dict[str, dict[str, Any] | None]] = {
     },
     ("GET", "/api/v1/templates/{template_id}/preview.svg"): {"image/svg+xml": None},
     ("GET", "/api/v1/projects/{project_id}/layers/{type_slug}/export"): {
-        "application/geo+json": None
+        "application/geo+json": None,
+        "image/tiff": _BINARY,
     },
     (
         "GET",

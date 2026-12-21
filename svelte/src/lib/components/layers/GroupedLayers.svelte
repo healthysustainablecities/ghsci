@@ -3,7 +3,7 @@
 	// headings as the indicators and the downloads, as a plain list: each row
 	// holds real controls. A row: tick to show (or click the name), the legend
 	// symbol, the name, the count, the ⋯ style menu, and below it the POI
-	// categories, the "covered by" note or the raster's legend.
+	// categories or the legend of the raster that shows.
 	import type { LayerManifestEntry } from '#lib/api/layers.js';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { CATALOG_BY_ID, layerDisplayName, resolveLayerStyle } from './layerCatalog';
@@ -11,7 +11,7 @@
 	import LayerSymbol from './LayerSymbol.svelte';
 	import LayerStyleMenu from './LayerStyleMenu.svelte';
 	import RasterLegend from './RasterLegend.svelte';
-	import { coveredBy, nextShown } from './surfaces';
+	import { isCovered, nextShown } from './surfaces';
 	import { poiCategoryColor } from './poiCategories';
 	import * as m from '#lib/paraglide/messages.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
@@ -26,10 +26,10 @@
 
 	let {
 		layers,
-		surfaceAbove = null
+		resultAbove = false
 	}: {
 		layers: VisibleLayer[];
-		surfaceAbove?: string | null;
+		resultAbove?: boolean;
 	} = $props();
 
 	const prefs = $derived(prefsStore.prefs);
@@ -59,14 +59,6 @@
 		const others = (layer.hiddenCategories ?? []).filter((hidden) => hidden !== id);
 		layer.hiddenCategories = on ? others : [...others, id];
 	}
-
-	function coverNote(layer: VisibleLayer): string {
-		const cover = coveredBy(layer, layers, surfaceAbove);
-		if (!cover) return '';
-		const name =
-			'name' in cover ? cover.name : layerDisplayName(layers.find((l) => l.id === cover.id)!);
-		return m.layer_covered_by({ name });
-	}
 </script>
 
 <GroupedList
@@ -82,7 +74,7 @@
 		{@const style = resolveLayerStyle(layer.id, layer.color, prefs, layer.surface)}
 		{@const label = layerDisplayName(layer)}
 		{@const raster = layer.transport === 'raster'}
-		{@const cover = coverNote(layer)}
+		{@const covered = isCovered(layer, layers, resultAbove)}
 		{@const renderAs = CATALOG_BY_ID[layer.id]?.renderAs ?? (raster ? 'fill' : 'circle')}
 		<div class="group flex min-w-0 flex-1 flex-col" data-testid={`layer-row-${layer.id}`}>
 			<div class="flex items-center gap-3">
@@ -116,14 +108,7 @@
 					class="transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100 sm:data-[state=open]:opacity-100"
 				/>
 			</div>
-			{#if cover}
-				<p
-					class="text-muted-foreground mt-0.5 ml-7 text-xs"
-					data-testid={`layer-cover-${layer.id}`}
-				>
-					{cover}
-				</p>
-			{:else if raster && layer.visible && !layer.raster_url}
+			{#if raster && layer.visible && !layer.raster_url && !covered}
 				<p
 					class="text-muted-foreground mt-0.5 ml-7 text-xs"
 					data-testid={`layer-not-yet-${layer.id}`}
@@ -153,7 +138,7 @@
 						</li>
 					{/each}
 				</ul>
-			{:else if raster && layer.visible && layer.raster_url && !cover}
+			{:else if raster && layer.visible && layer.raster_url && !covered}
 				<div class="mt-1 ml-7"><RasterLegend {layer} url={layer.raster_url} {label} /></div>
 			{/if}
 		</div>

@@ -27,8 +27,10 @@ import numpy as np
 import rasterio
 from pydantic import BaseModel, StringConstraints
 from rasterio.errors import RasterioIOError
+from rasterio.io import MemoryFile
 
 from ghsci._hashing import tagged_digest
+from ghsci.catalog.imagery_datasets import layer_dataset
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.spatial._publish import durable_link, staged_file
 from ghsci.spatial.grid_file import layer_file, read_grid_file, write_mask_file
@@ -398,6 +400,43 @@ def composite_raster_source(
     return composite_raster_key(str(layer_key), band), Path(path)
 
 
+def composite_geotiff(
+    project_backend: ProjectBackend, artifact_root: Path, feature_type: str
+) -> bytes | None:
+    """The image of the composite ``feature_type`` as a GeoTIFF to give away: every
+    band, named, with its data's credit and its period in the tags (the stored file
+    names nothing). Read from the file the map draws; ``None`` when there is none."""
+    shown = next(
+        s.raster_band
+        for s in LAYER_REGISTRY.values()
+        if s.feature_type == feature_type and s.raster_band
+    )
+    source = composite_raster_source(project_backend, feature_type, shown)
+    files = source and raster_files(artifact_root, source[0])
+    if not files:
+        return None
+    [feature] = project_backend.feature.list_current_features(
+        feature_type_slug=feature_type, limit=1
+    )
+    facts = feature.attributes_json
+    dataset = layer_dataset(feature_type, facts.get("method"))
+    tags = {
+        "TITLE": dataset.title,
+        "ATTRIBUTION": dataset.attribution,
+        "LICENCE": dataset.licence,
+        "SOURCE": dataset.url,
+    }
+    if period := facts.get("period"):  # its first day, and the day after its last
+        tags["PERIOD_START"], tags["PERIOD_END_EXCLUSIVE"] = map(str, period)
+    # ponytail: held in memory (26 MB is the largest seen); a file if one ever is not
+    with rasterio.open(files.value) as stored, MemoryFile() as memory:
+        with memory.open(**stored.profile) as out:
+            out.write(stored.read())
+            out.descriptions = tuple(facts["bands"])
+            out.update_tags(**tags)
+        return bytes(memory.read())
+
+
 class RasterKeys(NamedTuple):
     """Raster keys, and whether every layer's was found. A layer whose lookup failed
     may still have its file, so a prune trusts only a ``complete`` set."""
@@ -607,6 +646,7 @@ __all__ = [
     "RasterKeys",
     "attribute_raster_key",
     "attribute_raster_keys",
+    "composite_geotiff",
     "composite_raster_key",
     "composite_raster_source",
     "composite_sources",

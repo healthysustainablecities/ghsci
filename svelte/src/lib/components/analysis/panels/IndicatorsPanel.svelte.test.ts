@@ -24,7 +24,7 @@ function workspace(overrides: Partial<AnalysisWorkspace>): AnalysisWorkspace {
 		reports: { status: 'absent', items: [] },
 		updateReport: () => {},
 		runActive: false,
-		surfaceAbove: null,
+		resultAbove: false,
 		pendingPhases: [],
 		...overrides
 	};

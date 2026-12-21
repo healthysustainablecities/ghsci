@@ -414,9 +414,8 @@
 		get layers() {
 			return layerState.layers;
 		},
-		get surfaceAbove() {
-			if (areaFrame) return areaFrame.measure.label;
-			return frame && results.indicatorVisible ? paintedLabel : null;
+		get resultAbove() {
+			return !!areaFrame || (!!frame && results.indicatorVisible);
 		},
 		get reports() {
 			const reports = projectWorkspace.data?.reports;
@@ -619,7 +618,7 @@
 			>
 				<DeferredComponent
 					load={() => import('#lib/components/layers/GroupedLayers.svelte')}
-					props={{ layers: workspace.layers, surfaceAbove: workspace.surfaceAbove }}
+					props={{ layers: workspace.layers, resultAbove: workspace.resultAbove }}
 					failureTitle="Layers failed to load"
 					loadingMessage={msg.spinner_loading()}
 				/>
