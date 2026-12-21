@@ -121,6 +121,13 @@ from the DuckDB state**. It is **disposable** — safe to delete (the next reque
 `/tmp`) so a reload/restart serves a resolved boundary without re-hitting Nominatim — caching is
 required by Nominatim's usage policy. Full design + compliance checklist: [`CACHING.md`](CACHING.md).
 
+### Address lookup
+
+An address typed on the Overview leaves the server: `POST …/address-lookup` sends it to the
+configured Nominatim service (`geocoding.endpoint`, by default OpenStreetMap's public one). GHSCI
+itself does not cache, store or log it, and keeps it out of its own URLs and error messages. A deployment
+whose addresses must not reach a third party points `geocoding.endpoint` at its own Nominatim.
+
 ### Uploads directory
 
 Client-uploaded files (e.g. a `region.path` boundary) land under `storage.uploads_dir` (the dev
