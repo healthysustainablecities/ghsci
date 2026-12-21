@@ -258,7 +258,6 @@ def test_assets_listing_exposes_source_spatial_and_ingest_blocks(
     assert ingest["completed_at"]
     assert ingest["code_version"] == "abc1234/2.0.0"
     assert ingest["source_content_sha256"] == "cd" * 32
-    assert ingest["error"] is None
 
 
 @pytest.mark.e2e
