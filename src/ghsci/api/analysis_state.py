@@ -408,10 +408,10 @@ class AnalysisStateService:
     ) -> dict[ProjectId, AnalysisStatus]:
         """``overall_status`` of many projects, from their drafts: the project list.
 
-        The same decision as ``get_state`` except that stored results are not
-        looked up. That needs each project's own database (``_has_results``),
-        and a list must not open one per row, so ``results`` follows the
-        indicator verdict. The two answers differ only where storage disagrees
+        The same decision as ``get_state`` except that what a run would redo
+        is not worked out and stored results are not looked up. Both need each
+        project's own database, and a list must not open one per row, so
+        ``results`` follows the indicator verdict. The two answers differ only where storage disagrees
         with the publications: result sets deleted while the indicator phase
         stays current (both ways of deleting them invalidate it: project reset,
         ``DELETE …/indicator-results``), or result sets stored with no indicator
@@ -660,9 +660,12 @@ class AnalysisStateService:
                     if report_state.status != "current":
                         report_state = failed
 
-        map_state, indicator_state, report_state = self._with_affected(
-            project_id, config, map_state, indicator_state, report_state
-        )
+        if check_results:
+            # Not for the project list: it shows only the verdict, and this
+            # opens the project's database and hashes the deployed code.
+            map_state, indicator_state, report_state = self._with_affected(
+                project_id, config, map_state, indicator_state, report_state
+            )
 
         # --- Results: what the view can paint RIGHT NOW ----------------
         # Presence is checked against the BUILT configuration's travel mode,

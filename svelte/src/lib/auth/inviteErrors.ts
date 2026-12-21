@@ -20,6 +20,10 @@ export function inviteFailureMessage(status: number | undefined, origin: string)
 			'try again — your invitation is fine.'
 		);
 	}
+	if (status === undefined) {
+		// No answer at all: nothing is known about the invitation.
+		return 'Could not reach the server. Check your connection, then open the invitation link again.';
+	}
 	if (status === 503) {
 		return 'Sign-in is temporarily unavailable. Try again in a moment.';
 	}

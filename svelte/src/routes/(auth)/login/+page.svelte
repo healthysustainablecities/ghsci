@@ -6,13 +6,14 @@
 	import { match } from '$app/paths';
 	import { page } from '$app/state';
 	import { api } from '#lib/api/client.js';
+	import { settled } from '#lib/api/submit.js';
 	import { oauthFailureMessage } from '#lib/auth/oauthErrors.js';
 	import ProviderButtons from '#lib/components/auth/ProviderButtons.svelte';
 	import CreateAccountForm from '#lib/components/auth/CreateAccountForm.svelte';
 	import RequestAccessForm from '#lib/components/auth/RequestAccessForm.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
+	import { Input, PasswordInput } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { authStore } from '#lib/stores/auth.svelte.js';
@@ -26,6 +27,7 @@
 	let useRecovery = $state(false);
 	let step = $state<'password' | 'totp'>('password');
 	let error = $state<string | null>(null);
+	let errorHint = $state<string | undefined>();
 	let busy = $state(false);
 
 	// Enrollment material, shown exactly once when this administrator has no
@@ -56,6 +58,12 @@
 			}
 		});
 	});
+
+	function showPanel(next: typeof panel) {
+		panel = next;
+		// A refused sign-in says nothing about the other form.
+		error = null;
+	}
 
 	// Arriving from a FAILED OAuth callback. The server redirects here with a
 	// slug for every provider failure — a browser is mid-navigation, so JSON
@@ -107,13 +115,31 @@
 	async function submitPassword(event: SubmitEvent) {
 		event.preventDefault();
 		error = null;
+		errorHint = undefined;
 		busy = true;
-		const { data, error: err } = await api.POST('/api/v1/auth/login', {
-			body: { email, password }
-		});
+		const {
+			data,
+			error: err,
+			response
+		} = await settled(
+			api.POST('/api/v1/auth/login', {
+				body: { email, password }
+			})
+		);
 		busy = false;
 		if (err || !data) {
+			if (response?.status === 429) {
+				error = m.login_too_many_attempts();
+				return;
+			}
+			if (!response || response.status >= 500) {
+				error = m.reset_failed();
+				return;
+			}
 			error = 'Incorrect email or password.';
+			// Shown to everyone: the server must not say which addresses are
+			// waiting for their confirmation.
+			if (signup) errorHint = m.login_unconfirmed_hint();
 			return;
 		}
 		authStore.setUser(data);
@@ -128,12 +154,19 @@
 		event.preventDefault();
 		error = null;
 		busy = true;
-		const { data, error: err } = await api.POST('/api/v1/auth/totp/verify', {
-			body: useRecovery ? { recovery_code: recoveryCode } : { code }
-		});
+		const {
+			data,
+			error: err,
+			response
+		} = await settled(
+			api.POST('/api/v1/auth/totp/verify', {
+				body: useRecovery ? { recovery_code: recoveryCode } : { code }
+			})
+		);
 		busy = false;
 		if (err || !data) {
-			error = useRecovery ? 'Invalid recovery code.' : 'Invalid authentication code.';
+			if (!response || response.status >= 500) error = m.reset_failed();
+			else error = useRecovery ? 'Invalid recovery code.' : 'Invalid authentication code.';
 			return;
 		}
 		authStore.setUser(data);
@@ -159,7 +192,7 @@
 					class={panel === 'sign-in'
 						? 'bg-background rounded-md py-1.5 font-medium shadow-sm'
 						: 'text-muted-foreground hover:text-foreground rounded-md py-1.5'}
-					onclick={() => (panel = 'sign-in')}
+					onclick={() => showPanel('sign-in')}
 				>
 					Sign in
 				</button>
@@ -168,7 +201,7 @@
 					class={panel !== 'sign-in'
 						? 'bg-background rounded-md py-1.5 font-medium shadow-sm'
 						: 'text-muted-foreground hover:text-foreground rounded-md py-1.5'}
-					onclick={() => (panel = 'other')}
+					onclick={() => showPanel('other')}
 				>
 					{signup ? 'Create account' : 'Request access'}
 				</button>
@@ -176,7 +209,7 @@
 		{/if}
 
 		{#if error}
-			<InlineMessage variant="error" title={error} />
+			<InlineMessage variant="error" title={error} description={errorHint} />
 		{:else if oauthError}
 			<InlineMessage variant="error" title={oauthError} />
 			{#if failedProvider}
@@ -205,15 +238,20 @@
 				</div>
 				<div class="space-y-2">
 					<Label for="password">Password</Label>
-					<Input
+					<PasswordInput
 						id="password"
-						type="password"
 						bind:value={password}
 						autocomplete="current-password"
 						required
 					/>
 				</div>
 				<Button type="submit" class="w-full" disabled={busy}>Sign in</Button>
+				{#if signup}
+					<!-- Same condition as Create account: the reset link is mailed. -->
+					<p class="text-center text-sm">
+						<a class="underline" href="/reset-password">{m.login_forgot_password()}</a>
+					</p>
+				{/if}
 			</form>
 		{:else}
 			{#if enrollSecret}

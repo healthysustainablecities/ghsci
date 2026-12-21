@@ -22,7 +22,7 @@
 	import type { RenderKind, ResolvedLayerStyle } from './paint';
 
 	let {
-		slug,
+		id,
 		label,
 		renderAs,
 		style,
@@ -30,7 +30,7 @@
 		overridden = false,
 		class: className
 	}: {
-		slug: string;
+		id: string;
 		label: string;
 		renderAs: RenderKind;
 		style: ResolvedLayerStyle;
@@ -48,7 +48,7 @@
 
 	function commitSize(raw: string): void {
 		const size = clampLayerSize(raw, renderAs);
-		if (size !== null) prefsStore.setLayerStyle(slug, { size });
+		if (size !== null) prefsStore.setLayerStyle(id, { size });
 	}
 </script>
 
@@ -57,7 +57,7 @@
 		type="button"
 		aria-label={`Style ${label}`}
 		title={`Style ${label}`}
-		data-testid={`layer-style-${slug}`}
+		data-testid={`layer-style-${id}`}
 		class={[
 			'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-hidden focus-visible:ring-2',
 			className
@@ -78,8 +78,8 @@
 					type="button"
 					class="text-muted-foreground hover:text-accent-foreground inline-flex shrink-0 items-center gap-1 text-2xs"
 					aria-label={`Reset ${label} to defaults`}
-					data-testid={`layer-style-reset-${slug}`}
-					onclick={() => prefsStore.resetLayer(slug)}
+					data-testid={`layer-style-reset-${id}`}
+					onclick={() => prefsStore.resetLayer(id)}
 				>
 					<RotateCcw class="size-3" />
 					Reset
@@ -103,7 +103,7 @@
 						<ColorInput
 							value={style.color}
 							aria-label={`Color for ${label}`}
-							oninput={(e) => prefsStore.setLayerStyle(slug, { color: e.currentTarget.value })}
+							oninput={(e) => prefsStore.setLayerStyle(id, { color: e.currentTarget.value })}
 						/>
 					</div>
 				</div>
@@ -118,7 +118,7 @@
 							max={spec.max}
 							step={spec.step}
 							aria-label={`${spec.target} ${spec.unit} for ${label}`}
-							data-testid={`layer-size-${slug}`}
+							data-testid={`layer-size-${id}`}
 							class="h-7 w-16 rounded-md px-2 text-right font-mono text-xs"
 							onchange={(e) => commitSize(e.currentTarget.value)}
 						/>
@@ -136,7 +136,7 @@
 						min={0}
 						max={1}
 						step={0.05}
-						onValueChange={(opacity) => prefsStore.setLayerStyle(slug, { opacity })}
+						onValueChange={(opacity) => prefsStore.setLayerStyle(id, { opacity })}
 					/>
 				</div>
 			</div>

@@ -47,28 +47,24 @@
 		 Deterministic layer ids mirror GeoJsonLayer so the hover controller hit-tests
 		 the same scheme (layerCatalog.paintLayerIds). -->
 	<VectorTileSource
-		id={`mvt-${layer.type_slug}`}
+		id={`mvt-${layer.id}`}
 		{tiles}
 		minzoom={zoom.minzoom}
 		maxzoom={zoom.maxzoom}
 		promoteId={{ [layer.type_slug]: 'id' }}
 	>
 		{#if layer.render_as === 'fill'}
-			<FillLayer
-				id={`${layer.type_slug}:fill`}
-				sourceLayer={layer.type_slug}
-				paint={paint.fill.fill}
-			/>
+			<FillLayer id={`${layer.id}:fill`} sourceLayer={layer.type_slug} paint={paint.fill.fill} />
 			<LineLayer
-				id={`${layer.type_slug}:outline`}
+				id={`${layer.id}:outline`}
 				sourceLayer={layer.type_slug}
 				paint={paint.fill.outline}
 			/>
 		{:else if layer.render_as === 'line'}
-			<LineLayer id={`${layer.type_slug}:line`} sourceLayer={layer.type_slug} paint={paint.line} />
+			<LineLayer id={`${layer.id}:line`} sourceLayer={layer.type_slug} paint={paint.line} />
 		{:else}
 			<CircleLayer
-				id={`${layer.type_slug}:circle`}
+				id={`${layer.id}:circle`}
 				sourceLayer={layer.type_slug}
 				paint={paint.circle}
 				{filter}

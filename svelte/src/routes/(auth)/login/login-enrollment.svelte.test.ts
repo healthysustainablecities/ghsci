@@ -46,7 +46,7 @@ beforeEach(() => authStore.clear());
 async function enroll() {
 	const screen = await render(LoginPage);
 	await screen.getByLabelText('Email').fill('a@b.c');
-	await screen.getByLabelText('Password').fill('correct horse');
+	await screen.getByLabelText('Password', { exact: true }).fill('correct horse');
 	await userEvent.keyboard('{Enter}');
 	const list = screen.getByRole('list', { name: /recovery codes/i });
 	await expect.element(list).toBeVisible();

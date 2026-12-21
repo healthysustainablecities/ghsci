@@ -16,13 +16,17 @@ collaborators:
 
 from __future__ import annotations
 
-import functools
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ghsci._code_identity import code_identity, import_closure, storage_code_files
+from ghsci._code_identity import (
+    cache_once,
+    code_identity,
+    import_closure,
+    storage_code_files,
+)
 from ghsci._hashing import sha256_file, tagged_digest
 from ghsci.loaders.decorator import LoaderSpec
 from ghsci.loaders.types import ExternalFileReportsHook, KeyParamsHook
@@ -53,7 +57,7 @@ def loader_code_files(loader_cls: type) -> set[Path]:
     return import_closure(roots) | storage_code_files()
 
 
-@functools.cache
+@cache_once
 def loader_code_version(loader_cls: type) -> str:
     """:func:`~ghsci._code_identity.code_identity` of
     :func:`loader_code_files`: what replaced the deployed commit in the reuse

@@ -800,26 +800,6 @@
       "value_type": "numeric",
       "version": "1"
     },
-    "area_pop_urban_heat_child_dependency_ratio": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_child_dependency_ratio': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_child_dependency_ratio'.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted child dependency ratio, per custom area",
-      "parameters_json": {},
-      "result_grain": "custom_area",
-      "status": "active",
-      "unit": "percent",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
     "area_pop_urban_heat_exposure_index": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -860,46 +840,6 @@
       "value_type": "numeric",
       "version": "1"
     },
-    "area_pop_urban_heat_infant_mortality_rate": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_infant_mortality_rate': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_infant_mortality_rate'.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted infant mortality deprivation, per custom area",
-      "parameters_json": {},
-      "result_grain": "custom_area",
-      "status": "active",
-      "unit": "score_0_100",
-      "valid_max": 100.0,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "area_pop_urban_heat_land_surface_albedo": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_land_surface_albedo': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_land_surface_albedo'.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted land surface albedo, per custom area",
-      "parameters_json": {},
-      "result_grain": "custom_area",
-      "status": "active",
-      "unit": "fraction",
-      "valid_max": null,
-      "valid_min": null,
-      "value_type": "numeric",
-      "version": "1"
-    },
     "area_pop_urban_heat_land_surface_temp_c": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -920,86 +860,6 @@
       "value_type": "numeric",
       "version": "1"
     },
-    "area_pop_urban_heat_local_climate_zone_ordered": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_local_climate_zone_ordered': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_local_climate_zone_ordered'.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted local climate zone rank, per custom area",
-      "parameters_json": {},
-      "result_grain": "custom_area",
-      "status": "active",
-      "unit": "index",
-      "valid_max": 17.0,
-      "valid_min": 1.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "area_pop_urban_heat_ndbi": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_ndbi': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_ndbi'.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted hot-season NDBI, per custom area",
-      "parameters_json": {},
-      "result_grain": "custom_area",
-      "status": "active",
-      "unit": "index",
-      "valid_max": 1.0,
-      "valid_min": -1.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "area_pop_urban_heat_ndvi": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_ndvi': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_ndvi'.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted hot-season NDVI, per custom area",
-      "parameters_json": {},
-      "result_grain": "custom_area",
-      "status": "active",
-      "unit": "index",
-      "valid_max": 1.0,
-      "valid_min": -1.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "area_pop_urban_heat_population_density_per_sqkm": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_population_density_per_sqkm': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_population_density_per_sqkm'.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted population density at the heat scale, per custom area",
-      "parameters_json": {},
-      "result_grain": "custom_area",
-      "status": "active",
-      "unit": "people_per_km2",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
     "area_pop_urban_heat_sensitivity_index": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -1015,46 +875,6 @@
       "result_grain": "custom_area",
       "status": "active",
       "unit": "score_0_100",
-      "valid_max": 100.0,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "area_pop_urban_heat_subnational_hdi": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_subnational_hdi': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_subnational_hdi'.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted subnational human development deprivation, per custom area",
-      "parameters_json": {},
-      "result_grain": "custom_area",
-      "status": "active",
-      "unit": "score_0_100",
-      "valid_max": 100.0,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "area_pop_urban_heat_vulnerable_pop_pct": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-area population-weighted mean of upstream 'urban_heat_vulnerable_pop_pct': each grid cell weighs its 'population_total' times the share of its people inside the custom area (under the GHSCI method the share its source pixels place there, under legacy GHSCI 4.16 the planar share of the cell's area), so a cell straddling two areas gives each its share of the people. The custom-area twin of 'pop_urban_heat_vulnerable_pop_pct'.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted share of people under 5 or 65 and over, per custom area",
-      "parameters_json": {},
-      "result_grain": "custom_area",
-      "status": "active",
-      "unit": "percent_0_100",
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
@@ -3040,26 +2860,6 @@
       "value_type": "numeric",
       "version": "1"
     },
-    "pop_urban_heat_child_dependency_ratio": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'urban_heat_child_dependency_ratio', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted child dependency ratio",
-      "parameters_json": {},
-      "result_grain": "region",
-      "status": "active",
-      "unit": "percent",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
     "pop_urban_heat_exposure_index": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -3100,46 +2900,6 @@
       "value_type": "numeric",
       "version": "1"
     },
-    "pop_urban_heat_infant_mortality_rate": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'urban_heat_infant_mortality_rate', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted infant mortality deprivation",
-      "parameters_json": {},
-      "result_grain": "region",
-      "status": "active",
-      "unit": "score_0_100",
-      "valid_max": 100.0,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "pop_urban_heat_land_surface_albedo": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'urban_heat_land_surface_albedo', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted land surface albedo",
-      "parameters_json": {},
-      "result_grain": "region",
-      "status": "active",
-      "unit": "fraction",
-      "valid_max": null,
-      "valid_min": null,
-      "value_type": "numeric",
-      "version": "1"
-    },
     "pop_urban_heat_land_surface_temp_c": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -3160,86 +2920,6 @@
       "value_type": "numeric",
       "version": "1"
     },
-    "pop_urban_heat_local_climate_zone_ordered": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'urban_heat_local_climate_zone_ordered', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted local climate zone rank",
-      "parameters_json": {},
-      "result_grain": "region",
-      "status": "active",
-      "unit": "index",
-      "valid_max": 17.0,
-      "valid_min": 1.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "pop_urban_heat_ndbi": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'urban_heat_ndbi', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted hot-season NDBI",
-      "parameters_json": {},
-      "result_grain": "region",
-      "status": "active",
-      "unit": "index",
-      "valid_max": 1.0,
-      "valid_min": -1.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "pop_urban_heat_ndvi": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'urban_heat_ndvi', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted hot-season NDVI",
-      "parameters_json": {},
-      "result_grain": "region",
-      "status": "active",
-      "unit": "index",
-      "valid_max": 1.0,
-      "valid_min": -1.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "pop_urban_heat_population_density_per_sqkm": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'urban_heat_population_density_per_sqkm', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted population density at the heat scale",
-      "parameters_json": {},
-      "result_grain": "region",
-      "status": "active",
-      "unit": "people_per_km2",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
     "pop_urban_heat_sensitivity_index": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -3255,46 +2935,6 @@
       "result_grain": "region",
       "status": "active",
       "unit": "score_0_100",
-      "valid_max": 100.0,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "pop_urban_heat_subnational_hdi": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'urban_heat_subnational_hdi', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted subnational human development deprivation",
-      "parameters_json": {},
-      "result_grain": "region",
-      "status": "active",
-      "unit": "score_0_100",
-      "valid_max": 100.0,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "1"
-    },
-    "pop_urban_heat_vulnerable_pop_pct": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "composite",
-      "description": "Per-region population-weighted mean of upstream 'urban_heat_vulnerable_pop_pct', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Population-weighted share of people under 5 or 65 and over",
-      "parameters_json": {},
-      "result_grain": "region",
-      "status": "active",
-      "unit": "percent_0_100",
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
@@ -4936,26 +4576,6 @@
       "value_type": "numeric",
       "version": "2"
     },
-    "urban_heat_child_dependency_ratio": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "direct",
-      "description": "The 'cdr' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Grid cell child dependency ratio",
-      "parameters_json": {},
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "percent",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "2"
-    },
     "urban_heat_exposure_index": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -5016,46 +4636,6 @@
       "value_type": "numeric",
       "version": "2"
     },
-    "urban_heat_infant_mortality_rate": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "direct",
-      "description": "The 'imr' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Grid cell infant mortality deprivation",
-      "parameters_json": {},
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "score_0_100",
-      "valid_max": 100.0,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "2"
-    },
-    "urban_heat_land_surface_albedo": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "direct",
-      "description": "The 'albedo' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Grid cell land surface albedo",
-      "parameters_json": {},
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "fraction",
-      "valid_max": null,
-      "valid_min": null,
-      "value_type": "numeric",
-      "version": "2"
-    },
     "urban_heat_land_surface_temp_c": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -5076,86 +4656,6 @@
       "value_type": "numeric",
       "version": "2"
     },
-    "urban_heat_local_climate_zone_ordered": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "direct",
-      "description": "The 'lcz_rank' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Grid cell local climate zone rank",
-      "parameters_json": {},
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "index",
-      "valid_max": 17.0,
-      "valid_min": 1.0,
-      "value_type": "numeric",
-      "version": "2"
-    },
-    "urban_heat_ndbi": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "direct",
-      "description": "The 'ndbi' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Grid cell hot-season NDBI",
-      "parameters_json": {},
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "index",
-      "valid_max": 1.0,
-      "valid_min": -1.0,
-      "value_type": "numeric",
-      "version": "2"
-    },
-    "urban_heat_ndvi": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "direct",
-      "description": "The 'ndvi_hot' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Grid cell hot-season NDVI",
-      "parameters_json": {},
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "index",
-      "valid_max": 1.0,
-      "valid_min": -1.0,
-      "value_type": "numeric",
-      "version": "2"
-    },
-    "urban_heat_population_density_per_sqkm": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "direct",
-      "description": "The 'pop_density' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Grid cell population density at the heat scale",
-      "parameters_json": {},
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "people_per_km2",
-      "valid_max": null,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "2"
-    },
     "urban_heat_sensitivity_index": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -5171,46 +4671,6 @@
       "result_grain": "grid_cell",
       "status": "active",
       "unit": "score_0_100",
-      "valid_max": 100.0,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "2"
-    },
-    "urban_heat_subnational_hdi": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "direct",
-      "description": "The 'shdi' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Grid cell subnational human development deprivation",
-      "parameters_json": {},
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "score_0_100",
-      "valid_max": 100.0,
-      "valid_min": 0.0,
-      "value_type": "numeric",
-      "version": "2"
-    },
-    "urban_heat_vulnerable_pop_pct": {
-      "aggregation_method": "weighted_mean",
-      "applies_to": [],
-      "category": "urban_heat",
-      "computation_kind": "direct",
-      "description": "The 'popv_pct' value of ``UrbanHeatLoader`` on each grid cell, by legacy's method.",
-      "materializations_json": {
-        "kinds": []
-      },
-      "metadata_json": {},
-      "name": "Grid cell share of people under 5 or 65 and over",
-      "parameters_json": {},
-      "result_grain": "grid_cell",
-      "status": "active",
-      "unit": "percent_0_100",
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
@@ -5610,14 +5070,6 @@
         "weight": null
       }
     ],
-    "area_pop_urban_heat_child_dependency_ratio": [
-      {
-        "dependency_role": "value",
-        "depends_on_slug": "urban_heat_child_dependency_ratio",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
     "area_pop_urban_heat_exposure_index": [
       {
         "dependency_role": "value",
@@ -5634,22 +5086,6 @@
         "weight": null
       }
     ],
-    "area_pop_urban_heat_infant_mortality_rate": [
-      {
-        "dependency_role": "value",
-        "depends_on_slug": "urban_heat_infant_mortality_rate",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "area_pop_urban_heat_land_surface_albedo": [
-      {
-        "dependency_role": "value",
-        "depends_on_slug": "urban_heat_land_surface_albedo",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
     "area_pop_urban_heat_land_surface_temp_c": [
       {
         "dependency_role": "value",
@@ -5658,58 +5094,10 @@
         "weight": null
       }
     ],
-    "area_pop_urban_heat_local_climate_zone_ordered": [
-      {
-        "dependency_role": "value",
-        "depends_on_slug": "urban_heat_local_climate_zone_ordered",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "area_pop_urban_heat_ndbi": [
-      {
-        "dependency_role": "value",
-        "depends_on_slug": "urban_heat_ndbi",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "area_pop_urban_heat_ndvi": [
-      {
-        "dependency_role": "value",
-        "depends_on_slug": "urban_heat_ndvi",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "area_pop_urban_heat_population_density_per_sqkm": [
-      {
-        "dependency_role": "value",
-        "depends_on_slug": "urban_heat_population_density_per_sqkm",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
     "area_pop_urban_heat_sensitivity_index": [
       {
         "dependency_role": "value",
         "depends_on_slug": "urban_heat_sensitivity_index",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "area_pop_urban_heat_subnational_hdi": [
-      {
-        "dependency_role": "value",
-        "depends_on_slug": "urban_heat_subnational_hdi",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "area_pop_urban_heat_vulnerable_pop_pct": [
-      {
-        "dependency_role": "value",
-        "depends_on_slug": "urban_heat_vulnerable_pop_pct",
         "metadata_json": {},
         "weight": null
       }
@@ -6100,14 +5488,6 @@
         "weight": null
       }
     ],
-    "pop_urban_heat_child_dependency_ratio": [
-      {
-        "dependency_role": "cell_value",
-        "depends_on_slug": "urban_heat_child_dependency_ratio",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
     "pop_urban_heat_exposure_index": [
       {
         "dependency_role": "cell_value",
@@ -6124,22 +5504,6 @@
         "weight": null
       }
     ],
-    "pop_urban_heat_infant_mortality_rate": [
-      {
-        "dependency_role": "cell_value",
-        "depends_on_slug": "urban_heat_infant_mortality_rate",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "pop_urban_heat_land_surface_albedo": [
-      {
-        "dependency_role": "cell_value",
-        "depends_on_slug": "urban_heat_land_surface_albedo",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
     "pop_urban_heat_land_surface_temp_c": [
       {
         "dependency_role": "cell_value",
@@ -6148,58 +5512,10 @@
         "weight": null
       }
     ],
-    "pop_urban_heat_local_climate_zone_ordered": [
-      {
-        "dependency_role": "cell_value",
-        "depends_on_slug": "urban_heat_local_climate_zone_ordered",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "pop_urban_heat_ndbi": [
-      {
-        "dependency_role": "cell_value",
-        "depends_on_slug": "urban_heat_ndbi",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "pop_urban_heat_ndvi": [
-      {
-        "dependency_role": "cell_value",
-        "depends_on_slug": "urban_heat_ndvi",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "pop_urban_heat_population_density_per_sqkm": [
-      {
-        "dependency_role": "cell_value",
-        "depends_on_slug": "urban_heat_population_density_per_sqkm",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
     "pop_urban_heat_sensitivity_index": [
       {
         "dependency_role": "cell_value",
         "depends_on_slug": "urban_heat_sensitivity_index",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "pop_urban_heat_subnational_hdi": [
-      {
-        "dependency_role": "cell_value",
-        "depends_on_slug": "urban_heat_subnational_hdi",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "pop_urban_heat_vulnerable_pop_pct": [
-      {
-        "dependency_role": "cell_value",
-        "depends_on_slug": "urban_heat_vulnerable_pop_pct",
         "metadata_json": {},
         "weight": null
       }
@@ -8534,68 +7850,6 @@
         "required": true
       }
     ],
-    "area_pop_urban_heat_child_dependency_ratio": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "custom_area",
-        "filters_json": {},
-        "input_alias": "areas",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "people",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_child_dependency_ratio",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "indicator_result",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
     "area_pop_urban_heat_exposure_index": [
       {
         "asset_role": null,
@@ -8720,130 +7974,6 @@
         "required": true
       }
     ],
-    "area_pop_urban_heat_infant_mortality_rate": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "custom_area",
-        "filters_json": {},
-        "input_alias": "areas",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "people",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_infant_mortality_rate",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "indicator_result",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "area_pop_urban_heat_land_surface_albedo": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "custom_area",
-        "filters_json": {},
-        "input_alias": "areas",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "people",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_land_surface_albedo",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "indicator_result",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
     "area_pop_urban_heat_land_surface_temp_c": [
       {
         "asset_role": null,
@@ -8906,254 +8036,6 @@
         "required": true
       }
     ],
-    "area_pop_urban_heat_local_climate_zone_ordered": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "custom_area",
-        "filters_json": {},
-        "input_alias": "areas",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "people",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_local_climate_zone_ordered",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "indicator_result",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "area_pop_urban_heat_ndbi": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "custom_area",
-        "filters_json": {},
-        "input_alias": "areas",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "people",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_ndbi",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "indicator_result",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "area_pop_urban_heat_ndvi": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "custom_area",
-        "filters_json": {},
-        "input_alias": "areas",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "people",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_ndvi",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "indicator_result",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "area_pop_urban_heat_population_density_per_sqkm": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "custom_area",
-        "filters_json": {},
-        "input_alias": "areas",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "people",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_population_density_per_sqkm",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "indicator_result",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
     "area_pop_urban_heat_sensitivity_index": [
       {
         "asset_role": null,
@@ -9207,130 +8089,6 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": "urban_heat_sensitivity_index",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "indicator_result",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "area_pop_urban_heat_subnational_hdi": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "custom_area",
-        "filters_json": {},
-        "input_alias": "areas",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "people",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_subnational_hdi",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "indicator_result",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "area_pop_urban_heat_vulnerable_pop_pct": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "custom_area",
-        "filters_json": {},
-        "input_alias": "areas",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cells",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "network",
-        "filters_json": {},
-        "input_alias": "network",
-        "input_kind": "feature",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "people",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_vulnerable_pop_pct",
         "feature_type_slug": null,
         "filters_json": {},
         "input_alias": "value",
@@ -12260,49 +11018,6 @@
         "required": true
       }
     ],
-    "pop_urban_heat_child_dependency_ratio": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_overlap",
-        "input_kind": "feature_attribute",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_population",
-        "input_kind": "observation",
-        "metadata_json": {
-          "grouped_by": "region"
-        },
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_child_dependency_ratio",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "cell_value",
-        "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "region",
-          "weight_multiplier_input": "cell_overlap"
-        },
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
     "pop_urban_heat_exposure_index": [
       {
         "asset_role": null,
@@ -12389,92 +11104,6 @@
         "required": true
       }
     ],
-    "pop_urban_heat_infant_mortality_rate": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_overlap",
-        "input_kind": "feature_attribute",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_population",
-        "input_kind": "observation",
-        "metadata_json": {
-          "grouped_by": "region"
-        },
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_infant_mortality_rate",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "cell_value",
-        "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "region",
-          "weight_multiplier_input": "cell_overlap"
-        },
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "pop_urban_heat_land_surface_albedo": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_overlap",
-        "input_kind": "feature_attribute",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_population",
-        "input_kind": "observation",
-        "metadata_json": {
-          "grouped_by": "region"
-        },
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_land_surface_albedo",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "cell_value",
-        "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "region",
-          "weight_multiplier_input": "cell_overlap"
-        },
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
     "pop_urban_heat_land_surface_temp_c": [
       {
         "asset_role": null,
@@ -12518,178 +11147,6 @@
         "required": true
       }
     ],
-    "pop_urban_heat_local_climate_zone_ordered": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_overlap",
-        "input_kind": "feature_attribute",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_population",
-        "input_kind": "observation",
-        "metadata_json": {
-          "grouped_by": "region"
-        },
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_local_climate_zone_ordered",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "cell_value",
-        "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "region",
-          "weight_multiplier_input": "cell_overlap"
-        },
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "pop_urban_heat_ndbi": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_overlap",
-        "input_kind": "feature_attribute",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_population",
-        "input_kind": "observation",
-        "metadata_json": {
-          "grouped_by": "region"
-        },
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_ndbi",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "cell_value",
-        "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "region",
-          "weight_multiplier_input": "cell_overlap"
-        },
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "pop_urban_heat_ndvi": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_overlap",
-        "input_kind": "feature_attribute",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_population",
-        "input_kind": "observation",
-        "metadata_json": {
-          "grouped_by": "region"
-        },
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_ndvi",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "cell_value",
-        "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "region",
-          "weight_multiplier_input": "cell_overlap"
-        },
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "pop_urban_heat_population_density_per_sqkm": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_overlap",
-        "input_kind": "feature_attribute",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_population",
-        "input_kind": "observation",
-        "metadata_json": {
-          "grouped_by": "region"
-        },
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_population_density_per_sqkm",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "cell_value",
-        "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "region",
-          "weight_multiplier_input": "cell_overlap"
-        },
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
     "pop_urban_heat_sensitivity_index": [
       {
         "asset_role": null,
@@ -12721,92 +11178,6 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": "urban_heat_sensitivity_index",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "cell_value",
-        "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "region",
-          "weight_multiplier_input": "cell_overlap"
-        },
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "pop_urban_heat_subnational_hdi": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_overlap",
-        "input_kind": "feature_attribute",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_population",
-        "input_kind": "observation",
-        "metadata_json": {
-          "grouped_by": "region"
-        },
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_subnational_hdi",
-        "feature_type_slug": null,
-        "filters_json": {},
-        "input_alias": "cell_value",
-        "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "region",
-          "weight_multiplier_input": "cell_overlap"
-        },
-        "observation_attribute_key": null,
-        "required": true
-      }
-    ],
-    "pop_urban_heat_vulnerable_pop_pct": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_overlap",
-        "input_kind": "feature_attribute",
-        "metadata_json": {},
-        "observation_attribute_key": null,
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "cell_population",
-        "input_kind": "observation",
-        "metadata_json": {
-          "grouped_by": "region"
-        },
-        "observation_attribute_key": "population_total",
-        "required": true
-      },
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": "urban_heat_vulnerable_pop_pct",
         "feature_type_slug": null,
         "filters_json": {},
         "input_alias": "cell_value",
@@ -13974,20 +12345,6 @@
         "required": true
       }
     ],
-    "urban_heat_child_dependency_ratio": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "cdr",
-        "required": true
-      }
-    ],
     "urban_heat_exposure_index": [
       {
         "asset_role": null,
@@ -14030,34 +12387,6 @@
         "required": true
       }
     ],
-    "urban_heat_infant_mortality_rate": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "imr",
-        "required": true
-      }
-    ],
-    "urban_heat_land_surface_albedo": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "albedo",
-        "required": true
-      }
-    ],
     "urban_heat_land_surface_temp_c": [
       {
         "asset_role": null,
@@ -14072,62 +12401,6 @@
         "required": true
       }
     ],
-    "urban_heat_local_climate_zone_ordered": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "lcz_rank",
-        "required": true
-      }
-    ],
-    "urban_heat_ndbi": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "ndbi",
-        "required": true
-      }
-    ],
-    "urban_heat_ndvi": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "ndvi_hot",
-        "required": true
-      }
-    ],
-    "urban_heat_population_density_per_sqkm": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "pop_density",
-        "required": true
-      }
-    ],
     "urban_heat_sensitivity_index": [
       {
         "asset_role": null,
@@ -14139,34 +12412,6 @@
         "input_kind": "observation",
         "metadata_json": {},
         "observation_attribute_key": "legacy_sensitivity_index",
-        "required": true
-      }
-    ],
-    "urban_heat_subnational_hdi": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "shdi",
-        "required": true
-      }
-    ],
-    "urban_heat_vulnerable_pop_pct": [
-      {
-        "asset_role": null,
-        "cardinality": "many",
-        "dependency_indicator_slug": null,
-        "feature_type_slug": "grid_cell",
-        "filters_json": {},
-        "input_alias": "value",
-        "input_kind": "observation",
-        "metadata_json": {},
-        "observation_attribute_key": "popv_pct",
         "required": true
       }
     ],

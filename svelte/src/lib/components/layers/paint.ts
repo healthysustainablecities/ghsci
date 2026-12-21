@@ -50,7 +50,7 @@ export interface ResolvedLayerStyle {
  *  The reactive store wrapper lives in `#lib/stores/preferences.svelte.js`; the SHAPE
  *  and DEFAULTS live here, next to the pure builders that consume them, so this
  *  module stays self-contained and testable. `zoomScaling` is global (a behavior);
- *  everything else is per-layer (`layers`, keyed by stable `type_slug`, sparse). */
+ *  everything else is per-layer (`layers`, keyed by layer `id`, sparse). */
 export interface MapPrefs {
 	/** When true (default) sizes grow with zoom around the pixel value; when false
 	 *  they are exactly the pixel value at every zoom. */
@@ -62,7 +62,7 @@ export interface MapPrefs {
 	 *  every choropleth unless a per-layer override narrows it. Frontend-owned viz
 	 *  state — the data layer never classifies. */
 	classification: Classification;
-	/** Per-layer style overrides keyed by `type_slug`. A missing slug (or key) means
+	/** Per-layer style overrides keyed by layer `id`. A missing layer (or key) means
 	 *  "use the catalog default". */
 	layers: Record<string, LayerStyleOverride>;
 }

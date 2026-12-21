@@ -20,7 +20,8 @@ import ManifestLayers from './ManifestLayers.svelte';
 
 const URL = '/api/v1/projects/p/rasters/k.json';
 const population = (raster_url: string | null) => ({
-	type_slug: 'population',
+	id: 'population',
+	type_slug: 'grid_cell',
 	name: 'Population',
 	role: 'input',
 	theme: 'population',
@@ -95,4 +96,27 @@ test("a raster layer answers the hover from its url on, before its TileJSON's cl
 	await vi.waitFor(() => expect([...hover.keys()]).toEqual([`value-raster:${URL}:relief`]));
 	// Its slot is the layer's own: every input raster has the same place to be drawn.
 	expect([...hover.values()][0].slot).toBe('population');
+});
+
+test('two layers of one feature type both render', async () => {
+	// Not surfaces: of those only the top one is drawn, and here both must be.
+	const band = (id: string) => ({
+		...population(`/api/v1/projects/p/rasters/${id}.json`),
+		id,
+		type_slug: 'landsat_hot_season',
+		surface: false,
+		choropleth_attribute: null
+	});
+	const hover = new SvelteMap<string, HoverLayer>();
+	render(Harness, {
+		props: {
+			client: new QueryClient(),
+			editor: ManifestLayers as never,
+			props: { projectId: 'p', layers: [band('heat_lst'), band('heat_albedo')] as never, hover }
+		}
+	});
+	await vi.waitFor(() =>
+		expect(document.querySelectorAll('[data-layer$=":relief"]')).toHaveLength(2)
+	);
+	expect([...hover.values()].map((layer) => layer.slot)).toEqual(['heat_lst', 'heat_albedo']);
 });

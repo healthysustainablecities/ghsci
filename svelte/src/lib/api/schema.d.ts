@@ -325,8 +325,8 @@ export interface paths {
          *     hashes the password and schedules the rest; a background task then looks
          *     the address up: one with a live member approval and no account is mailed
          *     a confirmation link, any other unknown address becomes an ordinary access
-         *     request, and an existing account gets nothing. So neither the response
-         *     nor its timing depends on the address.
+         *     request, and the owner of an existing account is mailed that they have
+         *     one. So neither the response nor its timing depends on the address.
          */
         post: operations["signup"];
         delete?: never;
@@ -352,6 +352,51 @@ export interface paths {
          *     is ``signup_link_invalid``.
          */
         post: operations["confirm_signup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Password Reset
+         * @description PUBLIC. Mail a link to choose a new password (§4.5). **Always the same
+         *     202**: a background task looks the address up, and only an active account
+         *     is mailed. Available where sign-up is, since both need mail.
+         */
+        post: operations["request_password_reset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password-reset/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Password Reset
+         * @description PUBLIC. Set a new password from a mailed link and sign in (§4.5). Ends
+         *     every other session and personal access token, as recovery does; an
+         *     administrator still has to pass the authenticator challenge. Every refused
+         *     link is ``reset_link_invalid``.
+         */
+        post: operations["confirm_password_reset"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2462,14 +2507,16 @@ export interface paths {
         };
         /**
          * Export Layer
-         * @description Download one input layer whole, as GeoJSON: every current feature, with the
-         *     attribute the map colours it by (population on the grid). The ``/geojson``
-         *     feed above is capped for drawing; this is the file a user takes away, so it
-         *     carries the data's credits (``catalog.attribution``) in a top-level
-         *     ``attribution`` member. A top-level ``missing_layers`` names that attribute when
-         *     the project has no values of it to export.
+         * @description Download one feature type whole, as GeoJSON: every current feature. Each grid
+         *     square has its population (``population_total``) and the inputs of the heat
+         *     vulnerability index the project has stored; a square with no value of one omits
+         *     it. The ``/geojson`` feed above is capped for drawing; this is the file a user
+         *     takes away, so it carries the data's credits (``catalog.attribution``) in a
+         *     top-level ``attribution`` member. A top-level ``missing_layers`` names the values
+         *     the project has stored but that could not be read; one it never stored is not
+         *     named.
          *
-         *     - 404 ``not_found`` for an unknown layer or project.
+         *     - 404 ``not_found`` for an unknown feature type or project.
          *     - 409 ``pipeline_running`` while a run holds the project DB.
          */
         get: operations["export_layer"];
@@ -4586,6 +4633,8 @@ export interface components {
         };
         /** LayerManifestEntry */
         LayerManifestEntry: {
+            /** Id */
+            id: string;
             /** Type Slug */
             type_slug: string;
             /** Name */
@@ -4641,6 +4690,8 @@ export interface components {
             raster_url?: string | null;
             /** Value Unit */
             value_unit?: ("ndvi" | "celsius" | "index") | null;
+            /** Unit Label */
+            unit_label?: string | null;
             /** Categories */
             categories?: components["schemas"]["PoiCategory"][] | null;
         };
@@ -4727,6 +4778,21 @@ export interface components {
             current_password?: string | null;
             /** New Password */
             new_password: string;
+        };
+        /** PasswordResetBody */
+        PasswordResetBody: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+        };
+        /** PasswordResetConfirmBody */
+        PasswordResetConfirmBody: {
+            /** Token */
+            token: string;
+            /** Password */
+            password: string;
         };
         /** PhaseSummary */
         PhaseSummary: {
@@ -7280,6 +7346,72 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SignupConfirmBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ghsci__api__routes__auth__UserOut"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    request_password_reset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    RateLimit: components["headers"]["RateLimit"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    confirm_password_reset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetConfirmBody"];
             };
         };
         responses: {
@@ -10204,7 +10336,10 @@ export interface operations {
     };
     get_workspace_manifest: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
+                lang?: string | null;
+            };
             header?: never;
             path: {
                 project_id: string;

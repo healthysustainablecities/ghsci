@@ -75,9 +75,10 @@ pull_deploy() {
     export GHSCI_DEPLOY_LOCK_HELD=1
   fi
 
-  git -C "$repo" fetch --quiet --prune origin \
+  # Bounded: a hung fetch would hold the lock, and every deploy, for the unit's 2 h.
+  timeout 120 git -C "$repo" fetch --quiet --prune origin \
     "+refs/heads/$main:refs/remotes/origin/$main" || { echo "FAIL: cannot fetch $main" >&2; return 1; }
-  if ! git -C "$repo" fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null; then
+  if ! timeout 120 git -C "$repo" fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null; then
     [ -z "$manual" ] && { echo "==> no $branch ref on origin yet; nothing to deploy"; return 0; }
   fi
 
@@ -101,8 +102,8 @@ pull_deploy() {
     fi
     approve=1
   fi
-  local recorded_sha="" recorded_phase=""
-  if [ -f "$state" ]; then read -r recorded_sha recorded_phase < "$state" || true; fi
+  local recorded_sha="" recorded_phase="" retry_at=""
+  if [ -f "$state" ]; then read -r recorded_sha recorded_phase retry_at < "$state" || true; fi
 
   # The decision, in order. Every refusal says what to do instead.
   local decision="deploy"
@@ -125,16 +126,22 @@ pull_deploy() {
       done | failed) decision="attempted" ;;
       retrying) decision="interrupted-twice" ;;
       held) [ "$approve" = 1 ] || decision="held" ;;
+      deferred) [ "$(date +%s)" -ge "${retry_at:-0}" ] || decision="deferred" ;;
     esac
   fi
   echo "==> live ${live:-none}, target $target ($( [ -n "$manual" ] && echo manual || echo "origin/$branch")): $decision"
   [ "$dry_run" = 1 ] && return 0
 
-  # Holding the lock proves no switch is running, so a marker or a stopped
-  # watchdog left behind by a killed deploy is stale. Repairing it every time
-  # turns an interrupted deploy into a no-op instead of an outage.
-  rm -f "$marker"
-  systemctl enable --now ghsci-watchdog.timer 2>/dev/null || echo "  !! could not enable ghsci-watchdog.timer" >&2
+  # switch.sh keeps this file for as long as it holds the marker up and the
+  # watchdog stopped. Holding the lock proves no switch is running, so finding it
+  # means one was killed: repair what it left. Without it, a marker or a stopped
+  # watchdog is an operator's own maintenance and is left alone.
+  if [ -e "$APP_DIR/.switch-in-progress" ]; then
+    echo "==> a switch was killed; clearing its admission marker and restarting the watchdog"
+    rm -f "$marker"
+    systemctl enable --now ghsci-watchdog.timer 2>/dev/null || echo "  !! could not enable ghsci-watchdog.timer" >&2
+    rm -f "$APP_DIR/.switch-in-progress"
+  fi
 
   case "$decision" in
     live) printf '%s done\n' "$target" > "$state"; echo "==> already live"; return 0 ;;
@@ -143,6 +150,7 @@ pull_deploy() {
       echo "FAIL: live $live and $branch $target have diverged; deploy one by hand: deploy.sh <sha>" >&2
       return 1 ;;
     attempted) echo "==> $target was already $recorded_phase; waiting for a newer commit"; return 0 ;;
+    deferred) echo "==> $target is waiting for running work to finish; next try at $(date -u -d "@$retry_at" 2>/dev/null || echo "$retry_at")"; return 0 ;;
     held)
       echo "==> $target is HELD: it brings a destructive migration. Ship it with: deploy.sh --approve-destructive $target"
       return 0 ;;
@@ -201,7 +209,13 @@ pull_deploy() {
     git -C "$repo" archive --format=tar "$target" > "$work/source.tar"
     chmod 0644 "$work/source.tar"
     echo "==> Building release $id from $target as $service_user"
-    if ! runuser -u "$service_user" -- env \
+    # A home of the build's own (npm, pip and uv config and caches): the API runs
+    # as the same user and can write that user's real home, where an .npmrc or a
+    # forged cache entry would run code in the build root then trusts. The API's
+    # unit hides all of $pull_root.
+    install -d -m 0700 "$pull_root/build-home"
+    chown "$service_user:$service_user" "$pull_root/build-home"
+    if ! runuser -u "$service_user" -- env HOME="$pull_root/build-home" \
       GHSCI_SOURCE_TARBALL="$work/source.tar" GHSCI_DEPLOY_LOCK_HELD=1 GHSCI_APP_DIR="$APP_DIR" \
       "$work/builder/deploy/release.sh" "$target" "$id"; then
       printf '%s failed\n' "$target" > "$state"
@@ -253,7 +267,15 @@ print("; ".join("%s (%s)" % (m, ", ".join(r)) for m, r in items) or v["reason"])
   fi
 
   echo "==> Switching to $id"
-  if ! GHSCI_DRAIN_TIMEOUT_S="$drain" "$work/builder/deploy/switch.sh" "$id"; then
+  local switch_rc=0
+  GHSCI_DRAIN_TIMEOUT_S="$drain" "$work/builder/deploy/switch.sh" "$id" || switch_rc=$?
+  if [ "$switch_rc" -eq 75 ]; then
+    # Work was still running when the drain gave up; nothing was stopped and the
+    # release is fine, so the timer tries again. ops-status.yml goes red meanwhile.
+    printf '%s deferred %s\n' "$target" "$(($(date +%s) + 1800))" > "$state"
+    echo "FAIL: $id not switched to: running work did not finish within ${drain}s. The timer, when enabled, retries in 30 minutes" >&2
+    return 1
+  elif [ "$switch_rc" -ne 0 ]; then
     printf '%s failed\n' "$target" > "$state"
     echo "FAIL: switching to $id failed (switch.sh restores the serving release)" >&2
     return 1

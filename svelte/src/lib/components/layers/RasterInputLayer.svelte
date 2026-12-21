@@ -1,5 +1,5 @@
 <script lang="ts">
-	// A raster input layer (Population, a satellite composite's band) as a value
+	// A raster input layer (Population, a heat input, a satellite composite's band) as a value
 	// raster: classed over its TileJSON's percentiles with the reader's palette and
 	// classes (`rasterLayerPaint`), the scale `RasterLegend` keys with the same fetch.
 	import type { SvelteMap } from 'svelte/reactivity';
@@ -31,7 +31,7 @@
 	);
 	const tooltip = $derived(rasterTooltip(layer));
 	const opacity = $derived(
-		resolveLayerStyle(layer.type_slug, layer.color, prefsStore.prefs).opacity
+		resolveLayerStyle(layer.id, layer.color, prefsStore.prefs, layer.surface).opacity
 	);
 </script>
 
@@ -40,7 +40,7 @@
 	scale={paint?.scale ?? null}
 	transparentBelow={paint?.transparentBelow}
 	{opacity}
-	hoverSlot={layer.type_slug}
+	hoverSlot={layer.id}
 	{beforeId}
 	{tooltip}
 	{hover}

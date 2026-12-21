@@ -758,7 +758,11 @@ def _failed_on_current_settings(plane: Any, service: AnalysisStateService) -> No
     ],
 )
 def test_the_project_list_status_is_the_overview_verdict(
-    plane: Any, seed: Any, draft: dict[str, Any] | None, expected: str
+    plane: Any,
+    seed: Any,
+    draft: dict[str, Any] | None,
+    expected: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The home page's cards and the Overview must never disagree: both read the
     same decision. The list only skips the stored-results lookup, which would
@@ -768,14 +772,20 @@ def test_the_project_list_status_is_the_overview_verdict(
     seed(plane, service)
     overview = service.get_state(PROJECT_ID).overall_status
 
-    def no_project_database(project_id: ProjectId) -> Any:
-        raise AssertionError("the project list opened a project database")
-
-    service._backend.open_project_backend = no_project_database  # noqa: SLF001
+    # Recorded, not raised: the impact preview swallows whatever fails in it.
+    # That preview hashes the deployed code, seconds of it after a restart.
+    calls: list[str] = []
+    service._backend.open_project_backend = (  # noqa: SLF001
+        lambda project_id: calls.append("project database")
+    )
+    monkeypatch.setattr(
+        "ghsci.assets.impact.impact", lambda *_, **__: calls.append("impact") or {}
+    )
     statuses = service.overall_statuses(
         {PROJECT_ID: draft if draft is not None else CONFIG.model_dump(mode="json")}
     )
 
+    assert calls == []
     assert overview == expected
     assert statuses == {PROJECT_ID: expected}
 

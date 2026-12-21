@@ -4,6 +4,29 @@ This document is the **contributor surface** for the indicator subsystem. Read i
 
 You should be able to ship a first version of a new indicator after reading *only this document*. If you find yourself needing to read [`09_INDICATOR_LIFECYCLE.md`](09_INDICATOR_LIFECYCLE.md) or [`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md) just to understand the authoring surface, this document is incomplete — please flag it.
 
+## What an indicator is
+
+> An indicator is a named, documented summary measure of a health- or
+> sustainability-relevant aspect of a city, computed by a stated method from data for a
+> reporting unit (a sample point, grid cell, area or the region) and expressed so values
+> compare across units and cities (a rate, share, density, distance, weighted mean or
+> score). A published sub-index of a composite is an indicator. A value used only as an
+> input, a denominator or a study-region fact is data or context, even when stored per
+> grid cell: it is not listed as an indicator, and where it has a map form it is a map
+> layer.
+
+**Known exceptions**, listed as indicators today and left for follow-up:
+
+- annual NDVI per cell (`grid_green_index`, `green_index`);
+- the City profile facts and counts (`grid_population`, `region_population`, areas,
+  `intersection_count`, sample-point counts);
+- gross density (`population_per_sqkm`, `pop_per_sqkm`);
+- the coverage share `pct_urban_heat_guhvi_measured`;
+- the GUHVI class (a classed view of the index).
+
+No automated check enforces this: the heat index and its sub-indices republish values a
+loader wrote, so a check on an indicator's inputs cannot tell results from inputs.
+
 ## The authoring surface in one minute
 
 Adding an indicator is **one Python module** with **one decorated function**.

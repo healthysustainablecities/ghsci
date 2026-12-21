@@ -6,6 +6,7 @@ implementation (see ``docs/adr/0001-eliminate-in-memory-storage-adapter.md``).
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -16,14 +17,16 @@ from cachelib import SimpleCache
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
-from ghsci.api.layers_service import manifest_schema_version
+from ghsci.api.layers_service import grid_export_values, manifest_schema_version
 from ghsci.api.map_generation import MapGeneration
+from ghsci.loaders.builtins._heat_keys import INPUT_COLUMNS, LAND_SHARE_KEY
 from ghsci.settings import (
     CountryReference,
     CRSReference,
     DeploymentConfig,
     RegionFromBounds,
 )
+from ghsci.spatial.layer_registry import grid_attribute_layers
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
 from ghsci.storage.errors import TileReadTimeout
 from ghsci.storage.ids import DataSourceId, FeatureTypeId, IngestionRunId, ProjectId
@@ -31,6 +34,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.testing import make_project_config
 from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.grid import write_grid, write_layer
 from tests._support.workflow_plane import attach_workflow_plane, make_control_plane
 
 # VALID unit-square POLYGON((0 0,1 0,1 1,0 1,0 0)) — MVT (ST_AsMVTGeom) validates
@@ -206,12 +210,12 @@ def test_layers_manifest_shape_and_etag(tmp_path: Path) -> None:
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["has_data"] is True
-        by_slug = {layer["type_slug"]: layer for layer in body["layers"]}
-        assert set(by_slug) == {"region", "grid_cell"}
-        assert by_slug["region"]["transport"] == "geojson"
-        assert by_slug["region"]["geojson_url"].endswith("/layers/region/geojson")
-        assert by_slug["grid_cell"]["transport"] == "raster"
-        assert by_slug["grid_cell"]["count"] == 2
+        by_id = {layer["id"]: layer for layer in body["layers"]}
+        assert set(by_id) == {"region", "population"}
+        assert by_id["region"]["transport"] == "geojson"
+        assert by_id["region"]["geojson_url"].endswith("/layers/region/geojson")
+        assert by_id["population"]["transport"] == "raster"
+        assert by_id["population"]["count"] == 2
 
         etag = resp.headers["etag"]
         cached = client.get(
@@ -758,6 +762,124 @@ def test_a_layer_downloads_whole_as_geojson(tmp_path: Path) -> None:
         assert (
             client.get(f"/api/v1/projects/{pid}/layers/nope/export").status_code == 404
         )
+
+
+PEOPLE = "population_total"
+HEAT_KEYS = {key for key, _ in INPUT_COLUMNS.values()} - {LAND_SHARE_KEY}
+
+
+class _GridCity:
+    """A project with two squares, and the app over it."""
+
+    def __init__(self, backend: Any, tmp_path: Path) -> None:
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
+        pid = ProjectId(uuid4())
+        seed_project(app.state.control_plane.project_config, pid, _config())
+        self.backend = backend.open_project_backend(pid)
+        self.client = TestClient(app)
+        self.layers = f"/api/v1/projects/{pid}/layers"
+        self.squares = write_grid(self.backend, {"a": (0, 0), "b": (0, 1)})
+
+    def write(self, key: str, a: float, b: float | None) -> None:
+        write_layer(self.backend, key, {self.squares["a"]: a, self.squares["b"]: b})
+
+    def get(self, path: str) -> tuple[dict[str, Any], dict[str, dict[str, float]]]:
+        """The collection, and each square's grid values by square name."""
+        response = self.client.get(f"{self.layers}/{path}")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        of = {f["id"]: f["properties"] for f in body["features"]}
+        known = {PEOPLE, LAND_SHARE_KEY, *HEAT_KEYS}
+        return body, {
+            name: {k: v for k, v in of[str(fid)].items() if k in known}
+            for name, fid in self.squares.items()
+        }
+
+
+@pytest.fixture
+def grid_city(tmp_path: Path) -> Iterator[_GridCity]:
+    with duckdb_backend(tmp_path) as backend:
+        yield _GridCity(backend, tmp_path)
+
+
+@pytest.mark.integration
+def test_grid_export_carries_heat_inputs(grid_city: _GridCity) -> None:
+    """The grid's file has every stored input of the heat index; the drawing feed
+    keeps Population only."""
+    assert len(HEAT_KEYS) == 10
+    grid_city.write(PEOPLE, 5.0, None)
+    grid_city.write(LAND_SHARE_KEY, 1.0, 1.0)  # not one of the index's inputs
+    expected = {key: float(i) for i, key in enumerate(sorted(HEAT_KEYS))}
+    for key, value in expected.items():
+        grid_city.write(key, value, None if key == "imr" else value + 0.5)
+
+    body, values = grid_city.get("grid_cell/export")
+
+    assert values["a"] == {PEOPLE: 5.0, **expected}
+    # A square with no value omits it.
+    assert values["b"] == {k: v + 0.5 for k, v in expected.items() if k != "imr"}
+    assert "missing_layers" not in body
+    assert grid_city.get("grid_cell/geojson")[1] == {"a": {PEOPLE: 5.0}, "b": {}}
+
+
+@pytest.mark.integration
+def test_grid_export_carries_every_grid_layer_of_the_map(grid_city: _GridCity) -> None:
+    shown = {style.choropleth_attribute for _, style in grid_attribute_layers()}
+    for key in shown:
+        assert key is not None
+        grid_city.write(key, 1.0, 2.0)
+
+    values, missing = grid_export_values(grid_city.backend)
+
+    assert shown <= set(values)
+    assert missing == []
+
+
+@pytest.mark.integration
+def test_grid_export_without_heat(grid_city: _GridCity) -> None:
+    grid_city.write(PEOPLE, 5.0, 6.0)
+
+    body, values = grid_city.get("grid_cell/export")
+
+    assert values == {"a": {PEOPLE: 5.0}, "b": {PEOPLE: 6.0}}
+    assert "missing_layers" not in body
+
+
+@pytest.mark.integration
+def test_grid_export_names_the_stored_layers_it_cannot_read(
+    grid_city: _GridCity,
+) -> None:
+    """A file that is gone and one that is damaged are named; a layer the project never
+    stored is not."""
+    grid_city.write("lst_c", 30.0, 31.0)
+    store = grid_city.backend.grid_layers
+    [kept] = store.files()
+    grid_city.write(PEOPLE, 5.0, 6.0)
+    [gone] = set(store.files()) - {kept}
+    grid_city.write("imr", 50.0, 51.0)
+    [damaged] = set(store.files()) - {kept, gone}
+    gone.unlink()
+    damaged.write_bytes(b"damaged")
+
+    body, values = grid_city.get("grid_cell/export")
+
+    assert values == {"a": {"lst_c": 30.0}, "b": {"lst_c": 31.0}}
+    assert body["missing_layers"] == [PEOPLE, "imr"]
+
+
+@pytest.mark.integration
+def test_layer_routes_by_feature_type(grid_city: _GridCity) -> None:
+    """Data URLs name a feature type; several layers can share it, so a layer's id is
+    no address."""
+    for feature_type in ("landsat_hot_season", "grid_cell"):
+        response = grid_city.client.get(f"{grid_city.layers}/{feature_type}/export")
+        assert response.status_code == 200, response.text
+    for layer_id in ("heat_lst", "population"):
+        for route in ("export", "geojson"):
+            response = grid_city.client.get(f"{grid_city.layers}/{layer_id}/{route}")
+            assert response.status_code == 404, response.text
 
 
 @pytest.mark.integration

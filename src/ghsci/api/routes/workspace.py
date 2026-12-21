@@ -10,6 +10,7 @@ from starlette.responses import Response
 from ghsci.api.dependencies import BackendDep, DbGateDep
 from ghsci.api.etag import PRIVATE_REVALIDATE, etagged_json
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
+from ghsci.api.vocabulary import LocaleDep, localized_layer_names
 from ghsci.api.workspace import ProjectWorkspaceManifest, build_workspace_manifest
 from ghsci.launch.run_launcher import resolve_paths
 from ghsci.storage.ids import ProjectId
@@ -27,6 +28,7 @@ async def get_workspace_manifest(
     request: Request,
     backend: BackendDep,
     gate: DbGateDep,
+    locale: LocaleDep,
 ) -> Response:
     """Return the project's artifact and action capabilities in one stable read."""
 
@@ -46,10 +48,11 @@ async def get_workspace_manifest(
             ),
             artifact_root=resolve_paths(request, ProjectId(project_id)).artifact_root,
         )
+        payload = manifest.model_dump(mode="json")
+        layers = payload["prepared_layers"]
+        layers["items"] = localized_layer_names(layers["items"], locale)
         return etagged_json(
-            manifest.model_dump(mode="json"),
-            request,
-            cache_control=PRIVATE_REVALIDATE,
+            payload, request, cache_control=PRIVATE_REVALIDATE, language=locale
         )
 
     return await gate.run(_build, label="workspace:manifest")

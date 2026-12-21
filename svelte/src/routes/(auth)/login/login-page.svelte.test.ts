@@ -33,7 +33,7 @@ test('signing in with a `next` that matches no route lands on the projects list'
 	const screen = await render(LoginPage);
 
 	await screen.getByLabelText('Email').fill('a@b.c');
-	await screen.getByLabelText('Password').fill('correct horse');
+	await screen.getByLabelText('Password', { exact: true }).fill('correct horse');
 	await userEvent.keyboard('{Enter}');
 
 	await expect.poll(() => goto.mock.calls).toEqual([['/']]);
@@ -109,4 +109,31 @@ test('the second tab clicked before the lookup resolves follows the answer', asy
 	answer({ data: { providers: [], signup: true } });
 
 	await expect.element(screen.getByLabelText('Choose a password')).toBeVisible();
+});
+
+test('a refused sign-in points at the confirmation email and the reset page', async () => {
+	const { api } = await import('#lib/api/client.js');
+	vi.mocked(api.GET).mockResolvedValue({ data: { providers: [], signup: true } } as never);
+	vi.mocked(api.POST).mockResolvedValue({ error: {}, response: { status: 401 } } as never);
+	current.url = new URL('http://localhost/login');
+	const screen = await render(LoginPage);
+	await expect
+		.element(screen.getByRole('link', { name: 'Forgot password?' }))
+		.toHaveAttribute('href', '/reset-password');
+
+	await screen.getByLabelText('Email').fill('a@b.c');
+	const field = screen.getByLabelText('Password', { exact: true });
+	await field.fill('wrong');
+	await expect.element(field).toHaveAttribute('type', 'password');
+	await screen.getByRole('button', { name: 'Show password' }).click();
+	await expect.element(field).toHaveAttribute('type', 'text');
+	await expect.element(field).toHaveValue('wrong');
+	await field.click();
+	await userEvent.keyboard('{Enter}');
+
+	await expect.element(screen.getByText('Incorrect email or password.')).toBeVisible();
+	await expect.element(screen.getByText(/First open the confirmation email/)).toBeVisible();
+
+	await screen.getByRole('button', { name: 'Create account' }).click();
+	await expect.element(screen.getByText('Incorrect email or password.')).not.toBeInTheDocument();
 });

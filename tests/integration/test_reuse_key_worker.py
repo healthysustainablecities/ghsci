@@ -22,6 +22,7 @@ import pytest
 from ghsci.indicators import indicator_registry
 from ghsci.indicators._input_cache import RunScopedInputCache
 from ghsci.indicators.worker import IndicatorWorker
+from ghsci.loaders.builtins._heat_keys import LEGACY_RESULT_KEYS
 from ghsci.performance import TaskPerformanceRecorder, bind_task_performance
 from ghsci.settings import RegionFromBounds
 from ghsci.storage.ids import ProjectId
@@ -147,15 +148,16 @@ def test_a_changed_population_forces_a_full_recompute(
     assert "kernel" in third_phases, "the mutation must trigger a real compute"
 
 
-_HEAT = "urban_heat_land_surface_temp_c"
+_HEAT = "urban_heat_exposure_index"
+_HEAT_LAYER = LEGACY_RESULT_KEYS["hei"]
 
 
 def _store_heat(project_backend: Any, value: float, run: str) -> None:
-    """The temperature of every square, as a run of the heat loader named ``run``."""
+    """The heat exposure of every square, as a run of the heat loader named ``run``."""
     squares = project_backend.feature.list_current_feature_ids(
         feature_type_slug="grid_cell"
     )
-    write = layer_write(project_backend, "lst_c", dict.fromkeys(squares, value))
+    write = layer_write(project_backend, _HEAT_LAYER, dict.fromkeys(squares, value))
     project_backend.grid_layers.put(
         dataclasses.replace(write, lineage_json={"run": run})
     )
@@ -171,10 +173,10 @@ def test_equal_values_from_a_new_run_keep_the_indicator(
         _HEAT
     )
     assert stored_values(project_backend, first)
-    row = project_backend.grid_layers.input("lst_c")
+    row = project_backend.grid_layers.input(_HEAT_LAYER)
 
     _store_heat(project_backend, 30.0, "second")
-    assert project_backend.grid_layers.input("lst_c") != row  # a new run's row
+    assert project_backend.grid_layers.input(_HEAT_LAYER) != row  # a new run's row
     again = _worker(project_backend, project_id, snap, tmp_path / "w2").run_indicator(
         _HEAT
     )

@@ -7,9 +7,10 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { api } from '#lib/api/client.js';
+	import { settled } from '#lib/api/submit.js';
 	import { authStore } from '#lib/stores/auth.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
+	import { PasswordInput } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import ProviderButtons from '#lib/components/auth/ProviderButtons.svelte';
@@ -53,9 +54,11 @@
 			data,
 			error: err,
 			response
-		} = await api.POST('/api/v1/auth/invites/probe', {
-			body: { token }
-		});
+		} = await settled(
+			api.POST('/api/v1/auth/invites/probe', {
+				body: { token }
+			})
+		);
 		loading = false;
 		if (err || !data) {
 			error = inviteFailureMessage(response?.status, window.location.origin);
@@ -89,16 +92,18 @@
 			data,
 			error: err,
 			response
-		} = await api.POST('/api/v1/auth/invites/accept', {
-			body: { token: token as string, password }
-		});
+		} = await settled(
+			api.POST('/api/v1/auth/invites/accept', {
+				body: { token: token as string, password }
+			})
+		);
 		busy = false;
 		if (err || !data) {
 			// Same three cases as the probe: a refused origin or an unreachable
 			// store must not be reported as a spent invitation.
 			error =
-				response?.status === 403 || response?.status === 503
-					? inviteFailureMessage(response.status, window.location.origin)
+				!response || response.status === 403 || response.status === 503
+					? inviteFailureMessage(response?.status, window.location.origin)
 					: 'Could not complete sign-up. The invite may have expired; ask for a new one.';
 			return;
 		}
@@ -129,24 +134,12 @@
 		<form class="space-y-4" onsubmit={accept}>
 			<div class="space-y-2">
 				<Label for="password">Password</Label>
-				<Input
-					id="password"
-					type="password"
-					bind:value={password}
-					autocomplete="new-password"
-					required
-				/>
+				<PasswordInput id="password" bind:value={password} autocomplete="new-password" required />
 				<p class="text-muted-foreground text-xs">At least 15 characters.</p>
 			</div>
 			<div class="space-y-2">
 				<Label for="confirm">Confirm password</Label>
-				<Input
-					id="confirm"
-					type="password"
-					bind:value={confirm}
-					autocomplete="new-password"
-					required
-				/>
+				<PasswordInput id="confirm" bind:value={confirm} autocomplete="new-password" required />
 			</div>
 			<Button type="submit" class="w-full" disabled={busy}>
 				{existingAccount ? 'Reset password' : 'Create account'}

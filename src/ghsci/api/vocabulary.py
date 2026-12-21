@@ -243,9 +243,10 @@ def english() -> dict[str, str]:
     words.update({f"topic.{topic.value}": topic.label for topic in Topic})
     words.update({f"grain.{key}": label for key, label in GRAIN_LABELS.items()})
     words.update({f"basis.{key}": note for key, note in BASIS_NOTES.items()})
-    words.update(
-        {f"layer.{slug}": style.name for slug, style in LAYER_REGISTRY.items()}
-    )
+    for layer_id, style in LAYER_REGISTRY.items():
+        words[f"layer.{layer_id}"] = style.name
+        if style.unit_label is not None:
+            words[f"layer.{layer_id}.unit_label"] = style.unit_label
     words.update(
         {f"poi_category.{i}": label for i, label in builtin_category_labels().items()}
     )
@@ -334,8 +335,8 @@ def localized_metrics(
 def localized_layer_names(
     layers: list[dict[str, Any]], locale: str
 ) -> list[dict[str, Any]]:
-    """Manifest layer entries with their ``name``, and the labels of the packaged
-    POI categories, in ``locale``. An operator's category keeps its own label,
+    """Manifest layer entries with their ``name`` and ``unit_label``, and the labels of
+    the packaged POI categories, in ``locale``. An operator's category keeps its own label,
     also when it replaces a packaged one under the same id."""
     if locale == BASE_LOCALE:
         return layers
@@ -352,7 +353,16 @@ def localized_layer_names(
     return [
         {
             **layer,
-            "name": translate(locale, f"layer.{layer['type_slug']}", layer["name"]),
+            "name": translate(locale, f"layer.{layer['id']}", layer["name"]),
+            **(
+                {
+                    "unit_label": translate(
+                        locale, f"layer.{layer['id']}.unit_label", layer["unit_label"]
+                    )
+                }
+                if layer.get("unit_label")
+                else {}
+            ),
             **(
                 {"categories": [category(c) for c in layer["categories"]]}
                 if layer.get("categories")

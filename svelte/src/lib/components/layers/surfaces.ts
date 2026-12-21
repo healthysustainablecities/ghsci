@@ -1,9 +1,9 @@
-// Surfaces: the layers that paint the whole city (Population, the satellite
-// composites). Of those that are on only one can be seen, so only one is drawn:
+// Surfaces: the layers that paint the whole city (Population, a satellite
+// band, a heat input). Of those that are on only one can be seen, so only one is drawn:
 // the one switched on last. The panel says of the others what covers them.
 import type { LayerManifestEntry } from '#lib/api/layers.js';
 
-export type SurfaceLayer = Pick<LayerManifestEntry, 'type_slug' | 'surface' | 'z_index'> & {
+export type SurfaceLayer = Pick<LayerManifestEntry, 'id' | 'surface' | 'z_index'> & {
 	visible: boolean;
 	/** When it was last switched on in this visit; absent for a saved choice. */
 	shownAt?: number;
@@ -29,19 +29,19 @@ export function topSurface(layers: readonly SurfaceLayer[]): string | null {
 			((layer.shownAt ?? 0) === (top.shownAt ?? 0) && layer.z_index > top.z_index);
 		if (later) top = layer;
 	}
-	return top?.type_slug ?? null;
+	return top?.id ?? null;
 }
 
 /** What a visible surface is hidden under, which is what the reader sees in its
  *  place: `above`, the name of a result drawn over every input layer, while there is
- *  one; else the slug of the surface drawn instead of it. `null` when it shows. */
+ *  one; else the id of the surface drawn instead of it. `null` when it shows. */
 export function coveredBy(
 	layer: SurfaceLayer,
 	layers: readonly SurfaceLayer[],
 	above: string | null
-): { slug: string } | { name: string } | null {
+): { id: string } | { name: string } | null {
 	if (!layer.surface || !layer.visible) return null;
 	if (above) return { name: above };
 	const top = topSurface(layers);
-	return top !== layer.type_slug && top !== null ? { slug: top } : null;
+	return top !== layer.id && top !== null ? { id: top } : null;
 }

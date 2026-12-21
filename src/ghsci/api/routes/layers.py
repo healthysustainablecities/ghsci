@@ -43,6 +43,7 @@ from ghsci.api.layers_service import (
     choropleth_values,
     composite_unlisted,
     feature_collection,
+    grid_export_values,
     manifest_cache_miss,
     served_manifest,
 )
@@ -62,7 +63,12 @@ from ghsci.api.project_db import (
 from ghsci.api.vocabulary import LocaleDep, localized_layer_names
 from ghsci.launch.run_launcher import resolve_paths
 from ghsci.orchestration.rasters import published_composites
-from ghsci.spatial.layer_registry import LAYER_REGISTRY, MAX_TILE_ZOOM, LayerStyle
+from ghsci.spatial.layer_registry import (
+    GRID,
+    LAYER_REGISTRY,
+    MAX_TILE_ZOOM,
+    LayerStyle,
+)
 from ghsci.spatial.pmtiles import REVISION_RE, archive_name, published_archives
 from ghsci.storage.errors import NotFoundError, TileReadTimeout
 from ghsci.storage.ids import ProjectId, ScenarioId
@@ -94,8 +100,13 @@ def _published_tile_archives(
 
 
 def _layer_or_404(type_slug: str, project_id: UUID) -> LayerStyle:
-    """The registered layer ``type_slug``; 404 for one the map does not draw."""
-    style = LAYER_REGISTRY.get(type_slug)
+    """The layer that stands for the feature type ``type_slug`` where only one can:
+    Population for the grid, else the type's first. 404 for a type no layer draws."""
+    if type_slug == GRID:
+        return LAYER_REGISTRY["population"]
+    style = next(
+        (s for s in LAYER_REGISTRY.values() if s.feature_type == type_slug), None
+    )
     if style is None:
         raise NotFoundError(
             f"unknown layer {type_slug!r}",
@@ -373,9 +384,8 @@ async def get_layer_geojson(
     requested = _requested_generation(version, project_id, what="layer")
     if requested is not None and scenario_id is None:
         await _require_current_generation(request, project_id, requested)
-    # A choropleth layer (e.g. grid_cell coloured by population_total) carries its
-    # value as a per-feature property so the frontend can build a
-    # data-driven ramp + matching legend; flat-fill layers request none.
+    # The grid carries its people as a per-feature property (the heat inputs are in
+    # the export); the other feature types carry no value.
     scenario = ScenarioId(scenario_id) if scenario_id is not None else None
 
     def _read() -> Any:
@@ -390,8 +400,11 @@ async def get_layer_geojson(
         return rows, choropleth_values(project_backend, style, scenario)
 
     rows, values = await get_db_gate(request).run(_read, label="layers:geojson")
+    attribute = style.choropleth_attribute
     payload = feature_collection(
-        rows, cap=limit, attribute=style.choropleth_attribute, values=values
+        rows,
+        cap=limit,
+        values={attribute: values} if attribute and values else {},
     ).model_dump(mode="json")
     return etagged_json(
         payload,
@@ -411,17 +424,19 @@ async def get_layer_geojson(
     responses={200: content("application/geo+json"), **problem_responses(409)},
 )
 async def export_layer(project_id: UUID, type_slug: str, request: Request) -> Response:
-    """Download one input layer whole, as GeoJSON: every current feature, with the
-    attribute the map colours it by (population on the grid). The ``/geojson``
-    feed above is capped for drawing; this is the file a user takes away, so it
-    carries the data's credits (``catalog.attribution``) in a top-level
-    ``attribution`` member. A top-level ``missing_layers`` names that attribute when
-    the project has no values of it to export.
+    """Download one feature type whole, as GeoJSON: every current feature. Each grid
+    square has its population (``population_total``) and the inputs of the heat
+    vulnerability index the project has stored; a square with no value of one omits
+    it. The ``/geojson`` feed above is capped for drawing; this is the file a user
+    takes away, so it carries the data's credits (``catalog.attribution``) in a
+    top-level ``attribution`` member. A top-level ``missing_layers`` names the values
+    the project has stored but that could not be read; one it never stored is not
+    named.
 
-    - 404 ``not_found`` for an unknown layer or project.
+    - 404 ``not_found`` for an unknown feature type or project.
     - 409 ``pipeline_running`` while a run holds the project DB.
     """
-    style = _layer_or_404(type_slug, project_id)
+    _layer_or_404(type_slug, project_id)
     ensure_project_readable(request, project_id)
 
     def _export() -> Response:
@@ -431,13 +446,14 @@ async def export_layer(project_id: UUID, type_slug: str, request: Request) -> Re
         rows = project_backend.feature.list_current_features_geojson(
             feature_type_slug=type_slug
         )
-        attribute = style.choropleth_attribute
-        values = choropleth_values(project_backend, style)
-        collection = feature_collection(
-            rows, cap=len(rows), attribute=attribute, values=values
-        ).model_dump(mode="json")
-        if attribute is not None and values is None:
-            collection["missing_layers"] = [attribute]
+        values, missing = (
+            grid_export_values(project_backend) if type_slug == GRID else ({}, [])
+        )
+        collection = feature_collection(rows, cap=len(rows), values=values).model_dump(
+            mode="json"
+        )
+        if missing:
+            collection["missing_layers"] = missing
         # A foreign member (RFC 7946 §6.1): readers that do not know it skip it.
         collection["attribution"] = [
             c.model_dump(mode="json")

@@ -23,6 +23,7 @@ from ghsci.storage.ids import IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.grid import write_grid, write_layer
 
 
 def _deployment(tmp_path: Path) -> DeploymentConfig:
@@ -310,6 +311,31 @@ def test_curated_integrity_audit_and_repair_retire_stale_observations(
         repaired = svc.repair_curated_integrity(backend)
         assert repaired.current_observations_on_retired_features == 0
         assert repaired.choropleth_coverage[0].features_missing_current_value == 1
+
+
+@pytest.mark.unit
+def test_audit_counts_missing_values_of_population_only(tmp_path: Path) -> None:
+    """A heat input is blank by design where nobody lives, so its blanks are no issue;
+    its file being gone is one."""
+    with duckdb_backend(tmp_path) as _db:
+        backend = _db.open_project_backend(ProjectId(uuid4()))
+        squares = write_grid(backend, {"a": (0, 0), "b": (0, 1)})
+        write_layer(backend, "cdr", {squares["a"]: 50.0, squares["b"]: None})
+
+        audit = svc.audit_curated_integrity(backend)
+        [population] = audit.choropleth_coverage
+        assert (population.type_slug, population.attribute_key) == (
+            "grid_cell",
+            "population_total",
+        )
+        assert population.features_missing_current_value == 2
+        assert audit.unreadable_grid_layers == []
+
+        [file] = backend.grid_layers.files()
+        file.unlink()
+        audit = svc.audit_curated_integrity(backend)
+        assert audit.choropleth_coverage == [population]
+        assert [layer.name for layer in audit.unreadable_grid_layers] == ["cdr"]
 
 
 def _plane_with_pins(tmp_path: Path) -> tuple[Any, dict[str, str]]:

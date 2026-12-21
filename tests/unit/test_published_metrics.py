@@ -320,16 +320,7 @@ HIDDEN_BY_DEFAULT = {
     "region_population",
     "intersection_count",
     "intersections_per_sqkm",
-    # Urban heat: the index's inputs and its coverage check
-    "urban_heat_land_surface_albedo",
-    "urban_heat_ndvi",
-    "urban_heat_ndbi",
-    "urban_heat_local_climate_zone_ordered",
-    "urban_heat_population_density_per_sqkm",
-    "urban_heat_vulnerable_pop_pct",
-    "urban_heat_child_dependency_ratio",
-    "urban_heat_subnational_hdi",
-    "urban_heat_infant_mortality_rate",
+    # Urban heat: the index's coverage check
     "pct_urban_heat_guhvi_measured",
 }
 

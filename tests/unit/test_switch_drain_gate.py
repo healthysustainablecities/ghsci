@@ -183,7 +183,7 @@ def test_in_flight_leases_hold_the_gate_until_the_timeout(tmp_path: Path) -> Non
         timeout_s=6,
     )
 
-    assert "rc=1" in out, out
+    assert "rc=75" in out, out
     assert "drain timed out" in out
     assert "leases=2" in out
 
@@ -200,7 +200,7 @@ def test_a_phase_running_inside_the_api_holds_the_gate(tmp_path: Path) -> None:
         timeout_s=6,
     )
 
-    assert "rc=1" in out, out
+    assert "rc=75" in out, out
     assert "drain timed out" in out
     assert "executing=1" in out
 
@@ -304,7 +304,7 @@ def test_a_worker_holding_the_drain_is_named_not_just_counted(tmp_path: Path) ->
         worker_ppid="4242",
     )
 
-    assert "rc=1" in out, out
+    assert "rc=75" in out, out
     assert "drain timed out" in out
     assert "workers=1" in out
     assert "pid=9001 ppid=4242 elapsed=02:17:33" in out, out
@@ -327,7 +327,7 @@ def test_a_reparented_worker_is_called_out_as_an_orphan(tmp_path: Path) -> None:
         worker_ppid="1",
     )
 
-    assert "rc=1" in out, out
+    assert "rc=75" in out, out
     assert "pid=9001 ppid=1" in out, out
     assert "ORPHAN" in out
 

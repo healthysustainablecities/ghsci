@@ -10,7 +10,6 @@ downstream recompute; one that stores the same values does not; folding in
 
 from __future__ import annotations
 
-import functools
 import hashlib
 import importlib.util
 from collections.abc import Iterator
@@ -19,6 +18,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ghsci._code_identity import (
+    cache_once,
     code_identity,
     files_digest,
     import_closure,
@@ -100,14 +100,14 @@ def _outside_dependency_files(ind_dir: Path, spatial_dir: Path) -> list[Path]:
     return [*outside, *storage_code_files()]
 
 
-@functools.cache
+@cache_once
 def _shared_core_hash() -> str:
     """SHA-256 over the shared level (see ``_shared_core_files``) and the
     library versions."""
     return code_identity(_shared_core_files())
 
 
-@functools.lru_cache(maxsize=256)
+@cache_once
 def _module_source_hash(module_name: str) -> str:
     """The defining module and its transitive builtin dependencies.
 

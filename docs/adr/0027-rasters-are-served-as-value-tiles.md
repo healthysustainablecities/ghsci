@@ -35,6 +35,8 @@
 - **Decision 5:** a grid raster in `rasters/` is that record, `{key}.json`, with the scope masks beside it, `{mask key}.scope.tif`. The key is the digest of the record, which holds the digests of the files.
 - **Decision 6:** a key is the name of a record or of a composite's file. A layer that is missing, damaged or of another grid is 404.
 
+**Changed by the heat-inputs-as-layers change (2026-12-21).** A layer is named by its id, not by its feature type: the Population layer is `population`, and the ten heat inputs are layers of their own (`heat_*`), four are satellite composites and six are stored grid layers, all served as value rasters like Population. The registry in `layer_registry.py` is keyed by id. Tile, GeoJSON and export URLs still name the feature type. Spec: `docs/superpowers/specs/2026-12-20-heat-inputs-as-layers-design.md`.
+
 Composites, the tiles and their encoding, the block rule and the browser side did not change.
 
 ## Context

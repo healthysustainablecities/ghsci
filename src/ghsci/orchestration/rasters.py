@@ -32,7 +32,13 @@ from ghsci._hashing import tagged_digest
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.spatial._publish import durable_link, staged_file
 from ghsci.spatial.grid_file import layer_file, read_grid_file, write_mask_file
-from ghsci.spatial.layer_registry import LAYER_REGISTRY
+from ghsci.spatial.layer_registry import (
+    GRID,
+    LAYER_REGISTRY,
+    POPULATION,
+    grid_attribute_layers,
+    layer_rule,
+)
 from ghsci.spatial.pmtiles import scope_digest
 from ghsci.spatial.snapshots import published_result_sets
 from ghsci.spatial.value_raster import RasterFiles
@@ -47,10 +53,6 @@ if TYPE_CHECKING:
 #: Bump whenever the record, the encoding or the block rule changes: every key moves.
 RASTER_FORMAT_VERSION = 3
 
-GRID = "grid_cell"
-POPULATION = "population_total"
-#: An attribute raster is a count (the population): its blocks take the busiest cell.
-_ATTRIBUTE_RULE: BlockRule = "peak"
 _GRID_KEY = re.compile(r"[0-9a-f]{64}")
 _MASK_SUFFIX = ".scope.tif"
 _LAYER_KEY = re.compile(r"[0-9a-f]{16,64}")
@@ -196,14 +198,40 @@ class _Grid:
         )
 
 
-def attribute_raster_key(project_backend: ProjectBackend, attribute: str) -> str | None:
-    """The key of the raster of the grid layer ``attribute``; ``None`` with no grid,
-    or when the layer cannot be read."""
+def attribute_raster_key(
+    project_backend: ProjectBackend, attribute: str, rule: BlockRule
+) -> str | None:
+    """The key of the raster of the grid layer ``attribute`` drawn by ``rule``
+    (``layer_rule``); ``None`` with no grid, or when the layer cannot be read."""
     grid = _Grid.read(project_backend)
     if grid is None:
         return None
-    record = grid.record(grid.layer(attribute), _ATTRIBUTE_RULE)
+    record = grid.record(grid.layer(attribute), rule)
     return None if record is None else record.key
+
+
+def _attribute_records(grid: _Grid) -> list[tuple[str, _Record]]:
+    """(layer id, record) of every grid-attribute layer the project stores."""
+    found: list[tuple[str, _Record]] = []
+    for layer_id, style in grid_attribute_layers():
+        attribute = style.choropleth_attribute
+        record = (
+            None
+            if attribute is None
+            else grid.record(grid.layer(attribute), layer_rule(style))
+        )
+        if record is not None:
+            found.append((layer_id, record))
+    return found
+
+
+def attribute_raster_keys(project_backend: ProjectBackend) -> dict[str, str]:
+    """The raster key of every grid-attribute layer, by layer id, with the grid read
+    once. Empty with no grid; a layer that cannot be read is left out."""
+    grid = _Grid.read(project_backend)
+    if grid is None:
+        return {}
+    return {layer_id: record.key for layer_id, record in _attribute_records(grid)}
 
 
 def grid_raster_keys(
@@ -349,12 +377,12 @@ def _link_composite(source: Path, destination: Path) -> None:
 
 
 def composite_raster_source(
-    project_backend: ProjectBackend, slug: str, raster_band: str
+    project_backend: ProjectBackend, feature_type: str, raster_band: str
 ) -> tuple[str, Path] | None:
-    """The key of band ``raster_band`` of the composite layer ``slug``, and its
-    loader's file; ``None`` when the layer found no scene or lists no such band."""
+    """The key of band ``raster_band`` of the composite ``feature_type``, and its
+    loader's file; ``None`` when it found no scene or lists no such band."""
     rows = project_backend.feature.list_current_features(
-        feature_type_slug=slug, limit=1
+        feature_type_slug=feature_type, limit=1
     )
     facts = rows[0].attributes_json if rows else {}
     layer_key, path = facts.get("layer_key"), facts.get("path")
@@ -381,22 +409,24 @@ class RasterKeys(NamedTuple):
 def composite_sources(
     project_backend: ProjectBackend,
 ) -> tuple[list[tuple[str, str, Path]], bool]:
-    """``(layer, key, loader file)`` of each composite band the map shows, and
+    """``(layer id, key, loader file)`` of each composite band the map shows, and
     whether every layer was read. A layer that cannot be read is logged and
     skipped: one never blocks the others."""
     sources: list[tuple[str, str, Path]] = []
     complete = True
-    for slug, style in LAYER_REGISTRY.items():
+    for layer_id, style in LAYER_REGISTRY.items():
         if style.raster_band is None:
             continue
         try:
-            source = composite_raster_source(project_backend, slug, style.raster_band)
+            source = composite_raster_source(
+                project_backend, style.feature_type, style.raster_band
+            )
         except Exception:  # noqa: BLE001 - one layer never blocks the others
-            _log.exception("composite raster %s not found", slug)
+            _log.exception("composite raster %s not found", layer_id)
             complete = False
             continue
         if source is not None:
-            sources.append((slug, *source))
+            sources.append((layer_id, *source))
     return sources, complete
 
 
@@ -405,11 +435,8 @@ def _grid_wanted(
 ) -> tuple[list[tuple[str, _Record]], bool]:
     """(what it is, record) of every grid layer the map shows, and whether every
     layer's was found."""
-    wanted: list[tuple[str, _Record]] = []
+    wanted = _attribute_records(grid)
     complete = True
-    population = grid.record(grid.layer(POPULATION), _ATTRIBUTE_RULE)
-    if population is not None:
-        wanted.append((POPULATION, population))
     published = project_backend.grid_layers.readable(
         published_result_sets(project_backend)
     )
@@ -453,13 +480,13 @@ def publish_rasters(project_backend: ProjectBackend, artifact_root: Path) -> Ras
     directory.mkdir(parents=True, exist_ok=True)
     keys: set[str] = set()
     sources, complete = composite_sources(project_backend)
-    for slug, key, source in sources:
+    for layer_id, key, source in sources:
         try:
             destination = directory / f"{key}.tif"
             if not destination.exists():
                 _link_composite(source, destination)
         except Exception:  # noqa: BLE001 - one layer never blocks the others
-            _log.exception("composite raster %s not published", slug)
+            _log.exception("composite raster %s not published", layer_id)
             continue
         keys.add(key)
     grid = _Grid.read_for_files(project_backend)
@@ -579,6 +606,7 @@ __all__ = [
     "RASTER_FORMAT_VERSION",
     "RasterKeys",
     "attribute_raster_key",
+    "attribute_raster_keys",
     "composite_raster_key",
     "composite_raster_source",
     "composite_sources",

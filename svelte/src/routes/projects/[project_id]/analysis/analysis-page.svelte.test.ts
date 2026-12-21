@@ -79,9 +79,10 @@ function manifest(partial: Partial<Manifest>): Manifest {
 	};
 }
 
-// A grid_cell choropleth layer (classification is client-side; the manifest just
+// The Population layer, a choropleth of the grid (classification is client-side; the manifest just
 // flags the attribute).
 const gridLayer = {
+	id: 'population',
 	type_slug: 'grid_cell',
 	name: 'Population',
 	transport: 'geojson',

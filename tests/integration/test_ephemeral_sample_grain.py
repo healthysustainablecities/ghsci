@@ -417,8 +417,16 @@ def test_values_route_refuses_to_serve_an_intermediate() -> None:
         indicator_slug = _SP_SLUG
         lineage_json = {EPHEMERAL_LINEAGE_KEY: "sample_point"}
 
-    with pytest.raises(NotFoundError, match="compute"):
+    with pytest.raises(NotFoundError, match=r"sample_point_results\.parquet"):
         _reject_compute_intermediate(_Set())
+
+    class _GridSet(_Set):
+        lineage_json = {EPHEMERAL_LINEAGE_KEY: "grid_cell"}
+
+    # The per-point file holds sample points only: a grid step is in no file.
+    with pytest.raises(NotFoundError, match="grid_cell compute") as refused:
+        _reject_compute_intermediate(_GridSet())
+    assert "parquet" not in str(refused.value)
 
     class _Published(_Set):
         lineage_json: dict[str, Any] = {}
