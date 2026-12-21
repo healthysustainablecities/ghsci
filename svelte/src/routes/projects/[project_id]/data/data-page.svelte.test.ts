@@ -20,7 +20,6 @@ const sampleItem = {
 	id: 'a1',
 	zone: 'raw',
 	file_name: 'es_2024_clip.tif',
-	storage_uri: '/cache/population/es_2024_clip.tif',
 	format: 'geotiff',
 	sha256: 'ab'.repeat(32),
 	size_bytes: 12345678,
@@ -61,7 +60,6 @@ const sampleItem = {
 		status: 'succeeded',
 		started_at: '2026-06-12T09:58:00Z',
 		completed_at: '2026-06-12T10:00:00Z',
-		error: null,
 		code_version: 'abc1234/2.0.0',
 		source_content_sha256: 'cd'.repeat(32)
 	}
@@ -71,7 +69,6 @@ const osmItem = {
 	...sampleItem,
 	id: 'a2',
 	file_name: 'canarias-latest.osm.pbf',
-	storage_uri: '/cache/osm/canarias-latest.osm.pbf',
 	format: 'pbf',
 	size_bytes: 4096,
 	provider: 'OpenStreetMap',
@@ -133,6 +130,8 @@ test('expanding a source reveals CRS, extent, citation — and exactly one map',
 		.toBeInTheDocument();
 	// An uploaded raster has no vintage.
 	expect(screen.getByText('Vintage used').query()).toBeNull();
+	// The name is cut when long; hovering shows it whole.
+	await expect.element(screen.getByTitle('es_2024_clip.tif')).toBeInTheDocument();
 	// One map at a time, since each holds a WebGL context: the accordion is what
 	// keeps it to one.
 	await expect.element(screen.getByTestId('map-stub')).toBeInTheDocument();

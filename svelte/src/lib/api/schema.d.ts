@@ -3177,7 +3177,10 @@ export interface components {
          * AssetIngest
          * @description The ``catalog.ingestion_run`` that produced this file.
          *
-         *     Seven small facts only — ``parameters_json`` / ``details_json`` carry the
+         *     Its ``error`` is left out: it is the exception's own text, which can name a path
+         *     on the server.
+         *
+         *     Six small facts only — ``parameters_json`` / ``details_json`` carry the
          *     full allocation manifest (candidate rows, audit trail) and would inflate
          *     every row of a list response.
          */
@@ -3199,8 +3202,6 @@ export interface components {
             started_at: string;
             /** Completed At */
             completed_at?: string | null;
-            /** Error */
-            error?: string | null;
             /** Code Version */
             code_version: string;
             /** Source Content Sha256 */
@@ -3223,8 +3224,6 @@ export interface components {
             zone: "raw" | "standardized" | "curated" | "serving" | "report";
             /** File Name */
             file_name: string;
-            /** Storage Uri */
-            storage_uri: string;
             /** Format */
             format: string;
             /** Sha256 */
