@@ -236,7 +236,7 @@ def english() -> dict[str, str]:
         words[f"metric.{key}.unit_label"] = copy.unit_label
         if copy.grid_unit_label:
             words[f"metric.{key}.grid_unit_label"] = copy.grid_unit_label
-    for key in (*(d.key for d in DESTINATIONS), "pt_any"):
+    for key in (*(d.key for d in DESTINATIONS), "pt_any", "daily_needs"):
         noun, indefinite = destination_names(key)
         words[f"destination.{key}.noun"] = noun
         words[f"destination.{key}.indefinite"] = indefinite

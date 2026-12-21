@@ -480,3 +480,17 @@ def test_daily_needs_is_the_longest_of_its_walks(city: City) -> None:
     for square, value in needs.items():
         assert value is not None
         assert value <= min(food[square] or 0.0, convenience[square] or 0.0) + 1e-9
+
+
+def test_daily_needs_names_its_three_walks_in_the_reader_s_language(city: City) -> None:
+    english = _ok(city, "daily_needs")
+    assert english["destination"] == (
+        "fresh food market, convenience store and public transport stop"
+    )
+    spanish = city.client.get(
+        f"/api/v1/projects/{city.project_id}/access/daily_needs/view",
+        headers={"Accept-Language": "es"},
+    ).json()
+    assert spanish["destination"] == (
+        "mercado de alimentos, tienda de barrio y parada de transporte público"
+    )

@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from itertools import accumulate
 from pathlib import Path
@@ -404,7 +404,7 @@ def _measure(
     input_cache: RunScopedInputCache | None,
 ) -> tuple[list[Source], list[Any], PointCells, float]:
     """``key``'s sources, their per-point distances, the points' squares and its
-    search horizon (the farther of its sources'). A source's parameters are the
+    search horizon (``_combined_horizon``). A source's parameters are the
     ones its published figure scored with: the grid score's, or for ``pt_any``
     each source's sample-point score's."""
     sources = []
@@ -446,7 +446,15 @@ def _measure(
     if key == DAILY_NEEDS:  # one combined source, scored as the food walk is
         food, convenience, *stops = distances
         distances = [daily_needs_distances(food, convenience, stops)]
-    return sources, distances, point_cells, max(horizons)
+        # A longest-of is known only as far as its shortest search reaches.
+        sources = [replace(sources[0], horizon=min(horizons))]
+    return sources, distances, point_cells, _combined_horizon(key, horizons)
+
+
+def _combined_horizon(key: str, horizons: Sequence[float]) -> float:
+    """The farther of ``pt_any``'s sources' (a better-of), but the shortest of
+    ``daily_needs``' (a longest-of: beyond it one walk is unknown)."""
+    return min(horizons) if key == DAILY_NEEDS else max(horizons)
 
 
 def _horizon(distance_set: IndicatorResultSetRow) -> float:
@@ -456,12 +464,15 @@ def _horizon(distance_set: IndicatorResultSetRow) -> float:
 def search_horizon(
     project_backend: Any, key: str, *, network_mode: str | None
 ) -> float:
-    """``key``'s search horizon (the farther of its sources'): the largest threshold
+    """``key``'s search horizon (``_combined_horizon``): the largest threshold
     a view can ask for, and the walking leg's cap under ``legacy_v4_16``."""
     sets = _current(project_backend, network_mode)
-    return max(
-        _horizon(_published(sets, distance_slug(source)))
-        for source in _source_keys(key, sets)
+    return _combined_horizon(
+        key,
+        [
+            _horizon(_published(sets, distance_slug(source)))
+            for source in _source_keys(key, sets)
+        ],
     )
 
 

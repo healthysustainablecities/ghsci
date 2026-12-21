@@ -18,12 +18,15 @@ from ghsci.indicators.access_views import (
     PointCells,
     Source,
     _as_stored,
+    _measure,
+    _source_keys,
     aggregate_view,
     cell_values,
     daily_needs_distances,
     read_points,
 )
 from ghsci.indicators.builtins._params import AccessScoreParams
+from ghsci.indicators.builtins.destinations import distance_slug, grid_access_slug
 from ghsci.indicators.builtins.grid_accessibility import GridAccessibilityParams
 from ghsci.indicators.methodology import resolve_methodology
 from ghsci.storage.errors import PreconditionFailedError
@@ -353,3 +356,54 @@ def test_daily_needs_square_median_distance_view() -> None:
     )
     values = cell_values(_MEDIAN, [Source(_BINARY, 2000.0)], [combined], _cells(2, 1))
     assert values == {"c0": 350.0, "c1": 900.0}
+
+
+def _daily_needs_sets(tmp_path: Path, horizons: dict[str, float]) -> Any:
+    """The result sets and per-point file of ``daily_needs``' sources: one point per
+    square, the OSM and GTFS stops differing."""
+    columns = {
+        "fresh_food_market": [230.0, 100.0],
+        "convenience": [184.0, 90.0],
+        "pt_osm_any": [155.0, 700.0],
+        "pt_gtfs_any": [165.0, 300.0],
+    }
+    sets: dict[str, Any] = {
+        distance_slug(k): SimpleNamespace(
+            id=uuid4(), parameters_json={"accessibility_distance_m": horizons[k]}
+        )
+        for k in columns
+    }
+    sets[grid_access_slug("fresh_food_market")] = SimpleNamespace(
+        id=uuid4(),
+        parameters_json={"scoring": "binary", "threshold_m": 500, "slope": None},
+    )
+    path = tmp_path / "per_point.parquet"
+    table = pa.table(
+        {"grid_id": [str(uuid4()), str(uuid4())]}
+        | {distance_slug(k): v for k, v in columns.items()}
+    ).replace_schema_metadata(
+        {distance_slug(k): str(sets[distance_slug(k)].id) for k in columns}
+    )
+    pq.write_table(table, path)
+    return sets, path
+
+
+def test_daily_needs_reads_food_convenience_and_both_stop_sources(
+    tmp_path: Path,
+) -> None:
+    horizons = dict.fromkeys(("fresh_food_market", "convenience"), 2000.0)
+    sets, path = _daily_needs_sets(
+        tmp_path, horizons | {"pt_osm_any": 1500.0, "pt_gtfs_any": 800.0}
+    )
+    assert _source_keys("daily_needs", sets) == [
+        "fresh_food_market",
+        "convenience",
+        "pt_osm_any",
+        "pt_gtfs_any",
+    ]
+    [source], [distances], _, horizon = _measure(sets, "daily_needs", path, None)
+    assert distances.tolist() == [230.0, 300.0]  # the nearer stop, then the longest
+    # A longest-of is known only as far as its shortest search reaches.
+    assert horizon == source.horizon == 800.0
+    without_gtfs = {k: v for k, v in sets.items() if k != distance_slug("pt_gtfs_any")}
+    assert _source_keys("daily_needs", without_gtfs)[-1] == "pt_osm_any"
