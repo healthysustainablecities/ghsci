@@ -11083,6 +11083,26 @@
         "title": "Dataset",
         "description": "One copy of a feed, as the Mobility Database downloaded it."
       },
+      "DistributionTarget": {
+        "properties": {
+          "value": {
+            "type": "number",
+            "title": "Value"
+          },
+          "share_slug": {
+            "type": "string",
+            "title": "Share Slug"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "value",
+          "share_slug"
+        ],
+        "title": "DistributionTarget",
+        "description": "A value the squares are read against: the walking threshold of the bundled\n25-city reference (Cerin et al. 2022). A square at the value meets it."
+      },
       "DraftBody": {
         "properties": {
           "name": {
@@ -13335,6 +13355,30 @@
           "password"
         ],
         "title": "LoginRequest"
+      },
+      "MetricDistribution": {
+        "properties": {
+          "city_slug": {
+            "type": "string",
+            "title": "City Slug"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DistributionTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "city_slug"
+        ],
+        "title": "MetricDistribution"
       },
       "OwnedProject": {
         "properties": {
@@ -17884,6 +17928,16 @@
               }
             ],
             "title": "Raster Url"
+          },
+          "distribution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricDistribution"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,

@@ -3914,6 +3914,17 @@ export interface components {
             size_bytes: number | null;
         };
         /**
+         * DistributionTarget
+         * @description A value the squares are read against: the walking threshold of the bundled
+         *     25-city reference (Cerin et al. 2022). A square at the value meets it.
+         */
+        DistributionTarget: {
+            /** Value */
+            value: number;
+            /** Share Slug */
+            share_slug: string;
+        };
+        /**
          * DraftBody
          * @description Permissive validation for ``PUT …/draft``. The draft is a
          *     work-in-progress, possibly-incomplete config (see
@@ -4738,6 +4749,12 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+        };
+        /** MetricDistribution */
+        MetricDistribution: {
+            /** City Slug */
+            city_slug: string;
+            target?: components["schemas"]["DistributionTarget"] | null;
         };
         /**
          * OwnedProject
@@ -6510,6 +6527,7 @@ export interface components {
             network_mode: string;
             /** Raster Url */
             raster_url?: string | null;
+            distribution?: components["schemas"]["MetricDistribution"] | null;
         };
         /** WorkspaceLayerArtifacts */
         WorkspaceLayerArtifacts: {
