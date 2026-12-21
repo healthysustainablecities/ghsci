@@ -400,8 +400,13 @@ export function rasterTooltip(layer: LayerManifestEntry): TooltipDescriptor {
  *  other layer without a `value_unit` is a level, written as an indicator's is. */
 export function formatRasterValue(value: number, layer: LayerManifestEntry): string {
 	const unit = layer.value_unit;
-	if (!unit)
-		return layer.id === 'population' ? fmt.count(value) : formatHeadline(value, layer.unit_label);
+	if (!unit) {
+		// From 100 up a whole, grouped number: a compact "10.5k" would let two legend classes
+		// of people per km² read the same and the hover lose the value.
+		return layer.id === 'population' || Math.abs(value) >= 100
+			? fmt.count(value)
+			: formatHeadline(value, layer.unit_label);
+	}
 	const digits = unit === 'celsius' ? 1 : 2;
 	const text = formatNumber(value, {
 		minimumFractionDigits: digits,

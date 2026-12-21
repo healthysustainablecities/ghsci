@@ -32,8 +32,12 @@
 		class="text-muted-foreground mt-1.5 ml-7 space-y-0.5 text-xs"
 		data-testid={`raster-legend-${layer.id}`}
 	>
-		{#if caption}<p>{caption}</p>{/if}
-		<ul class="space-y-0.5 tabular-nums" aria-label={m.layer_legend_for({ name: label })}>
+		{#if caption}<p id={`raster-legend-caption-${layer.id}`}>{caption}</p>{/if}
+		<ul
+			class="space-y-0.5 tabular-nums"
+			aria-describedby={caption ? `raster-legend-caption-${layer.id}` : undefined}
+			aria-label={m.layer_legend_for({ name: label })}
+		>
 			{#each rows as row, index (index)}
 				<li class="flex items-center gap-2">
 					<span

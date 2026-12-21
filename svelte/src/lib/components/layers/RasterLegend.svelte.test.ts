@@ -44,7 +44,13 @@ test('a grid layer says its unit; a layer without one says nothing more', async 
 		unit_label: 'children per 100'
 	});
 	await expect.element(grid.getByText('children per 100', { exact: true })).toBeVisible();
+	// The caption is tied to the list, so a screen reader reads the unit with it.
+	const list = grid.getByRole('list').element();
+	expect(document.getElementById(list.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+		'children per 100'
+	);
 	const ndvi = await legend({ id: 'ndvi_year', type_slug: 'ndvi_year', value_unit: 'ndvi' });
 	await expect.element(ndvi.getByRole('list')).toBeVisible();
 	expect(ndvi.element().querySelector('p')).toBeNull();
+	expect(ndvi.getByRole('list').element().hasAttribute('aria-describedby')).toBe(false);
 });

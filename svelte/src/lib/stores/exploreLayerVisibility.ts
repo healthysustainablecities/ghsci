@@ -2,10 +2,11 @@
 // user's show/hide selection survives navigation + reload. This is display
 // state, NOT project config — it never touches the project draft/snapshot.
 //
-// Keyed by project id; layers are identified by their manifest `id`, so a
-// rebuild that adds layers leaves existing choices intact. A layer with no saved flag
-// takes its default (`seedAnalysisLayers`); a saved id that is no layer is ignored. Plain synchronous localStorage —
-// no runes/effects, so persistence never depends on effect scheduling.
+// Keyed by project id; layers are identified by their manifest `id`, so a rebuild
+// that adds layers leaves existing choices intact. A layer with no saved flag takes
+// its default (`seedAnalysisLayers`); a saved id that is no layer is ignored. Plain
+// synchronous localStorage: no runes/effects, so persistence never depends on effect
+// scheduling.
 import { readJson, writeJson } from './_localStore';
 
 // v2 resets the former "region-only" defaults once. Existing v1 blobs contain

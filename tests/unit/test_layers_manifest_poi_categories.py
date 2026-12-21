@@ -12,11 +12,7 @@ from ghsci.spatial.layer_registry import LAYER_REGISTRY
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
-from tests.contract.test_layer_transport_contract import (
-    _POLY_WKB_HEX,
-    _register_type,
-    _source,
-)
+from tests._support.feature_seed import POLY_WKB_HEX, register_source, register_type
 
 
 def _poi(ftype, src, run, ref, attrs) -> FeatureWrite:
@@ -25,7 +21,7 @@ def _poi(ftype, src, run, ref, attrs) -> FeatureWrite:
         type_slug="poi",
         source_id=src,
         ingestion_run_id=run,
-        geometry_wkb_hex=_POLY_WKB_HEX,
+        geometry_wkb_hex=POLY_WKB_HEX,
         source_record_ref=ref,
         attributes_json=attrs,
         valid_from=datetime.now(UTC),
@@ -35,8 +31,8 @@ def _poi(ftype, src, run, ref, attrs) -> FeatureWrite:
 def _poi_entry(tmp_path: Path, pois: list[dict]):
     with open_backend("duckdb", tmp_path) as b:
         backend = open_project(b).backend
-        ftype = _register_type(backend, slug="poi")
-        src = _source(backend, slot="poi", role="custom")
+        ftype = register_type(backend, slug="poi")
+        src = register_source(backend, slot="poi", role="custom")
         run = ingestion_run(backend)
         backend.feature.bulk_insert_features(
             [_poi(ftype, src, run, f"p{i}", a) for i, a in enumerate(pois)]

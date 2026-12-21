@@ -30,8 +30,8 @@ from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import ProjectRecord
 from tests._support.backends import open_backend, open_project
 from tests._support.control_plane import CONTROL_PLANE_BACKENDS, control_plane
+from tests._support.feature_seed import seed_raster_layer, seed_region_and_cells
 from tests._support.grid import LATTICE, write_layer
-from tests.contract.test_layer_transport_contract import _seed, _seed_raster_layer
 
 
 @pytest.fixture(params=CONTROL_PLANE_BACKENDS)
@@ -126,7 +126,7 @@ def city(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
     """A region and two squares, with their people."""
     with open_backend(backend_kind, tmp_path) as home:
         pb = open_project(home).backend
-        _seed(pb)
+        seed_region_and_cells(pb)
         pb.grid_layers.record_grid(LATTICE)
         _store(pb, "population_total")
         yield pb
@@ -147,7 +147,7 @@ def _build(pb: Any) -> tuple[MaterializedLayersManifest, dict[str, LayerManifest
 
 def _landsat(pb: Any, *bands: str) -> None:
     facts = {"path": "/l/lst.tif", "layer_key": "ab" * 32, "bands": list(bands)}
-    _seed_raster_layer(pb, slug="landsat_hot_season", facts=facts)
+    seed_raster_layer(pb, slug="landsat_hot_season", facts=facts)
 
 
 @pytest.mark.contract

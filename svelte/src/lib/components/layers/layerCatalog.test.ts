@@ -100,6 +100,9 @@ describe('LAYER_CATALOG', () => {
 		expect(level(23.44, '% of people')).toBe('23.4');
 		expect(level(24.51, 'children per 100')).toBe('24.5');
 		expect(level(845.2, 'people per km²')).toBe('845');
+		// Neighbouring classes stay apart above 1,000: no "10.5k" for both.
+		expect(level(10512, 'people per km²')).toBe('10,512');
+		expect(level(10548, 'people per km²')).toBe('10,548');
 	});
 
 	it("paints Population's raster above its threshold, classed on what shows", () => {
