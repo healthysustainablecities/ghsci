@@ -1,6 +1,5 @@
 import { render } from 'vitest-browser-svelte';
-import { userEvent } from 'vitest/browser';
-import { beforeEach, expect, test } from 'vitest';
+import { expect, test } from 'vitest';
 import DistributionChart from './DistributionChart.svelte';
 
 const props = {
@@ -14,12 +13,14 @@ const props = {
 	label: 'How residents are spread: Density',
 	size: 'full' as 'small' | 'full'
 };
-// The test browser's mouse rests at the top-left corner. Chromium can report it
-// entering whatever bar is drawn there mid-test, so keep the chart off it.
-beforeEach(() => {
-	document.body.style.padding = '48px';
-});
-
+/** The test browser's real mouse stays wherever an earlier test left it, and a bar
+ *  drawn under it is entered mid-test. Pointer tests draw the chart off-screen,
+ *  where no mouse can be. */
+function offScreen() {
+	const container = document.createElement('div');
+	container.style.cssText = 'position: fixed; left: -10000px; top: 0; width: 600px';
+	return document.body.appendChild(container);
+}
 const bars = () => [...document.querySelectorAll<SVGRectElement>('[data-bar]')];
 
 test('the full chart is also a table of ranges and shares', async () => {
@@ -49,20 +50,8 @@ test('the target stands between the bars it divides, and is named', async () => 
 	await expect.element(screen.getByText('Walking target: 5,700')).toBeVisible();
 });
 
-// The browser's own pointer enters whatever bar is drawn under it, after the test's
-// events: put it somewhere else first.
-async function pointerAway() {
-	const spot = Object.assign(document.createElement('div'), {
-		style: 'position:fixed;right:0;bottom:0;width:4px;height:4px'
-	});
-	document.body.append(spot);
-	await userEvent.hover(spot);
-	spot.remove();
-}
-
 test('pointing at a bar reads its range and share', async () => {
-	await render(DistributionChart, { props });
-	await pointerAway();
+	await render(DistributionChart, { props, target: offScreen() });
 	document
 		.querySelectorAll('[data-hit]')[1]
 		.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false }));
@@ -72,8 +61,7 @@ test('pointing at a bar reads its range and share', async () => {
 });
 
 test('a tapped bar is still read once the finger is up; a mouse that leaves is not', async () => {
-	await render(DistributionChart, { props });
-	await pointerAway();
+	await render(DistributionChart, { props, target: offScreen() });
 	const hit = document.querySelectorAll('[data-hit]')[1];
 	const send = (type: string, pointerType: string) =>
 		hit.dispatchEvent(new PointerEvent(type, { bubbles: false, pointerType }));
@@ -91,7 +79,7 @@ test('no target, no mark', async () => {
 	expect(document.querySelector('[data-target]')).toBeNull();
 });
 
-test('the small chart is one named image: bars and mark only', async () => {
+test('the small chart is one named image, with its two end limits beneath', async () => {
 	const screen = await render(DistributionChart, { props: { ...props, size: 'small' } });
 	await expect
 		.element(screen.getByRole('img', { name: 'How residents are spread: Density' }))
@@ -99,5 +87,9 @@ test('the small chart is one named image: bars and mark only', async () => {
 	expect(bars()).toHaveLength(3);
 	expect(document.querySelector('[data-target]')).not.toBeNull();
 	expect(document.querySelector('table')).toBeNull();
-	expect(document.body.textContent).not.toContain('5,700');
+	const ends = [...document.querySelectorAll<HTMLElement>('[data-end]')];
+	expect(ends.map((end) => end.textContent?.trim())).toEqual(['5,700', '6,700']);
+	expect(parseFloat(ends[0].style.left)).toBeCloseTo(100 / 3);
+	expect(parseFloat(ends[1].style.left)).toBeCloseTo(200 / 3);
+	expect(ends[0].closest('[aria-hidden="true"]')).not.toBeNull();
 });

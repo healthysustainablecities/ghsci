@@ -3,7 +3,8 @@
 	// share of the people, in the map's colours. Knows no metric: the caller gives
 	// the bars, the target and how a value reads.
 	//
-	// `small` is a picture with a name. `full` adds the axis, a line that reads the
+	// `small` is a picture with a name, its first and last limits beneath, so the
+	// bars have a scale. `full` adds the axis, a line that reads the
 	// bar pointed at (else the target), and the same figures as a table for a
 	// screen reader.
 	import type { DistributionBar } from '#lib/choropleth/index.js';
@@ -41,6 +42,15 @@
 					tick.value !== null && (tick.index - Math.max(targetAt, 1)) % every === 0
 			);
 	});
+
+	const ends = $derived(
+		bars.length > 1
+			? [
+					{ value: bars[0].high ?? 0, at: (1 / bars.length) * 100 },
+					{ value: bars[bars.length - 1].low ?? 0, at: ((bars.length - 1) / bars.length) * 100 }
+				]
+			: []
+	);
 
 	let pointed = $state<number | null>(null);
 	const read = $derived(pointed === null ? undefined : bars[pointed]);
@@ -116,6 +126,13 @@
 
 {#if size === 'small'}
 	{@render plot()}
+	<div class="text-muted-foreground text-2xs relative h-3.5 tabular-nums" aria-hidden="true">
+		{#each ends as end, index (index)}
+			<span data-end class="absolute top-0 -translate-x-1/2 leading-none" style:left="{end.at}%">
+				{format(end.value)}
+			</span>
+		{/each}
+	</div>
 {:else}
 	<div class="tabular-nums">
 		{@render plot()}
