@@ -1,4 +1,5 @@
 import { render } from 'vitest-browser-svelte';
+import { userEvent } from 'vitest/browser';
 import { beforeEach, expect, test } from 'vitest';
 import DistributionChart from './DistributionChart.svelte';
 
@@ -48,8 +49,20 @@ test('the target stands between the bars it divides, and is named', async () => 
 	await expect.element(screen.getByText('Walking target: 5,700')).toBeVisible();
 });
 
+// The browser's own pointer enters whatever bar is drawn under it, after the test's
+// events: put it somewhere else first.
+async function pointerAway() {
+	const spot = Object.assign(document.createElement('div'), {
+		style: 'position:fixed;right:0;bottom:0;width:4px;height:4px'
+	});
+	document.body.append(spot);
+	await userEvent.hover(spot);
+	spot.remove();
+}
+
 test('pointing at a bar reads its range and share', async () => {
 	await render(DistributionChart, { props });
+	await pointerAway();
 	document
 		.querySelectorAll('[data-hit]')[1]
 		.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false }));
@@ -60,6 +73,7 @@ test('pointing at a bar reads its range and share', async () => {
 
 test('a tapped bar is still read once the finger is up; a mouse that leaves is not', async () => {
 	await render(DistributionChart, { props });
+	await pointerAway();
 	const hit = document.querySelectorAll('[data-hit]')[1];
 	const send = (type: string, pointerType: string) =>
 		hit.dispatchEvent(new PointerEvent(type, { bubbles: false, pointerType }));
