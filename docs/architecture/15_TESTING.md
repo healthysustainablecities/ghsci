@@ -145,7 +145,9 @@ Every test must be deterministic given fixed inputs. Sources of non-determinism 
 - Functional suites disable the pytest-benchmark plugin. Benchmarks run serially and only
   through `make test-perf`.
 - Live-provider tests carry the `network` marker and are excluded from deterministic
-  Tier 4. `make test-network` runs them serially in a separate scheduled workflow, so an
+  Tier 4. `make test-network` runs the three that check a provider answers (Geofabrik,
+  the population rasters, the report basemap) serially in a weekly workflow; the ones
+  that validate the heat and green methods are run by hand. So an
   upstream timeout reports provider health without masquerading as a code regression or
   delaying every pull request.
 - CI writes JUnit timing data and reports the slowest tests. The every-commit critical-path

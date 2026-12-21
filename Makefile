@@ -144,8 +144,15 @@ test-integration:
 # Live upstream availability is not a deterministic code-correctness gate. Keep
 # it explicit and serial to avoid multiplying large downloads or load against
 # public providers; the scheduled network workflow exercises it independently.
+# Named files, not every `network` test: the others validate the heat and green
+# methods on seven cities, take over an hour, and are run by hand
+# (GHSCI_NET_TESTS=1 pytest <file>). The signal method, unlike the gates' thread one,
+# lets the other providers still be checked after one hangs.
 test-network:
-	GHSCI_NET_TESTS=1 $(PY) -m pytest -q -p no:benchmark -m network tests/integration $(PYTEST_ARGS)
+	GHSCI_NET_TESTS=1 $(PY) -m pytest -q -p no:benchmark --timeout=300 --timeout-method=signal \
+		tests/integration/test_osm_auto_fetch.py \
+		tests/integration/test_population_fetch_integration.py \
+		tests/integration/test_report_basemap_live.py $(PYTEST_ARGS)
 
 test-e2e:
 	$(PY) -m pytest -q $(PYTEST_PARALLEL) $(PYTEST_TIMEOUT) -m "e2e$(SLOW_FILTER)$(PIPELINE_FILTER)" tests/e2e $(PYTEST_ARGS)

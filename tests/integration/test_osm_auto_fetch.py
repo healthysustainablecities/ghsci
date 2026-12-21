@@ -2,14 +2,14 @@
 download server (M8 slice 2).
 
 Per ``docs/architecture/M8_PLAN.md`` slice 2 acceptance: against
-a small real-world AOI (Monaco), the full Region → OsmLoader
+a small real-world AOI (Andorra), the full Region → OsmLoader
 chain auto-fetches a real PBF, verifies its MD5 against
 Geofabrik's sidecar, lands content-addressed, standardizes via
 QuackOSM, and persists the parquet.
 
 Marked ``@pytest.mark.network`` so offline CI skips. Geofabrik
-is the canonical source for the M8 plan; the Monaco extract is
-~1 MB so the test is fast on a real link.
+is the canonical source for the M8 plan; the Andorra extract is
+a few MB so the test is fast on a real link.
 """
 
 from __future__ import annotations
@@ -83,12 +83,12 @@ def project_apply(
 
 @pytest.mark.integration
 @pytest.mark.network
-def test_osm_auto_fetch_monaco_end_to_end(
+def test_osm_auto_fetch_andorra_end_to_end(
     project_apply: tuple[Any, ProjectId, ConfigSnapshotId, dict[str, Any]],
     tmp_path: Path,
 ) -> None:
     """Full Region → OsmLoader (Mode B) chain against the real
-    Geofabrik server. AOI = Monaco bbox; expects ~MB-scale PBF
+    Geofabrik server. AOI = central Andorra; expects ~MB-scale PBF
     download, MD5 verification against the upstream sidecar,
     and standardized parquet on disk."""
     backend, project_id, snapshot_id, seeded = project_apply
@@ -101,7 +101,9 @@ def test_osm_auto_fetch_monaco_end_to_end(
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )
-    monaco_bbox = (7.41, 43.72, 7.43, 43.74)
+    # Well inside Andorra: an AOI that crosses the border is covered only by the
+    # neighbouring region's extract, hundreds of MB (Monaco's did, 394 MB).
+    andorra_bbox = (1.51, 42.50, 1.53, 42.52)
     results = runner.run(
         [RegionLoader, OsmLoader],
         sources={
@@ -110,12 +112,12 @@ def test_osm_auto_fetch_monaco_end_to_end(
         },
         params_by_role={
             "region": {
-                "bounds": {"bbox": monaco_bbox},
+                "bounds": {"bbox": andorra_bbox},
                 "feature_type_id": str(seeded["region_ftype"]),
             },
             "osm": {
                 # No source_path → triggers Mode B auto-fetch.
-                "aoi_bbox": monaco_bbox,
+                "aoi_bbox": andorra_bbox,
                 "osm_extract_source": "Geofabrik",
             },
         },
@@ -133,9 +135,9 @@ def test_osm_auto_fetch_monaco_end_to_end(
     assert len(parquets) == 1
     assert parquets[0].name == "osm.parquet"
     rows = pq.read_metadata(parquets[0]).num_rows
-    # Monaco PBF clipped to the AOI should produce a healthy
+    # The PBF clipped to the AOI should produce a healthy
     # number of OSM features even at the smallest scale.
-    assert rows >= 100, f"expected >=100 OSM records in Monaco AOI, got {rows}"
+    assert rows >= 100, f"expected >=100 OSM records in the AOI, got {rows}"
 
 
 @pytest.mark.integration
