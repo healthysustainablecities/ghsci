@@ -71,7 +71,7 @@
 	reveal
 	interactive={false}
 	compactAttribution={false}
-	class="[&_.maplibregl-ctrl-attrib]:bg-card/80! [&_.maplibregl-ctrl-attrib_a]:text-card-foreground! [&_.maplibregl-ctrl-attrib]:text-card-foreground absolute inset-0"
+	class="ghsci-profile-map absolute inset-0"
 >
 	<GeoJSONSource id="profile-region" data={outline}>
 		<LineLayer id={OUTLINE} paint={{ 'line-color': ink.outline, 'line-width': 1.5 }} />
@@ -107,3 +107,16 @@
 		</GeoJSONSource>
 	{/if}
 </BaseMap>
+
+<style>
+	/* The credit in the theme's colours. Here and not as utilities, which would ship
+	   map rules in the app's one stylesheet, to pages with no map. */
+	:global(.ghsci-profile-map .maplibregl-ctrl-attrib.maplibregl-ctrl) {
+		background: color-mix(in oklab, var(--card) 80%, transparent);
+		color: var(--card-foreground);
+	}
+
+	:global(.ghsci-profile-map .maplibregl-ctrl-attrib a) {
+		color: var(--card-foreground);
+	}
+</style>
