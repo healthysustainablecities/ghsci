@@ -10092,6 +10092,29 @@
             },
             "type": "array",
             "title": "Figures"
+          },
+          "heat_window": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heat Window"
           }
         },
         "type": "object",

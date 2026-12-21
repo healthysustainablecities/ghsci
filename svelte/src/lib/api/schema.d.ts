@@ -3537,6 +3537,11 @@ export interface components {
             methodology?: string | null;
             /** Figures */
             figures: components["schemas"]["CityFigure"][];
+            /** Heat Window */
+            heat_window?: [
+                string,
+                string
+            ] | null;
         };
         /** CreateWorkflowRequest */
         CreateWorkflowRequest: {

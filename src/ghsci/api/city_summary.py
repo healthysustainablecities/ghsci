@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable
-from datetime import datetime
+from datetime import date, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -54,6 +55,24 @@ class CitySummaryResponse(BaseModel):
     """The methodology the results were built with; two cities' figures
     compare only under the same one."""
     figures: list[CityFigure]
+    heat_window: tuple[date, date] | None = None
+    """First and last day of the surface-temperature period (the ``heat_season``
+    window); None without heat."""
+
+
+def heat_window_of(features: Iterable[Any]) -> tuple[date, date] | None:
+    """The ``heat_season`` feature's window as first and last day (stored end
+    exclusive); None when absent or malformed."""
+    for feature in features:
+        try:
+            start, end = (
+                date.fromisoformat(d) for d in (feature.attributes_json or {})["window"]
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+        if start < end:
+            return start, end - timedelta(days=1)
+    return None
 
 
 def _scoped_value(
@@ -108,6 +127,7 @@ def city_figures(
     scope: set[FeatureId] | None,
     methodology: str | None = None,
     locale: str = BASE_LOCALE,
+    heat_window: tuple[date, date] | None = None,
 ) -> CitySummaryResponse:
     """The computed numeric region results, each at the region in ``scope``
     (the analysis region; ``None`` = no scope recorded, every region counts),
@@ -152,6 +172,7 @@ def city_figures(
         computed_at=max(computed, default=None),
         methodology=methodology,
         figures=figures,
+        heat_window=heat_window,
     )
 
 
