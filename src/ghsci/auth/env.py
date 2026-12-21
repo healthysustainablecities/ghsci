@@ -34,6 +34,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from ghsci.editions import load_edition_overlay
 from ghsci.settings import DeploymentConfig
 
 
@@ -107,8 +108,12 @@ def load_cli_context(explicit: Path | None = None) -> CliContext:
     saved = dict(os.environ)
     try:
         env_file = load_env_file(explicit)
+        deployment = DeploymentConfig()
+        # As the API and the apply worker do: a server edition's Postgres
+        # adapter exists only once its overlay has registered it.
+        load_edition_overlay(deployment.edition)
         return CliContext(
-            deployment=DeploymentConfig(),
+            deployment=deployment,
             env_file=env_file,
             app_dir=Path(os.environ.get("GHSCI_APP_DIR", "/opt/ghsci")),
         )
