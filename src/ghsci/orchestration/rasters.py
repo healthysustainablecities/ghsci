@@ -242,11 +242,11 @@ def view_raster_key(
     """The key of the square raster of ``view`` of ``key`` (``square_values``, its
     arguments), drawn as the published ``pct_access_500m_<key>_score`` raster is: on
     the grid's lattice, its scope and its block rule (people-weighted for a
-    ``weighted_mean``). Written once, named by the grid, the distances it reads and
-    the view; the newest ``VIEW_RASTERS_KEPT`` stay. ``None`` with no grid, or no
-    population to weight by. ``raster``: the median-distance (metres, a plain mean
-    block rule) or no-result (``1.0``) squares instead of the share; ``None`` when
-    there are none."""
+    ``weighted_mean``). Written once, named by the grid, the distances it reads and,
+    for the share, the view; the newest ``VIEW_RASTERS_KEPT`` stay. ``None`` with no
+    grid, or no population to weight by. ``raster``: the median-distance (metres, a
+    plain mean block rule) or no-result (``1.0``) squares instead of the share;
+    ``None`` when there are none."""
     from ghsci.indicators.access_views import (
         distance_set_ids,
         scored_key,
@@ -266,8 +266,8 @@ def view_raster_key(
         grid.digest,
         distance_set_ids(project_backend, key, network_mode=network_mode),
         key,
-        view.model_dump(),
-        published,
+        # The distances alone make the other two, whatever the view.
+        *((view.model_dump(), published) if raster is None else ()),
     )
     record = grid.record(
         digest,

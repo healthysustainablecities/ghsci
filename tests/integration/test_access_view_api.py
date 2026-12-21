@@ -509,16 +509,46 @@ def test_access_view_returns_distance_and_no_result_rasters(city: City) -> None:
     assert area["distance_raster_key"] is None and area["no_result_raster_key"] is None
 
 
+def test_distance_and_no_result_rasters_do_not_follow_the_threshold(
+    city: City,
+) -> None:
+    """They hold distances, not shares: another threshold writes neither again."""
+    near, far = (
+        [
+            rasters.view_raster_key(
+                city.project,
+                city.root,
+                "bar",
+                _share(threshold_m),
+                network_mode=city.network_mode,
+                per_point=city.per_point,
+                published=published,
+                raster=raster,
+            )
+            for raster in ("distance", "no_result", None)
+        ]
+        for threshold_m, published in ((500, True), (400, False))
+    )
+    assert near[:2] == far[:2] and near[0] is not None
+    assert near[2] != far[2]
+
+
 def test_no_result_raster_marks_only_squares_whose_points_all_lack_a_distance() -> None:
     from ghsci.indicators.access_views import PointCells, raster_cell_values
 
     nan = float("nan")
-    cells = ["A", "B", "C"]  # C holds no sample point
-    covering = np.array([0, 0, 1, 1, -1])
-    distances = [np.array([nan, nan, nan, 300.0, 50.0])]
+    cells = ["A", "B", "C", "D"]  # C holds no sample point
+    covering = np.array([0, 0, 1, 1, -1, 3, 3, 3, 3])
+    distances = [
+        np.array([nan, nan, nan, 300.0, 50.0, 90.0, nan, nan, 10.0]),
+        np.array([nan, nan, nan, nan, nan, nan, nan, 40.0, 20.0]),
+    ]
     point_cells = PointCells(cells=cells, covering=covering)  # type: ignore[arg-type]
     assert raster_cell_values("no_result", distances, point_cells) == {"A": 1.0}
-    assert raster_cell_values("distance", distances, point_cells) == {"B": 300.0}
+    assert raster_cell_values("distance", distances, point_cells) == {
+        "B": 300.0,
+        "D": 40.0,
+    }
 
 
 def test_a_square_with_no_distance_is_drawn_only_in_the_no_result_raster(

@@ -83,10 +83,10 @@ first, OpenStreetMap's, is always present."""
 
 
 DAILY_NEEDS = "daily_needs"
-DAILY_NEEDS_KEYS = ("fresh_food_market", "convenience", "pt_any")
+DAILY_NEEDS_KEYS = ("fresh_food_market", "convenience")
 """The virtual key ``daily_needs``: per sample point the longest of the walks to
-these three. It has no result sets of its own; its methodology and scoring are the
-first's (``fresh_food_market``)."""
+these two and to the nearest transport stop (``_PT_SOURCES``). It has no result sets
+of its own; its methodology and scoring are the first's (``fresh_food_market``)."""
 
 
 def daily_needs_distances(food: Any, convenience: Any, stops: Sequence[Any]) -> Any:
@@ -175,16 +175,11 @@ def cell_values(
     covering, cells = point_cells.covering, point_cells.cells
     inside = covering >= 0
     if view.statistic == "median_distance":
-        in_cell = covering[inside]
-        counts = np.bincount(in_cell, minlength=len(cells))
         nearest = _nearest(point_distances, len(covering))
-        order = np.argsort(in_cell, kind="stable")
-        groups = np.split(nearest[inside][order], np.cumsum(counts)[:-1])
-        medians = {
-            cells[p]: float(np.median(groups[p]))
-            for p in np.flatnonzero(counts).tolist()
+        return {
+            cells[p]: m if math.isfinite(m) else None
+            for p, m in _medians(nearest[inside], covering[inside], len(cells)).items()
         }
-        return {fid: m if math.isfinite(m) else None for fid, m in medians.items()}
     best = None
     for source, d in zip(sources, point_distances, strict=True):
         # The kernel's all-null column: a single destination's is judged over the
@@ -217,6 +212,20 @@ def _nearest(point_distances: Sequence[Any], n: int) -> Any:
     return nearest
 
 
+def _medians(values: Any, group: Any, n: int) -> dict[int, float]:
+    """The median of ``values`` in each of the ``n`` groups that has one, by group;
+    ``group`` is each value's (``inf`` counts as the farthest)."""
+    import numpy as np
+
+    ordered = values[np.lexsort((values, group))]
+    counts = np.bincount(group, minlength=n)
+    held = np.flatnonzero(counts)
+    size = counts[held]
+    first = np.cumsum(size) - size
+    middle = (ordered[first + (size - 1) // 2] + ordered[first + size // 2]) / 2
+    return dict(zip(held.tolist(), middle.tolist(), strict=True))
+
+
 def raster_cell_values(
     kind: Literal["distance", "no_result"],
     point_distances: Sequence[Any],
@@ -229,18 +238,15 @@ def raster_cell_values(
     point's distance NaN, as ``cell_values`` reads it."""
     import numpy as np
 
-    covering = point_cells.covering
+    covering, cells = point_cells.covering, point_cells.cells
     nearest = _nearest(point_distances, len(covering))
-    out: dict[FeatureId, float | None] = {}
-    for p in np.unique(covering[covering >= 0]).tolist():
-        found = nearest[covering == p]
-        found = found[np.isfinite(found)]
-        if kind == "no_result":
-            if not len(found):
-                out[point_cells.cells[p]] = 1.0
-        elif len(found):
-            out[point_cells.cells[p]] = float(np.median(found))
-    return out
+    inside = covering >= 0
+    found = inside & np.isfinite(nearest)
+    if kind == "no_result":
+        lacking = np.setdiff1d(covering[inside], covering[found])
+        return {cells[p]: 1.0 for p in lacking.tolist()}
+    medians = _medians(nearest[found], covering[found], len(cells))
+    return {cells[p]: m for p, m in medians.items()}
 
 
 def _array(values: Sequence[float | None]) -> Any:
@@ -394,7 +400,7 @@ def _source_keys(key: str, sets: Mapping[str, IndicatorResultSetRow]) -> list[st
         for source in _PT_SOURCES
         if source == _PT_SOURCES[0] or distance_slug(source) in sets
     ]
-    return transport if key == "pt_any" else list(DAILY_NEEDS_KEYS[:2]) + transport
+    return transport if key == "pt_any" else [*DAILY_NEEDS_KEYS, *transport]
 
 
 def scored_key(key: str) -> str:
@@ -449,7 +455,7 @@ def _measure(
         slug = distance_slug(source_key)
         if key == DAILY_NEEDS and source_key != DAILY_NEEDS_KEYS[0]:
             distance_sets[slug] = _published(sets, slug)
-            horizons.append(_horizon(distance_sets[slug]))
+            horizons.append(horizon_of(distance_sets[slug]))
             continue
         scored = (
             score_slug(source_key)
@@ -465,7 +471,7 @@ def _measure(
                     threshold_m=params["threshold_m"],
                     slope=params["slope"],
                 ),
-                horizon=_horizon(distance_sets[slug]),
+                horizon=horizon_of(distance_sets[slug]),
             )
         )
         horizons.append(sources[-1].horizon)
@@ -492,7 +498,8 @@ def _combined_horizon(key: str, horizons: Sequence[float]) -> float:
     return min(horizons) if key == DAILY_NEEDS else max(horizons)
 
 
-def _horizon(distance_set: IndicatorResultSetRow) -> float:
+def horizon_of(distance_set: IndicatorResultSetRow) -> float:
+    """How far (metres) the search behind a distance result set went."""
     return float(distance_set.parameters_json["accessibility_distance_m"])
 
 
@@ -505,7 +512,7 @@ def search_horizon(
     return _combined_horizon(
         key,
         [
-            _horizon(_published(sets, distance_slug(source)))
+            horizon_of(_published(sets, distance_slug(source)))
             for source in _source_keys(key, sets)
         ],
     )
@@ -739,6 +746,7 @@ __all__ = [
     "cell_values",
     "daily_needs_distances",
     "distance_set_ids",
+    "horizon_of",
     "methodology_of",
     "published_view",
     "read_points",
