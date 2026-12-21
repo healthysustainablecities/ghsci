@@ -16,6 +16,7 @@ vi.mock('#lib/api/client.js', () => ({ api: { GET: get, PUT: put, POST: post } }
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/state', () => ({ page: pageState }));
 
+import { queryKeys } from '#lib/api/queryKeys.js';
 import AppTopBarHarness from './AppTopBarHarness.svelte';
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { workflowActivity } from '#lib/workflow/activity.svelte.js';
@@ -290,6 +291,21 @@ test('a run that ends while on Data flips the chip to rest with no remount', asy
 	await expect.element(chip(screen)).toMatchTextContent(/Results ready/);
 	expect(chip(screen).element()).toBe(node);
 	expect(screen.getByRole('button', { name: 'Cancel' }).query()).toBeNull();
+});
+
+test('a run that ends on another page marks the project’s workspace as out of date', async () => {
+	await page.viewport(1280, 800);
+	pageState.url.pathname = '/projects/p1/data';
+	workflowResponse = RUNNING_WORKFLOW;
+	const client = new QueryClient();
+	const workspace = queryKeys.projectWorkspace('p1');
+	client.setQueryData(workspace, {});
+	const screen = await render(AppTopBarHarness, { client });
+	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
+	expect(client.getQueryState(workspace)?.isInvalidated).toBe(false);
+	workflowResponse = { ...RUNNING_WORKFLOW, status: 'succeeded' };
+	await client.invalidateQueries({ queryKey: queryKeys.projectWorkflowState('p1') });
+	await expect.poll(() => client.getQueryState(workspace)?.isInvalidated).toBe(true);
 });
 
 test('a run that starts while on Data flips the chip to running with no remount', async () => {

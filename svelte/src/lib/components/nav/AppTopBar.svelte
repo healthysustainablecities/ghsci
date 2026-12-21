@@ -83,6 +83,7 @@
 		// new key, not a stale one. Invalidating them here only refetched immutable
 		// bytes. Same omission as the workflow controller's `invalidateOutputs`.
 		for (const key of [
+			queryKeys.projectWorkspace(pid),
 			queryKeys.analysisState(pid),
 			queryKeys.layers(pid),
 			queryKeys.projectIndicators(pid),
