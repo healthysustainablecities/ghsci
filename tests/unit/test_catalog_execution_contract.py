@@ -240,7 +240,9 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         "rollup_pushdown": 5,
         "rollup_values": 4,
         # +6 (food & drink): the regional share of each routed category.
-        "rollup_weighted": 40,
+        # -9 (heat inputs as layers): the regional figures of the nine inputs that are
+        # map layers now; the temperature's stays.
+        "rollup_weighted": 31,
         # +3 (S3.6): the cells ``grid_area_sqkm`` and the two ``grid_intersection_*``
         # indicators read for their area, bounds and footprint.
         # +2 (S4.4): the cells the two regional intersection indicators count in.
@@ -266,7 +268,9 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # and destination inputs of its new indicators, net of the retired counts' own.
         # -15 (sample-point squares): the region of the 15 grid scores, which only
         # the representative-point origins read.
-        "feature_spatial_pushdown": 202,
+        # -27 (heat inputs as layers): the cells of the nine grid inputs and the areas,
+        # cells and sentinel of their 9 regional and 9 area figures.
+        "feature_spatial_pushdown": 175,
         # +2 (LPUGS): the sample points of the green space distance and grid producers.
         # +15 (custom areas): the sample points of the 14 means and the point count.
         # -16 (district access share): the points of the 16 ``area_pct_access_500m_*``.
@@ -303,7 +307,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # (the sample-point score's distance, the area share's score).
         # -2 (squares are sample-point means): ``pct_access_500m_pt_any_score`` no
         # longer reads the OSM and GTFS grid scores, only its points' grouped mean.
-        "result_values_pushdown": 97,
+        # -9 (heat inputs as layers): each of the nine area twins read its grid base.
+        "result_values_pushdown": 88,
         # +2 (S4.4): the same indicators' containment set (the cells touching the region).
         # -2 (ratios): ``pop_per_sqkm`` and ``intersections_per_sqkm`` read the stored
         # population and count instead; ``region_population`` and
@@ -339,7 +344,9 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # read one legacy result each (3) instead of their scored inputs (12); the
         # index and the class read one each (+2).
         # +6 (food & drink): the people of each category's area share.
-        "observation_values_pushdown": 71,
+        # -18 (heat inputs as layers): the nine inputs' own layer and the people of
+        # their nine area twins.
+        "observation_values_pushdown": 53,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
         # The grid access scores group their sample points by the stored

@@ -10,7 +10,9 @@ const base = {
 	projectId: 'p1',
 	metrics: [metric('walk', 'Walkability', 'rs-walk'), metric('food', 'Access to food', 'rs-food')],
 	selectedFamilyKey: 'walk',
-	layers: [{ type_slug: 'network', name: 'Street network', count: 1 } as VisibleLayer],
+	layers: [
+		{ id: 'network', type_slug: 'network', name: 'Street network', count: 1 } as VisibleLayer
+	],
 	reports: { status: 'absent', items: [] },
 	updateReport: () => {},
 	runActive: false,

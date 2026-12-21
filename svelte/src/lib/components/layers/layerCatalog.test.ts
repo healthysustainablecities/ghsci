@@ -2,10 +2,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_PREFS, type MapPrefs } from './paint';
 import {
 	formatRasterValue,
+	mergeNoise,
 	rasterLayerPaint,
 	rasterScale,
 	rasterTooltip,
-	CATALOG_BY_SLUG,
+	CATALOG_BY_ID,
 	LAYER_CATALOG,
 	displayedValues,
 	manifestHoverLayers,
@@ -16,6 +17,7 @@ import {
 	tileSourceUrls,
 	tooltipFor
 } from './layerCatalog';
+import { classRunStops, codeOf, type RasterTileJson } from '#lib/map/valueRaster.js';
 import { fmt, tooltipRows, tooltipTitle } from '#lib/components/map/tooltip.js';
 import { getLocale, overwriteGetLocale } from '#lib/paraglide/runtime.js';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
@@ -30,14 +32,15 @@ const cfg = (threshold?: ThresholdCfg) => ({
 	population: threshold ? { threshold } : undefined
 });
 
-/** Minimal manifest entry for tooltipFor tests (only slug + choropleth_attribute
+/** Minimal manifest entry for tooltipFor tests (only id + choropleth_attribute
  *  matter). Classification is client-side now, so the entry just flags the attribute. */
 const manifestLayer = (
-	slug: string,
+	id: string,
 	choroplethAttribute: string | null = null
 ): LayerManifestEntry => ({
-	type_slug: slug,
-	name: slug,
+	id,
+	type_slug: id,
+	name: id,
 	role: 'input',
 	theme: 'population',
 	surface: false,
@@ -55,20 +58,23 @@ const manifestLayer = (
 	tile_url_template: null
 });
 
+const raster = (more: Partial<LayerManifestEntry>): LayerManifestEntry => ({
+	...manifestLayer('heat_x'),
+	...more
+});
+
 describe('LAYER_CATALOG', () => {
-	it('covers the known layer slugs: seven of features, three satellite composites', () => {
-		expect(Object.keys(CATALOG_BY_SLUG).sort()).toEqual(
+	it('covers the layers the app names itself; the heat inputs come from the manifest', () => {
+		expect(Object.keys(CATALOG_BY_ID).sort()).toEqual(
 			[
-				'grid_cell',
+				'population',
 				'network',
 				'open_space',
 				'poi',
 				'pt_stop',
 				'region',
 				'sample_point',
-				'ndvi_year',
-				'landsat_hot_season',
-				's2_hot_season'
+				'ndvi_year'
 			].sort()
 		);
 	});
@@ -77,21 +83,32 @@ describe('LAYER_CATALOG', () => {
 		const ndvi = rasterScale('ndvi_year', 'ndvi', prefs(), [0.31, 0.32, 0.33]);
 		expect(ndvi?.breaks.map((b) => Number(b.toFixed(6)))).toEqual([0.2, 0.4, 0.6, 0.8]);
 		expect([ndvi?.min, ndvi?.max]).toEqual([0, 1]);
-		const heat = rasterScale('landsat_hot_season', 'celsius', prefs(), [20, 25, 30, 35, 40]);
+		const heat = rasterScale('heat_lst', 'celsius', prefs(), [20, 25, 30, 35, 40]);
 		expect([heat?.min, heat?.max]).toEqual([20, 40]);
 		// a band with no value has nothing to key, fixed ruler or not
-		expect(rasterScale('s2_hot_season', 'index', prefs(), [])).toBeNull();
+		expect(rasterScale('heat_ndbi', 'index', prefs(), [])).toBeNull();
 		expect(rasterScale('ndvi_year', 'ndvi', prefs(), [])).toBeNull();
 	});
 
 	it('says a value in its unit', () => {
-		expect(formatRasterValue(0.4239, 'ndvi')).toBe('0.42');
-		expect(formatRasterValue(31.46, 'celsius')).toBe('31.5 °C');
-		expect(formatRasterValue(1234.4, null)).toBe('1,234');
+		expect(formatRasterValue(0.4239, raster({ value_unit: 'ndvi' }))).toBe('0.42');
+		expect(formatRasterValue(31.46, raster({ value_unit: 'celsius' }))).toBe('31.5 °C');
+		expect(formatRasterValue(1234.4, manifestLayer('population'))).toBe('1,234');
+		// The heat index's grid inputs are levels, not counts: one city's can differ by
+		// less than a whole number.
+		const level = (value: number, unit_label: string) =>
+			formatRasterValue(value, raster({ unit_label }));
+		expect(level(5, 'rank (1 to 17)')).toBe('5');
+		expect(level(23.44, '% of people')).toBe('23.4');
+		expect(level(24.51, 'children per 100')).toBe('24.5');
+		expect(level(845.2, 'people per km²')).toBe('845');
+		// Neighbouring classes stay apart above 1,000: no "10.5k" for both.
+		expect(level(10512, 'people per km²')).toBe('10,512');
+		expect(level(10548, 'people per km²')).toBe('10,548');
 	});
 
 	it("paints Population's raster above its threshold, classed on what shows", () => {
-		const grid = manifestLayer('grid_cell', 'population_total');
+		const grid = manifestLayer('population', 'population_total');
 		const shown = rasterLayerPaint(grid, [0, 0, 5, 10, 20], prefs(), cfg());
 		expect(shown.transparentBelow).toBe(0);
 		const floored = rasterLayerPaint(
@@ -110,15 +127,32 @@ describe('LAYER_CATALOG', () => {
 	it("cards a raster's value under its name, in its unit", () => {
 		const ndvi = { ...manifestLayer('ndvi_year'), value_unit: 'ndvi' as const };
 		const card = rasterTooltip(ndvi);
-		expect(tooltipTitle(card, { v: 0.4239 })).toBe(CATALOG_BY_SLUG.ndvi_year.name);
+		expect(tooltipTitle(card, { v: 0.4239 })).toBe(CATALOG_BY_ID.ndvi_year.name);
 		expect(tooltipRows(card, { v: 0.4239 })).toEqual([{ label: 'Value', value: '0.42' }]);
-		const grid = rasterTooltip(manifestLayer('grid_cell', 'population_total'));
-		expect(tooltipRows(grid, { v: 1234.4 })).toEqual([{ label: 'Population', value: '1,234' }]);
+		const grid = rasterTooltip(manifestLayer('population', 'population_total'));
+		expect(tooltipRows(grid, { v: 1234.4 })).toEqual([{ label: 'Value', value: '1,234' }]);
 	});
 
-	it('presents grid_cell as Population while keeping the stable slug', () => {
-		expect(CATALOG_BY_SLUG.grid_cell.slug).toBe('grid_cell');
-		expect(CATALOG_BY_SLUG.grid_cell.name).toBe('Population');
+	it('names the unit once, beside the number', () => {
+		const child = {
+			...manifestLayer('heat_child_dependency', 'cdr'),
+			name: 'Child dependency',
+			unit_label: 'children per 100'
+		};
+		expect(tooltipTitle(rasterTooltip(child), { v: 24.51 })).toBe('Child dependency');
+		expect(tooltipRows(rasterTooltip(child), { v: 24.51 })).toEqual([
+			{ label: 'children per 100', value: '24.5' }
+		]);
+		// A temperature carries its unit already.
+		const lst = raster({ value_unit: 'celsius', unit_label: '°C' });
+		expect(tooltipRows(rasterTooltip(lst), { v: 31.46 })).toEqual([
+			{ label: 'Value', value: '31.5 °C' }
+		]);
+	});
+
+	it('names the population layer Population', () => {
+		expect(CATALOG_BY_ID.population.id).toBe('population');
+		expect(CATALOG_BY_ID.population.name).toBe('Population');
 	});
 
 	it('fill and circle layers have a default opacity; line layers fall back to fully opaque', () => {
@@ -136,7 +170,7 @@ describe('resolveLayerStyle', () => {
 	});
 
 	it('takes catalog size + opacity for fill/circle layers', () => {
-		expect(resolveLayerStyle('grid_cell', undefined, DEFAULT_PREFS)).toEqual({
+		expect(resolveLayerStyle('population', undefined, DEFAULT_PREFS)).toEqual({
 			color: '#6366f1',
 			size: 1,
 			opacity: 0.85 // choropleth fill is near-opaque (a low overlay opacity washes the ramp out)
@@ -164,9 +198,11 @@ describe('resolveLayerStyle', () => {
 		).toBe('#111111');
 	});
 
-	it('falls back gracefully for a slug not in the catalog', () => {
+	it('falls back gracefully for a layer not in the catalog', () => {
 		const s = resolveLayerStyle('mystery', '#020202', DEFAULT_PREFS);
 		expect(s).toEqual({ color: '#020202', size: 2, opacity: 1 });
+		// One that paints the whole city is near-opaque, as Population is.
+		expect(resolveLayerStyle('heat_lst', '#020202', DEFAULT_PREFS, true).opacity).toBe(0.85);
 	});
 });
 
@@ -176,11 +212,11 @@ describe('resolveLayerStyle', () => {
 describe('tooltip descriptors (extensibility contract)', () => {
 	it('rich layers have a tooltip; no-metadata layers are highlight-only', () => {
 		const withTooltip = LAYER_CATALOG.filter((e) => e.tooltip)
-			.map((e) => e.slug)
+			.map((e) => e.id)
 			.sort();
 		expect(withTooltip).toEqual(['open_space', 'poi', 'pt_stop', 'region'].sort());
-		for (const slug of ['grid_cell', 'network', 'sample_point']) {
-			expect(CATALOG_BY_SLUG[slug].tooltip).toBeUndefined();
+		for (const slug of ['population', 'network', 'sample_point']) {
+			expect(CATALOG_BY_ID[slug].tooltip).toBeUndefined();
 		}
 	});
 
@@ -197,11 +233,11 @@ describe('tooltip descriptors (extensibility contract)', () => {
 });
 
 // A choropleth layer's per-feature value IS its metadata, so tooltipFor derives a
-// value tooltip even though grid_cell has no STATIC catalog descriptor. This is why
+// value tooltip even though Population has no STATIC catalog descriptor. This is why
 // the population layer shows "Population: 12,345" on hover.
 describe('tooltipFor', () => {
-	it('returns the static catalog tooltip when the slug defines one', () => {
-		expect(tooltipFor(manifestLayer('region'))).toBe(CATALOG_BY_SLUG.region.tooltip);
+	it('returns the static catalog tooltip when the layer defines one', () => {
+		expect(tooltipFor(manifestLayer('region'))).toBe(CATALOG_BY_ID.region.tooltip);
 	});
 
 	it('a layer with no static tooltip is highlight-only (null)', () => {
@@ -212,14 +248,14 @@ describe('tooltipFor', () => {
 
 describe('paintLayerIds', () => {
 	it('maps each render kind to its deterministic layer ids', () => {
-		expect(paintLayerIds('grid_cell', 'fill')).toEqual(['grid_cell:fill', 'grid_cell:outline']);
+		expect(paintLayerIds('population', 'fill')).toEqual(['population:fill', 'population:outline']);
 		expect(paintLayerIds('network', 'line')).toEqual(['network:line']);
 		expect(paintLayerIds('poi', 'circle')).toEqual(['poi:circle']);
 	});
 });
 
 describe('resolveDisplayCutoff (per-layer policy → cutoff)', () => {
-	const grid = manifestLayer('grid_cell', 'population_total');
+	const grid = manifestLayer('population', 'population_total');
 
 	it('population default includes empty (0) cells', () => {
 		expect(resolveDisplayCutoff(grid, cfg())).toEqual({ min: 0 });
@@ -236,7 +272,9 @@ describe('resolveDisplayCutoff (per-layer policy → cutoff)', () => {
 	});
 
 	it('a choropleth attribute with no registered policy → null (unfiltered)', () => {
-		expect(resolveDisplayCutoff(manifestLayer('grid_cell', 'some_other_metric'), cfg())).toBeNull();
+		expect(
+			resolveDisplayCutoff(manifestLayer('population', 'some_other_metric'), cfg())
+		).toBeNull();
 	});
 
 	it('a non-choropleth layer → null', () => {
@@ -356,7 +394,7 @@ describe("map cards in the reader's language", () => {
 
 	it('reads names, titles, labels, codes, units and bands when shown, not when loaded', () => {
 		overwriteGetLocale(() => 'es');
-		const openSpace = CATALOG_BY_SLUG.open_space;
+		const openSpace = CATALOG_BY_ID.open_space;
 		expect(openSpace.name).toBe('Espacios abiertos');
 		expect(tooltipTitle(openSpace.tooltip!, {})).toBe('Espacio abierto');
 		expect(tooltipRows(openSpace.tooltip!, { pub_access: 'OA', area_ha: 1.25 })).toEqual([
@@ -365,6 +403,39 @@ describe("map cards in the reader's language", () => {
 		]);
 		expect(fmt.ha(1.25)).toMatch(/^1,3\s?ha$/);
 		expect(fmt.headwayClass(8)).toBe('Frecuente (≤20 min)');
-		expect(tooltipTitle(CATALOG_BY_SLUG.pt_stop.tooltip!, {})).toBe('Parada de transporte público');
+		expect(tooltipTitle(CATALOG_BY_ID.pt_stop.tooltip!, {})).toBe('Parada de transporte público');
+	});
+});
+
+describe('float noise in a raster scale', () => {
+	it('merges percentiles equal to about 6 significant digits, and no others', () => {
+		expect(mergeNoise([30.447429656982422, 30.44742774963379])).toEqual([
+			30.44742774963379, 30.44742774963379
+		]);
+		expect(mergeNoise([1, 1.0001, 5])).toEqual([1, 1.0001, 5]);
+	});
+
+	it('paints one class that reaches both ends of the noise', () => {
+		const grid = { ...manifestLayer('heat_vulnerable_pct', 'popv_pct'), unit_label: '% of people' };
+		const { scale } = rasterLayerPaint(
+			grid,
+			[30.44742774963379, 30.447429656982422],
+			prefs(),
+			cfg()
+		);
+		expect(scale?.colors).toHaveLength(1);
+		expect(scale?.breaks).toEqual([]);
+		// Every pixel is painted: the codes of values a hair either side of the noise,
+		// and the top code, all take the one colour.
+		const tj = { vmin: 30.44, step: 1e-6 } as RasterTileJson;
+		const stops = (classRunStops(scale!, tj) as unknown[]).slice(3);
+		const colourAt = (code: number) => {
+			let colour: unknown;
+			for (let k = 0; k < stops.length; k += 2)
+				if ((stops[k] as number) <= code) colour = stops[k + 1];
+			return colour;
+		};
+		for (const value of [30.4474, 30.44742774963379, 30.447429656982422, 30.4475])
+			expect(colourAt(codeOf(value, tj))).toBe(scale!.colors[0]);
 	});
 });

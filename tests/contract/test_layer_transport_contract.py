@@ -35,13 +35,15 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.backends import ingestion_run, open_backend, open_project
+from tests._support.feature_seed import (
+    POLY_WKB_HEX,
+    feature_write,
+    register_source,
+    register_type,
+    seed_raster_layer,
+    seed_region_and_cells,
+)
 from tests._support.grid import LATTICE, write_layer
-
-# A VALID unit-square polygon in EPSG:4326 — POLYGON((0 0,1 0,1 1,0 1,0 0)).
-# (The shared fixture constant elsewhere is a self-crossing ring that
-# ST_AsMVTGeom rejects; MVT validates rings, so this layer suite needs a
-# geometrically valid polygon.)
-_POLY_WKB_HEX = "0103000000010000000500000000000000000000000000000000000000000000000000F03F0000000000000000000000000000F03F000000000000F03F0000000000000000000000000000F03F00000000000000000000000000000000"
 
 
 @pytest.fixture
@@ -50,62 +52,10 @@ def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
         yield open_project(b).backend
 
 
-def _register_type(backend: Any, *, slug: str) -> FeatureTypeId:
-    ftype = backend.feature_type.upsert_feature_type(
-        type_slug=slug,
-        name=slug.replace("_", " ").title(),
-        geometry_family="polygon",
-    )
-    return ftype.id
-
-
-def _source(backend: Any, *, slot: str, role: str) -> DataSourceId:
-    source = backend.source_catalog.register_or_get_source(
-        slot_name=slot,
-        provider="custom",
-        storage_type="vector",
-        integration_role=role,
-        loader="region",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "Test",
-            "attribution": "Test",
-            "license": "CC0-1.0",
-            "citations": ["Test"],
-        },
-    )
-    return source.id
-
-
-def _write(
-    *,
-    ftype_id: FeatureTypeId,
-    slug: str,
-    src_id: DataSourceId,
-    ref: str,
-    run_id: Any,
-) -> FeatureWrite:
-    return FeatureWrite(
-        feature_type_id=ftype_id,
-        type_slug=slug,
-        source_id=src_id,
-        ingestion_run_id=run_id,
-        geometry_wkb_hex=_POLY_WKB_HEX,
-        source_record_ref=ref,
-        attributes_json=(
-            {"row": 0, "col": int(ref.removeprefix("cell_"))}
-            if slug == "grid_cell"
-            else {}
-        ),
-        valid_from=datetime.now(UTC),
-    )
-
-
 def _unit_square_wkb_hex(x0: float) -> str:
     """A unit square with its lower-left corner at ``(x0, 0)`` — adjacent
     squares share an edge without overlapping, which is what a real grid is
-    and what the coincident `_POLY_WKB_HEX` seeds deliberately are not."""
+    and what the coincident `POLY_WKB_HEX` seeds deliberately are not."""
     ring = [(x0, 0.0), (x0 + 1, 0.0), (x0 + 1, 1.0), (x0, 1.0), (x0, 0.0)]
     body = struct.pack("<BII", 1, 3, 1) + struct.pack("<I", len(ring))
     for px, py in ring:
@@ -134,45 +84,9 @@ def _feature_write_at(
 
 def _seed_types_only(backend: Any) -> tuple[Any, Any, Any]:
     """The FK ancestors without any features, for tests that place their own."""
-    grid_ft = _register_type(backend, slug="grid_cell")
-    grid_src = _source(backend, slot="population", role="population")
+    grid_ft = register_type(backend, slug="grid_cell")
+    grid_src = register_source(backend, slot="population", role="population")
     return grid_ft, grid_src, ingestion_run(backend)
-
-
-def _seed(backend: Any) -> None:
-    """One region feature + two grid_cell features."""
-    region_ft = _register_type(backend, slug="region")
-    grid_ft = _register_type(backend, slug="grid_cell")
-    region_src = _source(backend, slot="region", role="region")
-    grid_src = _source(backend, slot="population", role="population")
-    # A REAL ingestion run: feature.ingestion_run_id is a foreign key under a
-    # shared schema, unenforced on DuckDB only for want of cross-schema keys.
-    run = ingestion_run(backend)
-    backend.feature.bulk_insert_features(
-        [
-            _write(
-                ftype_id=region_ft,
-                slug="region",
-                src_id=region_src,
-                ref="region_1",
-                run_id=run,
-            ),
-            _write(
-                ftype_id=grid_ft,
-                slug="grid_cell",
-                src_id=grid_src,
-                ref="cell_1",
-                run_id=run,
-            ),
-            _write(
-                ftype_id=grid_ft,
-                slug="grid_cell",
-                src_id=grid_src,
-                ref="cell_2",
-                run_id=run,
-            ),
-        ]
-    )
 
 
 @pytest.mark.contract
@@ -190,7 +104,7 @@ def test_scenario_geojson_matches_the_baseline_geometries(
     pair results back to their features by ordinality rather than by luck.
     """
     backend = project_backend
-    _seed(backend)
+    seed_region_and_cells(backend)
     scenario_id = backend.scenario.create_scenario(
         project_id=backend.project_id,
         name="empty-overlay",
@@ -222,8 +136,8 @@ def test_geojson_carries_the_choropleth_value(project_backend: Any) -> None:
     """The layer's value of each cell is a property of its feature; a cell with none
     omits it, as the frontend reads a missing value as "no data", not zero."""
     backend = project_backend
-    style = LAYER_REGISTRY["grid_cell"]
-    _seed(backend)
+    style = LAYER_REGISTRY["population"]
+    seed_region_and_cells(backend)
     rows = backend.feature.list_current_features_geojson(feature_type_slug="grid_cell")
     assert choropleth_values(backend, style) is None
     first, second = (r.id for r in rows)
@@ -234,7 +148,7 @@ def test_geojson_carries_the_choropleth_value(project_backend: Any) -> None:
     features = {
         f["id"]: f["properties"]
         for f in feature_collection(
-            rows, cap=2, attribute=style.choropleth_attribute, values=values
+            rows, cap=2, values={"population_total": values}
         ).features
     }
     assert features[str(first)]["population_total"] == 1234.0
@@ -245,36 +159,21 @@ def test_geojson_carries_the_choropleth_value(project_backend: Any) -> None:
 @pytest.mark.contract
 def test_build_layers_manifest_parity(project_backend: Any, tmp_path: Path) -> None:
     backend = project_backend
-    _seed(backend)
+    seed_region_and_cells(backend)
     manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
-    by_slug = {entry.type_slug: entry for entry in manifest.layers}
-    assert set(by_slug) == {"region", "grid_cell"}
-    assert by_slug["grid_cell"].transport == "raster"
-    assert by_slug["grid_cell"].count == 2
+    by_id = {entry.id: entry for entry in manifest.layers}
+    assert set(by_id) == {"region", "population"}
+    assert by_id["population"].transport == "raster"
+    assert by_id["population"].count == 2
     # Choropleth is a registry FACT (which attribute), not a server-computed scale:
-    # grid_cell flags population_total regardless of seeded values; region is flat.
+    # population flags population_total regardless of seeded values; region is flat.
     # Classification (breaks/class-count/ramp) is owned by the frontend.
-    assert by_slug["grid_cell"].choropleth_attribute == "population_total"
-    assert by_slug["region"].choropleth_attribute is None
+    assert by_id["population"].choropleth_attribute == "population_total"
+    assert by_id["region"].choropleth_attribute is None
     # region present but does not by itself constitute "data".
     assert manifest.has_data is True
-    # z-order: region (10) before grid_cell (20).
-    assert [e.type_slug for e in manifest.layers] == ["region", "grid_cell"]
-
-
-def _seed_raster_layer(backend: Any, *, slug: str, facts: dict[str, Any]) -> None:
-    feature_type = _register_type(backend, slug=slug)
-    source = _source(backend, slot=slug, role="custom")
-    write = _write(
-        ftype_id=feature_type,
-        slug=slug,
-        src_id=source,
-        ref=slug,
-        run_id=ingestion_run(backend),
-    )
-    backend.feature.bulk_insert_features(
-        [write.model_copy(update={"attributes_json": facts})]
-    )
+    # z-order: region (10) before population (20).
+    assert [e.id for e in manifest.layers] == ["region", "population"]
 
 
 @pytest.mark.contract
@@ -282,9 +181,9 @@ def test_manifest_lists_a_raster_layer_only_when_it_has_a_file(
     project_backend: Any, tmp_path: Path
 ) -> None:
     backend = project_backend
-    _seed(backend)
+    seed_region_and_cells(backend)
     project_id = ProjectId(uuid4())
-    _seed_raster_layer(
+    seed_raster_layer(
         backend,
         slug="ndvi_year",
         facts={
@@ -297,13 +196,13 @@ def test_manifest_lists_a_raster_layer_only_when_it_has_a_file(
     linked.parent.mkdir(parents=True)
     linked.write_bytes(b"")
     # built, but its band never linked: still nothing to draw
-    _seed_raster_layer(
+    seed_raster_layer(
         backend,
         slug="s2_hot_season",
         facts={"path": "/layers/cd/s2.tif", "layer_key": "cd" * 32, "bands": ["ndbi"]},
     )
     # found no scene: a feature, and nothing to draw
-    _seed_raster_layer(
+    seed_raster_layer(
         backend,
         slug="landsat_hot_season",
         facts={"path": None, "layer_key": None, "reason": "no_scenes"},
@@ -311,9 +210,9 @@ def test_manifest_lists_a_raster_layer_only_when_it_has_a_file(
     manifest = served_manifest(
         build_layers_manifest(backend, project_id=project_id), artifact_root=tmp_path
     )
-    by_slug = {entry.type_slug: entry for entry in manifest.layers}
-    assert set(by_slug) == {"region", "grid_cell", "ndvi_year"}
-    ndvi = by_slug["ndvi_year"]
+    by_id = {entry.id: entry for entry in manifest.layers}
+    assert set(by_id) == {"region", "population", "ndvi_year"}
+    ndvi = by_id["ndvi_year"]
     assert (ndvi.transport, ndvi.render_as) == ("raster", "raster")
     assert (ndvi.theme, ndvi.surface, ndvi.value_unit) == ("green_space", True, "ndvi")
     assert ndvi.default_visible is False
@@ -323,27 +222,27 @@ def test_manifest_lists_a_raster_layer_only_when_it_has_a_file(
     )
     assert ndvi.geojson_url is None and ndvi.tile_url_template is None
     # drawn under the cells, the lines and the points
-    assert [e.type_slug for e in manifest.layers] == [
+    assert [e.id for e in manifest.layers] == [
         "region",
         "ndvi_year",
-        "grid_cell",
+        "population",
     ]
-    assert (by_slug["grid_cell"].theme, by_slug["grid_cell"].surface) == (
+    assert (by_id["population"].theme, by_id["population"].surface) == (
         "population",
         True,
     )
-    assert by_slug["region"].theme == "reference" and not by_slug["region"].surface
+    assert by_id["region"].theme == "reference" and not by_id["region"].surface
 
 
 def _seed_sample_point(backend: Any) -> None:
     """One ``sample_point`` — an ``mvt``-transport layer, so its zoom range comes
     from a tile source rather than a GeoJSON fetch."""
-    feature_type = _register_type(backend, slug="sample_point")
-    source = _source(backend, slot="sample_points", role="custom")
+    feature_type = register_type(backend, slug="sample_point")
+    source = register_source(backend, slot="sample_points", role="custom")
     run = ingestion_run(backend)
     backend.feature.bulk_insert_features(
         [
-            _write(
+            feature_write(
                 ftype_id=feature_type,
                 slug="sample_point",
                 src_id=source,
@@ -457,11 +356,11 @@ def test_grid_cell_has_no_vector_tile_url(
     from ghsci.api import layers_service
 
     backend = project_backend
-    _seed(backend)
+    seed_region_and_cells(backend)
     monkeypatch.setattr(layers_service, "GEOJSON_MAX_FEATURES", 1)
 
     manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
-    grid = {entry.type_slug: entry for entry in manifest.layers}["grid_cell"]
+    grid = {entry.id: entry for entry in manifest.layers}["population"]
     assert grid.transport == "raster"
     assert grid.geojson_url is None
     assert grid.tile_url_template is None
@@ -478,7 +377,7 @@ def test_an_archive_the_build_does_not_make_is_never_advertised(
     only for the layers the build makes; anything else would hand out a tile URL
     that 404s."""
     backend = project_backend
-    _seed(backend)
+    seed_region_and_cells(backend)
     generation = MapGeneration(
         config_hash="a" * 64, apply_run_id=uuid4(), schema_version="b" * 12
     )
@@ -503,7 +402,7 @@ def test_an_archive_the_build_does_not_make_is_never_advertised(
         generation=generation,
         tile_revisions={"grid_cell": revision},
     )
-    grid = {entry.type_slug: entry for entry in manifest.layers}["grid_cell"]
+    grid = {entry.id: entry for entry in manifest.layers}["population"]
     assert grid.pmtiles_url is None
     assert grid.tile_url_template is None
 
@@ -515,15 +414,15 @@ def test_manifest_zoom_ceiling_without_an_archive(
     """Layers served dynamically advertise the tile ROUTE's maximum, and a layer
     that is not tiled at all advertises none."""
     backend = project_backend
-    _seed(backend)
+    seed_region_and_cells(backend)
     _seed_sample_point(backend)
 
     manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
-    by_slug = {entry.type_slug: entry for entry in manifest.layers}
-    assert by_slug["sample_point"].transport == "mvt"
-    assert by_slug["sample_point"].maxzoom == MAX_TILE_ZOOM
-    assert by_slug["region"].transport == "geojson"
-    assert by_slug["region"].maxzoom is None
+    by_id = {entry.id: entry for entry in manifest.layers}
+    assert by_id["sample_point"].transport == "mvt"
+    assert by_id["sample_point"].maxzoom == MAX_TILE_ZOOM
+    assert by_id["region"].transport == "geojson"
+    assert by_id["region"].maxzoom is None
 
 
 @pytest.mark.contract
@@ -563,7 +462,7 @@ def test_manifest_states_no_ceiling_for_an_archive_missing_zoom_metadata(
 @pytest.mark.contract
 def test_read_layer_tile(project_backend: Any) -> None:
     backend = project_backend
-    _seed(backend)
+    seed_region_and_cells(backend)
     # z0/0/0 is the whole world → covers the seeded unit-square cells.
     tile = backend.feature.read_layer_tile(type_slug="grid_cell", z=0, x=0, y=0)
     assert isinstance(tile, bytes)
@@ -589,8 +488,8 @@ def test_read_layer_tile_network(project_backend: Any, tmp_path: Path) -> None:
         crs="EPSG:4326",
     ).to_parquet(edges_path, geometry_encoding="geoarrow", index=False)
 
-    ftype = _register_type(backend, slug="network")
-    src = _source(backend, slot="osm", role="osm")
+    ftype = register_type(backend, slug="network")
+    src = register_source(backend, slot="osm", role="osm")
     backend.feature.bulk_insert_features(
         [
             FeatureWrite(
@@ -598,7 +497,7 @@ def test_read_layer_tile_network(project_backend: Any, tmp_path: Path) -> None:
                 type_slug="network",
                 source_id=src,
                 ingestion_run_id=ingestion_run(project_backend),
-                geometry_wkb_hex=_POLY_WKB_HEX,
+                geometry_wkb_hex=POLY_WKB_HEX,
                 source_record_ref="network",
                 attributes_json={
                     "edges_path": str(edges_path),
@@ -623,12 +522,12 @@ def test_poi_tile_carries_category_id(project_backend: Any) -> None:
     """The map colours and filters POIs by ``category_id``, so a vector tile must
     carry it, as the GeoJSON path does (key and value are raw bytes in the MVT)."""
     backend = project_backend
-    ftype = _register_type(backend, slug="poi")
-    source = _source(backend, slot="poi", role="custom")
+    ftype = register_type(backend, slug="poi")
+    source = register_source(backend, slot="poi", role="custom")
     run = ingestion_run(backend)
     backend.feature.bulk_insert_features(
         [
-            _write(
+            feature_write(
                 ftype_id=ftype, slug="poi", src_id=source, ref="p1", run_id=run
             ).model_copy(update={"attributes_json": {"category_id": "bar_zzz"}})
         ]
@@ -637,6 +536,6 @@ def test_poi_tile_carries_category_id(project_backend: Any) -> None:
     assert tile is not None
     assert b"category_id" in tile and b"bar_zzz" in tile
     # Other layers keep id + name only.
-    _seed(backend)
+    seed_region_and_cells(backend)
     plain = backend.feature.read_layer_tile(type_slug="grid_cell", z=0, x=0, y=0)
     assert plain is not None and b"category_id" not in plain

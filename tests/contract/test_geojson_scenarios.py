@@ -12,10 +12,10 @@ from ghsci.storage.ids import ConfigSnapshotId, FeatureId, ScenarioDeltaId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.scenario import ScenarioDelta
 from ghsci.storage.scenario_overlay import grid_values
+from tests._support.feature_seed import register_type
 from tests._support.grid import write_grid, write_layer
 from tests.contract.test_layer_transport_contract import (
     _feature_write_at,
-    _register_type,
     _seed_types_only,
     project_backend,
 )
@@ -54,8 +54,8 @@ def test_scenario_filters_before_limit(project_backend: Any, limit: int | None) 
 def test_scenario_projected_geojson(project_backend: Any) -> None:
     b = project_backend
     _, src, run = _seed_types_only(b)
-    network = _register_type(b, slug="network")
-    point = _register_type(b, slug="sample_point")
+    network = register_type(b, slug="network")
+    point = register_type(b, slug="sample_point")
     wgs84 = shapely.Point(-15.4, 28)
     projected = reproject(wgs84, src_crs="EPSG:4326", dst_crs="EPSG:32628")
     for ft, slug, geom, attrs in (

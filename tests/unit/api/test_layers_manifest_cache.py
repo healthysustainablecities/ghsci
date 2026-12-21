@@ -189,7 +189,7 @@ def test_cache_miss_names_the_first_check_that_fails(
         version=generation.version,
         has_data=True,
         layers=[],
-        raster_keys={"grid_cell": "k"},
+        raster_keys={"population": "k"},
     ).model_dump(mode="json")
     miss = manifest_cache_miss
 

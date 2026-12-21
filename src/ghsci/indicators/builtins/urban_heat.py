@@ -1,8 +1,9 @@
 """The urban heat vulnerability index, GUHVI (ADR 0019), as ``UrbanHeatLoader``
-computes it by legacy's method (branch ``earth-engine``): its ten inputs on each grid
-cell, the three sub-indices, the index and its class, each published as the loader
-wrote it. Only the share of people in the most vulnerable class and the share with an
-index are computed here.
+computes it by legacy's method (branch ``earth-engine``): the three sub-indices, the
+index and its class, each published as the loader wrote it, and land surface
+temperature, a step towards its population-weighted form. The other nine inputs are
+data, shown as map layers. Only the share of people in the most vulnerable class and
+the share with an index are computed here.
 
 The loader does the scoring; this module reads its grid layers only, and imports nothing
 of the loaders but ``_heat_keys`` (the indicators' code hash follows their imports).
@@ -32,146 +33,32 @@ _MOST_VULNERABLE_CLASS = 5
 
 @dataclass(frozen=True)
 class HeatInput:
-    """One input of the index and its published form."""
+    """One input of the index, read on each grid cell as the step its
+    population-weighted form is made from. Data, not an indicator (``IndicatorSpec``):
+    never listed, and kept only for the run that reads it; its per-cell values are a
+    map layer."""
 
     key: str
     """The ``UrbanHeatLoader`` grid layer."""
     slug: str
     name: str
     unit: str
-    publication: MetricLabel
+    publication: None = None
+    default_display: Literal["shown"] = "shown"
+    result_storage: Literal["intermediate"] = "intermediate"
     valid_min: float | None = None
     valid_max: float | None = None
-    default_display: Literal["shown", "hidden"] = "hidden"
-    """An input of the index, not a result: off the Analysis list unless a project
-    shows it. Land surface temperature, the one a reader asks for, is shown."""
 
 
+#: Land surface temperature, the one input whose population-weighted form is an
+#: indicator: people's exposure to the hazard (as SDG 11.6.2 weights air quality).
+#: The other nine are map layers only.
 HEAT_INPUTS = (
     HeatInput(
         key=INPUT_COLUMNS["lst"][0],
         slug="urban_heat_land_surface_temp_c",
         name="Grid cell land surface temperature",
         unit="celsius",
-        default_display="shown",
-        publication=MetricLabel(
-            label="Land surface temperature",
-            summary="How hot the ground gets in the hottest four months.",
-            unit_label="°C",
-        ),
-    ),
-    HeatInput(
-        key=INPUT_COLUMNS["lsa"][0],
-        slug="urban_heat_land_surface_albedo",
-        name="Grid cell land surface albedo",
-        unit="fraction",
-        publication=MetricLabel(
-            label="Surface reflectivity",
-            summary="How much sunlight the ground reflects.",
-            unit_label="albedo (0 to 1)",
-        ),
-    ),
-    HeatInput(
-        key=INPUT_COLUMNS["ndvi"][0],
-        slug="urban_heat_ndvi",
-        name="Grid cell hot-season NDVI",
-        unit="index",
-        publication=MetricLabel(
-            label="Hot-season vegetation",
-            summary="How green the land is in the hottest four months.",
-            unit_label="NDVI (-1 to 1)",
-        ),
-        valid_min=-1.0,
-        valid_max=1.0,
-    ),
-    HeatInput(
-        key=INPUT_COLUMNS["ndbi"][0],
-        slug="urban_heat_ndbi",
-        name="Grid cell hot-season NDBI",
-        unit="index",
-        publication=MetricLabel(
-            label="Built-up surface",
-            summary="How built-up the land looks from above.",
-            unit_label="NDBI (-1 to 1)",
-        ),
-        valid_min=-1.0,
-        valid_max=1.0,
-    ),
-    HeatInput(
-        key=INPUT_COLUMNS["lcz"][0],
-        slug="urban_heat_local_climate_zone_ordered",
-        name="Grid cell local climate zone rank",
-        unit="index",
-        publication=MetricLabel(
-            label="Heat-keeping urban form",
-            summary="How much heat the local climate zone keeps.",
-            unit_label="rank (1 to 17)",
-        ),
-        valid_min=1.0,
-        valid_max=17.0,
-    ),
-    HeatInput(
-        key=INPUT_COLUMNS["popd"][0],
-        slug="urban_heat_population_density_per_sqkm",
-        name="Grid cell population density at the heat scale",
-        unit="people_per_km2",
-        publication=MetricLabel(
-            label="Population density around each square",
-            summary="How many people live in and around an area.",
-            unit_label="people per km²",
-        ),
-        valid_min=0.0,
-    ),
-    HeatInput(
-        key=INPUT_COLUMNS["popv"][0],
-        slug="urban_heat_vulnerable_pop_pct",
-        name="Grid cell share of people under 5 or 65 and over",
-        unit="percent_0_100",
-        publication=MetricLabel(
-            label="Young children and older people",
-            summary="People under 5 or aged 65 and over.",
-            unit_label="% of people",
-        ),
-        valid_min=0.0,
-        valid_max=100.0,
-    ),
-    HeatInput(
-        key=INPUT_COLUMNS["cdr"][0],
-        slug="urban_heat_child_dependency_ratio",
-        name="Grid cell child dependency ratio",
-        unit="percent",
-        publication=MetricLabel(
-            label="Child dependency",
-            summary="Children under 15 for every 100 people of working age.",
-            unit_label="children per 100",
-        ),
-        valid_min=0.0,
-    ),
-    HeatInput(
-        key=INPUT_COLUMNS["shdi"][0],
-        slug="urban_heat_subnational_hdi",
-        name="Grid cell subnational human development deprivation",
-        unit="score_0_100",
-        publication=MetricLabel(
-            label="Low human development",
-            summary="How far the area falls short on health, schooling and income.",
-            unit_label="deprivation (0 to 100)",
-        ),
-        valid_min=0.0,
-        valid_max=100.0,
-    ),
-    HeatInput(
-        key=INPUT_COLUMNS["imr"][0],
-        slug="urban_heat_infant_mortality_rate",
-        name="Grid cell infant mortality deprivation",
-        unit="score_0_100",
-        publication=MetricLabel(
-            label="High infant mortality",
-            summary="How high infant mortality is in the area.",
-            unit_label="deprivation (0 to 100)",
-        ),
-        valid_min=0.0,
-        valid_max=100.0,
     ),
 )
 
@@ -189,6 +76,7 @@ class HeatIndex:
     valid_min: float = 0.0
     valid_max: float = 100.0
     default_display: Literal["shown", "hidden"] = "shown"
+    result_storage: Literal["persisted"] = "persisted"
 
 
 HEAT_SUB_INDICES = (
@@ -276,6 +164,7 @@ def _build(spec: HeatInput | HeatIndex) -> tuple[dict[str, Any], KernelBody]:
     return dict(
         publication=spec.publication,
         default_display=spec.default_display,
+        result_storage=spec.result_storage,
         slug=spec.slug,
         name=spec.name,
         description=(

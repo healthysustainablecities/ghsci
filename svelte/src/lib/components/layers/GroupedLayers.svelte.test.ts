@@ -17,6 +17,7 @@ type VisibleLayer = LayerManifestEntry & {
 
 function layer(partial: Partial<VisibleLayer>): VisibleLayer {
 	return {
+		id: 'population',
 		type_slug: 'grid_cell',
 		name: 'Population',
 		role: 'input',
@@ -48,7 +49,7 @@ const show = (screen: Awaited<ReturnType<typeof render>>, name: string) =>
 
 // The row is [tick] [legend symbol] [name] [count] [⋯]. Styling lives in the ⋯
 // popover, so a graduated layer and a flat one have the same shape.
-test('renders the grid_cell layer as Population without a row subtitle', async () => {
+test('renders the population layer without a row subtitle', async () => {
 	const layers = $state([layer({ name: 'Grid cells' })]);
 	const screen = await render(GroupedLayers, { layers });
 
@@ -73,6 +74,7 @@ test('a graduated layer offers the palette, not a single colour', async () => {
 test('a flat layer exposes colour and size behind the styling menu', async () => {
 	const layers = $state([
 		layer({
+			id: 'open_space',
 			type_slug: 'open_space',
 			name: 'Open spaces',
 			count: 796,
@@ -94,6 +96,7 @@ test('a flat layer exposes colour and size behind the styling menu', async () =>
 
 const streets = (more: Partial<VisibleLayer> = {}) =>
 	layer({
+		id: 'network',
 		type_slug: 'network',
 		name: 'Street network',
 		theme: 'streets',
@@ -106,6 +109,7 @@ const streets = (more: Partial<VisibleLayer> = {}) =>
 	});
 const ndvi = (more: Partial<VisibleLayer> = {}) =>
 	layer({
+		id: 'ndvi_year',
 		type_slug: 'ndvi_year',
 		name: 'NDVI, year',
 		theme: 'green_space',
@@ -144,7 +148,13 @@ test('the list holds real controls: no listbox, each layer a checkbox', async ()
 
 test('layers are grouped by theme, the reference group last', async () => {
 	const layers = $state([
-		layer({ type_slug: 'region', name: 'Region', theme: 'reference', surface: false }),
+		layer({
+			id: 'region',
+			type_slug: 'region',
+			name: 'Region',
+			theme: 'reference',
+			surface: false
+		}),
 		ndvi(),
 		streets(),
 		layer({})
@@ -171,21 +181,21 @@ test('the surface switched on last covers the other, and says so', async () => {
 
 	await screen.getByText('NDVI, year').click();
 	await expect
-		.element(screen.getByTestId('layer-cover-grid_cell'))
+		.element(screen.getByTestId('layer-cover-population'))
 		.toHaveTextContent('Covered by NDVI, year');
 	expect(layers[0].visible).toBe(true); // nothing switched off by itself
 	expect(screen.getByTestId('layer-cover-ndvi_year').query()).toBeNull();
 	expect(screen.getByTestId('layer-cover-network').query()).toBeNull();
 
 	await show(screen, 'NDVI, year').click();
-	await expect.element(screen.getByTestId('layer-cover-grid_cell')).not.toBeInTheDocument();
+	await expect.element(screen.getByTestId('layer-cover-population')).not.toBeInTheDocument();
 });
 
 test('a surface under a result on the map says the result covers it', async () => {
 	const layers = $state([layer({}), streets()]);
 	const screen = await render(GroupedLayers, { layers, surfaceAbove: 'Walkability' });
 	await expect
-		.element(screen.getByTestId('layer-cover-grid_cell'))
+		.element(screen.getByTestId('layer-cover-population'))
 		.toHaveTextContent('Covered by Walkability');
 	expect(screen.getByTestId('layer-cover-network').query()).toBeNull();
 });
@@ -194,13 +204,14 @@ test('a raster layer whose file is not written yet says it is not on the map yet
 	const layers = $state([layer({ transport: 'raster', raster_url: null })]);
 	const screen = await render(GroupedLayers, { layers });
 	await expect
-		.element(screen.getByTestId('layer-not-yet-grid_cell').getByText(/^Not on the map yet/))
+		.element(screen.getByTestId('layer-not-yet-population').getByText(/^Not on the map yet/))
 		.toBeVisible();
 });
 
 test('a visible POI layer lists its categories; unticking one hides it, the layer stays', async () => {
 	const layers = $state([
 		layer({
+			id: 'poi',
 			type_slug: 'poi',
 			name: 'Points of interest',
 			theme: 'destinations',
@@ -232,4 +243,30 @@ test('clicking the legend does not hide the layer', async () => {
 	const legend = screen.getByTestId('map-layer');
 	(legend.element() as HTMLElement).click(); // the stub is empty, so a pointer click has no target
 	expect(layers[0].visible).toBe(true);
+});
+
+test('two bands of one composite are two rows, named by the manifest', async () => {
+	const band = (id: string, name: string, z_index: number) =>
+		layer({
+			id,
+			type_slug: 'landsat_hot_season',
+			name,
+			theme: 'urban_heat',
+			transport: 'raster',
+			z_index,
+			choropleth_attribute: null,
+			raster_url: `/${id}.json`,
+			visible: false
+		});
+	const layers = $state([
+		band('heat_lst', 'Land surface temperature', 0),
+		band('heat_albedo', 'Surface reflectivity', 1)
+	]);
+	const screen = await render(GroupedLayers, { layers });
+	await show(screen, 'Surface reflectivity').click();
+	await show(screen, 'Land surface temperature').click();
+	await expect
+		.element(screen.getByTestId('layer-cover-heat_albedo'))
+		.toHaveTextContent('Covered by Land surface temperature');
+	expect(screen.getByTestId('layer-cover-heat_lst').query()).toBeNull();
 });

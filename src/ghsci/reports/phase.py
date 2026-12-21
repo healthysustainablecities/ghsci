@@ -263,6 +263,7 @@ class ReportPhase:
         from ghsci.reports.about import about_figures, heat_run_method
         from ghsci.reports.build import (
             build_context,
+            grid_layers_drawn,
             large_green_spaces,
             report_slugs,
             reports_by_areas,
@@ -270,6 +271,7 @@ class ReportPhase:
             results_methodology,
         )
         from ghsci.spatial.snapshots import (
+            OBSERVATIONS_NAME,
             RESULTS_NAME,
             materialize_generation_snapshots,
             result_name,
@@ -291,17 +293,23 @@ class ReportPhase:
             )
         snapshot = open_generation_snapshot(self._artifact_root, self._generation)
         mode = self._project.street_network.profile
-        left_out = snapshot.manifest["files"][RESULTS_NAME].get("missing_layers", [])
+        files = snapshot.manifest["files"]
+        left_out = files[RESULTS_NAME].get("missing_layers", [])
         missing = [
             slug
             for slug in sorted(report_slugs(by_areas=reports_by_areas(self._project)))
             if result_name(slug, mode) in left_out
         ]
-        if missing:
+        layers_left_out = files[OBSERVATIONS_NAME].get("missing_layers", [])
+        # by areas too, as for the results: without area values it draws the grid maps
+        missing_layers = [
+            key for key in grid_layers_drawn(snapshot, mode) if key in layers_left_out
+        ]
+        if missing or missing_layers:
             raise GridLayerUnavailable(
-                "the report needs results that cannot be read: "
-                f"{', '.join(missing)}. Run the analysis again",
-                context={"indicator_slugs": missing},
+                "the report needs values that cannot be read: "
+                f"{', '.join([*missing, *missing_layers])}. Run the analysis again",
+                context={"indicator_slugs": missing, "attribute_keys": missing_layers},
             )
         sets = self._project_backend.indicator_result
         # what only a report by areas reads: a grid report's inputs stay as they are

@@ -37,10 +37,10 @@ def roles(tmp_path: Path):
 
 
 def seed_owned(owner, user):
-    from tests.contract.test_layer_transport_contract import _seed
+    from tests._support.feature_seed import seed_region_and_cells
 
     project = open_project(owner)
-    _seed(project.backend)
+    seed_region_and_cells(project.backend)
     with owner._connections.connection() as conn:
         conn.execute(
             "UPDATE projects SET owner_id=%s WHERE id=%s", (user, project.project_id)

@@ -7034,7 +7034,7 @@
           "layers"
         ],
         "summary": "Export Layer",
-        "description": "Download one input layer whole, as GeoJSON: every current feature, with the\nattribute the map colours it by (population on the grid). The ``/geojson``\nfeed above is capped for drawing; this is the file a user takes away, so it\ncarries the data's credits (``catalog.attribution``) in a top-level\n``attribution`` member. A top-level ``missing_layers`` names that attribute when\nthe project has no values of it to export.\n\n- 404 ``not_found`` for an unknown layer or project.\n- 409 ``pipeline_running`` while a run holds the project DB.",
+        "description": "Download one feature type whole, as GeoJSON: every current feature. Each grid\nsquare has its population (``population_total``) and the inputs of the heat\nvulnerability index the project has stored; a square with no value of one omits\nit. The ``/geojson`` feed above is capped for drawing; this is the file a user\ntakes away, so it carries the data's credits (``catalog.attribution``) in a\ntop-level ``attribution`` member. A top-level ``missing_layers`` names the values\nthe project has stored but that could not be read; one it never stored is not\nnamed.\n\n- 404 ``not_found`` for an unknown feature type or project.\n- 409 ``pipeline_running`` while a run holds the project DB.",
         "operationId": "export_layer",
         "security": [
           {
@@ -7581,6 +7581,24 @@
               "format": "uuid",
               "title": "Project Id"
             }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language.",
+              "title": "Lang"
+            },
+            "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language."
           }
         ],
         "responses": {
@@ -12764,6 +12782,10 @@
       },
       "LayerManifestEntry": {
         "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
           "type_slug": {
             "type": "string",
             "title": "Type Slug"
@@ -12922,6 +12944,17 @@
             ],
             "title": "Value Unit"
           },
+          "unit_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Label"
+          },
           "categories": {
             "anyOf": [
               {
@@ -12940,6 +12973,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "id",
           "type_slug",
           "name",
           "theme",

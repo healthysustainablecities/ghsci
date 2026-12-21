@@ -269,7 +269,7 @@ export function reasonText(code: string): string {
 type AffectedNode = components['schemas']['AffectedNode'];
 
 /** A data-preparation step by what it makes: the map layer's own name, so this
- *  line and the layer list agree; the three that draw no layer by their subject. */
+ *  line and the layer list agree; one that draws no layer, or several, by its subject. */
 const LOADER_NOUNS: Record<string, () => string> = {
 	region: m.map_layer_region,
 	network: m.map_layer_network,

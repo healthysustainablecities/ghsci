@@ -1,5 +1,9 @@
 """Presentation + transport metadata for Explore map layers, keyed by
-``type_slug``.
+layer id.
+
+One ``feature_type`` can back several layers (the grid's attributes, a composite's
+bands), so each entry names its own: data URLs and counts go by feature type,
+identity (raster key, name, UI state) by layer id.
 
 This is UI/presentation metadata, deliberately NOT in the canonical data model
 (``feature_type`` carries the structural ``geometry_family``) and NOT in the
@@ -13,9 +17,9 @@ Transport is resolved per layer at manifest time:
   ``GEOJSON_MAX_FEATURES`` is promoted to ``mvt`` (logged),
 - ``mvt`` / ``raster`` hints are always honored.
 
-The ``raster`` transport is Population (the grid's ``population_total``) and the
-three satellite composites (ADR 0022): the manifest gives the TileJSON of one value
-raster and the frontend colours it (ADR 0027).
+The ``raster`` transport is the grid's attributes (Population and the heat index's
+inputs) and the bands of the three satellite composites (ADR 0022): the manifest gives
+the TileJSON of one value raster and the frontend colours it (ADR 0027).
 """
 
 from __future__ import annotations
@@ -23,6 +27,9 @@ from __future__ import annotations
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
+
+from ghsci.loaders.builtins._heat_keys import INPUT_COLUMNS
+from ghsci.storage.interfaces.feature import BlockRule, block_rule
 
 TransportHint = Literal["geojson", "mvt", "raster"]
 RenderAs = Literal["fill", "line", "circle", "raster"]
@@ -50,13 +57,19 @@ LayerTheme = Literal[
 #: number of decimals from it.
 ValueUnit = Literal["ndvi", "celsius", "index"]
 
+GRID = "grid_cell"
+#: The grid layer of the people in each cell.
+POPULATION = "population_total"
+
 
 class LayerStyle(BaseModel):
-    """Static presentation + transport metadata for one ``type_slug``."""
+    """Static presentation + transport metadata for one layer."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: str
+    feature_type: str
+    """The ``type_slug`` of the features the layer draws; several may share one."""
     role: LayerRole = "input"
     """What the layer IS to the user, so one panel can group by role instead of
     splitting inputs and outputs across separate pages: ``input`` = ingested data
@@ -85,6 +98,9 @@ class LayerStyle(BaseModel):
     """For a ``raster`` layer: the band of the layer's file that is drawn, by the
     name the layer's feature lists it under (``bands``)."""
     value_unit: ValueUnit | None = None
+    unit_label: str | None = None
+    """What the values are, as the legend shows it; ``value_unit`` only formats the
+    numbers."""
 
 
 # Paint order via ``z_index``: polygons low, points/lines high so dense point
@@ -92,6 +108,7 @@ class LayerStyle(BaseModel):
 LAYER_REGISTRY: dict[str, LayerStyle] = {
     "region": LayerStyle(
         name="Region",
+        feature_type="region",
         theme="reference",
         role="reference",
         render_as="line",
@@ -103,8 +120,9 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
     # Every available layer is visible at the initial camera zoom. Visibility is
     # predictable and independent of zoom; users may still toggle layers in the
     # Explore panel.
-    "grid_cell": LayerStyle(
+    "population": LayerStyle(
         name="Population",
+        feature_type=GRID,
         theme="population",
         surface=True,
         render_as="fill",
@@ -115,10 +133,12 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         default_visible=True,
         # The people of each grid cell are the grid layer ``population_total``; render
         # the cells as a population choropleth.
-        choropleth_attribute="population_total",
+        choropleth_attribute=POPULATION,
+        unit_label="people",
     ),
     "open_space": LayerStyle(
         name="Open spaces",
+        feature_type="open_space",
         theme="green_space",
         render_as="fill",
         color="#22c55e",
@@ -128,6 +148,7 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
     ),
     "pt_stop": LayerStyle(
         name="Transit stops",
+        feature_type="pt_stop",
         theme="destinations",
         render_as="circle",
         color="#f59e0b",
@@ -138,6 +159,7 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
     ),
     "poi": LayerStyle(
         name="Points of interest",
+        feature_type="poi",
         theme="destinations",
         render_as="circle",
         color="#e15759",
@@ -153,6 +175,7 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
     # DuckDB MVT path's network branch. baseline-only (a single on-disk artifact).
     "network": LayerStyle(
         name="Street network",
+        feature_type="network",
         theme="streets",
         render_as="line",
         color="#737373",
@@ -165,6 +188,7 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
     # vector tiles; rendered as raw circles.
     "sample_point": LayerStyle(
         name="Sample points",
+        feature_type="sample_point",
         theme="streets",
         render_as="circle",
         color="#b07aa1",
@@ -176,6 +200,7 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
     # off when the map first opens: each paints the whole city, as Population does.
     "ndvi_year": LayerStyle(
         name="NDVI, year",
+        feature_type="ndvi_year",
         theme="green_space",
         surface=True,
         render_as="raster",
@@ -186,38 +211,170 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         raster_band="ndvi",
         value_unit="ndvi",
     ),
-    "landsat_hot_season": LayerStyle(
-        name="Surface temperature, hot season",
+    # The ten inputs of the heat vulnerability index: four composite bands at their own
+    # resolution, then six grid layers. All cover the whole city and are off at first,
+    # under every other layer; the panel lists them in this order.
+    "heat_lst": LayerStyle(
+        name="Land surface temperature",
+        feature_type="landsat_hot_season",
         theme="urban_heat",
         surface=True,
         render_as="raster",
         color="#dc2626",
-        z_index=13,
+        z_index=0,
         transport_hint="raster",
         scenario_aware=False,
         raster_band="lst",
         value_unit="celsius",
+        unit_label="°C",
     ),
-    "s2_hot_season": LayerStyle(
-        name="Built-up, hot season",
+    "heat_albedo": LayerStyle(
+        name="Surface reflectivity",
+        feature_type="landsat_hot_season",
+        theme="urban_heat",
+        surface=True,
+        render_as="raster",
+        color="#eab308",
+        z_index=1,
+        transport_hint="raster",
+        scenario_aware=False,
+        raster_band="albedo",
+        value_unit="index",
+        unit_label="albedo (0 to 1)",
+    ),
+    "heat_ndvi": LayerStyle(
+        name="Hot-season vegetation",
+        feature_type="s2_hot_season",
+        theme="urban_heat",
+        surface=True,
+        render_as="raster",
+        color="#65a30d",
+        z_index=2,
+        transport_hint="raster",
+        scenario_aware=False,
+        raster_band="ndvi",
+        value_unit="ndvi",
+        unit_label="NDVI (-1 to 1)",
+    ),
+    "heat_ndbi": LayerStyle(
+        name="Built-up surface",
+        feature_type="s2_hot_season",
         theme="urban_heat",
         surface=True,
         render_as="raster",
         color="#78716c",
-        z_index=14,
+        z_index=3,
         transport_hint="raster",
         scenario_aware=False,
         raster_band="ndbi",
         value_unit="index",
+        unit_label="NDBI (-1 to 1)",
+    ),
+    "heat_lcz_rank": LayerStyle(
+        name="Heat-keeping urban form",
+        feature_type=GRID,
+        theme="urban_heat",
+        surface=True,
+        render_as="fill",
+        color="#c2410c",
+        z_index=4,
+        transport_hint="raster",
+        scenario_aware=False,
+        choropleth_attribute=INPUT_COLUMNS["lcz"][0],
+        unit_label="rank (1 to 17)",
+    ),
+    "heat_pop_density": LayerStyle(
+        name="Population density around each square",
+        feature_type=GRID,
+        theme="urban_heat",
+        surface=True,
+        render_as="fill",
+        color="#4f46e5",
+        z_index=5,
+        transport_hint="raster",
+        scenario_aware=False,
+        choropleth_attribute=INPUT_COLUMNS["popd"][0],
+        unit_label="people per km²",
+    ),
+    "heat_vulnerable_pct": LayerStyle(
+        name="Young children and older people",
+        feature_type=GRID,
+        theme="urban_heat",
+        surface=True,
+        render_as="fill",
+        color="#db2777",
+        z_index=6,
+        transport_hint="raster",
+        scenario_aware=False,
+        choropleth_attribute=INPUT_COLUMNS["popv"][0],
+        unit_label="% of people",
+    ),
+    "heat_child_dependency": LayerStyle(
+        name="Child dependency",
+        feature_type=GRID,
+        theme="urban_heat",
+        surface=True,
+        render_as="fill",
+        color="#0891b2",
+        z_index=7,
+        transport_hint="raster",
+        scenario_aware=False,
+        choropleth_attribute=INPUT_COLUMNS["cdr"][0],
+        unit_label="children per 100",
+    ),
+    "heat_hdi_deprivation": LayerStyle(
+        name="Low human development",
+        feature_type=GRID,
+        theme="urban_heat",
+        surface=True,
+        render_as="fill",
+        color="#7c3aed",
+        z_index=8,
+        transport_hint="raster",
+        scenario_aware=False,
+        choropleth_attribute=INPUT_COLUMNS["shdi"][0],
+        unit_label="deprivation (0 to 100)",
+    ),
+    "heat_infant_mortality": LayerStyle(
+        name="High infant mortality",
+        feature_type=GRID,
+        theme="urban_heat",
+        surface=True,
+        render_as="fill",
+        color="#9f1239",
+        z_index=9,
+        transport_hint="raster",
+        scenario_aware=False,
+        choropleth_attribute=INPUT_COLUMNS["imr"][0],
+        unit_label="deprivation (0 to 100)",
     ),
 }
 
 
-#: Feature attributes a layer's vector tiles carry besides ``id`` and ``name``: what
-#: the map paints or filters on. The POIs are coloured and filtered by category.
+def grid_attribute_layers() -> list[tuple[str, LayerStyle]]:
+    """``(layer id, style)`` of every layer that shows an attribute of the grid."""
+    return [
+        (layer_id, style)
+        for layer_id, style in LAYER_REGISTRY.items()
+        if style.feature_type == GRID and style.choropleth_attribute is not None
+    ]
+
+
+def layer_rule(style: LayerStyle) -> BlockRule:
+    """The overview rule (``block_rule``) of a grid-attribute layer: Population is a
+    count, the heat inputs are per-cell levels."""
+    return block_rule(
+        "count" if style.choropleth_attribute == POPULATION else None, None
+    )
+
+
+#: Attributes a feature type's vector tiles carry besides ``id`` and ``name``: what the
+#: map paints or filters on. The POIs are coloured and filtered by category.
 TILE_ATTRIBUTES: dict[str, tuple[str, ...]] = {"poi": ("category_id",)}
 
 __all__ = [
+    "GRID",
+    "POPULATION",
     "TILE_ATTRIBUTES",
     "GEOJSON_MAX_FEATURES",
     "MAX_TILE_ZOOM",
@@ -227,4 +384,6 @@ __all__ = [
     "RenderAs",
     "TransportHint",
     "ValueUnit",
+    "grid_attribute_layers",
+    "layer_rule",
 ]

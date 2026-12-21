@@ -33,6 +33,7 @@ from ghsci.api.layers_service import (
     served_manifest,
 )
 from ghsci.api.map_generation import resolve_current_map_generation
+from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
 from ghsci.orchestration.rasters import grid_raster_keys, published_composites
 from ghsci.settings import ProjectConfig
 from ghsci.spatial.pmtiles import published_archives
@@ -343,11 +344,18 @@ def build_workspace_manifest(
         project_backend_factory=project_backend_factory,
     )
 
+    # A compute intermediate succeeds too, but has no values to serve.
+    intermediates = ephemeral_slugs_to_grain()
+
     # ``computed`` is backed exclusively by the atomically published generation.
     # During replacement it therefore remains one coherent prior snapshot while
     # artifact status communicates ``updating``; failure never masquerades as
     # absence and never exposes the private partial build.
-    computed = [item for item in indicators.items if item.computed]
+    computed = [
+        item
+        for item in indicators.items
+        if item.computed and item.slug not in intermediates
+    ]
     raster_keys = _grid_raster_keys(
         computed, indicators.network_mode, project_backend_factory
     )

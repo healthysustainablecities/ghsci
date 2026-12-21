@@ -29,6 +29,7 @@ from ghsci.i18n.languages import ui_languages
 from ghsci.indicators._metric_labels import BASIS_NOTES
 from ghsci.settings.deployment import DeploymentConfig, I18nSettings
 from ghsci.settings.project_config import ProjectConfig
+from ghsci.spatial.layer_registry import LAYER_REGISTRY
 
 pytestmark = pytest.mark.unit
 
@@ -265,6 +266,7 @@ def test_packaged_poi_categories_follow_the_reader_an_operator_s_keep_theirs(
     _translating(monkeypatch, es={"poi_category.restaurant": "Restaurante"})
     layers = [
         {
+            "id": "poi",
             "type_slug": "poi",
             "name": "Points of interest",
             "categories": [
@@ -285,6 +287,39 @@ def test_packaged_poi_categories_follow_the_reader_an_operator_s_keep_theirs(
     ]
     assert "poi_category.restaurant" in vocabulary.english()
     assert vocabulary.localized_layer_names(layers, BASE_LOCALE) is layers
+
+
+def test_vocabulary_covers_every_layer_id() -> None:
+    keys = {f"layer.{layer_id}" for layer_id in LAYER_REGISTRY} | {
+        f"layer.{layer_id}.unit_label"
+        for layer_id, style in LAYER_REGISTRY.items()
+        if style.unit_label is not None
+    }
+    for words in (vocabulary.english(), _load(APP_CATALOGUES / "es.json")):
+        assert {key for key in words if key.startswith("layer.")} == keys
+
+
+def test_a_layer_s_name_and_unit_follow_the_reader() -> None:
+    ids = ("heat_lst", "heat_albedo", "heat_pop_density", "ndvi_year")
+    layers = [
+        {
+            "id": layer_id,
+            "type_slug": LAYER_REGISTRY[layer_id].feature_type,
+            "name": LAYER_REGISTRY[layer_id].name,
+            "unit_label": LAYER_REGISTRY[layer_id].unit_label,
+        }
+        for layer_id in ids
+    ]
+
+    spanish = vocabulary.localized_layer_names(layers, "es")
+
+    # The first two share a feature type; the last has no unit.
+    assert [(layer["name"], layer["unit_label"]) for layer in spanish] == [
+        ("Temperatura de la superficie", "°C"),
+        ("Reflectividad de la superficie", "albedo (0 a 1)"),
+        ("Densidad de población en torno a cada cuadrado", "personas por km²"),
+        ("NDVI, anual", None),
+    ]
 
 
 @pytest.mark.parametrize("tag", [BASE_LOCALE, "es"])

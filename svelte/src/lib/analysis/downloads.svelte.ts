@@ -15,6 +15,7 @@ export function createDownloads(workspace: AnalysisWorkspace) {
 	const metricKeys = new SvelteSet<string>(
 		workspace.selectedFamilyKey ? [workspace.selectedFamilyKey] : []
 	);
+	// By feature type: one file holds every layer drawn from it.
 	const layerSlugs = new SvelteSet<string>();
 	// Why a legacy table was refused (409: run the analysis again), per table.
 	const legacyErrors = new SvelteMap<string, string>();
@@ -27,8 +28,9 @@ export function createDownloads(workspace: AnalysisWorkspace) {
 					`/api/v1/projects/${workspace.projectId}/indicator-results/${metric.paint.item.result_set_id}/export?format=${format}`
 			),
 		...workspace.layers
-			.filter((layer) => layerSlugs.has(layer.type_slug))
-			.map((layer) => `/api/v1/projects/${workspace.projectId}/layers/${layer.type_slug}/export`)
+			.map((layer) => layer.type_slug)
+			.filter((slug, i, all) => layerSlugs.has(slug) && all.indexOf(slug) === i)
+			.map((slug) => `/api/v1/projects/${workspace.projectId}/layers/${slug}/export`)
 	]);
 
 	// What the report section says, and offers, when the PDFs are not current.

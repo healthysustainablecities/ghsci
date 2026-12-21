@@ -11,7 +11,7 @@
 	//     <GeoJSONSource id="stops" data={…} promoteId="id">
 	//       <CircleLayer id="stops:circle" paint={circlePaint(…)} />
 	//     </GeoJSONSource>
-	//     <MapHover layers={new Map([['stops:circle', { tooltip: CATALOG_BY_SLUG.pt_stop.tooltip }]])} />
+	//     <MapHover layers={new Map([['stops:circle', { tooltip: CATALOG_BY_ID.pt_stop.tooltip }]])} />
 	//   </BaseMap>
 	//
 	// The highlight needs the source's `promoteId` (a stable feature id) and paint

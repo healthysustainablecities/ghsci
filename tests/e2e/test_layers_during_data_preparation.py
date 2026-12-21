@@ -144,6 +144,7 @@ def _materialized_blob(pid: ProjectId, version: str) -> dict[str, Any]:
         has_data=True,
         layers=[
             LayerManifestEntry(
+                id="population",
                 type_slug="grid_cell",
                 name="Population",
                 theme="population",
@@ -231,7 +232,7 @@ def test_layer_names_follow_the_request_language(
 
     monkeypatch.setattr(
         "ghsci.api.vocabulary._translations",
-        lambda tag: {"layer.grid_cell": "Población"} if tag == "es" else {},
+        lambda tag: {"layer.population": "Población"} if tag == "es" else {},
     )
     with _seeded(tmp_path) as (client, backend, pid):
         client.app.state.deployment = DeploymentConfig(  # type: ignore[attr-defined]
@@ -260,6 +261,47 @@ def test_layer_names_follow_the_request_language(
 
 
 @pytest.mark.e2e
+def test_workspace_layers_follow_the_request_language(tmp_path: Path) -> None:
+    """The Analysis page builds its layers from the workspace, not from ``/layers``."""
+    from ghsci.api.layers_service import MaterializedLayersManifest
+    from ghsci.settings.deployment import DeploymentConfig, I18nSettings
+
+    with _seeded(tmp_path) as (client, backend, pid):
+        client.app.state.deployment = DeploymentConfig(  # type: ignore[attr-defined]
+            i18n=I18nSettings(preview_languages=["es"])
+        )
+        version = _publish_prior_build(client, backend, pid)
+        blob = _materialized_blob(pid, version)
+        blob["layers"][0]["unit_label"] = "people"
+        backend.project_layers_manifest.put(
+            project_id=pid,
+            version=version,
+            manifest_json=MaterializedLayersManifest.model_validate(blob).model_dump(
+                mode="json"
+            ),
+        )
+        open_running_data_preparation(client.app.state.control_plane, pid)  # type: ignore[attr-defined]
+
+        url = f"/api/v1/projects/{pid}/workspace"
+        spanish = client.get(url, headers={"Accept-Language": "es"})
+        english = client.get(url)
+        # The Spanish copy a browser holds is no answer to an English request.
+        other = client.get(url, headers={"If-None-Match": spanish.headers["etag"]})
+
+    def shown(response: Any) -> list[tuple[str, str]]:
+        return [
+            (layer["name"], layer["unit_label"])
+            for layer in response.json()["prepared_layers"]["items"]
+        ]
+
+    assert shown(spanish) == [("Población", "personas")]
+    assert spanish.headers["content-language"] == "es"
+    assert "Accept-Language" in spanish.headers["vary"]
+    assert shown(english) == [("Population", "people")]
+    assert other.status_code == 200
+
+
+@pytest.mark.e2e
 def test_a_raster_written_after_the_cache_is_served_while_the_db_is_held(
     tmp_path: Path,
 ) -> None:
@@ -282,7 +324,7 @@ def test_a_raster_written_after_the_cache_is_served_while_the_db_is_held(
             project_id=pid,
             version=version,
             manifest_json=MaterializedLayersManifest.model_validate(
-                {**blob, "raster_keys": {"grid_cell": key}}
+                {**blob, "raster_keys": {"population": key}}
             ).model_dump(mode="json"),
         )
         raster = rasters_dir(resolve_paths(client, pid).artifact_root) / f"{key}.tif"

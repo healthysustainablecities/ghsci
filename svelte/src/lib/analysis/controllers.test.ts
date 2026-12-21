@@ -11,8 +11,8 @@ import {
 	staleIndicators
 } from './indicatorMarks';
 
-const layer = (type_slug: string): LayerManifestEntry =>
-	({ type_slug, name: type_slug }) as LayerManifestEntry;
+const layer = (id: string): LayerManifestEntry =>
+	({ id, type_slug: id, name: id }) as LayerManifestEntry;
 
 describe('analysis controllers', () => {
 	it('uses saved visibility and otherwise shows only the region by default', () => {
@@ -21,19 +21,19 @@ describe('analysis controllers', () => {
 				network: true
 			})
 		).toMatchObject([
-			{ type_slug: 'region', visible: true },
-			{ type_slug: 'population', visible: false },
-			{ type_slug: 'network', visible: true }
+			{ id: 'region', visible: true },
+			{ id: 'population', visible: false },
+			{ id: 'network', visible: true }
 		]);
 	});
 
 	it('keeps the surface that was on top across a reload or a new generation', () => {
-		const surface = (type_slug: string, z_index: number) =>
-			({ ...layer(type_slug), surface: true, z_index }) as LayerManifestEntry;
-		const entries = [surface('ndvi_year', 12), surface('grid_cell', 20)];
-		const saved = { ndvi_year: true, grid_cell: true };
+		const surface = (id: string, z_index: number) =>
+			({ ...layer(id), surface: true, z_index }) as LayerManifestEntry;
+		const entries = [surface('ndvi_year', 12), surface('population', 20)];
+		const saved = { ndvi_year: true, population: true };
 		// with nothing remembered, the registry's order decides: Population
-		expect(topSurface(seedAnalysisLayers(entries, saved))).toBe('grid_cell');
+		expect(topSurface(seedAnalysisLayers(entries, saved))).toBe('population');
 		expect(topSurface(seedAnalysisLayers(entries, saved, 'ndvi_year'))).toBe('ndvi_year');
 		// twice over: a later seed does not lose it
 		expect(topSurface(seedAnalysisLayers(entries, saved, 'ndvi_year'))).toBe('ndvi_year');
@@ -45,7 +45,7 @@ describe('analysis controllers', () => {
 				generation: 'g1',
 				items: [
 					{ ...layer('open_space'), pmtiles_url: url },
-					{ ...layer('grid_cell'), raster_url: raster },
+					{ ...layer('population'), raster_url: raster },
 					layer('region')
 				]
 			}) as Parameters<typeof layersSeedKey>[1];

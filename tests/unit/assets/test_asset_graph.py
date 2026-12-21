@@ -246,10 +246,10 @@ def test_the_preview_counts_the_indicators_a_run_schedules(
 @pytest.mark.parametrize(
     ("config", "indicators"),
     [
-        # mapped indicators; every project measures urban heat, its 17 are in each
-        pytest.param(_project(), 48, id="no-gtfs"),
-        pytest.param(_project(gtfs=True), 50, id="gtfs"),
-        pytest.param(_project(gtfs=True, areas=True), 50, id="areas"),
+        # mapped indicators; every project measures urban heat, its 7 are in each
+        pytest.param(_project(), 38, id="no-gtfs"),
+        pytest.param(_project(gtfs=True), 40, id="gtfs"),
+        pytest.param(_project(gtfs=True, areas=True), 40, id="areas"),
     ],
 )
 def test_a_run_counts_every_indicator_it_shows_somewhere(
@@ -258,7 +258,8 @@ def test_a_run_counts_every_indicator_it_shows_somewhere(
     """Custom areas add outputs, not indicators. The run counts every published
     metric it schedules; Analysis lists the ones with a map grain (the picker's
     rule, ``upcomingTopics``), and each of the rest has a whole-city figure the
-    Overview and Compare show. Today that is City area alone."""
+    Overview and Compare show. Today those are City area and land surface
+    temperature, whose map is a layer."""
     slugs = planned_indicator_slugs(config)
     counted = set(indicator_outputs(slugs))
     grains = {
@@ -268,5 +269,5 @@ def test_a_run_counts_every_indicator_it_shows_somewhere(
     listed = {key for key in counted if "grid_cell" in grains[key]}
     city_only = counted - listed
     assert all("region" in grains[key] for key in city_only)
-    assert city_only == {"region_area_sqkm"}
+    assert city_only == {"region_area_sqkm", "urban_heat_land_surface_temp_c"}
     assert len(listed) == indicators

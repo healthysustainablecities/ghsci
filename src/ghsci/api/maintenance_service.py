@@ -35,7 +35,7 @@ from ghsci.api.errors import MaintenanceCleanupError, MaintenanceSafetyError
 from ghsci.api.layers_service import choropleth_values
 from ghsci.loaders.pins import dataset_name
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.spatial.layer_registry import LAYER_REGISTRY
+from ghsci.spatial.layer_registry import LAYER_REGISTRY, POPULATION
 from ghsci.spatial.snapshots import published_result_sets, result_name
 from ghsci.storage.grid_layers import LayerProblem
 from ghsci.storage.ids import ProjectId
@@ -609,28 +609,25 @@ def _unreadable_layers(
 
 def audit_curated_integrity(project_backend: ProjectBackend) -> CuratedIntegrityAudit:
     """Audit one project's stored rows and grid layers; every layer is opened."""
+    # Not the heat inputs: they are blank by design where nobody lives, and a missing or
+    # damaged file is in ``unreadable_grid_layers``.
+    style = LAYER_REGISTRY["population"]
+    squares = len(
+        project_backend.feature.list_current_feature_ids(
+            feature_type_slug=style.feature_type
+        )
+    )
     coverage: list[ChoroplethCoverageIssue] = []
-    for type_slug, style in LAYER_REGISTRY.items():
-        attr = style.choropleth_attribute
-        if attr is None:
-            continue
-        current_features = len(
-            project_backend.feature.list_current_feature_ids(
-                feature_type_slug=type_slug
+    if squares:
+        coverage.append(
+            ChoroplethCoverageIssue(
+                type_slug=style.feature_type,
+                attribute_key=POPULATION,
+                current_features=squares,
+                features_missing_current_value=squares
+                - len(choropleth_values(project_backend, style) or {}),
             )
         )
-        missing = current_features - len(
-            choropleth_values(project_backend, style) or {}
-        )
-        if current_features:
-            coverage.append(
-                ChoroplethCoverageIssue(
-                    type_slug=type_slug,
-                    attribute_key=attr,
-                    current_features=current_features,
-                    features_missing_current_value=missing,
-                )
-            )
     return CuratedIntegrityAudit(
         current_observations_on_retired_features=(
             project_backend.observation.count_current_for_retired_features()
