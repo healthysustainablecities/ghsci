@@ -1,5 +1,5 @@
 [Unit]
-Description=GHSCI API (FastAPI/uvicorn) — single-tenant DuckDB build
+Description=GHSCI API (FastAPI/uvicorn)
 After=network-online.target
 Wants=network-online.target
 # Storage lives on the vdb volume (GHSCI_STORAGE__DATA_DIR=/mnt/work/ghsci/data),
