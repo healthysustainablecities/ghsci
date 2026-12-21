@@ -379,7 +379,7 @@ again.
 |---|---|---|
 | 12 | `grid_green_cover_pct`, on legacy's green scale | `green_cover_pct` |
 | 13 | `pct_access_500m_large_public_green_space_score`, with the large public green spaces on top | `pop_pct_access_500m_large_public_green_space_score` |
-| 14 | `urban_heat_land_surface_temp_c`, batlow over the city's range, in °C or, for five countries, °F | the hot season, last day inclusive |
+| 14 | the grid layer `lst_c` (data, not an indicator), batlow over the city's range, in °C or, for five countries, °F | the hot season, last day inclusive |
 | 15 | `urban_heat_guhvi_class`, five boxes from Low to High | `pop_pct_urban_heat_guhvi_class_5_most_vulnerable` |
 
 One deliberate difference from legacy: its green map draws annual NDVI at 50 m, and ghsci's draws

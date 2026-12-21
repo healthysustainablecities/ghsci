@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,6 +20,7 @@ from ghsci.indicators.methodology import methodology_identity, resolve_methodolo
 from ghsci.reports import figures as F
 from ghsci.reports.build import (
     AREA_MAPS,
+    GRID_LAYER_MAPS,
     MAPS,
     build_context,
     large_green_spaces,
@@ -78,6 +80,27 @@ GRID_SLUGS = (
 )
 
 
+def _write_observations(
+    con: Any,
+    directory: Path,
+    rows: Sequence[tuple[str, str, float | None, str | None]] = (),
+) -> None:
+    """The snapshot's observations: ``(feature, key, number, text)`` rows."""
+    con.execute(
+        "CREATE OR REPLACE TEMP TABLE obs (feature_id VARCHAR, "
+        "attribute_key VARCHAR, value_numeric DOUBLE, value_text VARCHAR)"
+    )
+    if rows:
+        con.executemany("INSERT INTO obs VALUES (?, ?, ?, ?)", rows)
+    con.execute(f"COPY obs TO '{directory / 'observations.parquet'}' (FORMAT PARQUET)")
+
+
+SEASON = [
+    (REGION_ID, "hot_season_start", None, "2025-07-01"),
+    (REGION_ID, "hot_season_end", None, "2025-11-01"),
+]
+
+
 def write_snapshot(root: Path, region_values: dict[str, float]) -> Path:
     """A generation snapshot under ``root`` (the project's artifact root):
     the region, 16 cells of which the scope keeps 15, and the results."""
@@ -125,7 +148,12 @@ def write_snapshot(root: Path, region_values: dict[str, float]) -> Path:
             "COPY (SELECT col0 AS feature_id, col1 AS type_slug "  # noqa: S608
             f"FROM (VALUES {scope})) TO '{directory / 'scope.parquet'}' (FORMAT PARQUET)"
         )
-    files |= {"indicator_results.parquet": {}, "scope.parquet": {}}
+        _write_observations(con, directory)
+    files |= {
+        "indicator_results.parquet": {},
+        "scope.parquet": {},
+        "observations.parquet": {},
+    }
     (directory / "manifest.json").write_text(
         json.dumps(
             {
@@ -418,43 +446,57 @@ def test_a_boundary_filter_is_not_evaluated_by_pandas(
 HEAT_SLUGS = (
     "grid_green_cover_pct",
     "pct_access_500m_large_public_green_space_score",
-    "urban_heat_land_surface_temp_c",
     "urban_heat_guhvi_class",
 )
+HEAT_SET = "0192f0a0-0000-7000-8000-00000000000c"
 
 
 def _with_heat(root: Path) -> Path:
-    """The snapshot, with the green and heat results and the season's observations."""
+    """The snapshot, with the green and heat results, the season's observations and
+    the grid layer ``lst_c``: 31, 32, ... on the scoped cells, none on the first, and
+    99 on the one in the buffer. Its grid indicator is a step with no stored rows."""
     write_snapshot(root, REGION_VALUES)
     directory = root / "snapshots" / GENERATION
     with spatial_session() as con:
         rows = [
-            (cell, slug, 1.0 + (n % 5))
+            (cell, slug, RESULT_SET, 1.0 + (n % 5))
             for n, cell in enumerate(sorted(_cells()))
             for slug in HEAT_SLUGS
         ] + [
-            (REGION_ID, "green_cover_pct", 19.8),
-            (REGION_ID, "pop_pct_access_500m_large_public_green_space_score", 42.3),
-            (REGION_ID, "pop_pct_urban_heat_guhvi_class_5_most_vulnerable", 17.6),
+            (REGION_ID, "green_cover_pct", RESULT_SET, 19.8),
+            (
+                REGION_ID,
+                "pop_pct_access_500m_large_public_green_space_score",
+                RESULT_SET,
+                42.3,
+            ),
+            (
+                REGION_ID,
+                "pop_pct_urban_heat_guhvi_class_5_most_vulnerable",
+                RESULT_SET,
+                17.6,
+            ),
+            (REGION_ID, "pop_urban_heat_land_surface_temp_c", HEAT_SET, 36.4),
         ]
-        extra = ", ".join(f"('{f}', '{s}', '{MODE}', {v}::DOUBLE)" for f, s, v in rows)
+        extra = ", ".join(
+            f"('{f}', '{s}', '{MODE}', '{i}', {v}::DOUBLE)" for f, s, i, v in rows
+        )
         path = directory / "indicator_results.parquet"
         con.execute(
             f"COPY (SELECT * FROM read_parquet('{path}') UNION ALL "  # noqa: S608
-            f"SELECT col0, col1, col2, '{RESULT_SET}', col3 FROM (VALUES {extra})) "
+            f"SELECT * FROM (VALUES {extra})) "
             f"TO '{directory / 'all.parquet'}' (FORMAT PARQUET)"
         )
         (directory / "all.parquet").replace(path)
-        con.execute(
-            "COPY (SELECT * FROM (VALUES "  # noqa: S608
-            f"('{REGION_ID}', 'hot_season_start', '2025-07-01'), "
-            f"('{REGION_ID}', 'hot_season_end', '2025-11-01')) "
-            "AS t(feature_id, attribute_key, value_text)) "
-            f"TO '{directory / 'observations.parquet'}' (FORMAT PARQUET)"
+        first, *others, buffer = sorted(_cells())
+        temperatures = [(first, None), (buffer, 99.0)] + [
+            (cell, 30.0 + n) for n, cell in enumerate(others, start=1)
+        ]
+        _write_observations(
+            con,
+            directory,
+            [*SEASON, *((cell, "lst_c", t, None) for cell, t in temperatures)],
         )
-    manifest = json.loads((directory / "manifest.json").read_text())
-    manifest["files"]["observations.parquet"] = {}
-    (directory / "manifest.json").write_text(json.dumps(manifest))
     return root
 
 
@@ -481,6 +523,18 @@ def test_the_green_and_heat_pages_are_the_projects_own(tmp_path: Path) -> None:
     # green's scenes come from Earth Engine or Earth Search: the credit fits both
     green, heat = context.citations.imagery.split("; Turner R, Higgs C, Sun C")
     assert green.endswith("contains modified Copernicus Sentinel data")
+
+
+def test_lst_map_drawn_from_grid_layer(tmp_path: Path) -> None:
+    """Of the scoped cells the layer has a value on, with the city figure's result
+    set, which the layer's values feed, as the map's lineage."""
+    snapshot = open_generation_snapshot(_with_heat(tmp_path))
+    lst = build_context(snapshot, las_palmas_template()).maps[
+        "land_surface_temperature"
+    ]
+    # 16 cells: the first has no value, the last (99) is in the buffer
+    assert (lst.data_min, lst.data_max, lst.criteria) == (31.0, 44.0, None)
+    assert result_set_ids(snapshot, MODE) == [RESULT_SET, HEAT_SET]
 
 
 def test_only_large_green_open_spaces_are_drawn() -> None:
@@ -565,15 +619,10 @@ def _with_areas(
             f"TO '{directory / 'all.parquet'}' (FORMAT PARQUET)"
         )
         (directory / "all.parquet").replace(path)
-        con.execute(  # the hot season the temperature map is of
-            "COPY (SELECT * FROM (VALUES "  # noqa: S608
-            f"('{REGION_ID}', 'hot_season_start', '2025-07-01'), "
-            f"('{REGION_ID}', 'hot_season_end', '2025-11-01')) "
-            "AS t(feature_id, attribute_key, value_text)) "
-            f"TO '{directory / 'observations.parquet'}' (FORMAT PARQUET)"
-        )
+        # the hot season the temperature map is of
+        _write_observations(con, directory, SEASON)
     manifest = json.loads((directory / "manifest.json").read_text())
-    manifest["files"] |= {"custom_area.parquet": {}, "observations.parquet": {}}
+    manifest["files"]["custom_area.parquet"] = {}
     (directory / "manifest.json").write_text(json.dumps(manifest))
     return root
 
@@ -588,7 +637,7 @@ def test_build_context_draws_areas_when_reporting_by_areas(tmp_path: Path) -> No
     context = build_context(
         open_generation_snapshot(_with_areas(tmp_path)), _by_areas()
     )
-    assert set(context.maps) == set(MAPS)
+    assert set(context.maps) == {*MAPS, *GRID_LAYER_MAPS}
     assert all(drawn.by_areas for drawn in context.maps.values())
     density = context.maps["population_density"]
     assert (density.data_min, density.data_max) == (1000.0, 3000.0)

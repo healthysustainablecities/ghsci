@@ -29,6 +29,7 @@ from ghsci.settings.custom_areas import CustomAreasConfig
 from ghsci.settings.deployment import COPERNICUS_SENTINEL2, ReportingSettings
 from ghsci.settings.examples import las_palmas_template
 from ghsci.spatial.snapshots import result_name
+from ghsci.storage.errors import GridLayerUnavailable
 from tests.unit.test_report_build import (
     GENERATION,
     REGION_VALUES,
@@ -277,6 +278,25 @@ def test_a_result_the_report_needs_and_cannot_read_is_named(
     assert progress.run.status == "failed" and backend.runs == {}
     [incident] = progress.incidents
     assert slug in str(incident)
+
+
+def test_lst_map_missing_when_layer_left_out(root: Path) -> None:
+    """The snapshot left the temperature layer out: the report does not drop its map."""
+    path = root / "snapshots" / GENERATION / "manifest.json"
+    manifest = json.loads(path.read_text())
+    left_out = manifest["files"]["observations.parquet"]
+    left_out["missing_layers"] = ["ndbi"]  # one the report does not draw
+    path.write_text(json.dumps(manifest))
+    _phase(root)[0]._context()
+
+    left_out["missing_layers"] = ["lst_c", "ndbi"]
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(GridLayerUnavailable, match="lst_c") as refused:
+        _phase(root)[0]._context()
+    assert refused.value.context == {
+        "indicator_slugs": [],
+        "attribute_keys": ["lst_c"],
+    }
 
 
 def test_each_language_is_rendered_recorded_and_registered(root: Path) -> None:
