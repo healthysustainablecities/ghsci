@@ -65,7 +65,8 @@ def test_rollup_catalog_is_classified_by_shared_execution_pattern() -> None:
     # ... + the green space destination's regional share (LPUGS).
     # ... + the population-weighted heat figures (15).
     # ... + the share of people with a heat index.
-    assert len(inventory["relational_rollup.weighted_mean"]) == 40
+    # ... - the nine heat inputs' regional figures (map layers now).
+    assert len(inventory["relational_rollup.weighted_mean"]) == 31
     # ... plus the four columns of legacy's population grid (S3.6): area, population,
     # intersection count and intersection density. -2 (ratios): ``population_per_sqkm`` and
     # ``grid_intersections_per_sqkm`` are composite ratios of stored results now
@@ -73,7 +74,8 @@ def test_rollup_catalog_is_classified_by_shared_execution_pattern() -> None:
     # ... + the green space destination's grid access and the grid green cover (2).
     # ... + the six food & drink categories' grid access (6).
     # ... + the 10 heat inputs and the 3 sub-indices, which read observations.
-    assert len(inventory["kernel.direct.grid_cell"]) == 35
+    # ... - the nine heat inputs that are map layers now (the temperature step stays).
+    assert len(inventory["kernel.direct.grid_cell"]) == 26
     assert "grid_sample_point_count" in inventory["relational_feature.count"]
 
 
