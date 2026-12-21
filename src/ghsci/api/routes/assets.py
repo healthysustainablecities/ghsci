@@ -6,9 +6,10 @@ recorded: satellite scenes, the climate, and the other data urban heat uses
 Lists ``catalog.file_asset`` rows (newest-first), each joined with its
 ``catalog.data_source`` citation block so the UI can show provenance
 (provider, title, license, attribution) next to the file facts (name, size,
-sha256, zone, retrieved-at). Raw-zone rows are written by the loader runner
-at ingest time (``LoaderRunner._record_file_assets``); ``?zone=raw`` is the
-raw-data inventory. Metadata only — raw bytes are not rendered or served.
+sha256, zone, retrieved-at), never where the server keeps the file. Raw-zone
+rows are written by the loader runner at ingest time
+(``LoaderRunner._record_file_assets``); ``?zone=raw`` is the raw-data inventory.
+Metadata only — raw bytes are not rendered or served.
 
 Three nested blocks carry the rest of what the catalog records: ``source``
 (the ``catalog.data_source`` row plus a computed freshness verdict),
@@ -132,7 +133,10 @@ class AssetSpatial(BaseModel):
 class AssetIngest(BaseModel):
     """The ``catalog.ingestion_run`` that produced this file.
 
-    Seven small facts only — ``parameters_json`` / ``details_json`` carry the
+    Its ``error`` is left out: it is the exception's own text, which can name a path
+    on the server.
+
+    Six small facts only — ``parameters_json`` / ``details_json`` carry the
     full allocation manifest (candidate rows, audit trail) and would inflate
     every row of a list response.
     """
@@ -145,7 +149,6 @@ class AssetIngest(BaseModel):
     status: IngestionStatus
     started_at: datetime
     completed_at: datetime | None = None
-    error: str | None = None
     code_version: str
     source_content_sha256: str | None = None
 
@@ -178,7 +181,6 @@ class AssetItem(BaseModel):
     id: UUID
     zone: FileAssetZone
     file_name: str
-    storage_uri: str
     format: str
     sha256: str | None = None
     size_bytes: int | None = None
@@ -308,6 +310,16 @@ def _spatial(row: FileAssetRow) -> AssetSpatial | None:
         gsd=float(gsd) if isinstance(gsd, (int, float)) else None,
         resolution=str(resolution) if resolution else None,
     )
+
+
+def _public_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+    """``metadata_json`` without the server's own path: ``fetched_from`` is the web
+    address of a download, but the path of a file the operator supplied."""
+    return {
+        key: value
+        for key, value in metadata.items()
+        if key != "fetched_from" or str(value).startswith(("http://", "https://"))
+    }
 
 
 def _source_block(
@@ -571,7 +583,6 @@ async def list_assets(
                     id=row.id,
                     zone=row.zone,
                     file_name=file_name,
-                    storage_uri=row.storage_uri,
                     format=row.format,
                     sha256=row.sha256,
                     size_bytes=row.size_bytes,
@@ -582,7 +593,7 @@ async def list_assets(
                     },
                     source_slot=source.slot_name if source is not None else None,
                     ingestion_run_id=row.ingestion_run_id,
-                    metadata=dict(row.metadata_json),
+                    metadata=_public_metadata(row.metadata_json),
                     source=(
                         _source_block(source, row.created_at, now=now)
                         if source is not None

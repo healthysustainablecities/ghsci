@@ -461,9 +461,6 @@
 								Ingest {ingest.status}
 								{#if ingest.completed_at}· {formatDateTime(ingest.completed_at)}{/if}
 								· code {ingest.code_version}
-								{#if ingest.error}
-									<span class="text-destructive">· {ingest.error}</span>
-								{/if}
 							</p>
 						{/if}
 
@@ -478,7 +475,7 @@
 									>
 										<span
 											class="text-foreground min-w-0 flex-1 truncate font-mono text-xs"
-											title={file.storage_uri}
+											title={file.file_name}
 										>
 											{file.file_name}
 										</span>
