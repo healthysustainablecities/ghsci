@@ -2,7 +2,7 @@
 
 Downloads a real per-country raster from data.worldpop.org (~90 MB) and runs the
 ``[RegionLoader, RasterGridLoader]`` population prefix over it, asserting that
-grid cells + ``population_total`` observations land. Gated on ``GHSCI_NET_TESTS``
+grid cells + their ``population_total`` values land. Gated on ``GHSCI_NET_TESTS``
 so CI / offline runs skip the heavy download; the mocked behaviour is covered by
 ``tests/unit/test_population_fetch.py``.
 """
@@ -74,9 +74,10 @@ def test_population_fetch_vectorizes_population(tmp_path: Path, preset: str) -> 
 
         regions = pb.feature.list_current_features(feature_type_slug="region")
         cells = pb.feature.list_current_features(feature_type_slug="grid_cell")
-        obs = pb.observation.list_current_observations(
-            attribute_key="population_total", feature_type_slug="grid_cell"
-        )
+        people = pb.grid_layers.values("population_total")
         assert len(regions) == 1
         assert len(cells) > 0, "WorldPop fetch produced no grid_cell features"
-        assert len(obs) > 0, "no population_total observations from the fetched raster"
+        assert set(people) <= {cell.id for cell in cells}
+        assert any(v and v > 0 for v in people.values()), (
+            "nobody lives in Las Palmas according to the fetched raster"
+        )
