@@ -7,6 +7,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { api } from '#lib/api/client.js';
+	import { settled } from '#lib/api/submit.js';
 	import { authStore } from '#lib/stores/auth.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { PasswordInput } from '#lib/components/ui/input/index.js';
@@ -53,9 +54,11 @@
 			data,
 			error: err,
 			response
-		} = await api.POST('/api/v1/auth/invites/probe', {
-			body: { token }
-		});
+		} = await settled(
+			api.POST('/api/v1/auth/invites/probe', {
+				body: { token }
+			})
+		);
 		loading = false;
 		if (err || !data) {
 			error = inviteFailureMessage(response?.status, window.location.origin);
@@ -89,9 +92,11 @@
 			data,
 			error: err,
 			response
-		} = await api.POST('/api/v1/auth/invites/accept', {
-			body: { token: token as string, password }
-		});
+		} = await settled(
+			api.POST('/api/v1/auth/invites/accept', {
+				body: { token: token as string, password }
+			})
+		);
 		busy = false;
 		if (err || !data) {
 			// Same three cases as the probe: a refused origin or an unreachable

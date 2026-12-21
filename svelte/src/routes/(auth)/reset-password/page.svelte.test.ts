@@ -74,3 +74,14 @@ test('a dead link offers a new one', async () => {
 	await expect.element(screen.getByText(/expired or was already used/)).toBeVisible();
 	await expect.element(screen.getByRole('button', { name: 'Send reset link' })).toBeVisible();
 });
+
+test('a dropped connection keeps the link and lets the person retry', async () => {
+	history.replaceState(null, '', '/reset-password#token=abc.1.def');
+	mocks.post.mockRejectedValue(new TypeError('Failed to fetch'));
+	const screen = await render(Page);
+	await screen.getByLabelText('New password').fill(PASSWORD);
+	const save = screen.getByRole('button', { name: 'Save and sign in' });
+	await save.click();
+	await expect.element(screen.getByText('Something went wrong. Please try again.')).toBeVisible();
+	await expect.element(save).toBeEnabled();
+});

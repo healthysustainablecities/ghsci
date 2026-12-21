@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from datetime import timedelta
 from typing import Any
 
@@ -183,3 +184,92 @@ def test_a_stranger_cannot_use_up_the_owners_mails(member: Portal) -> None:
 def test_off_without_mail(make_portal: Any) -> None:
     portal = make_portal(signup_enabled=False)
     assert portal.visitor.post(_RESET, json={"email": "a@x.it"}).status_code == 404
+
+
+def _reset_during_the_next_password_check(
+    member: Portal, monkeypatch: pytest.MonkeyPatch
+) -> list[int]:
+    """The owner's reset commits after the next check of a right password and
+    before what that check was for is written."""
+    _ask(member)
+    token = _token(member)
+    passwords = member.app.state.auth_runtime.passwords
+    verify = passwords.verify
+    resets: list[int] = []
+
+    def racing(password_hash: str, password: str) -> bool:
+        ok: bool = verify(password_hash, password)
+        if ok and not resets:
+            thread = threading.Thread(
+                target=lambda: resets.append(_use(member, token).status_code)
+            )
+            thread.start()
+            thread.join()
+        return ok
+
+    monkeypatch.setattr(passwords, "verify", racing)
+    return resets
+
+
+def test_a_sign_in_racing_the_reset_gets_no_session(
+    member: Portal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    resets = _reset_during_the_next_password_check(member, monkeypatch)
+    assert _login(member, signup._PASSWORD) == 401
+    assert resets == [200]
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/api/v1/auth/password", {"new_password": "the-intruders-own-passphrase"}),
+        ("/api/v1/auth/tokens", {"name": "t", "scopes": ["projects:read"]}),
+    ],
+)
+def test_an_intruders_change_racing_the_reset_is_refused(
+    member: Portal, monkeypatch: pytest.MonkeyPatch, path: str, body: dict[str, Any]
+) -> None:
+    intruder = _browser(member)
+    credentials = {"email": "ada@x.it", "password": signup._PASSWORD}
+    assert intruder.post("/api/v1/auth/login", json=credentials).status_code == 200
+    resets = _reset_during_the_next_password_check(member, monkeypatch)
+
+    refused = intruder.post(path, json={**body, "current_password": signup._PASSWORD})
+
+    assert resets == [200]
+    assert refused.status_code == 401, refused.text
+    assert _login(member, _NEW) == 200
+
+
+def test_a_stored_fingerprint_is_not_a_link(member: Portal) -> None:
+    """The user-agent hash in ``auth.sqlite`` signs text the client chose."""
+    sessions = member.app.state.auth_runtime.sessions
+    for text in ("password-reset", "x"):
+        assert sessions.fingerprint(text) != sessions.sign_reset(text)
+
+
+def test_an_earlier_recovery_invitation_ends_with_the_reset(member: Portal) -> None:
+    minted = member.admin.client.post(
+        "/api/v1/admin/invites",
+        json={"email": "ada@x.it", "role": "member", "purpose": "account_recovery"},
+    )
+    raw = minted.json()["invite_url"].split("token=")[1]
+    member.mail.sent.clear()
+    _ask(member)
+    assert _use(member, _token(member)).status_code == 200
+
+    late = _browser(member).post(
+        "/api/v1/auth/invites/accept",
+        json={"token": raw, "password": "a-third-brand-new-passphrase"},
+    )
+    assert late.status_code == 400
+
+
+def test_a_malformed_password_says_nothing_about_the_address(member: Portal) -> None:
+    for email in ("ada@x.it", "stranger@x.it"):
+        answer = _browser(member).post(
+            "/api/v1/auth/login",
+            content=f'{{"email":"{email}","password":"x\\ud800"}}',
+            headers={"content-type": "application/json"},
+        )
+        assert answer.status_code == 401, email

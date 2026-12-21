@@ -7,7 +7,7 @@
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import { api } from '#lib/api/client.js';
-	import { problemMessage } from '#lib/api/submit.js';
+	import { problemMessage, settled } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input, PasswordInput } from '#lib/components/ui/input/index.js';
@@ -48,9 +48,11 @@
 			return;
 		}
 		busy = true;
-		const { error: err, response } = await api.POST('/api/v1/auth/password-reset', {
-			body: { email: address }
-		});
+		const { error: err, response } = await settled(
+			api.POST('/api/v1/auth/password-reset', {
+				body: { email: address }
+			})
+		);
 		busy = false;
 		if (err) {
 			error = response?.status === 429 ? m.login_too_many_attempts() : m.reset_failed();
@@ -71,9 +73,11 @@
 			data,
 			error: err,
 			response
-		} = await api.POST('/api/v1/auth/password-reset/confirm', {
-			body: { token: token as string, password }
-		});
+		} = await settled(
+			api.POST('/api/v1/auth/password-reset/confirm', {
+				body: { token: token as string, password }
+			})
+		);
 		busy = false;
 		if (!data) {
 			if (response?.status === 404) {

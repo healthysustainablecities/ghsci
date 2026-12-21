@@ -962,7 +962,7 @@
 	"privacy_page_title": "Privacy notice — GHSCI",
 	"privacy_recipient_geocoder": "Place names you search for are sent by the server to {service}. Your IP address is not.",
 	"privacy_recipient_mail_manual": "The application sends no email. An administrator passes invitation links on themselves.",
-	"privacy_recipient_mail_smtp": "Invitations are emailed through this deployment's mail server, which receives the invited address and the link.",
+	"privacy_recipient_mail_smtp": "Invitations, and the emails to confirm an account, reset a password or say that an account already exists, go through this deployment's mail server, which receives the address and the link.",
 	"privacy_recipient_maps": "Your browser loads the map backgrounds from {service}, which receives your IP address and the part of the map you are looking at.",
 	"privacy_recipient_providers": "If you choose to sign in with {providers}, that service learns that you signed in here.",
 	"privacy_recipients_heading": "Who else receives it",

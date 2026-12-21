@@ -8,6 +8,7 @@
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import { api } from '#lib/api/client.js';
+	import { settled } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { PasswordInput } from '#lib/components/ui/input/index.js';
@@ -39,9 +40,11 @@
 			return;
 		}
 		busy = true;
-		const { data, response } = await api.POST('/api/v1/auth/signup/confirm', {
-			body: { token: token as string, password }
-		});
+		const { data, response } = await settled(
+			api.POST('/api/v1/auth/signup/confirm', {
+				body: { token: token as string, password }
+			})
+		);
 		busy = false;
 		if (!data) {
 			if (response?.status === 404) refused = true;

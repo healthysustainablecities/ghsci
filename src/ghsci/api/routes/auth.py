@@ -224,6 +224,20 @@ def verify_current_password(
     runtime.limiter_account.record_success(email)
 
 
+def reread_verified_user(repo: IdentityRepository, user: AuthUser) -> AuthUser:
+    """``user`` as it is now; call it first in the transaction that grants what
+    the password check was for. Argon2 runs outside the write lock, so a reset
+    can commit in between, and the old password must then open nothing."""
+
+    try:
+        current = repo.get_user(user.id)
+    except UnknownUserError as exc:
+        raise InvalidCredentialsError() from exc
+    if current.status != "active" or current.password_hash != user.password_hash:
+        raise InvalidCredentialsError()
+    return current
+
+
 def _count_public_auth_request(
     runtime: AuthRuntime, request: Request, now: datetime
 ) -> None:
@@ -368,22 +382,27 @@ def login(
                 )
                 raise InvalidCredentialsError()
             runtime.limiter_account.record_success(email)
-            if runtime.passwords.needs_rehash(user.password_hash):
-                repo.set_password(
-                    user.id, runtime.passwords.hash(body.password), changed_at=now
-                )
-            repo.record_login(user.id, now)
-            state = _session_state_for(user)
-            _establish_session(
-                runtime,
-                repo,
-                response,
-                user,
-                old=identity,
-                now=now,
-                request=request,
-                state=state,
+            rehashed = (
+                runtime.passwords.hash(body.password)
+                if runtime.passwords.needs_rehash(user.password_hash)
+                else None
             )
+            with repo.transaction():
+                user = reread_verified_user(repo, user)
+                if rehashed is not None:
+                    repo.set_password(user.id, rehashed, changed_at=now)
+                repo.record_login(user.id, now)
+                state = _session_state_for(user)
+                _establish_session(
+                    runtime,
+                    repo,
+                    response,
+                    user,
+                    old=identity,
+                    now=now,
+                    request=request,
+                    state=state,
+                )
     audit(
         "auth.login",
         request=request,
@@ -631,6 +650,7 @@ def change_password(
         new_hash = runtime.passwords.hash(password)
         with runtime.store.repository() as repo:
             with repo.transaction():
+                reread_verified_user(repo, user)
                 repo.set_password(user.id, new_hash, changed_at=now)
                 repo.revoke_sessions_for_user(user.id, now)
                 # A password change is what someone does when they suspect
@@ -1599,7 +1619,7 @@ def _complete_password_reset(
             outcome = "rate_limited"
         else:
             outcome = "mailed"
-            token = mint_reset_token(runtime.sessions.fingerprint, user, now)
+            token = mint_reset_token(runtime.sessions.sign_reset, user, now)
     audit(
         "auth.password.reset_request",
         request=request,
@@ -1683,7 +1703,7 @@ def confirm_password_reset(
         except UnknownUserError as exc:
             raise ResetLinkInvalidProblem() from exc
         if not reset_token_is_valid(
-            runtime.sessions.fingerprint, body.token, user, now
+            runtime.sessions.sign_reset, body.token, user, now
         ) or not _may_reset_by_mail(runtime, repo, user):
             raise ResetLinkInvalidProblem()
         return user
@@ -1701,6 +1721,14 @@ def confirm_password_reset(
                 repo.set_password(user.id, password_hash, changed_at=now)
                 repo.revoke_sessions_for_user(user.id, now)
                 repo.revoke_access_tokens_for_user(user.id, at=now)
+                # A recovery link mailed earlier could set yet another one.
+                for invite in repo.list_invites_for_email(user.email_normalized):
+                    if (
+                        invite.purpose == "account_recovery"
+                        and invite.accepted_at is None
+                        and invite.revoked_at is None
+                    ):
+                        repo.revoke_invite(invite.id, now)
                 repo.record_login(user.id, now)
                 state = _session_state_for(user)
                 _establish_session(

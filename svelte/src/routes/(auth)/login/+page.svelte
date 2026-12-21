@@ -6,6 +6,7 @@
 	import { match } from '$app/paths';
 	import { page } from '$app/state';
 	import { api } from '#lib/api/client.js';
+	import { settled } from '#lib/api/submit.js';
 	import { oauthFailureMessage } from '#lib/auth/oauthErrors.js';
 	import ProviderButtons from '#lib/components/auth/ProviderButtons.svelte';
 	import CreateAccountForm from '#lib/components/auth/CreateAccountForm.svelte';
@@ -120,13 +121,19 @@
 			data,
 			error: err,
 			response
-		} = await api.POST('/api/v1/auth/login', {
-			body: { email, password }
-		});
+		} = await settled(
+			api.POST('/api/v1/auth/login', {
+				body: { email, password }
+			})
+		);
 		busy = false;
 		if (err || !data) {
 			if (response?.status === 429) {
 				error = m.login_too_many_attempts();
+				return;
+			}
+			if (!response || response.status >= 500) {
+				error = m.reset_failed();
 				return;
 			}
 			error = 'Incorrect email or password.';
@@ -147,9 +154,11 @@
 		event.preventDefault();
 		error = null;
 		busy = true;
-		const { data, error: err } = await api.POST('/api/v1/auth/totp/verify', {
-			body: useRecovery ? { recovery_code: recoveryCode } : { code }
-		});
+		const { data, error: err } = await settled(
+			api.POST('/api/v1/auth/totp/verify', {
+				body: useRecovery ? { recovery_code: recoveryCode } : { code }
+			})
+		);
 		busy = false;
 		if (err || !data) {
 			error = useRecovery ? 'Invalid recovery code.' : 'Invalid authentication code.';

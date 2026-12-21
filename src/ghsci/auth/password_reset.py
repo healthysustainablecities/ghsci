@@ -21,17 +21,13 @@ from ghsci.storage.interfaces.identity import AuthUser
 #: How long a reset link works.
 RESET_TTL = timedelta(hours=1)
 
-#: ``SessionService.fingerprint``: HMAC-SHA256 under the server secret.
-Sign = Callable[[str], str | None]
+#: ``SessionService.sign_reset``: HMAC-SHA256 under a key only links use.
+Sign = Callable[[str], str]
 
 
 def _signature(sign: Sign, user: AuthUser, expires: int) -> str:
-    return (
-        sign(
-            f"password-reset|{user.id}|{expires}|{user.email_normalized}"
-            f"|{user.password_hash or ''}"
-        )
-        or ""
+    return sign(
+        f"{user.id}|{expires}|{user.email_normalized}|{user.password_hash or ''}"
     )
 
 

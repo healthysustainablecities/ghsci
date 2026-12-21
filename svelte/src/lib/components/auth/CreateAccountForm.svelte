@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { api } from '#lib/api/client.js';
-	import { problemMessage } from '#lib/api/submit.js';
+	import { problemMessage, settled } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input, PasswordInput } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -30,9 +30,11 @@
 			return;
 		}
 		busy = true;
-		const { error: err, response } = await api.POST('/api/v1/auth/signup', {
-			body: { email: address, password, company: company || null }
-		});
+		const { error: err, response } = await settled(
+			api.POST('/api/v1/auth/signup', {
+				body: { email: address, password, company: company || null }
+			})
+		);
 		busy = false;
 		if (err) {
 			error =
