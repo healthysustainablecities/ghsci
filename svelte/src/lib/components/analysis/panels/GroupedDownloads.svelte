@@ -87,7 +87,11 @@
 				: row.kind === 'metric'
 					? [row.metric.label, row.metric.summary]
 					: row.kind === 'layer'
-						? [row.name, ...row.layers.map((layer) => layer.name)]
+						? [
+								row.name,
+								...row.layers.map((layer) => layer.name),
+								row.layers[0].render_as === 'raster' ? 'GeoTIFF' : 'GeoJSON'
+							]
 						: [legacyTables[row.table]];
 
 	function flip(set: Set<string>, key: string): void {
@@ -160,7 +164,7 @@
 				<span class="min-w-0 flex-1 truncate" title={row.name}>{row.name}</span>
 			</label>
 			<span class="text-muted-foreground shrink-0 text-xs tabular-nums">
-				{formatNumber(row.layers[0].count)}
+				{row.layers[0].render_as === 'raster' ? 'GeoTIFF' : formatNumber(row.layers[0].count)}
 			</span>
 		{:else}
 			<span class="flex min-w-0 flex-1 flex-col">

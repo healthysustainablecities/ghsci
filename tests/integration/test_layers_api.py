@@ -873,8 +873,8 @@ def test_grid_export_names_the_stored_layers_it_cannot_read(
 def test_layer_routes_by_feature_type(grid_city: _GridCity) -> None:
     """Data URLs name a feature type; several layers can share it, so a layer's id is
     no address."""
-    for feature_type in ("landsat_hot_season", "grid_cell"):
-        response = grid_city.client.get(f"{grid_city.layers}/{feature_type}/export")
+    for path in ("landsat_hot_season/geojson", "grid_cell/export"):
+        response = grid_city.client.get(f"{grid_city.layers}/{path}")
         assert response.status_code == 200, response.text
     for layer_id in ("heat_lst", "population"):
         for route in ("export", "geojson"):
