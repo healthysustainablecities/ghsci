@@ -20,8 +20,8 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.api.dependencies import get_control_plane, get_db_gate
-from ghsci.api.map_generation import published_snapshot
+from ghsci.api.attribution import published_generation
+from ghsci.api.dependencies import get_db_gate
 from ghsci.api.openapi import problem_responses
 from ghsci.api.project_db import ensure_project_readable, open_project_backend_or_404
 from ghsci.api.vocabulary import LocaleDep, translate
@@ -44,7 +44,6 @@ from ghsci.indicators.registry import indicator_registry
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.launch.run_launcher import resolve_paths
 from ghsci.orchestration.rasters import view_raster_key
-from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import FeatureId, ProjectId
 
@@ -174,19 +173,18 @@ async def get_access_view(
         raise NotFoundError("unknown destination", context={"key": key})
 
     def _read() -> AccessViewResponse:
-        built = published_snapshot(get_control_plane(request), project_id)
-        if built is None:
+        published = published_generation(request, project_id)
+        if published is None:
             raise PreconditionFailedError(
                 "the project has no published analysis yet",
                 context={"project_id": str(project_id)},
             )
-        config = project_config_from_stored_json(built[1].config_json)
+        # The points, squares, people and shares change only with a data preparation.
+        generation, config = published
         network_mode = config.street_network.profile
         area_name = (
             config.custom_areas.original_filename if config.custom_areas else None
         )
-        # The points, squares, people and shares change only with a data preparation.
-        generation = built[0].output.phase_run_id
         cache = _inputs(project_id, generation)
         area_file = unit.removeprefix("area:") if unit != "region" else None
         slug = (

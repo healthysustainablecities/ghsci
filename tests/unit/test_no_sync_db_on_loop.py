@@ -33,6 +33,7 @@ _SYNC_DB_NAMES = {
     "resolve_current_map_generation",
     "generation_was_built",
     "published_snapshot",
+    "published_generation",
     # Not a database read, but as slow: it validates a whole project.
     "project_config_from_stored_json",
 }
