@@ -471,6 +471,22 @@
 		results.selectedFamilyKey ? marks.get(results.selectedFamilyKey) : undefined
 	);
 	const selectedFailed = $derived(selectedMark === 'failed');
+	/** The painted metric's distribution is on the map, where the threshold control
+	 *  goes: the server gives an access metric none, so they never meet. */
+	const distribution = $derived(
+		frame?.item.distribution &&
+			!areaSlug &&
+			!areaFrame &&
+			!selectedFailed &&
+			results.indicatorVisible
+			? frame
+			: null
+	);
+	/** Not read while a run replaces them: the reads are refused until it ends. */
+	const cityVersion = $derived.by(() => {
+		const city = projectWorkspace.data?.city_indicators;
+		return city?.status === 'updating' ? null : resultSets(city?.items);
+	});
 
 	// --- the run log ----------------------------------------------------------
 	let pastRunId = $state<string | null>(null);
@@ -750,13 +766,29 @@
 					ariaLabel={msg.access_view_threshold({ distance: formatNumber(access.value) })}
 				/>
 			{/if}
+			<!-- How the residents are spread over the painted metric's values. No message
+				 if it cannot load: the map does not need it. -->
+			{#if distribution}
+				{#await import('#lib/components/results/MetricDistribution.svelte') then module}
+					<module.default
+						projectId={projectStore.id}
+						item={distribution.item}
+						summary={distribution.summary}
+						{scale}
+						label={paintedLabel}
+						unit={paintedUnit}
+						{cityVersion}
+						class="max-sm:top-16 max-sm:right-14 max-sm:left-3"
+					/>
+				{:catch}{/await}
+			{/if}
 			<!-- The map's status chips, stacked at the top of the map, clear of the city,
-				 and below the threshold control while it is shown, so it never covers
+				 and below the bar at the top while one is shown, so it never covers
 				 them and they never cover each other. -->
 			<div
 				class={[
 					'pointer-events-none absolute left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-2',
-					showAccessControl ? 'top-16 max-sm:top-28' : 'top-4 max-sm:top-16'
+					showAccessControl || distribution ? 'top-16 max-sm:top-28' : 'top-4 max-sm:top-16'
 				]}
 			>
 				<!-- Why the map paints nothing for the chosen indicator, when it cannot yet:
