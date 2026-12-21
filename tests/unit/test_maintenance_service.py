@@ -314,36 +314,28 @@ def test_curated_integrity_audit_and_repair_retire_stale_observations(
 
 
 @pytest.mark.unit
-def test_audit_skips_unstored_heat_layers(tmp_path: Path) -> None:
-    """Population is always audited, a heat input once it is stored. One whose file is
-    gone is stored: both parts of the audit name it."""
+def test_audit_counts_missing_values_of_population_only(tmp_path: Path) -> None:
+    """A heat input is blank by design where nobody lives, so its blanks are no issue;
+    its file being gone is one."""
     with duckdb_backend(tmp_path) as _db:
         backend = _db.open_project_backend(ProjectId(uuid4()))
         squares = write_grid(backend, {"a": (0, 0), "b": (0, 1)})
+        write_layer(backend, "cdr", {squares["a"]: 50.0, squares["b"]: None})
 
-        def coverage() -> dict[str, tuple[str, int, int]]:
-            return {
-                issue.attribute_key: (
-                    issue.type_slug,
-                    issue.current_features,
-                    issue.features_missing_current_value,
-                )
-                for issue in svc.audit_curated_integrity(backend).choropleth_coverage
-            }
-
-        assert coverage() == {"population_total": ("grid_cell", 2, 2)}
-
-        write_layer(backend, "imr", {squares["a"]: 50.0, squares["b"]: None})
-        assert coverage() == {
-            "population_total": ("grid_cell", 2, 2),
-            "imr": ("grid_cell", 2, 1),
-        }
+        audit = svc.audit_curated_integrity(backend)
+        [population] = audit.choropleth_coverage
+        assert (population.type_slug, population.attribute_key) == (
+            "grid_cell",
+            "population_total",
+        )
+        assert population.features_missing_current_value == 2
+        assert audit.unreadable_grid_layers == []
 
         [file] = backend.grid_layers.files()
         file.unlink()
-        assert coverage()["imr"] == ("grid_cell", 2, 2)
-        unreadable = svc.audit_curated_integrity(backend).unreadable_grid_layers
-        assert [layer.name for layer in unreadable] == ["imr"]
+        audit = svc.audit_curated_integrity(backend)
+        assert audit.choropleth_coverage == [population]
+        assert [layer.name for layer in audit.unreadable_grid_layers] == ["cdr"]
 
 
 def _plane_with_pins(tmp_path: Path) -> tuple[Any, dict[str, str]]:

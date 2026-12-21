@@ -290,23 +290,35 @@ def test_packaged_poi_categories_follow_the_reader_an_operator_s_keep_theirs(
 
 
 def test_vocabulary_covers_every_layer_id() -> None:
-    names = {f"layer.{layer_id}" for layer_id in LAYER_REGISTRY}
-    for words in (vocabulary.english(), _load(APP_CATALOGUES / "es.json")):
-        assert {key for key in words if key.startswith("layer.")} == names
-
-
-def test_layers_of_one_feature_type_keep_their_own_names() -> None:
-    layers = [
-        {"id": layer_id, "type_slug": style.feature_type, "name": style.name}
+    keys = {f"layer.{layer_id}" for layer_id in LAYER_REGISTRY} | {
+        f"layer.{layer_id}.unit_label"
         for layer_id, style in LAYER_REGISTRY.items()
-        if style.feature_type == "landsat_hot_season"
+        if style.unit_label is not None
+    }
+    for words in (vocabulary.english(), _load(APP_CATALOGUES / "es.json")):
+        assert {key for key in words if key.startswith("layer.")} == keys
+
+
+def test_a_layer_s_name_and_unit_follow_the_reader() -> None:
+    ids = ("heat_lst", "heat_albedo", "heat_pop_density", "ndvi_year")
+    layers = [
+        {
+            "id": layer_id,
+            "type_slug": LAYER_REGISTRY[layer_id].feature_type,
+            "name": LAYER_REGISTRY[layer_id].name,
+            "unit_label": LAYER_REGISTRY[layer_id].unit_label,
+        }
+        for layer_id in ids
     ]
 
     spanish = vocabulary.localized_layer_names(layers, "es")
 
-    assert [layer["name"] for layer in spanish] == [
-        "Temperatura de la superficie",
-        "Reflectividad de la superficie",
+    # The first two share a feature type; the last has no unit.
+    assert [(layer["name"], layer["unit_label"]) for layer in spanish] == [
+        ("Temperatura de la superficie", "°C"),
+        ("Reflectividad de la superficie", "albedo (0 a 1)"),
+        ("Densidad de población en torno a cada cuadrado", "personas por km²"),
+        ("NDVI, anual", None),
     ]
 
 

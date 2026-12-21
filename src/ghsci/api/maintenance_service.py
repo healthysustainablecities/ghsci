@@ -35,7 +35,7 @@ from ghsci.api.errors import MaintenanceCleanupError, MaintenanceSafetyError
 from ghsci.api.layers_service import choropleth_values
 from ghsci.loaders.pins import dataset_name
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.spatial.layer_registry import GRID, POPULATION, grid_attribute_layers
+from ghsci.spatial.layer_registry import LAYER_REGISTRY, POPULATION
 from ghsci.spatial.snapshots import published_result_sets, result_name
 from ghsci.storage.grid_layers import LayerProblem
 from ghsci.storage.ids import ProjectId
@@ -153,8 +153,7 @@ def pinned_projects(catalog: CacheCatalogRepository) -> list[PinnedProject]:
 
 
 class ChoroplethCoverageIssue(BaseModel):
-    """How many squares of the grid have no value in one of its layers. Population is
-    always counted, the heat inputs where the project has stored them."""
+    """One choropleth layer's missing-value count."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -610,23 +609,23 @@ def _unreadable_layers(
 
 def audit_curated_integrity(project_backend: ProjectBackend) -> CuratedIntegrityAudit:
     """Audit one project's stored rows and grid layers; every layer is opened."""
-    coverage: list[ChoroplethCoverageIssue] = []
+    # Not the heat inputs: they are blank by design where nobody lives, and a missing or
+    # damaged file is in ``unreadable_grid_layers``.
+    style = LAYER_REGISTRY["population"]
     squares = len(
-        project_backend.feature.list_current_feature_ids(feature_type_slug=GRID)
+        project_backend.feature.list_current_feature_ids(
+            feature_type_slug=style.feature_type
+        )
     )
-    # ``keys`` and not ``digest``, which is None for a stored layer whose file is gone.
-    audited = {POPULATION, *project_backend.grid_layers.keys()}
-    for _, style in grid_attribute_layers():
-        attr = style.choropleth_attribute
-        if not squares or attr is None or attr not in audited:
-            continue
-        values = choropleth_values(project_backend, style) or {}
+    coverage: list[ChoroplethCoverageIssue] = []
+    if squares:
         coverage.append(
             ChoroplethCoverageIssue(
                 type_slug=style.feature_type,
-                attribute_key=attr,
+                attribute_key=POPULATION,
                 current_features=squares,
-                features_missing_current_value=squares - len(values),
+                features_missing_current_value=squares
+                - len(choropleth_values(project_backend, style) or {}),
             )
         )
     return CuratedIntegrityAudit(
