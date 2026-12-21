@@ -1,7 +1,7 @@
 // One vocabulary groups the indicators everywhere: an indicator's catalog `category`
 // is its topic (backend `Topic`), and the server's `/catalog/enums` `topics` give each
 // topic's heading, in the reader's language, and its order. Only the icons live here.
-import { Bus, LayoutGrid, MapPin, Footprints, Boxes, Building2, Trees } from '@lucide/svelte';
+import { LayoutGrid, MapPin, Footprints, Boxes, Building2, Trees } from '@lucide/svelte';
 import type { Component } from 'svelte';
 import * as m from '#lib/paraglide/messages.js';
 
@@ -24,23 +24,20 @@ export function topicCard(
 	return { family: key, label, icon: topicIcon(key), rank };
 }
 
-// The grouping the Analysis Indicators list, the Overview's city summary and the
-// cards above share, so a topic looks the same wherever it appears. Anything new
+// The grouping the Analysis Indicators list, the comparison and the cards above
+// share, so a topic looks the same wherever it appears. Anything new
 // gets the neutral glyph rather than no icon.
 const TOPIC_ICONS: Record<string, Component> = {
 	access: MapPin,
 	walkability: Footprints,
 	density: LayoutGrid,
 	city_profile: Building2,
-	green_space: Trees,
-	// Not a catalog topic: the Overview splits public transport out of `access`
-	// (citySummary.ts), since it alone has sources of its own (mapped, timetabled).
-	public_transport: Bus
+	green_space: Trees
 };
 
 export const topicIcon = (topic: string): Component => TOPIC_ICONS[topic] ?? Boxes;
 
 /** Topics in catalog order, City profile first: who the city is, then how it does
- *  (the Overview's and the comparison's order). */
+ *  (the comparison's order). */
 export const cityProfileFirst = <T extends { topic: string }>(sections: T[]): T[] =>
 	sections.sort((a, b) => Number(b.topic === 'city_profile') - Number(a.topic === 'city_profile'));

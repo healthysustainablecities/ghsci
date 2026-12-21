@@ -53,7 +53,7 @@ demoted to a *resume hint* consumed only by `/`.
 ```text
 /                                       project picker (redirects to the
                                         pointer'd project when one exists)
-/projects/{id}                          Overview — status, readiness, next action, city summary
+/projects/{id}                          Overview — city profile once there are results; else status, readiness, next action
 /projects/{id}/analysis                 Analysis — the workspace (see below)
 /projects/{id}/data                     raw-source inventory (ingested assets)
 /projects/{id}/settings/<slug>          project config, one section per slug
@@ -341,7 +341,7 @@ in its creator's language (`projectStore.create`), and the Report menu lists the
 viewer's language first.
 
 **Moving text into messages** goes one screen at a time. Spanish started with a
-pilot slice: the top bar, Preferences, the Overview's city summary and project-card
+pilot slice: the top bar, Preferences, the Overview's city profile and project-card
 actions, the Analysis tool names, legend and map chip, and the Download panel,
 with the API's own words (`src/ghsci/i18n/app/es.json`). Every Spanish string is
 a `draft` until a native speaker approves it, and a workstation offers the

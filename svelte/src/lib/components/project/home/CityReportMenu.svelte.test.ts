@@ -24,7 +24,7 @@ test('one PDF per language, to view in a new tab or to download', async () => {
 	const reports: WorkspaceReports = { status: 'available', items: [report('en'), report('es')] };
 	const screen = await render(CityReportMenu, { reports });
 
-	await screen.getByRole('button', { name: 'Report' }).click();
+	await screen.getByRole('button', { name: 'Full spatial report (PDF)' }).click();
 	const view = screen.getByRole('group', { name: 'View' });
 	const download = screen.getByRole('group', { name: 'Download' });
 	await expect.element(view.getByRole('menuitem', { name: 'English' })).toBeVisible();
@@ -32,7 +32,7 @@ test('one PDF per language, to view in a new tab or to download', async () => {
 	expect(screen.getByText(/Out of date/).query()).toBeNull();
 
 	await view.getByRole('menuitem', { name: 'Spanish' }).click();
-	await screen.getByRole('button', { name: 'Report' }).click();
+	await screen.getByRole('button', { name: 'Full spatial report (PDF)' }).click();
 	await screen
 		.getByRole('group', { name: 'Download' })
 		.getByRole('menuitem', { name: 'Spanish' })
@@ -48,7 +48,7 @@ test('an out-of-date report still downloads, and says where to update it', async
 	const screen = await render(CityReportMenu, {
 		reports: { status: 'stale', items: [report('en')] }
 	});
-	await screen.getByRole('button', { name: 'Report' }).click();
+	await screen.getByRole('button', { name: 'Full spatial report (PDF)' }).click();
 	await expect
 		.element(screen.getByText('Out of date. Update it from Analysis › Download.'))
 		.toBeVisible();
@@ -64,7 +64,7 @@ test("the viewer's own language comes first", async () => {
 	const screen = await render(CityReportMenu, {
 		reports: { status: 'available', items: [report('es'), report('en')] }
 	});
-	await screen.getByRole('button', { name: 'Report' }).click();
+	await screen.getByRole('button', { name: 'Full spatial report (PDF)' }).click();
 	const view = screen.getByRole('group', { name: 'View' });
 	await expect.element(view.getByRole('menuitem', { name: 'Spanish' })).toBeVisible();
 	const order = (group: typeof view) =>

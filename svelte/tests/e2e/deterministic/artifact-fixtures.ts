@@ -1041,14 +1041,23 @@ export async function installArtifactFixture(
 				body: openSpaceCollection(scenario.openSpaces)
 			});
 		}
-		// The Overview's city summary: the whole-city figure, when a scenario has one.
+		// The city's figures, when a scenario has them: a headline of the Overview's
+		// profile, and one only the comparison lists.
 		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/city-summary`) {
 			const city = scenario.hasComputedResults === true && !scenario.hasRenderableResults;
 			return json(route, {
 				computed_at: city ? '2026-01-01T12:00:00Z' : null,
-				figures: city ? [{ slug: 'city_access_to_fresh_food', value: 72.5, reference: null }] : []
+				figures: city
+					? [
+							{ slug: 'pop_pct_access_500m_pt_any_score', value: 81.3, reference: null },
+							{ slug: 'city_access_to_fresh_food', value: 72.5, reference: null }
+						]
+					: []
 			});
 		}
+		// The profile's map: no published distances here, so a line of text stands in.
+		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/access/daily_needs/view`)
+			return json(route, { detail: 'No published distances' }, 409);
 		// The data credits the results map shows before the basemap's.
 		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/attribution`) {
 			return json(route, {

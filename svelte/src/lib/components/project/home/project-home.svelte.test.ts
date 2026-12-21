@@ -8,7 +8,6 @@ vi.mock('#lib/components/widgets/MapPreview.svelte', async () => ({
 
 import ProjectOverviewHero from './ProjectOverviewHero.svelte';
 import ProjectPlaceCard from './ProjectPlaceCard.svelte';
-import type { CityTile } from './citySummary.js';
 import ProjectRegionPreview from './ProjectRegionPreview.svelte';
 import ProjectStateBlock from './ProjectStateBlock.svelte';
 
@@ -98,8 +97,12 @@ test('the card shows no condition until it has one', async () => {
 });
 
 test('with results the card states the city itself, then the actions', async () => {
-	const fact = (key: string, label: string, value: number, unit: string) =>
-		({ key, slug: key, label, value, unit }) as CityTile;
+	const fact = (key: string, label: string, value: number, unit: string) => ({
+		key,
+		label,
+		value,
+		unit
+	});
 	const screen = await render(ProjectPlaceCard, {
 		name: 'Parma',
 		condition: 'ok',
@@ -121,7 +124,7 @@ test('with results the card states the city itself, then the actions', async () 
 	await expect.element(screen.getByText('192,013')).toBeInTheDocument();
 	await expect.element(screen.getByText('261')).toBeInTheDocument();
 	await expect.element(screen.getByText('people per km²')).toBeInTheDocument();
-	// No results on the card: they are the city summary's, below it.
+	// No results on the card: they are the city profile's.
 	expect(screen.getByText(/quarter|median|reference cities/i).query()).toBeNull();
 	await expect
 		.element(screen.getByRole('link', { name: '6 map layers' }))
@@ -130,20 +133,6 @@ test('with results the card states the city itself, then the actions', async () 
 		.element(screen.getByRole('link', { name: 'Compare' }))
 		.toHaveAttribute('href', '/compare?projects=p1');
 	expect(document.querySelectorAll('[data-role="next-action"]')).toHaveLength(1);
-});
-
-test('facts that data preparation withholds keep their place on the card', async () => {
-	const screen = await render(ProjectPlaceCard, {
-		name: 'Parma',
-		condition: 'busy',
-		conditionLabel: 'Running',
-		action,
-		editHref: '/projects/p1/settings/region',
-		factsPending: true
-	});
-
-	expect(document.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(8);
-	expect(screen.getByText('City population').query()).toBeNull();
 });
 
 test('the state block summarises both outputs at a glance', async () => {

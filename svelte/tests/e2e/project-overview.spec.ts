@@ -15,13 +15,7 @@ test.describe('Project overview', () => {
 		expect(mapBox, 'the hero map should be laid out').not.toBeNull();
 		expect(mapBox!.height).toBeGreaterThan((viewport!.height * 0.3) | 0);
 
-		// MapLibre's compact credit renders the icon AND opens it, then only
-		// minimizes on a resize — which a preview never gets. Left open it is a white
-		// bar straight across the primary action.
-		await expect(page.locator('.maplibregl-ctrl-attrib')).not.toHaveClass(
-			/maplibregl-compact-show/
-		);
-		// Collapsed, not removed: OpenFreeMap ships OSM attribution in the style.
+		// The basemap credit: OpenFreeMap ships OSM attribution in the style.
 		await expect(page.locator('.maplibregl-ctrl-attrib')).toBeAttached();
 	});
 
@@ -36,11 +30,10 @@ test.describe('Project overview', () => {
 		await expect(page.getByRole('progressbar')).toHaveCount(0);
 	});
 
-	test('one condition, one way forward', async ({ page, project }) => {
+	test('one way forward', async ({ page, project }) => {
 		await page.goto(`/projects/${project.id}`);
 		await waitForMapReady(page);
 
-		await expect(page.getByTestId('project-state')).toBeVisible();
 		await expect(page.locator('[data-role="next-action"]')).toHaveCount(1);
 	});
 
