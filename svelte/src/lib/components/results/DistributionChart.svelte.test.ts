@@ -1,5 +1,5 @@
 import { render } from 'vitest-browser-svelte';
-import { expect, test } from 'vitest';
+import { beforeEach, expect, test } from 'vitest';
 import DistributionChart from './DistributionChart.svelte';
 
 const props = {
@@ -13,6 +13,12 @@ const props = {
 	label: 'How residents are spread: Density',
 	size: 'full' as 'small' | 'full'
 };
+// The test browser's mouse rests at the top-left corner. Chromium can report it
+// entering whatever bar is drawn there mid-test, so keep the chart off it.
+beforeEach(() => {
+	document.body.style.padding = '48px';
+});
+
 const bars = () => [...document.querySelectorAll<SVGRectElement>('[data-bar]')];
 
 test('the full chart is also a table of ranges and shares', async () => {
