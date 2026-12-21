@@ -69,8 +69,8 @@ router = APIRouter(prefix="/api/v1/projects", tags=["indicator-results"])
 #: set that fitted the unpaged answer this route gave before still arrives whole.
 MAX_VALUES_PAGE = 50_000
 
-_MAX_BREAKS = 16
-"""More breaks than a legend draws: the web map classes into nine at most."""
+_MAX_BREAKS = 24
+"""The most a distribution chart asks for; a legend has at most nine classes."""
 
 
 def _reject_compute_intermediate(rs: Any) -> None:

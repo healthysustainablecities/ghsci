@@ -466,9 +466,12 @@ def test_values_classes_count_cells_and_people_per_class(
     assert single["cells"] == [2]
     assert single["population"] == [400.0]
 
-    for bad in ([15, 10], [10, 10], ["nan"], ["inf"], list(range(20))):
+    for bad in ([15, 10], [10, 10], ["nan"], ["inf"], list(range(25))):
         refused = client.get(url, params={"format": "classes", "breaks": bad})
         assert refused.status_code == 422, bad
+    most = client.get(url, params={"format": "classes", "breaks": list(range(24))})
+    assert most.status_code == 200, most.text
+    assert len(most.json()["cells"]) == 25
     assert (
         client.get(url, params={"format": "summary", "breaks": [10]}).status_code == 422
     )
