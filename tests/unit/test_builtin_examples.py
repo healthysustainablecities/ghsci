@@ -21,7 +21,6 @@ import pytest
 from ghsci.api import builtin_examples
 from ghsci.api.builtin_examples import (
     _stable_example_config_hash,
-    ensure_builtin_example,
     reconcile_builtin_examples,
 )
 from ghsci.catalog.resolution import hash_project_config
@@ -42,6 +41,7 @@ from ghsci.storage.interfaces.workflow import (
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.examples import own_example_copy
 from tests._support.workflow_plane import make_control_plane
 
 
@@ -264,7 +264,7 @@ def test_reconcile_keeps_a_build_whose_snapshot_holds_a_removed_key(
 
 
 def test_reconcile_leaves_a_users_copy_alone(tmp_path: Path) -> None:
-    """An account's clone keeps the fixture's codename (codenames are unique
+    """An account's copy keeps the fixture's codename (codenames are unique
     per OWNER) and is the newest ``las-palmas`` row — the one a codename-only
     lookup picked, clobbering the user's draft on every boot."""
     alice = str(uuid4())
@@ -275,8 +275,7 @@ def test_reconcile_leaves_a_users_copy_alone(tmp_path: Path) -> None:
         reconcile_builtin_examples(
             backend, plane, backend.project_anchor
         )  # boot 1 seeds the fixture
-        ensure_builtin_example(plane, backend.project_anchor, alice)
-        (mine,) = plane.project_config.list_projects_for_owner(alice)
+        mine = own_example_copy(plane, alice)
         (fixture,) = [
             p for p in plane.project_config.list_projects() if p.owner_id is None
         ]
@@ -334,8 +333,7 @@ def test_reconcile_never_resets_a_users_data(tmp_path: Path) -> None:
         closing(make_control_plane(tmp_path)) as plane,
     ):
         reconcile_builtin_examples(backend, plane, backend.project_anchor)
-        ensure_builtin_example(plane, backend.project_anchor, alice)
-        (mine,) = plane.project_config.list_projects_for_owner(alice)
+        mine = own_example_copy(plane, alice)
         plane.project_config.save_draft(
             mine.id,
             name=mine.name,
@@ -394,83 +392,18 @@ def test_drift_reset_stops_serving_the_build_and_is_not_repeated(
         assert resets == [pid]
 
 
-def test_every_builtin_example_is_seeded_and_cloned(
+def test_every_builtin_example_is_seeded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Both Las Palmas examples, the one on the latest map and the pinned
-    reference run: one unowned fixture each, and one copy each per account. The
-    reference run's codename does not start ``las-palmas_``, so the first
-    example's copy is not taken for it (``_clone_for_owner``)."""
+    reference run: one unowned fixture each."""
     monkeypatch.setattr(builtin_examples, "BUILTIN_EXAMPLES", examples.BUILTIN_EXAMPLES)
-    owner = str(uuid4())
     with (
         duckdb_backend(tmp_path) as backend,
         closing(make_control_plane(tmp_path)) as plane,
     ):
         reconcile_builtin_examples(backend, plane, backend.project_anchor)
-        ensure_builtin_example(plane, backend.project_anchor, owner)
 
-        fixtures = {
-            p.codename
-            for p in plane.project_config.list_projects()
-            if p.owner_id is None
-        }
-        assert fixtures == {LAS_PALMAS_CODENAME, LAS_PALMAS_2025_CODENAME}
-        owned = plane.project_config.list_projects_for_owner(owner)
-        assert sorted(p.codename for p in owned) == sorted(fixtures)
-
-
-def test_ensure_clones_the_example_for_a_new_account(tmp_path: Path) -> None:
-    """§6.4 — the seeded fixture is unowned, so it is invisible under
-    fail-closed ownership; each account gets its own copy instead."""
-    owner = str(uuid4())
-    with (
-        duckdb_backend(tmp_path) as backend,
-        closing(make_control_plane(tmp_path)) as plane,
-    ):
-        reconcile_builtin_examples(
-            backend, plane, backend.project_anchor
-        )  # the unowned server-seeded row
-        assert plane.project_config.list_projects_for_owner(owner) == []
-
-        ensure_builtin_example(plane, backend.project_anchor, owner)
-
-        owned = plane.project_config.list_projects_for_owner(owner)
-        assert len(owned) == 1
-        # The clone keeps the example's own codename — `free_codename`
-        # uniquifies per OWNER and the seeded row is unowned, so nothing
-        # collides. Delete-protection keys on ownership rather than on the
-        # codename precisely so this owned copy stays deletable.
-        assert owned[0].codename == LAS_PALMAS_CODENAME
-        assert owned[0].owner_id == owner
-        # ...and the server's own row is still there, still unowned, still
-        # the one the guard protects.
-        unowned = [
-            p for p in plane.project_config.list_projects() if p.owner_id is None
-        ]
-        assert [p.codename for p in unowned] == [LAS_PALMAS_CODENAME]
-        draft = plane.project_config.get_draft(owned[0].id)
-        assert draft is not None
-        assert draft["codename"] == owned[0].codename
-        assert ProjectConfig.model_validate(draft) == las_palmas_template()
-
-
-def test_ensure_is_idempotent_and_per_owner(tmp_path: Path) -> None:
-    first, second = str(uuid4()), str(uuid4())
-    with (
-        duckdb_backend(tmp_path) as backend,
-        closing(make_control_plane(tmp_path)) as plane,
-    ):
-        ensure_builtin_example(plane, backend.project_anchor, first)
-        ensure_builtin_example(
-            plane, backend.project_anchor, first
-        )  # a retry, not a second example
-        assert len(plane.project_config.list_projects_for_owner(first)) == 1
-
-        ensure_builtin_example(plane, backend.project_anchor, second)
-        assert len(plane.project_config.list_projects_for_owner(second)) == 1
-        # One account's copy is not the other's.
-        assert (
-            plane.project_config.list_projects_for_owner(first)[0].id
-            != plane.project_config.list_projects_for_owner(second)[0].id
-        )
+        assert sorted(
+            (p.codename, p.owner_id) for p in plane.project_config.list_projects()
+        ) == [(LAS_PALMAS_CODENAME, None), (LAS_PALMAS_2025_CODENAME, None)]
