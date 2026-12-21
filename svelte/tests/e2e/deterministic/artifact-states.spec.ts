@@ -1276,16 +1276,16 @@ test('a satellite layer is drawn from its values, keyed, read and covered', asyn
 	const ndvi = page.getByRole('checkbox', { name: 'Show NDVI, year' });
 	await expect(ndvi).not.toBeChecked();
 	await ndvi.check();
-	// the result on the map is above every input layer, and the row says so
-	await expect(page.getByTestId('layer-cover-ndvi_year')).toContainText('Covered by');
+	// the result on the map is above every input layer, so the row has no legend
+	const legend = page.getByTestId('raster-legend-ndvi_year');
+	await expect(ndvi).toBeChecked();
+	await expect(legend).toHaveCount(0);
 
 	// with the result's eye shut the layer shows, with its legend in its row
 	await page
 		.getByTestId('results-legend')
 		.getByRole('button', { name: 'Hide indicator layer' })
 		.click();
-	await expect(page.getByTestId('layer-cover-ndvi_year')).toHaveCount(0);
-	const legend = page.getByTestId('raster-legend-ndvi_year');
 	await expect(legend.getByRole('listitem')).toHaveCount(5);
 	await expect(legend).toContainText('0.20–0.40');
 	// the pointer reads the pixel it is on: the east of the study area is green
@@ -1310,7 +1310,7 @@ test('a satellite layer is drawn from its values, keyed, read and covered', asyn
 	if ((await tool.getAttribute('aria-expanded')) !== 'true') await tool.click();
 	const population = page.getByRole('checkbox', { name: 'Show Population' });
 	await population.check();
-	await expect(page.getByTestId('layer-cover-ndvi_year')).toContainText('Covered by Population');
+	await expect(legend).toHaveCount(0);
 	await expect(ndvi).toBeChecked();
 	await population.uncheck();
 	await expect(legend).toBeVisible();
@@ -1320,7 +1320,7 @@ test('a satellite layer is drawn from its values, keyed, read and covered', asyn
 		.getByTestId('results-legend')
 		.getByRole('button', { name: 'Show indicator layer' })
 		.click();
-	await expect(page.getByTestId('layer-cover-ndvi_year')).toContainText('Covered by');
+	await expect(legend).toHaveCount(0);
 	// Ends with the list open, a layer shown and its Style menu open, for the
 	// end-of-test audit.
 	await page.getByRole('button', { name: 'Style NDVI, year' }).click();
