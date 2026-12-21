@@ -73,7 +73,7 @@ export function createDownloads(workspace: AnalysisWorkspace) {
 		get hrefs() {
 			return hrefs;
 		},
-		// CSV is for indicators only: layers are always GeoJSON.
+		// CSV is for indicators only: layers are GeoJSON, satellite images GeoTIFF.
 		get layerCaveat(): boolean {
 			return format === 'csv' && layerSlugs.size > 0;
 		},

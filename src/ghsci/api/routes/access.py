@@ -173,14 +173,14 @@ async def get_access_view(
         raise NotFoundError("unknown destination", context={"key": key})
 
     def _read() -> AccessViewResponse:
-        published = published_generation(request, project_id)
-        if published is None:
+        built = published_generation(request, project_id)
+        if built is None:
             raise PreconditionFailedError(
                 "the project has no published analysis yet",
                 context={"project_id": str(project_id)},
             )
         # The points, squares, people and shares change only with a data preparation.
-        generation, config = published
+        generation, config = built
         network_mode = config.street_network.profile
         area_name = (
             config.custom_areas.original_filename if config.custom_areas else None
