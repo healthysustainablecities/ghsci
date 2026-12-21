@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+import anyio
 import numpy as np
 import pytest
 import rasterio
@@ -321,6 +322,59 @@ def test_renders_never_exceed_the_limiter(
         codes = [future.result().status_code for future in futures]
     assert codes == [200] * len(tiles)
     assert state["max"] == 4
+
+
+def test_tiles_are_drawn_on_threads_that_stay(
+    served: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A thread builds its projections once; one dropped when idle builds them again."""
+    names = []
+
+    def draw(*_: Any) -> bytes:
+        names.append(threading.current_thread().name)
+        return b"png"
+
+    monkeypatch.setattr(rasters_route, "render_tile", draw)
+    for x in range(3):
+        assert served["client"].get(f"{_base(served)}/3/{x}/1.png").status_code == 200
+    assert len(names) == 3
+    assert all(name.startswith("raster-render") for name in names)
+
+
+def test_a_cancelled_request_holds_its_slot_until_the_draw_ends(
+    served: dict[str, Any],
+) -> None:
+    started, release = threading.Event(), threading.Event()
+
+    class Connected:
+        app = served["app"]
+
+        async def is_disconnected(self) -> bool:
+            return False
+
+    def draw() -> bytes:
+        started.set()
+        release.wait(10)
+        return b"png"
+
+    async def cancel_mid_draw() -> tuple[int, int]:
+        limiter = served["app"].state.raster_render_limiter = anyio.CapacityLimiter(4)
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(
+                rasters_route._render,
+                Connected(),
+                served["pid"],
+                draw,
+            )
+            await anyio.to_thread.run_sync(started.wait, 10)
+            tasks.cancel_scope.cancel()
+            with anyio.CancelScope(shield=True):
+                await anyio.sleep(0.05)
+                held = limiter.borrowed_tokens
+                release.set()
+        return held, limiter.borrowed_tokens
+
+    assert anyio.run(cancel_mid_draw) == (1, 0)
 
 
 def _disconnect_after(monkeypatch: pytest.MonkeyPatch, connected_checks: int) -> None:

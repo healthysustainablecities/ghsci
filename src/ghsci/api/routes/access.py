@@ -20,8 +20,8 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.api.dependencies import get_control_plane, get_db_gate
-from ghsci.api.map_generation import published_snapshot
+from ghsci.api.attribution import published_generation
+from ghsci.api.dependencies import get_db_gate
 from ghsci.api.openapi import problem_responses
 from ghsci.api.project_db import ensure_project_readable, open_project_backend_or_404
 from ghsci.api.vocabulary import LocaleDep, translate
@@ -44,7 +44,6 @@ from ghsci.indicators.registry import indicator_registry
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.launch.run_launcher import resolve_paths
 from ghsci.orchestration.rasters import view_raster_key
-from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import FeatureId, ProjectId
 
@@ -172,26 +171,28 @@ async def get_access_view(
     ensure_project_readable(request, project_id)
     if access_share_slug(key) not in indicator_registry:
         raise NotFoundError("unknown destination", context={"key": key})
-    built = published_snapshot(get_control_plane(request), project_id)
-    if built is None:
-        raise PreconditionFailedError(
-            "the project has no published analysis yet",
-            context={"project_id": str(project_id)},
-        )
-    config = project_config_from_stored_json(built[1].config_json)
-    network_mode = config.street_network.profile
-    area_name = config.custom_areas.original_filename if config.custom_areas else None
-    # The points, squares, people and shares change only with a data preparation.
-    generation = built[0].output.phase_run_id
-    cache = _inputs(project_id, generation)
-    area_file = unit.removeprefix("area:") if unit != "region" else None
-    slug = (
-        access_share_slug(key)
-        if area_file is None
-        else area_slug(access_share_slug(key))
-    )
 
     def _read() -> AccessViewResponse:
+        built = published_generation(request, project_id)
+        if built is None:
+            raise PreconditionFailedError(
+                "the project has no published analysis yet",
+                context={"project_id": str(project_id)},
+            )
+        # The points, squares, people and shares change only with a data preparation.
+        generation, config = built
+        network_mode = config.street_network.profile
+        area_name = (
+            config.custom_areas.original_filename if config.custom_areas else None
+        )
+        cache = _inputs(project_id, generation)
+        area_file = unit.removeprefix("area:") if unit != "region" else None
+        slug = (
+            access_share_slug(key)
+            if area_file is None
+            else area_slug(access_share_slug(key))
+        )
+
         per_point = _per_point_file(request, project_id, generation)
         backend = open_project_backend_or_404(request, project_id)
         sets = backend.indicator_result.current_succeeded_sets_by_slug(
