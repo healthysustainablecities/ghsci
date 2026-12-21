@@ -519,3 +519,57 @@ def test_no_result_raster_marks_only_squares_whose_points_all_lack_a_distance() 
     point_cells = PointCells(cells=cells, covering=covering)  # type: ignore[arg-type]
     assert raster_cell_values("no_result", distances, point_cells) == {"A": 1.0}
     assert raster_cell_values("distance", distances, point_cells) == {"B": 300.0}
+
+
+def test_a_square_with_no_distance_is_drawn_only_in_the_no_result_raster(
+    city: City, tmp_path: Path
+) -> None:
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    # The published per-point file, with every distance of one square left out.
+    table = pq.read_table(city.per_point)
+    target = table["grid_id"][0].as_py()
+    mask = pc.equal(table["grid_id"], target)
+    columns = {
+        name: (
+            pc.if_else(mask, pa.scalar(None, table[name].type), table[name])
+            if name == distance_slug("convenience")
+            else table[name]
+        )
+        for name in table.column_names
+    }
+    edited = tmp_path / "per_point.parquet"
+    pq.write_table(pa.table(columns, schema=table.schema), edited)
+    kwargs: dict[str, Any] = {
+        "network_mode": city.network_mode,
+        "per_point": edited,
+    }
+    view = AccessView(threshold_m=500, scoring="binary", statistic="share_within")
+    key = rasters.view_raster_key(
+        city.project, city.root, "convenience", view, raster="no_result", **kwargs
+    )
+    assert key is not None
+    response = city.client.get(f"/api/v1/projects/{city.project_id}/rasters/{key}.json")
+    assert response.status_code == 200, response.text
+    files = rasters.raster_files(city.root, key)
+    assert files is not None and files.rule == "mean"
+    with rasterio.open(files.value) as src:
+        value = src.read(1)
+    index = city.project.grid_layers._need_index()
+    drawn = {
+        fid: float(v)
+        for fid, v in zip(index.ids, value[index.rows, index.cols], strict=True)
+        if not np.isnan(v)
+    }
+    [square] = drawn
+    assert drawn[square] == 1.0 and str(square) == target
+    distances = square_values(
+        city.project,
+        "convenience",
+        view,
+        raster="distance",
+        **kwargs,
+    )
+    assert square not in distances and distances

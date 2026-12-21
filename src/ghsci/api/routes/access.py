@@ -260,9 +260,7 @@ async def get_access_view(
             shares = view.model_copy(update={"statistic": "share_within"})
             root = resolve_paths(request, ProjectId(project_id)).artifact_root
 
-            def raster(
-                raster: Literal["distance", "no_result"] | None,
-            ) -> str | None:
+            def raster(kind: Literal["distance", "no_result"] | None) -> str | None:
                 return view_raster_key(
                     backend,
                     root,
@@ -272,7 +270,7 @@ async def get_access_view(
                     per_point=per_point,
                     published=shares == published,
                     input_cache=cache,
-                    raster=raster,
+                    raster=kind,
                 )
 
             raster_key = raster(None)

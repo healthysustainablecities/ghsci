@@ -177,9 +177,7 @@ def cell_values(
     if view.statistic == "median_distance":
         in_cell = covering[inside]
         counts = np.bincount(in_cell, minlength=len(cells))
-        nearest = np.full(len(covering), np.inf)
-        for d in point_distances:
-            nearest = np.fmin(nearest, np.where(np.isfinite(d), d, np.inf))
+        nearest = _nearest(point_distances, len(covering))
         order = np.argsort(in_cell, kind="stable")
         groups = np.split(nearest[inside][order], np.cumsum(counts)[:-1])
         medians = {
@@ -208,6 +206,17 @@ def cell_values(
     return {cells[p]: value for p, value in means.items()}
 
 
+def _nearest(point_distances: Sequence[Any], n: int) -> Any:
+    """Each point's nearest distance over the sources; ``inf`` where none is in
+    reach (NaN). The one place that says what counts as a result."""
+    import numpy as np
+
+    nearest = np.full(n, np.inf)
+    for d in point_distances:
+        nearest = np.fmin(nearest, np.where(np.isfinite(d), d, np.inf))
+    return nearest
+
+
 def raster_cell_values(
     kind: Literal["distance", "no_result"],
     point_distances: Sequence[Any],
@@ -221,9 +230,7 @@ def raster_cell_values(
     import numpy as np
 
     covering = point_cells.covering
-    nearest = np.full(len(covering), np.inf)
-    for d in point_distances:
-        nearest = np.fmin(nearest, np.where(np.isfinite(d), d, np.inf))
+    nearest = _nearest(point_distances, len(covering))
     out: dict[FeatureId, float | None] = {}
     for p in np.unique(covering[covering >= 0]).tolist():
         found = nearest[covering == p]

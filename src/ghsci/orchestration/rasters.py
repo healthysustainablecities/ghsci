@@ -245,7 +245,8 @@ def view_raster_key(
     ``weighted_mean``). Written once, named by the grid, the distances it reads and
     the view; the newest ``VIEW_RASTERS_KEPT`` stay. ``None`` with no grid, or no
     population to weight by. ``raster``: the median-distance (metres, a plain mean
-    block rule) or no-result (``1.0``) squares instead of the share; ``None`` when there are none."""
+    block rule) or no-result (``1.0``) squares instead of the share; ``None`` when
+    there are none."""
     from ghsci.indicators.access_views import (
         distance_set_ids,
         scored_key,
