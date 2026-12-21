@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Overview: each topic's map now spans the page, with the topic's figures on a card over it, as the map at the top does; on a phone the figures come first and the map follows. The map at the top no longer reads "not available" for a city where no point reaches a fresh food market, a convenience store and a stop within the search: it shows those squares in the no-result grey.
 - The operator commands (`ghsci.auth.bootstrap`, `activate`, `backup`, `restore`, `migrate_uploads`, and the others that read the deployment's `.env`) work on a server-edition install, which stores in Postgres. They stopped at "unknown storage backend 'postgres'": only the API and the apply worker loaded the edition.
 - Analysis map: walkability, daily living amenities, neighbourhood population density, neighbourhood street connectivity and the four heat scores now show how residents are spread over their values, in a small chart at the top of the map, with the city's figure beside it: the share of residents who meet the walking target where there is one, else their average. Hover or tap the figure for the full chart. No project needs a new run.
 - `deploy/postgres-auto-explain.sh verify` works on the production server. It stopped with no message where `.env` sets only `GHSCI_STORAGE__DSN`, and could not read a DSN with an escaped `&`. It now connects as the API does, and says so when there is no DSN.
