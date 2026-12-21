@@ -2329,6 +2329,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/address-lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lookup Address
+         * @description The walking distances of the sample point nearest to ``address``.
+         *
+         *     - 409 ``precondition_failed`` before an analysis is published.
+         *     - 503 ``geocoder_unavailable`` when the address service is busy or down.
+         */
+        post: operations["lookup_address"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/assets": {
         parameters: {
             query?: never;
@@ -2965,6 +2988,44 @@ export interface components {
             last_admin: boolean;
             /** Backup Retention Days */
             backup_retention_days: number | null;
+        };
+        /** AddressLookupRequest */
+        AddressLookupRequest: {
+            /** Address */
+            address: string;
+        };
+        /** AddressLookupResponse */
+        AddressLookupResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "outside" | "no_street_point" | "not_found";
+            /** Label */
+            label?: string | null;
+            /** Lon */
+            lon?: number | null;
+            /** Lat */
+            lat?: number | null;
+            /** Snap M */
+            snap_m?: number | null;
+            /**
+             * Rows
+             * @default []
+             */
+            rows: components["schemas"]["AddressRow"][];
+            /** Longest Daily M */
+            longest_daily_m?: number | null;
+        };
+        /** AddressRow */
+        AddressRow: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "fresh_food_market" | "convenience" | "pt_any" | "pt_gtfs_freq_20" | "public_open_space_any" | "large_public_green_space";
+            /** Distance M */
+            distance_m: number | null;
         };
         /**
          * AdmissionState
@@ -9738,6 +9799,39 @@ export interface operations {
             409: components["responses"]["Conflict"];
             422: components["responses"]["UnprocessableContent"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    lookup_address: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddressLookupRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddressLookupResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];
         };

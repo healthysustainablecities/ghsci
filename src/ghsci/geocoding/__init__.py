@@ -88,6 +88,16 @@ class GeocodeCandidate(BaseModel):
     geojson_geometry: dict[str, Any]
 
 
+class AddressPoint(BaseModel):
+    """One geocoded street address. Never stored, cached or logged."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    label: str
+    lon: float
+    lat: float
+
+
 class GeocodeSearchResult(BaseModel):
     """Areal candidates, plus how many ranked results were dropped.
 
@@ -141,8 +151,17 @@ class GeocodingService(Protocol):
 
     def reverse_country_code(self, lon: float, lat: float) -> str | None: ...
 
+    def locate_address(
+        self, query: str, *, viewbox: tuple[float, float, float, float]
+    ) -> AddressPoint | None:
+        """The one best match for a street address inside ``viewbox`` (west,
+        south, east, north), or ``None``. Never cached, never logged: a person's
+        address is not ours to keep."""
+        ...
+
 
 __all__ = [
+    "AddressPoint",
     "GeocodeCandidate",
     "GeocodeResult",
     "GeocodeSearchResult",

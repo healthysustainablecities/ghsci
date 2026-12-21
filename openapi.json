@@ -6433,6 +6433,76 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/address-lookup": {
+      "post": {
+        "tags": [
+          "access"
+        ],
+        "summary": "Lookup Address",
+        "description": "The walking distances of the sample point nearest to ``address``.\n\n- 409 ``precondition_failed`` before an analysis is published.\n- 503 ``geocoder_unavailable`` when the address service is busy or down.",
+        "operationId": "lookup_address",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddressLookupRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddressLookupResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/assets": {
       "get": {
         "tags": [
@@ -8396,6 +8466,139 @@
         ],
         "title": "AccountDeletionPreview",
         "description": "What closing the account would take, so the confirmation can say it."
+      },
+      "AddressLookupRequest": {
+        "properties": {
+          "address": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Address"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "title": "AddressLookupRequest"
+      },
+      "AddressLookupResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "outside",
+              "no_street_point",
+              "not_found"
+            ],
+            "title": "Status"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "lon": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lon"
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lat"
+          },
+          "snap_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snap M"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AddressRow"
+            },
+            "type": "array",
+            "title": "Rows",
+            "default": []
+          },
+          "longest_daily_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Longest Daily M"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "AddressLookupResponse"
+      },
+      "AddressRow": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "fresh_food_market",
+              "convenience",
+              "pt_any",
+              "pt_gtfs_freq_20",
+              "public_open_space_any",
+              "large_public_green_space"
+            ],
+            "title": "Key"
+          },
+          "distance_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance M"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "distance_m"
+        ],
+        "title": "AddressRow"
       },
       "AdmissionState": {
         "properties": {

@@ -11,7 +11,12 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from ghsci.geocoding import GeocodeCandidate, GeocodeResult, GeocodeSearchResult
+from ghsci.geocoding import (
+    AddressPoint,
+    GeocodeCandidate,
+    GeocodeResult,
+    GeocodeSearchResult,
+)
 
 
 def make_geocode_result(
@@ -71,7 +76,9 @@ class FakeGeocodingService:
         reverse_country_code: str | None = None,
         error: Exception | None = None,
         search_result: GeocodeSearchResult | None = None,
+        address_point: AddressPoint | None = None,
     ) -> None:
+        self._address_point = address_point
         self._result = result if result is not None else make_geocode_result()
         self._search_result = search_result
         self._reverse_country_code = reverse_country_code
@@ -134,6 +141,14 @@ class FakeGeocodingService:
     def reverse_country_code(self, lon: float, lat: float) -> str | None:
         self.calls.append({"reverse_lon": lon, "reverse_lat": lat})
         return self._reverse_country_code
+
+    def locate_address(
+        self, query: str, *, viewbox: tuple[float, float, float, float]
+    ) -> AddressPoint | None:
+        self.calls.append({"address_viewbox": viewbox})
+        if self._error is not None:
+            raise self._error
+        return self._address_point
 
 
 __all__ = ["FakeGeocodingService", "make_geocode_result"]
