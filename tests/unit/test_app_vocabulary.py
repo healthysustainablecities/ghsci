@@ -29,6 +29,7 @@ from ghsci.i18n.languages import ui_languages
 from ghsci.indicators._metric_labels import BASIS_NOTES
 from ghsci.settings.deployment import DeploymentConfig, I18nSettings
 from ghsci.settings.project_config import ProjectConfig
+from ghsci.spatial.layer_registry import LAYER_REGISTRY
 
 pytestmark = pytest.mark.unit
 
@@ -265,6 +266,7 @@ def test_packaged_poi_categories_follow_the_reader_an_operator_s_keep_theirs(
     _translating(monkeypatch, es={"poi_category.restaurant": "Restaurante"})
     layers = [
         {
+            "id": "poi",
             "type_slug": "poi",
             "name": "Points of interest",
             "categories": [
@@ -285,6 +287,27 @@ def test_packaged_poi_categories_follow_the_reader_an_operator_s_keep_theirs(
     ]
     assert "poi_category.restaurant" in vocabulary.english()
     assert vocabulary.localized_layer_names(layers, BASE_LOCALE) is layers
+
+
+def test_vocabulary_covers_every_layer_id() -> None:
+    names = {f"layer.{layer_id}" for layer_id in LAYER_REGISTRY}
+    for words in (vocabulary.english(), _load(APP_CATALOGUES / "es.json")):
+        assert {key for key in words if key.startswith("layer.")} == names
+
+
+def test_layers_of_one_feature_type_keep_their_own_names() -> None:
+    layers = [
+        {"id": layer_id, "type_slug": style.feature_type, "name": style.name}
+        for layer_id, style in LAYER_REGISTRY.items()
+        if style.feature_type == "landsat_hot_season"
+    ]
+
+    spanish = vocabulary.localized_layer_names(layers, "es")
+
+    assert [layer["name"] for layer in spanish] == [
+        "Temperatura de la superficie",
+        "Reflectividad de la superficie",
+    ]
 
 
 @pytest.mark.parametrize("tag", [BASE_LOCALE, "es"])

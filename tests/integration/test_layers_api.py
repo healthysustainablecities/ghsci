@@ -17,7 +17,7 @@ from cachelib import SimpleCache
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
-from ghsci.api.layers_service import manifest_schema_version
+from ghsci.api.layers_service import grid_export_values, manifest_schema_version
 from ghsci.api.map_generation import MapGeneration
 from ghsci.loaders.builtins._heat_keys import INPUT_COLUMNS, LAND_SHARE_KEY
 from ghsci.settings import (
@@ -26,6 +26,7 @@ from ghsci.settings import (
     DeploymentConfig,
     RegionFromBounds,
 )
+from ghsci.spatial.layer_registry import grid_attribute_layers
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
 from ghsci.storage.errors import TileReadTimeout
 from ghsci.storage.ids import DataSourceId, FeatureTypeId, IngestionRunId, ProjectId
@@ -821,6 +822,19 @@ def test_grid_export_carries_heat_inputs(grid_city: _GridCity) -> None:
     assert values["b"] == {k: v + 0.5 for k, v in expected.items() if k != "imr"}
     assert "missing_layers" not in body
     assert grid_city.get("grid_cell/geojson")[1] == {"a": {PEOPLE: 5.0}, "b": {}}
+
+
+@pytest.mark.integration
+def test_grid_export_carries_every_grid_layer_of_the_map(grid_city: _GridCity) -> None:
+    shown = {style.choropleth_attribute for _, style in grid_attribute_layers()}
+    for key in shown:
+        assert key is not None
+        grid_city.write(key, 1.0, 2.0)
+
+    values, missing = grid_export_values(grid_city.backend)
+
+    assert shown <= set(values)
+    assert missing == []
 
 
 @pytest.mark.integration

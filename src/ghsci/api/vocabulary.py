@@ -244,7 +244,7 @@ def english() -> dict[str, str]:
     words.update({f"grain.{key}": label for key, label in GRAIN_LABELS.items()})
     words.update({f"basis.{key}": note for key, note in BASIS_NOTES.items()})
     words.update(
-        {f"layer.{slug}": style.name for slug, style in LAYER_REGISTRY.items()}
+        {f"layer.{layer_id}": style.name for layer_id, style in LAYER_REGISTRY.items()}
     )
     words.update(
         {f"poi_category.{i}": label for i, label in builtin_category_labels().items()}
@@ -352,7 +352,7 @@ def localized_layer_names(
     return [
         {
             **layer,
-            "name": translate(locale, f"layer.{layer['type_slug']}", layer["name"]),
+            "name": translate(locale, f"layer.{layer['id']}", layer["name"]),
             **(
                 {"categories": [category(c) for c in layer["categories"]]}
                 if layer.get("categories")
