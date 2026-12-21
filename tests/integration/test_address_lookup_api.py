@@ -55,6 +55,8 @@ DISTANCES: dict[str, list[float]] = {
     "public_open_space_any": [100.0, 100.0, 100.0],
     "large_public_green_space": [900.0, 100.0, 100.0],
 }
+HORIZONS = {"pt_gtfs_any": 3000.0, "pt_gtfs_freq_20": 1500.0}
+"""How far a search went, where not the default 2000 m."""
 UNBUFFERED = (-15.44, 28.12, -15.42, 28.14)
 BUFFERED = (-15.46, 28.10, -15.40, 28.16)
 ADDRESS = "Calle Mayor de Triana 50"
@@ -203,7 +205,12 @@ def _seed(
     )
     sets = {}
     for key in keys:
-        rs = open_set(pb, distance_slug(key), network_mode=MODE, parameters_json={})
+        rs = open_set(
+            pb,
+            distance_slug(key),
+            network_mode=MODE,
+            parameters_json={"accessibility_distance_m": HORIZONS.get(key, 2000.0)},
+        )
         sets[distance_slug(key)] = pb.indicator_result.complete_result_set(
             rs.id, status="succeeded", completed_at=datetime.now(UTC)
         )
@@ -250,6 +257,12 @@ def test_lookup_returns_distances_of_nearest_point(make_city: Any) -> None:
         "pt_gtfs_freq_20": None,  # beyond the horizon: null, never NaN
         "public_open_space_any": 100.0,
         "large_public_green_space": 900.0,
+    }
+    # As each destination's access view says it: the farther of the two stop searches.
+    assert {row["key"]: row["horizon_m"] for row in body["rows"]} == {
+        **dict.fromkeys(rows, 2000.0),
+        "pt_any": 3000.0,
+        "pt_gtfs_freq_20": 1500.0,
     }
     assert body["longest_daily_m"] == max(300.0, 150.0, min(200.0, 400.0))
     assert "NaN" not in r.text

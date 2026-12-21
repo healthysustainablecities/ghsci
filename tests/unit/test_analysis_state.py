@@ -644,6 +644,18 @@ def test_indicators_are_updating_while_a_run_that_recomputes_them_prepares(
 
     assert state.map_layers.status == "running"
     assert state.results.status == "running"
+    # The results it will replace exist, whether or not they can be read now.
+    assert state.results.completed_at is not None
+
+
+def test_a_first_run_replaces_no_results(plane: Any) -> None:
+    active = _workflow(plane, status="running")
+    _phase(plane, active.id, DATA, status="running", position=100)
+    _phase(plane, active.id, INDICATORS, status="blocked", position=200)
+
+    results = _service(plane, stored_results=set()).get_state(PROJECT_ID).results
+
+    assert results.status == "running" and results.completed_at is None
 
 
 def _never_run(plane: Any, service: AnalysisStateService) -> None:

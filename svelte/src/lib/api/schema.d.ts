@@ -3026,6 +3026,8 @@ export interface components {
             key: "fresh_food_market" | "convenience" | "pt_any" | "pt_gtfs_freq_20" | "public_open_space_any" | "large_public_green_space";
             /** Distance M */
             distance_m: number | null;
+            /** Horizon M */
+            horizon_m: number;
         };
         /**
          * AdmissionState

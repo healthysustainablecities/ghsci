@@ -8590,13 +8590,18 @@
               }
             ],
             "title": "Distance M"
+          },
+          "horizon_m": {
+            "type": "number",
+            "title": "Horizon M"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "key",
-          "distance_m"
+          "distance_m",
+          "horizon_m"
         ],
         "title": "AddressRow"
       },

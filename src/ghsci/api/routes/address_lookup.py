@@ -26,7 +26,11 @@ from ghsci.api.openapi import problem_responses
 from ghsci.api.project_db import ensure_project_readable, open_project_backend_or_404
 from ghsci.api.routes.access import _per_point_file
 from ghsci.geocoding import AddressPoint, GeocodingUnavailable
-from ghsci.indicators.access_views import daily_needs_distances, read_points
+from ghsci.indicators.access_views import (
+    daily_needs_distances,
+    horizon_of,
+    read_points,
+)
 from ghsci.indicators.builtins.destinations import distance_slug
 from ghsci.launch.run_launcher import resolve_paths
 from ghsci.loaders.builtins.region import analysis_region
@@ -72,7 +76,9 @@ class AddressRow(BaseModel):
 
     key: Key
     distance_m: float | None
-    """Walking metres to the nearest; ``None``: no route within the search horizon."""
+    """Walking metres to the nearest; ``None``: the search ended without one."""
+    horizon_m: float
+    """How far the search went, as the access view of ``key`` says it."""
 
 
 class AddressLookupResponse(BaseModel):
@@ -89,6 +95,11 @@ class AddressLookupResponse(BaseModel):
     longest_daily_m: float | None = None
     """The longest of the walks to fresh food, a convenience store and a transport
     stop; ``None`` when any of the three has no result."""
+
+
+def _slugs(key: Key) -> tuple[str, ...]:
+    """The distances ``key`` is the nearest of."""
+    return _STOPS if key == "pt_any" else (distance_slug(key),)
 
 
 def _finite(value: Any) -> float | None:
@@ -130,11 +141,7 @@ async def lookup_address(
         sets = backend.indicator_result.current_succeeded_sets_by_slug(
             network_mode=network_mode
         )
-        wanted = {
-            slug
-            for key in _KEYS
-            for slug in (_STOPS if key == "pt_any" else (distance_slug(key),))
-        }
+        wanted = {slug for key in _KEYS for slug in _slugs(key)}
         return (
             shapely.from_wkb(region.geometry_wkb_hex) if region else None,
             {slug: sets[slug] for slug in wanted if slug in sets},
@@ -219,15 +226,17 @@ def _figures(
     value = {slug: columns[i][row] for i, slug in enumerate(sets)}
 
     stops = [value[s] for s in _STOPS if s in value]
-    distances: dict[Key, float | None] = {}
-    for key in _KEYS:
-        if key == "pt_any":
-            if stops:
-                distances[key] = _finite(np.fmin.reduce(stops))
-        elif distance_slug(key) in value:
-            distances[key] = _finite(value[distance_slug(key)])
+    rows = [
+        AddressRow(
+            key=key,
+            distance_m=_finite(np.fmin.reduce([value[slug] for slug in slugs])),
+            horizon_m=max(horizon_of(sets[slug]) for slug in slugs),
+        )
+        for key in _KEYS
+        if (slugs := [slug for slug in _slugs(key) if slug in value])
+    ]
     daily = None
-    if {"fresh_food_market", "convenience", "pt_any"} <= distances.keys():
+    if {"fresh_food_market", "convenience", "pt_any"} <= {row.key for row in rows}:
         daily = _finite(
             daily_needs_distances(
                 value[distance_slug("fresh_food_market")],
@@ -239,7 +248,7 @@ def _figures(
         update={
             "status": "ok",
             "snap_m": float(gaps[nearest]),
-            "rows": [AddressRow(key=k, distance_m=d) for k, d in distances.items()],
+            "rows": rows,
             "longest_daily_m": daily,
         }
     )

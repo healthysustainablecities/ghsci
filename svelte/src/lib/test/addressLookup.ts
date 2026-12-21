@@ -8,12 +8,12 @@ export const FOUND: AddressLookupResponse = {
 	lat: 45.05,
 	snap_m: 14.2,
 	rows: [
-		{ key: 'fresh_food_market', distance_m: 230.4 },
-		{ key: 'convenience', distance_m: 184 },
-		{ key: 'pt_any', distance_m: 155 },
-		{ key: 'pt_gtfs_freq_20', distance_m: 165 },
-		{ key: 'public_open_space_any', distance_m: 38 },
-		{ key: 'large_public_green_space', distance_m: 889 }
+		{ key: 'fresh_food_market', distance_m: 230.4, horizon_m: 2000 },
+		{ key: 'convenience', distance_m: 184, horizon_m: 2000 },
+		{ key: 'pt_any', distance_m: 155, horizon_m: 2000 },
+		{ key: 'pt_gtfs_freq_20', distance_m: 165, horizon_m: 2000 },
+		{ key: 'public_open_space_any', distance_m: 38, horizon_m: 2000 },
+		{ key: 'large_public_green_space', distance_m: 889, horizon_m: 2000 }
 	],
 	longest_daily_m: 230.4
 };
