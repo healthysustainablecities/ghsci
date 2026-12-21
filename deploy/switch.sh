@@ -616,7 +616,9 @@ say "syncing $APP_DIR/deploy from the activated release"
 rm -rf "$APP_DIR/deploy.new" "$APP_DIR/deploy.prev"
 cp -a "$TARGET/source/deploy" "$APP_DIR/deploy.new" \
   || die "could not copy the deploy scripts; $APP_DIR/deploy still holds the previous ones"
-chmod -R u+w "$APP_DIR/deploy.new"
+# Readable by all: ghsci-frontend-monitor.service runs its script from here as the
+# service user, and a release is closed to anyone outside its group.
+chmod -R u+w,go-w,a+rX "$APP_DIR/deploy.new"
 # root:root: ghsci-deploy.service and the watchdog run these as root, so no
 # other user may own them (cp -a kept the release's owner).
 chown -R root:root "$APP_DIR/deploy.new"

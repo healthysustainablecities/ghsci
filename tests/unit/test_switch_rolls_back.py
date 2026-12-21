@@ -153,6 +153,7 @@ def _switch(
     new_destructive: bool = False,
     fail_public: bool = False,
     rollback_to: str | None = None,
+    closed_release: bool = False,
 ) -> tuple[int, str, dict[str, Path]]:
     app = tmp_path / "app"
     _release(app, "old", "server_tokens off; # old\n")
@@ -189,6 +190,10 @@ def _switch(
         (stubs / "mv").write_text(_DARWIN_MV)
         (stubs / "mv").chmod(0o755)
 
+    if closed_release:  # as release.sh leaves one
+        source = app / "releases" / "new" / "source" / "deploy"
+        for path in (source, *source.rglob("*")):
+            path.chmod(0o750 if path.is_dir() else 0o640)
     if rollback_to is not None:
         (app / ".previous-release").write_text(rollback_to)
 
@@ -239,6 +244,17 @@ def test_a_healthy_switch_activates_everything_and_only_then_reloads_nginx(
     assert not (p["app"] / ".switch-in-progress").exists()
     # A watchdog run already under way could restart the API mid-switch.
     assert "stop ghsci-watchdog.timer ghsci-watchdog.service" in host
+
+
+def test_the_service_user_can_run_the_synced_deploy_scripts(tmp_path: Path) -> None:
+    """The frontend monitor runs its script from there as the service user. Root
+    owning a copy that kept the release's 0750 folders stopped it for a day."""
+    rc, out, p = _switch(tmp_path, closed_release=True)
+
+    assert rc == 0, out
+    units = p["app"] / "deploy" / "systemd"
+    for path in (p["app"] / "deploy", units, units / "ghsci-watchdog.sh"):
+        assert path.stat().st_mode & 0o007 == 0o005, path
 
 
 def test_a_release_nginx_does_not_serve_is_rolled_back(tmp_path: Path) -> None:
