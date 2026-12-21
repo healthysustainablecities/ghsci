@@ -308,6 +308,31 @@ test('a run that ends on another page marks the project’s workspace as out of 
 	await expect.poll(() => client.getQueryState(workspace)?.isInvalidated).toBe(true);
 });
 
+test('a phase that ends has the workspace and the analysis state read again', async () => {
+	await page.viewport(1280, 800);
+	pageState.url.pathname = '/projects/p1/data';
+	workflowResponse = RUNNING_WORKFLOW;
+	const client = new QueryClient();
+	const workspace = queryKeys.projectWorkspace('p1');
+	client.setQueryData(workspace, {});
+	const screen = await render(AppTopBarHarness, { client });
+	await expect.element(chip(screen)).toMatchTextContent(/Computing indicators/);
+	const stateReads = () =>
+		get.mock.calls.filter(([path]) => String(path).endsWith('/analysis/state')).length;
+	const before = stateReads();
+	const [indicators] = RUNNING_WORKFLOW.phases;
+	workflowResponse = {
+		...RUNNING_WORKFLOW,
+		phases: [
+			{ ...indicators, status: 'succeeded' },
+			{ ...indicators, id: 'ph2', phase_key: 'report_generation', position: 200 }
+		]
+	};
+	await client.invalidateQueries({ queryKey: queryKeys.projectWorkflowState('p1') });
+	await expect.poll(() => client.getQueryState(workspace)?.isInvalidated).toBe(true);
+	await expect.poll(stateReads, { timeout: 1000 }).toBeGreaterThan(before);
+});
+
 test('a run that starts while on Data flips the chip to running with no remount', async () => {
 	await page.viewport(1280, 800);
 	pageState.url.pathname = '/projects/p1/data';

@@ -27,6 +27,7 @@
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { cn, WIDE_SCREEN } from '#lib/utils.js';
 	import { workflowActivity } from '#lib/workflow/activity.svelte.js';
+	import { activePhase } from '#lib/workflow/phase.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { ChevronDown, FolderOpen, Settings, SlidersHorizontal, X } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
@@ -68,12 +69,21 @@
 		if (projectWorkflow.data !== undefined) workflowActivity.state = projectWorkflow.data;
 	});
 	let watchedRunId: string | null = null;
+	let watchedPhase: string | undefined;
 	$effect(() => {
 		const wf = projectWorkflow.data;
 		const pid = projectStore.id;
 		if (!wf || !pid) return;
 		if (!isWorkflowTerminal(wf.status)) {
+			// What a phase published is in the heavy reads: their next poll may be 5 s
+			// away, and until then a page would call it not computed.
+			const phase = activePhase(wf.phases ?? [])?.phase_key;
+			if (watchedRunId === wf.workflow_run_id && phase !== watchedPhase) {
+				void qc.invalidateQueries({ queryKey: queryKeys.projectWorkspace(pid) });
+				void qc.invalidateQueries({ queryKey: queryKeys.analysisState(pid) });
+			}
 			watchedRunId = wf.workflow_run_id;
+			watchedPhase = phase;
 			return;
 		}
 		if (watchedRunId !== wf.workflow_run_id) return;

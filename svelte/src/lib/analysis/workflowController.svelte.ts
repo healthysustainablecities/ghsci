@@ -219,8 +219,9 @@ export function createAnalysisWorkflowController(options: {
 			watchedRunId = workflow.workflow_run_id;
 			// No invalidation while running, deliberately: the workspace query
 			// polls at 5s and the layer manifest at 2.5s for as long as
-			// `workflowActivity.running` holds, so mid-run freshness is already
-			// covered and invalidating here would only duplicate those fetches.
+			// `workflowActivity.running` holds, and the top bar has the workspace read
+			// at once when a phase ends, so mid-run freshness is already covered and
+			// invalidating here would only duplicate those fetches.
 			return;
 		}
 		if (watchedRunId !== workflow.workflow_run_id) return;
