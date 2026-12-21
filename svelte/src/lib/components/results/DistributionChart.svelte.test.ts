@@ -1,5 +1,6 @@
 import { render } from 'vitest-browser-svelte';
-import { beforeEach, expect, test } from 'vitest';
+import { userEvent } from 'vitest/browser';
+import { expect, test } from 'vitest';
 import DistributionChart from './DistributionChart.svelte';
 
 const props = {
@@ -13,12 +14,9 @@ const props = {
 	label: 'How residents are spread: Density',
 	size: 'full' as 'small' | 'full'
 };
-// The test browser's mouse rests at the top-left corner. Chromium can report it
-// entering whatever bar is drawn there mid-test, so keep the chart off it.
-beforeEach(() => {
-	document.body.style.padding = '48px';
-});
-
+/** The test browser's real mouse stays wherever an earlier test left it, and a bar
+ *  drawn under it is entered mid-test. Rest it on the readout, which is no bar. */
+const restMouse = () => userEvent.hover(document.querySelector<HTMLElement>('[data-readout]')!);
 const bars = () => [...document.querySelectorAll<SVGRectElement>('[data-bar]')];
 
 test('the full chart is also a table of ranges and shares', async () => {
@@ -50,6 +48,7 @@ test('the target stands between the bars it divides, and is named', async () => 
 
 test('pointing at a bar reads its range and share', async () => {
 	await render(DistributionChart, { props });
+	await restMouse();
 	document
 		.querySelectorAll('[data-hit]')[1]
 		.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false }));
@@ -60,6 +59,7 @@ test('pointing at a bar reads its range and share', async () => {
 
 test('a tapped bar is still read once the finger is up; a mouse that leaves is not', async () => {
 	await render(DistributionChart, { props });
+	await restMouse();
 	const hit = document.querySelectorAll('[data-hit]')[1];
 	const send = (type: string, pointerType: string) =>
 		hit.dispatchEvent(new PointerEvent(type, { bubbles: false, pointerType }));
