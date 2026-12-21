@@ -346,7 +346,7 @@ async def get_indicator_result_values(
                 # the Population map shows it, not the region-overlap weight a city
                 # figure uses. Only the grid has people.
                 people = (
-                    choropleth_values(project_backend, LAYER_REGISTRY[grain])
+                    choropleth_values(project_backend, LAYER_REGISTRY["population"])
                     if grain == "grid_cell"
                     else None
                 )

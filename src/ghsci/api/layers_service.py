@@ -34,6 +34,7 @@ from ghsci.spatial.layer_registry import (
     LayerTheme,
     TransportHint,
     ValueUnit,
+    layer_rule,
 )
 from ghsci.spatial.pmtiles import DEFAULT_TILE_BUILDS
 from ghsci.storage.errors import GridLayerUnavailable
@@ -379,10 +380,14 @@ def _raster_key_of(
     """The value raster a raster layer shows: the composite band, or the grid's
     choropleth attribute."""
     if style.raster_band is not None:
-        source = composite_raster_source(project_backend, slug, style.raster_band)
+        source = composite_raster_source(
+            project_backend, style.feature_type, style.raster_band
+        )
         return source[0] if source is not None else None
     if slug == "grid_cell" and style.choropleth_attribute:
-        return attribute_raster_key(project_backend, style.choropleth_attribute)
+        return attribute_raster_key(
+            project_backend, style.choropleth_attribute, layer_rule(style)
+        )
     return None
 
 

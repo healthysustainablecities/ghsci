@@ -321,7 +321,7 @@ def test_the_move_brings_the_grid_files(small_city: Any, target: Any) -> None:
     moved = target.project_lifecycle.grid_dir(project_id)
     assert moved != grid
     assert {p.stem for p in moved.iterdir()} == set(digests.values())
-    key = attribute_raster_key(project, PEOPLE)
+    key = attribute_raster_key(project, PEOPLE, "peak")
     assert raster_files(moved.parent, key) is not None
 
     # The restore drill asks the store for these same files.

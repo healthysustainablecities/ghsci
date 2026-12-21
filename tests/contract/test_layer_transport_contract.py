@@ -222,7 +222,7 @@ def test_geojson_carries_the_choropleth_value(project_backend: Any) -> None:
     """The layer's value of each cell is a property of its feature; a cell with none
     omits it, as the frontend reads a missing value as "no data", not zero."""
     backend = project_backend
-    style = LAYER_REGISTRY["grid_cell"]
+    style = LAYER_REGISTRY["population"]
     _seed(backend)
     rows = backend.feature.list_current_features_geojson(feature_type_slug="grid_cell")
     assert choropleth_values(backend, style) is None

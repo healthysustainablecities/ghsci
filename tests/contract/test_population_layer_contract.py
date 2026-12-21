@@ -359,7 +359,7 @@ def test_files_and_maps_show_the_people_or_say_they_are_missing(
             "grid_cell.parquet"
         ]
 
-    key = attribute_raster_key(backend, PEOPLE)
+    key = attribute_raster_key(backend, PEOPLE, "peak")
     assert key in publish_rasters(backend, root).keys
     [file] = backend.grid_layers.files()
     drawn = raster_files(root, key)
@@ -374,7 +374,7 @@ def test_files_and_maps_show_the_people_or_say_they_are_missing(
 
     content = file.read_bytes()
     file.unlink()
-    assert attribute_raster_key(backend, PEOPLE) is None
+    assert attribute_raster_key(backend, PEOPLE, "peak") is None
     assert key not in current_raster_keys(backend).keys
     table, entry = snapshot("without")
     assert table.column_names == ["id", "name", "geometry"]
