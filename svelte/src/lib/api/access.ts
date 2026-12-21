@@ -11,24 +11,31 @@ import type { components, operations } from '#lib/api/schema.js';
 export type AccessView = components['schemas']['AccessViewResponse'];
 export type AccessViewQuery = NonNullable<operations['get_access_view']['parameters']['query']>;
 
-/** `null` when the project has not computed this view's figures since it changed
- *  (409): the reader should run the analysis, not read an error. */
-export async function fetchAccessView(
+const getAccessView = (
 	projectId: string,
 	key: string,
 	query: AccessViewQuery,
 	signal: AbortSignal
-): Promise<AccessView | null> {
-	const result = await api.GET('/api/v1/projects/{project_id}/access/{key}/view', {
+) =>
+	api.GET('/api/v1/projects/{project_id}/access/{key}/view', {
 		params: { path: { project_id: projectId, key }, query },
 		signal
 	});
+
+/** `null` on any 409: the view is not computed, or a run holds the project's
+ *  database. Either way the reader keeps what is on screen. */
+export async function fetchAccessView(
+	...request: Parameters<typeof getAccessView>
+): Promise<AccessView | null> {
+	const result = await getAccessView(...request);
 	if (result.response.status === 409) return null;
 	return unwrap(result);
 }
 
 /** The published view of `key` for the results `version` names (as `citySummaryQuery`);
- *  no version, nothing to ask. `data` is null when the project has no such view. */
+ *  no version, nothing to ask. `data` is null when these results have no such view.
+ *  A run holding the database is an error instead (409), never that answer: the
+ *  caller invalidates the query when the run lets go. */
 export function accessViewQuery(
 	projectId: () => string,
 	key: string,
@@ -37,6 +44,12 @@ export function accessViewQuery(
 	return createQuery(() => ({
 		queryKey: queryKeys.accessView(projectId(), key, version() ?? ''),
 		enabled: browser && !!projectId() && !!version(),
-		queryFn: ({ signal }) => fetchAccessView(projectId(), key, {}, signal)
+		staleTime: Infinity,
+		queryFn: async ({ signal }) => {
+			const result = await getAccessView(projectId(), key, {}, signal);
+			if ((result.error as { code?: string } | undefined)?.code === 'precondition_failed')
+				return null;
+			return unwrap(result);
+		}
 	}));
 }

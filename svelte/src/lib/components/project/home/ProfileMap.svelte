@@ -20,6 +20,7 @@
 		legend,
 		alt,
 		pin = null,
+		missing = m.profile_map_missing(),
 		padding = 24,
 		class: className
 	}: {
@@ -36,6 +37,8 @@
 		legend: Snippet;
 		alt: string;
 		pin?: { lon: number; lat: number } | null;
+		/** What stands in for a map that cannot be drawn. */
+		missing?: string;
 		/** Room kept free around the study area, e.g. for a legend over the map. */
 		padding?: number | PaddingOptions;
 		/** Sizes the map itself. */
@@ -46,7 +49,7 @@
 </script>
 
 {#if !region || !valueRaster || tileJson.failed}
-	<p class="text-muted-foreground p-4 text-sm">{m.profile_map_missing()}</p>
+	<p class="text-muted-foreground p-4 text-sm">{missing}</p>
 {:else}
 	<figure class="relative flex h-full min-w-0 flex-col">
 		<div class={cn('relative grow', className)}>

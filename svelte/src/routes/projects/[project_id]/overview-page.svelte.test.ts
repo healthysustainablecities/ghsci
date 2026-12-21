@@ -185,21 +185,32 @@ type Published = {
 	/** The indicator listing can read the results. */
 	listed?: () => boolean;
 	workflow?: () => unknown;
-	/** The access view's answer: its raster keys, or 409. */
+	/** The access view's answer: its raster keys, or 409 because these results have none. */
 	view?: { distance: string | null; none: string | null } | 'conflict';
+	/** A run holds the project's database: every read of it is refused. */
+	locked?: () => boolean;
+	resultSet?: () => string;
 	reasons?: string[];
 	results?: string;
 };
 
 /** A project with published whole-city results. */
 function wirePublished(overall: string, options: Published = {}) {
-	const listed = options.listed ?? (() => true);
+	const locked = options.locked ?? (() => false);
+	const listed = options.listed ?? (() => !locked());
+	const resultSet = options.resultSet ?? (() => 'rs-1');
 	const view = options.view ?? { distance: 'walk', none: 'none' };
 	wireGet(overall);
 	const answer = get.getMockImplementation()!;
 	const ok = (data: unknown) =>
 		Promise.resolve({ data, error: undefined, response: new Response() });
 	get.mockImplementation((path: string) => {
+		if (locked() && ['/geojson', '/city-summary', '/view'].some((read) => path.endsWith(read)))
+			return Promise.resolve({
+				data: undefined,
+				error: { status: 409, code: 'pipeline_running' },
+				response: new Response(null, { status: 409 })
+			});
 		if (path.endsWith('/analysis/state')) {
 			const comp = (status: string) => ({ status, run_id: null, reason_codes: [] });
 			return ok({
@@ -207,7 +218,7 @@ function wirePublished(overall: string, options: Published = {}) {
 				map_layers: comp('current'),
 				indicators: comp('stale'),
 				results: comp(options.results ?? 'stale'),
-				overall_status: overall,
+				overall_status: options.workflow && !options.workflow() ? 'current' : overall,
 				reasons: options.reasons ?? [],
 				active_run_id: null
 			});
@@ -239,7 +250,7 @@ function wirePublished(overall: string, options: Published = {}) {
 						slug: TRANSIT,
 						result_grain: 'region',
 						computed,
-						result_set_id: computed ? 'rs-1' : null
+						result_set_id: computed ? resultSet() : null
 					}
 				]
 			});
@@ -256,13 +267,54 @@ function wirePublished(overall: string, options: Published = {}) {
 			return view === 'conflict'
 				? Promise.resolve({
 						data: undefined,
-						error: { status: 409 },
+						error: { status: 409, code: 'precondition_failed' },
 						response: new Response(null, { status: 409 })
 					})
 				: ok({ distance_raster_key: view.distance, no_result_raster_key: view.none });
 		return answer(path);
 	});
 }
+
+const PHASES = ['data_preparation', 'indicator_computation', 'report_generation'];
+/** A run whose `current` phase is executing. */
+const runIn = (current: string) => ({
+	workflow_run_id: 'w1',
+	status: 'running',
+	scope: 'required',
+	target_phase: 'report_generation',
+	phases: PHASES.map((phase_key, index) => ({
+		id: `p-${phase_key}`,
+		phase_key,
+		position: (index + 1) * 100,
+		status:
+			phase_key === current ? 'running' : index < PHASES.indexOf(current) ? 'succeeded' : 'blocked',
+		steps_total: 0,
+		steps_done: 0,
+		warning_count: 0,
+		freshness: 'stale'
+	}))
+});
+
+/** Answers `/metrics` with `reply`, and everything else as wired before. */
+function wireMetrics(reply: () => Promise<unknown>) {
+	const answer = get.getMockImplementation()!;
+	get.mockImplementation((path: string) => (path.endsWith('/metrics') ? reply() : answer(path)));
+}
+const TRANSIT_HIDDEN = {
+	data: { items: [{ key: 'pt', display: 'hidden', grains: [{ grain: 'region', slug: TRANSIT }] }] },
+	error: undefined
+};
+
+/** Every text the page has shown, however briefly. */
+function watchText() {
+	const seen: string[] = [];
+	const observer = new MutationObserver(() => seen.push(document.body.textContent ?? ''));
+	observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+	return { seen, stop: () => observer.disconnect() };
+}
+
+const asked = (suffix: string) =>
+	get.mock.calls.filter((call) => String(call[0]).endsWith(suffix)).length;
 
 /** The page's standing rules, whatever it shows. */
 function expectOneWayForward() {
@@ -346,21 +398,43 @@ test('no access view for these results: the profile stands, without its map', as
 
 test('a hidden headline has no row, and keeps the rest', async () => {
 	wirePublished('current', { results: 'current' });
-	const answer = get.getMockImplementation()!;
-	get.mockImplementation((path: string) =>
-		path.endsWith('/metrics')
-			? Promise.resolve({
-					data: {
-						items: [{ key: 'pt', display: 'hidden', grains: [{ grain: 'region', slug: TRANSIT }] }]
-					},
-					error: undefined
-				})
-			: answer(path)
-	);
+	wireMetrics(() => Promise.resolve(TRANSIT_HIDDEN));
 	const screen = await render(Harness, { client: new QueryClient() });
 
 	await expect.element(screen.getByText('192,013')).toBeInTheDocument();
 	expect(screen.getByText('64.9%').query()).toBeNull();
+});
+
+test('no figure shows before the project says which ones it shows', async () => {
+	wirePublished('current', { results: 'current' });
+	let release!: (answer: unknown) => void;
+	wireMetrics(() => new Promise((resolve) => (release = resolve)));
+	const page = watchText();
+	const client = new QueryClient();
+	const screen = await render(Harness, { client });
+
+	await expect.poll(() => client.getQueryData(['city-summary', 'p1', 'rs-1'])).toBeTruthy();
+	await expect
+		.poll(() => document.querySelectorAll('[data-slot="skeleton"]').length)
+		.toBeGreaterThan(0);
+	release(TRANSIT_HIDDEN);
+	await expect.element(screen.getByText('192,013')).toBeInTheDocument();
+	page.stop();
+	expect(page.seen.some((text) => text.includes('64.9%'))).toBe(false);
+});
+
+test('display choices that cannot be read: the project card, with no figure', async () => {
+	wirePublished('current', { results: 'current' });
+	wireMetrics(() => Promise.resolve({ data: undefined, error: { status: 500 } }));
+	const page = watchText();
+	const screen = await render(Harness, {
+		client: new QueryClient({ defaultOptions: { queries: { retry: false } } })
+	});
+
+	await expect.element(screen.getByRole('link', { name: 'Edit region' })).toBeInTheDocument();
+	page.stop();
+	expect(page.seen.some((text) => text.includes('64.9%') || text.includes('192,013'))).toBe(false);
+	expectOneWayForward();
 });
 
 for (const overall of ['failed', 'incomplete']) {
@@ -385,46 +459,28 @@ test('before a first analysis there is no empty profile', async () => {
 });
 
 test('a re-run withholds the results during data preparation, then shows the previous ones', async () => {
-	// While data preparation rebuilds the project's database the listing reports
-	// nothing computed. Once it hands over, the page fetches the listing again and
-	// the previous results return for the rest of the run, with their date.
+	// Where the server reads beside the indicator run (Postgres): once data preparation
+	// hands over, the page fetches the listing again and the previous results return for
+	// the rest of the run, with their date.
 	let phase: 'preparing' | 'computing' = 'preparing';
-	const workflowPhase = (phase_key: string, position: number, status: string) => ({
-		id: `p-${phase_key}`,
-		phase_key,
-		position,
-		status,
-		steps_total: 0,
-		steps_done: 0,
-		warning_count: 0,
-		freshness: 'stale'
-	});
 	wirePublished('running', {
 		listed: () => phase === 'computing',
-		workflow: () => ({
-			workflow_run_id: 'w1',
-			status: 'running',
-			scope: 'required',
-			target_phase: 'report_generation',
-			phases: [
-				workflowPhase('data_preparation', 100, phase === 'preparing' ? 'running' : 'succeeded'),
-				workflowPhase('indicator_computation', 200, phase === 'preparing' ? 'blocked' : 'ready'),
-				workflowPhase('report_generation', 300, 'blocked')
-			]
-		})
+		workflow: () => runIn(phase === 'preparing' ? 'data_preparation' : 'indicator_computation')
 	});
 	const client = new QueryClient();
 	const screen = await render(Harness, { client });
 
 	await expect
-		.element(screen.getByText("The city's results come back here as soon as the data is prepared."))
+		.element(
+			screen.getByText(
+				"The city's results come back here when they can be read again, at the latest when this run ends."
+			)
+		)
 		.toBeInTheDocument();
 	expect(document.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
 	expect(cta()?.textContent?.trim()).toMatch(/^follow progress$/i);
 	expectOneWayForward();
 	// The database is held: nothing asks for what it cannot answer.
-	const asked = (suffix: string) =>
-		get.mock.calls.filter((call) => String(call[0]).endsWith(suffix)).length;
 	expect(asked('/city-summary') + asked('/view') + asked('/geojson')).toBe(0);
 	const before = asked('/indicators');
 
@@ -440,4 +496,132 @@ test('a re-run withholds the results during data preparation, then shows the pre
 		.toBeInTheDocument();
 	expect(document.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0);
 	expectOneWayForward();
+});
+
+// A run that keeps the project's database to itself from start to end (DuckDB): every
+// read is refused and the listing reports nothing computed, in every phase.
+const strictClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+/** The next poll. Never in the same millisecond as the last answer, as here it could be:
+ *  the page tells an old listing from a new one by its time. */
+const refresh = async (client: QueryClient, ...keys: string[]) => {
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	await Promise.all(keys.map((key) => client.invalidateQueries({ queryKey: [key, 'p1'] })));
+};
+
+test('a run over a profile on screen keeps it to the end, then shows the new results', async () => {
+	let phase: string | null = null;
+	let resultSet = 'rs-1';
+	wirePublished('running', {
+		locked: () => phase !== null,
+		workflow: () => phase && runIn(phase),
+		resultSet: () => resultSet
+	});
+	const client = strictClient();
+	const screen = await render(Harness, { client });
+	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
+	const map = screen.getByTestId('profile-map');
+	await expect
+		.element(map)
+		.toHaveAttribute('data-value-raster', '/api/v1/projects/p1/rasters/walk.json');
+
+	const page = watchText();
+	phase = 'data_preparation';
+	await refresh(client, 'project-workflow-state', 'analysis-state');
+	await expect.element(screen.getByText(/figures below are from the previous/)).toBeInTheDocument();
+
+	const views = asked('/view');
+	phase = 'indicator_computation';
+	await refresh(client, 'project-workflow-state');
+	await expect.poll(() => asked('/view')).toBeGreaterThan(views);
+	await expect
+		.poll(() =>
+			client.getQueryData<{ items: { computed: boolean }[] }>(['project-indicators', 'p1'])
+		)
+		.toMatchObject({ items: [{ computed: false }] });
+	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
+	await expect.element(screen.getByText(/figures below are from the previous/)).toBeInTheDocument();
+	await expect
+		.element(map)
+		.toHaveAttribute('data-value-raster', '/api/v1/projects/p1/rasters/walk.json');
+	expectOneWayForward();
+
+	phase = null;
+	resultSet = 'rs-2';
+	await refresh(client, 'project-workflow-state', 'analysis-state');
+	await expect.poll(() => client.getQueryData(['city-summary', 'p1', 'rs-2'])).toBeTruthy();
+	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
+	await expect.element(screen.getByTestId('profile-map')).toBeInTheDocument();
+	page.stop();
+	// The project card never stood in for it.
+	expect(page.seen.some((text) => text.includes('Edit region'))).toBe(false);
+	expectOneWayForward();
+});
+
+test('a map first asked for during a run says why it is missing, and comes back after it', async () => {
+	let phase: string | null = 'indicator_computation';
+	wirePublished('running', {
+		locked: () => phase !== null,
+		listed: () => true,
+		workflow: () => phase && runIn(phase)
+	});
+	const client = strictClient();
+	client.setQueryData(['city-summary', 'p1', 'rs-1'], {
+		computed_at: '2026-10-11T12:00:00Z',
+		figures: [{ slug: TRANSIT, value: 64.89 }]
+	});
+	const screen = await render(Harness, { client });
+
+	const map = screen.getByTestId('profile-map');
+	await expect
+		.element(map)
+		.toHaveAttribute('data-missing', expect.stringMatching(/cannot be read while the run/));
+	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
+
+	phase = null;
+	await refresh(client, 'project-workflow-state', 'analysis-state');
+	await expect
+		.element(map)
+		.toHaveAttribute('data-value-raster', '/api/v1/projects/p1/rasters/walk.json');
+});
+
+test('a page opened during such a run holds the place of the results until it ends', async () => {
+	let phase: string | null = 'data_preparation';
+	wirePublished('running', {
+		locked: () => phase !== null,
+		workflow: () => phase && runIn(phase)
+	});
+	const client = strictClient();
+	const screen = await render(Harness, { client });
+	await expect.element(screen.getByText(/results come back here/)).toBeInTheDocument();
+
+	const page = watchText();
+	const listings = asked('/indicators');
+	phase = 'indicator_computation';
+	await refresh(client, 'project-workflow-state');
+	await expect.poll(() => asked('/indicators')).toBeGreaterThan(listings);
+	await expect.element(screen.getByText(/results come back here/)).toBeInTheDocument();
+	expectOneWayForward();
+
+	phase = null;
+	await refresh(client, 'project-workflow-state', 'analysis-state');
+	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
+	page.stop();
+	expect(page.seen.some((text) => text.includes('Edit region'))).toBe(false);
+});
+
+test('a summary refused by a run is read again when the run lets go', async () => {
+	let phase: string | null = 'indicator_computation';
+	wirePublished('running', {
+		locked: () => phase !== null,
+		listed: () => true,
+		workflow: () => phase && runIn(phase)
+	});
+	const client = strictClient();
+	const screen = await render(Harness, { client });
+	await expect.poll(() => asked('/city-summary')).toBeGreaterThan(0);
+	await expect.element(screen.getByText(/results come back here/)).toBeInTheDocument();
+
+	phase = null;
+	await refresh(client, 'project-workflow-state', 'analysis-state');
+	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
 });

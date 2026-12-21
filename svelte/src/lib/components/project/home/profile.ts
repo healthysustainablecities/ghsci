@@ -97,8 +97,9 @@ export const MINUTE_RAMP = ['#3b528b', '#2a788e', '#1e9c89', '#44bf70', '#9bd93c
 export const WALK_BREAKS = [-3, -1.5, 0, 1.5, 3];
 
 /** The maps' neutral ink per theme: MapLibre cannot read the app's tokens. The grey of
- *  a square with no result matches no band, colour-blind or not. */
+ *  a square with no result matches no band, colour-blind or not; the pin's halo keeps
+ *  it apart from every band. */
 export const MAP_INK = {
-	light: { noResult: '#a4a7ad', outline: '#334155' },
-	dark: { noResult: '#3c3f45', outline: '#e2e8f0' }
+	light: { noResult: '#a4a7ad', outline: '#334155', pin: '#0f172a', pinHalo: '#ffffff' },
+	dark: { noResult: '#3c3f45', outline: '#e2e8f0', pin: '#f8fafc', pinHalo: '#0f172a' }
 } as const;

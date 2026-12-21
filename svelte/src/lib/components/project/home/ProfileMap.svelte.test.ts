@@ -3,6 +3,7 @@
 // machine) for what only it can show.
 import '../../../../app.css';
 import { QueryClient } from '@tanstack/svelte-query';
+import { Map as MlMap } from 'maplibre-gl';
 import { createRawSnippet } from 'svelte';
 import { render } from 'vitest-browser-svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -29,6 +30,7 @@ vi.mock('#lib/components/map/ValueRasterLayer.svelte', async () => ({
 	default: (await import('#lib/test/ValueRasterStub.svelte')).default
 }));
 
+import { themeStore } from '#lib/stores/theme.svelte.js';
 import Harness from '#lib/test/EditorQueryHarness.svelte';
 import ProfileMap from './ProfileMap.svelte';
 import { MAP_INK, METRES_PER_MINUTE, MINUTE_BREAKS, MINUTE_RAMP } from './profile.js';
@@ -115,6 +117,33 @@ test('two maps on one page each draw their own rasters', async () => {
 	await expect
 		.poll(() => rasters().map((raster) => raster.url), { timeout: 10_000 })
 		.toEqual([url('none'), url('distance'), url('green')]);
+});
+
+for (const theme of ['light', 'dark'] as const) {
+	test(`the pin stands at its place, in the ${theme} map's ink`, async () => {
+		vi.spyOn(themeStore, 'resolved', 'get').mockReturnValue(theme);
+		const source = vi.spyOn(MlMap.prototype, 'addSource');
+		const layer = vi.spyOn(MlMap.prototype, 'addLayer');
+		await mount({ pin: { lon: 10.1, lat: 44.1 } });
+		const added = () =>
+			layer.mock.calls.map(([spec]) => spec).find(({ id }) => id === 'profile-pin:circle');
+		await expect.poll(added, { timeout: 10_000 }).toBeTruthy();
+		expect(added()).toMatchObject({
+			paint: {
+				'circle-color': MAP_INK[theme].pin,
+				'circle-stroke-color': MAP_INK[theme].pinHalo
+			}
+		});
+		expect(source.mock.calls.find(([id]) => id === 'profile-pin')?.[1]).toMatchObject({
+			data: { features: [{ geometry: { type: 'Point', coordinates: [10.1, 44.1] } }] }
+		});
+	});
+}
+
+test('the caller can say why there is no map', async () => {
+	const screen = await mount({ valueRaster: null, missing: 'Wait for the run.' });
+	await expect.element(screen.getByText('Wait for the run.')).toBeVisible();
+	expect(screen.getByText(/not available for the current results/).query()).toBeNull();
 });
 
 test('without its raster a line of text stands in, with no empty frame', async () => {

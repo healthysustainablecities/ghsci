@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { ArrowRight } from '@lucide/svelte';
+	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { accessViewQuery } from '#lib/api/access.js';
 	import { analysisStateQuery } from '#lib/api/analysis.js';
 	import { citySummaryQuery } from '#lib/api/citySummary.js';
 	import { projectIndicatorsQuery } from '#lib/api/indicators.js';
 	import { queryKeys } from '#lib/api/queryKeys.js';
+	import { statusOf } from '#lib/api/submit.js';
 	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
 	import { layerGeojsonQuery, layersManifestQuery } from '#lib/api/layers.js';
 	import { projectMetricsQuery, savedDisplay } from '#lib/api/metrics.js';
@@ -82,42 +84,7 @@
 	const manifest = layersManifestQuery(projectId);
 	const listing = projectIndicatorsQuery(projectId);
 
-	// The city's figures, once whole-city results are published. Keyed by their
-	// result sets, so a new generation fetches fresh figures.
-	const cityVersion = $derived(
-		(listing.data?.items ?? [])
-			.filter((item) => item.computed && item.result_grain === 'region')
-			.map((item) => item.result_set_id)
-			.join(',') || null
-	);
-	const citySummary = citySummaryQuery(projectId, () => cityVersion);
-	const catalog = projectMetricsQuery(() => ({
-		projectId: projectId(),
-		savedDisplay: savedDisplay(projectStore.lastSavedJson),
-		enabled: cityVersion !== null
-	}));
-	// The published report, offered beside the city's figures.
-	const workspace = projectWorkspaceQuery(projectId);
-	const cityFigures = $derived(
-		visibleFigures(catalog.data?.items ?? [], citySummary.data?.figures ?? [])
-	);
-	const hasProfile = $derived(
-		headlineRows(cityFigures).length > 0 || factRows(cityFigures).length > 0
-	);
-	// What the project card states about the city itself.
-	const facts = $derived(cityFacts(catalog.data?.items ?? [], citySummary.data?.figures ?? []));
-
-	const cfg = $derived(projectStore.config);
 	const analysis = $derived(analysisState.data);
-	const readiness = $derived(getProjectReadiness(cfg));
-	// `firstMissingHref` is RELATIVE by contract (readiness.ts) — every registry in
-	// this app holds relative slugs and the consumer scopes them. Three call sites
-	// here used it raw, so "Continue setup" resolved to /projects/settings/region.
-	const continueHref = $derived(projectPath(projectStore.id, readiness.firstMissingHref));
-	const analysisHref = $derived(projectSectionHref(projectStore.id, 'analysis'));
-	// The two branches whose CTA is a genuine run verb carry the command with them.
-	const runHref = $derived(`${analysisHref}?autorun=1`);
-
 	const activeWorkflow = $derived(
 		projectWorkflow.data && !isWorkflowTerminal(projectWorkflow.data.status)
 			? projectWorkflow.data
@@ -127,24 +94,86 @@
 	const running = $derived(analysis?.overall_status === 'running' || activeWorkflow !== null);
 
 	// --- results during a run ---------------------------------------------------
-	// While data preparation rebuilds the project's database the server cannot read
-	// the city's results, and the indicator listing (fetched once, never polled)
-	// comes back with nothing computed. Results that exist are then WITHHELD, not
-	// absent: the page holds their place, and fetches the listing again as soon as
-	// data preparation hands over, so the previous results return for the rest of
-	// the run, named as such.
+	// A run keeps the project's database from readers: on Postgres while the data is
+	// prepared, on DuckDB through every phase. Meanwhile the listing (fetched once,
+	// never polled) reports nothing computed, and the reads of the results answer 409.
+	// Results that exist are then WITHHELD, not absent. So the page keeps the last
+	// generation it saw listed, or holds the results' place if it saw none, and asks
+	// again each time a phase ends: that is when the database may be readable.
+	let releasedAt = $state(0);
+	// The listing on hand was read before the last phase ended.
+	const relisting = $derived(Math.max(listing.dataUpdatedAt, listing.errorUpdatedAt) < releasedAt);
+	const unsettled = $derived(running || relisting);
+
+	// The city's figures, once whole-city results are published. Keyed by their
+	// result sets, so a new generation fetches fresh figures.
+	const listedVersion = $derived(
+		(listing.data?.items ?? [])
+			.filter((item) => item.computed && item.result_grain === 'region')
+			.map((item) => item.result_set_id)
+			.join(',') || null
+	);
+	// The page is mounted anew for each project, so this is always the open one's.
+	let lastListed = $state<string | null>(null);
+	$effect(() => {
+		if (listedVersion) lastListed = listedVersion;
+	});
+	const cityVersion = $derived(listedVersion ?? (unsettled ? lastListed : null));
+	const citySummary = citySummaryQuery(projectId, () => cityVersion);
+	const catalog = projectMetricsQuery(() => ({
+		projectId: projectId(),
+		savedDisplay: savedDisplay(projectStore.lastSavedJson),
+		enabled: cityVersion !== null
+	}));
+	// The published report, offered beside the city's figures.
+	const workspace = projectWorkspaceQuery(projectId);
+	// No figure before the project's display choices are known: a hidden one must not show.
+	const cityFigures = $derived(
+		catalog.data ? visibleFigures(catalog.data.items, citySummary.data?.figures ?? []) : []
+	);
+	const hasProfile = $derived(
+		headlineRows(cityFigures).length > 0 || factRows(cityFigures).length > 0
+	);
+	// What the project card states about the city itself.
+	const facts = $derived(cityFacts(catalog.data?.items ?? [], citySummary.data?.figures ?? []));
+
+	const cfg = $derived(projectStore.config);
+	const readiness = $derived(getProjectReadiness(cfg));
+	// `firstMissingHref` is RELATIVE by contract (readiness.ts) — every registry in
+	// this app holds relative slugs and the consumer scopes them. Three call sites
+	// here used it raw, so "Continue setup" resolved to /projects/settings/region.
+	const continueHref = $derived(projectPath(projectStore.id, readiness.firstMissingHref));
+	const analysisHref = $derived(projectSectionHref(projectStore.id, 'analysis'));
+	// The two branches whose CTA is a genuine run verb carry the command with them.
+	const runHref = $derived(`${analysisHref}?autorun=1`);
+
 	const preparing = $derived(running && executingPhase?.phase_key === 'data_preparation');
 	const withheld = $derived(
-		preparing && !hasProfile && !!analysis && analysis.results.status !== 'missing'
+		!!analysis &&
+			analysis.results.status !== 'missing' &&
+			!hasProfile &&
+			!catalog.isError &&
+			(relisting || (running && (listedVersion === null || statusOf(citySummary.error) === 409)))
 	);
 	const queryClient = useQueryClient();
 	let lastPhase: string | undefined;
-	$effect(() => {
+	// Before the page updates, so it never shows the end of a phase with the old listing.
+	$effect.pre(() => {
 		const phase = executingPhase?.phase_key;
-		if (lastPhase === 'data_preparation' && phase !== 'data_preparation') {
-			void queryClient.invalidateQueries({
-				queryKey: queryKeys.projectIndicators(projectStore.id)
-			});
+		if (lastPhase && phase !== lastPhase) {
+			const id = projectStore.id;
+			releasedAt = Date.now();
+			for (const queryKey of [
+				queryKeys.projectIndicators(id),
+				queryKeys.citySummaries(id),
+				queryKeys.accessViews(id),
+				queryKeys.layerGeojson(
+					id,
+					'region',
+					untrack(() => manifest.data?.version ?? null)
+				)
+			])
+				void queryClient.invalidateQueries({ queryKey });
 		}
 		lastPhase = phase;
 	});
@@ -257,6 +286,10 @@
 			publishedRegion.isLoading ||
 			(!studyArea && previewLoading)
 	);
+	// Refused because of the run, which says nothing about the results.
+	const mapWithheld = $derived(
+		unsettled && dailyNeeds.data === undefined && statusOf(dailyNeeds.error) === 409
+	);
 	// Tailwind `lg`, where the legend sits over the map.
 	const wide = new MediaQuery('min-width: 64rem', true);
 
@@ -332,7 +365,7 @@
 		links?: { label: string; href: string }[];
 	};
 
-	const state = $derived.by<OverviewState>(() => {
+	const overview = $derived.by<OverviewState>(() => {
 		if (!readiness.complete) {
 			return {
 				condition: 'none',
@@ -444,11 +477,11 @@
 
 {#snippet stateBlock()}
 	<ProjectStateBlock
-		title={state.title}
-		detail={state.detail ?? ''}
-		note={state.note ?? ''}
-		reasons={state.reasons ?? []}
-		steps={state.steps ?? []}
+		title={overview.title}
+		detail={overview.detail ?? ''}
+		note={overview.note ?? ''}
+		reasons={overview.reasons ?? []}
+		steps={overview.steps ?? []}
 		stages={readiness.complete && stateKnown ? stages : []}
 	/>
 {/snippet}
@@ -462,13 +495,13 @@
 				class="bg-card text-card-foreground flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl border px-4 py-3"
 			>
 				<ProjectStateBlock
-					title={state.title}
-					detail={state.detail ?? ''}
-					note={state.note ?? ''}
-					reasons={state.reasons ?? []}
+					title={overview.title}
+					detail={overview.detail ?? ''}
+					note={overview.note ?? ''}
+					reasons={overview.reasons ?? []}
 				/>
-				<Button href={state.action.href} data-role="next-action" size="sm">
-					{state.action.label}
+				<Button href={overview.action.href} data-role="next-action" size="sm">
+					{overview.action.label}
 					<ArrowRight aria-hidden="true" />
 				</Button>
 			</div>
@@ -502,6 +535,7 @@
 					breaks={MINUTE_BREAKS.map((minute) => minute * METRES_PER_MINUTE)}
 					ramp={MINUTE_RAMP}
 					alt={m.profile_map_alt({ name: cfg.name })}
+					missing={mapWithheld ? m.profile_map_busy() : undefined}
 					padding={wide.current ? { top: 40, left: 32, right: 32, bottom: 160 } : 24}
 					class="min-h-[60vh] lg:min-h-0"
 				>
@@ -528,13 +562,13 @@
 			name={cfg.name}
 			{meta}
 			description={cfg.description ?? ''}
-			condition={state.condition}
-			conditionLabel={state.conditionLabel}
-			action={state.action}
+			condition={overview.condition}
+			conditionLabel={overview.conditionLabel}
+			action={overview.action}
 			editHref={settingsHref(projectStore.id, 'region')}
 			{facts}
-			links={state.links ?? []}
-			children={state.links ? undefined : stateBlock}
+			links={overview.links ?? []}
+			children={overview.links ? undefined : stateBlock}
 			project={hasProfile ? { projectId: projectStore.id, name: cfg.name } : null}
 			reports={workspace.data?.reports}
 		/>

@@ -9,6 +9,7 @@
 		noResultRaster = null,
 		breaks,
 		alt,
+		missing,
 		legend
 	}: {
 		region: unknown;
@@ -16,6 +17,7 @@
 		noResultRaster?: string | null;
 		breaks: number[];
 		alt: string;
+		missing?: string;
 		legend: Snippet;
 	} = $props();
 </script>
@@ -25,6 +27,7 @@
 	data-region={JSON.stringify(region)}
 	data-value-raster={valueRaster}
 	data-no-result-raster={noResultRaster}
+	data-missing={missing}
 	data-breaks={breaks.join(',')}
 	role="img"
 	aria-label={alt}

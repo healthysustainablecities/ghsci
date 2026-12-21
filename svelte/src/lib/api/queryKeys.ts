@@ -89,6 +89,8 @@ export const queryKeys = {
 	// key and the old entry is never served for it.
 	citySummary: (projectId: string, version: string) =>
 		['city-summary', projectId, version] as const,
+	citySummaries: (projectId: string) => ['city-summary', projectId] as const,
+	accessViews: (projectId: string) => ['access-view', projectId] as const,
 	accessView: (projectId: string, key: string, version: string) =>
 		['access-view', projectId, key, version] as const,
 	cityCompare: (projectIds: readonly string[]) => ['city-compare', ...projectIds] as const,

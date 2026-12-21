@@ -99,8 +99,8 @@
 				id="profile-pin:circle"
 				paint={{
 					'circle-radius': 6,
-					'circle-color': '#0f172a',
-					'circle-stroke-color': '#ffffff',
+					'circle-color': ink.pin,
+					'circle-stroke-color': ink.pinHalo,
 					'circle-stroke-width': 3
 				}}
 			/>
