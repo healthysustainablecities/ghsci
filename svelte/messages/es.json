@@ -357,6 +357,15 @@
 	"date_field_year": "aaaa",
 	"date_next_month": "Mes siguiente",
 	"date_previous_month": "Mes anterior",
+	"distribution_explain_average": "La media de los residentes es {value} {unit}. Las barras muestran cómo se reparten alrededor de ella.",
+	"distribution_explain_target": "El {share} de los residentes vive donde este valor es de al menos {target} {unit}, el nivel asociado a caminar como transporte.",
+	"distribution_from": "{value} o más",
+	"distribution_label": "Cómo se reparten los residentes: {label}",
+	"distribution_note": "Los cuadrados del mapa sin valor no se cuentan.",
+	"distribution_readout_average": "Media {value}",
+	"distribution_readout_target": "{share} alcanza el objetivo",
+	"distribution_target": "Objetivo para caminar: {value}",
+	"distribution_under": "Menos de {value}",
 	"download_being_made": "Generándose…",
 	"download_button": [
 		{
