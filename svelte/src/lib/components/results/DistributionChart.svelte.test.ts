@@ -52,6 +52,20 @@ test('pointing at a bar reads its range and share', async () => {
 		.toBe('5,700 to 6,700 · 30%');
 });
 
+test('a tapped bar is still read once the finger is up; a mouse that leaves is not', async () => {
+	await render(DistributionChart, { props });
+	const hit = document.querySelectorAll('[data-hit]')[1];
+	const send = (type: string, pointerType: string) =>
+		hit.dispatchEvent(new PointerEvent(type, { bubbles: false, pointerType }));
+	const readout = () => document.querySelector('[data-readout]')?.textContent;
+	send('pointerenter', 'touch');
+	send('pointerleave', 'touch');
+	await new Promise((done) => setTimeout(done, 50));
+	expect(readout()).toContain('30%');
+	send('pointerleave', 'mouse');
+	await expect.poll(readout).toContain('Walking target');
+});
+
 test('no target, no mark', async () => {
 	await render(DistributionChart, { props: { ...props, target: null } });
 	expect(document.querySelector('[data-target]')).toBeNull();

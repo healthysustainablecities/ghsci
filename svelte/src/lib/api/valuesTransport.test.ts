@@ -90,6 +90,7 @@ describe('fetchValueClasses', () => {
 		expect(query.get('minimum')).toBe('1');
 		expect(requestSignal).toBe(controller.signal);
 		expect(counts).toEqual({
+			resultSetId: 'rs',
 			breaks: [14.285714285714286, 40],
 			cells: [1, 2, 3],
 			population: [10, 20, 70]

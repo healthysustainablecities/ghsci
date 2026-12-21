@@ -56,8 +56,9 @@ const figures = (values: Record<string, number>) =>
 	get.mockResolvedValue({
 		data: { figures: Object.entries(values).map(([slug, value]) => ({ slug, value })) }
 	});
-const even = (_p: string, _r: string, breaks: readonly number[]) =>
+const even = (_p: string, rsid: string, breaks: readonly number[]) =>
 	Promise.resolve({
+		resultSetId: rsid,
 		breaks: [...breaks],
 		cells: [...breaks.map(() => 1), 1],
 		population: [...breaks.map(() => 10), 10] as number[] | null
@@ -151,4 +152,16 @@ test('the city figures wait for a published version', async () => {
 	await expect
 		.element(screen.getByRole('button', { name: '88.4 % meet the target' }))
 		.toBeVisible();
+});
+
+test('a later read that fails leaves the chart it already has', async () => {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const screen = await render(Harness, { client, widget: density as unknown as Widget });
+	await expect
+		.element(screen.getByRole('button', { name: '88.4 % meet the target' }))
+		.toBeVisible();
+	fetchClasses.mockRejectedValue(new Error('down'));
+	await client.invalidateQueries();
+	await new Promise((done) => setTimeout(done, 50));
+	expect(widget()).not.toBeNull();
 });

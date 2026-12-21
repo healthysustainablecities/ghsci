@@ -15,8 +15,9 @@ vi.mock('#lib/api/client.js', () => ({
 // legend's class counts come from the same module; every cell lands in one class.
 const { fetchSummary, fetchClasses } = vi.hoisted(() => ({
 	fetchSummary: vi.fn(),
-	fetchClasses: vi.fn((_projectId: string, _rsid: string, breaks: readonly number[]) =>
+	fetchClasses: vi.fn((_projectId: string, rsid: string, breaks: readonly number[]) =>
 		Promise.resolve({
+			resultSetId: rsid,
 			breaks: [...breaks],
 			cells: [...breaks.map(() => 0), 1],
 			population: null
@@ -2704,8 +2705,9 @@ const cityMean: ListItem = {
 };
 const distribution = () => document.querySelector('[data-slot="metric-distribution"]');
 const withPeople = () =>
-	fetchClasses.mockImplementation((_projectId, _rsid, breaks) =>
+	fetchClasses.mockImplementation((_projectId, rsid, breaks) =>
 		Promise.resolve({
+			resultSetId: rsid,
 			breaks: [...breaks],
 			cells: [...breaks.map(() => 1), 1],
 			population: [...breaks.map(() => 10), 10] as unknown as null
@@ -2761,9 +2763,10 @@ test('a failed indicator shows no distribution', async () => {
 test('another metric brings its own distribution with it', async () => {
 	// Answers that take a moment, as over a network: the chart must follow each one
 	// without waiting for something else to redraw the page.
-	fetchClasses.mockImplementation(async (_projectId, _rsid, breaks) => {
+	fetchClasses.mockImplementation(async (_projectId, rsid, breaks) => {
 		await new Promise((done) => setTimeout(done, 40));
 		return {
+			resultSetId: rsid,
 			breaks: [...breaks],
 			cells: [...breaks.map(() => 1), 1],
 			population: [...breaks.map(() => 10), 10] as unknown as null
@@ -2809,4 +2812,63 @@ test('another metric brings its own distribution with it', async () => {
 	// Back to a metric already read: every answer is there at once.
 	await screen.getByRole('option', { name: 'Walkability' }).click();
 	await expect.element(screen.getByRole('button', { name: 'Average 678' })).toBeVisible();
+});
+
+test('two metrics on the same fixed scale never mix their people', async () => {
+	const other = 'heat_two';
+	const share = { 'rs-1': [100, 1], 'rs-two': [1, 100] } as Record<string, number[]>;
+	fetchClasses.mockImplementation(async (_projectId, rsid, breaks) => {
+		await new Promise((done) => setTimeout(done, rsid === 'rs-two' ? 200 : 0));
+		const [first, rest] = share[rsid as string];
+		return {
+			resultSetId: rsid,
+			breaks: [...breaks],
+			cells: [...breaks.map(() => 1), 1],
+			population: [first, ...breaks.map(() => rest)] as unknown as null
+		};
+	});
+	const family = (key: string, label: string) => ({
+		key,
+		label,
+		summary: '',
+		unit_label: '',
+		topic: 'heat',
+		topic_label: 'Heat',
+		grains: [{ grain: 'grid_cell', slug: key, label: 'Map grid', unit_label: '', basis_note: '' }]
+	});
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [
+			{ ...spreadItem, unit: 'score_0_100' },
+			cityMean,
+			{
+				...spreadItem,
+				unit: 'score_0_100',
+				slug: other,
+				result_set_id: 'rs-two',
+				distribution: { city_slug: 'two', target: null }
+			}
+		],
+		families: [family('population_per_sqkm', 'Heat one'), family(other, 'Heat two')],
+		valuesByRsid: { 'rs-1': { c0: 10, c1: 90 }, 'rs-two': { c0: 20, c1: 80 } },
+		cityFigures: [
+			{ slug: 'pop_nh_pop_density', value: 23 },
+			{ slug: 'two', value: 67 }
+		]
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	const seen = () => {
+		const bars = [...(distribution()?.querySelectorAll('[data-bar]') ?? [])];
+		const tall = bars.map((bar) => Number(bar.getAttribute('height')));
+		return `${distribution()?.querySelector('button')?.textContent?.trim()} first ${
+			tall[0] > tall[1] ? 'tall' : 'short'
+		}`;
+	};
+	await expect.poll(seen).toMatch(/^Average 23(\.0)? first tall$/);
+	const states = new Set<string>();
+	const watch = setInterval(() => states.add(seen()), 10);
+	await screen.getByRole('option', { name: 'Heat two' }).click();
+	await expect.poll(seen, { timeout: 5000 }).toMatch(/^Average 67(\.0)? first short$/);
+	clearInterval(watch);
+	// Only ever one metric or the other, whole.
+	for (const state of states) expect(state).toMatch(/Average (23\S* first tall|67\S* first short)/);
 });

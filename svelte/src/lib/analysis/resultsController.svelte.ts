@@ -292,7 +292,9 @@ export function createAnalysisResultsController(
 			return scale;
 		},
 		get classes() {
-			return classesQuery.data ?? null;
+			// Right after a switch the counts can still be the last metric's.
+			const counts = classesQuery.data;
+			return counts?.resultSetId === frame?.summary.resultSetId ? (counts ?? null) : null;
 		},
 		get classesPending() {
 			return classesQuery.isPending;

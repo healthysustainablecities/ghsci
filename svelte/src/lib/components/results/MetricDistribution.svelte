@@ -75,10 +75,12 @@
 	const current = $derived.by<Shown | null | undefined>(() => {
 		// Both read every time, before any return: a query announces only the fields
 		// read so far, so one skipped while the other loads would never be seen.
-		const failed = [counts.isError, city.isError].includes(true);
 		const [tally, figures] = [counts.data, city.data?.figures];
+		// A later read that fails takes nothing away: what is held is still right.
+		const failed = [counts.isError && !tally, city.isError && !figures].includes(true);
 		if (!limits.length || failed) return null;
-		if (!tally || !figures) return undefined;
+		// For an instant after a switch the counts are still the last metric's.
+		if (!tally || !figures || tally.resultSetId !== summary.resultSetId) return undefined;
 		const figure = (slug: string | undefined) =>
 			figures.find((entry) => entry.slug === slug)?.value;
 		const bars = distributionBars(limits, tally, scale);

@@ -104,7 +104,10 @@
 					height={HEIGHT}
 					fill="transparent"
 					onpointerenter={() => (pointed = index)}
-					onpointerleave={() => (pointed = null)}
+					onpointerleave={(event) => {
+						// A lifted finger also leaves: the bar it tapped stays read.
+						if (event.pointerType !== 'touch') pointed = null;
+					}}
 				/>
 			{/each}
 		{/if}
