@@ -32,6 +32,7 @@ _DEPLOY = Path(__file__).resolve().parents[2] / "deploy" / "deploy.sh"
 _RELEASE = """#!/usr/bin/env bash
 set -eu
 echo "release $1 $2" >> "$LOG"
+echo "build-home $HOME" >> "$LOG"
 R="$GHSCI_APP_DIR/releases/$2"
 mkdir -p "$R"
 tar -tf "$GHSCI_SOURCE_TARBALL" >/dev/null
@@ -51,6 +52,7 @@ _STUBS = {
     "systemctl": '#!/usr/bin/env bash\nprintf "systemctl %s\\n" "$*" >> "$LOG"\n',
     "chgrp": '#!/usr/bin/env bash\nprintf "chgrp %s\\n" "$*" >> "$LOG"\n',
     "chown": '#!/usr/bin/env bash\nprintf "chown %s\\n" "$*" >> "$LOG"\n',
+    "timeout": '#!/usr/bin/env bash\nshift\nexec "$@"\n',  # macOS has none
 }
 
 
@@ -258,6 +260,7 @@ def test_an_interrupted_deploy_is_retried_once(box: Box) -> None:
     box.record(box.c[2], "started")
     marker = box.app / ".apply-blocked"
     marker.write_text("")
+    (box.app / ".switch-in-progress").write_text("")
 
     rc, out = box.run()
 
@@ -266,7 +269,56 @@ def test_an_interrupted_deploy_is_retried_once(box: Box) -> None:
     assert box.state() == f"{box.c[2]} done"
     # The killed run's leftovers are repaired, not left blocking every apply.
     assert not marker.exists()
+    assert not (box.app / ".switch-in-progress").exists()
     assert "systemctl enable --now ghsci-watchdog.timer" in box.host()
+
+
+def test_an_operators_maintenance_is_left_alone(box: Box) -> None:
+    """The timer runs every minute. It used to delete a marker a person had put
+    up, and restart a watchdog they had stopped, in the middle of a restore."""
+    box.live_on(box.c[2])
+    box.promote(box.c[2])
+    marker = box.app / ".apply-blocked"
+    marker.write_text("")
+
+    rc, out = box.run()
+
+    assert rc == 0, out
+    assert marker.exists()
+    assert "ghsci-watchdog" not in box.host()
+
+
+def test_a_drain_that_timed_out_is_tried_again_later(box: Box) -> None:
+    """Long-running work is not a bad release: the commit must not be given up on,
+    nor block new work with a drain every minute."""
+    box.live_on(box.c[0])
+    box.promote(box.c[2])
+
+    rc, out = box.run(switch_rc=75)
+
+    assert rc == 1, out
+    sha, phase, retry_at = box.state().split()
+    assert (sha, phase) == (box.c[2], "deferred")
+
+    rc, out = box.run()
+    assert rc == 0, out
+    assert "waiting for running work" in out
+    assert box.live() == box.c[0]
+
+    box.record(box.c[2], f"deferred {int(retry_at) - 3600}")
+    rc, out = box.run()
+    assert rc == 0, out
+    assert box.live() == box.c[2]
+
+
+def test_a_build_does_not_use_the_home_the_api_can_write(box: Box) -> None:
+    box.live_on(box.c[0])
+    box.promote(box.c[2])
+
+    rc, out = box.run()
+
+    assert rc == 0, out
+    assert f"build-home {box.pull_root}/build-home\n" in box.host()
 
 
 def test_a_deploy_interrupted_twice_is_given_up_on(box: Box) -> None:
