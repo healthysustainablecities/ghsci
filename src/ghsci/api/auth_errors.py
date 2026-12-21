@@ -214,6 +214,19 @@ class SignupLinkInvalidProblem(ProblemError):
     )
 
 
+class ResetLinkInvalidProblem(ProblemError):
+    """Every refused password reset, one shape: a link that is unknown,
+    expired or used, or whose account changed since it was sent (§4.5)."""
+
+    http_status = 404
+    problem_code = "reset_link_invalid"
+    problem_title = "Reset link not valid"
+    problem_detail = (
+        "This link has expired or was already used. Ask for a new one from "
+        "the sign-in page."
+    )
+
+
 class NotPermittedProblem(ProblemError):
     http_status = 403
     problem_code = "not_permitted"

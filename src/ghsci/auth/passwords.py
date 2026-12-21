@@ -54,9 +54,13 @@ def _blocklist() -> frozenset[str]:
 
 def normalize_password(raw: str) -> str:
     """NFC — NIST SP 800-63B: the same visible password must compare equal
-    regardless of how the client composed its code points."""
+    regardless of how the client composed its code points.
 
-    return unicodedata.normalize("NFC", raw)
+    Half a surrogate pair, which JSON can carry and UTF-8 cannot, becomes
+    ``?``: Argon2 would raise on it, a 500 where every other wrong password is
+    a 401."""
+
+    return unicodedata.normalize("NFC", raw).encode("utf-8", "replace").decode("utf-8")
 
 
 def validate_new_password(raw: str) -> str:

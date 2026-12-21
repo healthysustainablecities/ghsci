@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { api } from '#lib/api/client.js';
-	import { problemMessage } from '#lib/api/submit.js';
+	import { problemMessage, settled } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
+	import { Input, PasswordInput } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
@@ -30,9 +30,11 @@
 			return;
 		}
 		busy = true;
-		const { error: err, response } = await api.POST('/api/v1/auth/signup', {
-			body: { email: address, password, company: company || null }
-		});
+		const { error: err, response } = await settled(
+			api.POST('/api/v1/auth/signup', {
+				body: { email: address, password, company: company || null }
+			})
+		);
 		busy = false;
 		if (err) {
 			error =
@@ -66,9 +68,8 @@
 		</div>
 		<div class="space-y-2">
 			<Label for="signup-password">{m.signup_password()}</Label>
-			<Input
+			<PasswordInput
 				id="signup-password"
-				type="password"
 				bind:value={password}
 				autocomplete="new-password"
 				required

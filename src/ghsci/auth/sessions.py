@@ -61,6 +61,14 @@ class SessionService:
 
         return None if value is None else hmac_value(self._secret, value)
 
+    def sign_reset(self, value: str) -> str:
+        """The signature of a password reset link. A key of its own, and not
+        one ``fingerprint`` could be asked for: fingerprints of text the client
+        picks (its user agent) are stored, so under the shared key a reader of
+        the database could have one computed that is a valid link."""
+
+        return hmac_value(f"{self._secret}|password-reset", value)
+
     # --- lifecycle ----------------------------------------------------
 
     def issue(

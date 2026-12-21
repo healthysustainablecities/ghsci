@@ -43,6 +43,7 @@ from ghsci.api.auth_errors import (
     AuthUnavailableProblem,
     InvalidInviteAcceptProblem,
     InvalidInviteProblem,
+    ResetLinkInvalidProblem,
     SignupLinkInvalidProblem,
     TotpAlreadyEnrolledProblem,
     no_store,
@@ -77,8 +78,19 @@ from ghsci.auth.linking import (
     decide,
     domain_allowed,
 )
-from ghsci.auth.mail import Invitation, signup_confirm_url
+from ghsci.auth.mail import (
+    Invitation,
+    login_url,
+    password_reset_url,
+    signup_confirm_url,
+)
 from ghsci.auth.oauth import OAuthFlowError
+from ghsci.auth.password_reset import (
+    RESET_TTL,
+    mint_reset_token,
+    reset_token_is_valid,
+    reset_token_user_id,
+)
 from ghsci.auth.passwords import hash_token, new_token, validate_new_password
 from ghsci.auth.ratelimit import RequestRateLimiter
 from ghsci.auth.sessions import utcnow
@@ -94,6 +106,7 @@ from ghsci.storage.interfaces.identity import (
     PendingSignup,
     SessionState,
     UnknownInviteError,
+    UnknownUserError,
 )
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -209,6 +222,20 @@ def verify_current_password(
             on_failure()
         raise InvalidCredentialsError()
     runtime.limiter_account.record_success(email)
+
+
+def reread_verified_user(repo: IdentityRepository, user: AuthUser) -> AuthUser:
+    """``user`` as it is now; call it first in the transaction that grants what
+    the password check was for. Argon2 runs outside the write lock, so a reset
+    can commit in between, and the old password must then open nothing."""
+
+    try:
+        current = repo.get_user(user.id)
+    except UnknownUserError as exc:
+        raise InvalidCredentialsError() from exc
+    if current.status != "active" or current.password_hash != user.password_hash:
+        raise InvalidCredentialsError()
+    return current
 
 
 def _count_public_auth_request(
@@ -355,22 +382,29 @@ def login(
                 )
                 raise InvalidCredentialsError()
             runtime.limiter_account.record_success(email)
-            if runtime.passwords.needs_rehash(user.password_hash):
-                repo.set_password(
-                    user.id, runtime.passwords.hash(body.password), changed_at=now
-                )
-            repo.record_login(user.id, now)
-            state = _session_state_for(user)
-            _establish_session(
-                runtime,
-                repo,
-                response,
-                user,
-                old=identity,
-                now=now,
-                request=request,
-                state=state,
+            rehashed = (
+                runtime.passwords.hash(body.password)
+                if runtime.passwords.needs_rehash(user.password_hash)
+                else None
             )
+            with repo.transaction():
+                # After an Argon2 parameter change, one of two sign-ins at the
+                # same moment is refused too: the other just upgraded the hash.
+                user = reread_verified_user(repo, user)
+                if rehashed is not None:
+                    repo.set_password(user.id, rehashed, changed_at=now)
+                repo.record_login(user.id, now)
+                state = _session_state_for(user)
+                _establish_session(
+                    runtime,
+                    repo,
+                    response,
+                    user,
+                    old=identity,
+                    now=now,
+                    request=request,
+                    state=state,
+                )
     audit(
         "auth.login",
         request=request,
@@ -618,6 +652,7 @@ def change_password(
         new_hash = runtime.passwords.hash(password)
         with runtime.store.repository() as repo:
             with repo.transaction():
+                reread_verified_user(repo, user)
                 repo.set_password(user.id, new_hash, changed_at=now)
                 repo.revoke_sessions_for_user(user.id, now)
                 # A password change is what someone does when they suspect
@@ -712,17 +747,18 @@ def totp_verify(
                 raise InvalidCredentialsError()
             runtime.limiter_account.record_success(identity.user.email_normalized)
             if pending:
-                _establish_session(
-                    runtime,
-                    repo,
-                    response,
-                    identity.user,
-                    old=identity,
-                    now=now,
-                    request=request,
-                    state="active",
-                    mfa_verified_at=now,
-                )
+                with repo.transaction():
+                    _establish_session(
+                        runtime,
+                        repo,
+                        response,
+                        reread_verified_user(repo, identity.user),
+                        old=identity,
+                        now=now,
+                        request=request,
+                        state="active",
+                        mfa_verified_at=now,
+                    )
             else:
                 repo.record_mfa_verified(identity.session.id_hash, now)
     audit(
@@ -1204,6 +1240,21 @@ def _silently_charged(now: datetime, *charges: tuple[RequestRateLimiter, str]) -
     return True
 
 
+def _mail_allowed(
+    runtime: AuthRuntime, address_key: str, source: str, now: datetime
+) -> bool:
+    """Whether one more account mail may go to an address. Keyed on (address,
+    client) so a stranger typing the address cannot spend the colleague's
+    budget; the all-sources ceiling bounds how hard one mailbox can be
+    flooded."""
+
+    return _silently_charged(
+        now,
+        (runtime.limiter_signup_address, f"{address_key}|{source}"),
+        (runtime.limiter_signup_address_all, address_key),
+    )
+
+
 def _complete_signup(
     runtime: AuthRuntime,
     request: Request,
@@ -1226,8 +1277,16 @@ def _complete_signup(
     expires_at = now + _SIGNUP_TTL
     with runtime.store.repository() as repo:
         with repo.transaction():
-            if repo.get_user_by_email(email) is not None:
-                outcome = "ignored"
+            existing = repo.get_user_by_email(email)
+            if existing is not None:
+                # Told by mail, never on the page: only the mailbox's owner
+                # may learn that the address has an account.
+                if existing.status != "active":
+                    outcome = "ignored"
+                elif _mail_allowed(runtime, email, source, now):
+                    outcome = "existing"
+                else:
+                    outcome = "rate_limited"
             elif (
                 approval := next(
                     (
@@ -1240,14 +1299,7 @@ def _complete_signup(
             ) is not None and domain_allowed(
                 email, runtime.settings.allowed_email_domains
             ):
-                # Keyed on (address, client) so a stranger typing the address
-                # cannot spend the colleague's budget; the all-sources ceiling
-                # bounds how hard one mailbox can be flooded.
-                if not _silently_charged(
-                    now,
-                    (runtime.limiter_signup_address, f"{email}|{source}"),
-                    (runtime.limiter_signup_address_all, email),
-                ):
+                if not _mail_allowed(runtime, email, source, now):
                     outcome = "rate_limited"
                 else:
                     outcome = "pending"
@@ -1286,24 +1338,55 @@ def _complete_signup(
         target_id=str(approval.id) if approval is not None else None,
         reason=outcome,
     )
+    if outcome == "existing":
+        assert existing is not None
+        _mail_account(
+            runtime,
+            request,
+            "auth.signup.mail",
+            Invitation(
+                email=email,
+                invite_url=login_url(runtime.settings),
+                purpose="signup_existing_account",
+                expires_at=expires_at,
+            ),
+            target_id=str(existing.id),
+        )
+        return
     if outcome != "pending":
         return
     assert approval is not None
     # Mailed only after the transaction committed: the link must work by the
     # time it arrives.
-    report = runtime.invitations.deliver(
+    _mail_account(
+        runtime,
+        request,
+        "auth.signup.mail",
         Invitation(
             email=email,
             invite_url=signup_confirm_url(runtime.settings, raw_token),
             purpose="signup_confirmation",
             expires_at=expires_at,
-        )
+        ),
+        target_id=str(approval.id),
     )
+
+
+def _mail_account(
+    runtime: AuthRuntime,
+    request: Request,
+    event: str,
+    mail: Invitation,
+    *,
+    target_id: str,
+) -> None:
+    report = runtime.invitations.deliver(mail)
     audit(
-        "auth.signup.mail",
+        event,
         outcome="failure" if report.outcome == "relay_failed" else "success",
         request=request,
-        target_id=str(approval.id),
+        target_id=target_id,
+        purpose=mail.purpose,
         delivery=report.outcome,
         reason=report.error,
     )
@@ -1327,8 +1410,8 @@ def signup(
     hashes the password and schedules the rest; a background task then looks
     the address up: one with a live member approval and no account is mailed
     a confirmation link, any other unknown address becomes an ordinary access
-    request, and an existing account gets nothing. So neither the response
-    nor its timing depends on the address.
+    request, and the owner of an existing account is mailed that they have
+    one. So neither the response nor its timing depends on the address.
     """
 
     runtime = require_auth_runtime(request)
@@ -1486,5 +1569,184 @@ def confirm_signup(
         actor_id=str(user.id),
         target_id=invite_id,
     )
+    no_store(response)
+    return _user_out(user, mfa_required=state == "pending_mfa")
+
+
+# --- Forgotten password (§4.5) ----------------------------------------
+
+
+class PasswordResetBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+
+
+class PasswordResetConfirmBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: str
+    password: str
+
+
+def _may_reset_by_mail(
+    runtime: AuthRuntime, repo: IdentityRepository, user: AuthUser
+) -> bool:
+    """An active account. An administrator also needs a confirmed
+    authenticator: a reset ends in that challenge, and without one the mailbox
+    alone would be enough to enrol a new one and take the role."""
+
+    return user.status == "active" and (
+        user.role != "admin" or runtime.totp.is_confirmed(repo, user.id)
+    )
+
+
+def _complete_password_reset(
+    runtime: AuthRuntime,
+    request: Request,
+    *,
+    email: str,
+    source: str,
+    now: datetime,
+) -> None:
+    """Background task, for the reason ``_complete_signup`` is one: the
+    answer's timing must not say whether the address has an account."""
+
+    token = ""
+    with runtime.store.repository() as repo:
+        user = repo.get_user_by_email(email)
+        if user is None or not _may_reset_by_mail(runtime, repo, user):
+            outcome = "ignored"
+        # Its own keys: sign-up mails must not use up the reset ones.
+        elif not _mail_allowed(runtime, f"reset|{email}", source, now):
+            outcome = "rate_limited"
+        else:
+            outcome = "mailed"
+            token = mint_reset_token(runtime.sessions.sign_reset, user, now)
+    audit(
+        "auth.password.reset_request",
+        request=request,
+        target_id=str(user.id) if user is not None else None,
+        reason=outcome,
+    )
+    if user is None or not token:
+        return
+    _mail_account(
+        runtime,
+        request,
+        "auth.password.reset_mail",
+        Invitation(
+            email=email,
+            invite_url=password_reset_url(runtime.settings, token),
+            purpose="password_reset",
+            expires_at=now + RESET_TTL,
+        ),
+        target_id=str(user.id),
+    )
+
+
+@router.post(
+    "/password-reset",
+    status_code=202,
+    responses={**problem_responses(400, 404, 503), **rate_limited(202)},
+)
+def request_password_reset(
+    body: PasswordResetBody,
+    request: Request,
+    response: Response,
+    background: BackgroundTasks,
+) -> dict[str, str]:
+    """PUBLIC. Mail a link to choose a new password (§4.5). **Always the same
+    202**: a background task looks the address up, and only an active account
+    is mailed. Available where sign-up is, since both need mail."""
+
+    runtime = require_auth_runtime(request)
+    if not runtime.signup_enabled:
+        raise ApiRouteNotFoundError("password reset is not available")
+    now = utcnow()
+    no_store(response)
+    with translate_auth_errors():
+        _count_public_auth_request(runtime, request, now)
+    background.add_task(
+        _complete_password_reset,
+        runtime,
+        request,
+        email=normalize_email(body.email),
+        source=client_source(request),
+        now=now,
+    )
+    return {"status": "accepted"}
+
+
+@router.post(
+    "/password-reset/confirm",
+    response_model=UserOut,
+    responses={**problem_responses(400, 404, 503), **rate_limited()},
+)
+def confirm_password_reset(
+    body: PasswordResetConfirmBody,
+    request: Request,
+    response: Response,
+    identity: OptionalIdentityDep,
+) -> UserOut:
+    """PUBLIC. Set a new password from a mailed link and sign in (§4.5). Ends
+    every other session and personal access token, as recovery does; an
+    administrator still has to pass the authenticator challenge. Every refused
+    link is ``reset_link_invalid``."""
+
+    runtime = require_auth_runtime(request)
+    now = utcnow()
+
+    def linked_user(repo: IdentityRepository) -> AuthUser:
+        user_id = reset_token_user_id(body.token)
+        if user_id is None:
+            raise ResetLinkInvalidProblem()
+        try:
+            user = repo.get_user(user_id)
+        except UnknownUserError as exc:
+            raise ResetLinkInvalidProblem() from exc
+        if not reset_token_is_valid(
+            runtime.sessions.sign_reset, body.token, user, now
+        ) or not _may_reset_by_mail(runtime, repo, user):
+            raise ResetLinkInvalidProblem()
+        return user
+
+    try:
+        with translate_auth_errors():
+            _count_public_auth_request(runtime, request, now)
+            # Before Argon2, so junk tokens cannot hold its permits; the
+            # transaction below checks again, so a link works once.
+            with runtime.store.repository() as repo:
+                linked_user(repo)
+            password_hash = runtime.passwords.hash(validate_new_password(body.password))
+            with runtime.store.repository() as repo, repo.transaction():
+                user = linked_user(repo)
+                repo.set_password(user.id, password_hash, changed_at=now)
+                repo.revoke_sessions_for_user(user.id, now)
+                repo.revoke_access_tokens_for_user(user.id, at=now)
+                # An invitation of either kind, accepted by an existing
+                # account, would set yet another one.
+                for invite in repo.list_invites_for_email(user.email_normalized):
+                    if invite.accepted_at is None and invite.revoked_at is None:
+                        repo.revoke_invite(invite.id, now)
+                repo.record_login(user.id, now)
+                state = _session_state_for(user)
+                _establish_session(
+                    runtime,
+                    repo,
+                    response,
+                    user,
+                    old=identity,
+                    now=now,
+                    request=request,
+                    state=state,
+                )
+            # The owner proved the mailbox: earlier wrong guesses at the old
+            # password no longer count against the new one.
+            runtime.limiter_account.record_success(user.email_normalized)
+    except ResetLinkInvalidProblem:
+        audit("auth.password.reset", outcome="failure", request=request)
+        raise
+    audit("auth.password.reset", request=request, actor_id=str(user.id))
     no_store(response)
     return _user_out(user, mfa_required=state == "pending_mfa")

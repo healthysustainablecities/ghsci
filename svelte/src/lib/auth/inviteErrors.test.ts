@@ -17,10 +17,16 @@ describe('inviteFailureMessage', () => {
 	});
 
 	it('falls back to invalid/expired for the genuine cases', () => {
-		for (const status of [404, 400, 410, undefined]) {
+		for (const status of [404, 400, 410]) {
 			expect(inviteFailureMessage(status, 'http://localhost:5180')).toContain(
 				'may have expired or already been used'
 			);
 		}
+	});
+
+	it('no answer from the server says nothing about the invitation', () => {
+		const message = inviteFailureMessage(undefined, 'https://x');
+		expect(message).toMatch(/could not reach the server/i);
+		expect(message).not.toMatch(/not valid/);
 	});
 });

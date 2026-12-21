@@ -58,7 +58,7 @@ setup('sign in (or pass through when auth is off)', async ({ page }) => {
 
 	await page.goto('/');
 	await page.getByLabel(/email/i).fill(email);
-	await page.getByLabel(/password/i).fill(password);
+	await page.getByLabel('Password', { exact: true }).fill(password);
 	await page.getByRole('button', { name: /sign in/i }).click();
 
 	// TOTP challenge: compute the current code from the shared secret.

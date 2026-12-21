@@ -105,8 +105,9 @@ class AuthRuntime:
     #: ``POST /auth/signup`` requests per client address; the deployment-wide
     #: ceiling is ``limiter_access_requests_global``, shared with the form.
     limiter_signup_ip: RequestRateLimiter
-    #: ``POST /auth/signup`` confirmation mails: per (address, client) per
-    #: hour, and per address over every client per hour.
+    #: Mails from ``POST /auth/signup`` and, under keys of their own, from
+    #: ``POST /auth/password-reset``: per (address, client) per hour, and per
+    #: address over every client per hour.
     limiter_signup_address: RequestRateLimiter
     limiter_signup_address_all: RequestRateLimiter
     #: Wrong passwords on ``POST /auth/signup/confirm``, keyed by the link's

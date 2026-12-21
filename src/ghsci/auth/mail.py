@@ -116,8 +116,8 @@ class Invitation:
 
     email: str
     invite_url: str
-    #: ``invite``, ``account_recovery`` or ``signup_confirmation`` — the wording differs, and so does
-    #: what the recipient is being asked to do.
+    #: ``invite``, ``account_recovery``, or one of ``_account_copy``'s — the
+    #: wording differs, and so does what the recipient is being asked to do.
     purpose: str
     #: The instant, not a rendered string. Formatting belongs in ``_render``,
     #: where there is one of it: the caller used to pass ``strftime("%d %B %Y")``,
@@ -131,21 +131,33 @@ class Invitation:
     resend: bool = False
 
 
+def _page_url(settings: AuthSettings, path: str) -> str:
+    base = settings.public_base_url
+    prefix = str(base).rstrip("/") if base is not None else ""
+    return f"{prefix}{path}"
+
+
 def invite_url(settings: AuthSettings, raw: str) -> str:
     """The link for an invite token. Fragment form (§4.5): the token never
     reaches any server log."""
 
-    base = settings.public_base_url
-    prefix = str(base).rstrip("/") if base is not None else ""
-    return f"{prefix}/invite#token={raw}"
+    return _page_url(settings, f"/invite#token={raw}")
 
 
 def signup_confirm_url(settings: AuthSettings, raw: str) -> str:
     """The link in the sign-up confirmation mail. Fragment form, like invites."""
 
-    base = settings.public_base_url
-    prefix = str(base).rstrip("/") if base is not None else ""
-    return f"{prefix}/signup/confirm#token={raw}"
+    return _page_url(settings, f"/signup/confirm#token={raw}")
+
+
+def password_reset_url(settings: AuthSettings, raw: str) -> str:
+    """The link in the password reset mail. Fragment form, like invites."""
+
+    return _page_url(settings, f"/reset-password#token={raw}")
+
+
+def login_url(settings: AuthSettings) -> str:
+    return _page_url(settings, "/login")
 
 
 @dataclass(frozen=True)
@@ -230,53 +242,125 @@ def _render(invitation: Invitation, *, public_name: str) -> str:
     )
 
 
-def _render_signup(invitation: Invitation, *, public_name: str) -> tuple[str, str]:
-    """Plain-text and HTML parts of the sign-up confirmation (spec 4a).
+@dataclass(frozen=True)
+class _Copy:
+    """The words of one account mail; the layout is shared."""
+
+    subject: str
+    heading: str
+    body: str
+    button: str
+    #: How long the link works, or what else to know about it.
+    note: str
+    ignore: str
+    reason: str
+
+
+def _account_copy(invitation: Invitation, *, public_name: str) -> _Copy | None:
+    """The copy for the mails people cause themselves on the sign-in page;
+    ``None`` for an administrator's invitation or recovery."""
+
+    email = invitation.email
+    if invitation.purpose == "signup_confirmation":
+        return _Copy(
+            subject=f"Confirm your email address for {public_name}",
+            heading="Confirm your email address",
+            body=(
+                f"Thanks for creating a {public_name} account. To finish setting "
+                f"it up, confirm that {email} is your email address."
+            ),
+            button="Confirm email address",
+            note="This link expires in 24 hours and can be used once.",
+            ignore=(
+                f"If you didn't create a {public_name} account, you can ignore "
+                "this email. No account will be created."
+            ),
+            reason=(
+                f"You received this email because {email} was used to create an "
+                "account."
+            ),
+        )
+    if invitation.purpose == "signup_existing_account":
+        return _Copy(
+            subject=f"You already have a {public_name} account",
+            heading="You already have an account",
+            body=(
+                f"Someone, probably you, tried to create a {public_name} account "
+                f"with {email}. You already have one, so sign in instead."
+            ),
+            button="Sign in",
+            note=(
+                "Your password hasn't changed. If you don't remember it, "
+                'choose "Forgot password?" on the sign-in page.'
+            ),
+            ignore=(
+                "If this wasn't you, you can ignore this email. Nothing about "
+                "your account has changed."
+            ),
+            reason=(
+                f"You received this email because {email} was used to create an "
+                "account."
+            ),
+        )
+    if invitation.purpose == "password_reset":
+        return _Copy(
+            subject=f"Reset your {public_name} password",
+            heading="Reset your password",
+            body=(
+                f"We received a request to reset the password of the {public_name} "
+                f"account for {email}."
+            ),
+            button="Choose a new password",
+            note="This link expires in 1 hour and can be used once.",
+            ignore=(
+                "If you didn't ask for this, you can ignore this email. Your "
+                "password stays the same."
+            ),
+            reason=(
+                f"You received this email because a password reset was requested "
+                f"for {email}."
+            ),
+        )
+    return None
+
+
+def _render_account(
+    invitation: Invitation, copy: _Copy, *, public_name: str
+) -> tuple[str, str]:
+    """Plain-text and HTML parts of an account mail (spec 4a).
 
     HTML is inline-styled with no images or remote resources, so nothing in the
-    mail can report an open; the confirm link is its only URL. The host in the
+    mail can report an open; the button's link is its only URL. The host in the
     footer is read from the link itself (it is built from ``public_base_url``).
     """
 
-    email, url = invitation.email, invitation.invite_url
+    url = invitation.invite_url
     host = urlsplit(url).netloc
-    heading = "Confirm your email address"
-    body = (
-        f"Thanks for creating a {public_name} account. To finish setting it up, "
-        f"confirm that {email} is your email address."
-    )
-    button = "Confirm email address"
-    expiry = "This link expires in 24 hours and can be used once."
     fallback = "Button not working? Copy this link into your browser:"
-    ignore = (
-        f"If you didn't create a {public_name} account, you can ignore this "
-        "email. No account will be created."
-    )
     footer = "GHSCI · Global Healthy and Sustainable City Indicators" + (
         f" · {host}" if host else ""
     )
-    reason = f"You received this email because {email} was used to create an account."
     text = (
         # The URL once: in plain text it already is the fallback.
-        f"{heading}\n\n{body}\n\n{button}:\n{url}\n\n{expiry}\n\n"
-        f"{ignore}\n\n--\n{footer}\n{reason}\n"
+        f"{copy.heading}\n\n{copy.body}\n\n{copy.button}:\n{url}\n\n"
+        f"{copy.note}\n\n{copy.ignore}\n\n--\n{footer}\n{copy.reason}\n"
     )
     e = html.escape
     page = (
         '<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;'
         'max-width:480px;margin:0 auto;padding:24px;color:#1f2328;line-height:1.5">'
-        f'<h1 style="font-size:22px;margin:0 0 16px">{e(heading)}</h1>'
-        f'<p style="margin:0 0 24px">{e(body)}</p>'
+        f'<h1 style="font-size:22px;margin:0 0 16px">{e(copy.heading)}</h1>'
+        f'<p style="margin:0 0 24px">{e(copy.body)}</p>'
         f'<p style="margin:0 0 24px"><a href="{e(url)}" style="display:inline-block;'
         "background:#1f6feb;color:#ffffff;text-decoration:none;padding:12px 24px;"
-        f'border-radius:6px;font-weight:600">{e(button)}</a></p>'
-        f'<p style="margin:0 0 16px;color:#57606a">{e(expiry)}</p>'
+        f'border-radius:6px;font-weight:600">{e(copy.button)}</a></p>'
+        f'<p style="margin:0 0 16px;color:#57606a">{e(copy.note)}</p>'
         f'<p style="margin:0 0 4px;color:#57606a">{e(fallback)}</p>'
         f'<p style="margin:0 0 24px;word-break:break-all;font-size:13px">{e(url)}</p>'
-        f'<p style="margin:0 0 24px;color:#57606a">{e(ignore)}</p>'
+        f'<p style="margin:0 0 24px;color:#57606a">{e(copy.ignore)}</p>'
         '<hr style="border:0;border-top:1px solid #d0d7de;margin:0 0 16px">'
         f'<p style="margin:0;font-size:12px;color:#6e7781">{e(footer)}<br>'
-        f"{e(reason)}</p></div>"
+        f"{e(copy.reason)}</p></div>"
     )
     return text, f'<!DOCTYPE html><html lang="en"><body>{page}</body></html>'
 
@@ -448,16 +532,18 @@ class SmtpInvitationDelivery:
         # Purpose-aware. A password reset titled "invitation" reads as spam to
         # somebody who never asked to be invited anywhere — and recovery is the
         # case where the recipient is most likely to be alarmed by the mail.
-        signup = invitation.purpose == "signup_confirmation"
-        if signup:
-            subject = f"Confirm your email address for {self._public_name}"
+        copy = _account_copy(invitation, public_name=self._public_name)
+        if copy is not None:
+            subject = copy.subject
         elif invitation.purpose == "account_recovery":
             subject = f"Reset your {self._public_name} password"
         else:
             subject = f"Your {self._public_name} invitation"
         message["Subject"] = _assert_header_safe(subject, field="subject")
-        if signup:
-            text, page = _render_signup(invitation, public_name=self._public_name)
+        if copy is not None:
+            text, page = _render_account(
+                invitation, copy, public_name=self._public_name
+            )
             message.set_content(text)
             message.add_alternative(page, subtype="html")
         else:
@@ -514,5 +600,7 @@ __all__ = [
     "ManualInvitationDelivery",
     "SmtpInvitationDelivery",
     "build_invitation_delivery",
+    "login_url",
+    "password_reset_url",
     "signup_confirm_url",
 ]
