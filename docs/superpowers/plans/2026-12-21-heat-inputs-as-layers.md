@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Start from `origin/main` (the display branch merged as #1037, 5a4c4e48a). Create branch `feat/heat-inputs-as-layers`. Cherry-pick the spec commits b75587185, 735db7352 and this plan's commit.
+- Start from `origin/main` (the display branch merged as #1037, 5a4c4e48a). Create branch `feat/heat-inputs-as-layers`. Cherry-pick the spec and plan commits (`1485fd616..claude/relaxed-volhard-993dc7`).
 - Breaking existing projects is fine. No compat shims, no migration, no alias for the old layer keys (`grid_cell`, `landsat_hot_season`, `s2_hot_season` as ids).
 - Grid attribute keys come from `_heat_keys.INPUT_COLUMNS[...][0]`. Never re-spell them.
 - Unit labels and names are the deleted indicators' `MetricLabel.unit_label` / `.label` strings (`urban_heat.py`, `HEAT_INPUTS`). Copy them before deleting.
@@ -36,7 +36,7 @@
 
 **Files:** none changed.
 
-- [ ] **Step 1:** `git fetch origin && git switch -c feat/heat-inputs-as-layers origin/main && git cherry-pick b75587185 735db7352 <plan-commit>`
+- [ ] **Step 1:** `git fetch origin && git switch -c feat/heat-inputs-as-layers origin/main && git cherry-pick 1485fd616..claude/relaxed-volhard-993dc7`
 - [ ] **Step 2:** `uv run pytest tests/unit/test_published_metrics.py tests/unit/test_urban_heat_indicators.py -q`. Expected: PASS (baseline green).
 
 ---
