@@ -1,6 +1,7 @@
 import { QueryClient } from '@tanstack/svelte-query';
 import { render } from 'vitest-browser-svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { page } from 'vitest/browser';
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('#lib/api/client.js', () => ({ api: { GET: get } }));
@@ -26,6 +27,7 @@ const TOPICS = topicViews({
 	config: defaultProjectDraft(),
 	outdated: false
 });
+const VIEWPORT = [window.innerWidth, window.innerHeight] as const;
 const topic = (id: string) => TOPICS.find((each) => each.id === id)!;
 const props = {
 	projectId: 'p1',
@@ -56,7 +58,10 @@ beforeEach(() => {
 		response: new Response()
 	});
 });
-afterEach(() => document.body.removeAttribute('style'));
+afterEach(async () => {
+	document.body.removeAttribute('style');
+	await page.viewport(...VIEWPORT);
+});
 
 test('a topic: its figures, its walking map, its definition and its way into Analysis', async () => {
 	const screen = await mount();
@@ -112,6 +117,23 @@ test('a map of results: the raster it is given, classes named, no request', asyn
 		await expect.element(screen.getByText(name, { exact: true })).toBeVisible();
 	expect(screen.getByText(/No result within/).query()).toBeNull();
 	expect(get).not.toHaveBeenCalled();
+});
+
+test('wide, the figures stand on a card over the map, and in the page without one', async () => {
+	await page.viewport(1280, 800);
+	const card = () => getComputedStyle(document.querySelector('h2')!.parentElement!).position;
+	const heat = (url: string | null) => ({
+		topic: topic('heat'),
+		gridRaster: { url, state: 'ready' }
+	});
+	let screen = await mount(heat('/api/v1/projects/p1/rasters/heat.json'));
+	await expect.element(screen.getByTestId('profile-map')).toBeInTheDocument();
+	expect(card()).toBe('absolute');
+	await screen.unmount();
+
+	screen = await mount(heat(null));
+	await expect.element(screen.getByTestId('profile-map')).toBeInTheDocument();
+	expect(card()).toBe('static');
 });
 
 test('a map below the fold is asked for and drawn only when the reader nears it', async () => {
