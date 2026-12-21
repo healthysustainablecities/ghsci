@@ -375,7 +375,7 @@ def _daily_needs_sets(tmp_path: Path, horizons: dict[str, float]) -> Any:
     }
     sets[grid_access_slug("fresh_food_market")] = SimpleNamespace(
         id=uuid4(),
-        parameters_json={"scoring": "binary", "threshold_m": 500, "slope": None},
+        parameters_json={"scoring": "binary", "threshold_m": 500, "slope": 0.01},
     )
     path = tmp_path / "per_point.parquet"
     table = pa.table(
