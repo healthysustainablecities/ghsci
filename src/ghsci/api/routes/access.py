@@ -172,26 +172,29 @@ async def get_access_view(
     ensure_project_readable(request, project_id)
     if access_share_slug(key) not in indicator_registry:
         raise NotFoundError("unknown destination", context={"key": key})
-    built = published_snapshot(get_control_plane(request), project_id)
-    if built is None:
-        raise PreconditionFailedError(
-            "the project has no published analysis yet",
-            context={"project_id": str(project_id)},
-        )
-    config = project_config_from_stored_json(built[1].config_json)
-    network_mode = config.street_network.profile
-    area_name = config.custom_areas.original_filename if config.custom_areas else None
-    # The points, squares, people and shares change only with a data preparation.
-    generation = built[0].output.phase_run_id
-    cache = _inputs(project_id, generation)
-    area_file = unit.removeprefix("area:") if unit != "region" else None
-    slug = (
-        access_share_slug(key)
-        if area_file is None
-        else area_slug(access_share_slug(key))
-    )
 
     def _read() -> AccessViewResponse:
+        built = published_snapshot(get_control_plane(request), project_id)
+        if built is None:
+            raise PreconditionFailedError(
+                "the project has no published analysis yet",
+                context={"project_id": str(project_id)},
+            )
+        config = project_config_from_stored_json(built[1].config_json)
+        network_mode = config.street_network.profile
+        area_name = (
+            config.custom_areas.original_filename if config.custom_areas else None
+        )
+        # The points, squares, people and shares change only with a data preparation.
+        generation = built[0].output.phase_run_id
+        cache = _inputs(project_id, generation)
+        area_file = unit.removeprefix("area:") if unit != "region" else None
+        slug = (
+            access_share_slug(key)
+            if area_file is None
+            else area_slug(access_share_slug(key))
+        )
+
         per_point = _per_point_file(request, project_id, generation)
         backend = open_project_backend_or_404(request, project_id)
         sets = backend.indicator_result.current_succeeded_sets_by_slug(

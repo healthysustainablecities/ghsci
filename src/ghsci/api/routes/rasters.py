@@ -2,13 +2,14 @@
 
 A key names a record in the project's raster directory, or a composite's file. The route
 reads that record and the files it names and nothing else — no database — so it answers
-while a worker holds the project database. Renders run on threads under
-``app.state.raster_render_limiter``, so a burst of tiles leaves the rest of the API
-responsive.
+while a worker holds the project database. Renders run on the threads of
+``app.state.raster_render_pool`` under ``app.state.raster_render_limiter``, so a burst
+of tiles leaves the rest of the API responsive.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from typing import Annotated, Literal
@@ -82,7 +83,13 @@ async def _render(
         if await request.is_disconnected():
             raise _Gone
         try:
-            return await anyio.to_thread.run_sync(work)
+            # Shielded, as anyio's own threads are: a cancelled request keeps its slot
+            # until the thread is free.
+            with anyio.CancelScope(shield=True):
+                drawn = await asyncio.get_running_loop().run_in_executor(
+                    request.app.state.raster_render_pool, work
+                )
+            return drawn
         except OSError as exc:
             _log.warning("a raster of project %s cannot be read: %s", project_id, exc)
             raise _missing(project_id) from exc

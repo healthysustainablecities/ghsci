@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 from typing import NoReturn
@@ -289,6 +290,10 @@ def create_app(
     # Raster value tiles render on threads under a limit of their own, so a burst
     # of tiles leaves the rest of the API responsive (ADR 0027).
     app.state.raster_render_limiter = anyio.CapacityLimiter(4)
+    # Its own threads, which stay: anyio drops one idle for 10 s, and a new one
+    # builds its projections again (about 100 ms on the server, with the GIL held),
+    # so the first tiles after every pause waited for them.
+    app.state.raster_render_pool = ThreadPoolExecutor(4, "raster-render")
     # (project_id, grain) -> (map generation version, publishable feature ids).
     # The reporting scope costs a full transitive containment closure to derive but
     # changes only when a build publishes, so it is memoized against the same
