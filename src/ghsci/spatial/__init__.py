@@ -8,9 +8,11 @@ hashes this package into every indicator's code-identity term, so editing any
 module here busts the indicator result cache exactly like an in-package edit —
 no per-module allowlist to keep in sync.
 
-Keep this package free of imports from ``ghsci.loaders`` / ``ghsci.indicators``
-(entry points that need those subsystems' shapes wrap these helpers on their
-own side, e.g. ``loaders/builtins/_network_result.py``).
+Keep this package free of imports from ``ghsci.indicators``. Its only imports from
+``ghsci.loaders`` are the light key modules (``_heat_keys``, ``_custom_area_file``)
+and the profile resolver, imported inside a function. Entry points that need the
+indicators' or loaders' shapes wrap these helpers on their own side, e.g.
+``loaders/builtins/_network_result.py``).
 """
 
 from ghsci.spatial.geo import reproject

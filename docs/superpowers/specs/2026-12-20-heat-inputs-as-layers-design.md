@@ -109,7 +109,7 @@ project's grid size; the grid values (what the index used) ship in the download.
 Band names `albedo`, `ndvi` exist (`heat_ee.BANDS`, `legacy_grid.band_names`). Grid
 attribute keys come from `_heat_keys.INPUT_COLUMNS` values, never re-spelled. Unit
 labels are the deleted indicators' `MetricLabel.unit_label` strings, carried by the layer
-as one `unit_label` (the display text); `ValueUnit` (`ndvi`, `celsius`, `index`) keeps
+as one `unit_label` (the display text), translated by the key `layer.<id>.unit_label`; `ValueUnit` (`ndvi`, `celsius`, `index`) keeps
 only its job of number formatting — `cdr` is not a percent. Names: the deleted
 indicators' `MetricLabel.label` (hot-season NDVI named so it cannot be read as the
 Green group's "NDVI, year"); the satellite layers' legend says "hot-season composite, at
@@ -128,7 +128,8 @@ blocks like today; accepted.
   `_raster_key_of` passes `style.feature_type` to `composite_raster_source` and drops the
   `slug == "grid_cell"` case. A grid-attribute layer other than Population is listed only
   when its grid layer is stored (`grid_layers.digest(attr)` not None), so projects
-  without heat show no heat rows. `manifest_schema_version` needs no bump.
+  without heat show no heat rows. A heat grid layer whose raster has no file is left
+  out of the served list, like a composite; only Population is listed without one. `manifest_schema_version` needs no bump.
 - **`orchestration/rasters.py`.** `attribute_raster_key(backend, attribute, rule)` takes
   the rule, so manifest and published record agree on the key. `_grid_wanted` publishes
   every registry grid-attribute layer that is stored (rule from `block_rule`);
@@ -138,8 +139,9 @@ blocks like today; accepted.
   (`/layers/{type_slug}/export`) carries the attribute of every stored layer of that
   type plus, for `grid_cell`, all ten `INPUT_COLUMNS` grid values (minus `land`) that
   are stored; `missing_layers` lists only layers the project has but could not read.
-- **Maintenance audit, `choropleth_values`, `indicator_results.py` class totals.** Audit
-  only stored grid layers; class totals read the `population` layer explicitly.
+- **Maintenance audit, `choropleth_values`, `indicator_results.py` class totals.** The
+  audit counts Population only: heat inputs are blank by design, and a stored heat layer
+  that is missing or damaged is already named by `unreadable_grid_layers`. Class totals read the `population` layer explicitly.
 - **Indicators.** `urban_heat.py`: nine `HEAT_INPUTS` rows deleted; LST stays under its
   slug `urban_heat_land_surface_temp_c` with `result_storage="intermediate"` and no
   publication, so it is computed, never published or listed. Its `Rollup` row and
@@ -152,7 +154,8 @@ blocks like today; accepted.
   `lst_c` from the snapshot's `observations.parquet` (it carries every grid layer,
   `spatial/snapshots.py:679-683`); `REPORT_SLUGS` gains `pop_urban_heat_land_surface_temp_c`
   for lineage; `reports/phase.py` also treats `lst_c` missing from `OBSERVATIONS_NAME`
-  as a missing map. Under `legacy_v4_16` the grid map may paint cells the result
+  as a missing map. The grid map is drawn only when the project computed temperature
+  (its region result is in the snapshot). Under `legacy_v4_16` the grid map may paint cells the result
   excluded (`min_inside`); accepted for a map of data.
 - **Vocabulary / i18n.** `vocabulary.py::localized_layers` keys `layer.<id>`;
   `es.json`: `layer.grid_cell` → `layer.population`, new heat layer names, and the
