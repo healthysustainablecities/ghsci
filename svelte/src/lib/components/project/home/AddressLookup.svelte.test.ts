@@ -100,7 +100,12 @@ for (const [way, close] of [
 	[
 		'the close button',
 		(screen: Screen) => screen.getByRole('button', { name: 'Close address card' }).click()
-	]
+	],
+	[
+		'the clear button of the search',
+		(screen: Screen) => screen.getByRole('button', { name: 'Clear address' }).click()
+	],
+	['deleting the text', (screen: Screen) => field(screen).fill('')]
 ] as const) {
 	test(`${way} hides the card and its pin, forgets the address, and returns to the field`, async () => {
 		const screen = await mount();
@@ -113,6 +118,18 @@ for (const [way, close] of [
 		expect(document.activeElement).toBe(field(screen).element());
 	});
 }
+
+test('the clear button is there only when there is something to clear, and stops a lookup', async () => {
+	post.mockReturnValue(new Promise(() => {}));
+	const screen = await mount();
+	const button = screen.getByRole('button', { name: 'Clear address' });
+	expect(button.query()).toBeNull();
+	await look(screen);
+	await button.click();
+	expect(post.mock.calls[0][1].signal.aborted).toBe(true);
+	await expect.element(field(screen)).toHaveValue('');
+	await expect.element(button).not.toBeInTheDocument();
+});
 
 test('an answer to a lookup that was closed changes nothing, even after a newer one', async () => {
 	const answers: ((value: unknown) => void)[] = [];
