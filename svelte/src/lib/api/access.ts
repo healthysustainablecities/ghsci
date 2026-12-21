@@ -33,23 +33,27 @@ export async function fetchAccessView(
 }
 
 /** The published view of `key` for the results `version` names (as `citySummaryQuery`);
- *  no version, nothing to ask. `data` is null when these results have no such view.
+ *  no key or no version, nothing to ask. `data` is null when these results have no such view.
  *  A run holding the database is an error instead (409), never that answer: the
  *  caller invalidates the query when the run lets go. */
 export function accessViewQuery(
 	projectId: () => string,
-	key: string,
+	key: () => string | null,
 	version: () => string | null
 ) {
-	return createQuery(() => ({
-		queryKey: queryKeys.accessView(projectId(), key, version() ?? ''),
-		enabled: browser && !!projectId() && !!version(),
-		staleTime: Infinity,
-		queryFn: async ({ signal }) => {
-			const result = await getAccessView(projectId(), key, {}, signal);
-			if ((result.error as { code?: string } | undefined)?.code === 'precondition_failed')
-				return null;
-			return unwrap(result);
-		}
-	}));
+	return createQuery(() => {
+		// Read here, not in the fetch: that can run after the asking component is gone.
+		const [id, destination, results] = [projectId(), key(), version()];
+		return {
+			queryKey: queryKeys.accessView(id, destination ?? '', results ?? ''),
+			enabled: browser && !!id && !!destination && !!results,
+			staleTime: Infinity,
+			queryFn: async ({ signal }) => {
+				const result = await getAccessView(id, destination!, {}, signal);
+				if ((result.error as { code?: string } | undefined)?.code === 'precondition_failed')
+					return null;
+				return unwrap(result);
+			}
+		};
+	});
 }

@@ -10,13 +10,13 @@ test.describe('Project overview', () => {
 
 		// The map used to be a 208px strip below a header — sized like a form field
 		// on the one page that exists to show a place.
-		const mapBox = await page.locator('.maplibregl-map').boundingBox();
+		const mapBox = await page.locator('.maplibregl-map').first().boundingBox();
 		const viewport = page.viewportSize();
 		expect(mapBox, 'the hero map should be laid out').not.toBeNull();
 		expect(mapBox!.height).toBeGreaterThan((viewport!.height * 0.3) | 0);
 
 		// The basemap credit: OpenFreeMap ships OSM attribution in the style.
-		await expect(page.locator('.maplibregl-ctrl-attrib')).toBeAttached();
+		await expect(page.locator('.maplibregl-ctrl-attrib').first()).toBeAttached();
 	});
 
 	test('run progress is reported once per screen', async ({ page, project }) => {

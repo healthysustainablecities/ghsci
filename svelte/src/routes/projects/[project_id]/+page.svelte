@@ -29,12 +29,14 @@
 		visibleFigures
 	} from '#lib/components/project/home/profile.js';
 	import ProfileMap from '#lib/components/project/home/ProfileMap.svelte';
+	import ProfileTopic, { type GridRaster } from '#lib/components/project/home/ProfileTopic.svelte';
 	import ProjectOverviewHero from '#lib/components/project/home/ProjectOverviewHero.svelte';
 	import ProjectPlaceCard from '#lib/components/project/home/ProjectPlaceCard.svelte';
 	import ProjectStateBlock, {
 		type SetupStep,
 		type StageSummary
 	} from '#lib/components/project/home/ProjectStateBlock.svelte';
+	import { sourcesLine, topicViews, type TopicMap } from '#lib/components/project/home/topics.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { projectPath, settingsHref } from '#lib/nav/paths.js';
@@ -44,7 +46,7 @@
 	import { getProjectReadiness } from '#lib/settings/readiness.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { activePhase, progressPct } from '#lib/workflow/phase.js';
-	import { formatNumber } from '#lib/utils.js';
+	import { formatDate, formatNumber } from '#lib/utils.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import {
 		freshnessLabel,
@@ -109,11 +111,12 @@
 
 	// The city's figures, once whole-city results are published. Keyed by their
 	// result sets, so a new generation fetches fresh figures.
+	const versionOf = (cityResults: readonly { result_set_id?: string | null }[]) =>
+		cityResults.map((item) => item.result_set_id).join(',') || null;
 	const listedVersion = $derived(
-		(listing.data?.items ?? [])
-			.filter((item) => item.computed && item.result_grain === 'region')
-			.map((item) => item.result_set_id)
-			.join(',') || null
+		versionOf(
+			(listing.data?.items ?? []).filter((item) => item.computed && item.result_grain === 'region')
+		)
 	);
 	// The page is mounted anew for each project, so this is always the open one's.
 	let lastListed = $state<string | null>(null);
@@ -175,6 +178,7 @@
 				queryKeys.projectIndicators(id),
 				queryKeys.citySummaries(id),
 				queryKeys.accessViews(id),
+				queryKeys.projectWorkspace(id),
 				queryKeys.layerGeojson(
 					id,
 					'region',
@@ -265,8 +269,10 @@
 	// Anything to say before the figures: why they are out of date, or a run.
 	const bannered = $derived(running || analysis?.overall_status !== 'current');
 
-	const dailyNeeds = accessViewQuery(projectId, 'daily_needs', () =>
-		showProfile ? cityVersion : null
+	const dailyNeeds = accessViewQuery(
+		projectId,
+		() => 'daily_needs',
+		() => (showProfile ? cityVersion : null)
 	);
 	const rasterUrl = (key: string | null | undefined) =>
 		key ? `/api/v1/projects/${projectStore.id}/rasters/${key}.json` : null;
@@ -287,13 +293,10 @@
 		publishedRegion.data?.features.find((feature) => !feature.properties?.[BUFFER_PROP])
 			?.geometry ?? regionGeometry
 	);
-	const mapPending = $derived(
-		profilePending ||
-			dailyNeeds.isPending ||
-			manifest.isPending ||
-			publishedRegion.isLoading ||
-			(!studyArea && previewLoading)
+	const regionPending = $derived(
+		manifest.isPending || publishedRegion.isLoading || (!studyArea && previewLoading)
 	);
+	const mapPending = $derived(profilePending || dailyNeeds.isPending || regionPending);
 	// Refused because of the run, which says nothing about the results.
 	const mapWithheld = $derived(
 		unsettled && dailyNeeds.data === undefined && statusOf(dailyNeeds.error) === 409
@@ -302,6 +305,54 @@
 	const wide = new MediaQuery('min-width: 64rem', true);
 	// Where the address looked up is.
 	let pin = $state<{ lon: number; lat: number } | null>(null);
+
+	// --- the topics -----------------------------------------------------------
+
+	// The topics and the generation they state. The last ones stay while the next
+	// generation is read, so a run's end does not take the page from under its reader.
+	const readTopics = $derived(
+		catalog.data && citySummary.data
+			? {
+					version: cityVersion,
+					computedAt: citySummary.data.computed_at,
+					topics: topicViews({
+						metrics: catalog.data.items,
+						figures: citySummary.data.figures,
+						heatWindow: citySummary.data.heat_window ?? null,
+						config: cfg
+					})
+				}
+			: null
+	);
+	let lastTopics = $state.raw<typeof readTopics>(null);
+	$effect(() => {
+		if (readTopics) lastTopics = readTopics;
+	});
+	const below = $derived(readTopics ?? lastTopics);
+	// The grid results' rasters, with the generation of city results they were published
+	// beside. Kept like the figures: a run can empty the workspace while it lasts.
+	let gridRasters = $state.raw<{ version: string; urls: Map<string, string | null> } | null>(null);
+	$effect(() => {
+		const version = versionOf(workspace.data?.city_indicators.items ?? []);
+		if (version)
+			gridRasters = {
+				version,
+				urls: new Map(
+					(workspace.data?.map_indicators.items ?? []).map((item) => [
+						item.slug,
+						item.raster_url ?? null
+					])
+				)
+			};
+	});
+	/** The raster of a map of a grid result, only ever of the figures' own generation. */
+	function gridRasterOf(map: TopicMap | null): GridRaster | undefined {
+		if (!map || !('grid' in map.source)) return undefined;
+		if (gridRasters && gridRasters.version === below?.version)
+			return { url: gridRasters.urls.get(map.source.grid) ?? null, state: 'ready' };
+		const awaited = relisting || (!running && workspace.isFetching);
+		return { url: null, state: awaited ? 'pending' : running ? 'busy' : 'ready' };
+	}
 
 	// --- setup steps (branch a) ----------------------------------------------
 
@@ -571,6 +622,41 @@
 			{/if}
 		</div>
 	</div>
+	{#if below}
+		<div class="bg-card text-card-foreground">
+			{#each below.topics as topic, index (topic.id)}
+				<ProfileTopic
+					projectId={projectStore.id}
+					name={cfg.name}
+					{topic}
+					version={below.version}
+					region={studyArea}
+					{regionPending}
+					{unsettled}
+					gridRaster={gridRasterOf(topic.map)}
+					{analysisHref}
+					flip={index % 2 === 1}
+				/>
+			{/each}
+		</div>
+		<footer
+			class="bg-card text-muted-foreground grid gap-6 px-5 py-7 text-xs lg:grid-cols-2 lg:gap-11 lg:px-14"
+		>
+			<div>
+				<h2 class="text-foreground mb-1.5 text-sm font-semibold">{m.profile_footer_about()}</h2>
+				{#if below.computedAt}
+					<p>{m.profile_footer_run({ date: formatDate(below.computedAt) })}</p>
+				{/if}
+				<p>{m.profile_footer_same_run()}</p>
+			</div>
+			{#if below.topics.length}
+				<div>
+					<h2 class="text-foreground mb-1.5 text-sm font-semibold">{m.profile_footer_sources()}</h2>
+					<p>{sourcesLine(below.topics)}</p>
+				</div>
+			{/if}
+		</footer>
+	{/if}
 {:else}
 	<ProjectOverviewHero
 		{hasRegion}

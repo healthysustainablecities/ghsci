@@ -1055,8 +1055,9 @@ export async function installArtifactFixture(
 					: []
 			});
 		}
-		// The profile's map: no published distances here, so a line of text stands in.
-		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/access/daily_needs/view`)
+		// The profile's walking maps: no published distances here, so a line of text stands
+		// in for each.
+		if (new RegExp(`^/api/v1/projects/${FIXTURE_PROJECT_ID}/access/\\w+/view$`).test(path))
 			return json(route, { detail: 'No published distances' }, 409);
 		// The data credits the results map shows before the basemap's.
 		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/attribution`) {

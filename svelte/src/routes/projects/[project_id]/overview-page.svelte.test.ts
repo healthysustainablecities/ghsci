@@ -23,6 +23,18 @@ import Harness from './ProjectOverviewTestHarness.svelte';
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { FOUND } from '#lib/test/addressLookup.js';
 
+/** The workspace of the generation `resultSet` names: its city results and its maps. */
+const workspaceOf = (resultSet: string | null, rasters: Record<string, string> = {}) => ({
+	city_indicators: { items: resultSet ? [{ slug: 'city', result_set_id: resultSet }] : [] },
+	map_indicators: {
+		items: Object.entries(resultSet ? rasters : {}).map(([slug, raster_url]) => ({
+			slug,
+			raster_url
+		}))
+	},
+	reports: { status: 'absent', items: [] }
+});
+
 function wireGet(overallStatus: string) {
 	get.mockImplementation((path: string) => {
 		if (path.endsWith('/analysis/state')) {
@@ -57,6 +69,7 @@ function wireGet(overallStatus: string) {
 				error: undefined
 			});
 		}
+		if (path.endsWith('/workspace')) return Promise.resolve({ data: workspaceOf(null) });
 		// The indicator listing and the metric catalog both read `.items` only.
 		return Promise.resolve({ data: { items: [] }, error: undefined });
 	});
@@ -193,6 +206,9 @@ type Published = {
 	resultSet?: () => string;
 	reasons?: string[];
 	results?: string;
+	/** Whole-city figures besides the standard two. */
+	figures?: Record<string, number>;
+	heatWindow?: [string, string];
 };
 
 /** A project with published whole-city results. */
@@ -256,12 +272,21 @@ function wirePublished(overall: string, options: Published = {}) {
 				]
 			});
 		}
+		if (path.endsWith('/workspace'))
+			return ok(
+				workspaceOf(listed() ? resultSet() : null, {
+					local_walkability: `/walk-${resultSet()}.json`,
+					urban_heat_guhvi_class: `/heat-${resultSet()}.json`
+				})
+			);
 		if (path.endsWith('/city-summary'))
 			return ok({
+				heat_window: options.heatWindow ?? null,
 				computed_at: '2026-10-11T12:00:00Z',
 				figures: [
 					{ slug: TRANSIT, value: 64.89, reference: { p25: 28.66, p50: 40.09, p75: 48.15 } },
-					{ slug: 'region_population', value: 192_013 }
+					{ slug: 'region_population', value: 192_013 },
+					...Object.entries(options.figures ?? {}).map(([slug, value]) => ({ slug, value }))
 				]
 			});
 		if (path.endsWith('/access/{key}/view'))
@@ -314,6 +339,12 @@ function watchText() {
 	return { seen, stop: () => observer.disconnect() };
 }
 
+/** The access views asked for, each once. */
+const viewKeys = () =>
+	get.mock.calls
+		.filter(([path]) => String(path).endsWith('/access/{key}/view'))
+		.map((call) => call[1].params.path.key);
+
 const asked = (suffix: string) =>
 	get.mock.calls.filter((call) => String(call[0]).endsWith(suffix)).length;
 
@@ -330,11 +361,11 @@ test('results up to date: the city profile, its map and its legend', async () =>
 	await expect
 		.element(screen.getByRole('heading', { level: 1, name: 'Test City' }))
 		.toBeInTheDocument();
-	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
+	await expect.element(screen.getByText('64.9%').first()).toBeInTheDocument();
 	await expect
 		.element(screen.getByText('City profile · results of Oct 11, 2026'))
 		.toBeInTheDocument();
-	const map = screen.getByTestId('profile-map');
+	const map = screen.getByTestId('profile-map').first();
 	await expect
 		.element(map)
 		.toHaveAttribute('data-value-raster', '/api/v1/projects/p1/rasters/walk.json');
@@ -356,7 +387,7 @@ test('results up to date: the city profile, its map and its legend', async () =>
 		'No route result',
 		'Study area'
 	])
-		await expect.element(screen.getByText(text, { exact: true })).toBeInTheDocument();
+		await expect.element(screen.getByText(text, { exact: true }).first()).toBeInTheDocument();
 
 	expect(cta()?.textContent?.trim()).toBe('Open in Analysis');
 	expect(cta()?.getAttribute('href')).toBe('/projects/p1/analysis');
@@ -365,10 +396,7 @@ test('results up to date: the city profile, its map and its legend', async () =>
 	// The profile replaced the city summary and the project card.
 	expect(screen.getByText('City summary').query()).toBeNull();
 	expect(screen.getByRole('link', { name: 'Edit region' }).query()).toBeNull();
-	// The view is read once, for the daily needs.
-	const views = get.mock.calls.filter(([path]) => String(path).endsWith('/access/{key}/view'));
-	expect(views).toHaveLength(1);
-	expect(views[0][1].params.path).toEqual({ project_id: 'p1', key: 'daily_needs' });
+	expect(viewKeys()[0]).toBe('daily_needs');
 });
 
 test('an address looked up puts its card and pin on the map, until it is closed', async () => {
@@ -392,7 +420,7 @@ test('an address looked up puts its card and pin on the map, until it is closed'
 		.element(screen.getByRole('heading', { name: 'Calle Mayor de Triana 50' }))
 		.toBeInTheDocument();
 	expect(lookups()).toBe(1);
-	const map = screen.getByTestId('profile-map');
+	const map = screen.getByTestId('profile-map').first();
 	await expect.element(map).toHaveAttribute('data-pin', '7.02,45.05');
 	expectOneWayForward();
 	// In no cache, typed or found.
@@ -419,7 +447,7 @@ test('results out of date: a banner says why, over the profile and its date', as
 	await expect
 		.element(screen.getByRole('heading', { name: 'Results are out of date' }))
 		.toBeInTheDocument();
-	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
+	await expect.element(screen.getByText('64.9%').first()).toBeInTheDocument();
 	await expect.element(screen.getByText(/results of Oct 11, 2026/)).toBeInTheDocument();
 	expect(document.querySelectorAll('[data-testid="project-state"] li')).toHaveLength(1);
 	expect(cta()?.textContent?.trim()).toMatch(/^update analysis$/i);
@@ -432,9 +460,11 @@ test('no access view for these results: the profile stands, without its map', as
 	wirePublished('current', { results: 'current', view: 'conflict' });
 	const screen = await render(Harness, { client: new QueryClient() });
 
-	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
+	await expect.element(screen.getByText('64.9%').first()).toBeInTheDocument();
 	// The map is told there is no raster, and says so itself.
-	await expect.element(screen.getByTestId('profile-map')).not.toHaveAttribute('data-value-raster');
+	await expect
+		.element(screen.getByTestId('profile-map').first())
+		.not.toHaveAttribute('data-value-raster');
 	expect(screen.getByRole('textbox', { name: 'Search an address' }).query()).toBeNull();
 	expect(screen.getByRole('alert').query()).toBeNull();
 });
@@ -531,13 +561,16 @@ test('a re-run withholds the results during data preparation, then shows the pre
 	await client.invalidateQueries({ queryKey: ['project-workflow-state', 'p1'] });
 
 	await expect.poll(() => asked('/indicators')).toBeGreaterThan(before);
-	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
+	await expect.element(screen.getByText('64.9%').first()).toBeInTheDocument();
 	await expect
 		.element(
 			screen.getByText('The figures below are from the previous analysis until this run ends.')
 		)
 		.toBeInTheDocument();
-	expect(document.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0);
+	// Besides the place of a map the reader has not scrolled to.
+	expect(
+		document.querySelectorAll('[data-slot="skeleton"]:not([data-testid="profile-topic"] *)')
+	).toHaveLength(0);
 	expectOneWayForward();
 });
 
@@ -562,8 +595,8 @@ test('a run over a profile on screen keeps it to the end, then shows the new res
 	});
 	const client = strictClient();
 	const screen = await render(Harness, { client });
-	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
-	const map = screen.getByTestId('profile-map');
+	await expect.element(screen.getByText('64.9%').first()).toBeInTheDocument();
+	const map = screen.getByTestId('profile-map').first();
 	await expect
 		.element(map)
 		.toHaveAttribute('data-value-raster', '/api/v1/projects/p1/rasters/walk.json');
@@ -582,7 +615,7 @@ test('a run over a profile on screen keeps it to the end, then shows the new res
 			client.getQueryData<{ items: { computed: boolean }[] }>(['project-indicators', 'p1'])
 		)
 		.toMatchObject({ items: [{ computed: false }] });
-	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
+	await expect.element(screen.getByText('64.9%').first()).toBeInTheDocument();
 	await expect.element(screen.getByText(/figures below are from the previous/)).toBeInTheDocument();
 	await expect
 		.element(map)
@@ -593,8 +626,8 @@ test('a run over a profile on screen keeps it to the end, then shows the new res
 	resultSet = 'rs-2';
 	await refresh(client, 'project-workflow-state', 'analysis-state');
 	await expect.poll(() => client.getQueryData(['city-summary', 'p1', 'rs-2'])).toBeTruthy();
-	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
-	await expect.element(screen.getByTestId('profile-map')).toBeInTheDocument();
+	await expect.element(screen.getByText('64.9%').first()).toBeInTheDocument();
+	await expect.element(screen.getByTestId('profile-map').first()).toBeInTheDocument();
 	page.stop();
 	// The project card never stood in for it.
 	expect(page.seen.some((text) => text.includes('Edit region'))).toBe(false);
@@ -614,7 +647,7 @@ test('while the reports are written, the new figures are not called the previous
 	phase = 'report_generation';
 	await refresh(client, 'project-workflow-state');
 	await expect.poll(() => client.getQueryData(['city-summary', 'p1', 'rs-2'])).toBeTruthy();
-	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
+	await expect.element(screen.getByText('64.9%').first()).toBeInTheDocument();
 	expect(screen.getByText(/figures below are from the previous/).query()).toBeNull();
 	await expect.element(screen.getByText(/continues in the background/)).toBeInTheDocument();
 	expectOneWayForward();
@@ -634,11 +667,11 @@ test('a map first asked for during a run says why it is missing, and comes back 
 	});
 	const screen = await render(Harness, { client });
 
-	const map = screen.getByTestId('profile-map');
+	const map = screen.getByTestId('profile-map').first();
 	await expect
 		.element(map)
 		.toHaveAttribute('data-missing', expect.stringMatching(/cannot be read while the run/));
-	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
+	await expect.element(screen.getByText('64.9%').first()).toBeInTheDocument();
 
 	phase = null;
 	await refresh(client, 'project-workflow-state', 'analysis-state');
@@ -667,7 +700,7 @@ test('a page opened during such a run holds the place of the results until it en
 
 	phase = null;
 	await refresh(client, 'project-workflow-state', 'analysis-state');
-	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
+	await expect.element(screen.getByText('64.9%').first()).toBeInTheDocument();
 	page.stop();
 	expect(page.seen.some((text) => text.includes('Edit region'))).toBe(false);
 });
@@ -686,5 +719,112 @@ test('a summary refused by a run is read again when the run lets go', async () =
 
 	phase = null;
 	await refresh(client, 'project-workflow-state', 'analysis-state');
-	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
+	await expect.element(screen.getByText('64.9%').first()).toBeInTheDocument();
+});
+
+// --- the topics --------------------------------------------------------------------
+
+const DENSITY = 'pop_pct_nh_population_density_meets_threshold';
+const HEAT = 'pop_pct_urban_heat_guhvi_class_5_most_vulnerable';
+const FULL = {
+	[DENSITY]: 88,
+	pop_pct_access_500m_pt_gtfs_freq_20_score: 75,
+	pop_pct_access_500m_large_public_green_space_score: 31,
+	[HEAT]: 33
+};
+const topicTitles = () =>
+	[...document.querySelectorAll('[data-testid="profile-topic"] h2')].map((h) => h.textContent);
+const mapSources = () =>
+	[...document.querySelectorAll('[data-testid="profile-map"]')].map((map) =>
+		map.getAttribute('data-value-raster')
+	);
+
+test('the topics follow the first screen, each with the map of the same results', async () => {
+	wirePublished('current', {
+		results: 'current',
+		figures: FULL,
+		heatWindow: ['2026-05-01', '2026-08-31']
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+
+	await expect
+		.poll(topicTitles)
+		.toEqual([
+			'Walkability and destination access',
+			'Public transport access',
+			'Public open space and green cover',
+			'Urban heat exposure and vulnerability'
+		]);
+	for (const topic of document.querySelectorAll('[data-testid="profile-topic"]')) {
+		topic.scrollIntoView();
+		await expect.poll(() => topic.querySelector('[data-testid="profile-map"]')).toBeTruthy();
+	}
+	const walk = '/api/v1/projects/p1/rasters/walk.json';
+	await expect.poll(mapSources).toEqual([walk, '/walk-rs-1.json', walk, walk, '/heat-rs-1.json']);
+	expect(viewKeys().sort()).toEqual(['daily_needs', 'large_public_green_space', 'pt_gtfs_freq_20']);
+	expect(document.querySelectorAll('h1')).toHaveLength(1);
+	expect(document.querySelectorAll('details')).toHaveLength(4);
+	expect(document.querySelectorAll('details[open]')).toHaveLength(0);
+	await expect.element(screen.getByText('Analysis run of Oct 11, 2026')).toBeInTheDocument();
+	await expect
+		.element(
+			screen.getByText('Page, city card and full spatial report use the same analysis run', {
+				exact: true
+			})
+		)
+		.toBeInTheDocument();
+	expectOneWayForward();
+});
+
+test('without timetables or heat: any stop, and no heat topic', async () => {
+	wirePublished('stale');
+	const screen = await render(Harness, { client: new QueryClient() });
+
+	await expect.poll(topicTitles).toEqual(['Public transport access']);
+	document.querySelector('[data-testid="profile-topic"]')!.scrollIntoView();
+	await expect.poll(viewKeys).toEqual(['daily_needs', 'pt_any']);
+	expect(screen.getByText(/heat|GTFS/i).query()).toBeNull();
+	expectOneWayForward();
+});
+
+test('a hidden metric takes its topic, whose map is never asked for', async () => {
+	wirePublished('current', { results: 'current', figures: { [DENSITY]: 88 } });
+	wireMetrics(() => Promise.resolve(TRANSIT_HIDDEN));
+	await render(Harness, { client: new QueryClient() });
+
+	await expect.poll(topicTitles).toEqual(['Walkability and destination access']);
+	expect(viewKeys()).not.toContain('pt_any');
+});
+
+test('through a run the topics keep the maps of the figures on screen', async () => {
+	let phase: string | null = null;
+	let resultSet = 'rs-1';
+	wirePublished('running', {
+		locked: () => phase !== null,
+		workflow: () => phase && runIn(phase),
+		resultSet: () => resultSet,
+		figures: { [DENSITY]: 88 }
+	});
+	const client = strictClient();
+	await render(Harness, { client });
+	await expect.poll(() => document.querySelector('[data-testid="profile-topic"]')).toBeTruthy();
+	document.querySelector('[data-testid="profile-topic"]')!.scrollIntoView();
+	await expect.poll(mapSources).toContain('/walk-rs-1.json');
+
+	// The database is held, and the workspace lists no results.
+	phase = 'indicator_computation';
+	await refresh(client, 'project-workflow-state', 'analysis-state', 'project-workspace');
+	await expect
+		.poll(() => client.getQueryData(['project-workspace', 'p1']))
+		.toMatchObject({ map_indicators: { items: [] } });
+	expect(mapSources()).toContain('/walk-rs-1.json');
+
+	const topic = document.querySelector('[data-testid="profile-topic"]');
+	phase = null;
+	resultSet = 'rs-2';
+	await refresh(client, 'project-workflow-state', 'analysis-state');
+	await expect.poll(mapSources).toContain('/walk-rs-2.json');
+	// The same section all along: the page does not jump under its reader.
+	expect(document.querySelector('[data-testid="profile-topic"]')).toBe(topic);
+	expect(mapSources()).not.toContain('/walk-rs-1.json');
 });

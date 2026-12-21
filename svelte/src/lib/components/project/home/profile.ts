@@ -41,7 +41,7 @@ const FACTS: readonly { slug: string; label: () => string; unit?: string }[] = [
 export type HeadlineRow = (typeof HEADLINES)[number] & { value: number };
 
 /** `rows` that have a figure, each with its value. */
-function withValues<Row extends { slug: string }>(
+export function withValues<Row extends { slug: string }>(
 	rows: readonly Row[],
 	figures: readonly CityFigure[]
 ): (Row & { value: number })[] {
@@ -74,6 +74,14 @@ export function visibleFigures(
 	});
 }
 
+/** A share (0 to 100) to a tenth, as every share in the app (`formatHeadline`). */
+export const share = (value: number): string =>
+	formatNumber(value / 100, {
+		style: 'percent',
+		minimumFractionDigits: 1,
+		maximumFractionDigits: 1
+	});
+
 /** Walking speed of every time on the page: 4.8 km/h. */
 export const METRES_PER_MINUTE = 80;
 
@@ -93,8 +101,16 @@ export const MINUTE_BANDS = ['<5', '5–10', '10–15', '15–20', '20–25', '�
  *  kind of colour blindness. */
 export const MINUTE_RAMP = ['#3b528b', '#2a788e', '#1e9c89', '#44bf70', '#9bd93c', '#fde725'];
 
-/** Class breaks of the walkability map: 0 is the city's average. */
+/** Class breaks of the walkability map, 0 being the city's average, and their colours:
+ *  orange below it, blue above. */
 export const WALK_BREAKS = [-3, -1.5, 0, 1.5, 3];
+export const WALK_RAMP = ['#a8500a', '#dd8420', '#f6c883', '#b5cdea', '#6c9bd2', '#3a62a8'];
+
+/** The heat vulnerability classes, 1 to 5: the breaks between them, and their colours,
+ *  darkest for the most vulnerable. `topics.test.ts` checks every ramp here, for
+ *  colour-blind readers too, against its neighbours and both basemaps. */
+export const HEAT_BREAKS = [1.5, 2.5, 3.5, 4.5];
+export const HEAT_RAMP = ['#fbdc8f', '#f7a94f', '#e86f45', '#c03a55', '#96296d'];
 
 /** The maps' neutral ink per theme: MapLibre cannot read the app's tokens. The grey of
  *  a square with no result matches no band, colour-blind or not; the pin's halo keeps

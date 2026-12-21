@@ -11,7 +11,7 @@
 	import { formatDate, formatNumber } from '#lib/utils.js';
 	import CityCardShare from './CityCardShare.svelte';
 	import CityReportMenu from './CityReportMenu.svelte';
-	import { factRows, HEADLINES, headlineRows } from './profile.js';
+	import { factRows, HEADLINES, headlineRows, share } from './profile.js';
 
 	let {
 		projectId,
@@ -42,13 +42,6 @@
 	// Counts and areas whole; a small value to a hundredth, as on the project card.
 	const amount = (value: number) =>
 		formatNumber(value, { maximumFractionDigits: Math.abs(value) >= 10 ? 0 : 2 });
-	// To a tenth, as every share in the app (`formatHeadline`).
-	const share = (value: number) =>
-		formatNumber(value / 100, {
-			style: 'percent',
-			minimumFractionDigits: 1,
-			maximumFractionDigits: 1
-		});
 </script>
 
 <section aria-labelledby="city-profile-title" class="flex h-full flex-col p-5 lg:px-9 lg:py-8">
