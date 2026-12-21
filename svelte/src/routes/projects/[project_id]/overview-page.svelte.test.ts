@@ -195,6 +195,28 @@ const square = (west: number) => ({
 });
 const TRANSIT = 'pop_pct_access_500m_pt_any_score';
 
+const credit = (name: string, attribution: string, over = {}) => ({
+	role: 'x',
+	name,
+	attribution,
+	licence: 'CC-BY-4.0',
+	licence_stated: true,
+	licence_url: 'https://creativecommons.org/licenses/by/4.0/',
+	notice: null,
+	doi: null,
+	url: 'https://example.org/data',
+	...over
+});
+const CREDITS = [
+	credit('Population <b>grid</b>', '© Population makers'),
+	credit('Satellite inputs', 'Landsat 8, MODIS and WorldPop, by their makers', {
+		licence: 'Several terms',
+		licence_url: null,
+		url: null,
+		notice: 'Contains Copernicus data.'
+	})
+];
+
 type Published = {
 	/** The indicator listing can read the results. */
 	listed?: () => boolean;
@@ -224,7 +246,10 @@ function wirePublished(overall: string, options: Published = {}) {
 	const ok = (data: unknown) =>
 		Promise.resolve({ data, error: undefined, response: new Response() });
 	get.mockImplementation((path: string) => {
-		if (locked() && ['/geojson', '/city-summary', '/view'].some((read) => path.endsWith(read)))
+		if (
+			locked() &&
+			['/geojson', '/city-summary', '/view', '/attribution'].some((read) => path.endsWith(read))
+		)
 			return Promise.resolve({
 				data: undefined,
 				error: { status: 409, code: 'pipeline_running' },
@@ -298,6 +323,7 @@ function wirePublished(overall: string, options: Published = {}) {
 					...Object.entries(options.figures ?? {}).map(([slug, value]) => ({ slug, value }))
 				]
 			});
+		if (path.endsWith('/attribution')) return ok({ credits: CREDITS });
 		if (path.endsWith('/access/{key}/view'))
 			return view === 'conflict'
 				? Promise.resolve({
@@ -768,6 +794,35 @@ test('a map is asked for again on each visit, and stands through a run that refu
 	await expect.element(screen.getByTestId('profile-map').first()).toHaveAttribute(...drawn);
 });
 
+test('a topic asks for its map again on each visit', async () => {
+	wirePublished('current', { results: 'current' });
+	const client = strictClient();
+	const asks = () => viewKeys().filter((key) => key === 'pt_any').length;
+	const visit = async (times: number) => {
+		const screen = await render(Harness, { client });
+		await expect.poll(topicTitles).toEqual(['Public transport access']);
+		document.querySelector('[data-testid="profile-topic"]')!.scrollIntoView();
+		await expect.poll(() => mapSources().length).toBe(2);
+		expect(asks()).toBe(times);
+		await screen.unmount();
+	};
+	await visit(1);
+	await visit(2);
+});
+
+test('the footer shows no sources while a run refuses them, and reads them when it ends', async () => {
+	let phase: string | null = 'data_preparation';
+	wirePublished('running', { locked: () => phase !== null, workflow: () => phase && runIn(phase) });
+	const client = strictClient();
+	// The figures are on hand; only the credits are refused.
+	const screen = await render(Harness, { client });
+	await expect.poll(() => asked('/attribution') + asked('/layers')).toBeGreaterThan(0);
+	expect(screen.getByRole('heading', { name: 'Sources' }).query()).toBeNull();
+	phase = null;
+	await refresh(client, 'project-workflow-state', 'analysis-state');
+	await expect.element(screen.getByRole('heading', { name: 'Sources' })).toBeInTheDocument();
+});
+
 test('a summary refused by a run is read again when the run lets go', async () => {
 	let phase: string | null = 'indicator_computation';
 	wirePublished('running', {
@@ -826,8 +881,20 @@ test('the topics follow the first screen, each with the map of the same results'
 	await expect.poll(mapSources).toEqual([walk, '/walk-rs-1.json', walk, walk, '/heat-rs-1.json']);
 	expect(viewKeys().sort()).toEqual(['daily_needs', 'large_public_green_space', 'pt_gtfs_freq_20']);
 	expect(document.querySelectorAll('h1')).toHaveLength(1);
-	expect(document.querySelectorAll('details')).toHaveLength(4);
+	// A panel per topic, and the full credits.
+	await expect.poll(() => document.querySelectorAll('details').length).toBe(5);
 	expect(document.querySelectorAll('details[open]')).toHaveLength(0);
+	const sources = [...document.querySelectorAll('footer li')];
+	expect(sources.map((li) => li.textContent)).toEqual([
+		'Population <b>grid</b> (CC-BY-4.0)',
+		'Satellite inputs (Several terms)',
+		'© Population makers',
+		'Landsat 8, MODIS and WorldPop, by their makers. Contains Copernicus data.'
+	]);
+	expect([...sources[0].querySelectorAll('a')].map((a) => a.href)).toEqual([
+		'https://example.org/data',
+		'https://creativecommons.org/licenses/by/4.0/'
+	]);
 	await expect.element(screen.getByText('Analysis run of Oct 11, 2026')).toBeInTheDocument();
 	await expect
 		.element(

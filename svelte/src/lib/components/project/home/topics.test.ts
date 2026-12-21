@@ -3,7 +3,7 @@ import type { ProjectMetric } from '#lib/api/metrics.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 import { HEAT_BREAKS, HEAT_RAMP, MAP_INK, MINUTE_RAMP, WALK_BREAKS, WALK_RAMP } from './profile.js';
-import { heatPeriod, sourcesLine, topicViews } from './topics.js';
+import { heatPeriod, topicViews } from './topics.js';
 
 const DENSITY = 'pop_pct_nh_population_density_meets_threshold';
 const CONNECTIVITY = 'pop_pct_nh_intersection_density_meets_threshold';
@@ -34,13 +34,15 @@ function views(
 		metrics?: ProjectMetric[];
 		window?: [string, string] | null;
 		config?: Partial<ProjectDraftConfig>;
+		outdated?: boolean;
 	} = {}
 ) {
 	return topicViews({
 		metrics: over.metrics ?? [],
 		figures: (over.slugs ?? ALL).map((slug, value) => ({ slug, value })),
 		heatWindow: over.window === undefined ? ['2026-05-01', '2026-08-31'] : over.window,
-		config: { ...defaultProjectDraft(), ...over.config }
+		config: { ...defaultProjectDraft(), ...over.config },
+		outdated: over.outdated ?? false
 	});
 }
 const ids = (list: ReturnType<typeof views>) => list.map((topic) => topic.id);
@@ -119,13 +121,11 @@ test('without timetables: any stop only, in the figures, the map and the panel',
 	expect(map.alt('Parma')).toMatch(/public transport stop of any kind/);
 	expect(list.find((topic) => topic.id === 'transport')?.metric).toBe('sp_access_pt_any_score');
 	expect(definitionOf(list, 'transport')).toBe('Sources: OpenStreetMap.');
-	expect(sourcesLine(list)).not.toMatch(/GTFS/);
 });
 
 test('without heat or greenness results nothing of them is left', () => {
 	const list = views({ slugs: ALL.filter((slug) => ![HEAT, SURFACE].includes(slug)) });
 	expect(ids(list)).toEqual(['walkability', 'transport', 'green']);
-	expect(sourcesLine(list)).not.toMatch(/Landsat|heat/i);
 
 	const plain = views({ slugs: [OPEN_SPACE] });
 	expect(ids(plain)).toEqual(['green']);
@@ -137,9 +137,6 @@ test('without heat or greenness results nothing of them is left', () => {
 	expect(plain[0].metric).toBe('sp_access_public_open_space_any_score');
 	expect(mapOf(views({ slugs: [COVER] }), 'green')).toBeNull();
 	expect(definitionOf(plain, 'green')).toBe('Sources: OpenStreetMap.');
-	expect(sourcesLine(plain)).toBe(
-		'© OpenStreetMap contributors (ODbL) · population raster estimate'
-	);
 });
 
 test('a metric hidden or off takes its row, its map and its topic', () => {
@@ -221,6 +218,11 @@ test('a sentence that states a setting goes when the project sets it otherwise',
 	expect(panel('green', { green_space: { ndvi_threshold: 0.35 } })).toBe(
 		'Large green space: public open space of 1 ha+ with vegetation index 0.35+. Vegetation cover: share of valid Sentinel-2 pixels with annual mean vegetation index 0.35+. Sources: OpenStreetMap; Copernicus Sentinel-2.'
 	);
+	// Set since the figures were computed, perhaps: only the default is still stated.
+	const before = (ndvi_threshold?: number) =>
+		definitionOf(views({ config: { green_space: { ndvi_threshold } }, outdated: true }), 'green');
+	expect(before(0.35)).toBe('Sources: OpenStreetMap; Copernicus Sentinel-2.');
+	expect(before(0.2)).toMatch(/index 0\.2\+.*index 0\.2\+/);
 	expect(panel('heat', { urban_heat: { method: 'legacy_open' } })).not.toMatch(/Earth Engine/);
 
 	// Classed around the city's average, so it cannot draw another reference.
@@ -230,29 +232,6 @@ test('a sentence that states a setting goes when the project sets it otherwise',
 			'walkability'
 		)
 	).toBeNull();
-});
-
-test('the footer credits the residents and the data of the heat method', () => {
-	const credits = (slugs: string[], config: Partial<ProjectDraftConfig> = {}) =>
-		sourcesLine(views({ slugs, config })).split(' · ');
-	const population = 'population raster estimate';
-	for (const slug of [ANY_STOP, OPEN_SPACE, HEAT, SURFACE])
-		expect(credits([slug])).toContain(population);
-	expect(credits([COVER])).not.toContain(population);
-	expect(credits(ALL).filter((credit) => credit === population)).toHaveLength(1);
-
-	const heat = [
-		'MODIS (NASA LP DAAC)',
-		'WorldPop age structure (CC BY 4.0)',
-		'Global LCZ map (Demuzere et al., 2022, CC BY 4.0)',
-		'Subnational Human Development Index (Global Data Lab)'
-	];
-	const grdi = 'GRDI v1 (CIESIN, NASA SEDAC, CC BY 4.0)';
-	expect(credits([HEAT])).toEqual(expect.arrayContaining(heat));
-	expect(credits([HEAT])).not.toContain(grdi);
-	expect(credits([HEAT], { urban_heat: { method: 'legacy_open' } })).toEqual(
-		expect.arrayContaining([...heat, grdi])
-	);
 });
 
 // Machado et al. (2009), full severity, on linear RGB.

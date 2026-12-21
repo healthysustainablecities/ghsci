@@ -30,13 +30,14 @@
 	} from '#lib/components/project/home/profile.js';
 	import ProfileMap from '#lib/components/project/home/ProfileMap.svelte';
 	import ProfileTopic, { type GridRaster } from '#lib/components/project/home/ProfileTopic.svelte';
+	import ProfileSources from '#lib/components/project/home/ProfileSources.svelte';
 	import ProjectOverviewHero from '#lib/components/project/home/ProjectOverviewHero.svelte';
 	import ProjectPlaceCard from '#lib/components/project/home/ProjectPlaceCard.svelte';
 	import ProjectStateBlock, {
 		type SetupStep,
 		type StageSummary
 	} from '#lib/components/project/home/ProjectStateBlock.svelte';
-	import { sourcesLine, topicViews, type TopicMap } from '#lib/components/project/home/topics.js';
+	import { topicViews, type TopicMap } from '#lib/components/project/home/topics.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { projectPath, settingsHref } from '#lib/nav/paths.js';
@@ -185,6 +186,7 @@
 				queryKeys.projectIndicators(id),
 				queryKeys.citySummaries(id),
 				queryKeys.accessViews(id),
+				queryKeys.projectAttributions(id),
 				queryKeys.projectWorkspace(id),
 				queryKeys.layerGeojson(
 					id,
@@ -321,7 +323,8 @@
 						metrics: catalog.data.items,
 						figures: citySummary.data.figures,
 						heatWindow: citySummary.data.heat_window ?? null,
-						config: cfg
+						config: cfg,
+						outdated: bannered
 					})
 				}
 			: null
@@ -607,7 +610,7 @@
 				>
 					{#snippet legend()}
 						<div
-							class="bg-card text-card-foreground px-5 py-3 lg:absolute lg:right-4 lg:bottom-9 lg:w-80 lg:rounded-xl lg:border lg:px-3 lg:py-2.5 lg:shadow-sm"
+							class="bg-card text-card-foreground px-5 py-3 lg:absolute lg:right-4 lg:bottom-9 lg:w-max lg:max-w-[calc(100%-2rem)] lg:rounded-xl lg:border lg:px-3 lg:py-2.5 lg:shadow-sm"
 						>
 							<MinuteLegend
 								title={m.profile_map_title()}
@@ -655,12 +658,7 @@
 				{/if}
 				<p>{m.profile_footer_same_run()}</p>
 			</div>
-			{#if below.topics.length}
-				<div>
-					<h2 class="text-foreground mb-1.5 text-sm font-semibold">{m.profile_footer_sources()}</h2>
-					<p>{sourcesLine(below.topics)}</p>
-				</div>
-			{/if}
+			<ProfileSources projectId={projectStore.id} generation={manifest.data?.version ?? null} />
 		</footer>
 	{/if}
 {:else}

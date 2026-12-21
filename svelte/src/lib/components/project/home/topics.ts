@@ -47,8 +47,6 @@ export type TopicView = {
 	metric: string | null;
 	/** The definition panel, a paragraph each. */
 	definition: string[];
-	/** What the footer credits for it. */
-	sources: string[];
 };
 
 export type TopicInput = {
@@ -58,6 +56,8 @@ export type TopicInput = {
 	/** First and last day of the surface-temperature period. */
 	heatWindow: readonly string[] | null;
 	config: ProjectDraftConfig;
+	/** The settings can have changed since the figures were computed. */
+	outdated: boolean;
 };
 
 type Context = TopicInput & {
@@ -80,7 +80,6 @@ type Topic = {
 	map: (context: Context) => TopicMap | undefined;
 	/** Sentences, a paragraph per list; an absent one is false. */
 	definition: (context: Context) => (string | false)[][];
-	sources: (context: Context) => (string | false)[];
 };
 
 const DENSITY = 'pop_pct_nh_population_density_meets_threshold';
@@ -149,10 +148,15 @@ const weekdayTimetable = ({ sources }: ProjectDraftConfig): boolean =>
 		).every((day) => day !== 'saturday' && day !== 'sunday')
 	);
 
-/** The vegetation index from which land counts as green. */
-const greenFrom = ({ green_space }: ProjectDraftConfig) => ({
-	ndvi: formatNumber(green_space?.ndvi_threshold ?? 0.2)
-});
+/** `sentence` with the vegetation index from which land counts as green: false where
+ *  the figures may have been computed with another. */
+function greenFrom(
+	{ config, outdated }: TopicInput,
+	sentence: (input: { ndvi: string }) => string
+): string | false {
+	const ndvi = config.green_space?.ndvi_threshold ?? 0.2;
+	return !(outdated && ndvi !== 0.2) && sentence({ ndvi: formatNumber(ndvi) });
+}
 
 /** The heat period for a reader: whole months by name where `months` allows it,
  *  otherwise its first and last day. */
@@ -214,10 +218,6 @@ export const TOPICS: readonly Topic[] = [
 			],
 			[hundredMetreGrid(config) && m.topic_measured_shares()],
 			[m.topic_sources_walkability()]
-		],
-		sources: ({ has }) => [
-			m.profile_source_osm(),
-			has(DENSITY, CONNECTIVITY) && m.profile_source_walking()
 		]
 	},
 	{
@@ -242,8 +242,7 @@ export const TOPICS: readonly Topic[] = [
 			[has(EVERY_20, EVERY_30) && weekdayTimetable(config) && m.topic_measured_interval()],
 			// "Any stop" counts timetable stops too, wherever there is a timetable.
 			[gtfs ? m.topic_sources_transport() : m.topic_sources_osm()]
-		],
-		sources: ({ gtfs }) => [m.profile_source_osm(), gtfs && m.profile_source_gtfs()]
+		]
 	},
 	{
 		id: 'green',
@@ -273,14 +272,10 @@ export const TOPICS: readonly Topic[] = [
 							m.topic_open_space_alt
 						)
 					: undefined,
-		definition: ({ has, config }) => [
-			[has(GREEN_SPACE) && m.topic_measured_green_space(greenFrom(config))],
-			[has(VEGETATION) && m.topic_measured_vegetation(greenFrom(config))],
+		definition: ({ has, ...input }) => [
+			[has(GREEN_SPACE) && greenFrom(input, m.topic_measured_green_space)],
+			[has(VEGETATION) && greenFrom(input, m.topic_measured_vegetation)],
 			[has(GREEN_SPACE, VEGETATION) ? m.topic_sources_green() : m.topic_sources_osm()]
-		],
-		sources: ({ has }) => [
-			m.profile_source_osm(),
-			has(GREEN_SPACE, VEGETATION) && m.profile_source_sentinel()
 		]
 	},
 	{
@@ -325,18 +320,7 @@ export const TOPICS: readonly Topic[] = [
 				],
 				[(config.urban_heat?.method ?? 'legacy_ee') === 'legacy_ee' && m.topic_sources_heat()]
 			];
-		},
-		// What both methods read (`HEAT_METHOD_DATASETS`), then the open one's own.
-		sources: ({ config }) => [
-			m.profile_source_sentinel(),
-			m.profile_source_landsat(),
-			m.profile_source_modis(),
-			m.profile_source_worldpop(),
-			m.profile_source_lcz(),
-			m.profile_source_shdi(),
-			config.urban_heat?.method === 'legacy_open' && m.profile_source_grdi(),
-			m.profile_source_heat_index()
-		]
+		}
 	}
 ];
 
@@ -378,17 +362,8 @@ export function topicViews(input: TopicInput): TopicView[] {
 				definition: topic
 					.definition(context)
 					.map((sentences) => stated(sentences).join(' '))
-					.filter(Boolean),
-				sources: stated([
-					...topic.sources(context),
-					// Every `pop_` figure weights by residents.
-					figures.some(({ slug }) => slug.startsWith('pop_')) && m.profile_source_population()
-				])
+					.filter(Boolean)
 			}
 		];
 	});
 }
-
-/** The footer's credits: each source of the topics shown, once. */
-export const sourcesLine = (topics: readonly TopicView[]): string =>
-	[...new Set(topics.flatMap((topic) => topic.sources))].join(' · ');

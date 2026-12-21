@@ -365,6 +365,6 @@ def test_the_overview_topics_name_published_metrics() -> None:
     figures = set(re.findall(r"'(pop_\w+|green_cover_pct)'", source))
     maps = set(re.findall(r"grid: '(\w+)'", source))
 
-    assert len(linked) == 5 and linked <= keys
+    assert len(linked) == 6 and linked <= keys
     assert len(figures) == 12 and {("region", slug) for slug in figures} <= slugs
     assert len(maps) == 2 and {("grid_cell", slug) for slug in maps} <= slugs

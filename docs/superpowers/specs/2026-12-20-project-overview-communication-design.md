@@ -64,10 +64,10 @@ Left, the map (≈55 % width):
 - **One fixed map**: "Longest walk to a daily need" — per street point, the longest of the
   three separate walks to the nearest fresh food market, convenience store and any public
   transport stop, in minutes on foot. Bands `<5, 5–10, 10–15, 15–20, 20–25, ≥25` min.
-- Study-area boundary drawn. Squares whose street points have **no route result** are shown in
+- Study-area boundary drawn. Squares whose street points have **no result** are shown in
   muted grey (see "Map rules").
-- No pan or layer buttons. Legend bottom-right: title, one-line subtitle, bands, "No route
-  result", "Study area".
+- No pan or layer buttons. Legend bottom-right: title, one-line subtitle, bands, "No result
+  within the 2 km search" (the project's own search limit), "Study area".
 - Address search, top-left (see §2).
 
 Right, the profile:
@@ -98,9 +98,11 @@ Right, the profile:
     group *Also nearby*: stop with service ≤ 20 min, public open space, large green space;
   - each row: line icon, name, a short bar (0–1.2 km scale, coloured with the map's band
     colour) with a dashed mark at **500 m**, and `{metres} m · {minutes} min`;
-  - footnote: "Along streets, at 4.8 km/h. Address not stored."
+  - footnote: "Along streets, at 4.8 km/h. Address looked up with OpenStreetMap, not
+    stored."
 - An address outside the study area gets a plain message ("Outside the study area of
-  {city}") and no figures. A row whose point has no result reads "No route result".
+  {city}") and no figures. A row whose point has no result reads "No result within the
+  2 km search", with that search's own limit.
 - Minutes are `metres / 80` (4.8 km/h), rounded; "<1 min" below 1. 500 m ≈ 6¼ min, so the
   mark is placed by metres, never by minutes.
 
@@ -133,7 +135,10 @@ definition, next to the map they explain.
 
 ### 4. Footer
 
-Run date; "Page, city card and full spatial report use the same analysis run"; sources line.
+Run date; "Page, city card and full spatial report use the same analysis run"; the credits of
+this project's data from the server's attribution registry (`GET …/attribution`): each name and
+licence, linked, with the full credit lines in a closed panel. Nothing there while they cannot be
+read.
 
 ## Map rules
 
@@ -143,7 +148,7 @@ Run date; "Page, city card and full spatial report use the same analysis run"; s
 - **Any transport stop = the nearer of an OpenStreetMap stop and a timetable stop**, as
   `sp_access_pt_any_score` does (element-wise max of the OSM and GTFS scores). Use it in the
   hero map, the card and the labels alike.
-- **"No route result" comes from the data, not from smoothing.** A point's missing distance
+- **"No result" comes from the data, not from smoothing.** A point's missing distance
   carries a recorded reason (`no_destination_in_aoi` / `beyond_max_distance`,
   `accessibility.py:752,775`, written into row `lineage_json`). A grid square is marked when
   all its points lack a result; filling or smoothing never paints values into it.

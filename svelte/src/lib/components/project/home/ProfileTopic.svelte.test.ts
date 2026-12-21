@@ -23,7 +23,8 @@ const TOPICS = topicViews({
 		{ slug: 'pop_urban_heat_land_surface_temp_c', value: 37.72 }
 	],
 	heatWindow: ['2026-05-01', '2026-08-31'],
-	config: defaultProjectDraft()
+	config: defaultProjectDraft(),
+	outdated: false
 });
 const topic = (id: string) => TOPICS.find((each) => each.id === id)!;
 const props = {

@@ -47,9 +47,9 @@ export function accessViewQuery(
 		return {
 			queryKey: queryKeys.accessView(id, destination ?? '', results ?? ''),
 			enabled: browser && !!id && !!destination && !!results,
-			staleTime: Infinity,
-			// The server keeps the newest rasters only; asking again writes a dropped one.
-			refetchOnMount: 'always' as const,
+			// The server keeps the newest rasters only: each time a map is first shown it is
+			// asked again, which writes a dropped one.
+			staleTime: 0,
 			queryFn: async ({ signal }) => {
 				const result = await getAccessView(id, destination!, {}, signal);
 				if ((result.error as { code?: string } | undefined)?.code === 'precondition_failed')
@@ -76,7 +76,7 @@ export function walkingMap(
 		none: url(data?.no_result_raster_key),
 		horizon: data?.horizon_m ?? null,
 		state:
-			// Keys read before this mount wait for the server to say they stand.
+			// Keys read before this map was shown wait for the server to say they stand.
 			view.isPending || (view.isFetching && !view.isFetchedAfterMount)
 				? 'pending'
 				: unsettled && data === undefined && statusOf(view.error) === 409

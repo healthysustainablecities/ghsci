@@ -29,9 +29,9 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 			const card = page.getByRole('article', { name: 'Deterministic City' });
 			const replacing = scenario.overall === 'running' && scenario.hasRenderableResults;
 			await expect(card).toHaveCount(replacing ? 0 : 1);
-			await expect(
-				(replacing ? page : card).getByText(scenario.expectedState).first()
-			).toBeVisible();
+			// The banner is what holds the way forward.
+			const banner = page.locator('div:has(> [data-role="next-action"])');
+			await expect((replacing ? banner : card).getByText(scenario.expectedState)).toBeVisible();
 		}
 
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
@@ -1187,7 +1187,7 @@ test.describe('the app language', () => {
 		await expect(page.getByRole('link', { name: 'Abrir en Análisis' })).toBeVisible();
 
 		// Analysis: the tools' names, while the page's own text is not migrated yet.
-		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		// The newer routes win; the older stay for the tiles the Overview still asks for.
 		await spanish(ARTIFACT_SCENARIOS.current);
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 		const side = page.getByRole('complementary', { name: 'Indicadores' });
