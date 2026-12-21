@@ -29,11 +29,13 @@ from ghsci.spatial.layer_registry import (
     GEOJSON_MAX_FEATURES,
     LAYER_REGISTRY,
     MAX_TILE_ZOOM,
+    POPULATION,
     LayerRole,
     LayerStyle,
     LayerTheme,
     TransportHint,
     ValueUnit,
+    grid_attribute_layers,
     layer_rule,
 )
 from ghsci.spatial.pmtiles import DEFAULT_TILE_BUILDS
@@ -65,7 +67,10 @@ class PoiCategory(BaseModel):
 class LayerManifestEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    id: str
+    """The layer, as the map, its raster and the UI state name it."""
     type_slug: str
+    """The feature type its data is fetched by; several layers can share one."""
     name: str
     role: LayerRole = "input"
     """Grouping vocabulary for the layer panel (input / reference / result) — see
@@ -103,6 +108,7 @@ class LayerManifestEntry(BaseModel):
     value raster the layer shows, present only once its file is written. It names
     the file, so the answer can be kept for good (ADR 0027)."""
     value_unit: ValueUnit | None = None
+    unit_label: str | None = None
     categories: list[PoiCategory] | None = None
     """For the ``poi`` layer: the distinct categories of THIS project's POI features
     (an operator may supply their own category file), sorted by label. Drives the
@@ -164,7 +170,7 @@ class MaterializedLayersManifest(LayersManifestResponse):
     URLs against the disk at every read, never from this cache."""
 
     raster_keys: dict[str, str] = {}
-    """``type_slug`` → the key of the value raster the layer shows."""
+    """Layer id → the key of the value raster the layer shows."""
 
     composites: list[str] = []
     """The composite rasters on disk when this was built: one that is neither here
@@ -182,9 +188,9 @@ def served_manifest(
     for layer in materialized.layers:
         if layer.transport == "raster":
             url = raster_tilejson_url(
-                project_id, artifact_root, materialized.raster_keys.get(layer.type_slug)
+                project_id, artifact_root, materialized.raster_keys.get(layer.id)
             )
-            style = LAYER_REGISTRY.get(layer.type_slug)
+            style = LAYER_REGISTRY.get(layer.id)
             if url is None and style is not None and style.raster_band is not None:
                 continue  # a composite that found no scene, or is not linked yet
             layer = layer.model_copy(update={"raster_url": url})
@@ -310,6 +316,36 @@ def composite_unlisted(cached: Mapping[str, Any], composites: Set[str]) -> bool:
     return not composites <= known
 
 
+_OPTIONAL_GRID_LAYERS = {
+    layer_id: style.choropleth_attribute
+    for layer_id, style in grid_attribute_layers()
+    if style.choropleth_attribute and style.choropleth_attribute != POPULATION
+}
+"""Layer id → grid layer, of those listed only when that grid layer is stored. Population
+is listed with the grid, for its counts."""
+
+
+def _stored_grid_layers(project_backend: ProjectBackend) -> set[str]:
+    """The ids of the ``_OPTIONAL_GRID_LAYERS`` the project has."""
+    digest = project_backend.grid_layers.digest
+    return {
+        layer_id
+        for layer_id, attribute in _OPTIONAL_GRID_LAYERS.items()
+        if digest(attribute) is not None
+    }
+
+
+def grid_layers_changed(
+    cached: Mapping[str, Any], project_backend: ProjectBackend
+) -> bool:
+    """Whether the project's ``_OPTIONAL_GRID_LAYERS`` are not those the materialized
+    manifest ``cached`` lists: ``composite_unlisted`` for the grid, after the same
+    stopped run. No file on disk says which layer it draws, so this reads the project
+    DB (a few small rows): only for a caller that may."""
+    listed = {layer["id"] for layer in cached["layers"]} & _OPTIONAL_GRID_LAYERS.keys()
+    return listed != _stored_grid_layers(project_backend)
+
+
 @functools.lru_cache(maxsize=1)
 def manifest_schema_version() -> str:
     """Fingerprint the response structure and layer-presentation registry.
@@ -374,9 +410,7 @@ def raster_tilejson_url(
     return f"/api/v1/projects/{project_id}/rasters/{key}.json"
 
 
-def _raster_key_of(
-    project_backend: ProjectBackend, *, slug: str, style: LayerStyle
-) -> str | None:
+def _raster_key_of(project_backend: ProjectBackend, *, style: LayerStyle) -> str | None:
     """The value raster a raster layer shows: the composite band, or the grid's
     choropleth attribute."""
     if style.raster_band is not None:
@@ -384,7 +418,7 @@ def _raster_key_of(
             project_backend, style.feature_type, style.raster_band
         )
         return source[0] if source is not None else None
-    if slug == "grid_cell" and style.choropleth_attribute:
+    if style.choropleth_attribute is not None:
         return attribute_raster_key(
             project_backend, style.choropleth_attribute, layer_rule(style)
         )
@@ -431,7 +465,8 @@ def build_layers_manifest(
     """Join current feature counts with the layer registry into a manifest.
 
     Only registered layers that the project actually has (count > 0) are
-    listed, so the Explore view never advertises an empty/unsupported layer.
+    listed, so the Explore view never advertises an empty/unsupported layer. Counts
+    and data URLs go by feature type, identity by layer id.
 
     ``tile_revisions`` is which archive each layer currently serves, as published
     on disk (``ghsci.spatial.pmtiles.published_archives``): a layer has one
@@ -465,10 +500,14 @@ def build_layers_manifest(
 
     layers: list[LayerManifestEntry] = []
     raster_keys: dict[str, str] = {}
-    for slug, style in LAYER_REGISTRY.items():
+    stored = _stored_grid_layers(project_backend)
+    for layer_id, style in LAYER_REGISTRY.items():
+        slug = style.feature_type
         count = counts.get(slug, 0)
         if count == 0:
             continue
+        if layer_id in _OPTIONAL_GRID_LAYERS and layer_id not in stored:
+            continue  # the project has the grid, not this layer of it
         if slug == "network":
             # The sentinel counts as one feature; surface the real edge count
             # (its geometry lives in the sentinel's on-disk GeoParquet).
@@ -481,12 +520,12 @@ def build_layers_manifest(
         if transport == "raster" and scenario_id is not None:
             continue  # the rasters are the baseline's: scenarios are parked
         raster_key = (
-            _raster_key_of(project_backend, slug=slug, style=style)
+            _raster_key_of(project_backend, style=style)
             if transport == "raster"
             else None
         )
         if raster_key is not None:
-            raster_keys[slug] = raster_key
+            raster_keys[layer_id] = raster_key
         if style.raster_band is not None and raster_key is None:
             continue  # a composite that found no scene: never anything to draw
         # An archive is advertised whenever one was BUILT, independently of
@@ -504,6 +543,7 @@ def build_layers_manifest(
         base = f"/api/v1/projects/{project_id}/layers/{slug}"
         layers.append(
             LayerManifestEntry(
+                id=layer_id,
                 type_slug=slug,
                 name=style.name,
                 role=style.role,
@@ -536,6 +576,7 @@ def build_layers_manifest(
                     else None
                 ),
                 value_unit=style.value_unit,
+                unit_label=style.unit_label,
                 categories=_poi_categories(project_backend) if slug == "poi" else None,
             )
         )
@@ -601,6 +642,7 @@ __all__ = [
     "build_layers_manifest",
     "choropleth_values",
     "feature_collection",
+    "grid_layers_changed",
     "manifest_cache_miss",
     "raster_tilejson_url",
     "resolve_transport",

@@ -31,6 +31,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.testing import make_project_config
 from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
+from tests._support.grid import write_grid, write_layer
 from tests._support.workflow_plane import attach_workflow_plane, make_control_plane
 
 # VALID unit-square POLYGON((0 0,1 0,1 1,0 1,0 0)) — MVT (ST_AsMVTGeom) validates
@@ -206,18 +207,48 @@ def test_layers_manifest_shape_and_etag(tmp_path: Path) -> None:
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["has_data"] is True
-        by_slug = {layer["type_slug"]: layer for layer in body["layers"]}
-        assert set(by_slug) == {"region", "grid_cell"}
-        assert by_slug["region"]["transport"] == "geojson"
-        assert by_slug["region"]["geojson_url"].endswith("/layers/region/geojson")
-        assert by_slug["grid_cell"]["transport"] == "raster"
-        assert by_slug["grid_cell"]["count"] == 2
+        by_id = {layer["id"]: layer for layer in body["layers"]}
+        assert set(by_id) == {"region", "population"}
+        assert by_id["region"]["transport"] == "geojson"
+        assert by_id["region"]["geojson_url"].endswith("/layers/region/geojson")
+        assert by_id["population"]["transport"] == "raster"
+        assert by_id["population"]["count"] == 2
 
         etag = resp.headers["etag"]
         cached = client.get(
             f"/api/v1/projects/{pid}/layers", headers={"If-None-Match": etag}
         )
         assert cached.status_code == 304
+
+
+@pytest.mark.integration
+def test_a_cached_manifest_lists_a_heat_layer_stored_after_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once the project DB is free: while a worker holds it, the cached list stands."""
+    locked = False
+    monkeypatch.setattr("ghsci.api.routes.layers.project_db_locked", lambda *_: locked)
+    with duckdb_backend(tmp_path) as backend:
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
+        pid = ProjectId(uuid4())
+        seed_project(app.state.control_plane.project_config, pid, _config())
+        _build_generation(backend, app.state.control_plane, pid)
+        pb = backend.open_project_backend(pid)
+        squares = write_grid(pb, {"a": (0, 0), "b": (0, 1)})
+        client = TestClient(app)
+
+        def ids() -> list[str]:
+            body = client.get(f"/api/v1/projects/{pid}/layers").json()
+            return [layer["id"] for layer in body["layers"]]
+
+        assert ids() == ["population"]
+        write_layer(pb, "pop_density", dict.fromkeys(squares.values(), 1.0))
+        locked = True
+        assert ids() == ["population"]
+        locked = False
+        assert ids() == ["heat_pop_density", "population"]
 
 
 @pytest.mark.integration

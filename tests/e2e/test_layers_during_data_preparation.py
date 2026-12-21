@@ -144,6 +144,7 @@ def _materialized_blob(pid: ProjectId, version: str) -> dict[str, Any]:
         has_data=True,
         layers=[
             LayerManifestEntry(
+                id="population",
                 type_slug="grid_cell",
                 name="Population",
                 theme="population",
@@ -282,7 +283,7 @@ def test_a_raster_written_after_the_cache_is_served_while_the_db_is_held(
             project_id=pid,
             version=version,
             manifest_json=MaterializedLayersManifest.model_validate(
-                {**blob, "raster_keys": {"grid_cell": key}}
+                {**blob, "raster_keys": {"population": key}}
             ).model_dump(mode="json"),
         )
         raster = rasters_dir(resolve_paths(client, pid).artifact_root) / f"{key}.tif"

@@ -1,23 +1,37 @@
-"""Tier 3 — ``ProjectLayersManifestRepository`` contract (both backends).
+"""Tier 3 — the layers manifest: its store, and one entry per layer id.
 
 The materialized manifest store lets ``GET …/layers`` serve from the global DB
 without opening the locked per-project DB. Parameterized over the control-plane
 backends (``duckdb``, ``sqlite``, ``postgres``) per
 ``docs/adr/0003-server-owned-project-workflow.md`` §6.3.
+
+Its entries are layers, not feature types: several can show one composite's bands or
+the grid's attributes.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import pytest
 
+from ghsci.api.layers_service import (
+    LayerManifestEntry,
+    MaterializedLayersManifest,
+    build_layers_manifest,
+    grid_layers_changed,
+)
+from ghsci.orchestration.rasters import composite_raster_key, current_raster_keys
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import ProjectRecord
+from tests._support.backends import open_backend, open_project
 from tests._support.control_plane import CONTROL_PLANE_BACKENDS, control_plane
+from tests._support.grid import LATTICE, write_layer
+from tests.contract.test_layer_transport_contract import _seed, _seed_raster_layer
 
 
 @pytest.fixture(params=CONTROL_PLANE_BACKENDS)
@@ -35,6 +49,7 @@ def _manifest(version: str) -> dict[str, Any]:
         "has_data": True,
         "layers": [
             {
+                "id": "population",
                 "type_slug": "grid_cell",
                 "name": "Population",
                 "count": 42,
@@ -104,3 +119,101 @@ def test_manifest_scoped_per_project(backend: Any) -> None:
     )
     assert backend.project_layers_manifest.get(pid_b) is None
     assert backend.project_layers_manifest.get(pid_a) is not None
+
+
+@pytest.fixture
+def city(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
+    """A region and two squares, with their people."""
+    with open_backend(backend_kind, tmp_path) as home:
+        pb = open_project(home).backend
+        _seed(pb)
+        pb.grid_layers.record_grid(LATTICE)
+        _store(pb, "population_total")
+        yield pb
+
+
+def _store(pb: Any, attribute: str) -> None:
+    squares = pb.feature.list_current_feature_ids(feature_type_slug="grid_cell")
+    write_layer(pb, attribute, dict.fromkeys(squares, 1.0))
+
+
+def _build(pb: Any) -> tuple[MaterializedLayersManifest, dict[str, LayerManifestEntry]]:
+    """The manifest, and its entries by layer id."""
+    manifest = build_layers_manifest(pb, project_id=ProjectId(uuid4()))
+    by_id = {entry.id: entry for entry in manifest.layers}
+    assert len(by_id) == len(manifest.layers)
+    return manifest, by_id
+
+
+def _landsat(pb: Any, *bands: str) -> None:
+    facts = {"path": "/l/lst.tif", "layer_key": "ab" * 32, "bands": list(bands)}
+    _seed_raster_layer(pb, slug="landsat_hot_season", facts=facts)
+
+
+@pytest.mark.contract
+def test_two_layers_one_composite(city: Any) -> None:
+    _landsat(city, "lst", "albedo")
+
+    manifest, by_id = _build(city)
+
+    for band, layer_id in enumerate(("heat_lst", "heat_albedo"), start=1):
+        assert by_id[layer_id].type_slug == "landsat_hot_season"
+        assert manifest.raster_keys[layer_id] == composite_raster_key("ab" * 32, band)
+
+
+@pytest.mark.contract
+def test_composite_layer_without_its_band_is_left_out(city: Any) -> None:
+    _landsat(city, "lst")
+
+    manifest, by_id = _build(city)
+
+    assert set(by_id) == {"region", "population", "heat_lst"}
+    assert set(manifest.raster_keys) == {"population", "heat_lst"}
+
+
+@pytest.mark.contract
+def test_no_heat_rows_without_heat(city: Any) -> None:
+    _, by_id = _build(city)
+
+    assert set(by_id) == {"region", "population"}
+
+
+@pytest.mark.contract
+def test_heat_grid_layers_listed_when_stored(city: Any) -> None:
+    _store(city, "pop_density")
+
+    manifest, by_id = _build(city)
+
+    assert set(by_id) == {"region", "population", "heat_pop_density"}
+    density = by_id["heat_pop_density"]
+    assert (density.type_slug, density.count) == ("grid_cell", 2)
+    assert density.unit_label == "people per km²"
+    assert density.choropleth_attribute == "pop_density"
+    assert manifest.raster_keys["heat_pop_density"] in current_raster_keys(city).keys
+
+
+@pytest.mark.contract
+def test_population_raster_key_matches_published_record(city: Any) -> None:
+    manifest, _ = _build(city)
+
+    assert manifest.raster_keys["population"] in current_raster_keys(city).keys
+
+
+@pytest.mark.contract
+def test_a_heat_layer_stored_or_retired_after_the_manifest_is_news(city: Any) -> None:
+    """A data preparation that is stopped keeps its generation, with the grid layers
+    it stored; the cached list is then not the project's."""
+
+    def cached() -> dict[str, Any]:
+        return _build(city)[0].model_dump(mode="json")
+
+    before = cached()
+    assert not grid_layers_changed(before, city)
+
+    _store(city, "pop_density")
+    assert grid_layers_changed(before, city)
+    after = cached()
+    assert not grid_layers_changed(after, city)
+
+    city.grid_layers.retire(["pop_density"])
+    assert grid_layers_changed(after, city)

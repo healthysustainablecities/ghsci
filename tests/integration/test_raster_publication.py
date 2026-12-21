@@ -497,13 +497,13 @@ def test_population_and_composites_carry_tilejson_urls(city: dict[str, Any]) -> 
 
     manifest = _served(city)
 
-    by_slug = {entry.type_slug: entry for entry in manifest.layers}
+    by_id = {entry.id: entry for entry in manifest.layers}
     population = attribute_raster_key(city["pb"], "population_total", "peak")
     composite = composite_raster_key(_LAYER_KEY, 2)  # ``ndvi``, the band shown
-    assert by_slug["grid_cell"].raster_url == (
+    assert by_id["population"].raster_url == (
         f"/api/v1/projects/{pid}/rasters/{population}.json"
     )
-    assert by_slug["ndvi_year"].raster_url == (
+    assert by_id["ndvi_year"].raster_url == (
         f"/api/v1/projects/{pid}/rasters/{composite}.json"
     )
 
@@ -521,9 +521,9 @@ def test_a_scenario_manifest_lists_no_raster_layer(city: dict[str, Any]) -> None
 
     manifest = _served(city, scenario_id=scenario_id)
 
-    slugs = {entry.type_slug for entry in manifest.layers}
-    assert "region" in slugs
-    assert not {"grid_cell", "ndvi_year"} & slugs
+    ids = {entry.id for entry in manifest.layers}
+    assert "region" in ids
+    assert not {"population", "ndvi_year"} & ids
     assert all(entry.raster_url is None for entry in manifest.layers)
 
 
@@ -539,22 +539,22 @@ def test_a_cached_manifest_serves_the_rasters_on_disk(city: dict[str, Any]) -> N
 
     def urls() -> dict[str, str | None]:
         served = served_manifest(cached, artifact_root=root)
-        return {layer.type_slug: layer.raster_url for layer in served.layers}
+        return {layer.id: layer.raster_url for layer in served.layers}
 
     # nothing written yet: Population listed without a URL, the composite not
-    assert urls() == {"region": None, "grid_cell": None}
+    assert urls() == {"region": None, "population": None}
     keys = publish_rasters(city["pb"], city["root"]).keys
     population = attribute_raster_key(city["pb"], "population_total", "peak")
     composite = composite_raster_key(_LAYER_KEY, 2)
     assert urls() == {
         "region": None,
-        "grid_cell": f"/api/v1/projects/{pid}/rasters/{population}.json",
+        "population": f"/api/v1/projects/{pid}/rasters/{population}.json",
         "ndvi_year": f"/api/v1/projects/{pid}/rasters/{composite}.json",
     }
 
     assert population is not None
     prune_rasters(root, RasterKeys(keys - {population, composite}, complete=True))
-    assert urls() == {"region": None, "grid_cell": None}
+    assert urls() == {"region": None, "population": None}
 
 
 def _workspace(city: dict[str, Any], tmp_path: Path) -> Callable[..., Any]:
@@ -927,11 +927,11 @@ def test_a_scene_found_under_the_same_generation_joins_the_cached_manifest(
 
     def layers(**kwargs: Any) -> dict[str, str | None]:
         items = read(**kwargs).prepared_layers.items
-        return {item.type_slug: item.raster_url for item in items}
+        return {item.id: item.raster_url for item in items}
 
     publish_rasters(city["pb"], city["root"])
     before = layers()
-    assert "grid_cell" in before and "ndvi_year" not in before
+    assert "population" in before and "ndvi_year" not in before
     assert len(builds) == 1
 
     _seed_composite(city)
@@ -948,3 +948,29 @@ def test_a_scene_found_under_the_same_generation_joins_the_cached_manifest(
     layers()
     layers()
     assert len(builds) == 3
+
+
+def test_a_heat_layer_stored_under_the_same_generation_joins_the_cached_manifest(
+    city: dict[str, Any], tmp_path: Path
+) -> None:
+    """As the scene above, for a grid layer: no file says which layer it is, so the
+    project DB is asked, when it can be read."""
+    pb = city["pb"]
+    read = _workspace(city, tmp_path)
+
+    def layers(**kwargs: Any) -> dict[str, str | None]:
+        items = read(**kwargs).prepared_layers.items
+        return {item.id: item.raster_url for item in items}
+
+    publish_rasters(pb, city["root"])
+    before = layers()
+    assert set(before) == {"region", "population"}
+
+    cells = pb.feature.list_current_feature_ids(feature_type_slug="grid_cell")
+    write_layer(pb, "pop_density", dict.fromkeys(cells, 1.0))
+    publish_rasters(pb, city["root"])
+
+    assert layers(readable=False) == before
+    key = attribute_raster_key(pb, "pop_density", "mean")
+    url = f"/api/v1/projects/{city['project_id']}/rasters/{key}.json"
+    assert layers() == before | {"heat_pop_density": url}

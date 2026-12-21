@@ -247,19 +247,19 @@ def test_build_layers_manifest_parity(project_backend: Any, tmp_path: Path) -> N
     backend = project_backend
     _seed(backend)
     manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
-    by_slug = {entry.type_slug: entry for entry in manifest.layers}
-    assert set(by_slug) == {"region", "grid_cell"}
-    assert by_slug["grid_cell"].transport == "raster"
-    assert by_slug["grid_cell"].count == 2
+    by_id = {entry.id: entry for entry in manifest.layers}
+    assert set(by_id) == {"region", "population"}
+    assert by_id["population"].transport == "raster"
+    assert by_id["population"].count == 2
     # Choropleth is a registry FACT (which attribute), not a server-computed scale:
-    # grid_cell flags population_total regardless of seeded values; region is flat.
+    # population flags population_total regardless of seeded values; region is flat.
     # Classification (breaks/class-count/ramp) is owned by the frontend.
-    assert by_slug["grid_cell"].choropleth_attribute == "population_total"
-    assert by_slug["region"].choropleth_attribute is None
+    assert by_id["population"].choropleth_attribute == "population_total"
+    assert by_id["region"].choropleth_attribute is None
     # region present but does not by itself constitute "data".
     assert manifest.has_data is True
-    # z-order: region (10) before grid_cell (20).
-    assert [e.type_slug for e in manifest.layers] == ["region", "grid_cell"]
+    # z-order: region (10) before population (20).
+    assert [e.id for e in manifest.layers] == ["region", "population"]
 
 
 def _seed_raster_layer(backend: Any, *, slug: str, facts: dict[str, Any]) -> None:
@@ -311,9 +311,9 @@ def test_manifest_lists_a_raster_layer_only_when_it_has_a_file(
     manifest = served_manifest(
         build_layers_manifest(backend, project_id=project_id), artifact_root=tmp_path
     )
-    by_slug = {entry.type_slug: entry for entry in manifest.layers}
-    assert set(by_slug) == {"region", "grid_cell", "ndvi_year"}
-    ndvi = by_slug["ndvi_year"]
+    by_id = {entry.id: entry for entry in manifest.layers}
+    assert set(by_id) == {"region", "population", "ndvi_year"}
+    ndvi = by_id["ndvi_year"]
     assert (ndvi.transport, ndvi.render_as) == ("raster", "raster")
     assert (ndvi.theme, ndvi.surface, ndvi.value_unit) == ("green_space", True, "ndvi")
     assert ndvi.default_visible is False
@@ -323,16 +323,16 @@ def test_manifest_lists_a_raster_layer_only_when_it_has_a_file(
     )
     assert ndvi.geojson_url is None and ndvi.tile_url_template is None
     # drawn under the cells, the lines and the points
-    assert [e.type_slug for e in manifest.layers] == [
+    assert [e.id for e in manifest.layers] == [
         "region",
         "ndvi_year",
-        "grid_cell",
+        "population",
     ]
-    assert (by_slug["grid_cell"].theme, by_slug["grid_cell"].surface) == (
+    assert (by_id["population"].theme, by_id["population"].surface) == (
         "population",
         True,
     )
-    assert by_slug["region"].theme == "reference" and not by_slug["region"].surface
+    assert by_id["region"].theme == "reference" and not by_id["region"].surface
 
 
 def _seed_sample_point(backend: Any) -> None:
@@ -461,7 +461,7 @@ def test_grid_cell_has_no_vector_tile_url(
     monkeypatch.setattr(layers_service, "GEOJSON_MAX_FEATURES", 1)
 
     manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
-    grid = {entry.type_slug: entry for entry in manifest.layers}["grid_cell"]
+    grid = {entry.id: entry for entry in manifest.layers}["population"]
     assert grid.transport == "raster"
     assert grid.geojson_url is None
     assert grid.tile_url_template is None
@@ -503,7 +503,7 @@ def test_an_archive_the_build_does_not_make_is_never_advertised(
         generation=generation,
         tile_revisions={"grid_cell": revision},
     )
-    grid = {entry.type_slug: entry for entry in manifest.layers}["grid_cell"]
+    grid = {entry.id: entry for entry in manifest.layers}["population"]
     assert grid.pmtiles_url is None
     assert grid.tile_url_template is None
 
@@ -519,11 +519,11 @@ def test_manifest_zoom_ceiling_without_an_archive(
     _seed_sample_point(backend)
 
     manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
-    by_slug = {entry.type_slug: entry for entry in manifest.layers}
-    assert by_slug["sample_point"].transport == "mvt"
-    assert by_slug["sample_point"].maxzoom == MAX_TILE_ZOOM
-    assert by_slug["region"].transport == "geojson"
-    assert by_slug["region"].maxzoom is None
+    by_id = {entry.id: entry for entry in manifest.layers}
+    assert by_id["sample_point"].transport == "mvt"
+    assert by_id["sample_point"].maxzoom == MAX_TILE_ZOOM
+    assert by_id["region"].transport == "geojson"
+    assert by_id["region"].maxzoom is None
 
 
 @pytest.mark.contract
