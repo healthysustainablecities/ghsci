@@ -26,6 +26,7 @@ import importlib.util
 import re
 import shutil
 import subprocess
+import threading
 from collections.abc import Callable, Iterable, Iterator
 from importlib import metadata
 from pathlib import Path
@@ -61,6 +62,25 @@ _LIBRARIES = (
 _STORAGE_ADAPTERS = ("ghsci.storage.duckdb", "ghsci_server.storage_postgres")
 
 
+def cache_once[**P, T](fn: Callable[P, T]) -> functools._lru_cache_wrapper[T]:
+    """:func:`functools.cache` whose concurrent callers wait for one computation.
+
+    ``functools.cache`` alone lets every thread that misses compute: after a
+    restart, three requests hashing the same code at once each took three times
+    as long as one."""
+    lock = threading.RLock()
+    cached = functools.cache(fn)
+
+    @functools.wraps(fn)
+    def once(*args: P.args, **kwargs: P.kwargs) -> T:
+        with lock:
+            return cached(*args, **kwargs)  # type: ignore[arg-type]
+
+    once.cache_clear = cached.cache_clear  # type: ignore[attr-defined]
+    once.cache_info = cached.cache_info  # type: ignore[attr-defined]
+    return once  # type: ignore[return-value]
+
+
 def import_closure(
     roots: Iterable[Path], within: Callable[[Path], bool] = lambda _: True
 ) -> set[Path]:
@@ -80,30 +100,42 @@ def _imported_ghsci_files(path: Path) -> Iterator[Path]:
     # A module's package is its parent; an ``__init__``'s package is itself,
     # which is also its parent path. Either way relative imports resolve here.
     package = path.relative_to(_SRC).with_suffix("").parts[:-1]
-    for node in ast.walk(ast.parse(path.read_bytes())):
+    for base, names in _imports(path.read_bytes(), package):
+        # ``from pkg import submodule`` reads the submodule, not what the
+        # package's ``__init__`` imports: ``from ghsci.loaders.builtins
+        # import _upstreams`` would otherwise reach every loader the
+        # builtins package registers, so an edit to one loader would move
+        # every other loader's identity. The package counts when a name is
+        # one it defines rather than a submodule.
+        if base is not None and not all(_module_file(name) for name in names):
+            names = (base, *names)
+        for name in names:
+            found = _module_file(name)
+            if found is not None:
+                yield found
+
+
+@functools.lru_cache(maxsize=1024)
+def _imports(
+    source: bytes, package: tuple[str, ...]
+) -> tuple[tuple[str | None, tuple[str, ...]], ...]:
+    """Each import of a module in ``package``: the module a ``from`` import names
+    (``None`` for a plain ``import``) and the dotted names it brings in.
+
+    Keyed by the module's text, so an edited file is read afresh. Every loader's
+    walk passes through mostly the same files, and parsing them again for each
+    was most of the time it took."""
+    found: list[tuple[str | None, tuple[str, ...]]] = []
+    for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
-            names = [alias.name for alias in node.names]
+            found.append((None, tuple(alias.name for alias in node.names)))
         elif isinstance(node, ast.ImportFrom):
             base = node.module or ""
             if node.level:
                 parent = package[: len(package) - node.level + 1]
                 base = ".".join([*parent, *([base] if base else [])])
-            submodules = [f"{base}.{alias.name}" for alias in node.names]
-            # ``from pkg import submodule`` reads the submodule, not what the
-            # package's ``__init__`` imports: ``from ghsci.loaders.builtins
-            # import _upstreams`` would otherwise reach every loader the
-            # builtins package registers, so an edit to one loader would move
-            # every other loader's identity. The package counts when a name is
-            # one it defines rather than a submodule.
-            names = submodules
-            if not all(_module_file(name) for name in submodules):
-                names = [base, *submodules]
-        else:
-            continue
-        for name in names:
-            found = _module_file(name)
-            if found is not None:
-                yield found
+            found.append((base, tuple(f"{base}.{alias.name}" for alias in node.names)))
+    return tuple(found)
 
 
 def _module_file(name: str) -> Path | None:
@@ -117,7 +149,8 @@ def _module_file(name: str) -> Path | None:
     return None
 
 
-def storage_code_files() -> set[Path]:
+@cache_once
+def storage_code_files() -> frozenset[Path]:
     """Both storage adapters plus the shared storage modules they import,
     transitively. A read query that changes changes inputs without changing
     their identities, and a write path that changes changes what is stored.
@@ -129,12 +162,14 @@ def storage_code_files() -> set[Path]:
         spec = importlib.util.find_spec(package)
         if spec is not None and spec.origin is not None:
             roots += Path(spec.origin).resolve().parent.rglob("*.py")
-    return import_closure(
-        roots,
-        within=lambda p: (
-            p.relative_to(_SRC).parts[:2]
-            in {("ghsci", "storage"), ("ghsci_server", "storage_postgres")}
-        ),
+    return frozenset(
+        import_closure(
+            roots,
+            within=lambda p: (
+                p.relative_to(_SRC).parts[:2]
+                in {("ghsci", "storage"), ("ghsci_server", "storage_postgres")}
+            ),
+        )
     )
 
 
@@ -160,7 +195,7 @@ def code_identity(files: Iterable[Path]) -> str:
     return digest.hexdigest()
 
 
-@functools.lru_cache(maxsize=256)
+@functools.lru_cache(maxsize=1024)
 def source_digest(source: bytes) -> str:
     """SHA-256 of one module's :func:`canonical_source`. Source that does not
     parse hashes its bytes instead, under a ``bytes:`` prefix, so it can never

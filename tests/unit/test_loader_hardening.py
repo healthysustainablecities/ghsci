@@ -158,9 +158,9 @@ def test_source_digest_is_bounded_and_content_addressed(
         assert len(calls) == 1
         assert identity.source_digest(b"value = 2") != before
         assert identity.source_digest(b"not valid python !").startswith("bytes:")
-        for i in range(300):
+        for i in range(1100):
             identity.source_digest(f"value = {i}".encode())
-        assert identity.source_digest.cache_info().currsize == 256
+        assert identity.source_digest.cache_info().currsize == 1024
     finally:
         identity.source_digest.cache_clear()
 
