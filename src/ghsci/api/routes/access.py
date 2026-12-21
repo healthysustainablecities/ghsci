@@ -32,6 +32,7 @@ from ghsci.indicators.access_views import (
     area_view,
     published_view,
     region_view,
+    scored_key,
     search_horizon,
 )
 from ghsci.indicators.builtins._params import AccessScoreParams
@@ -170,7 +171,7 @@ async def get_access_view(
       horizon (named in the detail).
     """
     ensure_project_readable(request, project_id)
-    if access_share_slug(key) not in indicator_registry:
+    if access_share_slug(scored_key(key)) not in indicator_registry:
         raise NotFoundError("unknown destination", context={"key": key})
     built = published_snapshot(get_control_plane(request), project_id)
     if built is None:
@@ -185,11 +186,8 @@ async def get_access_view(
     generation = built[0].output.phase_run_id
     cache = _inputs(project_id, generation)
     area_file = unit.removeprefix("area:") if unit != "region" else None
-    slug = (
-        access_share_slug(key)
-        if area_file is None
-        else area_slug(access_share_slug(key))
-    )
+    share = access_share_slug(scored_key(key))
+    slug = share if area_file is None else area_slug(share)
 
     def _read() -> AccessViewResponse:
         per_point = _per_point_file(request, project_id, generation)

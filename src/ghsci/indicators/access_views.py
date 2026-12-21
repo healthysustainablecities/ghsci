@@ -362,7 +362,7 @@ def _source_keys(key: str, sets: Mapping[str, IndicatorResultSetRow]) -> list[st
     return transport if key == "pt_any" else list(DAILY_NEEDS_KEYS[:2]) + transport
 
 
-def _scored(key: str) -> str:
+def scored_key(key: str) -> str:
     """The key whose published scoring and methodology ``key`` borrows."""
     return DAILY_NEEDS_KEYS[0] if key == DAILY_NEEDS else key
 
@@ -419,7 +419,7 @@ def _measure(
         scored = (
             score_slug(source_key)
             if key == "pt_any"
-            else grid_access_slug(_scored(key))
+            else grid_access_slug(scored_key(key))
         )
         params = _published(sets, scored).parameters_json
         distance_sets[slug] = _published(sets, slug)
@@ -532,7 +532,7 @@ def square_values(
     """``view`` of ``key`` per square the methodology analyses (``cell_values``),
     as ``region_view`` reads them before aggregating."""
     sets = _current(project_backend, network_mode)
-    policy = methodology_of(_published(sets, access_share_slug(_scored(key))))
+    policy = methodology_of(_published(sets, access_share_slug(scored_key(key))))
     values, _ = _cell_values(
         project_backend, sets, key, view, policy, per_point, published, input_cache
     )
@@ -574,7 +574,7 @@ def region_view(
     squares, distances, members, people, shares) for the next view while the data
     stays the same."""
     sets = _current(project_backend, network_mode)
-    slug = access_share_slug(_scored(key))
+    slug = access_share_slug(scored_key(key))
     policy = methodology_of(_published(sets, slug))
     values, horizon = _cell_values(
         project_backend, sets, key, view, policy, per_point, published, input_cache
@@ -623,7 +623,7 @@ def area_view(
     ``area_pop_pct_access_500m_<key>_score`` (``published``: see ``cell_values``;
     ``input_cache``: see ``region_view``, here the areas' cell shares)."""
     sets = _current(project_backend, network_mode)
-    slug = area_slug(access_share_slug(_scored(key)))
+    slug = area_slug(access_share_slug(scored_key(key)))
     policy = methodology_of(_published(sets, slug))
     rules = area_weighting_rules(policy)
     features = project_backend.feature
@@ -682,6 +682,7 @@ __all__ = [
     "published_view",
     "read_points",
     "region_view",
+    "scored_key",
     "search_horizon",
     "square_values",
 ]

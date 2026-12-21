@@ -283,6 +283,14 @@ def destination_names(key: str) -> tuple[str, str]:
     """``(noun, indefinite)`` of an access key, in English."""
     if key == "pt_any":
         return PT_ANY_NAMES
+    if key == "daily_needs":
+        # The three walks it is the longest of, in the order of their keys.
+        parts = [destination_names(k) for k in ("fresh_food_market", "convenience")]
+        parts.append(PT_ANY_NAMES)
+        return (
+            ", ".join(n for n, _ in parts[:-1]) + " and " + parts[-1][0],
+            ", ".join(i for _, i in parts[:-1]) + " and " + parts[-1][1],
+        )
     access = next(d.access for d in DESTINATIONS if d.key == key)
     return access.noun, access.indefinite
 

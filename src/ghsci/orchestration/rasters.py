@@ -244,13 +244,19 @@ def view_raster_key(
     ``weighted_mean``). Written once, named by the grid, the distances it reads and
     the view; the newest ``VIEW_RASTERS_KEPT`` stay. ``None`` with no grid, or no
     population to weight by."""
-    from ghsci.indicators.access_views import distance_set_ids, square_values
+    from ghsci.indicators.access_views import (
+        distance_set_ids,
+        scored_key,
+        square_values,
+    )
     from ghsci.indicators.builtins.destinations import grid_access_slug
 
     grid = _Grid.read(project_backend)
     if grid is None:
         return None
-    definition = project_backend.indicator_catalog.get(grid_access_slug(key))
+    definition = project_backend.indicator_catalog.get(
+        grid_access_slug(scored_key(key))
+    )
     digest = tagged_digest(
         "access_view_raster",
         RASTER_FORMAT_VERSION,

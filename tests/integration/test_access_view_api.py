@@ -82,11 +82,11 @@ def city(
     tmp = tmp_path_factory.mktemp(f"view-api-{methodology}")
     slugs = [
         slug
-        for key in KEYS
+        for key in (*KEYS, "fresh_food_market", "pt_any")
         for slug in (
             access_share_slug(key),
             area_slug(access_share_slug(key)),
-            distance_slug(key),
+            *([distance_slug(key)] if key != "pt_any" else []),
         )
     ]
     with isolate_loaders(), open_backend("duckdb", tmp / "backend") as backend:
@@ -455,3 +455,28 @@ def test_the_view_names_its_destination_in_the_reader_s_language(city: City) -> 
     ).json()
     assert spanish["destination"] == "tienda de barrio"
     assert spanish["destination_indefinite"] == "una tienda de barrio"
+
+
+def test_daily_needs_is_the_longest_of_its_walks(city: City) -> None:
+    body = _ok(city, "daily_needs")
+    assert body["key"] == "daily_needs"
+    assert body["raster_key"] is not None
+    assert body["groups"]
+    assert _ok(city, "daily_needs", statistic="median_distance")["groups"]
+    # Backend level: a square whose longest walk is within reach has each walk so.
+    view = AccessView(threshold_m=500, scoring="binary", statistic="share_within")
+
+    def squares(key: str) -> dict[Any, float | None]:
+        return square_values(
+            city.project,
+            key,
+            view,
+            network_mode=city.network_mode,
+            per_point=city.per_point,
+        )
+
+    needs = squares("daily_needs")
+    food, convenience = squares("fresh_food_market"), squares("convenience")
+    for square, value in needs.items():
+        assert value is not None
+        assert value <= min(food[square] or 0.0, convenience[square] or 0.0) + 1e-9
