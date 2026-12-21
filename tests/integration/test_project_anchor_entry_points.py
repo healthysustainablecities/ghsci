@@ -11,7 +11,6 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from ghsci.api.builtin_examples import ensure_builtin_example
 from ghsci.api.template_instantiation import TemplateInstantiationService
 from ghsci.storage.ids import ProjectId
 from ghsci.templates import PROJECT_TEMPLATES
@@ -50,16 +49,6 @@ def test_every_entry_point_anchors_the_project(tmp_path: Path) -> None:
             ).status_code
             == 201
         )
-        # The clone first: it is skipped for an owner who already holds a
-        # project under the example's codename, which the template's may be.
-        ensure_builtin_example(plane, backend.project_anchor, OWNER)
-        # One clone per built-in example.
-        cloned = [
-            str(p.id)
-            for p in plane.project_config.list_projects_for_owner(OWNER)
-            if str(p.id) not in {drafted, copied}
-        ]
-        assert cloned
         template = PROJECT_TEMPLATES[0]
         instantiated = TemplateInstantiationService(
             control_plane=plane, anchor=backend.project_anchor
@@ -72,7 +61,7 @@ def test_every_entry_point_anchors_the_project(tmp_path: Path) -> None:
             approved_hash=template.config_hash,
         )
 
-        for project_id in (drafted, copied, instantiated.id, *cloned):
+        for project_id in (drafted, copied, instantiated.id):
             assert postgres_anchor(backend, project_id) is not None, project_id
             assert postgres_anchor(backend, project_id)[1], project_id  # type: ignore[index]
 

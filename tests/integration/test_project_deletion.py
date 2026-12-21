@@ -21,6 +21,7 @@ from ghsci.storage.duckdb.backend import _resolve_project_path
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import ProjectInUseError
 from ghsci.storage.project_lease import ProjectDbLease
+from tests._support.examples import own_example_copy
 from tests._support.workflow_plane import attach_workflow_plane, make_control_plane
 
 
@@ -140,23 +141,20 @@ def test_delete_refuses_the_seeded_example_but_not_a_users_copy(
     """The guard keys on OWNERSHIP, not on the codename.
 
     Both rows carry ``las-palmas``: the unowned one the startup reconcile
-    maintains, and the copy an account got from ``ensure_builtin_example``.
+    maintains, and a user's own copy.
     Keying on the codename alone would protect both, and the user could not
     delete their own project.
     """
     from fastapi.testclient import TestClient
 
     from ghsci.api.app import create_app
-    from ghsci.api.builtin_examples import (
-        ensure_builtin_example,
-        reconcile_builtin_examples,
-    )
+    from ghsci.api.builtin_examples import reconcile_builtin_examples
     from ghsci.settings.examples import LAS_PALMAS_CODENAME
 
     plane = make_control_plane(tmp_path)
     reconcile_builtin_examples(backend, plane, backend.project_anchor)
     owner = str(uuid4())
-    ensure_builtin_example(plane, backend.project_anchor, owner)
+    own_example_copy(plane, owner)
 
     projects = [
         p

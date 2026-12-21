@@ -325,6 +325,9 @@ def test_confirm_creates_member_and_signs_in(portal: Portal) -> None:
     assert "ghsci_session" in response.headers["set-cookie"]
     me = browser.get("/api/v1/auth/me")
     assert me.status_code == 200 and me.json()["email"] == "ada@x.it"
+    # Nothing is made on the account's behalf: the first-project page shows
+    # only to an account with no projects (21_MULTI_USER.md §6.4).
+    assert browser.get("/api/v1/projects").json() == []
     (row,) = [i for i in portal.admin.invites("ada@x.it") if i["id"] == invite_id]
     assert row["accepted_at"] is not None
     login = TestClient(portal.app).post(
