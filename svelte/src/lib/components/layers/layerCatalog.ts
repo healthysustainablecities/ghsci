@@ -397,22 +397,50 @@ export function rasterTooltip(layer: LayerManifestEntry): TooltipDescriptor {
 }
 
 /** A raster's value as the legend and the pointer say it: Population is a count; any
- *  other layer without a `value_unit` is a level, written as an indicator's is. */
-export function formatRasterValue(value: number, layer: LayerManifestEntry): string {
+ *  other layer without a `value_unit` is a level, written as an indicator's is. From
+ *  100 up a level is a grouped whole number (a compact "10.5k" would let two classes
+ *  read the same). `digits` overrides the decimals (the legend adds some when
+ *  neighbouring class breaks would read the same). */
+export function formatRasterValue(
+	value: number,
+	layer: LayerManifestEntry,
+	digits?: number
+): string {
 	const unit = layer.value_unit;
 	if (!unit) {
-		// From 100 up a whole, grouped number: a compact "10.5k" would let two legend classes
-		// of people per km² read the same and the hover lose the value.
-		return layer.id === 'population' || Math.abs(value) >= 100
-			? fmt.count(value)
-			: formatHeadline(value, layer.unit_label);
+		if (layer.id === 'population' || Math.abs(value) >= 100) return fmt.count(value);
+		return digits === undefined
+			? formatHeadline(value, layer.unit_label)
+			: formatNumber(value, { minimumFractionDigits: 0, maximumFractionDigits: digits });
 	}
-	const digits = unit === 'celsius' ? 1 : 2;
+	const places = digits ?? (unit === 'celsius' ? 1 : 2);
 	const text = formatNumber(value, {
-		minimumFractionDigits: digits,
-		maximumFractionDigits: digits
+		minimumFractionDigits: places,
+		maximumFractionDigits: places
 	});
 	return unit === 'celsius' ? m.raster_unit_celsius({ value: text }) : text;
+}
+
+/** The writer of one legend's numbers: today's decimals, plus up to two more when
+ *  neighbouring class breaks that differ would otherwise read the same. Every row of
+ *  the legend uses the one it returns. */
+export function legendFormatter(
+	breaks: number[],
+	layer: LayerManifestEntry
+): (value: number) => string {
+	const sorted = [...new Set(breaks)].sort((a, b) => a - b);
+	const base = layer.value_unit === 'celsius' ? 1 : 2;
+	// A layer with no unit starts from the headline's own decimals, then 2, 3, 4.
+	const tries: (number | undefined)[] = layer.value_unit
+		? [base, base + 1, base + 2]
+		: [undefined, 2, 3, 4];
+	for (const digits of tries) {
+		const texts = sorted.map((v) => formatRasterValue(v, layer, digits));
+		if (texts.every((t, k) => k === 0 || t !== texts[k - 1]))
+			return (v) => formatRasterValue(v, layer, digits);
+	}
+	const last = tries[tries.length - 1];
+	return (v) => formatRasterValue(v, layer, last);
 }
 
 /** The MapLibre paints of a vector layer: the single derivation `GeoJsonLayer` and

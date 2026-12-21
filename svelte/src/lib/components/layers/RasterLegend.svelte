@@ -7,7 +7,7 @@
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { formatRasterValue, rasterLayerPaint } from './layerCatalog';
+	import { legendFormatter, rasterLayerPaint } from './layerCatalog';
 
 	let { layer, url, label }: { layer: LayerManifestEntry; url: string; label: string } = $props();
 
@@ -18,7 +18,12 @@
 				.scale
 	);
 	const rows = $derived(scale ? legendClasses(scale, null) : []);
-	const text = (value: number) => formatRasterValue(value, layer);
+	const text = $derived(
+		legendFormatter(
+			rows.flatMap((row) => [row.low, row.high]),
+			layer
+		)
+	);
 	// What the numbers are, once: a unit on every row would drown them.
 	const caption = $derived(
 		[layer.unit_label, layer.type_slug.endsWith('_hot_season') && m.layer_hot_season_composite()]

@@ -22,7 +22,7 @@ from ghsci._hashing import canonical_digest
 from ghsci.api.analysis_state import AnalysisStatus
 from ghsci.loaders.builtins._heat_keys import INPUT_COLUMNS, LAND_SHARE_KEY
 from ghsci.orchestration.rasters import (
-    attribute_raster_key,
+    attribute_raster_keys,
     composite_raster_source,
     raster_files,
 )
@@ -36,7 +36,6 @@ from ghsci.spatial.layer_registry import (
     LayerTheme,
     TransportHint,
     ValueUnit,
-    layer_rule,
 )
 from ghsci.spatial.pmtiles import DEFAULT_TILE_BUILDS
 from ghsci.storage.errors import GridLayerUnavailable
@@ -401,19 +400,21 @@ def raster_tilejson_url(
     return f"/api/v1/projects/{project_id}/rasters/{key}.json"
 
 
-def _raster_key_of(project_backend: ProjectBackend, *, style: LayerStyle) -> str | None:
-    """The value raster a raster layer shows: the composite band, or the grid's
-    choropleth attribute."""
+def _raster_key_of(
+    project_backend: ProjectBackend,
+    *,
+    layer_id: str,
+    style: LayerStyle,
+    grid_keys: dict[str, str],
+) -> str | None:
+    """The value raster a raster layer shows: the composite band, or the grid layer's
+    (``grid_keys``, read once for the manifest)."""
     if style.raster_band is not None:
         source = composite_raster_source(
             project_backend, style.feature_type, style.raster_band
         )
         return source[0] if source is not None else None
-    if style.choropleth_attribute is not None:
-        return attribute_raster_key(
-            project_backend, style.choropleth_attribute, layer_rule(style)
-        )
-    return None
+    return grid_keys.get(layer_id) if style.choropleth_attribute is not None else None
 
 
 def resolve_transport(style: LayerStyle, count: int) -> TransportHint:
@@ -491,6 +492,7 @@ def build_layers_manifest(
 
     layers: list[LayerManifestEntry] = []
     raster_keys: dict[str, str] = {}
+    grid_keys = attribute_raster_keys(project_backend)
     for layer_id, style in LAYER_REGISTRY.items():
         slug = style.feature_type
         count = counts.get(slug, 0)
@@ -515,7 +517,9 @@ def build_layers_manifest(
         if transport == "raster" and scenario_id is not None:
             continue  # the rasters are the baseline's: scenarios are parked
         raster_key = (
-            _raster_key_of(project_backend, style=style)
+            _raster_key_of(
+                project_backend, layer_id=layer_id, style=style, grid_keys=grid_keys
+            )
             if transport == "raster"
             else None
         )

@@ -210,6 +210,30 @@ def attribute_raster_key(
     return None if record is None else record.key
 
 
+def _attribute_records(grid: _Grid) -> list[tuple[str, _Record]]:
+    """(layer id, record) of every grid-attribute layer the project stores."""
+    found: list[tuple[str, _Record]] = []
+    for layer_id, style in grid_attribute_layers():
+        attribute = style.choropleth_attribute
+        record = (
+            None
+            if attribute is None
+            else grid.record(grid.layer(attribute), layer_rule(style))
+        )
+        if record is not None:
+            found.append((layer_id, record))
+    return found
+
+
+def attribute_raster_keys(project_backend: ProjectBackend) -> dict[str, str]:
+    """The raster key of every grid-attribute layer, by layer id, with the grid read
+    once. Empty with no grid; a layer that cannot be read is left out."""
+    grid = _Grid.read(project_backend)
+    if grid is None:
+        return {}
+    return {layer_id: record.key for layer_id, record in _attribute_records(grid)}
+
+
 def grid_raster_keys(
     project_backend: ProjectBackend,
     results: Iterable[tuple[IndicatorResultSetRow, BlockRule]],
@@ -396,13 +420,8 @@ def _grid_wanted(
 ) -> tuple[list[tuple[str, _Record]], bool]:
     """(what it is, record) of every grid layer the map shows, and whether every
     layer's was found."""
-    wanted: list[tuple[str, _Record]] = []
+    wanted = _attribute_records(grid)
     complete = True
-    for layer_id, style in grid_attribute_layers():
-        assert style.choropleth_attribute is not None
-        record = grid.record(grid.layer(style.choropleth_attribute), layer_rule(style))
-        if record is not None:
-            wanted.append((layer_id, record))
     published = project_backend.grid_layers.readable(
         published_result_sets(project_backend)
     )
@@ -572,6 +591,7 @@ __all__ = [
     "RASTER_FORMAT_VERSION",
     "RasterKeys",
     "attribute_raster_key",
+    "attribute_raster_keys",
     "composite_raster_key",
     "composite_raster_source",
     "composite_sources",
