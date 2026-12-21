@@ -1,6 +1,6 @@
 // Surfaces: the layers that paint the whole city (Population, a satellite
 // band, a heat input). Of those that are on only one can be seen, so only one is drawn:
-// the one switched on last. The panel says of the others what covers them.
+// the one switched on last. The panel opens no legend for the others.
 import type { LayerManifestEntry } from '#lib/api/layers.js';
 
 export type SurfaceLayer = Pick<LayerManifestEntry, 'id' | 'surface' | 'z_index'> & {
@@ -32,16 +32,10 @@ export function topSurface(layers: readonly SurfaceLayer[]): string | null {
 	return top?.id ?? null;
 }
 
-/** What a visible surface is hidden under, which is what the reader sees in its
- *  place: `above`, the name of a result drawn over every input layer, while there is
- *  one; else the id of the surface drawn instead of it. `null` when it shows. */
-export function coveredBy(
+/** Whether a visible surface is hidden, under a result drawn over every input
+ *  layer (`resultAbove`) or under the surface drawn instead of it. */
+export const isCovered = (
 	layer: SurfaceLayer,
 	layers: readonly SurfaceLayer[],
-	above: string | null
-): { id: string } | { name: string } | null {
-	if (!layer.surface || !layer.visible) return null;
-	if (above) return { name: above };
-	const top = topSurface(layers);
-	return top !== layer.id && top !== null ? { id: top } : null;
-}
+	resultAbove: boolean
+): boolean => layer.surface && layer.visible && (resultAbove || topSurface(layers) !== layer.id);
