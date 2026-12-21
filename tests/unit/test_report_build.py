@@ -451,10 +451,11 @@ HEAT_SLUGS = (
 HEAT_SET = "0192f0a0-0000-7000-8000-00000000000c"
 
 
-def _with_heat(root: Path) -> Path:
+def _with_heat(root: Path, *, lst_computed: bool = True) -> Path:
     """The snapshot, with the green and heat results, the season's observations and
     the grid layer ``lst_c``: 31, 32, ... on the scoped cells, none on the first, and
-    99 on the one in the buffer. Its grid indicator is a step with no stored rows."""
+    99 on the one in the buffer. Its grid indicator is a step with no stored rows.
+    Without ``lst_computed`` the city's temperature is switched off, its data loaded."""
     write_snapshot(root, REGION_VALUES)
     directory = root / "snapshots" / GENERATION
     with spatial_session() as con:
@@ -476,8 +477,11 @@ def _with_heat(root: Path) -> Path:
                 RESULT_SET,
                 17.6,
             ),
-            (REGION_ID, "pop_urban_heat_land_surface_temp_c", HEAT_SET, 36.4),
         ]
+        if lst_computed:
+            rows.append(
+                (REGION_ID, "pop_urban_heat_land_surface_temp_c", HEAT_SET, 36.4)
+            )
         extra = ", ".join(
             f"('{f}', '{s}', '{MODE}', '{i}', {v}::DOUBLE)" for f, s, i, v in rows
         )
@@ -535,6 +539,24 @@ def test_lst_map_drawn_from_grid_layer(tmp_path: Path) -> None:
     # 16 cells: the first has no value, the last (99) is in the buffer
     assert (lst.data_min, lst.data_max, lst.criteria) == (31.0, 44.0, None)
     assert result_set_ids(snapshot, MODE) == [RESULT_SET, HEAT_SET]
+
+
+def test_no_lst_map_when_the_project_did_not_compute_it(tmp_path: Path) -> None:
+    """Switched off (``indicators.display``) with its data still loaded: no map, no
+    season and no credit, and the rest of the report as it was."""
+    on, off = (
+        build_context(
+            open_generation_snapshot(
+                _with_heat(tmp_path / str(computed), lst_computed=computed)
+            ),
+            las_palmas_template(),
+        )
+        for computed in (True, False)
+    )
+    assert set(on.maps) - set(off.maps) == {"land_surface_temperature"}
+    assert (off.stats.hot_season_start, off.stats.hot_season_end) == ("", "")
+    assert "Urban Climate" not in off.citations.imagery
+    assert off.stats.heat_most_vulnerable == 17.6
 
 
 def test_only_large_green_open_spaces_are_drawn() -> None:

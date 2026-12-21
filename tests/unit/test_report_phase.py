@@ -280,8 +280,17 @@ def test_a_result_the_report_needs_and_cannot_read_is_named(
     assert slug in str(incident)
 
 
-def test_lst_map_missing_when_layer_left_out(root: Path) -> None:
-    """The snapshot left the temperature layer out: the report does not drop its map."""
+@pytest.mark.parametrize("lst_computed", [True, False])
+def test_lst_map_missing_when_layer_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lst_computed: bool
+) -> None:
+    """The snapshot left the temperature layer out: the report does not drop its map,
+    unless the project did not compute the temperature, so the report has none."""
+    import ghsci.spatial.snapshots as snapshots
+
+    monkeypatch.setattr(snapshots, "materialize_generation_snapshots", lambda **_: None)
+    values = {"pop_urban_heat_land_surface_temp_c": 36.4} if lst_computed else {}
+    root = write_snapshot(tmp_path / "artifacts", REGION_VALUES | values)
     path = root / "snapshots" / GENERATION / "manifest.json"
     manifest = json.loads(path.read_text())
     left_out = manifest["files"]["observations.parquet"]
@@ -291,6 +300,9 @@ def test_lst_map_missing_when_layer_left_out(root: Path) -> None:
 
     left_out["missing_layers"] = ["lst_c", "ndbi"]
     path.write_text(json.dumps(manifest))
+    if not lst_computed:
+        assert "land_surface_temperature" not in _phase(root)[0]._context()[0].maps
+        return
     with pytest.raises(GridLayerUnavailable, match="lst_c") as refused:
         _phase(root)[0]._context()
     assert refused.value.context == {

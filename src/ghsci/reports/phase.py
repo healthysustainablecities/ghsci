@@ -262,8 +262,8 @@ class ReportPhase:
         from ghsci.catalog.attribution import credits_metadata, read_credits
         from ghsci.reports.about import about_figures, heat_run_method
         from ghsci.reports.build import (
-            GRID_LAYER_MAPS,
             build_context,
+            grid_layers_drawn,
             large_green_spaces,
             report_slugs,
             reports_by_areas,
@@ -301,7 +301,10 @@ class ReportPhase:
             if result_name(slug, mode) in left_out
         ]
         layers_left_out = files[OBSERVATIONS_NAME].get("missing_layers", [])
-        missing_layers = [k for k in GRID_LAYER_MAPS.values() if k in layers_left_out]
+        # by areas too, as for the results: without area values it draws the grid maps
+        missing_layers = [
+            key for key in grid_layers_drawn(snapshot, mode) if key in layers_left_out
+        ]
         if missing or missing_layers:
             raise GridLayerUnavailable(
                 "the report needs values that cannot be read: "

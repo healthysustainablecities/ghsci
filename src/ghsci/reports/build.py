@@ -102,7 +102,8 @@ _REGION_POPULATION = "region_population"
 _GREEN_COVER = "green_cover_pct"
 _GREEN_ACCESS = "pop_pct_access_500m_large_public_green_space_score"
 _HEAT_MOST_VULNERABLE = "pop_pct_urban_heat_guhvi_class_5_most_vulnerable"
-#: Not printed: the temperature map's lineage, computed from the layer it draws.
+#: Not printed: the temperature map's lineage, computed from the layer it draws. The
+#: map is drawn only with it (``grid_layers_drawn``).
 _HEAT_TEMPERATURE = "pop_urban_heat_land_surface_temp_c"
 #: Each page family's map, and what it cites: the published method, and the data.
 #: Green's scenes come from Earth Engine or Earth Search by the method of the run
@@ -386,13 +387,14 @@ def _read(
     """The analysis region (WGS 84), the grid cells it covers by id (WGS 84),
     the results the report needs by slug, computed on the ``mode`` network
     (a snapshot carries every mode the project computed): grid and area values
-    by feature id, and the region's under ``_REGION_KEY``, with the
-    ``GRID_LAYER_MAPS`` layers' values by layer key; and the custom areas
+    by feature id, and the region's under ``_REGION_KEY``, with the values of the
+    ``grid_layers_drawn`` by layer key; and the custom areas
     by id (WGS 84) with whether their file's areas overlap, none when the
     snapshot has no areas or the report is not ``by_areas``, which reads neither
     the areas nor their results. Cells and the region are the snapshot's reporting
     scope when it has one."""
     slugs = sorted(report_slugs(by_areas=by_areas))
+    layers = grid_layers_drawn(snapshot, mode)
     with snapshot.session() as con:
         tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
         scoped = "scope" in tables
@@ -442,11 +444,12 @@ def _read(
             "AND value_numeric IS NOT NULL AND network_mode = ?",
             [*slugs, mode],
         ).fetchall()
-        for key in GRID_LAYER_MAPS.values():
+        if layers:
             found += con.execute(
-                "SELECT feature_id, attribute_key, value_numeric FROM observations "
-                "WHERE attribute_key = ? AND value_numeric IS NOT NULL",
-                [key],
+                "SELECT feature_id, attribute_key, value_numeric FROM observations "  # noqa: S608
+                f"WHERE attribute_key IN ({', '.join('?' for _ in layers)}) "
+                "AND value_numeric IS NOT NULL",
+                layers,
             ).fetchall()
     results: dict[str, dict[str, float]] = {}
     for feature_id, slug, value in found:
@@ -545,6 +548,14 @@ def reports_by_areas(project: ProjectConfig) -> bool:
 def report_slugs(*, by_areas: bool) -> frozenset[str]:
     """The indicators the report reads: the areas' only for a report drawn by areas."""
     return REPORT_SLUGS if by_areas else _GRID_SLUGS
+
+
+def grid_layers_drawn(snapshot: GenerationSnapshot, mode: str) -> list[str]:
+    """The ``GRID_LAYER_MAPS`` layers the report draws: temperature's only when the
+    project computed the city's temperature. Its data stays loaded when the indicator
+    is switched off, and an indicator that is off has no map."""
+    computed = _set_ids(snapshot, {_HEAT_TEMPERATURE}, mode)
+    return list(GRID_LAYER_MAPS.values()) if computed else []
 
 
 def result_set_ids(
