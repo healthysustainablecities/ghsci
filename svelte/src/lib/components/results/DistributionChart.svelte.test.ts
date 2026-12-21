@@ -21,6 +21,15 @@ beforeEach(() => {
 
 const bars = () => [...document.querySelectorAll<SVGRectElement>('[data-bar]')];
 
+/** The bars' hit areas, out of the real mouse's reach: padding alone did not stop
+ *  Chromium in CI from reporting the resting mouse entering bar 0 mid-test, which
+ *  overwrote the bar the test pointed at. A dispatched event still reaches them. */
+const hits = () => {
+	const all = [...document.querySelectorAll<SVGElement>('[data-hit]')];
+	for (const hit of all) hit.style.pointerEvents = 'none';
+	return all;
+};
+
 test('the full chart is also a table of ranges and shares', async () => {
 	const screen = await render(DistributionChart, { props });
 	const table = screen.getByRole('table', { name: 'How residents are spread: Density' });
@@ -50,9 +59,7 @@ test('the target stands between the bars it divides, and is named', async () => 
 
 test('pointing at a bar reads its range and share', async () => {
 	await render(DistributionChart, { props });
-	document
-		.querySelectorAll('[data-hit]')[1]
-		.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false }));
+	hits()[1].dispatchEvent(new PointerEvent('pointerenter', { bubbles: false }));
 	await expect
 		.poll(() => document.querySelector('[data-readout]')?.textContent?.replace(/\s+/g, ' ').trim())
 		.toBe('5,700 to 6,700 · 30%');
@@ -60,7 +67,7 @@ test('pointing at a bar reads its range and share', async () => {
 
 test('a tapped bar is still read once the finger is up; a mouse that leaves is not', async () => {
 	await render(DistributionChart, { props });
-	const hit = document.querySelectorAll('[data-hit]')[1];
+	const hit = hits()[1];
 	const send = (type: string, pointerType: string) =>
 		hit.dispatchEvent(new PointerEvent(type, { bubbles: false, pointerType }));
 	const readout = () => document.querySelector('[data-readout]')?.textContent;
