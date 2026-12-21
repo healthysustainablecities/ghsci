@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_PREFS, type MapPrefs } from './paint';
 import {
 	formatRasterValue,
+	mergeNoise,
 	rasterLayerPaint,
 	rasterScale,
 	rasterTooltip,
@@ -16,6 +17,7 @@ import {
 	tileSourceUrls,
 	tooltipFor
 } from './layerCatalog';
+import { classRunStops, codeOf, type RasterTileJson } from '#lib/map/valueRaster.js';
 import { fmt, tooltipRows, tooltipTitle } from '#lib/components/map/tooltip.js';
 import { getLocale, overwriteGetLocale } from '#lib/paraglide/runtime.js';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
@@ -402,5 +404,38 @@ describe("map cards in the reader's language", () => {
 		expect(fmt.ha(1.25)).toMatch(/^1,3\s?ha$/);
 		expect(fmt.headwayClass(8)).toBe('Frecuente (≤20 min)');
 		expect(tooltipTitle(CATALOG_BY_ID.pt_stop.tooltip!, {})).toBe('Parada de transporte público');
+	});
+});
+
+describe('float noise in a raster scale', () => {
+	it('merges percentiles equal to about 6 significant digits, and no others', () => {
+		expect(mergeNoise([30.447429656982422, 30.44742774963379])).toEqual([
+			30.44742774963379, 30.44742774963379
+		]);
+		expect(mergeNoise([1, 1.0001, 5])).toEqual([1, 1.0001, 5]);
+	});
+
+	it('paints one class that reaches both ends of the noise', () => {
+		const grid = { ...manifestLayer('heat_vulnerable_pct', 'popv_pct'), unit_label: '% of people' };
+		const { scale } = rasterLayerPaint(
+			grid,
+			[30.44742774963379, 30.447429656982422],
+			prefs(),
+			cfg()
+		);
+		expect(scale?.colors).toHaveLength(1);
+		expect(scale?.breaks).toEqual([]);
+		// Every pixel is painted: the codes of values a hair either side of the noise,
+		// and the top code, all take the one colour.
+		const tj = { vmin: 30.44, step: 1e-6 } as RasterTileJson;
+		const stops = (classRunStops(scale!, tj) as unknown[]).slice(3);
+		const colourAt = (code: number) => {
+			let colour: unknown;
+			for (let k = 0; k < stops.length; k += 2)
+				if ((stops[k] as number) <= code) colour = stops[k + 1];
+			return colour;
+		};
+		for (const value of [30.4474, 30.44742774963379, 30.447429656982422, 30.4475])
+			expect(colourAt(codeOf(value, tj))).toBe(scale!.colors[0]);
 	});
 });

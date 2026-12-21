@@ -12,7 +12,11 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-const legend = async (layer: Partial<LayerManifestEntry>) => {
+const legend = async (
+	layer: Partial<LayerManifestEntry>,
+	percentiles: number[] = [0.1, 0.2, 0.3, 0.4, 0.5]
+) => {
+	vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ percentiles }));
 	const url = `/${layer.id}.json`;
 	const screen = await render(Harness, {
 		props: {
@@ -56,12 +60,10 @@ test('a grid layer says its unit; a layer without one says nothing more', async 
 });
 
 const classes = async (percentiles: number[]) => {
-	vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ percentiles }));
-	const shown = await legend({
-		id: 'heat_albedo',
-		type_slug: 'landsat_hot_season',
-		value_unit: 'index'
-	});
+	const shown = await legend(
+		{ id: 'heat_albedo', type_slug: 'landsat_hot_season', value_unit: 'index' },
+		percentiles
+	);
 	await expect.element(shown.getByRole('list')).toBeVisible();
 	return Array.from(shown.element().querySelectorAll('li span[aria-hidden]')).map(
 		(el) => el.textContent ?? ''
@@ -85,4 +87,24 @@ test('well-spread classes keep two decimals', async () => {
 	expect(spread.flatMap((row) => row.split('–')).every((t) => t.split('.')[1].length === 2)).toBe(
 		true
 	);
+});
+
+const pct = { id: 'heat_vulnerable_pct', type_slug: 'grid_cell', unit_label: '% of people' };
+
+test('float noise around one value is one class, written once', async () => {
+	const shown = await legend(pct, [30.44742774963379, 30.447429656982422]);
+	await expect.element(shown.getByRole('list')).toBeVisible();
+	expect(shown.element().querySelectorAll('li')).toHaveLength(1);
+	expect(shown.element().querySelector('li span[aria-hidden]')?.textContent).toBe('30.4');
+	expect(shown.element().querySelector('li .sr-only')?.textContent?.trim()).toBe('30.4');
+});
+
+test('a constant is one row, written once', async () => {
+	const shown = await legend(
+		{ ...pct, id: 'heat_hdi_deprivation', unit_label: 'deprivation (0 to 100)' },
+		[9.85, 9.85, 9.85]
+	);
+	await expect.element(shown.getByRole('list')).toBeVisible();
+	expect(shown.element().querySelectorAll('li')).toHaveLength(1);
+	expect(shown.element().querySelector('li span[aria-hidden]')?.textContent).toBe('9.85');
 });

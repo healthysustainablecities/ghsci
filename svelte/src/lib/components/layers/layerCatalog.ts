@@ -363,6 +363,19 @@ export function rasterScale(
 	return choroplethScale(values, cls, paletteRamp(prefs.palette, cls.classes), fixed?.domain);
 }
 
+/** Percentiles equal to about 6 significant digits are one value: a raster of one
+ *  value city-wide carries float32 noise, and that is not a class. Each value in a
+ *  run of near-equal ones becomes the run's first. A scale with one value is one
+ *  class, which paints every code (the last class runs to the top code). */
+export function mergeNoise(values: number[]): number[] {
+	const sorted = [...values].sort((a, b) => a - b);
+	let first = sorted[0];
+	return sorted.map((v) => {
+		if (Math.abs(v - first) > 1e-6 * Math.max(Math.abs(v), Math.abs(first))) first = v;
+		return first;
+	});
+}
+
 /** What a raster layer paints: the scale of its TileJSON's `percentiles` once its
  *  display cutoff is applied (filter first, then classify, as every choropleth
  *  does), and that cutoff as the floor left transparent (Population's threshold). */
@@ -374,7 +387,12 @@ export function rasterLayerPaint(
 ): { scale: ChoroplethScale | null; transparentBelow: number | null } {
 	const cutoff = resolveDisplayCutoff(layer, config);
 	return {
-		scale: rasterScale(layer.id, layer.value_unit, prefs, displayedValues(percentiles, cutoff)),
+		scale: rasterScale(
+			layer.id,
+			layer.value_unit,
+			prefs,
+			mergeNoise(displayedValues(percentiles, cutoff))
+		),
 		transparentBelow: cutoff?.min ?? null
 	};
 }
