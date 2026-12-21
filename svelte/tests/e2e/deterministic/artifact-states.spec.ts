@@ -18,7 +18,8 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 
 		await expect(page.getByRole('heading', { name: 'Deterministic City' })).toBeVisible();
 		await expect(page.locator('[data-role="next-action"]')).toHaveCount(1);
-		// Whole-city results are read on the Overview, as the city's profile; every
+		// Whole-city results are read on the Overview, as the city's profile; while a run
+		// replaces results, the page keeps the profile's place and says so above it. Every
 		// other state is the project card, which names it.
 		const city = scenario.hasComputedResults === true && !scenario.hasRenderableResults;
 		await expect(page.getByRole('heading', { name: 'Share of residents' })).toHaveCount(
@@ -26,7 +27,11 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		);
 		if (!city) {
 			const card = page.getByRole('article', { name: 'Deterministic City' });
-			await expect(card.getByText(scenario.expectedState)).toBeVisible();
+			const replacing = scenario.overall === 'running' && scenario.hasRenderableResults;
+			await expect(card).toHaveCount(replacing ? 0 : 1);
+			await expect(
+				(replacing ? page : card).getByText(scenario.expectedState).first()
+			).toBeVisible();
 		}
 
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
