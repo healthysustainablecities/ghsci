@@ -248,6 +248,31 @@ async def _fill_region_thumbnails(app: FastAPI, backend: GlobalBackend) -> None:
         _thumbnail_log.info("drew the region thumbnails of %d project(s)", drawn)
 
 
+async def _seed_builtin_examples(app: FastAPI, backend: GlobalBackend) -> None:
+    """Seed and reconcile the built-in example fixtures, with sign-in off only.
+
+    Converged to their frozen definition on every boot, here rather than in
+    ``create_app``: the drift check reads the config hash the materialized data
+    was built under off the CONTROL PLANE, which exists only inside the lifespan.
+    Idempotent, and each fixture is isolated so a broken factory logs instead of
+    failing the boot.
+
+    With sign-in off the fixtures are the examples everyone sees. With it on they
+    belong to nobody, so nobody can see them, and **Use the example** makes each
+    account its own copy from the template instead: seeding them would only
+    recreate rows that an operator has deleted."""
+    if app.state.deployment.auth.mode != "disabled":
+        return
+    from ghsci.api.builtin_examples import reconcile_builtin_examples
+
+    await asyncio.to_thread(
+        reconcile_builtin_examples,
+        backend,
+        app.state.control_plane,
+        app.state.maintenance_backend.project_anchor,
+    )
+
+
 async def _converge_at_startup(
     app: FastAPI, *, backend: GlobalBackend, auth_store: AuthStore | None
 ) -> None:
@@ -280,29 +305,9 @@ async def _converge_at_startup(
         if bound:
             _auth_log.info("bound %d TOTP secret(s) to their users", bound)
 
-    # Built-in example fixtures converge to their frozen definition on every
-    # boot — the same "converge state to the desired shape at startup" job
-    # the orphaned-run reconcile does, but here rather than beside it: the
-    # drift check reads the config hash the materialized data was built
-    # under off the CONTROL PLANE, which exists only inside this function.
-    # With no plane the check returns None and never wipes, so a changed
-    # definition would re-save the draft and leave stale results under it.
-    #
-    # Ungated on purpose: it is idempotent, cheap on the steady state, and
-    # isolates each fixture so a broken factory logs instead of failing the
-    # boot. `reconcile_orphaned_at_startup` is not the flag for it — that
-    # one answers a different question, about lease evidence for in-flight
-    # runs.
-    from ghsci.api.builtin_examples import reconcile_builtin_examples
+    await _seed_builtin_examples(app, backend)
 
     control = app.state.control_plane
-    await asyncio.to_thread(
-        reconcile_builtin_examples,
-        backend,
-        control,
-        app.state.maintenance_backend.project_anchor,
-    )
-
     # A link saved with its key before keys were kept apart (plan GTFS-5)
     # loses it here, before any request: sealed in the project's store, and
     # the project and the control plane's copy saved without it. Idempotent;

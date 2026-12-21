@@ -10,7 +10,8 @@ whether to run it. It is **not** a project row (21_MULTI_USER.md §6.4):
   computed, never seeded, so there is no backfill and no migration.
 
 The built-in example is *also* a project row, by a separate mechanism:
-``ghsci.api.builtin_examples`` seeds an unowned fixture from the same factory.
+``ghsci.api.builtin_examples`` seeds an unowned fixture from the same factory,
+while sign-in is off.
 
 Anonymous visitors may read a template and its static preview. Running one
 requires authentication and **instantiates a new private project** — the two
