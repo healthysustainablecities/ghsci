@@ -174,30 +174,24 @@ test('layers are grouped by theme, the reference group last', async () => {
 	).toBe('NDVI, year');
 });
 
-test('the surface switched on last covers the other, and says so', async () => {
-	const layers = $state([layer({}), ndvi(), streets()]);
+test('only the surface that shows opens its legend, with no note on the covered one', async () => {
+	const layers = $state([
+		layer({ transport: 'raster', raster_url: '/p.tif' }),
+		ndvi({ raster_url: '/r.tif' })
+	]);
 	const screen = await render(GroupedLayers, { layers });
-	expect(screen.getByText(/Covered by/).query()).toBeNull();
-
 	await screen.getByText('NDVI, year').click();
-	await expect
-		.element(screen.getByTestId('layer-cover-population'))
-		.toHaveTextContent('Covered by NDVI, year');
+	const row = (id: string) => screen.getByTestId(`layer-row-${id}`);
+	await expect.element(row('ndvi_year').getByTestId('map-layer')).toBeInTheDocument();
+	expect(row('population').getByTestId('map-layer').query()).toBeNull();
+	expect(row('population').element().textContent?.trim()).toBe('Population');
 	expect(layers[0].visible).toBe(true); // nothing switched off by itself
-	expect(screen.getByTestId('layer-cover-ndvi_year').query()).toBeNull();
-	expect(screen.getByTestId('layer-cover-network').query()).toBeNull();
-
-	await show(screen, 'NDVI, year').click();
-	await expect.element(screen.getByTestId('layer-cover-population')).not.toBeInTheDocument();
 });
 
-test('a surface under a result on the map says the result covers it', async () => {
-	const layers = $state([layer({}), streets()]);
-	const screen = await render(GroupedLayers, { layers, surfaceAbove: 'Walkability' });
-	await expect
-		.element(screen.getByTestId('layer-cover-population'))
-		.toHaveTextContent('Covered by Walkability');
-	expect(screen.getByTestId('layer-cover-network').query()).toBeNull();
+test('a surface under a result on the map opens no legend', async () => {
+	const layers = $state([ndvi({ visible: true, raster_url: '/r.tif' })]);
+	const screen = await render(GroupedLayers, { layers, resultAbove: true });
+	expect(screen.getByTestId('map-layer').query()).toBeNull();
 });
 
 test('a raster layer whose file is not written yet says it is not on the map yet', async () => {
@@ -265,8 +259,7 @@ test('two bands of one composite are two rows, named by the manifest', async () 
 	const screen = await render(GroupedLayers, { layers });
 	await show(screen, 'Surface reflectivity').click();
 	await show(screen, 'Land surface temperature').click();
-	await expect
-		.element(screen.getByTestId('layer-cover-heat_albedo'))
-		.toHaveTextContent('Covered by Land surface temperature');
-	expect(screen.getByTestId('layer-cover-heat_lst').query()).toBeNull();
+	const row = (id: string) => screen.getByTestId(`layer-row-${id}`);
+	await expect.element(row('heat_lst').getByTestId('map-layer')).toBeInTheDocument();
+	expect(row('heat_albedo').getByTestId('map-layer').query()).toBeNull();
 });

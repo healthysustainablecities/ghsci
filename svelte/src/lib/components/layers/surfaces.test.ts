@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { coveredBy, nextShown, topSurface, type SurfaceLayer } from './surfaces';
+import { isCovered, nextShown, topSurface, type SurfaceLayer } from './surfaces';
 
 const layer = (id: string, more: Partial<SurfaceLayer> = {}): SurfaceLayer => ({
 	id,
@@ -29,18 +29,15 @@ test('a hidden surface, a line or no surface is never the top', () => {
 	expect(topSurface([streets, layer('ndvi_year')])).toBe('ndvi_year');
 });
 
-test('a covered surface says what covers it', () => {
+test('a surface is covered by a later surface or by a result', () => {
 	const population = layer('population', { z_index: 20 });
 	const ndvi = layer('ndvi_year', { z_index: 12, shownAt: nextShown() });
 	const streets = layer('network', { surface: false });
 	const all = [population, ndvi, streets];
-	expect(coveredBy(population, all, null)).toEqual({ id: 'ndvi_year' });
-	expect(coveredBy(ndvi, all, null)).toBeNull();
-	// lines are never covered, and a layer that is off has nothing to say
-	expect(coveredBy(streets, all, 'Walkability')).toBeNull();
-	expect(coveredBy(layer('heat_ndbi', { visible: false }), all, null)).toBeNull();
-	// a result drawn over the inputs is what shows in place of every surface, the
-	// one under another surface included: the note names what the reader sees
-	expect(coveredBy(ndvi, all, 'Walkability')).toEqual({ name: 'Walkability' });
-	expect(coveredBy(population, all, 'Walkability')).toEqual({ name: 'Walkability' });
+	expect(isCovered(population, all, false)).toBe(true);
+	expect(isCovered(ndvi, all, false)).toBe(false);
+	expect(isCovered(ndvi, all, true)).toBe(true);
+	// lines are never covered, nor is a layer that is off
+	expect(isCovered(streets, all, true)).toBe(false);
+	expect(isCovered(layer('heat_ndbi', { visible: false }), all, true)).toBe(false);
 });
