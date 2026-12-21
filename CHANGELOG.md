@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- `deploy/postgres-auto-explain.sh verify` works on the production server. It stopped with no message where `.env` sets only `GHSCI_STORAGE__DSN`, and could not read a DSN with an escaped `&`. It now connects as the API does, and says so when there is no DSN.
 - Deploys disturb the site less: a release is built at low priority, so people using the site come first (the switch itself is not slowed). The build also no longer runs compiled code from a folder in `/tmp` that the API could write to. The low priority starts with the deploy after this one.
 - An open project page asks the server for less while an analysis runs. The two heaviest status reads now go out every 5 s, not every 1.5 s; the progress bar still moves every 1.5 s, and both are read at once when a phase or the run ends.
 - Overview: **Explore in Analysis** is now the panel's main button. Looking up an address zooms the map to its streets; the results map's own fit button brings the whole city back, as does closing the address card. An access share names the walking distance it was scored with, when a project overrides the 500 m, and says so when the score is gradual instead of yes or no (`GET /api/v1/projects/{id}/city-summary` carries it per figure as `walk`). Place names on its maps are now drawn over the coloured squares. The Spanish texts use the glossary's terms; they still await a native speaker's review.
