@@ -498,8 +498,9 @@ test('a re-run withholds the results during data preparation, then shows the pre
 	expectOneWayForward();
 });
 
-// A run that keeps the project's database to itself from start to end (DuckDB): every
-// read is refused and the listing reports nothing computed, in every phase.
+// A run that keeps the project's database to itself while it prepares the data and
+// computes the indicators (DuckDB): every read is refused and the listing reports
+// nothing computed.
 const strictClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 /** The next poll. Never in the same millisecond as the last answer, as here it could be:
  *  the page tells an old listing from a new one by its time. */
@@ -554,6 +555,25 @@ test('a run over a profile on screen keeps it to the end, then shows the new res
 	page.stop();
 	// The project card never stood in for it.
 	expect(page.seen.some((text) => text.includes('Edit region'))).toBe(false);
+	expectOneWayForward();
+});
+
+test('while the reports are written, the new figures are not called the previous ones', async () => {
+	let phase = 'indicator_computation';
+	wirePublished('running', {
+		workflow: () => runIn(phase),
+		resultSet: () => (phase === 'report_generation' ? 'rs-2' : 'rs-1')
+	});
+	const client = strictClient();
+	const screen = await render(Harness, { client });
+	await expect.element(screen.getByText(/figures below are from the previous/)).toBeInTheDocument();
+
+	phase = 'report_generation';
+	await refresh(client, 'project-workflow-state');
+	await expect.poll(() => client.getQueryData(['city-summary', 'p1', 'rs-2'])).toBeTruthy();
+	await expect.element(screen.getByText('64.9%')).toBeInTheDocument();
+	expect(screen.getByText(/figures below are from the previous/).query()).toBeNull();
+	await expect.element(screen.getByText(/continues in the background/)).toBeInTheDocument();
 	expectOneWayForward();
 });
 

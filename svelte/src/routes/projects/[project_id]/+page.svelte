@@ -94,9 +94,10 @@
 	const running = $derived(analysis?.overall_status === 'running' || activeWorkflow !== null);
 
 	// --- results during a run ---------------------------------------------------
-	// A run keeps the project's database from readers: on Postgres while the data is
-	// prepared, on DuckDB through every phase. Meanwhile the listing (fetched once,
-	// never polled) reports nothing computed, and the reads of the results answer 409.
+	// A run keeps the project's database from readers while the data is prepared, and on
+	// DuckDB while the indicators are computed too; the reports are written beside
+	// readers. While it is kept, the listing (fetched once, never polled) reports nothing
+	// computed, and the reads of the results answer 409.
 	// Results that exist are then WITHHELD, not absent. So the page keeps the last
 	// generation it saw listed, or holds the results' place if it saw none, and asks
 	// again each time a phase ends: that is when the database may be readable.
@@ -148,6 +149,12 @@
 	const runHref = $derived(`${analysisHref}?autorun=1`);
 
 	const preparing = $derived(running && executingPhase?.phase_key === 'data_preparation');
+	// Until the indicators are done, the results that can be read are the last run's; in
+	// the report phase they are already this one's.
+	const previousResults = $derived(
+		hasProfile &&
+			['data_preparation', 'indicator_computation'].includes(executingPhase?.phase_key ?? '')
+	);
 	const withheld = $derived(
 		!!analysis &&
 			analysis.results.status !== 'missing' &&
@@ -403,7 +410,7 @@
 				title: phaseActivity(executingPhase?.phase_key) || 'Running the workflow',
 				detail: withheld
 					? m.profile_results_withheld()
-					: hasProfile
+					: previousResults
 						? m.profile_previous_results()
 						: 'The workflow continues in the background, whether or not this page is open.',
 				// A tally, not a bar. The run chip owns progress and counts a
