@@ -214,7 +214,10 @@ const CREDITS = [
 		licence_url: null,
 		url: null,
 		notice: 'Contains Copernicus data.'
-	})
+	}),
+	// Two timetables of one operator share their credit line.
+	credit('Bus feed', '© Operator', { url: null }),
+	credit('Tram feed', '© Operator', { url: null })
 ];
 
 type Published = {
@@ -888,8 +891,12 @@ test('the topics follow the first screen, each with the map of the same results'
 	expect(sources.map((li) => li.textContent)).toEqual([
 		'Population <b>grid</b> (CC-BY-4.0)',
 		'Satellite inputs (Several terms)',
+		'Bus feed (CC-BY-4.0)',
+		'Tram feed (CC-BY-4.0)',
 		'© Population makers',
-		'Landsat 8, MODIS and WorldPop, by their makers. Contains Copernicus data.'
+		'Landsat 8, MODIS and WorldPop, by their makers. Contains Copernicus data.',
+		'© Operator',
+		'© Operator'
 	]);
 	expect([...sources[0].querySelectorAll('a')].map((a) => a.href)).toEqual([
 		'https://example.org/data',

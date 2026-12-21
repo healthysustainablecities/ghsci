@@ -29,8 +29,8 @@
 		<details class="mt-2">
 			<summary class="w-fit cursor-pointer hover:underline">{m.profile_footer_credits()}</summary>
 			<ul class="mt-1.5 space-y-1">
-				{#each credits as { attribution, notice } (attribution)}
-					<li>{attribution}{notice ? `. ${notice}` : ''}</li>
+				{#each credits as credit (credit)}
+					<li>{credit.attribution}{credit.notice ? `. ${credit.notice}` : ''}</li>
 				{/each}
 			</ul>
 		</details>

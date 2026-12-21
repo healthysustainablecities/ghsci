@@ -218,11 +218,11 @@ test('a sentence that states a setting goes when the project sets it otherwise',
 	expect(panel('green', { green_space: { ndvi_threshold: 0.35 } })).toBe(
 		'Large green space: public open space of 1 ha+ with vegetation index 0.35+. Vegetation cover: share of valid Sentinel-2 pixels with annual mean vegetation index 0.35+. Sources: OpenStreetMap; Copernicus Sentinel-2.'
 	);
-	// Set since the figures were computed, perhaps: only the default is still stated.
-	const before = (ndvi_threshold?: number) =>
-		definitionOf(views({ config: { green_space: { ndvi_threshold } }, outdated: true }), 'green');
-	expect(before(0.35)).toBe('Sources: OpenStreetMap; Copernicus Sentinel-2.');
-	expect(before(0.2)).toMatch(/index 0\.2\+.*index 0\.2\+/);
+	// Set since the figures were computed, perhaps, the default too.
+	for (const ndvi_threshold of [0.35, 0.2])
+		expect(
+			definitionOf(views({ config: { green_space: { ndvi_threshold } }, outdated: true }), 'green')
+		).toBe('Sources: OpenStreetMap; Copernicus Sentinel-2.');
 	expect(panel('heat', { urban_heat: { method: 'legacy_open' } })).not.toMatch(/Earth Engine/);
 
 	// Classed around the city's average, so it cannot draw another reference.

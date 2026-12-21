@@ -154,8 +154,8 @@ function greenFrom(
 	{ config, outdated }: TopicInput,
 	sentence: (input: { ndvi: string }) => string
 ): string | false {
-	const ndvi = config.green_space?.ndvi_threshold ?? 0.2;
-	return !(outdated && ndvi !== 0.2) && sentence({ ndvi: formatNumber(ndvi) });
+	const ndvi = formatNumber(config.green_space?.ndvi_threshold ?? 0.2);
+	return !outdated && sentence({ ndvi });
 }
 
 /** The heat period for a reader: whole months by name where `months` allows it,
