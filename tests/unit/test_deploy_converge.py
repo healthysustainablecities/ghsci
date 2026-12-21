@@ -33,6 +33,7 @@ _RELEASE = """#!/usr/bin/env bash
 set -eu
 echo "release $1 $2" >> "$LOG"
 echo "build-home $HOME" >> "$LOG"
+echo "build nice $(ps -o nice= -p $$ | tr -d " ")" >> "$LOG"
 R="$GHSCI_APP_DIR/releases/$2"
 mkdir -p "$R"
 tar -tf "$GHSCI_SOURCE_TARBALL" >/dev/null
@@ -41,6 +42,7 @@ printf '{"commit": "%s"}' "$1" > "$R/release-manifest.json"
 _SWITCH = """#!/usr/bin/env bash
 set -eu
 echo "switch $1" >> "$LOG"
+echo "switch nice $(ps -o nice= -p $$ | tr -d " ")" >> "$LOG"
 [ "${SWITCH_RC:-0}" = 0 ] || exit "$SWITCH_RC"
 ln -sfn "$GHSCI_APP_DIR/releases/$1" "$GHSCI_APP_DIR/current.tmp"
 rm -f "$GHSCI_APP_DIR/current"
@@ -168,6 +170,18 @@ def test_a_promoted_commit_ahead_of_live_is_built_and_switched_to(box: Box) -> N
     assert f"release {box.c[2]}" in box.host()
     assert box.live() == box.c[2]
     assert box.state() == f"{box.c[2]} done"
+
+
+def test_the_build_yields_to_the_site_and_the_switch_does_not(box: Box) -> None:
+    box.live_on(box.c[0])
+    box.promote(box.c[2])
+
+    rc, out = box.run()
+
+    assert rc == 0, out
+    own = os.nice(0)
+    assert f"build nice {min(own + 10, 19)}\n" in box.host()
+    assert f"switch nice {own}\n" in box.host()
 
 
 def test_the_service_user_can_reach_its_build_and_no_one_else_can(box: Box) -> None:

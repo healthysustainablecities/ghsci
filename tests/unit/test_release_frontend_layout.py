@@ -41,3 +41,9 @@ def test_every_directory_the_build_reads_is_linked_for_the_build() -> None:
             f"release.sh must remove the {directory}/ link after it"
         )
         assert script.index(link) < build < script.index(unlink), directory
+
+
+def test_node_keeps_no_compile_cache_in_the_shared_tmp() -> None:
+    script = _RELEASE_SH.read_text()
+    off = script.index("\nexport NODE_DISABLE_COMPILE_CACHE=1\n")
+    assert off < script.index("npm --version") < script.index("npm ci --no-audit")
