@@ -77,7 +77,7 @@ test('no target, no mark', async () => {
 	expect(document.querySelector('[data-target]')).toBeNull();
 });
 
-test('the small chart is one named image: bars and mark only', async () => {
+test('the small chart is one named image, with its two end limits beneath', async () => {
 	const screen = await render(DistributionChart, { props: { ...props, size: 'small' } });
 	await expect
 		.element(screen.getByRole('img', { name: 'How residents are spread: Density' }))
@@ -85,5 +85,9 @@ test('the small chart is one named image: bars and mark only', async () => {
 	expect(bars()).toHaveLength(3);
 	expect(document.querySelector('[data-target]')).not.toBeNull();
 	expect(document.querySelector('table')).toBeNull();
-	expect(document.body.textContent).not.toContain('5,700');
+	const ends = [...document.querySelectorAll<HTMLElement>('[data-end]')];
+	expect(ends.map((end) => end.textContent?.trim())).toEqual(['5,700', '6,700']);
+	expect(parseFloat(ends[0].style.left)).toBeCloseTo(100 / 3);
+	expect(parseFloat(ends[1].style.left)).toBeCloseTo(200 / 3);
+	expect(ends[0].closest('[aria-hidden="true"]')).not.toBeNull();
 });
