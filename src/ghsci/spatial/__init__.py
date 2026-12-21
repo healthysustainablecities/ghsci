@@ -13,7 +13,7 @@ from ``ghsci.loaders`` are the light key modules (``_heat_keys``, ``_custom_area
 and two imports are deferred into a function (the profile resolver and
 ``ghsci.indicators.reporting_scope``). Entry points that need the
 indicators' or loaders' shapes wrap these helpers on their own side, e.g.
-``loaders/builtins/_network_result.py``).
+``loaders/builtins/_network_result.py``.
 """
 
 from ghsci.spatial.geo import reproject
