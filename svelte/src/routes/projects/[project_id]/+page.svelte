@@ -4,7 +4,9 @@
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { accessViewQuery, walkingMap } from '#lib/api/access.js';
+	import type { AddressLookupResponse } from '#lib/api/addressLookup.js';
 	import { analysisStateQuery } from '#lib/api/analysis.js';
+	import { creditHtml, projectAttributionQuery } from '#lib/api/attribution.js';
 	import { citySummaryQuery } from '#lib/api/citySummary.js';
 	import { projectIndicatorsQuery } from '#lib/api/indicators.js';
 	import { queryKeys } from '#lib/api/queryKeys.js';
@@ -16,29 +18,20 @@
 	import { isWorkflowTerminal, projectWorkflowStateQuery } from '#lib/api/workflow.js';
 	import { BUFFER_PROP } from '#lib/components/map/aoi.js';
 	import { featureCollectionBounds } from '#lib/components/map/bounds.js';
+	import AboutFigures from '#lib/components/project/home/AboutFigures.svelte';
 	import AddressLookup from '#lib/components/project/home/AddressLookup.svelte';
 	import CityProfile from '#lib/components/project/home/CityProfile.svelte';
 	import { cityFacts } from '#lib/components/project/home/citySummary.js';
-	import MinuteLegend from '#lib/components/project/home/MinuteLegend.svelte';
-	import {
-		factRows,
-		cardSide,
-		headlineRows,
-		METRES_PER_MINUTE,
-		MINUTE_BREAKS,
-		MINUTE_RAMP,
-		visibleFigures
-	} from '#lib/components/project/home/profile.js';
+	import { factTexts, visibleFigures } from '#lib/components/project/home/profile.js';
 	import ProfileMap from '#lib/components/project/home/ProfileMap.svelte';
-	import ProfileTopic, { type GridRaster } from '#lib/components/project/home/ProfileTopic.svelte';
-	import ProfileSources from '#lib/components/project/home/ProfileSources.svelte';
+	import type { MapRaster } from '#lib/components/project/home/profileMap.js';
 	import ProjectOverviewHero from '#lib/components/project/home/ProjectOverviewHero.svelte';
 	import ProjectPlaceCard from '#lib/components/project/home/ProjectPlaceCard.svelte';
 	import ProjectStateBlock, {
 		type SetupStep,
 		type StageSummary
 	} from '#lib/components/project/home/ProjectStateBlock.svelte';
-	import { topicViews, type TopicMap } from '#lib/components/project/home/topics.js';
+	import { definitions, topicViews, type TopicInput } from '#lib/components/project/home/topics.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { projectPath, settingsHref } from '#lib/nav/paths.js';
@@ -48,7 +41,7 @@
 	import { getProjectReadiness } from '#lib/settings/readiness.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { activePhase, progressPct } from '#lib/workflow/phase.js';
-	import { formatDate, formatNumber } from '#lib/utils.js';
+	import { cn, formatNumber } from '#lib/utils.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import {
 		freshnessLabel,
@@ -138,8 +131,11 @@
 	const cityFigures = $derived(
 		catalog.data ? visibleFigures(catalog.data.items, citySummary.data?.figures ?? []) : []
 	);
-	const hasProfile = $derived(
-		headlineRows(cityFigures).length > 0 || factRows(cityFigures).length > 0
+	const cityLine = $derived(factTexts(cityFigures));
+	const hasProfile = $derived.by(
+		() =>
+			cityLine.length > 0 ||
+			!!readTopics?.topics.some(({ measures }) => measures.some(({ text }) => text !== null))
 	);
 	// What the project card states about the city itself.
 	const facts = $derived(cityFacts(catalog.data?.items ?? [], citySummary.data?.figures ?? []));
@@ -279,13 +275,6 @@
 	// Anything to say before the figures: why they are out of date, or a run.
 	const bannered = $derived(running || analysis?.overall_status !== 'current');
 
-	const dailyNeeds = accessViewQuery(
-		projectId,
-		() => 'daily_needs',
-		() => (showProfile ? cityVersion : null)
-	);
-	const heroMap = $derived(walkingMap(projectStore.id, dailyNeeds, unsettled));
-
 	// The area the results were computed over. The settings' own can have changed
 	// since, which is one way results go out of date; it stands in when the published
 	// one cannot be read.
@@ -305,38 +294,75 @@
 	const regionPending = $derived(
 		manifest.isPending || publishedRegion.isLoading || (!studyArea && previewLoading)
 	);
-	const mapPending = $derived(profilePending || heroMap.state === 'pending' || regionPending);
-	// Tailwind `lg`, where the legend sits over the map.
-	/** The room the address card takes from the map: its widest, and its margins. */
-	const ADDRESS_CARD_PX = 384;
-	const wide = new MediaQuery('min-width: 64rem', true);
-	// Where the address looked up is.
+	// The map keeps the last one while the next generation's is read, as the topics do.
+	let lastArea = $state.raw<typeof studyArea>(null);
+	$effect(() => {
+		if (!regionPending && studyArea) lastArea = studyArea;
+	});
+	const mapArea = $derived(regionPending ? lastArea : studyArea);
+	const attribution = projectAttributionQuery(
+		projectId,
+		() => (showProfile && manifest.data?.version) || null
+	);
+	const credits = $derived(
+		(attribution.data?.credits ?? []).map((credit) =>
+			creditHtml(credit, {
+				licence: m.map_credit_licence(),
+				licenceNotStated: m.map_credit_licence_not_stated()
+			})
+		)
+	);
+	// Tailwind's `md` and `lg`: from the first on the card is over the map, not under it.
+	const wide = new MediaQuery('min-width: 48rem', true);
+	const large = new MediaQuery('min-width: 64rem', true);
+	// Where the address looked up is, and its walks.
 	let pin = $state<{ lon: number; lat: number } | null>(null);
+	let walks = $state.raw<AddressLookupResponse['rows'] | null>(null);
 
-	// --- the topics -----------------------------------------------------------
+	// --- the topics, and the measure on the map ---------------------------------
 
 	// The topics and the generation they state. The last ones stay while the next
 	// generation is read, so a run's end does not take the page from under its reader.
-	const readTopics = $derived(
-		catalog.data && citySummary.data
-			? {
-					version: cityVersion,
-					computedAt: citySummary.data.computed_at,
-					topics: topicViews({
-						metrics: catalog.data.items,
-						figures: citySummary.data.figures,
-						heatWindow: citySummary.data.heat_window ?? null,
-						config: cfg,
-						outdated: bannered
-					})
-				}
-			: null
-	);
+	const readTopics = $derived.by(() => {
+		if (!catalog.data || !citySummary.data) return null;
+		const input: TopicInput = {
+			metrics: catalog.data.items,
+			figures: citySummary.data.figures,
+			heatWindow: citySummary.data.heat_window ?? null,
+			config: cfg,
+			outdated: bannered
+		};
+		const topics = topicViews(input);
+		return {
+			version: cityVersion,
+			computedAt: citySummary.data.computed_at,
+			facts: cityLine,
+			topics,
+			sentences: definitions(input, topics)
+		};
+	});
 	let lastTopics = $state.raw<typeof readTopics>(null);
 	$effect(() => {
 		if (readTopics) lastTopics = readTopics;
 	});
 	const below = $derived(readTopics ?? lastTopics);
+	/** Nothing to show yet: the places are held. */
+	const holding = $derived(profilePending && !below);
+
+	let chosen = $state<string | null>(null);
+	/** The measure on the map: the reader's, else the first there is a figure of. */
+	const measure = $derived.by(() => {
+		const all = below?.topics.flatMap(({ measures }) => measures) ?? [];
+		return (
+			all.find(({ slug }) => slug === chosen) ?? all.find(({ text }) => text !== null) ?? all[0]
+		);
+	});
+	const source = $derived(measure?.map?.source ?? null);
+	const accessView = accessViewQuery(
+		projectId,
+		() => (source && 'access' in source ? source.access : null),
+		() => (showProfile ? (below?.version ?? null) : null)
+	);
 	// The grid results' rasters, with the generation of city results they were published
 	// beside. Kept like the figures: a run can empty the workspace while it lasts.
 	let gridRasters = $state.raw<{ version: string; urls: Map<string, string | null> } | null>(null);
@@ -353,14 +379,25 @@
 				)
 			};
 	});
-	/** The raster of a map of a grid result, only ever of the figures' own generation. */
-	function gridRasterOf(map: TopicMap | null): GridRaster | undefined {
-		if (!map || !('grid' in map.source)) return undefined;
+	/** The raster of the measure on the map, only ever of the figures' own generation. */
+	const raster = $derived.by((): MapRaster => {
+		const known = (url: string | null, state: MapRaster['state'] = 'ready') => ({
+			url,
+			none: null,
+			horizon: null,
+			state
+		});
+		if (!source) return known(null);
+		if ('access' in source) return walkingMap(projectStore.id, accessView, unsettled);
+		if ('layer' in source) {
+			const layer = manifest.data?.layers.find(({ type_slug }) => type_slug === source.layer);
+			return known(layer?.raster_url ?? null, manifest.isPending ? 'pending' : 'ready');
+		}
 		if (gridRasters && gridRasters.version === below?.version)
-			return { url: gridRasters.urls.get(map.source.grid) ?? null, state: 'ready' };
+			return known(gridRasters.urls.get(source.grid) ?? null);
 		const awaited = relisting || (!running && workspace.isFetching);
-		return { url: null, state: awaited ? 'pending' : running ? 'busy' : 'ready' };
-	}
+		return known(null, awaited ? 'pending' : running ? 'busy' : 'ready');
+	});
 
 	// --- setup steps (branch a) ----------------------------------------------
 
@@ -558,120 +595,80 @@
 <svelte:head><title>{cfg.name || 'Project'} — GHSCI</title></svelte:head>
 
 {#if showProfile}
-	{#if bannered}
-		<div class="px-4 pt-4 lg:px-6">
-			<div
-				class="bg-card text-card-foreground flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl border px-4 py-3"
-			>
-				<ProjectStateBlock
-					title={overview.title}
-					detail={overview.detail ?? ''}
-					note={overview.note ?? ''}
-					reasons={overview.reasons ?? []}
-				/>
-				<Button href={overview.action.href} data-role="next-action" size="sm">
-					{overview.action.label}
-					<ArrowRight aria-hidden="true" />
-				</Button>
-			</div>
-		</div>
-	{/if}
-	<!-- The profile comes first in the page, so a phone shows it above the map. -->
-	<div
-		class="bg-card text-card-foreground grid border-b lg:min-h-[45rem] xl:min-h-[41rem] lg:grid-cols-[1.25fr_1fr]"
-		class:mt-4={bannered}
-		class:border-t={bannered}
-	>
-		<CityProfile
-			projectId={projectStore.id}
-			name={cfg.name}
-			figures={cityFigures}
-			computedAt={citySummary.data?.computed_at}
-			pending={profilePending}
-			reports={workspace.data?.reports}
-			dataHref={projectSectionHref(projectStore.id, 'data')}
-			{analysisHref}
-			nextAction={!bannered}
-		/>
-		<div class="relative min-w-0 lg:order-first">
-			{#if mapPending}
-				<Skeleton class="h-[60vh] rounded-none lg:h-full" />
-			{:else}
-				<ProfileMap
-					region={studyArea}
-					valueRaster={heroMap.url}
-					noResultRaster={heroMap.none}
-					breaks={MINUTE_BREAKS.map((minute) => minute * METRES_PER_MINUTE)}
-					ramp={MINUTE_RAMP}
-					alt={m.profile_map_alt({ name: cfg.name })}
-					missing={heroMap.state === 'busy' ? m.profile_map_busy() : undefined}
-					{pin}
-					padding={wide.current
-						? { top: 72, left: 32, right: 32, bottom: 160 }
-						: { top: 72, left: 24, right: 24, bottom: 24 }}
-					pinPadding={wide.current
-						? {
-								top: 72,
-								bottom: 160,
-								left: 32,
-								right: 32,
-								[cardSide(studyArea, pin)]: ADDRESS_CARD_PX
-							}
-						: undefined}
-					class="min-h-[60vh] lg:min-h-0"
+	<div class="flex h-full flex-col">
+		{#if bannered}
+			<div class="px-4 pt-4 lg:px-6">
+				<div
+					class="bg-card text-card-foreground flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl border px-4 py-3"
 				>
-					{#snippet legend()}
-						<div
-							class="bg-card text-card-foreground px-5 py-3 lg:absolute lg:right-4 lg:bottom-9 lg:w-max lg:max-w-[calc(100%-2rem)] lg:rounded-xl lg:border lg:px-3 lg:py-2.5 lg:shadow-sm"
-						>
-							<MinuteLegend
-								title={m.profile_map_title()}
-								subtitle={m.profile_map_subtitle()}
-								horizon={heroMap.horizon}
-							/>
-						</div>
-					{/snippet}
-					{#snippet overlay()}
-						<AddressLookup
-							projectId={projectStore.id}
-							city={cfg.name}
-							region={studyArea}
-							bind:pin
-						/>
-					{/snippet}
-				</ProfileMap>
-			{/if}
+					<ProjectStateBlock
+						title={overview.title}
+						detail={overview.detail ?? ''}
+						note={overview.note ?? ''}
+						reasons={overview.reasons ?? []}
+					/>
+					<Button href={overview.action.href} data-role="next-action" size="sm">
+						{overview.action.label}
+						<ArrowRight aria-hidden="true" />
+					</Button>
+				</div>
+			</div>
+		{/if}
+		<!-- One screen: the map, and the card over it; on a phone the card under it. -->
+		<div
+			class={cn(
+				'relative grid flex-1 grid-rows-[minmax(18rem,1fr)_auto] md:block md:min-h-120',
+				bannered && 'mt-4 border-t'
+			)}
+		>
+			<div class="relative overflow-hidden md:absolute md:inset-0">
+				{#if holding || (regionPending && !mapArea)}
+					<Skeleton class="absolute inset-0 rounded-none" />
+				{:else if mapArea}
+					<ProfileMap
+						name={cfg.name}
+						region={mapArea}
+						measure={measure?.map ?? null}
+						{raster}
+						{pin}
+						{credits}
+						wide={wide.current}
+						padding={wide.current
+							? { top: 64, left: 64, right: large.current ? 440 : 376, bottom: 100 }
+							: { top: 64, left: 16, right: 56, bottom: 72 }}
+					/>
+					<AddressLookup projectId={projectStore.id} city={cfg.name} bind:pin bind:walks />
+				{:else}
+					<p class="text-muted-foreground p-4 text-sm">
+						{unsettled ? m.profile_map_busy() : m.profile_map_missing()}
+					</p>
+				{/if}
+			</div>
+			<CityProfile
+				projectId={projectStore.id}
+				name={cfg.name}
+				facts={below?.facts ?? []}
+				topics={below?.topics ?? []}
+				bind:selected={() => measure?.slug ?? null, (slug) => (chosen = slug)}
+				{walks}
+				pending={holding}
+				reports={workspace.data?.reports}
+				{analysisHref}
+				nextAction={!bannered}
+			>
+				{#snippet about()}
+					<AboutFigures
+						projectId={projectStore.id}
+						facts={below?.facts ?? []}
+						sentences={below?.sentences ?? []}
+						computedAt={below?.computedAt}
+						dataHref={projectSectionHref(projectStore.id, 'data')}
+						generation={manifest.data?.version ?? null}
+					/>
+				{/snippet}
+			</CityProfile>
 		</div>
 	</div>
-	{#if below}
-		<div class="bg-card text-card-foreground">
-			{#each below.topics as topic (topic.id)}
-				<ProfileTopic
-					projectId={projectStore.id}
-					name={cfg.name}
-					{topic}
-					version={below.version}
-					region={studyArea}
-					{regionPending}
-					{unsettled}
-					gridRaster={gridRasterOf(topic.map)}
-					{analysisHref}
-				/>
-			{/each}
-		</div>
-		<footer
-			class="bg-card text-muted-foreground grid gap-6 px-5 py-7 text-xs lg:grid-cols-2 lg:gap-11 lg:px-14"
-		>
-			<div>
-				<h2 class="text-foreground mb-1.5 text-sm font-semibold">{m.profile_footer_about()}</h2>
-				{#if below.computedAt}
-					<p>{m.profile_footer_run({ date: formatDate(below.computedAt) })}</p>
-				{/if}
-				<p>{m.profile_footer_same_run()}</p>
-			</div>
-			<ProfileSources projectId={projectStore.id} generation={manifest.data?.version ?? null} />
-		</footer>
-	{/if}
 {:else}
 	<ProjectOverviewHero
 		{hasRegion}

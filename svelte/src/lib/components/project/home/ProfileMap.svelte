@@ -1,81 +1,112 @@
 <script lang="ts">
-	// A fixed map of one value raster over the study area, with its legend: a picture,
-	// not a control, but for the way back from an address it zoomed to. It fetches nothing of its own beyond the raster it is given, and
-	// MapLibre loads only once one is on the page. A missing raster is a line of text.
+	// The profile's one map: the raster of the measure chosen, in the squares it was
+	// computed in, over the study area, with its legend. MapLibre loads only once it is
+	// on the page. A raster that is not to be had is a line of text in the legend's place.
 	import type { Geometry } from 'geojson';
 	import type { PaddingOptions } from 'maplibre-gl';
-	import type { Snippet } from 'svelte';
 	import { useRasterTileJson } from '#lib/api/layers.js';
 	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { cn } from '#lib/utils.js';
+	import ClassLegend from './ClassLegend.svelte';
+	import type { MapRaster } from './profileMap.js';
+	import { classesOf, type MeasureMap } from './topics.js';
 
 	let {
+		name,
 		region,
-		valueRaster,
-		breaks,
-		ramp,
-		noResultRaster = null,
-		legend,
-		overlay,
-		alt,
+		measure,
+		raster,
 		pin = null,
-		missing = m.profile_map_missing(),
-		padding = 24,
-		pinPadding = padding,
-		class: className
+		credits = [],
+		padding,
+		wide = true
 	}: {
+		/** The city's. */
+		name: string;
 		/** The study area: framed, and drawn as a line. */
-		region: Geometry | null;
-		/** The raster's TileJSON address; null when there is none, and then the map is
-		 *  the no-result squares alone, if any. */
-		valueRaster: string | null;
-		/** Class breaks, in the raster's unit, and one colour more than breaks. */
-		breaks: number[];
-		ramp: string[];
-		/** The squares with no result, as a raster of their own. */
-		noResultRaster?: string | null;
-		/** Under the map, unless it places itself over it. */
-		legend: Snippet;
-		/** Shown with the map and not without it: placed by itself, over or after it. */
-		overlay?: Snippet;
-		alt: string;
+		region: Geometry;
+		/** Null: nothing is measured, and the map shows the study area alone. */
+		measure: MeasureMap | null;
+		raster: MapRaster;
 		pin?: { lon: number; lat: number } | null;
-		/** What stands in for a map that cannot be drawn. */
-		missing?: string;
-		/** Room kept free around the study area, e.g. for a legend over the map. */
-		padding?: number | PaddingOptions;
-		/** The same around the pin, which the map zooms to. */
-		pinPadding?: number | PaddingOptions;
-		/** Sizes the map itself. */
-		class?: string;
+		/** The credits of the project's data, as HTML. */
+		credits?: string[];
+		/** Room kept free around the study area, for what stands over the map. */
+		padding: PaddingOptions;
+		/** The profile's card is beside the legend, not under the map. */
+		wide?: boolean;
 	} = $props();
 
 	// A city where no point reached the destination has only its no-result squares.
-	const drawn = $derived(valueRaster ?? noResultRaster);
+	// One kept from an earlier visit waits for the server to say it still stands.
+	const drawn = $derived(
+		measure && raster.state !== 'pending' ? (raster.url ?? raster.none) : null
+	);
 	const tileJson = useRasterTileJson(() => drawn);
+	const classes = $derived(measure && classesOf(measure, tileJson.data?.percentiles));
+	const missing = $derived(
+		raster.state === 'busy'
+			? m.profile_map_busy()
+			: (raster.state === 'ready' && !drawn) || tileJson.failed
+				? m.profile_map_missing()
+				: ''
+	);
+	// Kept while the next view is read, so the legend's classes stay in their places.
+	let horizon = $state<number | null>(null);
+	$effect(() => {
+		if (raster.horizon !== null) horizon = raster.horizon;
+	});
+	const waiting = $derived(
+		!!measure && !missing && (raster.state === 'pending' || !classes || !tileJson.data)
+	);
+	const frame = $derived(
+		drawn && classes && !missing
+			? { value: raster.url, none: raster.none, breaks: classes.breaks, ramp: classes.ramp }
+			: null
+	);
 </script>
 
-{#if !region || !drawn || tileJson.failed}
-	<p class="text-muted-foreground p-4 text-sm">{missing}</p>
-{:else}
-	<figure class="relative flex min-w-0 flex-col lg:h-full">
-		<div class={cn('relative grow', className)}>
-			<DeferredComponent
-				load={() => import('./ProfileMapImplementation.svelte')}
-				props={{ region, valueRaster, breaks, ramp, noResultRaster, pin, padding, pinPadding }}
-				failureTitle={m.boundary_map_failed()}
-			>
-				{#snippet pending()}
-					<Skeleton class="absolute inset-0 rounded-none" />
-				{/snippet}
-			</DeferredComponent>
-			<!-- The picture's name. Beside the map, not around it: the basemap credit in
-				 there holds links, which a picture's own content cannot. -->
-			<div role="img" aria-label={alt} class="pointer-events-none absolute inset-0"></div>
+<div class="absolute inset-0">
+	<DeferredComponent
+		load={() => import('./ProfileMapImplementation.svelte')}
+		props={{
+			region,
+			frame,
+			waiting,
+			pin,
+			credits,
+			padding,
+			wide,
+			label: measure
+				? m.measure_map_alt({ name, title: measure.title, count: measure.ramp.length })
+				: name
+		}}
+		failureTitle={m.boundary_map_failed()}
+	>
+		{#snippet pending()}
+			<Skeleton class="absolute inset-0 rounded-none" />
+		{/snippet}
+	</DeferredComponent>
+	{#if measure}
+		<div
+			data-testid="profile-legend"
+			class="bg-card text-card-foreground absolute right-14 bottom-2 left-2 z-10 rounded-xl border px-3 py-1.5 shadow-sm md:right-auto md:bottom-3.5 md:left-14 md:w-76 md:py-2.5"
+		>
+			{#if missing}
+				<p class="text-muted-foreground text-xs">{missing}</p>
+			{:else if classes}
+				<ClassLegend
+					title={measure.title}
+					bands={classes.bands}
+					ramp={classes.ramp}
+					horizon={'access' in measure.source ? (raster.horizon ?? horizon) : null}
+					streets={measure.streets}
+				/>
+			{:else}
+				<p class="text-xs font-semibold">{measure.title}</p>
+				<Skeleton class="mt-1.5 h-6" />
+			{/if}
 		</div>
-		<figcaption>{@render legend()}</figcaption>
-	</figure>
-	{@render overlay?.()}
-{/if}
+	{/if}
+</div>

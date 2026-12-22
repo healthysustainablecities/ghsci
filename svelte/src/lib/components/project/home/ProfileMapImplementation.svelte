@@ -1,36 +1,42 @@
 <script lang="ts">
 	// ProfileMap's MapLibre side, loaded on demand: the rasters in crisp squares under
-	// the study-area line, the basemap's names over them, and the pin on top.
+	// the study-area line, the basemap's names over them, and the pin on top. The
+	// controls are the ones of every map in the app (`BaseMap`).
 	import type { Geometry } from 'geojson';
 	import type { Map as MlMap, PaddingOptions } from 'maplibre-gl';
 	import { untrack } from 'svelte';
 	import { CircleLayer, GeoJSONSource, LineLayer } from 'svelte-maplibre-gl';
+	import { SvelteSet } from 'svelte/reactivity';
 	import type { ChoroplethScale } from '#lib/choropleth/index.js';
 	import BaseMap from '#lib/components/map/BaseMap.svelte';
 	import { featureCollectionBounds } from '#lib/components/map/bounds.js';
 	import { fitMapToBbox } from '#lib/components/map/mapCamera.js';
 	import ValueRasterLayer from '#lib/components/map/ValueRasterLayer.svelte';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
-	import { cardSide, MAP_INK } from './profile.js';
+	import { MAP_INK } from './profile.js';
+	import type { MapFrame } from './profileMap.js';
 
 	let {
 		region,
-		valueRaster,
-		breaks,
-		ramp,
-		noResultRaster,
+		frame,
+		waiting,
 		pin,
+		credits,
 		padding,
-		pinPadding
+		wide,
+		label
 	}: {
 		region: Geometry;
-		valueRaster: string | null;
-		breaks: number[];
-		ramp: string[];
-		noResultRaster: string | null;
+		/** Null: no raster to draw. */
+		frame: MapFrame | null;
+		/** The measure chosen has a raster to come: the one shown stays until then. */
+		waiting: boolean;
 		pin: { lon: number; lat: number } | null;
-		padding: number | PaddingOptions;
-		pinPadding: number | PaddingOptions;
+		credits: string[];
+		padding: PaddingOptions;
+		wide: boolean;
+		/** What the map shows, in words. */
+		label: string;
 	} = $props();
 
 	const OUTLINE = 'profile-region:line';
@@ -49,13 +55,42 @@
 	const outline = $derived(collection(region));
 	const bounds = $derived(featureCollectionBounds(outline));
 	// Fixed breaks, so the extent rules nothing.
-	const scaleOf = (at: number[], colors: string[]): ChoroplethScale => ({
-		breaks: at,
+	const scaleOf = (breaks: number[], colors: string[]): ChoroplethScale => ({
+		breaks,
 		colors,
-		min: at[0] ?? 0,
-		max: at.at(-1) ?? 0
+		min: breaks[0] ?? 0,
+		max: breaks.at(-1) ?? 0
 	});
 
+	// --- the rasters: the next frame loads unseen, and takes over at once ---------------
+	const urlsOf = (of: MapFrame | null) =>
+		of ? [of.none, of.value].filter((url) => url !== null) : [];
+	const same = (a: MapFrame | null, b: MapFrame | null) =>
+		a?.none === b?.none && a?.value === b?.value;
+	let shown = $state.raw<MapFrame | null>(null);
+	const loaded = new SvelteSet<string>();
+	$effect.pre(() => {
+		if (waiting) return;
+		const next = frame;
+		const arrived = urlsOf(next).every((url) => loaded.has(url));
+		untrack(() => {
+			if (next && shown && !same(next, shown) && !arrived) return;
+			if (!same(next, shown)) loaded.clear();
+			shown = next;
+		});
+	});
+	const layers = $derived(
+		[shown, waiting || same(frame, shown) ? null : frame].flatMap((of) =>
+			of
+				? [
+						{ url: of.none, slot: 'no-result', scale: scaleOf([], [ink.noResult]) },
+						{ url: of.value, slot: 'value', scale: scaleOf(of.breaks, of.ramp) }
+					].flatMap(({ url, ...layer }) => (url ? [{ ...layer, url, visible: of === shown }] : []))
+				: []
+		)
+	);
+
+	// --- the camera ---------------------------------------------------------------------
 	/** The pin, where the map has something to show around it: not of an address
 	 *  outside the study area. */
 	const target = $derived(
@@ -71,61 +106,70 @@
 	/** The map is at the pin, not at the whole study area. */
 	let near = $state(false);
 	const opacity = $derived(near ? PIN_OPACITY : 1);
-	function frame(shown: MlMap, animate: boolean): void {
+	/** The reader moved the map since it was last framed: a resize leaves it there. */
+	let moved = false;
+	function frameMap(on: MlMap, animate: boolean): void {
+		moved = false;
 		if (near && target) {
 			const { lon, lat } = target;
-			fitMapToBbox(shown, [lon - 1e-6, lat - 1e-6, lon + 1e-6, lat + 1e-6], {
-				padding: pinPadding,
+			fitMapToBbox(on, [lon - 1e-6, lat - 1e-6, lon + 1e-6, lat + 1e-6], {
+				padding,
 				maxZoom: PIN_ZOOM,
 				animate
 			});
-		} else fitMapToBbox(shown, bounds, { padding, animate });
+		} else fitMapToBbox(on, bounds, { padding, animate });
 	}
-	// To an address when it is found, and back when its card is closed.
+	// To an address when it is found, and back when it is cleared.
 	$effect(() => {
 		if (!map) return;
-		const shown = map;
+		const on = map;
 		const at = target;
 		untrack(() => {
 			if (!at && !near) return;
 			near = at !== null;
-			frame(shown, true);
+			frameMap(on, true);
 		});
 	});
-
 	$effect(() => {
 		if (!map) return;
-		const shown = map;
-		// `ProfileMap` names the picture; the canvas would add a landmark called "Map".
-		const canvas = shown.getCanvas();
-		canvas.setAttribute('aria-hidden', 'true');
-		canvas.removeAttribute('tabindex');
-		// The reader cannot pan back to what a resize cut off.
-		const fit = () => frame(shown, false);
-		shown.on('resize', fit);
-		return () => shown.off('resize', fit);
+		const on = map;
+		const onMove = (event: { originalEvent?: unknown }) => {
+			if (event.originalEvent) moved = true;
+		};
+		const onResize = () => {
+			if (!moved) frameMap(on, false);
+		};
+		on.on('movestart', onMove);
+		on.on('resize', onResize);
+		return () => {
+			on.off('movestart', onMove);
+			on.off('resize', onResize);
+		};
 	});
+	// The canvas is the map a reader moves: it says what the map shows.
+	$effect(() => map?.getCanvas().setAttribute('aria-label', label));
 
 	// The basemap's names, over the squares. At every change of the style: a theme flip
 	// brings another basemap in under the map's own layers.
 	$effect(() => {
 		if (!map) return;
-		const shown = map;
+		const on = map;
+		const { pin: lettering, pinHalo: halo } = ink;
 		const liftNames = () => {
-			const order = shown.getLayersOrder();
+			const order = on.getLayersOrder();
 			// Moving a layer changes the style again: none left under the line ends it.
 			for (const id of order.slice(0, Math.max(order.indexOf(OUTLINE), 0))) {
-				if (shown.getLayer(id)?.type !== 'symbol') continue;
-				shown.moveLayer(id, shown.getLayer(PIN) ? PIN : undefined);
+				if (on.getLayer(id)?.type !== 'symbol') continue;
+				on.moveLayer(id, on.getLayer(PIN) ? PIN : undefined);
 				// The dark basemap's own lettering is too dim to read on the colours.
-				shown.setPaintProperty(id, 'text-color', ink.pin);
-				shown.setPaintProperty(id, 'text-halo-color', ink.pinHalo);
-				shown.setPaintProperty(id, 'text-halo-width', 1.5);
+				on.setPaintProperty(id, 'text-color', lettering);
+				on.setPaintProperty(id, 'text-halo-color', halo);
+				on.setPaintProperty(id, 'text-halo-width', 1.5);
 			}
 		};
 		liftNames();
-		shown.on('styledata', liftNames);
-		return () => shown.off('styledata', liftNames);
+		on.on('styledata', liftNames);
+		return () => on.off('styledata', liftNames);
 	});
 </script>
 
@@ -136,35 +180,32 @@
 	autoFitOptions={{ padding }}
 	fitOptions={{ padding }}
 	fitKey="profile"
-	showFitControl={target !== null}
-	onFit={() => (near = false)}
-	controlsSide={cardSide(region, target) === 'left' ? 'right' : 'left'}
+	{credits}
+	showFitControl
+	onFit={() => {
+		near = false;
+		moved = false;
+	}}
+	showStyleControl
+	showNavigationControl={wide}
+	controlsSide={wide ? 'left' : 'right'}
+	attributionPosition={wide ? 'bottom-left' : 'bottom-right'}
 	reveal
-	interactive={false}
-	compactAttribution={false}
-	class="ghsci-profile-map absolute inset-0"
+	class="absolute inset-0"
 >
 	<GeoJSONSource id="profile-region" data={outline}>
 		<LineLayer id={OUTLINE} paint={{ 'line-color': ink.outline, 'line-width': 1.5 }} />
 	</GeoJSONSource>
-	{#if noResultRaster}
+	{#each layers as layer (layer.url)}
 		<ValueRasterLayer
-			url={noResultRaster}
-			scale={scaleOf([], [ink.noResult])}
-			{opacity}
-			hoverSlot="no-result"
+			url={layer.url}
+			scale={layer.scale}
+			opacity={layer.visible ? opacity : 0}
+			hoverSlot={layer.slot}
 			beforeId={OUTLINE}
+			onReady={layer.visible ? undefined : (url) => loaded.add(url)}
 		/>
-	{/if}
-	{#if valueRaster}
-		<ValueRasterLayer
-			url={valueRaster}
-			scale={scaleOf(breaks, ramp)}
-			{opacity}
-			hoverSlot="value"
-			beforeId={OUTLINE}
-		/>
-	{/if}
+	{/each}
 	{#if pin}
 		<GeoJSONSource
 			id="profile-pin"
@@ -182,16 +223,3 @@
 		</GeoJSONSource>
 	{/if}
 </BaseMap>
-
-<style>
-	/* The credit in the theme's colours. Here and not as utilities, which would ship
-	   map rules in the app's one stylesheet, to pages with no map. */
-	:global(.ghsci-profile-map .maplibregl-ctrl-attrib.maplibregl-ctrl) {
-		background: color-mix(in oklab, var(--card) 80%, transparent);
-		color: var(--card-foreground);
-	}
-
-	:global(.ghsci-profile-map .maplibregl-ctrl-attrib a) {
-		color: var(--card-foreground);
-	}
-</style>
