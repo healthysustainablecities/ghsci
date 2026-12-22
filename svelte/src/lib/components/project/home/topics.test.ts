@@ -1,174 +1,178 @@
 import { expect, test } from 'vitest';
+import type { CityFigure } from '#lib/api/citySummary.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
-import { HEAT_BREAKS, HEAT_RAMP, MAP_INK, MINUTE_RAMP, WALK_BREAKS, WALK_RAMP } from './profile.js';
-import { heatPeriod, topicViews } from './topics.js';
+import { BENCHMARK_RAMP, GREEN_RAMP, HEAT_RAMP, MAP_INK, WALK_RAMP } from './profile.js';
+import { classesOf, definitions, heatPeriod, topicViews } from './topics.js';
 
+const walkSlug = (key: string) => `pop_pct_access_500m_${key}_score`;
 const DENSITY = 'pop_pct_nh_population_density_meets_threshold';
 const CONNECTIVITY = 'pop_pct_nh_intersection_density_meets_threshold';
-const FOOD = 'pop_pct_access_500m_fresh_food_market_score';
-const STORE = 'pop_pct_access_500m_convenience_score';
-const ANY_STOP = 'pop_pct_access_500m_pt_any_score';
-const EVERY_20 = 'pop_pct_access_500m_pt_gtfs_freq_20_score';
-const EVERY_30 = 'pop_pct_access_500m_pt_gtfs_freq_30_score';
-const LARGE_GREEN = 'pop_pct_access_500m_large_public_green_space_score';
-const OPEN_SPACE = 'pop_pct_access_500m_public_open_space_any_score';
+const FOOD = walkSlug('fresh_food_market');
+const EVERY_20 = walkSlug('pt_gtfs_freq_20');
+const LARGE_GREEN = walkSlug('large_public_green_space');
 const COVER = 'green_cover_pct';
 const HEAT = 'pop_pct_urban_heat_guhvi_class_5_most_vulnerable';
 const SURFACE = 'pop_urban_heat_land_surface_temp_c';
+const ROWS = {
+	access: [
+		FOOD,
+		walkSlug('convenience'),
+		walkSlug('pt_any'),
+		EVERY_20,
+		walkSlug('public_open_space_any'),
+		walkSlug('public_open_space_large')
+	],
+	eating: ['restaurant', 'cafe', 'fast_food', 'bar', 'pub', 'food_court'].map(walkSlug),
+	walkability: [DENSITY, CONNECTIVITY],
+	'green-heat': [LARGE_GREEN, COVER, SURFACE, HEAT]
+};
 // Not in the page's order.
-const ALL = [SURFACE, HEAT, COVER, OPEN_SPACE, LARGE_GREEN, EVERY_30, EVERY_20, ANY_STOP].concat(
-	STORE,
-	FOOD,
-	CONNECTIVITY,
-	DENSITY
-);
+const ALL = Object.values(ROWS).flat().reverse();
 
 const metric = (key: string, slug: string, display = 'shown') =>
 	({ key, display, grains: [{ grain: 'region', slug }] }) as unknown as ProjectMetric;
 
-function views(
-	over: {
-		slugs?: string[];
-		metrics?: ProjectMetric[];
-		window?: [string, string] | null;
-		config?: Partial<ProjectDraftConfig>;
-		outdated?: boolean;
-	} = {}
-) {
-	return topicViews({
-		metrics: over.metrics ?? [],
-		figures: (over.slugs ?? ALL).map((slug, value) => ({ slug, value })),
-		heatWindow: over.window === undefined ? ['2026-05-01', '2026-08-31'] : over.window,
-		config: { ...defaultProjectDraft(), ...over.config },
-		outdated: over.outdated ?? false
-	});
-}
-const ids = (list: ReturnType<typeof views>) => list.map((topic) => topic.id);
-const slugsOf = (list: ReturnType<typeof views>, id: string) =>
-	list.find((topic) => topic.id === id)?.figures.map((figure) => figure.slug);
-const definitionOf = (list: ReturnType<typeof views>, id: string) =>
-	list
-		.find((topic) => topic.id === id)
-		?.definition.join(' ')
+type Over = {
+	slugs?: string[];
+	figures?: CityFigure[];
+	metrics?: ProjectMetric[];
+	window?: [string, string] | null;
+	config?: Partial<ProjectDraftConfig>;
+	outdated?: boolean;
+};
+const inputOf = (over: Over) => ({
+	metrics: over.metrics ?? [],
+	figures: over.figures ?? (over.slugs ?? ALL).map((slug) => ({ slug, value: 31.4 })),
+	heatWindow: over.window === undefined ? ['2026-05-01', '2026-08-31'] : over.window,
+	config: { ...defaultProjectDraft(), ...over.config },
+	outdated: over.outdated ?? false
+});
+const views = (over: Over = {}) => topicViews(inputOf(over));
+const notes = (over: Over = {}) =>
+	definitions(inputOf(over), views(over))
+		.join(' ')
 		// `formatRange` spaces its dash with thin spaces.
 		.replace(/\s/g, ' ');
-const mapOf = (list: ReturnType<typeof views>, id: string) =>
-	list.find((topic) => topic.id === id)?.map;
+const rowsOf = (over: Over = {}) =>
+	Object.fromEntries(views(over).map(({ id, measures }) => [id, measures.map((m) => m.slug)]));
+const measure = (slug: string, over: Over = {}) =>
+	views(over)
+		.flatMap(({ measures }) => measures)
+		.find((one) => one.slug === slug)!;
+const figure = (slug: string, value: number, walk?: CityFigure['walk']) => ({
+	figures: [{ slug, value, walk }]
+});
 
-test('four topics, their figures and maps, in the page’s order', () => {
-	const all = views();
-	expect(ids(all)).toEqual(['walkability', 'transport', 'green', 'heat']);
-	expect(all.map((topic) => topic.title)).toEqual([
-		'Walkability and destination access',
-		'Public transport access',
-		'Public open space and green cover',
-		'Urban heat exposure and vulnerability'
+test('four topics and their measures, in the page’s order', () => {
+	expect(rowsOf()).toEqual(ROWS);
+	expect(views().map(({ title }) => title)).toEqual([
+		'Access',
+		'Eating out',
+		'Walkability',
+		'Green and heat'
 	]);
-	expect(slugsOf(all, 'walkability')).toEqual([DENSITY, CONNECTIVITY, FOOD, STORE]);
-	expect(slugsOf(all, 'transport')).toEqual([ANY_STOP, EVERY_20, EVERY_30]);
-	expect(slugsOf(all, 'green')).toEqual([LARGE_GREEN, OPEN_SPACE, COVER]);
-	expect(slugsOf(all, 'heat')).toEqual([HEAT, SURFACE]);
-	expect(all.map((topic) => topic.map?.source)).toEqual([
-		{ grid: 'local_walkability' },
-		{ access: 'pt_gtfs_freq_20' },
-		{ access: 'large_public_green_space' },
-		{ grid: 'urban_heat_guhvi_class' }
-	]);
-	expect(all.map((topic) => topic.metric)).toEqual([
-		'sp_walkability_index',
-		'sp_access_pt_gtfs_freq_20_score',
-		'sp_access_large_public_green_space_score',
-		'urban_heat_guhvi_class'
-	]);
-	for (const { map } of all) {
-		expect(map!.ramp).toHaveLength(map!.breaks.length + 1);
-		expect(map!.bands).toHaveLength(map!.ramp.length);
+});
+
+test('every map has a colour and a name per class', () => {
+	for (const { map } of views().flatMap(({ measures }) => measures)) {
+		const { breaks, ramp, bands } = classesOf(map!, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])!;
+		expect(ramp).toHaveLength(breaks.length + 1);
+		expect(bands).toHaveLength(ramp.length);
 	}
-	expect(mapOf(all, 'walkability')!.bands).toEqual([
-		'<−3',
-		'−3 to −1.5',
-		'−1.5 to 0',
-		'0 to 1.5',
-		'1.5 to 3',
-		'≥3'
-	]);
 });
 
-test('the definition panels, word for word', () => {
-	const all = views();
-	expect(definitionOf(all, 'walkability')).toBe(
-		'Density: 5,700+ residents per km² within a 1 km walk. Connectivity: 100+ intersections per km². Benchmarks associated with walking for transport (Lancet Global Health, 2022); not predictions. Shares weight 100 m grid squares by estimated residents. Sources: OpenStreetMap; population raster.'
-	);
-	expect(definitionOf(all, 'transport')).toBe(
-		'Average scheduled interval between departures, weekday timetable (GTFS), in the time window set for the project. Sources: GTFS; OpenStreetMap.'
-	);
-	expect(definitionOf(all, 'green')).toBe(
-		'Large green space: public open space of 1 ha+ with vegetation index 0.2+. Vegetation cover: share of valid Sentinel-2 pixels with annual mean vegetation index 0.2+. Sources: OpenStreetMap; Copernicus Sentinel-2.'
-	);
-	expect(definitionOf(all, 'heat')).toBe(
-		'Heat vulnerability index (Turner et al., 2025): exposure, sensitivity, adaptive capacity; class 5 of 5. Surface temperature: Landsat 8, May 1 – August 31, 2026, averaged over grid squares weighted by residents. Not air temperature. Sources: Landsat 8, Sentinel, MODIS, WorldPop via Google Earth Engine.'
-	);
+test('a walk: the share, the distance and the place, and its map', () => {
+	const one = measure(FOOD, figure(FOOD, 56.35, { distances_m: [500], gradual: false }));
+	expect(one.text).toBe('56%');
+	expect(one.residents).toBe(56.35);
+	expect(one.statement).toBe('of residents live within a 500 m walk of a food market');
+	expect(one.map).toMatchObject({
+		source: { access: 'fresh_food_market' },
+		title: 'Walk to a food market',
+		breaks: [500, 1000, 1500]
+	});
+	expect(classesOf(one.map!, undefined)!.bands).toEqual(['<500 m', '<1 km', '<1.5 km', '≥1.5 km']);
 });
 
-test('without timetables: any stop only, in the figures, the map and the panel', () => {
-	const list = views({ slugs: ALL.filter((slug) => !slug.includes('gtfs')) });
-	expect(slugsOf(list, 'transport')).toEqual([ANY_STOP]);
-	const map = mapOf(list, 'transport')!;
-	expect(map.source).toEqual({ access: 'pt_any' });
-	expect(map.title).toBe('Walk to any transport stop');
-	expect(map.alt('Parma')).toMatch(/public transport stop of any kind/);
-	expect(list.find((topic) => topic.id === 'transport')?.metric).toBe('sp_access_pt_any_score');
-	expect(definitionOf(list, 'transport')).toBe('Sources: OpenStreetMap.');
+test('a walk scored with other distances, or gradually, says so', () => {
+	const two = measure(FOOD, figure(FOOD, 60, { distances_m: [800, 400], gradual: false }));
+	expect(two.statement).toBe('of residents live within a 800 m or 400 m walk of a food market');
+	expect(two.map!.breaks).toEqual([400, 800, 1200]);
+	// No class starts past the end of the search.
+	const far = measure(FOOD, figure(FOOD, 60, { distances_m: [1000], gradual: false })).map!;
+	expect(classesOf(far, undefined, 2000)).toMatchObject({
+		breaks: [1000],
+		bands: ['<1 km', '≥1 km']
+	});
+	const gradual = measure(FOOD, figure(FOOD, 60, { distances_m: [500], gradual: true }));
+	expect(gradual.statement).toMatch(/average gradual score/);
+	// Not so many residents of a hundred: no dots.
+	expect(gradual.residents).toBeNull();
 });
 
-test('without heat or greenness results nothing of them is left', () => {
-	const list = views({ slugs: ALL.filter((slug) => ![HEAT, SURFACE].includes(slug)) });
-	expect(ids(list)).toEqual(['walkability', 'transport', 'green']);
-
-	const plain = views({ slugs: [OPEN_SPACE] });
-	expect(ids(plain)).toEqual(['green']);
-	// The walk to any public open space stands in for the one to a large green space.
-	const map = mapOf(plain, 'green')!;
-	expect(map.source).toEqual({ access: 'public_open_space_any' });
-	expect(map.title).toBe('Walk to any public open space');
-	expect(map.alt('Parma')).toMatch(/public open space of any kind/);
-	expect(plain[0].metric).toBe('sp_access_public_open_space_any_score');
-	expect(mapOf(views({ slugs: [COVER] }), 'green')).toBeNull();
-	expect(definitionOf(plain, 'green')).toBe('Sources: OpenStreetMap.');
+test('a share next to none or all is not rounded to it', () => {
+	const text = (value: number) => measure(FOOD, figure(FOOD, value)).text;
+	expect([0, 0.42, 2.15, 99.6, 100].map(text)).toEqual(['0%', '0.4%', '2%', '99.6%', '100%']);
 });
 
-test('a metric hidden or off takes its row, its map and its topic', () => {
+test('vegetation and temperature are not shares of residents', () => {
+	for (const slug of [COVER, SURFACE]) expect(measure(slug).residents).toBeNull();
+	expect(measure(SURFACE).text).toBe('31.4 °C');
+	expect(measure(SURFACE).map).toMatchObject({ source: { layer: 'heat_lst' }, breaks: null });
+	expect(measure(HEAT).residents).toBe(31.4);
+});
+
+test('temperature is classed by the city’s own fifths, once its values are known', () => {
+	const map = measure(SURFACE).map!;
+	expect(classesOf(map, undefined)).toBeNull();
+	expect(classesOf(map, [30, 32, 34, 36, 38, 40])!.breaks).toEqual([32, 34, 36, 38]);
+	// Equal fifths are one class, not several of no width.
+	const flat = classesOf(map, [30, 30, 30, 30, 30])!;
+	expect(flat.breaks).toEqual([30]);
+	expect(flat.ramp).toHaveLength(2);
+});
+
+test('shown but not computed: a row that says so, without a map', () => {
+	const over = { slugs: [FOOD], metrics: [metric('heat', HEAT), metric('food', FOOD)] };
+	expect(rowsOf(over)).toEqual({ access: [FOOD], 'green-heat': [HEAT] });
+	expect(measure(HEAT, over)).toMatchObject({
+		text: null,
+		residents: null,
+		map: null,
+		statement: 'Heat vulnerability has not been measured in this project.'
+	});
+	expect(measure(FOOD, over).metric).toBe('food');
+});
+
+test('a metric hidden or off has no row, and a topic left empty goes', () => {
 	for (const display of ['hidden', 'off']) {
-		const some = views({
-			metrics: [
-				metric('sp_access_pt_gtfs_freq_20_score', EVERY_20, display),
-				metric('sp_access_pt_any_score', ANY_STOP),
-				metric('sp_walkability_index', 'pop_walkability', display)
-			]
+		const rows = rowsOf({
+			metrics: [metric('a', DENSITY, display), metric('b', CONNECTIVITY, display)]
 		});
-		expect(slugsOf(some, 'transport')).toEqual([ANY_STOP, EVERY_30]);
-		expect(mapOf(some, 'transport')).toBeNull();
-		// The link opens a metric the project still lists.
-		expect(some.find((topic) => topic.id === 'transport')?.metric).toBe('sp_access_pt_any_score');
-		expect(mapOf(some, 'walkability')).toBeNull();
-		expect(slugsOf(some, 'walkability')).toHaveLength(4);
-
-		const none = views({
-			metrics: [metric('a', HEAT, display), metric('b', SURFACE, display)]
-		});
-		expect(ids(none)).not.toContain('heat');
+		expect(rows).not.toHaveProperty('walkability');
+		expect(rows.access).toEqual(ROWS.access);
+		// Nor when it was never computed.
+		expect(rowsOf({ slugs: [], metrics: [metric('a', DENSITY, display)] })).toEqual({});
 	}
+});
+
+test('the notes, word for word', () => {
+	expect(notes()).toBe(
+		'Shares weight 100 m grid squares by estimated residents. Average scheduled interval between departures, weekday timetable (GTFS), in the time window set for the project. Density: 5,700+ residents per km² within a 1 km walk. Connectivity: 100+ intersections per km². Benchmarks associated with walking for transport (Lancet Global Health, 2022); not predictions. Large green space: public open space of 1 ha+ with vegetation index 0.2+. Vegetation cover: share of valid Sentinel-2 pixels with annual mean vegetation index 0.2+. Surface temperature: Landsat 8, May 1 – August 31, 2026, averaged over grid squares weighted by residents. Not air temperature. Heat vulnerability index (Turner et al., 2025): exposure, sensitivity, adaptive capacity; class 5 of 5. Shares leave out residents of squares without a class.'
+	);
+	// Of what is measured only.
+	expect(notes({ slugs: [FOOD], metrics: [metric('heat', HEAT)] })).toBe(
+		'Shares weight 100 m grid squares by estimated residents.'
+	);
 });
 
 test('no heat period: its wording is left out', () => {
-	const list = views({ window: null });
-	const label = (from: typeof list) =>
-		from.find((topic) => topic.id === 'heat')?.figures[1].label.replace(/\s/g, ' ');
-	expect(label(list)).toBe('mean surface temperature');
-	expect(label(views())).toBe('mean surface temperature, May – August 2026');
-	expect(definitionOf(list, 'heat')).toContain(
+	const statement = (over: Over) => measure(SURFACE, over).statement.replace(/\s/g, ' ');
+	expect(statement({ window: null })).toBe('mean surface temperature');
+	expect(statement({})).toBe('mean surface temperature, May – August 2026');
+	expect(notes({ window: null })).toContain(
 		'Surface temperature: Landsat 8, averaged over grid squares'
 	);
 });
@@ -185,59 +189,74 @@ test('the heat period reads in days unless it is whole months', () => {
 });
 
 test('a sentence that states a setting goes when the project sets it otherwise', () => {
-	const panel = (id: string, config: Partial<ProjectDraftConfig>) =>
-		definitionOf(views({ config }), id)!;
 	const overrides = (slug: string, params: Record<string, unknown>) => ({
 		indicators: { overrides: { [slug]: params }, display: {} }
 	});
+	const near = { config: overrides('sp_local_nh_avg_pop_density', { density_buffer_m: 800 }) };
+	expect(notes(near)).not.toMatch(/1 km/);
+	expect(measure(DENSITY, near).statement).not.toMatch(/1 km/);
+	expect(measure(DENSITY).statement).toMatch(/1 km/);
 
-	expect(
-		panel('walkability', overrides('sp_local_nh_avg_pop_density', { density_buffer_m: 800 }))
-	).not.toMatch(/1 km/);
-	const density = panel(
-		'walkability',
-		overrides('local_nh_population_density_meets_threshold', { threshold: 4000 })
+	const dense = {
+		config: overrides('local_nh_population_density_meets_threshold', { threshold: 4000 })
+	};
+	expect(measure(DENSITY, dense).statement).toBe(
+		'of residents live in neighbourhoods that meet the density threshold set for the project'
 	);
-	expect(density).not.toMatch(/5,700/);
-	expect(density).toMatch(/100\+ intersections/);
+	expect(measure(DENSITY, dense).note).toBe('');
+	expect(notes(dense)).not.toMatch(/5,700/);
+	expect(notes(dense)).toMatch(/100\+ intersections.*Benchmarks/);
+	const connected = {
+		config: overrides('local_nh_intersection_density_meets_threshold', { threshold: 150 })
+	};
+	expect(measure(CONNECTIVITY, connected).statement).not.toMatch(/100/);
+	expect(measure(CONNECTIVITY, connected).note).toBe('');
+	expect(notes(connected)).not.toMatch(/100\+ intersections/);
+	// Setting the published value changes nothing; an earlier run can have used another.
+	const same = {
+		config: overrides('local_nh_population_density_meets_threshold', { threshold: 5700 })
+	};
+	expect(notes(same)).toBe(notes());
+	expect(notes({ outdated: true })).not.toMatch(/5,700|100\+|Benchmarks/);
+	expect(measure(CONNECTIVITY, { outdated: true }).statement).not.toMatch(/100/);
+
 	for (const aggregation of [
 		{ method: 'metric_regular', grid_size_m: 250 },
 		{ method: 'canonical', active_grid_name: 'g1_mollweide_1000m' },
 		{ method: 'legacy_grid', cell_size_m: 200 },
 		{ method: 'raster_pixels' }
 	] as const)
-		expect(panel('walkability', { aggregation })).not.toMatch(/100 m/);
+		expect(notes({ config: { aggregation } })).not.toMatch(/100 m/);
 	for (const aggregation of [
 		{ method: 'metric_regular' },
 		{ method: 'canonical', active_grid_name: 'g1_mollweide_100m' },
 		{ method: 'legacy_grid' }
 	] as const)
-		expect(panel('walkability', { aggregation })).toMatch(/100 m/);
+		expect(notes({ config: { aggregation } })).toMatch(/100 m/);
+
+	// The settings can have changed since: nothing is said of them.
+	expect(notes({ outdated: true })).not.toMatch(/100 m|1 km|weekday/);
+	expect(measure(DENSITY, { outdated: true }).statement).not.toMatch(/1 km/);
 
 	const sources = defaultProjectDraft().sources;
-	const feed = (params: object) =>
-		({ sources: { ...sources, gtfs: [{ loader: 'gtfs_loader', params }] } }) as never;
-	expect(panel('transport', feed({ time_window: 'saturday_daytime' }))).not.toMatch(/weekday/);
-	expect(panel('transport', feed({ service_days: ['monday', 'sunday'] }))).not.toMatch(/weekday/);
-	expect(panel('transport', feed({ time_window: 'weekday_am_peak' }))).toMatch(/weekday/);
+	for (const [params, weekday] of [
+		[{ time_window: 'saturday_daytime' }, false],
+		[{ service_days: ['monday', 'sunday'] }, false],
+		[{ time_window: 'weekday_am_peak' }, true]
+	] as const) {
+		const over = {
+			config: { sources: { ...sources, gtfs: [{ loader: 'gtfs_loader', params }] } } as never
+		};
+		expect(/weekday/.test(notes(over))).toBe(weekday);
+		expect(/weekday/.test(measure(EVERY_20, over).note)).toBe(weekday);
+	}
 
-	expect(panel('green', { green_space: { ndvi_threshold: 0.35 } })).toBe(
-		'Large green space: public open space of 1 ha+ with vegetation index 0.35+. Vegetation cover: share of valid Sentinel-2 pixels with annual mean vegetation index 0.35+. Sources: OpenStreetMap; Copernicus Sentinel-2.'
-	);
+	expect(notes({ config: { green_space: { ndvi_threshold: 0.35 } } })).toMatch(/index 0\.35\+/);
 	// Set since the figures were computed, perhaps, the default too.
 	for (const ndvi_threshold of [0.35, 0.2])
-		expect(
-			definitionOf(views({ config: { green_space: { ndvi_threshold } }, outdated: true }), 'green')
-		).toBe('Sources: OpenStreetMap; Copernicus Sentinel-2.');
-	expect(panel('heat', { urban_heat: { method: 'legacy_open' } })).not.toMatch(/Earth Engine/);
-
-	// Classed around the city's average, so it cannot draw another reference.
-	expect(
-		mapOf(
-			views({ config: overrides('sp_walkability_index', { reference: 'benchmark' }) }),
-			'walkability'
-		)
-	).toBeNull();
+		expect(notes({ config: { green_space: { ndvi_threshold } }, outdated: true })).not.toMatch(
+			/vegetation index/
+		);
 });
 
 // Machado et al. (2009), full severity, on linear RGB.
@@ -289,15 +308,13 @@ test('the grey of no result stays apart from every band and shows on its basemap
 			[MAP_INK.light.noResult, '#f2f3f0'],
 			[MAP_INK.dark.noResult, '#0e0e0e']
 		]) {
-			for (const band of MINUTE_RAMP) expect(apart(grey, band, matrix)).toBeGreaterThan(0.07);
+			for (const band of WALK_RAMP) expect(apart(grey, band, matrix)).toBeGreaterThan(0.07);
 			expect(apart(grey, basemap, matrix)).toBeGreaterThan(0.23);
 		}
 });
 
 test('classes stay apart from each other and from both basemaps, colour-blind or not', () => {
-	expect(WALK_RAMP).toHaveLength(WALK_BREAKS.length + 1);
-	expect(HEAT_RAMP).toHaveLength(HEAT_BREAKS.length + 1);
-	for (const ramp of [MINUTE_RAMP, WALK_RAMP, HEAT_RAMP])
+	for (const ramp of [WALK_RAMP, BENCHMARK_RAMP, GREEN_RAMP, HEAT_RAMP])
 		for (const matrix of Object.values(VISION)) {
 			ramp.forEach((colour, i) => {
 				for (const other of ramp.slice(i + 1))

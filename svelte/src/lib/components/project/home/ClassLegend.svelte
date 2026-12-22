@@ -1,46 +1,52 @@
 <script lang="ts">
-	// The legend of a profile map: its classes, each named under its colour, and the
-	// marks the map carries besides them.
+	// The legend of the profile map: its classes, each named under its colour, and the
+	// squares whose search ended without a result.
 	import * as m from '#lib/paraglide/messages.js';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
-	import { MAP_INK, noResult } from './profile.js';
+	import { distance, MAP_INK } from './profile.js';
 
 	let {
 		title,
-		subtitle,
 		bands,
 		ramp,
-		horizon = null
+		horizon = null,
+		streets = false
 	}: {
 		title: string;
-		subtitle: string;
 		bands: string[];
 		ramp: string[];
 		/** The map draws the squares with no result, whose search went this far (metres). */
 		horizon?: number | null;
+		/** Squares with no street are left uncoloured. */
+		streets?: boolean;
 	} = $props();
-	const ink = $derived(MAP_INK[themeStore.resolved]);
+	const classes = $derived([
+		...bands.map((band, index) => ({ band, colour: ramp[index] })),
+		...(horizon === null
+			? []
+			: [
+					{
+						band: m.address_beyond({ distance: distance(horizon) }),
+						colour: MAP_INK[themeStore.resolved].noResult
+					}
+				])
+	]);
 </script>
 
 <p class="text-xs font-semibold">{title}</p>
-<p class="text-muted-foreground text-xs">{subtitle}</p>
-<ul class="mt-2 grid gap-0.5" style:grid-template-columns="repeat({bands.length}, minmax(0, 1fr))">
-	{#each bands as band, index (band)}
+<ul
+	class="mt-1.5 grid gap-0.5"
+	style:grid-template-columns="repeat({classes.length}, minmax(0, 1fr))"
+>
+	{#each classes as { band, colour } (colour)}
 		<li class="text-muted-foreground text-[0.6875rem] whitespace-nowrap tabular-nums">
-			<span class="mb-0.5 block h-2.5" style:background-color={ramp[index]}></span>
+			<span class="mb-0.5 block h-2" style:background-color={colour}></span>
 			{band}
 		</li>
 	{/each}
 </ul>
-<ul class="mt-1.5 flex flex-wrap gap-x-4 text-xs">
-	{#if horizon !== null}
-		<li class="flex items-center gap-1.5">
-			<span class="size-3 rounded-xs" style:background-color={ink.noResult}></span>
-			{noResult(horizon)}
-		</li>
-	{/if}
-	<li class="flex items-center gap-1.5">
-		<span class="w-3.5 border-t-2" style:border-color={ink.outline}></span>
-		{m.profile_study_area()}
-	</li>
-</ul>
+{#if streets}
+	<p class="text-muted-foreground mt-1 hidden text-[0.6875rem] md:block">
+		{m.about_blank_squares()}
+	</p>
+{/if}
