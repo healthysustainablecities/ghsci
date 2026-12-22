@@ -26,7 +26,6 @@ from ghsci.storage.sqlite.transaction import execute
 from ghsci.workflow.engine import WorkflowExecutionEngine
 from ghsci.workflow.recovery import WorkflowReconciler
 from ghsci.workflow.registry import build_default_registry
-from ghsci.workflow.retry import RetryPolicy
 
 pytestmark = pytest.mark.contract
 
@@ -77,7 +76,6 @@ def reconciler(
         workflows=plane.workflow,
         engine=engine,
         boot_id=THIS_BOOT,
-        policy=RetryPolicy(max_attempts=3, jitter=False),
         now=lambda: NOW,
     )
 
@@ -205,7 +203,7 @@ def test_a_task_whose_attempts_are_exhausted_fails(
         workflows=plane.workflow,
         engine=engine,
         boot_id=THIS_BOOT,
-        policy=RetryPolicy(max_attempts=1, jitter=False),
+        max_task_attempts=1,
         now=lambda: NOW,
     )
     _, phase, task = _running_phase_with_task(plane, project)
@@ -302,39 +300,6 @@ def test_an_unresolved_publication_is_reported_when_no_publisher_is_configured(
 
 
 # --- The periodic sweep -----------------------------------------------
-
-
-def test_the_periodic_sweep_promotes_due_retries(
-    plane: SqliteControlPlane,
-    engine: WorkflowExecutionEngine,
-    project: str,
-) -> None:
-    clock = [NOW]
-    reconciler = WorkflowReconciler(
-        workflows=plane.workflow,
-        engine=engine,
-        boot_id=THIS_BOOT,
-        now=lambda: clock[0],
-    )
-    _, phase, task = _running_phase_with_task(plane, project)
-    plane.workflow.claim_task(
-        task.id, attempt_id=str(uuid4()), token="t", boot_id=THIS_BOOT, now=NOW
-    )
-    plane.workflow.complete_task(
-        task.id,
-        status="waiting_retry",
-        token="t",
-        now=NOW,
-        next_attempt_at=NOW + timedelta(seconds=2),
-    )
-
-    assert reconciler.periodically().promoted_retries == 0, "not due yet"
-    assert _status(plane, phase.id, task.id) == "waiting_retry"
-    clock[0] += timedelta(seconds=10)
-    report = reconciler.periodically()
-
-    assert report.promoted_retries == 1
-    assert _status(plane, phase.id, task.id) == "ready"
 
 
 def test_the_periodic_sweep_never_interrupts_a_live_attempt(

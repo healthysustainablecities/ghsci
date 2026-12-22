@@ -54,7 +54,6 @@ TaskStatus = Literal[
     "blocked",
     "ready",
     "running",
-    "waiting_retry",
     "succeeded",
     "failed",
     "skipped",
@@ -171,9 +170,7 @@ class TaskRunRow(BaseModel):
     # required task succeeded and the output validator passed.
     required: bool
     status: TaskStatus
-    retry_policy_json: dict[str, Any] | None = None
     current_attempt_number: int = 0
-    next_attempt_at: datetime | None = None
     canonical_output_reference: str | None = None
     performance_json: TaskPerformanceMetrics | None = None
     # The latest byte count of the download this task waits on, if any.
@@ -504,14 +501,6 @@ class WorkflowRepository(Protocol):
         """
         ...
 
-    def promote_due_retries(self, *, now: datetime) -> list[str]:
-        """Move ``waiting_retry`` tasks whose backoff has elapsed to ``ready``.
-
-        Separate from :meth:`promote_ready_tasks`: a retrying task's
-        dependencies already succeeded, and what gates it is the clock.
-        """
-        ...
-
     def claim_task(
         self,
         task_run_id: str,
@@ -536,7 +525,6 @@ class WorkflowRepository(Protocol):
         now: datetime,
         canonical_output_reference: str | None = None,
         error: str | None = None,
-        next_attempt_at: datetime | None = None,
         performance_json: TaskPerformanceMetrics | None = None,
     ) -> bool:
         """Record a terminal task outcome, if ``token`` is the current attempt.

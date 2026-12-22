@@ -64,7 +64,7 @@ _PHASE_COLUMNS = (
 )
 _TASK_COLUMNS = (
     "id, phase_run_id, task_key, task_kind, node_ref, required, status, "
-    "retry_policy_json, current_attempt_number, next_attempt_at, "
+    "current_attempt_number, "
     "canonical_output_reference, started_at, completed_at, error, created_at"
 )
 _TASK_SELECT = (
@@ -96,7 +96,7 @@ _STATE_COLUMNS = (
 #: The verdicts that end a phase short of its work.
 _STOPPED_PHASE_STATUSES = frozenset({"failed", "cancelled", "unavailable"})
 #: A step that has begun and not settled, and one that has not begun.
-_BEGUN = "'running', 'waiting_retry', 'cancelling'"
+_BEGUN = "'running', 'cancelling'"
 _UNBEGUN = "'pending', 'blocked', 'ready'"
 
 
@@ -541,7 +541,7 @@ class SqliteWorkflowRepository:
         ):
             self._con.execute(
                 "UPDATE task_runs SET status = ?, completed_at = ?, "
-                "error = COALESCE(error, ?), next_attempt_at = NULL "
+                "error = COALESCE(error, ?) "
                 f"WHERE phase_run_id = ? AND status IN ({_BEGUN if begun else _UNBEGUN})",
                 (
                     "cancelled" if cancelled else settled,
@@ -645,7 +645,7 @@ class SqliteWorkflowRepository:
                 return
             self._con.executemany(
                 f"INSERT INTO task_runs ({_TASK_COLUMNS}) VALUES "
-                "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [
                     (
                         to_uuid_text(r.id),
@@ -655,9 +655,7 @@ class SqliteWorkflowRepository:
                         r.node_ref,
                         to_bool_int(r.required),
                         r.status,
-                        to_json_text(r.retry_policy_json),
                         r.current_attempt_number,
-                        to_timestamp_text(r.next_attempt_at),
                         r.canonical_output_reference,
                         to_timestamp_text(r.started_at),
                         to_timestamp_text(r.completed_at),
@@ -727,31 +725,6 @@ class SqliteWorkflowRepository:
                 )
             return ids
 
-    def promote_due_retries(self, *, now: datetime) -> list[str]:
-        """Move ``waiting_retry`` tasks whose backoff has elapsed to ``ready``.
-
-        Separate from :meth:`promote_ready_tasks`, which is about dependencies:
-        a retrying task's dependencies already succeeded, and what gates it is
-        the clock. Comparing ``next_attempt_at`` as TEXT is sound because the
-        encoding is fixed-width UTC, so lexical order is chronological order.
-        """
-
-        with atomic(self._con):
-            rows = fetch_all(
-                self._con,
-                "SELECT id FROM task_runs WHERE status = 'waiting_retry' "
-                "AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?",
-                (to_timestamp_text(now),),
-            )
-            ids = [r["id"] for r in rows]
-            if ids:
-                self._con.executemany(
-                    "UPDATE task_runs SET status = 'ready', next_attempt_at = NULL "
-                    "WHERE id = ? AND status = 'waiting_retry'",
-                    [(i,) for i in ids],
-                )
-            return ids
-
     def claim_task(
         self,
         task_run_id: str,
@@ -805,7 +778,6 @@ class SqliteWorkflowRepository:
         now: datetime,
         canonical_output_reference: str | None = None,
         error: str | None = None,
-        next_attempt_at: datetime | None = None,
         performance_json: TaskPerformanceMetrics | None = None,
     ) -> bool:
         attempt_status: AttemptStatus = (
@@ -842,14 +814,13 @@ class SqliteWorkflowRepository:
             execute(
                 self._con,
                 "UPDATE task_runs SET status = ?, completed_at = ?, error = ?, "
-                "canonical_output_reference = COALESCE(?, canonical_output_reference), "
-                "next_attempt_at = ? WHERE id = ?",
+                "canonical_output_reference = COALESCE(?, canonical_output_reference) "
+                "WHERE id = ?",
                 (
                     status,
-                    to_timestamp_text(now) if status != "waiting_retry" else None,
+                    to_timestamp_text(now),
                     error,
                     canonical_output_reference,
-                    to_timestamp_text(next_attempt_at),
                     to_uuid_text(task_run_id),
                 ),
             )
@@ -930,9 +901,8 @@ class SqliteWorkflowRepository:
         return (
             execute(
                 self._con,
-                "UPDATE task_runs SET status = ?, error = ?, completed_at = ?, "
-                "next_attempt_at = NULL WHERE id = ? "
-                "AND status IN ('running', 'waiting_retry')",
+                "UPDATE task_runs SET status = ?, error = ?, completed_at = ? "
+                "WHERE id = ? AND status = 'running'",
                 (
                     status,
                     error,
@@ -1274,9 +1244,7 @@ def _to_task(row: Any) -> TaskRunRow:
         node_ref=row["node_ref"],
         required=require_bool(row["required"], column="required"),
         status=row["status"],
-        retry_policy_json=from_json_text(row["retry_policy_json"]),
         current_attempt_number=int(row["current_attempt_number"]),
-        next_attempt_at=from_timestamp_text(row["next_attempt_at"]),
         canonical_output_reference=row["canonical_output_reference"],
         performance_json=from_json_text(row["performance_json"]),
         download=(

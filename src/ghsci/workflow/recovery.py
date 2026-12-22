@@ -34,7 +34,6 @@ from ghsci.storage.interfaces.workflow import (
 )
 from ghsci.workflow.engine import WorkflowExecutionEngine
 from ghsci.workflow.publication import PhasePublisher
-from ghsci.workflow.retry import DEFAULT_POLICY, RetryPolicy
 
 _log = logging.getLogger("ghsci.workflow.recovery")
 
@@ -46,6 +45,9 @@ _log = logging.getLogger("ghsci.workflow.recovery")
 # and ran it twice.
 STRANDED_READY_GRACE = timedelta(seconds=60)
 
+# How often a task may be started again after its process died.
+MAX_TASK_ATTEMPTS = 3
+
 
 @dataclass
 class ReconciliationReport:
@@ -56,7 +58,6 @@ class ReconciliationReport:
     failed_tasks: int = 0
     abandoned_phases: int = 0
     relaunched_phases: int = 0
-    promoted_retries: int = 0
     resolved_publications: int = 0
     resumed_workflows: int = 0
     notes: list[str] = field(default_factory=list)
@@ -70,7 +71,6 @@ class ReconciliationReport:
                 self.failed_tasks,
                 self.abandoned_phases,
                 self.relaunched_phases,
-                self.promoted_retries,
                 self.resolved_publications,
                 self.resumed_workflows,
             )
@@ -87,7 +87,7 @@ class WorkflowReconciler:
         engine: WorkflowExecutionEngine,
         publisher: PhasePublisher | None = None,
         boot_id: str,
-        policy: RetryPolicy = DEFAULT_POLICY,
+        max_task_attempts: int = MAX_TASK_ATTEMPTS,
         is_project_busy: Callable[[str], bool] = lambda _project_id: False,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
@@ -95,7 +95,7 @@ class WorkflowReconciler:
         self._engine = engine
         self._publisher = publisher
         self._boot_id = boot_id
-        self._policy = policy
+        self._max_task_attempts = max_task_attempts
         # Whether some other process owns a project's database. Injected because
         # this module knows about the control plane, not about files or DuckDB.
         # Defaults to "never busy", which is the pre-lease behaviour and keeps
@@ -136,15 +136,13 @@ class WorkflowReconciler:
         """The safety net for anything a signal failed to deliver.
 
         Deliberately narrow. The only thing this process can know without a
-        heartbeat is that a retry's backoff has elapsed — an in-process
-        indicator attempt that is genuinely running looks exactly like one that
-        was abandoned, and interrupting it would kill live work.
+        heartbeat is what the control plane says of publications and of phases
+        no one was handed — an in-process indicator attempt that is genuinely
+        running looks exactly like one that was abandoned, and interrupting it
+        would kill live work.
         """
 
         report = ReconciliationReport()
-        report.promoted_retries = len(
-            self._workflows.promote_due_retries(now=self._now())
-        )
         self._resolve_publications(report)
         self._relaunch_abandoned_ready(report)
         report.resumed_workflows = self._engine.resume_all()
@@ -155,9 +153,8 @@ class WorkflowReconciler:
     def _settle_interrupted_attempts(self, report: ReconciliationReport) -> None:
         """Mark attempts from earlier boots interrupted, then settle their tasks.
 
-        An interrupted attempt is the recoverable-worker-crash case, which the
-        retry policy treats as transient: the work did not fail, the process
-        carrying it died. So the task is requeued while attempts remain rather
+        An interrupted attempt is the recoverable-worker-crash case: the work did
+        not fail, the process carrying it died. So the task is requeued while attempts remain rather
         than being failed outright — the old sweep failed it unconditionally,
         which is what made a restart destroy in-flight work.
         """
@@ -170,7 +167,7 @@ class WorkflowReconciler:
         for task_id in task_ids:
             attempt = self._workflows.get_current_attempt(task_id)
             attempt_number = attempt.attempt_number if attempt else 1
-            requeue = attempt_number < self._policy.max_attempts
+            requeue = attempt_number < self._max_task_attempts
             moved = self._workflows.resolve_interrupted_task(
                 task_id,
                 requeue=requeue,

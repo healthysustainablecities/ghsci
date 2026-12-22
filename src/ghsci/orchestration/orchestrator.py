@@ -197,9 +197,6 @@ class Orchestrator:
         self._resumed_task_ids: set[TaskId] = set()
         """Task ids of ``_completed_task_keys``, resolved once the plan exists.
         The single filter every terminal write path checks."""
-        self._failure_envelopes: list[FailureEnvelope] = []
-        """Envelopes recorded this run. Persisted as incidents once the incident
-        ports land; already load-bearing for the ``_complete`` invariant."""
         self._global = global_backend
         self._project = project_backend
         self._project_id = project_id
@@ -1661,7 +1658,6 @@ class Orchestrator:
                 context={"task_id": str(tid)},
             )
         if failure is not None:
-            self._failure_envelopes.append(failure)
             # ONE transaction for the incident and the terminal state. Composing
             # them here as two calls would let a crash in between leave a failed
             # task nobody can explain, or an incident whose run still looks in
