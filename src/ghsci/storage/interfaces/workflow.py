@@ -19,7 +19,7 @@ runs a worker-reader thread, a dispatch thread and request threads at once.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, NamedTuple, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -266,6 +266,15 @@ class ActorActivity(BaseModel):
     last_run_at: datetime | None = None
 
 
+class CreatedWorkflow(NamedTuple):
+    """A workflow and its phase plan, as stored."""
+
+    workflow: WorkflowRunRow
+    phases: list[PhaseRunRow]
+    created: bool
+    """``False`` for an idempotent replay: both were already there."""
+
+
 class WorkflowRepository(Protocol):
     """Workflow, phase, task and attempt lifecycle on the control plane."""
 
@@ -284,7 +293,7 @@ class WorkflowRepository(Protocol):
 
     def create_workflow_with_phases(
         self, row: WorkflowRunRow, phases: list[PhaseRunRow]
-    ) -> tuple[WorkflowRunRow, list[PhaseRunRow]]:
+    ) -> CreatedWorkflow:
         """Persist a workflow and its complete phase plan atomically.
 
         An idempotent replay returns the already-stored workflow and its stored
@@ -675,6 +684,7 @@ __all__ = [
     "TERMINAL_WORKFLOW_STATUSES",
     "ActiveWorkflowExistsError",
     "AttemptStatus",
+    "CreatedWorkflow",
     "DuplicateIdempotencyKeyError",
     "Freshness",
     "PhaseOutputRepository",
