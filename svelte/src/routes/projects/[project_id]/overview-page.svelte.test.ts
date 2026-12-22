@@ -299,7 +299,10 @@ function wirePublished(overall: string, options: Published = {}) {
 				pipeline_running: false,
 				compute_running: false,
 				data_state: 'current',
-				layers: [{ type_slug: 'region' }, { type_slug: 'heat_lst', raster_url: '/lst.json' }]
+				layers: [
+					{ type_slug: 'region' },
+					{ id: 'heat_lst', type_slug: 'landsat_hot_season', raster_url: '/lst.json' }
+				]
 			});
 		if (path === '/api/v1/projects/{project_id}/indicators') {
 			const computed = listed();

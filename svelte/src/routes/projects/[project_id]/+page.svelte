@@ -383,7 +383,7 @@
 	$effect(() => {
 		if (!unsettled && manifest.data)
 			layerRasters = new Map(
-				manifest.data.layers.map((layer) => [layer.type_slug, layer.raster_url ?? null])
+				manifest.data.layers.map((layer) => [layer.id, layer.raster_url ?? null])
 			);
 	});
 	/** The raster of the measure on the map, only ever of the figures' own generation. */
