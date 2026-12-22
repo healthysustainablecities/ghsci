@@ -48,6 +48,7 @@ Key = Literal[
     "pt_any",
     "pt_gtfs_freq_20",
     "public_open_space_any",
+    "public_open_space_large",
     "large_public_green_space",
 ]
 _KEYS: tuple[Key, ...] = (
@@ -56,6 +57,7 @@ _KEYS: tuple[Key, ...] = (
     "pt_any",
     "pt_gtfs_freq_20",
     "public_open_space_any",
+    "public_open_space_large",
     "large_public_green_space",
 )
 _STOPS = tuple(distance_slug(source) for source in ("pt_osm_any", "pt_gtfs_any"))

@@ -53,6 +53,7 @@ DISTANCES: dict[str, list[float]] = {
     "pt_gtfs_any": [400.0, 50.0, 100.0],
     "pt_gtfs_freq_20": [NAN, 700.0, 100.0],
     "public_open_space_any": [100.0, 100.0, 100.0],
+    "public_open_space_large": [650.0, 100.0, 100.0],
     "large_public_green_space": [900.0, 100.0, 100.0],
 }
 HORIZONS = {"pt_gtfs_any": 3000.0, "pt_gtfs_freq_20": 1500.0}
@@ -256,6 +257,7 @@ def test_lookup_returns_distances_of_nearest_point(make_city: Any) -> None:
         "pt_any": 200.0,  # nearer of OSM (200) and GTFS (400)
         "pt_gtfs_freq_20": None,  # beyond the horizon: null, never NaN
         "public_open_space_any": 100.0,
+        "public_open_space_large": 650.0,
         "large_public_green_space": 900.0,
     }
     # As each destination's access view says it: the farther of the two stop searches.
