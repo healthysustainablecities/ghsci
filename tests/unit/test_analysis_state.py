@@ -23,6 +23,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from ghsci.api.analysis_state import AnalysisStateService
+from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.workflow import (
     PhaseOutputRow,
@@ -264,6 +265,32 @@ def test_results_are_missing_when_the_stored_sets_were_deleted(plane: Any) -> No
     assert state.overall_status == "missing"
 
 
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [(RuntimeError("disk"), "current"), (NotFoundError("no database"), "missing")],
+)
+def test_a_failed_read_is_unknown_not_missing(
+    plane: Any, error: Exception, expected: str
+) -> None:
+    """A read that broke did not learn that there are no results, so it repeats what
+    the indicator phase knows; a database that is not there does hold none."""
+    service = _service(plane, stored_results={"walkability"})
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
+
+    def fail(project_id: ProjectId) -> Any:
+        raise error
+
+    service._backend.open_project_backend = fail  # type: ignore[method-assign] # noqa: SLF001
+
+    state = service.get_state(PROJECT_ID)
+
+    assert (state.map_layers.status, state.indicators.status) == ("current",) * 2
+    assert state.results.status == expected
+
+
 def test_results_are_missing_when_nothing_was_ever_computed(plane: Any) -> None:
     service = _service(plane, stored_results=set())
 
@@ -493,22 +520,6 @@ def test_an_invalid_draft_reports_incomplete_everywhere(plane: Any) -> None:
     assert state.overall_status == "incomplete"
     assert state.map_layers.status == "incomplete"
     assert state.results.status == "incomplete"
-
-
-def test_the_read_model_survives_an_unavailable_project_database(plane: Any) -> None:
-    """A read model powering a GET must never raise. A locked/absent project DB
-    degrades the results verdict, nothing else."""
-    service = _service(plane, stored_results=None)
-    desired = _desired(service)
-    workflow = _workflow(plane)
-    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
-    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
-
-    state = service.get_state(PROJECT_ID)
-
-    assert state.map_layers.status == "current"
-    assert state.indicators.status == "current"
-    assert state.results.status == "missing"
 
 
 def _analysed(plane: Any, service: AnalysisStateService) -> tuple[Any, Any]:

@@ -70,7 +70,11 @@ from ghsci.spatial.layer_registry import (
     LayerStyle,
 )
 from ghsci.spatial.pmtiles import REVISION_RE, archive_name, published_archives
-from ghsci.storage.errors import NotFoundError, TileReadTimeout
+from ghsci.storage.errors import (
+    NotFoundError,
+    PreconditionFailedError,
+    TileReadTimeout,
+)
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import GlobalBackend
 
@@ -400,6 +404,9 @@ async def get_layer_geojson(
         return rows, choropleth_values(project_backend, style, scenario)
 
     rows, values = await get_db_gate(request).run(_read, label="layers:geojson")
+    if requested is not None and scenario_id is None:
+        ensure_project_readable(request, project_id)
+        await _require_current_generation(request, project_id, requested)
     attribute = style.choropleth_attribute
     payload = feature_collection(
         rows,
@@ -593,7 +600,12 @@ async def _require_current_generation(
     one-year immutable URL — and mint a cache entry under a version the server
     never issued. ``410`` when the project really did build that generation (the
     client re-reads the layers manifest and retries against the live one),
-    ``404`` when the version names no build of this project.
+    ``404`` when the version names no build of this project. ``409`` when a later
+    data preparation stopped part-way: the version is still the published one, but
+    the tables no longer hold its rows.
+
+    A caller asks again once it has read: a run may have started, ended or stopped
+    while it did.
     """
     plane = get_control_plane(request)
     pid = ProjectId(project_id)
@@ -601,6 +613,13 @@ async def _require_current_generation(
     def _check() -> None:
         current = resolve_current_map_generation(plane, pid)
         if current == requested:
+            state = plane.phase_output.get_current(str(pid), "", "data_preparation")
+            if state is not None and state.invalidation_reason == "partial_apply":
+                raise PreconditionFailedError(
+                    "the last data preparation stopped before it finished, so this "
+                    "layer's data is incomplete: run the analysis again",
+                    context={"project_id": str(project_id)},
+                )
             return
         if generation_was_built(plane, pid, requested):
             raise SupersededGenerationError(
@@ -703,16 +722,18 @@ async def get_layer_tile(
         except TileReadTimeout as exc:
             raise TileUnavailableError(str(exc)) from exc
 
-    if cache_key is None:
+    if cache_key is None or requested is None:
         tile, db_ms = await _read_gated()
         return _tile_response(tile, versioned=False, timing=f"db;dur={db_ms:.1f}")
 
     db_ms = 0.0
 
     async def _produce() -> bytes:
-        # A timeout raises, so it is never cached.
+        # A timeout or a refusal raises, so neither is ever cached.
         nonlocal db_ms
         tile, db_ms = await _read_gated()
+        ensure_project_readable(request, project_id)
+        await _require_current_generation(request, project_id, requested)
         return tile or b""
 
     tile, was_hit = await cached_or_produced(request, cache_key, _produce)

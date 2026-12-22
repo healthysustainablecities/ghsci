@@ -349,6 +349,92 @@ def test_dynamic_tile_version_must_be_the_current_generation(tmp_path: Path) -> 
         assert len(cache.store) == 1
 
 
+_LIVE_READS = {
+    "geojson": ("layers/region/geojson", "list_current_features_geojson"),
+    "tile": ("tiles/region/0/0/0.mvt", "read_layer_tile"),
+}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("read", _LIVE_READS)
+def test_live_layers_are_refused_after_a_stopped_data_preparation(
+    tmp_path: Path, read: str
+) -> None:
+    """A stopped data preparation left its rows under the version it did not
+    replace: a live read of them is not that version. What was made before it,
+    a cached tile, still is."""
+    with duckdb_backend(tmp_path) as backend:
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
+        app.state.map_tile_cache = _RecordingCache()
+        plane = app.state.control_plane
+        pid = ProjectId(uuid4())
+        seed_project(plane.project_config, pid, _config())
+        _seed_features(backend, pid)
+        client = TestClient(app)
+        superseded = _build_generation(backend, plane, pid)
+        current = _build_generation(backend, plane, pid)
+        path, _ = _LIVE_READS[read]
+        url = f"/api/v1/projects/{pid}/{path}"
+        assert client.get(url, params={"v": current.version}).status_code == 200
+
+        assert plane.phase_output.invalidate_current(
+            str(pid),
+            "",
+            "data_preparation",
+            now=datetime.now(UTC),
+            reason="partial_apply",
+        )
+
+        again = client.get(url, params={"v": current.version})
+        assert client.get(url, params={"v": superseded.version}).status_code == 410
+        if read == "tile":
+            assert again.headers["server-timing"] == 'cache;desc="hit"'
+            app.state.map_tile_cache = _RecordingCache()
+            again = client.get(url, params={"v": current.version})
+        assert again.status_code == 409, again.text
+        assert again.json()["code"] == "precondition_failed"
+        assert "immutable" not in again.headers.get("cache-control", "")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("read", _LIVE_READS)
+def test_a_layer_replaced_during_the_read_is_not_served_as_immutable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read: str
+) -> None:
+    """The version was current when the read began and is not when it ends: its rows
+    may be either's, so they are neither marked immutable nor cached."""
+    with duckdb_backend(tmp_path) as backend:
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
+        cache = _RecordingCache()
+        app.state.map_tile_cache = cache
+        plane = app.state.control_plane
+        pid = ProjectId(uuid4())
+        seed_project(plane.project_config, pid, _config())
+        _seed_features(backend, pid)
+        generation = _build_generation(backend, plane, pid)
+        path, method = _LIVE_READS[read]
+        features = backend.open_project_backend(pid).feature
+        original = getattr(features, method)
+
+        def replaced_meanwhile(**kwargs: Any) -> Any:
+            rows = original(**kwargs)
+            _build_generation(backend, plane, pid)
+            return rows
+
+        monkeypatch.setattr(features, method, replaced_meanwhile)
+        response = TestClient(app).get(
+            f"/api/v1/projects/{pid}/{path}", params={"v": generation.version}
+        )
+
+        assert response.status_code == 410, response.text
+        assert "immutable" not in response.headers.get("cache-control", "")
+        assert cache.store == {}
+
+
 @pytest.mark.integration
 def test_a_tile_read_timeout_is_a_retryable_503_that_is_never_cached(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
