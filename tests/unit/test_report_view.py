@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from ghsci.i18n import Catalogue
+from ghsci.i18n import SHIPPED, Catalogue
 from ghsci.reports import figures as F
 from ghsci.reports.context import (
     ReportAreas,
@@ -59,6 +59,81 @@ def test_english_texts_are_legacys() -> None:
     assert texts["citations"].endswith(
         "Global Observatory of Healthy and Sustainable Cities 2026"
     )
+
+
+def _with_settings(distance: int, density: int) -> Any:
+    context = las_palmas_context()
+    stats = context.stats.model_copy(
+        update={
+            "public_transport_distances_m": [500, distance],
+            "large_open_space_distances_m": [distance],
+            "green_space_distances_m": [distance],
+            "population_density_threshold": float(density),
+            "population_density_threshold_published": False,
+        }
+    )
+    bars = [
+        b.model_copy(update={"distances_m": [distance]}) for b in context.access_profile
+    ]
+    return context.model_copy(update={"stats": stats, "access_profile": bars})
+
+
+def test_the_texts_name_the_distance_and_threshold_of_the_results() -> None:
+    texts = build_view(las_palmas_context(), "en")["texts"]
+    assert "live within 500m of public transport" in texts["pct_access_500m_pt_label"]
+    assert texts["access_profile_text"].endswith("within 500 metres (m)")
+
+    view = build_view(_with_settings(800, 4000), "en")
+    texts = view["texts"]
+    assert "within 500–800m of public transport" in texts["pct_access_500m_pt_label"]
+    assert (
+        "within 800m of public open space"
+        in texts["pct_access_500m_public_open_space_large_score_label"]
+    )
+    assert "within 800m of" in texts["green_space_accessibility_label"]
+    assert texts["access_profile_text"].endswith("within 800 metres (m)")
+    # not the published threshold: no claim about the probability of walking
+    assert texts["Mean 1000 m neighbourhood population per km²"].endswith(
+        "live in neighbourhoods with at least 4,000 people per km²"
+    )
+    assert (
+        "80% probability"
+        in texts["Mean 1000 m neighbourhood street intersections per km²"]
+    )
+    profile = view["figures"]["access_profile"]
+    assert "within\n800m" in profile["texts"][-1]["body"].replace(" ", "\n")
+    # the 25 cities were measured at 500 m, whatever this project's walk
+    assert profile["legend"]["body"].endswith("(500 m)")
+
+
+def test_bars_at_different_distances_each_name_their_own() -> None:
+    context = las_palmas_context()
+    bars = list(context.access_profile)
+    bars[0] = bars[0].model_copy(update={"distances_m": [800]})
+    profile = build_view(context.model_copy(update={"access_profile": bars}), "en")[
+        "figures"
+    ]["access_profile"]
+    assert "800 m" in profile["texts"][0]["body"]
+    assert "500 m" in profile["texts"][1]["body"]
+    assert "500–800m" in profile["texts"][-1]["body"]
+
+
+@pytest.mark.parametrize("tag", SHIPPED)
+def test_every_language_names_the_results_distance(tag: str) -> None:
+    texts = build_view(_with_settings(850, 4000), tag)["texts"]
+    distance = Catalogue(tag).number(850)
+    for name in (
+        "pct_access_500m_pt_label",
+        "pct_access_500m_public_open_space_large_score_label",
+        "green_space_accessibility_label",
+        "access_profile_text",
+    ):
+        assert distance in texts[name], name
+    assert (
+        Catalogue(tag).number(4000)
+        in texts["Mean 1000 m neighbourhood population per km²"]
+    )
+    assert "{" not in " ".join(texts.values())
 
 
 def test_spanish_numbers_use_spanish_format() -> None:

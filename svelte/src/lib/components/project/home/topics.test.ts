@@ -194,6 +194,12 @@ test('a sentence that states a setting goes when the project sets it otherwise',
 	expect(
 		panel('walkability', overrides('sp_local_nh_avg_pop_density', { density_buffer_m: 800 }))
 	).not.toMatch(/1 km/);
+	const density = panel(
+		'walkability',
+		overrides('local_nh_population_density_meets_threshold', { threshold: 4000 })
+	);
+	expect(density).not.toMatch(/5,700/);
+	expect(density).toMatch(/100\+ intersections/);
 	for (const aggregation of [
 		{ method: 'metric_regular', grid_size_m: 250 },
 		{ method: 'canonical', active_grid_name: 'g1_mollweide_1000m' },

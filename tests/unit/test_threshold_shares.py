@@ -10,14 +10,21 @@ query but keeps its population in the denominator. ghsci flags each cell 100 or
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 import pytest
 
 from ghsci.indicators.builtins._kernels import threshold_flag
+from ghsci.indicators.builtins._params import (
+    IntersectionDensityThresholdParams,
+    PopulationDensityThresholdParams,
+)
 from ghsci.indicators.builtins.composites import (
     local_nh_intersection_density_meets_threshold,
     local_nh_population_density_meets_threshold,
+    published_thresholds,
 )
+from ghsci.indicators.builtins.walkability_benchmark import load_25city_reference
 
 pytestmark = pytest.mark.unit
 
@@ -36,15 +43,47 @@ def test_flag_follows_the_relationship_and_flags_nan_zero() -> None:
     assert strict.values[1] == 0.0
 
 
-def test_flags_use_the_25city_thresholds() -> None:
+def test_flags_use_the_25city_thresholds_by_default() -> None:
     density = local_nh_population_density_meets_threshold(
-        None, {"value": {"x": 5700.0, "y": 5699.0}}, None
+        None,
+        {"value": {"x": 5700.0, "y": 5699.0}},
+        PopulationDensityThresholdParams(),
     )
     assert density.values == [100.0, 0.0]
     intersections = local_nh_intersection_density_meets_threshold(
-        None, {"value": {"x": 100.0, "y": 99.99}}, None
+        None,
+        {"value": {"x": 100.0, "y": 99.99}},
+        IntersectionDensityThresholdParams(),
     )
     assert intersections.values == [100.0, 0.0]
+    reference = load_25city_reference().thresholds
+    assert published_thresholds({}) == {
+        "local_nh_population_density": PopulationDensityThresholdParams().threshold,
+        "local_nh_intersection_density": IntersectionDensityThresholdParams().threshold,
+    }
+    assert {s: t.criteria for s, t in reference.items()} == published_thresholds({})
+
+
+def test_a_project_sets_its_own_threshold() -> None:
+    flags = local_nh_population_density_meets_threshold(
+        None,
+        {"value": {"x": 4000.0, "y": 3999.0}},
+        PopulationDensityThresholdParams(threshold=4000),
+    )
+    assert flags.values == [100.0, 0.0]
+    sets = {
+        "local_nh_population_density_meets_threshold": SimpleNamespace(
+            parameters_json={"threshold": 4000}
+        ),
+        # computed before the parameter existed: the published threshold
+        "local_nh_intersection_density_meets_threshold": SimpleNamespace(
+            parameters_json={}
+        ),
+    }
+    assert published_thresholds(sets) == {
+        "local_nh_population_density": 4000.0,
+        "local_nh_intersection_density": 100.0,
+    }
 
 
 def test_weighted_flag_mean_is_legacys_share() -> None:

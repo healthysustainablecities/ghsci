@@ -21,8 +21,9 @@ and combines them via the kernel pattern that matches its formula:
   (legacy's ``z_<column>``), generated from the same ``_Z_COMPONENTS`` table.
 - 3.5 ``local_nh_{population,intersection}_density_meets_threshold`` — grid
   cell: 100 where the neighbourhood density meets the 25-city walking
-  threshold (5,700 people / 100 intersections per km²), else 0; their regional
-  population-weighted means (in ``_rollups``) are legacy's report shares.
+  threshold (5,700 people / 100 intersections per km² unless the project sets
+  another), else 0; their regional population-weighted means (in ``_rollups``)
+  are legacy's report shares.
 - 3.6 ``all_cities_walkability_{above,below}_median`` — grid cell: 100 where
   ``all_cities_walkability`` is strictly above (below) the 25-city median, else 0;
   their regional means are legacy's ``walkability_{above,below}_median_pct``.
@@ -30,7 +31,10 @@ and combines them via the kernel pattern that matches its formula:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Literal, NamedTuple, cast
+
+from pydantic import BaseModel
 
 from ghsci.indicators._metric_labels import MetricLabel, Topic
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
@@ -44,6 +48,8 @@ from ghsci.indicators.builtins._kernels import (
 )
 from ghsci.indicators.builtins._params import (
     DailyLivingParams,
+    IntersectionDensityThresholdParams,
+    PopulationDensityThresholdParams,
     WalkabilityParams,
 )
 from ghsci.indicators.builtins.destinations import score_slug
@@ -425,18 +431,24 @@ class ReferenceFlag(NamedTuple):
     slug: str
     base_slug: str
     reference: Literal["threshold", "median"]
-    """``threshold``: the base's walking threshold (relationship and criteria, Cerin
-    et al. 2022); ``median``: the 25-city median walkability, with ``relationship``."""
+    """``threshold``: the project's walking threshold (``parameters``, by default the
+    reference's, Cerin et al. 2022); ``median``: the 25-city median walkability, with
+    ``relationship``."""
     relationship: str | None
     name: str
     description: str
     publication: MetricLabel
     share_slug: str
     share_name: str
+    parameters: type[BaseModel] | None = None
 
 
 def _threshold_flag(
-    base_slug: str, what: str, share: str, copy: MetricLabel
+    base_slug: str,
+    what: str,
+    share: str,
+    copy: MetricLabel,
+    parameters: type[BaseModel],
 ) -> ReferenceFlag:
     return ReferenceFlag(
         slug=f"{base_slug}_meets_threshold",
@@ -445,15 +457,16 @@ def _threshold_flag(
         relationship=None,
         name=f"Grid-cell {what} meets the walking threshold",
         description=(
-            f"100 where the cell's {base_slug} meets legacy GHSCI's threshold "
-            "for an 80% probability of any walking for transport (Cerin et al. "
-            "2022; criteria in the bundled 25-city reference), else 0. A cell "
+            f"100 where the cell's {base_slug} is at least the threshold, else 0. "
+            "The default is legacy GHSCI's, for an 80% probability of any walking "
+            "for transport (Cerin et al. 2022); a project can set another. A cell "
             "with no value scores 0. The population-weighted regional mean is "
             "the share of people living in such neighbourhoods."
         ),
         publication=copy,
         share_slug=f"pop_pct_{base_slug.removeprefix('local_')}_meets_threshold",
         share_name=f"Population share in neighbourhoods meeting the {share} threshold",
+        parameters=parameters,
     )
 
 
@@ -493,10 +506,11 @@ REFERENCE_FLAGS: tuple[ReferenceFlag, ...] = (
         "density",
         MetricLabel(
             label="Dense enough for walking",
-            summary="At least 5,700 people per km² nearby: dense enough to support walking for transport.",
+            summary="Enough people nearby to walk for transport: 5,700 per km², unless the project sets another.",
             unit_label="% of people",
             grid_unit_label="meets the threshold (100) or not (0)",
         ),
+        PopulationDensityThresholdParams,
     ),
     _threshold_flag(
         "local_nh_intersection_density",
@@ -504,10 +518,11 @@ REFERENCE_FLAGS: tuple[ReferenceFlag, ...] = (
         "connectivity",
         MetricLabel(
             label="Connected enough for walking",
-            summary="At least 100 street intersections per km² nearby: enough to support walking for transport.",
+            summary="Enough intersections nearby to walk for transport: 100 per km², unless the project sets another.",
             unit_label="% of people",
             grid_unit_label="meets the threshold (100) or not (0)",
         ),
+        IntersectionDensityThresholdParams,
     ),
     _median_flag("above", ">", "greater", "higher"),
     _median_flag("below", "<", "less", "lower"),
@@ -516,14 +531,14 @@ REFERENCE_FLAGS: tuple[ReferenceFlag, ...] = (
 
 def _build_reference_flag(flag: ReferenceFlag) -> tuple[dict[str, Any], KernelBody]:
     def body(
-        _ctx: IndicatorContext, inputs: dict[str, Any], _params: Any
+        _ctx: IndicatorContext, inputs: dict[str, Any], params: Any
     ) -> IndicatorResultBatch:
         # Read at kernel time, so the flag follows the bundled reference file (a
         # scientific resource: its bytes are part of the flag's identity).
         reference = load_25city_reference()
         if flag.reference == "threshold":
-            threshold = reference.thresholds[flag.base_slug]
-            relationship, criteria = threshold.relationship, threshold.criteria
+            relationship = reference.thresholds[flag.base_slug].relationship
+            criteria = float(params.threshold)
         else:
             relationship = cast(str, flag.relationship)
             criteria = reference.walkability_median
@@ -537,6 +552,7 @@ def _build_reference_flag(flag: ReferenceFlag) -> tuple[dict[str, Any], KernelBo
         # with the 25 cities, hidden like ``all_cities_walkability``.
         default_display="hidden" if flag.reference == "median" else "shown",
         scientific_resources=_REFERENCE_RESOURCE,
+        parameters=flag.parameters,
         slug=flag.slug,
         name=flag.name,
         description=flag.description,
@@ -562,10 +578,27 @@ _REGISTERED_REFERENCE_FLAGS = register_from_table(
 )
 
 
+def published_thresholds(sets: Mapping[str, Any]) -> dict[str, float]:
+    """Per density with a walking threshold, the one its published share in ``sets``
+    (current result sets by slug) was computed with; the reference's where a result
+    is missing or older than the parameter."""
+    reference = load_25city_reference().thresholds
+    return {
+        flag.base_slug: float(
+            (sets[flag.slug].parameters_json if flag.slug in sets else {}).get(
+                "threshold", reference[flag.base_slug].criteria
+            )
+        )
+        for flag in REFERENCE_FLAGS
+        if flag.reference == "threshold"
+    }
+
+
 __all__ = [
     "REFERENCE_FLAGS",
     "ReferenceFlag",
     "all_cities_walkability",
+    "published_thresholds",
     "sp_access_pt_any_score",
     "sp_daily_living_score",
     "sp_walkability_index",

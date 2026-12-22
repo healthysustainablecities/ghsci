@@ -128,6 +128,11 @@ function walkBands(): string[] {
 const override = (config: ProjectDraftConfig, slug: string, param: string) =>
 	config.indicators?.overrides?.[slug]?.[param];
 
+/** The density counts from the published walking threshold (5,700 residents or 100
+ *  intersections per km²), not one the project set. */
+const publishedThreshold = (config: ProjectDraftConfig, density: 'population' | 'intersection') =>
+	override(config, `local_nh_${density}_density_meets_threshold`, 'threshold') === undefined;
+
 function hundredMetreGrid({ aggregation: grid }: ProjectDraftConfig): boolean {
 	switch (grid?.method) {
 		case 'metric_regular':
@@ -213,9 +218,14 @@ export const TOPICS: readonly Topic[] = [
 				has(DENSITY) &&
 					Number(override(config, 'sp_local_nh_avg_pop_density', 'density_buffer_m') ?? 1000) ===
 						1000 &&
+					publishedThreshold(config, 'population') &&
 					m.topic_measured_density(),
-				has(CONNECTIVITY) && m.topic_measured_connectivity(),
-				has(DENSITY, CONNECTIVITY) && m.topic_measured_benchmarks()
+				has(CONNECTIVITY) &&
+					publishedThreshold(config, 'intersection') &&
+					m.topic_measured_connectivity(),
+				((has(DENSITY) && publishedThreshold(config, 'population')) ||
+					(has(CONNECTIVITY) && publishedThreshold(config, 'intersection'))) &&
+					m.topic_measured_benchmarks()
 			],
 			[hundredMetreGrid(config) && m.topic_measured_shares()],
 			[m.topic_sources_walkability()]
