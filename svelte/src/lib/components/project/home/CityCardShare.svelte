@@ -10,7 +10,16 @@
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
 
-	let { projectId, name }: { projectId: string; name: string } = $props();
+	let {
+		projectId,
+		name,
+		short = false
+	}: {
+		projectId: string;
+		name: string;
+		/** One word on the button, where room is short. */
+		short?: boolean;
+	} = $props();
 
 	let open = $state(false);
 	const href = (format: 'png' | 'pdf') =>
@@ -33,9 +42,14 @@
 	}
 </script>
 
-<Button variant="outline" size="sm" onclick={() => (open = true)}>
+<Button
+	variant="outline"
+	size="sm"
+	aria-label={short ? m.card_share() : undefined}
+	onclick={() => (open = true)}
+>
 	<Share2 />
-	{m.card_share()}
+	{short ? m.card_share_short() : m.card_share()}
 </Button>
 
 <AlertDialog.Root bind:open>

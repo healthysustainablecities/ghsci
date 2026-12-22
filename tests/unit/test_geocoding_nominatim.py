@@ -718,9 +718,22 @@ def test_locate_address_is_one_attempt_and_sheds_when_busy(
 
     geocoder = _geocoder()
     geocoder._request_lock.acquire()
-    monkeypatch.setattr("ghsci.geocoding.nominatim._SEARCH_LOCK_TIMEOUT_S", 0.01)
+    monkeypatch.setattr("ghsci.geocoding.nominatim._ADDRESS_LOCK_TIMEOUT_S", 0.01)
     with pytest.raises(GeocodingUnavailable):
         geocoder.locate_address(_ADDRESS, viewbox=(0, 0, 1, 1))
+
+
+@pytest.mark.unit
+def test_locate_address_waits_its_turn_longer_than_a_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """People asking in the same second are all answered, at one request a second."""
+    _capture_get(monkeypatch, [_FakeResponse(content=_HIT)])
+    monkeypatch.setattr("ghsci.geocoding.nominatim._SEARCH_LOCK_TIMEOUT_S", 0.01)
+    geocoder = _geocoder()
+    geocoder._request_lock.acquire()
+    threading.Timer(0.1, geocoder._request_lock.release).start()
+    assert geocoder.locate_address(_ADDRESS, viewbox=(0, 0, 1, 1)) is not None
 
 
 @pytest.mark.unit

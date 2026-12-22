@@ -11,7 +11,14 @@
 	import { getLocale } from '#lib/paraglide/runtime.js';
 	import { languageName } from '#lib/utils.js';
 
-	let { reports }: { reports: WorkspaceReports } = $props();
+	let {
+		reports,
+		short = false
+	}: {
+		reports: WorkspaceReports;
+		/** One word on the button, where room is short. */
+		short?: boolean;
+	} = $props();
 
 	const items = $derived.by(() => {
 		const all = reports.items ?? [];
@@ -37,9 +44,13 @@
 </script>
 
 <DropdownMenu.Root>
-	<DropdownMenu.Trigger variant="outline" size="sm">
+	<DropdownMenu.Trigger
+		variant="outline"
+		size="sm"
+		aria-label={short ? m.report_menu() : undefined}
+	>
 		<FileText />
-		{m.report_menu()}
+		{short ? m.card_report_short() : m.report_menu()}
 	</DropdownMenu.Trigger>
 	<DropdownMenu.Content
 		align="end"

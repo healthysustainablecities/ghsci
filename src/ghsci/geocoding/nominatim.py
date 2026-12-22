@@ -62,6 +62,10 @@ _SEARCH_POLYGON_THRESHOLD = 0.0005
 # first in line.
 _SEARCH_LOCK_TIMEOUT_S = 0.5
 
+# The same wait for one address, which nobody retypes while it is looked up: a few
+# turns at one request a second, so people asking in the same second all get an answer.
+_ADDRESS_LOCK_TIMEOUT_S = 4.0
+
 # What a search may spend ONCE it holds the lock. The 0.5 s above bounds how long
 # a search WAITS; without these it was unbounded in how long it HOLDS, and the
 # hold is what starves the authoritative path: `_get`'s default budget is four
@@ -377,12 +381,12 @@ class NominatimGeocoder:
         A person's address: it never touches ``self._cache`` and is in no log
         record or exception text (``_get`` and ``_parse`` put the response body
         and URL in theirs, so every failure is re-raised generic, ``from None``).
-        Bounded like ``search``: one attempt, a short timeout, no queueing behind
-        the 1 req/s throttle.
+        Bounded like ``search``: one attempt and a short timeout, after waiting
+        at most ``_ADDRESS_LOCK_TIMEOUT_S`` for its turn at 1 req/s.
         """
         # httpx logs each request's full URL, query included, at INFO;
         # observability.configure_logging holds it at WARNING. Keep that.
-        if not self._request_lock.acquire(timeout=_SEARCH_LOCK_TIMEOUT_S):
+        if not self._request_lock.acquire(timeout=_ADDRESS_LOCK_TIMEOUT_S):
             raise GeocodingUnavailable("Nominatim is busy; retry the lookup.")
         try:
             url = f"{self._endpoint}/search"
