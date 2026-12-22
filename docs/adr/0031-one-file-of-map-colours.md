@@ -21,7 +21,8 @@ colours were written in several places, some of them unused.
    answers.
 2. **A colour says what is measured.** `access` is blue, `amount` purple,
    `vegetation` green, `heat` yellow to magenta. `midpoint` has two ends, and is used
-   only where the middle means something: walkability, where 0 is the 25-city average.
+   only where the middle means something: walkability scores, where 0 is average
+   (of the 25 cities, or of the city itself).
 3. **Darker means more**, on light maps, dark maps and paper. For a walking distance
    darker means closer, so darker always means better served.
 4. **A benchmark is a mark on the legend, not a colour.**

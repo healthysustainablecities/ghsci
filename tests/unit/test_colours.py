@@ -43,6 +43,14 @@ def test_every_named_exception_exists() -> None:
     assert set(_FILE["topics"]) == {str(t.value) for t in Topic}
 
 
+def test_a_midpoint_scale_has_limits_around_zero() -> None:
+    """Without them its middle colour would drift off 0, the average."""
+    for metric in _FILE["metrics"].values():
+        if metric["scale"] == "midpoint":
+            low, high = metric["range"]
+            assert low == -high
+
+
 def test_an_unknown_topic_is_an_error() -> None:
     with pytest.raises(KeyError):
         colours.scale_of_metric("new_metric", "new_topic")

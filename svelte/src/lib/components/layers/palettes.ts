@@ -7,7 +7,7 @@
 // Darker means more in every one, as on the shared scales, so the classes keep their
 // order for a colour-blind reader and in greyscale. Turbo, a rainbow, was dropped: its
 // lightness rises and then falls, and it leans on red against green, so those readers
-// could not tell which of two classes is the higher. A saved Turbo pick paints by topic.
+// could not tell which of two classes is the higher.
 //
 // The colours feed the ONE ChoroplethScale (#lib/choropleth) that drives the map and
 // its legend. The CLASS COUNT is a separate, frontend-owned classification preference

@@ -62,6 +62,7 @@ _DELIVERY = (
     "src/ghsci/reports/",
     "src/ghsci/templates/",
     "src/ghsci/i18n/",
+    "src/ghsci/colours",
 )
 _MARK = "mark.pipeline"
 
