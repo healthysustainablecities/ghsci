@@ -19,8 +19,9 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.storage.errors import DbLockedError
+from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
 from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRunRow
+from ghsci.storage.project_lease import ProjectDbBusy
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.workflow.publication import MAX_PUBLICATION_ATTEMPTS, PhasePublisher
 from ghsci.workflow.registry import build_default_registry
@@ -427,8 +428,11 @@ def test_a_repeatedly_failing_publication_is_abandoned_as_failed(
 # --- A busy database is not a failed publication ----------------------
 
 
-def test_a_locked_project_database_does_not_burn_the_durable_attempt_budget(
-    plane: SqliteControlPlane, project: str
+@pytest.mark.parametrize(
+    "busy", [DbLockedError, DbConnectionClosedError, ProjectDbBusy]
+)
+def test_a_busy_project_database_does_not_burn_the_durable_attempt_budget(
+    plane: SqliteControlPlane, project: str, busy: type[Exception]
 ) -> None:
     """The regression that quietly destroyed finished work.
 
@@ -445,8 +449,8 @@ def test_a_locked_project_database_does_not_burn_the_durable_attempt_budget(
     phase = _phase(plane, workflow.id, DATA)
     plane.workflow.set_publication_status(phase.id, status="pending")
 
-    def locked(_project_id: str) -> Any:
-        raise DbLockedError("project database is locked by another process")
+    def held(_project_id: str) -> Any:
+        raise busy("project database is held by another process")
 
     publisher = PhasePublisher(
         workflows=plane.workflow,
@@ -454,7 +458,7 @@ def test_a_locked_project_database_does_not_burn_the_durable_attempt_budget(
         registry=build_default_registry(
             data_preparation=_impl(), indicator_computation=_impl()
         ),
-        markers_for=locked,
+        markers_for=held,
         now=lambda: NOW,
     )
 

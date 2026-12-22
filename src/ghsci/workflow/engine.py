@@ -31,7 +31,7 @@ from uuid import uuid4
 
 from ghsci.code_version import code_version
 from ghsci.retrying import RetryPolicy, retry_transient
-from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
+from ghsci.storage.errors import ProjectDbUnavailableError
 from ghsci.storage.interfaces.workflow import (
     IN_FLIGHT_PHASE_STATUSES,
     TERMINAL_PHASE_STATUSES,
@@ -42,7 +42,6 @@ from ghsci.storage.interfaces.workflow import (
     WorkflowRunRow,
     WorkflowStatus,
 )
-from ghsci.storage.project_lease import ProjectDbBusy
 from ghsci.workflow.publication import current_publication
 from ghsci.workflow.registry import PhaseRegistry
 
@@ -530,15 +529,13 @@ class WorkflowExecutionEngine:
     ) -> None:
         """Publish one phase, waiting out the project database's writer lock.
 
-        Two failures here are documented transient, and they are the same
-        condition caught at two different depths: ``ProjectDbBusy`` is the lease
-        gate refusing *before* DuckDB is touched, ``DbLockedError`` is DuckDB's
-        own file lock refusing after. Both mean "the apply worker still owns this
-        project, try shortly".
+        One failure here is documented transient: ``ProjectDbUnavailableError``,
+        "the apply worker still owns this project, try shortly", at whichever
+        depth it surfaced.
 
         The caller's fail-fast branch assumes the opposite — that a pre-marker
         failure is deterministic and worth reporting rather than retrying. For
-        every other exception that holds. For these two it does not, and the cost
+        every other exception that holds. For this one it does not, and the cost
         of being wrong is the whole phase: a real Reykjavik run lost 36 minutes of
         *successful* data preparation because publication arrived a moment before
         the worker let go, and a Ljubljana run did the same via the lease gate.
@@ -546,10 +543,6 @@ class WorkflowExecutionEngine:
         Bounded and narrow on purpose. A lock that outlives these attempts is no
         longer the exit race — it is an orphaned worker, which is a real failure
         and should be reported as one.
-
-        A ``DbConnectionClosedError`` is retried on the same terms: it means the
-        instance was closed mid-statement because ownership moved, which is the
-        same race one step later.
         """
         assert self._publish is not None
         publish = self._publish
@@ -560,13 +553,7 @@ class WorkflowExecutionEngine:
         retry_transient(
             attempt_publish,
             policy=PUBLISH_LOCK_POLICY,
-            # The same "apply worker still owns this project" condition surfaces
-            # at three depths: ProjectDbBusy from the lease gate before DuckDB is
-            # opened, DbLockedError from DuckDB's own file lock after, and
-            # DbConnectionClosedError when the handle dies mid-swap. Ljubljana
-            # failed after a successful 119 s data preparation because only the
-            # last two were listed here.
-            retry_on=(ProjectDbBusy, DbLockedError, DbConnectionClosedError),
+            retry_on=(ProjectDbUnavailableError,),
             on_retry=lambda attempt, _exc, delay: _log.warning(
                 "publishing phase %s: project database still locked, "
                 "attempt %d of %d; retrying in %.2fs",

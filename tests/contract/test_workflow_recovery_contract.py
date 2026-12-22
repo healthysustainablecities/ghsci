@@ -459,6 +459,44 @@ def test_a_phase_dying_mid_cancel_settles_cancelled(
     assert workflow_row.status == "cancelled"
 
 
+def test_startup_leaves_the_phase_of_a_busy_project_to_the_sweep(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    project: str,
+    started: list[str],
+) -> None:
+    """A worker can outlive the API that started it. Relaunching beside it fails
+    on the lease and used to fail the whole workflow; the phase waits instead,
+    and starts once the project is free."""
+    from ghsci.workflow.recovery import STRANDED_READY_GRACE
+
+    clock = [NOW]
+    busy = [True]
+    reconciler = WorkflowReconciler(
+        workflows=plane.workflow,
+        engine=engine,
+        boot_id=THIS_BOOT,
+        is_project_busy=lambda _project_id: busy[0],
+        now=lambda: clock[0],
+    )
+    workflow, phase, _task = _running_phase_with_task(plane, project)
+
+    assert reconciler.on_startup().relaunched_phases == 0
+    assert started == []
+    stored = plane.workflow.get_phase(phase.id)
+    assert stored is not None
+    assert (stored.status, stored.relaunch_attempts) == ("ready", 0)
+    workflow_row = plane.workflow.get_workflow(workflow.id)
+    assert workflow_row is not None
+    assert workflow_row.status == "running"
+
+    busy[0] = False
+    reconciler.periodically()
+    clock[0] += STRANDED_READY_GRACE
+    assert reconciler.periodically().relaunched_phases == 1
+    assert started == [DATA]
+
+
 def test_the_periodic_sweep_repairs_a_stranded_ready_phase(
     plane: SqliteControlPlane,
     engine: WorkflowExecutionEngine,

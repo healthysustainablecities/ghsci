@@ -30,6 +30,7 @@ from datetime import UTC, datetime, timedelta
 from ghsci.storage.interfaces.workflow import (
     IN_FLIGHT_PHASE_STATUSES,
     WorkflowRepository,
+    WorkflowRunRow,
 )
 from ghsci.workflow.engine import WorkflowExecutionEngine
 from ghsci.workflow.publication import PhasePublisher
@@ -120,8 +121,12 @@ class WorkflowReconciler:
         abandoned = self._settle_abandoned_phases(report)
         self._resolve_publications(report)
         report.resumed_workflows = self._engine.resume_all()
-        for workflow_id in abandoned:
-            if self._engine.relaunch_ready_phase(workflow_id):
+        for workflow in abandoned:
+            # Its worker outlived the API that started it. The sweep relaunches
+            # the phase once the project is free.
+            if self._is_project_busy(workflow.project_id):
+                continue
+            if self._engine.relaunch_ready_phase(workflow.id):
                 report.relaunched_phases += 1
         if report.touched_anything:
             _log.info("startup reconciliation: %s", report)
@@ -186,7 +191,9 @@ class WorkflowReconciler:
             else:
                 report.failed_tasks += 1
 
-    def _settle_abandoned_phases(self, report: ReconciliationReport) -> list[str]:
+    def _settle_abandoned_phases(
+        self, report: ReconciliationReport
+    ) -> list[WorkflowRunRow]:
         """Return phases whose executor died to ``ready`` for relaunch.
 
         A phase left ``ready`` or ``running`` at startup has no executor: this
@@ -208,7 +215,7 @@ class WorkflowReconciler:
         and opens new fenced attempts for interrupted tasks.
         """
 
-        workflows_to_relaunch: list[str] = []
+        workflows_to_relaunch: list[WorkflowRunRow] = []
         for workflow in self._workflows.list_non_terminal_workflows():
             for phase in self._workflows.list_phases(workflow.id):
                 if phase.status not in IN_FLIGHT_PHASE_STATUSES:
@@ -226,8 +233,8 @@ class WorkflowReconciler:
                         report.abandoned_phases += 1
                     continue
                 if self._workflows.reset_phase_for_resume(phase.id):
-                    if workflow.id not in workflows_to_relaunch:
-                        workflows_to_relaunch.append(workflow.id)
+                    if workflow not in workflows_to_relaunch:
+                        workflows_to_relaunch.append(workflow)
                     report.abandoned_phases += 1
         return workflows_to_relaunch
 
