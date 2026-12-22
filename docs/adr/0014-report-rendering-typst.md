@@ -6,7 +6,7 @@
 - **Deciders:** Rossano (owner)
 - **Related:** `docs/architecture/13_REPORTS.md`, `src/ghsci/reports/`,
   `src/ghsci/i18n/`, legacy GHSCI `subprocesses/_utils.py` (global-indicators
-  08f9614e)
+  08f9614e). ADR 0031 replaced legacy's map colours
 
 ## Context
 
