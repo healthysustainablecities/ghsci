@@ -12,6 +12,7 @@ import math
 import random
 import re
 import time
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -437,3 +438,15 @@ def test_a_map_of_1600_overlapping_areas_30_percent_unvalued_is_quick() -> None:
     )
     assert time.perf_counter() - start < 5
     assert drawn.outlines_only and F.NO_DATA_FILL not in drawn.svg
+
+
+def test_the_25_cities_are_on_the_walkability_scale_in_their_drawing_too() -> None:
+    """Box 1's drawing has its dots' colours in it: tenths of the walkability scale."""
+    assets = resources.files("ghsci.reports") / "templates/spatial/assets"
+    drawing = (assets / "25-city-global-map.svg").read_text("utf-8")
+    dots = re.findall(r"<circle [^>]*fill:(#[0-9a-f]{6})", drawing)
+    assert len(dots) == 35
+    # The legend's ten, from low to high, are drawn last.
+    tenths = colours.sample("midpoint", 10)
+    assert dots[-10:] == tenths
+    assert set(dots) == set(tenths)
