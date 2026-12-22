@@ -32,7 +32,7 @@ from contextlib import nullcontext
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
-from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
+from ghsci.storage.errors import ProjectDbUnavailableError
 from ghsci.storage.ids import new_row_id
 from ghsci.storage.interfaces.phase_output_marker import (
     PhaseOutputMarker,
@@ -226,7 +226,7 @@ class PhasePublisher:
                     project_id=project_id,
                 )
                 resolved += 1
-            except (DbLockedError, DbConnectionClosedError) as exc:
+            except ProjectDbUnavailableError as exc:
                 # A busy database is not a failed publication, and the attempt
                 # counter is DURABLE — so counting this burned a phase's whole
                 # allowance in ~16s of sweeps (8 attempts at 2s) and marked a

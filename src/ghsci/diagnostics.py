@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from ghsci.redaction import Redactor
-from ghsci.storage.errors import StorageError
+from ghsci.storage.errors import ProjectDbUnavailableError, StorageError
 from ghsci.storage.ids import new_row_id
 from ghsci.storage.interfaces.incident import FailureEnvelope
 
@@ -32,19 +32,7 @@ FailureRole = Literal["default", "invalidation_root", "invalidation_consequence"
 
 _UNKNOWN_CODE = "unknown_error"
 
-# The genuinely transient failures: the same operation, unchanged, is expected to
-# succeed once another process lets go of a database file. Everything else is
-# deterministic as far as this layer can tell, and retrying it burns attempts to
-# reach the same answer — so the set stays closed and small, and membership is
-# argued for one code at a time.
-#
-#   db_locked             another process holds the file
-#   db_connection_closed  ownership was handed over mid-statement
-#
-# This is the single source of retryability: `workflow/retry` reads the incident's
-# verdict rather than re-deriving one, because a second taxonomy would drift from
-# the first and the one nearer the failure has the context.
-_RETRYABLE_CODES = frozenset({"db_locked", "db_connection_closed"})
+_BUSY_MESSAGE = "The project database is temporarily in use. Try again shortly."
 
 _USER_MESSAGES = {
     "db_invalidated": (
@@ -55,7 +43,6 @@ _USER_MESSAGES = {
     "db_invalidated_consequence": (
         "This step could not finish because the project's storage had already stopped."
     ),
-    "db_locked": "The project database is temporarily in use. Try again shortly.",
     "runtime_incompatible": (
         "The server is running an unvalidated database configuration, so builds "
         "are blocked deliberately. Contact your operator."
@@ -150,7 +137,9 @@ class FailureEnvelopeFactory:
             database_invalidated=invalidated,
             component=component,
             operation=operation,
-            user_message=_USER_MESSAGES.get(code, _DEFAULT_USER_MESSAGE),
+            user_message=_BUSY_MESSAGE
+            if retryable
+            else _USER_MESSAGES.get(code, _DEFAULT_USER_MESSAGE),
             technical_summary=summary,
             runtime_versions=self._manifest(),
             diagnostic_context=self._context(exc, diagnostic_context),
@@ -183,7 +172,9 @@ class FailureEnvelopeFactory:
             code = getattr(exc, "code", _UNKNOWN_CODE)
         if self._is_invalidated(exc):
             return "db_invalidated", "fatal", True, False
-        return code, "error", False, code in _RETRYABLE_CODES
+        # The one transient failure: the same operation, unchanged, succeeds once
+        # the other process lets go. Everything else would only fail again.
+        return code, "error", False, isinstance(exc, ProjectDbUnavailableError)
 
     def _is_invalidated(self, exc: BaseException) -> bool:
         try:

@@ -26,8 +26,10 @@ from ghsci.storage.errors import (
     DatabaseInvalidatedError,
     DbLockedError,
     ExpectationSuiteFailed,
+    ProjectDbUnavailableError,
     UnresolvableConfigError,
 )
+from ghsci.storage.project_lease import ProjectDbBusy
 
 _FatalException = connection.duckdb.FatalException
 
@@ -91,12 +93,16 @@ def test_consequence_role_downgrades_only_when_explicitly_asked(
 
 
 @pytest.mark.unit
-def test_ordinary_storage_error_keeps_its_stable_code(tmp_path: Path) -> None:
+@pytest.mark.parametrize("busy", [DbLockedError, ProjectDbBusy])
+def test_a_busy_project_database_is_retryable_and_says_so(
+    tmp_path: Path, busy: type[ProjectDbUnavailableError]
+) -> None:
     envelope = _factory(tmp_path).from_exception(
-        DbLockedError("locked"), component="loader.osm", operation="execute"
+        busy("held"), component="loader.osm", operation="execute"
     )
 
-    assert envelope.error_code == "db_locked"
+    assert envelope.error_code == busy.code
+    assert "temporarily in use" in envelope.user_message
     assert envelope.severity == "error"
     assert envelope.database_invalidated is False
     assert envelope.retryable is True  # the one genuinely transient case

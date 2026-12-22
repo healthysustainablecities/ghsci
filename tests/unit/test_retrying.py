@@ -195,3 +195,17 @@ class TestMinDelayFrom:
             sleep=slept.append,
         )
         assert slept == [120.0]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        # Below 1 the delay shrinks with each failure: a tighter and tighter loop.
+        ("backoff_multiplier", 0.5),
+        ("max_attempts", 0),
+        ("initial_delay_seconds", -1),
+    ],
+)
+def test_a_senseless_policy_is_rejected(field: str, value: float) -> None:
+    with pytest.raises(ValueError, match=field):
+        RetryPolicy(**{field: value})  # type: ignore[arg-type]

@@ -187,8 +187,9 @@ typed server error; neither is represented as an empty workspace. Detailed data,
 tiles and workflow task rows remain separate on-demand queries enabled by the
 manifest. Indicator descriptors come only from the published generation. During
 a replacement, the coherent previous generation remains selectable with
-`status="updating"`; a first run has no descriptors until publication, and a
-failed replacement never exposes its partial private build.
+`status="updating"`; a first run has no descriptors until publication. A
+run that fails in part publishes what it computed; one that computed nothing to
+show, or was cancelled, exposes nothing.
 
 ## Live progress (polling)
 

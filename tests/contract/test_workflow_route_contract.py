@@ -182,6 +182,59 @@ def test_an_identical_retry_returns_the_same_workflow(
     assert started == [DATA], "the retry did not start a second run"
 
 
+def _publish(
+    plane: Any, phase: Any, project: str, *, generation: int, inputs: Any
+) -> None:
+    now = datetime.now(UTC)
+    plane.phase_output.publish(
+        PhaseOutputRow(
+            id=str(uuid4()),
+            project_id=project,
+            scenario_id=None,
+            scenario_key="",
+            phase_key=phase.phase_key,
+            phase_version=phase.phase_version,
+            generation=generation,
+            phase_run_id=phase.id,
+            input_fingerprint=inputs,
+            artifact_manifest_json={"files": []},
+            created_at=now,
+        ),
+        invalidates=[INDICATORS] if phase.phase_key == DATA else [],
+        now=now,
+    )
+
+
+def test_repeating_a_finished_request_leaves_the_results_current(
+    app: FastAPI, client: TestClient, project: str, started: list[str]
+) -> None:
+    """The same key answers with the same workflow. It also marked the results of
+    that finished run out of date, with no run to bring them back."""
+    plane = app.state.control_plane
+    headers = {"Idempotency-Key": str(uuid4())}
+    url = f"/api/v1/projects/{project}/workflow-runs"
+    body = {"recompute_policy": "always"}
+    first = client.post(url, json=body, headers=headers).json()
+    workflow_id = first["workflow_run_id"]
+    for generation, phase in enumerate(plane.workflow.list_phases(workflow_id), 1):
+        _publish(
+            plane,
+            phase,
+            project,
+            generation=generation,
+            inputs=phase.desired_input_fingerprint,
+        )
+    plane.workflow.set_workflow_status(workflow_id, status="succeeded")
+
+    again = client.post(url, json=body, headers=headers)
+
+    assert again.status_code == 202
+    assert again.json()["workflow_run_id"] == workflow_id
+    assert started == [DATA]
+    for key in (DATA, INDICATORS):
+        assert plane.phase_output.get_current(project, "", key).stale_since is None
+
+
 def test_the_same_key_with_a_different_body_is_a_conflict(
     client: TestClient, project: str
 ) -> None:
@@ -318,23 +371,7 @@ def test_analysis_freshness_reads_workflow_publications_not_legacy_runs(
         ((DATA, desired.map_layers), (INDICATORS, desired.indicators)), start=1
     ):
         phase = phases[key]
-        plane.phase_output.publish(
-            PhaseOutputRow(
-                id=str(uuid4()),
-                project_id=project,
-                scenario_id=None,
-                scenario_key="",
-                phase_key=key,
-                phase_version=phase.phase_version,
-                generation=generation,
-                phase_run_id=phase.id,
-                input_fingerprint=fingerprint,
-                artifact_manifest_json={"files": []},
-                created_at=now,
-            ),
-            invalidates=[INDICATORS] if key == DATA else [],
-            now=now,
-        )
+        _publish(plane, phase, project, generation=generation, inputs=fingerprint)
     plane.workflow.set_workflow_status(
         workflow.id, status="succeeded", expected="running", completed_at=now
     )

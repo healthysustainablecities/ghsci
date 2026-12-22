@@ -70,8 +70,8 @@ Almost every reader wants only "the value of each square". The grid is a regular
    - **The grid digest** covers the lattice and every square's feature id, row and column. Loading the same grid again keeps it.
 
 6. **When the grid changes, every layer of the old grid stops being readable.** The input rows go in the grid loader's transaction, and a result set whose `grid_digest` is not the current one has no values. Readers treat it as decision 12 says, and the project shows its indicators as needing a run.
-   - **A run in which an indicator fails** publishes what it computed when no result of the current grid is served: after a first run, or after the grid changed. The failed indicator is "not computed". Publishing nothing would leave the map empty for good, because the phase counts as done.
-   - When results of the current grid are served, such a run publishes nothing and they stay. A complete set is never replaced by a part of it. Grids are compared, not files: a result whose file is missing still counts as served, and decision 12 makes its file again.
+   - **A run in which an indicator fails** publishes what it computed, and the failed indicator is "not computed". When every indicator fails, nothing is published and the previous results stay.
+   - **Amended 2026-12-22 (owner's decision).** Until then such a run published only when no result of the current grid was served; otherwise the previous results stayed, so that a complete set was never replaced by a part of it. The phase still counted as done, so those older results were marked current for the new settings, and one indicator that always fails kept every new result of its project from being shown.
 
 7. **A step is up to date only if its layers are.** A loader is skipped when the digests in its manifest match what is stored. For the grid those digests are the layers':
    - the manifest records the digest of every grid key the step wrote, and the absence of every key it retired;

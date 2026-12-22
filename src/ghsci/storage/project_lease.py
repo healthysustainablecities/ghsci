@@ -56,7 +56,7 @@ from types import TracebackType
 from typing import Self
 
 from ghsci.retrying import RetryPolicy
-from ghsci.storage.errors import StorageError
+from ghsci.storage.errors import ProjectDbUnavailableError
 from ghsci.storage.lifecycle_lock import (
     LifecycleLock,
     LifecycleLockError,
@@ -198,20 +198,19 @@ class LeaseHolder:
         return f"{head} ({', '.join(detail)})" if detail else head
 
 
-class ProjectDbBusy(StorageError):
+class ProjectDbBusy(ProjectDbUnavailableError):
     """Another process owns this project's database, or is about to.
 
     Distinct from ``DbLockedError`` on purpose: this one is raised *before* DuckDB
     is touched, which is the whole point of the gate. Callers that can say
     something better translate it at the boundary (``_exclusive_project_files``
     turns it into ``ProjectInUseError`` with the holder named); the rest let it
-    travel, which is why it is a ``StorageError`` — it reaches the generic
+    travel, as every ``ProjectDbUnavailableError`` does — it reaches the generic
     handler as a retryable 409 instead of the 500 catch-all that a bare
     ``RuntimeError`` fell through to.
     """
 
     code = "project_db_busy"
-    status = 409
 
     def __init__(self, message: str, *, holder: LeaseHolder | None = None) -> None:
         super().__init__(
@@ -429,3 +428,17 @@ def probe(project_db_path: Path | str) -> LeaseHolder | None:
     """
     db = Path(project_db_path)
     return probe_path(handoff_claim_path(db)) or probe_path(owner_lease_path(db))
+
+
+def owned_elsewhere(project_db_path: Path | str) -> bool:
+    """Whether someone other than this API process owns the project's database.
+
+    ``probe`` also reports the handle this process opened for a page read, which a
+    launch closes. A handoff claim is always someone else's: it carries this
+    process's pid while the worker holds it.
+    """
+    db = Path(project_db_path)
+    if probe_path(handoff_claim_path(db)) is not None:
+        return True
+    holder = probe_path(owner_lease_path(db))
+    return holder is not None and (holder.role, holder.pid) != ("api", os.getpid())

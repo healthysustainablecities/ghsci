@@ -91,7 +91,7 @@ def _create(
         target_phase=kwargs.pop("target_phase", INDICATORS),
         **kwargs,
     )
-    return create_workflow(
+    workflow, phases, _created = create_workflow(
         request,
         workflows=plane.workflow,
         registry=registry,
@@ -99,6 +99,7 @@ def _create(
         code_version="v1",
         now=lambda: NOW,
     )
+    return workflow, phases
 
 
 # --- Planning ---------------------------------------------------------

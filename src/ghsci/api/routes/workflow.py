@@ -608,13 +608,10 @@ def cancel_workflow_run(
     workflow = plane.workflow.get_workflow(workflow_run_id)
     if workflow is None:
         raise NotFoundError(f"workflow run {workflow_run_id} not found")
-    if workflow.status in TERMINAL_WORKFLOW_STATUSES:
+    if not plane.workflow.request_cancel(workflow.id):
         return CancelWorkflowResponse(
             workflow_run_id=workflow.id, status="already_terminal"
         )
-    plane.workflow.set_workflow_status(
-        workflow.id, status="cancelling", expected=workflow.status
-    )
     for phase in plane.workflow.list_phases(workflow.id):
         if phase.status not in IN_FLIGHT_PHASE_STATUSES:
             continue

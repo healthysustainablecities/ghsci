@@ -31,7 +31,7 @@ from uuid import uuid4
 
 from ghsci.code_version import code_version
 from ghsci.retrying import RetryPolicy, retry_transient
-from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
+from ghsci.storage.errors import ProjectDbUnavailableError
 from ghsci.storage.interfaces.workflow import (
     IN_FLIGHT_PHASE_STATUSES,
     TERMINAL_PHASE_STATUSES,
@@ -42,7 +42,6 @@ from ghsci.storage.interfaces.workflow import (
     WorkflowRunRow,
     WorkflowStatus,
 )
-from ghsci.storage.project_lease import ProjectDbBusy
 from ghsci.workflow.publication import current_publication
 from ghsci.workflow.registry import PhaseRegistry
 
@@ -309,6 +308,15 @@ class WorkflowExecutionEngine:
             return
         phases = self._workflows.list_phases(workflow_run_id)
 
+        # A phase that waits for a launcher has nobody to acknowledge a cancel.
+        if workflow.status == "cancelling":
+            for phase in phases:
+                if phase.status == "ready" and not self.has_launched(phase.id):
+                    self._workflows.complete_phase(
+                        phase.id, status="cancelled", now=self._now()
+                    )
+            phases = self._workflows.list_phases(workflow_run_id)
+
         # Something is still running: nothing to decide. Its completion will
         # call back here.
         if any(p.status in _IN_FLIGHT for p in phases):
@@ -379,7 +387,7 @@ class WorkflowExecutionEngine:
     def _invalidate_partial_applies(
         self, workflow: WorkflowRunRow, phases: list[PhaseRunRow]
     ) -> None:
-        """Stop vouching for an output the canonical store no longer matches.
+        """Stop vouching for an output that what is served no longer matches.
 
         Data preparation commits loader by loader, so a run on CHANGED inputs that
         fails, is cancelled, or finishes without publishing may already have
@@ -406,9 +414,10 @@ class WorkflowExecutionEngine:
         "current". With unchanged inputs, a phase that never started keeps the output:
         it wrote nothing.
 
-        Phases that publish a new versioned output instead of rewriting shared
-        state (indicators) are untouched: their failure cannot disturb what is
-        current.
+        Indicator computation follows the same rule: its results go live before the
+        phase ends, so a run on changed inputs that dies in between may have
+        replaced them. Phases that change nothing readers see until they are published
+        (reports) are untouched.
         """
         if self._outputs is None:
             return
@@ -421,7 +430,7 @@ class WorkflowExecutionEngine:
             definition = self._registry.get(
                 phase.phase_key, version=phase.phase_version
             )
-            if not definition.rewrites_canonical_state:
+            if not definition.changes_what_is_served:
                 continue
             current = self._outputs.get_current(
                 workflow.project_id, workflow.scenario_key, phase.phase_key
@@ -530,15 +539,13 @@ class WorkflowExecutionEngine:
     ) -> None:
         """Publish one phase, waiting out the project database's writer lock.
 
-        Two failures here are documented transient, and they are the same
-        condition caught at two different depths: ``ProjectDbBusy`` is the lease
-        gate refusing *before* DuckDB is touched, ``DbLockedError`` is DuckDB's
-        own file lock refusing after. Both mean "the apply worker still owns this
-        project, try shortly".
+        One failure here is documented transient: ``ProjectDbUnavailableError``,
+        "the apply worker still owns this project, try shortly", at whichever
+        depth it surfaced.
 
         The caller's fail-fast branch assumes the opposite — that a pre-marker
         failure is deterministic and worth reporting rather than retrying. For
-        every other exception that holds. For these two it does not, and the cost
+        every other exception that holds. For this one it does not, and the cost
         of being wrong is the whole phase: a real Reykjavik run lost 36 minutes of
         *successful* data preparation because publication arrived a moment before
         the worker let go, and a Ljubljana run did the same via the lease gate.
@@ -546,10 +553,6 @@ class WorkflowExecutionEngine:
         Bounded and narrow on purpose. A lock that outlives these attempts is no
         longer the exit race — it is an orphaned worker, which is a real failure
         and should be reported as one.
-
-        A ``DbConnectionClosedError`` is retried on the same terms: it means the
-        instance was closed mid-statement because ownership moved, which is the
-        same race one step later.
         """
         assert self._publish is not None
         publish = self._publish
@@ -560,13 +563,7 @@ class WorkflowExecutionEngine:
         retry_transient(
             attempt_publish,
             policy=PUBLISH_LOCK_POLICY,
-            # The same "apply worker still owns this project" condition surfaces
-            # at three depths: ProjectDbBusy from the lease gate before DuckDB is
-            # opened, DbLockedError from DuckDB's own file lock after, and
-            # DbConnectionClosedError when the handle dies mid-swap. Ljubljana
-            # failed after a successful 119 s data preparation because only the
-            # last two were listed here.
-            retry_on=(ProjectDbBusy, DbLockedError, DbConnectionClosedError),
+            retry_on=(ProjectDbUnavailableError,),
             on_retry=lambda attempt, _exc, delay: _log.warning(
                 "publishing phase %s: project database still locked, "
                 "attempt %d of %d; retrying in %.2fs",
@@ -696,7 +693,12 @@ class WorkflowExecutionEngine:
             return
 
         if not self._workflows.set_phase_ready(phase.id):
-            # Lost to a concurrent writer. Its advance() will pick this up.
+            # A cancel arrived since this pass read the workflow: publishing can
+            # wait minutes for the project database. Settle it here. Otherwise
+            # another writer took the phase, and its advance() goes on from there.
+            current = self._workflows.get_workflow(workflow.id)
+            if current is not None and current.status == "cancelling":
+                self._advance_claimed(workflow.id)
             return
 
         if workflow.status == "pending":

@@ -19,7 +19,7 @@ runs a worker-reader thread, a dispatch thread and request threads at once.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, NamedTuple, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -54,7 +54,6 @@ TaskStatus = Literal[
     "blocked",
     "ready",
     "running",
-    "waiting_retry",
     "succeeded",
     "failed",
     "skipped",
@@ -171,9 +170,7 @@ class TaskRunRow(BaseModel):
     # required task succeeded and the output validator passed.
     required: bool
     status: TaskStatus
-    retry_policy_json: dict[str, Any] | None = None
     current_attempt_number: int = 0
-    next_attempt_at: datetime | None = None
     canonical_output_reference: str | None = None
     performance_json: TaskPerformanceMetrics | None = None
     # The latest byte count of the download this task waits on, if any.
@@ -266,6 +263,15 @@ class ActorActivity(BaseModel):
     last_run_at: datetime | None = None
 
 
+class CreatedWorkflow(NamedTuple):
+    """A workflow and its phase plan, as stored."""
+
+    workflow: WorkflowRunRow
+    phases: list[PhaseRunRow]
+    created: bool
+    """``False`` for an idempotent replay: both were already there."""
+
+
 class WorkflowRepository(Protocol):
     """Workflow, phase, task and attempt lifecycle on the control plane."""
 
@@ -284,7 +290,7 @@ class WorkflowRepository(Protocol):
 
     def create_workflow_with_phases(
         self, row: WorkflowRunRow, phases: list[PhaseRunRow]
-    ) -> tuple[WorkflowRunRow, list[PhaseRunRow]]:
+    ) -> CreatedWorkflow:
         """Persist a workflow and its complete phase plan atomically.
 
         An idempotent replay returns the already-stored workflow and its stored
@@ -349,6 +355,13 @@ class WorkflowRepository(Protocol):
         """Compare-and-set the workflow status; ``True`` when it matched."""
         ...
 
+    def request_cancel(self, workflow_run_id: str) -> bool:
+        """Move an unfinished workflow to ``cancelling``; ``False`` once it ended.
+
+        Idempotent. No phase becomes ``ready`` after it (:meth:`set_phase_ready`).
+        """
+        ...
+
     # --- Advancement claim (ADR D8) ---------------------------------
 
     def claim_advance(
@@ -381,7 +394,8 @@ class WorkflowRepository(Protocol):
         """Promote a planned phase to ``ready``; ``True`` when it matched.
 
         Compare-and-set from pending/blocked, so two advancers cannot both
-        promote — and hence launch — the same phase.
+        promote — and hence launch — the same phase. Refused as well once the
+        workflow is ``cancelling`` or has ended.
         """
         ...
 
@@ -487,14 +501,6 @@ class WorkflowRepository(Protocol):
         """
         ...
 
-    def promote_due_retries(self, *, now: datetime) -> list[str]:
-        """Move ``waiting_retry`` tasks whose backoff has elapsed to ``ready``.
-
-        Separate from :meth:`promote_ready_tasks`: a retrying task's
-        dependencies already succeeded, and what gates it is the clock.
-        """
-        ...
-
     def claim_task(
         self,
         task_run_id: str,
@@ -519,7 +525,6 @@ class WorkflowRepository(Protocol):
         now: datetime,
         canonical_output_reference: str | None = None,
         error: str | None = None,
-        next_attempt_at: datetime | None = None,
         performance_json: TaskPerformanceMetrics | None = None,
     ) -> bool:
         """Record a terminal task outcome, if ``token`` is the current attempt.
@@ -667,6 +672,7 @@ __all__ = [
     "TERMINAL_WORKFLOW_STATUSES",
     "ActiveWorkflowExistsError",
     "AttemptStatus",
+    "CreatedWorkflow",
     "DuplicateIdempotencyKeyError",
     "Freshness",
     "PhaseOutputRepository",

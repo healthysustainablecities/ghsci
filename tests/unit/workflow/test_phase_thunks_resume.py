@@ -87,7 +87,6 @@ def test_optional_failures_and_retryable_states_do_not_block_a_relaunch() -> Non
         [
             _task("region", kind="loader_step", status="succeeded"),
             _task("osm", kind="loader_step", status="ready"),
-            _task("grid", kind="loader_step", status="waiting_retry"),
             _task("walkability", status="failed", required=False),
         ]
     )

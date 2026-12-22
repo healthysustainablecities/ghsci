@@ -238,6 +238,32 @@ def test_workflow_and_phase_plan_are_one_atomic_commit(
 # --- Advancement claim (ADR D8) ---------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("status", "cancelling"),
+    [
+        ("pending", True),
+        ("running", True),
+        ("cancelling", True),
+        ("succeeded", False),
+        ("cancelled", False),
+    ],
+)
+def test_a_cancel_reaches_any_unfinished_workflow_and_no_phase_starts_after_it(
+    plane: SqliteControlPlane, project: str, status: str, cancelling: bool
+) -> None:
+    """One statement, whatever unfinished status the workflow is in: a route that
+    compared with the status it had read lost to pending -> running."""
+    workflow = _workflow(plane, project, status=status)
+    phase = _phase(plane, workflow.id, status="pending")
+
+    assert plane.workflow.request_cancel(workflow.id) is cancelling
+
+    stored = plane.workflow.get_workflow(workflow.id)
+    assert stored is not None
+    assert stored.status == ("cancelling" if cancelling else status)
+    assert plane.workflow.set_phase_ready(phase.id) is False
+
+
 def test_only_one_caller_wins_the_advancement_claim(
     plane: SqliteControlPlane, project: str
 ) -> None:
@@ -480,19 +506,11 @@ def test_a_stale_attempt_cannot_complete_a_retried_task(
     plane.workflow.claim_task(
         task.id, attempt_id=str(uuid4()), token="first", boot_id="b", now=NOW
     )
-    plane.workflow.complete_task(
-        task.id,
-        status="waiting_retry",
-        token="first",
-        now=NOW,
-        next_attempt_at=NOW + timedelta(seconds=2),
+    # Recovery takes the worker for dead and requeues its task; the second claim
+    # supersedes the first attempt.
+    assert plane.workflow.resolve_interrupted_task(
+        task.id, requeue=True, now=NOW, error=None
     )
-
-    # The retry reconciler promotes it once the backoff elapses, and the second
-    # claim supersedes the first attempt.
-    assert plane.workflow.promote_due_retries(now=NOW + timedelta(seconds=3)) == [
-        task.id
-    ]
     assert (
         plane.workflow.claim_task(
             task.id, attempt_id=str(uuid4()), token="second", boot_id="b", now=NOW
@@ -681,28 +699,18 @@ def test_starting_a_phase_stamps_its_fingerprint(
 
 
 def _left_mid_flight(plane: SqliteControlPlane, project: str) -> tuple[str, list[str]]:
-    """A phase with one step done, one running, one waiting to retry and one that
-    never started: what an executor that died, or could not be started again,
+    """A phase with one step done, one running and one that never started: what an executor that died, or could not be started again,
     leaves behind."""
     phase = _phase(plane, _workflow(plane, project).id)
     plane.workflow.claim_phase_start(phase.id, now=NOW, fingerprint="fp")
-    done, running, retrying, waiting = _tasks(
-        plane, phase.id, ["region", "ndvi_year", "osm", "network"]
-    )
+    done, running, waiting = _tasks(plane, phase.id, ["region", "ndvi_year", "network"])
     plane.workflow.promote_ready_tasks(phase.id)
-    for task, token in ((done, "a"), (running, "b"), (retrying, "c")):
+    for task, token in ((done, "a"), (running, "b")):
         plane.workflow.claim_task(
             task.id, attempt_id=str(uuid4()), token=token, boot_id="boot", now=NOW
         )
     plane.workflow.complete_task(done.id, status="succeeded", token="a", now=NOW)
-    plane.workflow.complete_task(
-        retrying.id,
-        status="waiting_retry",
-        token="c",
-        now=NOW,
-        next_attempt_at=NOW + timedelta(minutes=5),
-    )
-    return phase.id, [done.id, running.id, retrying.id, waiting.id]
+    return phase.id, [done.id, running.id, waiting.id]
 
 
 def _statuses(plane: SqliteControlPlane, phase_run_id: str) -> dict[str, str]:
@@ -718,7 +726,7 @@ def test_a_phase_that_stops_leaves_no_step_running_or_waiting(
     """Whatever ends the phase: a worker that died, a relaunch that could not be
     made, a launcher that raised. A step left ``running`` under a stopped phase
     was shown spinning for as long as anyone looked."""
-    phase_id, (_, running, _, waiting) = _left_mid_flight(plane, project)
+    phase_id, (_, running, waiting) = _left_mid_flight(plane, project)
     later = NOW + timedelta(minutes=17)
 
     assert plane.workflow.complete_phase(
@@ -732,14 +740,12 @@ def test_a_phase_that_stops_leaves_no_step_running_or_waiting(
         "region": "succeeded",
         # begun and not finished
         "ndvi_year": "failed",
-        "osm": "failed",
         # never begun
         "network": "skipped",
     }
     cut = plane.workflow.get_task(running)
     assert cut is not None and cut.completed_at == later
     assert cut.error == "the phase stopped before this step finished"
-    assert cut.next_attempt_at is None
     never = plane.workflow.get_task(waiting)
     assert never is not None and never.completed_at == later
     assert never.error == "the phase stopped before this step started"
@@ -755,14 +761,13 @@ def test_a_phase_that_stops_leaves_no_step_running_or_waiting(
 def test_a_cancelled_phase_cancels_what_it_had_not_finished(
     plane: SqliteControlPlane, project: str
 ) -> None:
-    phase_id, (_, running, _, _) = _left_mid_flight(plane, project)
+    phase_id, (_, running, _) = _left_mid_flight(plane, project)
     assert plane.workflow.complete_phase(phase_id, status="cancelled", now=NOW)
     attempt = plane.workflow.get_current_attempt(running)
     assert attempt is not None and attempt.status == "cancelled"
     assert _statuses(plane, phase_id) == {
         "region": "succeeded",
         "ndvi_year": "cancelled",
-        "osm": "cancelled",
         "network": "cancelled",
     }
 
@@ -774,27 +779,22 @@ def test_stopping_a_phase_keeps_what_a_step_already_said_and_spares_its_siblings
     phase = _phase(plane, workflow.id)
     sibling = _phase(plane, workflow.id, key="indicator_computation", position=200)
     plane.workflow.claim_phase_start(phase.id, now=NOW, fingerprint="fp")
-    retrying, blocked = _tasks(plane, phase.id, ["osm", "network"], edges=[(1, 0)])
+    requeued, blocked = _tasks(plane, phase.id, ["osm", "network"], edges=[(1, 0)])
     (other,) = _tasks(plane, sibling.id, ["walkability"])
     plane.workflow.promote_ready_tasks(phase.id)
     plane.workflow.claim_task(
-        retrying.id, attempt_id=str(uuid4()), token="t", boot_id="boot", now=NOW
+        requeued.id, attempt_id=str(uuid4()), token="t", boot_id="boot", now=NOW
     )
-    plane.workflow.complete_task(
-        retrying.id,
-        status="waiting_retry",
-        token="t",
-        now=NOW,
-        error="the catalogue timed out",
-        next_attempt_at=NOW + timedelta(minutes=5),
+    plane.workflow.resolve_interrupted_task(
+        requeued.id, requeue=True, now=NOW, error="the catalogue timed out"
     )
 
     assert plane.workflow.complete_phase(phase.id, status="failed", now=NOW)
 
-    kept = plane.workflow.get_task(retrying.id)
+    kept = plane.workflow.get_task(requeued.id)
     # why it was waiting says more than that its phase stopped
     assert kept is not None and (kept.status, kept.error) == (
-        "failed",
+        "skipped",
         "the catalogue timed out",
     )
     # a step behind another one never began

@@ -41,7 +41,7 @@ import graphlib
 import logging
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -112,18 +112,6 @@ from ghsci.storage.interfaces.incident import FailureEnvelope
 from ghsci.storage.interfaces.run import RunRow, RunStatus
 
 _log = logging.getLogger("ghsci.orchestration")
-
-# When each source loader's ``prefetch_source`` fetches anything: its no-op
-# conditions, inverted. Called with the loader's params and whether a durable
-# cache exists. A run plans a download task only where this holds, so a
-# project reading its own files shows no download step.
-_DOWNLOAD_RULES: dict[str, Callable[[dict[str, Any], bool], bool]] = {
-    "osm": lambda params, cached: cached and not params.get("source_path"),
-    "raster_grid": lambda params, _cached: (
-        not params.get("source_path") and bool(params.get("fetch"))
-    ),
-    "gtfs": lambda params, _cached: bool(params.get("fetch_feeds")),
-}
 
 
 class Orchestrator:
@@ -197,9 +185,6 @@ class Orchestrator:
         self._resumed_task_ids: set[TaskId] = set()
         """Task ids of ``_completed_task_keys``, resolved once the plan exists.
         The single filter every terminal write path checks."""
-        self._failure_envelopes: list[FailureEnvelope] = []
-        """Envelopes recorded this run. Persisted as incidents once the incident
-        ports land; already load-bearing for the ``_complete`` invariant."""
         self._global = global_backend
         self._project = project_backend
         self._project_id = project_id
@@ -845,16 +830,17 @@ class Orchestrator:
 
         # Result sets are private build records until the complete manifest is
         # known. One transaction now moves every API/export/tile reader from
-        # the previous generation to this one. A cancelled run leaves the previous
-        # pointer untouched, and so does one that failed in part, unless nothing of
-        # the current grid is served: then what succeeded is shown, since the phase
-        # counts as done and no later run would bring it back. A dispatch that ran no
-        # indicators (the workflow's data preparation) has nothing to publish.
-        published = (
-            bool(indicator_result_sets)
-            and not cancelled
-            and (not indicators_failed or self._serves_no_current_result())
-        )
+        # the previous generation to this one: what one run produced, never a mix of
+        # two. Indicators that failed are missing from it. A cancelled run leaves the
+        # previous pointer untouched, and so does one that produced nothing to show:
+        # it ran no indicator (the workflow's data preparation), or those that did
+        # not fail are per-point values, which store nothing and are never shown.
+        shown: Collection[str] = indicator_result_sets
+        if indicators_failed:
+            from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
+
+            shown = indicator_result_sets.keys() - ephemeral_slugs_to_grain().keys()
+        published = bool(shown) and not cancelled
         if published:
             self._project.indicator_result.publish_generation(
                 generation_id=IndicatorResultGenerationId(run_id),
@@ -905,25 +891,11 @@ class Orchestrator:
             # ``partial_success`` means "the required loaders completed but some
             # indicators or optional loaders failed". An indicator-only run has
             # no loader phase:
-            # if EVERY indicator failed it produced nothing → ``failed``.
-            if not plan.loader_classes and not indicator_result_sets:
+            # if it left nothing to show → ``failed``.
+            if not plan.loader_classes and not shown:
                 return "failed"
             return "partial_success"
         return "succeeded"
-
-    def _serves_no_current_result(self) -> bool:
-        """Whether this run's scenario and travel mode serve no result, or results
-        published on another grid, a city's own included. A result whose file is
-        missing still counts as served: its file is made again in place."""
-        grid = self._project.grid_layers.grid()
-        served = self._project.indicator_result.current_generation(
-            network_mode=self._network_mode, scenario_id=self._scenario_id
-        )
-        return (
-            served is None
-            or not served.result_set_ids
-            or served.grid_digest != (None if grid is None else grid.grid_digest)
-        )
 
     def _publish_rasters(self) -> None:
         """Write the value rasters the map reads (``rasters.publish_rasters``), then
@@ -1016,13 +988,11 @@ class Orchestrator:
         fetches inside the loader, which owns those decisions."""
         if self._force_refresh or self._source_update_mode != "use_available":
             return False
-        if not callable(getattr(cls, "prefetch_source", None)):
-            return False
+        downloads: Callable[..., bool] | None = getattr(cls, "downloads", None)
         role = cls.__loader_spec__.integration_role  # type: ignore[attr-defined]
-        rule = _DOWNLOAD_RULES.get(role)
-        return rule is not None and rule(
+        return downloads is not None and downloads(
             self._params_by_role.get(role, {}),
-            self._cache_enabled and self._cache_dir is not None,
+            cached=self._cache_enabled and self._cache_dir is not None,
         )
 
     def _start_downloads(
@@ -1680,7 +1650,6 @@ class Orchestrator:
                 context={"task_id": str(tid)},
             )
         if failure is not None:
-            self._failure_envelopes.append(failure)
             # ONE transaction for the incident and the terminal state. Composing
             # them here as two calls would let a crash in between leave a failed
             # task nobody can explain, or an incident whose run still looks in

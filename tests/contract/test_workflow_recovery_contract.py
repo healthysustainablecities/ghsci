@@ -26,7 +26,6 @@ from ghsci.storage.sqlite.transaction import execute
 from ghsci.workflow.engine import WorkflowExecutionEngine
 from ghsci.workflow.recovery import WorkflowReconciler
 from ghsci.workflow.registry import build_default_registry
-from ghsci.workflow.retry import RetryPolicy
 
 pytestmark = pytest.mark.contract
 
@@ -77,7 +76,6 @@ def reconciler(
         workflows=plane.workflow,
         engine=engine,
         boot_id=THIS_BOOT,
-        policy=RetryPolicy(max_attempts=3, jitter=False),
         now=lambda: NOW,
     )
 
@@ -205,7 +203,7 @@ def test_a_task_whose_attempts_are_exhausted_fails(
         workflows=plane.workflow,
         engine=engine,
         boot_id=THIS_BOOT,
-        policy=RetryPolicy(max_attempts=1, jitter=False),
+        max_task_attempts=1,
         now=lambda: NOW,
     )
     _, phase, task = _running_phase_with_task(plane, project)
@@ -302,39 +300,6 @@ def test_an_unresolved_publication_is_reported_when_no_publisher_is_configured(
 
 
 # --- The periodic sweep -----------------------------------------------
-
-
-def test_the_periodic_sweep_promotes_due_retries(
-    plane: SqliteControlPlane,
-    engine: WorkflowExecutionEngine,
-    project: str,
-) -> None:
-    clock = [NOW]
-    reconciler = WorkflowReconciler(
-        workflows=plane.workflow,
-        engine=engine,
-        boot_id=THIS_BOOT,
-        now=lambda: clock[0],
-    )
-    _, phase, task = _running_phase_with_task(plane, project)
-    plane.workflow.claim_task(
-        task.id, attempt_id=str(uuid4()), token="t", boot_id=THIS_BOOT, now=NOW
-    )
-    plane.workflow.complete_task(
-        task.id,
-        status="waiting_retry",
-        token="t",
-        now=NOW,
-        next_attempt_at=NOW + timedelta(seconds=2),
-    )
-
-    assert reconciler.periodically().promoted_retries == 0, "not due yet"
-    assert _status(plane, phase.id, task.id) == "waiting_retry"
-    clock[0] += timedelta(seconds=10)
-    report = reconciler.periodically()
-
-    assert report.promoted_retries == 1
-    assert _status(plane, phase.id, task.id) == "ready"
 
 
 def test_the_periodic_sweep_never_interrupts_a_live_attempt(
@@ -457,6 +422,80 @@ def test_a_phase_dying_mid_cancel_settles_cancelled(
     workflow_row = plane.workflow.get_workflow(workflow.id)
     assert workflow_row is not None
     assert workflow_row.status == "cancelled"
+
+
+def test_startup_leaves_the_phase_of_a_busy_project_to_the_sweep(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    project: str,
+    started: list[str],
+    tmp_path: Path,
+) -> None:
+    """A worker can outlive the API that started it. Relaunching beside it fails
+    on the lease and used to fail the whole workflow; the phase waits instead,
+    and starts once the worker is gone. A page read meanwhile by this API, which
+    keeps the project open, does not hold it up: a launch closes that."""
+    from ghsci.storage.project_lease import ProjectDbLease, owned_elsewhere
+    from ghsci.workflow.recovery import STRANDED_READY_GRACE
+
+    clock = [NOW]
+    path = tmp_path / "project.duckdb"
+    worker = ProjectDbLease(path, role="worker")
+    worker.acquire()
+    reconciler = WorkflowReconciler(
+        workflows=plane.workflow,
+        engine=engine,
+        boot_id=THIS_BOOT,
+        is_project_busy=lambda _project_id: owned_elsewhere(path),
+        now=lambda: clock[0],
+    )
+    workflow, phase, _task = _running_phase_with_task(plane, project)
+
+    assert reconciler.on_startup().relaunched_phases == 0
+    assert started == []
+    stored = plane.workflow.get_phase(phase.id)
+    assert stored is not None
+    assert (stored.status, stored.relaunch_attempts) == ("ready", 0)
+    workflow_row = plane.workflow.get_workflow(workflow.id)
+    assert workflow_row is not None
+    assert workflow_row.status == "running"
+
+    worker.release()
+    with ProjectDbLease(path, role="api"):
+        reconciler.periodically()
+        clock[0] += STRANDED_READY_GRACE
+        assert reconciler.periodically().relaunched_phases == 1
+    assert started == [DATA]
+
+
+def test_a_cancel_while_no_one_runs_the_phase_settles_at_once(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    project: str,
+    started: list[str],
+) -> None:
+    """After a restart the phase waits for its project, ready and with nobody to
+    acknowledge a cancel: the workflow stayed "cancelling" and refused new runs."""
+    reconciler = WorkflowReconciler(
+        workflows=plane.workflow,
+        engine=engine,
+        boot_id=THIS_BOOT,
+        is_project_busy=lambda _project_id: True,
+        now=lambda: NOW,
+    )
+    workflow, phase, _task = _running_phase_with_task(plane, project)
+    reconciler.on_startup()
+
+    assert plane.workflow.request_cancel(workflow.id)
+    engine.advance(workflow.id)
+
+    row, settled = (
+        plane.workflow.get_workflow(workflow.id),
+        plane.workflow.get_phase(phase.id),
+    )
+    assert row is not None and row.status == "cancelled"
+    assert settled is not None and settled.status == "cancelled"
+    assert started == []
 
 
 def test_the_periodic_sweep_repairs_a_stranded_ready_phase(

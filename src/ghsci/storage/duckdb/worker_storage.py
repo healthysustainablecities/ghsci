@@ -25,9 +25,9 @@ from ghsci.storage.duckdb.backend import (
 from ghsci.storage.duckdb.connection import open_project_connection
 from ghsci.storage.duckdb.migrations import MigrationRunner
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
-from ghsci.storage.errors import DbLockedError
+from ghsci.storage.errors import ProjectDbUnavailableError
 from ghsci.storage.ids import ProjectId
-from ghsci.storage.project_lease import LEASE_ACQUIRE_POLICY, ProjectDbBusy
+from ghsci.storage.project_lease import LEASE_ACQUIRE_POLICY
 from ghsci.storage.project_lifecycle import ProjectLifecycle
 
 _log = logging.getLogger("ghsci.storage.worker")
@@ -54,7 +54,7 @@ def open_project_backend_standalone(
     raw, lease = retry_transient(
         lambda: open_project_connection(path, deployment=deployment, role="worker"),
         policy=LEASE_ACQUIRE_POLICY,
-        retry_on=(ProjectDbBusy, DbLockedError),
+        retry_on=(ProjectDbUnavailableError,),
         on_retry=lambda attempt, exc, delay: _log.warning(
             "project database still held; retrying in %.2fs (attempt %d of %d): %s",
             delay,
