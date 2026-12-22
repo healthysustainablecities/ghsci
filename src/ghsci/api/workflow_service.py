@@ -161,7 +161,6 @@ def create_workflow_run(
             replace(
                 request,
                 config_snapshot_id=str(snapshot.id),
-                source_preflight_completed=source_changed,
             ),
             workflows=plane.workflow,
             registry=registry,

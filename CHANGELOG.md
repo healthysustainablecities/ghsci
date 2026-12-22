@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- "Check for source updates" moves a project to the newer OpenStreetMap extract it finds. Since every source is pinned to its project, a check that found a newer extract ran the analysis again on the old one, and left the other sources unchecked, while reporting success. If you checked for updates after that release, check again.
 - Analysis map: the small distribution chart at the top of the map now shows the values of its first and last limits beneath the bars, so the bars have a scale.
 - Sample points on the map: zoomed out, a shading shows where they are dense; from zoom 14 they are dots, as before, and can be hovered. The dots used to merge into one purple mass at city view. Their tile file is about 90 % smaller (Girona: 20.0 MB to 2.2 MB): from zoom 14 it holds the same tiles as before, the zooms below carry points without ids, and nothing is built below zoom 9, which the app never shows. Each project gets the new file on its next data step. The layers manifest says where the dots start (`detail_minzoom`).
 - With sign-in on, the server no longer recreates the two built-in example projects at every start. Nobody could see them: each account makes its own copy with **Use the example**. With sign-in off they are the examples everyone sees, and stay.

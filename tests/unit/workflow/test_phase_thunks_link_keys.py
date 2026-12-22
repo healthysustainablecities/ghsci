@@ -111,7 +111,6 @@ def test_the_run_gets_the_link_keys_and_its_records_do_not(tmp_path: Path) -> No
                 config_snapshot_id=None,
                 project_id=str(pid),
                 id=str(uuid4()),
-                source_preflight_completed=True,
                 source_update_mode="use_available",
                 code_version="test",
                 trace_context=None,

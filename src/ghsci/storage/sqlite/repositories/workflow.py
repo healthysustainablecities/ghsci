@@ -48,7 +48,7 @@ from ghsci.storage.sqlite.transaction import atomic, execute, fetch_all, fetch_o
 
 _WORKFLOW_COLUMNS = (
     "id, project_id, scenario_id, scenario_key, scope, start_phase, target_phase, "
-    "recompute_policy, source_update_mode, source_preflight_completed, "
+    "recompute_policy, source_update_mode, "
     "stop_after_phase, status, config_snapshot_id, "
     "workflow_definition_json, "
     "workflow_definition_hash, idempotency_key, request_fingerprint, created_by, "
@@ -131,7 +131,7 @@ class SqliteWorkflowRepository:
                 self._con.execute(
                     f"INSERT INTO workflow_runs ({_WORKFLOW_COLUMNS}) VALUES "
                     "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                    "?, ?, ?, ?)",
+                    "?, ?, ?)",
                     (
                         to_uuid_text(row.id),
                         to_uuid_text(row.project_id),
@@ -142,7 +142,6 @@ class SqliteWorkflowRepository:
                         row.target_phase,
                         row.recompute_policy,
                         row.source_update_mode,
-                        to_bool_int(row.source_preflight_completed),
                         to_bool_int(row.stop_after_phase),
                         row.status,
                         to_uuid_text(row.config_snapshot_id),
@@ -1201,9 +1200,6 @@ def _to_workflow(row: Any) -> WorkflowRunRow:
         target_phase=row["target_phase"],
         recompute_policy=row["recompute_policy"],
         source_update_mode=row["source_update_mode"],
-        source_preflight_completed=require_bool(
-            row["source_preflight_completed"], column="source_preflight_completed"
-        ),
         stop_after_phase=require_bool(
             row["stop_after_phase"], column="stop_after_phase"
         ),
