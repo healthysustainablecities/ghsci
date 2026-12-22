@@ -37,6 +37,7 @@ from ghsci.api.layers_service import manifest_schema_version
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import ConfigSnapshot
+from ghsci.storage.interfaces.workflow import PhaseRunRow
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.workflow.publication import CurrentPublication, current_publication
 
@@ -45,6 +46,8 @@ _VERSION_RE = re.compile(
     r"(?P<run_id>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
     r"\.(?P<schema_version>[0-9a-f]{12})"
 )
+
+_ENDED = ("succeeded", "failed", "cancelled")
 
 
 @dataclass(frozen=True)
@@ -119,6 +122,33 @@ def resolve_current_map_generation(
     )
 
 
+def unsettled_preparation(
+    plane: SqliteControlPlane, project_id: ProjectId, current: MapGeneration | None
+) -> PhaseRunRow | None:
+    """The data preparation of the active workflow that has begun and is not the
+    published one: the tables may hold its rows under ``current``'s version.
+
+    Wider than "in flight" on purpose. A phase that ended is neither published nor
+    disowned (``partial_apply``) until the engine gets to it, seconds later."""
+    workflow = plane.workflow.find_active_workflow(str(project_id), "")
+    if workflow is None:
+        return None
+    return next(
+        (
+            phase
+            for phase in plane.workflow.list_phases(workflow.id)
+            if phase.phase_key == "data_preparation"
+            and (
+                phase.status in ("running", "cancelling", *_ENDED)
+                # Interrupted by a restart and waiting to resume.
+                or (phase.status == "ready" and phase.started_at is not None)
+            )
+            and (current is None or phase.id != str(current.apply_run_id))
+        ),
+        None,
+    )
+
+
 def generation_was_built(
     plane: SqliteControlPlane, project_id: ProjectId, generation: MapGeneration
 ) -> bool:
@@ -141,4 +171,5 @@ __all__ = [
     "generation_was_built",
     "published_snapshot",
     "resolve_current_map_generation",
+    "unsettled_preparation",
 ]
