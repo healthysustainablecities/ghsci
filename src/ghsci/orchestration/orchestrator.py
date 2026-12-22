@@ -113,18 +113,6 @@ from ghsci.storage.interfaces.run import RunRow, RunStatus
 
 _log = logging.getLogger("ghsci.orchestration")
 
-# When each source loader's ``prefetch_source`` fetches anything: its no-op
-# conditions, inverted. Called with the loader's params and whether a durable
-# cache exists. A run plans a download task only where this holds, so a
-# project reading its own files shows no download step.
-_DOWNLOAD_RULES: dict[str, Callable[[dict[str, Any], bool], bool]] = {
-    "osm": lambda params, cached: cached and not params.get("source_path"),
-    "raster_grid": lambda params, _cached: (
-        not params.get("source_path") and bool(params.get("fetch"))
-    ),
-    "gtfs": lambda params, _cached: bool(params.get("fetch_feeds")),
-}
-
 
 class Orchestrator:
     """End-to-end apply driver.
@@ -994,13 +982,11 @@ class Orchestrator:
         fetches inside the loader, which owns those decisions."""
         if self._force_refresh or self._source_update_mode != "use_available":
             return False
-        if not callable(getattr(cls, "prefetch_source", None)):
-            return False
+        downloads: Callable[..., bool] | None = getattr(cls, "downloads", None)
         role = cls.__loader_spec__.integration_role  # type: ignore[attr-defined]
-        rule = _DOWNLOAD_RULES.get(role)
-        return rule is not None and rule(
+        return downloads is not None and downloads(
             self._params_by_role.get(role, {}),
-            self._cache_enabled and self._cache_dir is not None,
+            cached=self._cache_enabled and self._cache_dir is not None,
         )
 
     def _start_downloads(

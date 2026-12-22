@@ -751,6 +751,11 @@ class GtfsLoader:
     or one of a zip of feeds (``_read_before``)."""
 
     @classmethod
+    def downloads(cls, params: dict[str, Any], *, cached: bool) -> bool:
+        """Whether ``prefetch_source`` has a source to fetch: a feed chosen online."""
+        return bool(params.get("fetch_feeds"))
+
+    @classmethod
     def prefetch_source(
         cls,
         params: dict[str, Any],
@@ -772,7 +777,7 @@ class GtfsLoader:
         ``fetch_feed`` makes a concurrent loader call join this download
         instead of re-issuing it. No-op without ``fetch_feeds``.
         """
-        if params.get("fetch_feeds"):
+        if cls.downloads(params, cached=cache_enabled):
             cls._download_fetched(
                 params, force_refresh=force_refresh, pinned=pinned or {}
             )
