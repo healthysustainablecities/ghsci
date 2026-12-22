@@ -58,7 +58,6 @@ class WorkflowRequest:
     start_phase: str | None = None
     recompute_policy: RecomputePolicy = "if_changed"
     source_update_mode: SourceUpdateMode = "use_available"
-    source_preflight_completed: bool = False
     stop_after_phase: bool = False
     scenario_id: str | None = None
     config_snapshot_id: str | None = None
@@ -121,7 +120,6 @@ def create_workflow(
         target_phase=request.target_phase,
         recompute_policy=request.recompute_policy,
         source_update_mode=request.source_update_mode,
-        source_preflight_completed=request.source_preflight_completed,
         stop_after_phase=request.stop_after_phase,
         status="pending",
         config_snapshot_id=request.config_snapshot_id,

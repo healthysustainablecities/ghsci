@@ -567,11 +567,9 @@ def data_preparation_thunks(
         snapshot = plane.project_config.create_snapshot(
             project_id, config, source="api", code_version=code_version()
         )
-        execution_source_mode: SourceUpdateMode = (
-            "use_available"
-            if workflow.source_preflight_completed
-            else workflow.source_update_mode
-        )
+        # Never narrowed after the request found a newer source: under
+        # ``use_available`` the loaders would be handed the project's old pins.
+        source_update_mode: SourceUpdateMode = workflow.source_update_mode
 
         def build_job() -> Any:
             if context.deployment is None:
@@ -618,7 +616,7 @@ def data_preparation_thunks(
                 staged_paths=list(prepared.staged_paths),
                 completed_task_keys=sorted(t.node_ref for t in completed),
                 completed_tasks=completed,
-                source_update_mode=execution_source_mode,
+                source_update_mode=source_update_mode,
                 code_version=code_version(),
                 created_by="workflow",
                 trace_context=workflow.trace_context,
@@ -703,8 +701,8 @@ def data_preparation_thunks(
                 # on terminal status.
                 cleanup_paths_on_terminal=[Path(p) for p in prepared.staged_paths],
                 completed_task_keys=_completed_keys(workflows, phase),
-                force_refresh=execution_source_mode == "force_redownload",
-                source_update_mode=execution_source_mode,
+                force_refresh=source_update_mode == "force_redownload",
+                source_update_mode=source_update_mode,
             )
             orch.prepare(run_row=progress.run.get(RunId(_uuid(phase.id))))
             return orch

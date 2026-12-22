@@ -103,8 +103,6 @@ class WorkflowRunRow(BaseModel):
     """Whether current phase outputs may be reused or must be regenerated."""
     source_update_mode: SourceUpdateMode = "use_available"
     """External acquisition policy, independent from phase recomputation."""
-    source_preflight_completed: bool = False
-    """The request already resolved the current remote source identity."""
     stop_after_phase: bool
     status: WorkflowStatus
     config_snapshot_id: str | None
