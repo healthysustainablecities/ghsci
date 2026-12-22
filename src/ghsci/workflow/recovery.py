@@ -154,9 +154,9 @@ class WorkflowReconciler:
         """Mark attempts from earlier boots interrupted, then settle their tasks.
 
         An interrupted attempt is the recoverable-worker-crash case: the work did
-        not fail, the process carrying it died. So the task is requeued while attempts remain rather
-        than being failed outright — the old sweep failed it unconditionally,
-        which is what made a restart destroy in-flight work.
+        not fail, the process carrying it died. So the task is requeued while
+        attempts remain rather than being failed outright — the old sweep failed it
+        unconditionally, which is what made a restart destroy in-flight work.
         """
 
         task_ids = self._workflows.interrupt_attempts_from_earlier_boots(

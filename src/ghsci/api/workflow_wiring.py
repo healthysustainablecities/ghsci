@@ -434,11 +434,8 @@ def install_workflow(
         that was busy rather than abandoned.
         """
         try:
-            return (
-                project_lease.probe(
-                    _resolve_project_path(deployment, ProjectId(UUID(project_id)))
-                )
-                is not None
+            return project_lease.owned_elsewhere(
+                _resolve_project_path(deployment, ProjectId(UUID(project_id)))
             )
         except Exception:  # noqa: BLE001 - a probe must never break the sweep
             return False

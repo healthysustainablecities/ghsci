@@ -41,7 +41,7 @@ import graphlib
 import logging
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -832,9 +832,15 @@ class Orchestrator:
         # known. One transaction now moves every API/export/tile reader from
         # the previous generation to this one: what one run produced, never a mix of
         # two. Indicators that failed are missing from it. A cancelled run leaves the
-        # previous pointer untouched, and so does one that produced nothing: every
-        # indicator failed, or it ran none (the workflow's data preparation).
-        published = bool(indicator_result_sets) and not cancelled
+        # previous pointer untouched, and so does one that produced nothing to show:
+        # it ran no indicator (the workflow's data preparation), or those that did
+        # not fail are per-point values, which store nothing and are never shown.
+        shown: Collection[str] = indicator_result_sets
+        if indicators_failed:
+            from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
+
+            shown = indicator_result_sets.keys() - ephemeral_slugs_to_grain().keys()
+        published = bool(shown) and not cancelled
         if published:
             self._project.indicator_result.publish_generation(
                 generation_id=IndicatorResultGenerationId(run_id),
@@ -885,8 +891,8 @@ class Orchestrator:
             # ``partial_success`` means "the required loaders completed but some
             # indicators or optional loaders failed". An indicator-only run has
             # no loader phase:
-            # if EVERY indicator failed it produced nothing → ``failed``.
-            if not plan.loader_classes and not indicator_result_sets:
+            # if it left nothing to show → ``failed``.
+            if not plan.loader_classes and not shown:
                 return "failed"
             return "partial_success"
         return "succeeded"

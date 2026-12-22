@@ -153,6 +153,7 @@ def _register_chain() -> None:
         name="point metric",
         computation_kind="direct",
         result_grain="sample_point",
+        result_storage="intermediate",
         value_type="numeric",
         unit="x",
         valid_min=0.0,
@@ -406,6 +407,24 @@ def _published(project: _Project, slug: str) -> Any:
     )
     assert rs is not None
     return rs
+
+
+def test_a_run_left_with_per_point_values_alone_keeps_the_results(
+    project: _Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """They are never shown and store nothing, so they succeed on a full disk:
+    publishing them alone emptied the map and called the run done."""
+    project.run()
+    served = {slug: _published(project, slug).id for slug in _CHAIN}
+    _edit_code(monkeypatch, set(_CHAIN), "refactored")
+
+    def full(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(type(project.backend.grid_layers), "put_result", full)
+    project.run(expect="failed")
+
+    assert {slug: _published(project, slug).id for slug in _CHAIN} == served
 
 
 def _leave_newer_unpublished_producers(

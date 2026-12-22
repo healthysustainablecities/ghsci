@@ -308,6 +308,15 @@ class WorkflowExecutionEngine:
             return
         phases = self._workflows.list_phases(workflow_run_id)
 
+        # A phase that waits for a launcher has nobody to acknowledge a cancel.
+        if workflow.status == "cancelling":
+            for phase in phases:
+                if phase.status == "ready" and not self.has_launched(phase.id):
+                    self._workflows.complete_phase(
+                        phase.id, status="cancelled", now=self._now()
+                    )
+            phases = self._workflows.list_phases(workflow_run_id)
+
         # Something is still running: nothing to decide. Its completion will
         # call back here.
         if any(p.status in _IN_FLIGHT for p in phases):
@@ -406,8 +415,8 @@ class WorkflowExecutionEngine:
         it wrote nothing.
 
         Indicator computation follows the same rule: its results go live before the
-        phase ends, so a run on changed inputs that dies in between has replaced
-        them. Phases that change nothing readers see until they are published
+        phase ends, so a run on changed inputs that dies in between may have
+        replaced them. Phases that change nothing readers see until they are published
         (reports) are untouched.
         """
         if self._outputs is None:

@@ -428,3 +428,17 @@ def probe(project_db_path: Path | str) -> LeaseHolder | None:
     """
     db = Path(project_db_path)
     return probe_path(handoff_claim_path(db)) or probe_path(owner_lease_path(db))
+
+
+def owned_elsewhere(project_db_path: Path | str) -> bool:
+    """Whether someone other than this API process owns the project's database.
+
+    ``probe`` also reports the handle this process opened for a page read, which a
+    launch closes. A handoff claim is always someone else's: it carries this
+    process's pid while the worker holds it.
+    """
+    db = Path(project_db_path)
+    if probe_path(handoff_claim_path(db)) is not None:
+        return True
+    holder = probe_path(owner_lease_path(db))
+    return holder is not None and (holder.role, holder.pid) != ("api", os.getpid())
