@@ -232,7 +232,7 @@ class SqliteCacheCatalogRepository:
         return None if row is None else str(row["content_sha256"])
 
     def list_retained_artifacts(self) -> list[CacheArtifactRecord]:
-        """The cached artifacts holding bytes a project pin names
+        """The cached artifacts holding bytes a project pin or published record names
         (``cache_retained_artifacts``): what an off-host archive must keep."""
         rows = fetch_all(
             self._con,

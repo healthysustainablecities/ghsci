@@ -103,8 +103,11 @@ def water_identity(ctx: LoaderContext) -> tuple[str, str]:
 
 def identity_of(path: str, day: str) -> tuple[str, str]:
     """``path`` (as ``water_polygons`` gives it) and its identity."""
+    return path, tagged_digest(KIND, day, content_sha256_of(path))
+
+
+def content_sha256_of(path: str) -> str:
+    """The SHA-256 of the kept zip ``path`` reads, hashed once per process per file."""
     zip_path = Path(path.removeprefix("/vsizip/").split(f"/{_SHAPEFILE}")[0])
     stat = zip_path.stat()
-    return path, tagged_digest(
-        KIND, day, _digest(zip_path, stat.st_size, stat.st_mtime_ns)
-    )
+    return _digest(zip_path, stat.st_size, stat.st_mtime_ns)

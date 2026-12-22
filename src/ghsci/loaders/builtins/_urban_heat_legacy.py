@@ -124,7 +124,12 @@ def selectors(p: UrbanHeatLoaderParams) -> dict[str, str]:
 
 
 def _resolved(
-    key: str, uri: str, identity: str, provider: str, **metadata: Any
+    key: str,
+    uri: str,
+    identity: str,
+    provider: str,
+    content_sha256: str | None = None,
+    **metadata: Any,
 ) -> ResolvedSource:
     from datetime import UTC, datetime
 
@@ -135,6 +140,7 @@ def _resolved(
         provider=provider,
         source_uri=uri,
         identity_sha256=identity,
+        content_sha256=content_sha256,
         resolved_at=datetime.now(UTC),
         metadata=metadata,
     )
@@ -206,6 +212,8 @@ def water_source(
         files.WATER_URL,
         files.identity_of(path, day)[1],
         "osmdata",
+        # The kept zip's own hash: what holds it against the store's size budget.
+        content_sha256=files.content_sha256_of(path),
         downloaded_on=day,
     )
 

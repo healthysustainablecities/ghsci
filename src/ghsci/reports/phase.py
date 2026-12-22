@@ -96,6 +96,7 @@ class ReportPhase:
         forget_cancellation: Callable[[], None] = lambda: None,
         envelopes: Any,
         lineage: Callable[[str], None] = lambda status: None,
+        provenance: dict[str, Any] | None = None,
     ) -> None:
         self._progress = progress
         self._project_backend = project_backend
@@ -116,6 +117,9 @@ class ReportPhase:
         self._forget_cancellation = forget_cancellation
         self._envelopes = envelopes
         self._lineage = lineage
+        # the published results it prints, by output and record digest
+        # (``workflow.provenance.provenance_reference``)
+        self._provenance = provenance
         # none when the project renders no report (``reporting.templates`` empty)
         self._languages = (
             list(project.reporting.languages)
@@ -443,6 +447,7 @@ class ReportPhase:
             status="running",
             started_at=datetime.now(UTC),
             indicator_result_set_ids=result_sets,
+            sources_json={"results": self._provenance} if self._provenance else {},
         )
         self._project_backend.report_run.record_run(run)
         started = time.perf_counter()

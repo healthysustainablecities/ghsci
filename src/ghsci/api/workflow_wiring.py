@@ -11,6 +11,8 @@ of it.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -28,9 +30,10 @@ from ghsci.redaction import Redactor
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage import project_lease
 from ghsci.storage.duckdb.backend import _resolve_project_path
-from ghsci.storage.ids import ProjectId, ScenarioId
+from ghsci.storage.ids import ProjectId, RunId, ScenarioId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.incident import IncidentWrite
+from ghsci.storage.interfaces.workflow import PhaseOutputRow
 from ghsci.storage.manager import StorageManager
 from ghsci.storage.project_lifecycle import ProjectLifecycle
 from ghsci.storage.sqlite.auth_store import AuthStore
@@ -127,6 +130,10 @@ def install_workflow(
         report_thunks,
     )
     from ghsci.workflow.progress import WorkflowProgressBackend
+    from ghsci.workflow.provenance import (
+        data_preparation_provenance,
+        indicator_provenance,
+    )
     from ghsci.workflow.publication import PhasePublisher, validate_required_tasks
     from ghsci.workflow.recovery import WorkflowReconciler
     from ghsci.workflow.registry import build_default_registry
@@ -260,7 +267,8 @@ def install_workflow(
 
         A phase that writes values on the grid also records their files, read from
         the project's database as the marker is written to it: freshness then
-        checks them without that database.
+        checks them without that database. Beside them goes what they were made
+        from (``workflow.provenance``).
         """
 
         implementation = registry.get(phase.phase_key, version=phase.phase_version)
@@ -268,16 +276,27 @@ def install_workflow(
         validation = implementation.output_validator(workflow=workflow, phase=phase)
         try:
             manifest = None
+            upstream: PhaseOutputRow | None = None
+            describe: Callable[[], dict[str, Any]]
             if phase.phase_key in WRITES_FILES:
                 project_id = ProjectId(UUID(workflow.project_id))
                 project = _project_backend(workflow.project_id)
                 if phase.phase_key == "data_preparation":
                     files = project.grid_layers.files()
+                    describe = partial(
+                        data_preparation_provenance,
+                        project,
+                        phase_run_id=RunId(UUID(phase.id)),
+                        pins_for=partial(
+                            control_plane.cache_catalog.list_project_sources,
+                            workflow.project_id,
+                        ),
+                    )
                 else:
                     # Those of the travel mode the run was of: another mode's lost
                     # file comes back only with a run of that mode.
                     config = _config_for(control_plane, workflow, project_id)
-                    files = project.grid_layers.result_files(
+                    result_sets = list(
                         project.indicator_result.current_succeeded_sets_by_slug(
                             network_mode=config.street_network.profile,
                             scenario_id=ScenarioId(UUID(workflow.scenario_id))
@@ -285,15 +304,35 @@ def install_workflow(
                             else None,
                         ).values()
                     )
+                    files = project.grid_layers.result_files(result_sets)
+                    prepared = control_plane.phase_output.get_current(
+                        workflow.project_id, "", "data_preparation"
+                    )
+                    if prepared is not None:
+                        upstream = control_plane.phase_output.get_output(
+                            prepared.current_output_id
+                        )
+                    describe = partial(
+                        indicator_provenance, result_sets, data_preparation=upstream
+                    )
                 manifest = artifact_files(
                     files, ProjectLifecycle(deployment).artifacts_dir(project_id)
                 )
+                try:
+                    manifest["provenance"] = describe()
+                except Exception:  # noqa: BLE001 - results are not lost to their record
+                    logging.getLogger("ghsci.workflow.provenance").exception(
+                        "phase %s of project %s is published without its provenance",
+                        phase.id,
+                        workflow.project_id,
+                    )
             output = publisher.publish(
                 phase,
                 project_id=workflow.project_id,
                 scenario_id=workflow.scenario_id,
                 scenario_key=workflow.scenario_key,
                 input_fingerprint=phase.desired_input_fingerprint or "",
+                upstream_output_ids=[upstream.id] if upstream is not None else None,
                 artifact_manifest=manifest,
                 validation_result=validation,
                 invalidates=list(

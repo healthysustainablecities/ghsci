@@ -307,7 +307,8 @@ source_part)`:
   region, the year or the dataset resolves afresh with no update check;
 - `resolved_json` is the pinned `ResolvedSource` (identity, `content_sha256`
   when the bytes are known, the metadata needed to rebuild the source, such as
-  scene ids or a season window), and `content_sha256` feeds the retained view.
+  scene ids or a season window), and `content_sha256` feeds the retained view
+  (`cache_retained_artifacts`): the size budget never removes a file it names.
 
 **Pins are not cache.** The runner writes them after every step that succeeded
 or was reused, whether the cache is on or off, for every loader with a source;
@@ -345,6 +346,14 @@ in place (OSM extracts, timetable links and latest copies, WorldPop;
 check. The maintenance dialog lists those projects (`GET` on the system router's
 pinned-projects route, deployment admin only). The memo has to go because a new
 project's first resolve must not trust an old resolution whose bytes are gone.
+
+**The published record holds files too** ([ADR 0030](../adr/0030-published-runs-record-their-inputs.md)).
+An update moves the pins before the run that needs them succeeds, so for a while
+the results on show can come from files no pin names. The retained view therefore
+also reads the hashes in the record of the current data preparation, and of the one
+the current indicators were computed from. Records of older runs hold nothing, and
+"Clear downloads" still removes everything in Tier 1.
+
 The global `cache.enabled=false` switch disables loader reuse as well as small
 server caches; builds fall back to scratch, and pins are still written.
 

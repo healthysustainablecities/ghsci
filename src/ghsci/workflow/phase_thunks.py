@@ -235,6 +235,7 @@ def report_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> Any:
         from ghsci.diagnostics import FailureEnvelopeFactory
         from ghsci.redaction import Redactor
         from ghsci.reports.phase import ReportPhase
+        from ghsci.workflow.provenance import provenance_reference
 
         project_id = ProjectId(_uuid(workflow.project_id))
         config = _config_for(plane, workflow, project_id)
@@ -249,6 +250,14 @@ def report_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> Any:
             )
         project_backend = backend.open_project_backend(project_id)
         deployment = context.deployment
+        results = plane.phase_output.get_current(
+            str(workflow.project_id), "", "indicator_computation"
+        )
+        made_from = provenance_reference(
+            plane.phase_output.get_output(results.current_output_id)
+            if results is not None
+            else None
+        )
 
         def build_job() -> Any:
             raise NoSchedulableWorkError("the report phase runs in the API process")
@@ -293,6 +302,7 @@ def report_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> Any:
                     redactor=Redactor(paths.scratch_root), runtime_manifest=dict
                 ),
                 lineage=_phase_lineage(context, workflow, project_id, run_id),
+                provenance=made_from,
             )
             runner.prepare()
             return runner
