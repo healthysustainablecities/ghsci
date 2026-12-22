@@ -13,7 +13,11 @@ from typing import Any
 import pytest
 
 from ghsci._hashing import tagged_digest
-from ghsci.loaders.builtins import _age_structure, _urban_heat_legacy
+from ghsci.loaders.builtins import (
+    _age_structure,
+    _legacy_heat_files,
+    _urban_heat_legacy,
+)
 from ghsci.loaders.builtins.urban_heat import UrbanHeatLoader
 from ghsci.loaders.pins import SourcePinUnavailable
 from ghsci.loaders.types import ResolvedSource
@@ -267,6 +271,70 @@ def test_heat_pins_are_named_as_the_data_page_names_them() -> None:
         "lcz": HEAT_DATASETS["lcz"].title,
         "age_structure": HEAT_DATASETS["worldpop_age"].title,
     }
+
+
+def test_the_water_polygons_pin_names_the_kept_files_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its identity mixes in the day of the download; the store's size budget keeps
+    a file by the hash of its bytes, so the pin carries that too."""
+    from ghsci._hashing import sha256_file
+    from ghsci.loaders.builtins.urban_heat import UrbanHeatLoaderParams
+
+    kept = tmp_path / "water.zip"
+    kept.write_bytes(b"polygons")
+    monkeypatch.setattr(
+        _legacy_heat_files,
+        "water_polygons_at",
+        lambda *_a, **_k: (
+            f"/vsizip/{kept}/{_legacy_heat_files._SHAPEFILE}",
+            "2026-12-22",
+        ),
+    )
+    p = UrbanHeatLoaderParams.model_validate(
+        _params(tmp_path, {}) | {"fetch_cache_dir": str(tmp_path)}
+    )
+    pin = _urban_heat_legacy.water_source(
+        p, None, cache_catalog_path=None, cache_enabled=True, force=False
+    )
+    assert pin.content_sha256 == sha256_file(kept) != pin.identity_sha256
+
+
+def test_an_earlier_water_pin_gains_the_hash_of_the_file_it_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pin made before pins carried it. Nothing is downloaded for it, and a store
+    that has since moved to another file leaves it as it was."""
+    from ghsci.loaders.builtins.urban_heat import UrbanHeatLoaderParams
+
+    downloads: list[Path] = []
+
+    def download(_url: str, dest: Path, **_kwargs: Any) -> None:
+        downloads.append(dest)
+        dest.write_bytes(b"polygons %d" % len(downloads))
+
+    monkeypatch.setattr(_legacy_heat_files, "download_to_file", download)
+    p = UrbanHeatLoaderParams.model_validate(
+        _params(tmp_path, {}) | {"fetch_cache_dir": str(tmp_path)}
+    )
+
+    def source(pin: ResolvedSource | None, *, force: bool = False) -> ResolvedSource:
+        return _urban_heat_legacy.water_source(
+            p,
+            pin,
+            cache_catalog_path=tmp_path / "global.sqlite",
+            cache_enabled=True,
+            force=force,
+        )
+
+    whole = source(None)
+    earlier = whole.model_copy(update={"content_sha256": None})
+    assert source(earlier) == whole
+    source(None, force=True)
+    assert source(earlier) == earlier
+    shutil.rmtree(tmp_path / _legacy_heat_files.KIND)
+    assert source(earlier) == earlier
+    assert len(downloads) == 2
 
 
 def test_without_the_download_store_the_error_says_how_to_fix(tmp_path: Path) -> None:

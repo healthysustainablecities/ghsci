@@ -49,12 +49,42 @@ def water_polygons(ctx: LoaderContext) -> tuple[str, str]:
     )
 
 
+def _slot(base: Path) -> tuple[str, Path]:
+    from ghsci.loaders import _artifact_cache as ac
+
+    key = ac.fingerprint(KIND, WATER_URL)
+    return key, base / key[:16]
+
+
+def kept_water_polygons(
+    base: Path, *, cache_enabled: bool, cache_catalog_path: Path | None
+) -> tuple[str, str] | None:
+    """``water_polygons_at`` when the file is already there, else ``None``."""
+    from ghsci.loaders import _artifact_cache as ac
+
+    key, landing = _slot(base)
+    found = ac.lookup_cached_at(
+        cache_enabled=cache_enabled,
+        cache_catalog_path=cache_catalog_path,
+        landing_dir=landing,
+        artifact_key=key,
+    )
+    if found is None:
+        return None
+    return (
+        f"/vsizip/{found.root_path / _ZIP}/{_SHAPEFILE}",
+        (found.root_path / _DAY).read_text(),
+    )
+
+
 def water_polygons_at(
     base: Path, *, cache_enabled: bool, cache_catalog_path: Path | None, force: bool
 ) -> tuple[str, str]:
     """``water_polygons`` kept under ``base``, the shared download store's folder for
     them: what resolving a source reads, with no run's context."""
     from ghsci.loaders import _artifact_cache as ac
+
+    key, landing = _slot(base)
 
     def build(staging: Path) -> None:
         retry_transient(
@@ -69,11 +99,10 @@ def water_polygons_at(
         )
         (staging / _DAY).write_text(_today())
 
-    key = ac.fingerprint(KIND, WATER_URL)
     cached = ac.get_or_build_cached_at(
         cache_enabled=cache_enabled,
         cache_catalog_path=cache_catalog_path,
-        landing_dir=base / key[:16],
+        landing_dir=landing,
         members=[_ZIP, _DAY],
         build=build,
         artifact_key=key,
@@ -103,8 +132,11 @@ def water_identity(ctx: LoaderContext) -> tuple[str, str]:
 
 def identity_of(path: str, day: str) -> tuple[str, str]:
     """``path`` (as ``water_polygons`` gives it) and its identity."""
+    return path, tagged_digest(KIND, day, content_sha256_of(path))
+
+
+def content_sha256_of(path: str) -> str:
+    """The SHA-256 of the kept zip ``path`` reads, hashed once per process per file."""
     zip_path = Path(path.removeprefix("/vsizip/").split(f"/{_SHAPEFILE}")[0])
     stat = zip_path.stat()
-    return path, tagged_digest(
-        KIND, day, _digest(zip_path, stat.st_size, stat.st_mtime_ns)
-    )
+    return _digest(zip_path, stat.st_size, stat.st_mtime_ns)

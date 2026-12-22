@@ -267,6 +267,7 @@ Each invocation of a report (per language, per project apply) creates one row in
 - `status` (`running`, `succeeded`, `failed`, `cancelled`)
 - `produced_file_asset_id` (FK to `catalog.file_asset` of the rendered output)
 - `lineage_json` (which indicator result sets and observations contributed)
+- `sources_json` (`results`: the published indicator output it prints, by id and by the SHA-256 of its record, which names the data preparation behind it; ADR 0030)
 - `started_at`, `completed_at`, `code_version`
 
 Reports use the same duplicate-run guard as indicators: a report run keyed on `(report_slug, language, input_fingerprint, scenario_id)` in `status IN ('running', 'succeeded')` is reused on retry.

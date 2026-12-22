@@ -148,6 +148,9 @@ database, which a worker may hold. A run that stops part-way through data prepar
 also leaves its output out of date, unless it could only write the same data again: same
 settings, same sources, same version of the app.
 
+The same column keeps what the output was made from, under `provenance`
+(`workflow/provenance.py`, [ADR 0030](../adr/0030-published-runs-record-their-inputs.md)).
+
 The client says what it *wants* ("bring this project up to date"), not which
 phases that means. A client that named the sequence would need updating whenever
 the sequence changed, which is the coupling being removed.
