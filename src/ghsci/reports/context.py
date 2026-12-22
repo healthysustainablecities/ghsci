@@ -20,7 +20,7 @@ from ghsci.catalog.attribution import Credit
 from ghsci.indicators.custom_area_terms import AreasShortfall
 from ghsci.settings.reporting import ReportingConfig
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 _CONFIG = ConfigDict(extra="forbid", frozen=True)
 
@@ -67,14 +67,23 @@ class ReportStats(BaseModel):
     """Population near frequent transport (every 20 minutes or better), or near
     any stop when the project has no timetable (``public_transport_frequent``)."""
     public_transport_frequent: bool = True
+    public_transport_distances_m: list[int] = [500]
+    """The walking distances the share was scored at, shortest first
+    (``WalkRule.distances_m``), named in its sentence."""
     large_open_space: float | None = None
+    large_open_space_distances_m: list[int] = [500]
     population_density_threshold: float | None = None
     """The neighbourhood density that meets the walking target (people per
-    km², 25-city reference), named in its sentence."""
+    km²) in these results, named in its sentence."""
+    population_density_threshold_published: bool = True
+    """The threshold is the 25-city reference's, whose sentence may name the 80%
+    probability of walking it was derived for."""
     intersection_density_threshold: float | None = None
     """Likewise for street intersections per km²."""
+    intersection_density_threshold_published: bool = True
     green_cover: float | None = None
     green_space_access: float | None = None
+    green_space_distances_m: list[int] = [500]
     heat_most_vulnerable: float | None = None
     hot_season_start: str = ""
     """ISO date; empty without urban heat."""
@@ -94,8 +103,8 @@ AccessDestination = Literal[
 
 class AccessBar(BaseModel):
     """One bar of the access profile: the share of the population within
-    500 m of a destination, and the 25-city reference it is drawn against
-    (percent, 0-100)."""
+    ``distances_m`` of a destination, and the 25-city reference it is drawn against
+    (percent, 0-100; always at 500 m)."""
 
     model_config = _CONFIG
 
@@ -106,6 +115,7 @@ class AccessBar(BaseModel):
     p25: float
     p50: float
     p75: float
+    distances_m: list[int] = [500]
 
 
 class ReportBasemap(BaseModel):
@@ -144,7 +154,7 @@ class ReportMap(BaseModel):
     data_min: float
     data_max: float
     criteria: float | None = None
-    """A threshold map's target (25-city reference), marked on its colour bar."""
+    """A threshold map's target, marked on its colour bar."""
     basemap: ReportBasemap | None = None
     """Greyscale imagery under the cells; none draws them on white."""
     by_areas: bool = False

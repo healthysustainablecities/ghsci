@@ -3914,8 +3914,8 @@ export interface components {
         };
         /**
          * DistributionTarget
-         * @description A value the squares are read against: the walking threshold of the bundled
-         *     25-city reference (Cerin et al. 2022). A square at the value meets it.
+         * @description A value the squares are read against: the walking threshold, by default the
+         *     bundled 25-city reference's (Cerin et al. 2022). A square at the value meets it.
          */
         DistributionTarget: {
             /** Value */

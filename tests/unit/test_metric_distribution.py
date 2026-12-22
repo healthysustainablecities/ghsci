@@ -8,7 +8,7 @@ import pytest
 
 from ghsci.api.indicator_service import IndicatorListItem
 from ghsci.api.metric_distribution import DistributionTarget, metric_distributions
-from ghsci.api.workspace import _indicator_descriptor
+from ghsci.api.workspace import _distribution, _indicator_descriptor
 from ghsci.distributions import class_totals
 from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
 from ghsci.storage.ids import FeatureId
@@ -40,6 +40,16 @@ def test_targets_come_from_the_bundled_reference() -> None:
             value=100, share_slug="pop_pct_nh_intersection_density_meets_threshold"
         ),
     }
+
+
+def test_the_target_is_the_threshold_of_the_results() -> None:
+    slug = "local_nh_population_density"
+    found = _distribution(slug, {slug: 4000.0})
+    assert found is not None and found.target is not None
+    assert found.target.value == 4000
+    default = _distribution(slug, {})
+    assert default is not None and default.target is not None
+    assert default.target.value == 5700
 
 
 def test_the_bars_agree_with_the_stored_share() -> None:

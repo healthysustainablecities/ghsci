@@ -39,7 +39,7 @@ for a reviewer."""
 # with Latin digits, so they are swapped in after formatting.
 # ponytail: covers the shipped languages' systems; ICU (PyICU or icu4py) would
 # replace the table if a language with another system ships.
-_DIGITS = {"arab": "٠١٢٣٤٥٦٧٨٩", "arabext": "۰۱۲۳۴۵۶۷۸۹"}
+_DIGITS = {"arab": "٠١٢٣٤٥٦٧٨٩", "arabext": "۰۱۲۳۴۵۶۷۸۹", "deva": "०१२३४५६७८९"}
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
 
 

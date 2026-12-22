@@ -4,8 +4,9 @@ Every value the report prints is ghsci's own, read from the published
 generation snapshot (``analytics.snapshots``): the city-level shares, the access
 profile, the maps' cells, the study region. The project's settings supply
 the names, narrative, photographs, sources and boundary layers; the bundled
-25-city reference supplies the comparison values and thresholds (legacy GHSCI's
-published constants, S5.4). Legacy's results never enter here.
+25-city reference supplies the comparison values (legacy GHSCI's published
+constants, S5.4). The walking distances and thresholds are those the results were
+computed with. Legacy's results never enter here.
 
 Nothing here fetches: the maps' imagery comes from ``imagery``, which the report
 phase gives (frozen from the deployment's source, ``reports.basemap``).
@@ -16,7 +17,7 @@ from __future__ import annotations
 import ast
 import json
 import math
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,8 @@ import shapely
 from ghsci.analytics.snapshots import GenerationSnapshot
 from ghsci.bundled_data import resolve_source_locator
 from ghsci.catalog.resolution import resolve_source_selection
+from ghsci.indicators.access_views import published_walk_rules
+from ghsci.indicators.builtins.composites import published_thresholds
 from ghsci.indicators.builtins.custom_areas import (
     AREA_MAPS,
     AREA_POPULATION_SLUG,
@@ -61,6 +64,7 @@ from ghsci.roi._where import (
 from ghsci.settings import ProjectConfig
 from ghsci.settings.reporting import ReportImage
 from ghsci.storage.ids import IndicatorResultSetId
+from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
 
 Imagery = Callable[[tuple[float, float, float, float], str, bool], ReportBasemap | None]
 """``(extent, crs, greyscale)`` -> the frozen imagery, or None without it."""
@@ -97,6 +101,9 @@ GRID_LAYER_MAPS: dict[MapName, str] = {
     "land_surface_temperature": INPUT_COLUMNS["lst"][0],
 }
 _PT_ANY = "pct_access_500m_pt_any_score"
+_PT_ANY_SHARE = "pop_pct_access_500m_pt_any_score"
+_PT_FREQUENT_SHARE = "pop_pct_access_500m_pt_gtfs_freq_20_score"
+_LARGE_OPEN_SPACE = "pop_pct_access_500m_public_open_space_large_score"
 _AREA_PT_ANY = area_slug(f"pop_{_PT_ANY}")
 _REGION_POPULATION = "region_population"
 _GREEN_COVER = "green_cover_pct"
@@ -172,6 +179,7 @@ def build_context(
     green_spaces: Sequence[Any] = (),
     methodology: str | None = None,
     heat_method: str | None = None,
+    result_sets: Mapping[str, IndicatorResultSetRow] | None = None,
 ) -> ReportContext:
     """The report context of ``project``'s published ``snapshot``.
 
@@ -182,7 +190,15 @@ def build_context(
     the green space access map: a snapshot holds no open spaces. ``methodology``
     is the one the published results were computed with (``results_methodology``),
     which says whether the city counts its border cells whole; None claims it does
-    not, as the area summary does before a run."""
+    not, as the area summary does before a run. ``result_sets`` are the published
+    results' sets by slug, which record the walking distances and thresholds the
+    figures were computed with; without them, the published method's."""
+    walks = published_walk_rules(result_sets or {})
+    thresholds = published_thresholds(result_sets or {})
+
+    def distances(slug: str) -> list[int]:
+        return walks[slug].distances_m if slug in walks else [500]
+
     resolve = local_path or _bundled_only
     region_wgs84, cells_wgs84, results, areas_wgs84 = _read(
         snapshot, project.street_network.profile, by_areas=reports_by_areas(project)
@@ -195,9 +211,7 @@ def build_context(
     region_values = {slug: values.get(_REGION_KEY) for slug, values in results.items()}
     reference = load_25city_reference()
 
-    frequent = (
-        region_values.get("pop_pct_access_500m_pt_gtfs_freq_20_score") is not None
-    )
+    frequent = region_values.get(_PT_FREQUENT_SHARE) is not None
     by_areas = reports_by_areas(project) and any(
         area in results.get(slug, {})
         for slug in AREA_MAPS.values()
@@ -240,12 +254,12 @@ def build_context(
             ]
         )
         # the target is a neighbourhood's: an area's gross density has none
-        threshold = None if by_areas else reference.thresholds.get(slug)
+        threshold = None if by_areas else thresholds.get(slug)
         drawn = F.report_map(
             name,
             valued,
             region,
-            threshold.criteria if threshold else None,
+            threshold,
             on_top=(
                 list(to_metric(np.array(list(green_spaces), dtype=object)))
                 if name == "green_space_access" and len(green_spaces)
@@ -284,7 +298,11 @@ def build_context(
     boundary_citations = [reporting.boundary_citation] + [
         layer.citation for layer in reporting.boundary_layers.values()
     ]
-    thresholds = reference.thresholds
+    transport = _PT_FREQUENT_SHARE if frequent else _PT_ANY_SHARE
+    density, intersections = (
+        thresholds["local_nh_population_density"],
+        thresholds["local_nh_intersection_density"],
+    )
     season = _hot_season(snapshot) if "land_surface_temperature" in maps else ("", "")
     imagery_citations = imagery_credits(maps, heat_method)
     areas = None
@@ -336,23 +354,20 @@ def build_context(
             walkability_above_median=region_values.get(_SHARES[0]),
             population_density_meets=region_values.get(_SHARES[1]),
             intersection_density_meets=region_values.get(_SHARES[2]),
-            public_transport=region_values.get(
-                "pop_pct_access_500m_pt_gtfs_freq_20_score"
-                if frequent
-                else "pop_pct_access_500m_pt_any_score"
-            ),
+            public_transport=region_values.get(transport),
             public_transport_frequent=frequent,
-            large_open_space=region_values.get(
-                "pop_pct_access_500m_public_open_space_large_score"
-            ),
-            population_density_threshold=thresholds[
-                "local_nh_population_density"
-            ].criteria,
-            intersection_density_threshold=thresholds[
-                "local_nh_intersection_density"
-            ].criteria,
+            public_transport_distances_m=distances(transport),
+            large_open_space=region_values.get(_LARGE_OPEN_SPACE),
+            large_open_space_distances_m=distances(_LARGE_OPEN_SPACE),
+            population_density_threshold=density,
+            population_density_threshold_published=density
+            == reference.thresholds["local_nh_population_density"].criteria,
+            intersection_density_threshold=intersections,
+            intersection_density_threshold_published=intersections
+            == reference.thresholds["local_nh_intersection_density"].criteria,
             green_cover=region_values.get(_GREEN_COVER),
             green_space_access=region_values.get(_GREEN_ACCESS),
+            green_space_distances_m=distances(_GREEN_ACCESS),
             heat_most_vulnerable=region_values.get(_HEAT_MOST_VULNERABLE),
             hot_season_start=season[0],
             hot_season_end=season[1],
@@ -366,6 +381,7 @@ def build_context(
                 p25=reference.access[slug].p25,
                 p50=reference.access[slug].p50,
                 p75=reference.access[slug].p75,
+                distances_m=distances(slug),
             )
             for destination, slug in ACCESS
         ],
