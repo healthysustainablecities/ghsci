@@ -135,7 +135,8 @@ function walkTo(
 			return walk?.gradual ? m.measure_walk_gradual(words) : m.measure_walk_statement(words);
 		},
 		map: (walk) => {
-			// The first class is the walk the share counts.
+			// The first class ends where the share's walk does. A square shows the median
+			// walk of its street points, so the two do not count the same.
 			const near = Math.min(...distancesOf(walk));
 			return {
 				source: { access: key },
@@ -185,8 +186,8 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 				Clock,
 				m.measure_regular_transport,
 				m.place_regular_transport,
-				({ config }) =>
-					weekdayTimetable(config)
+				({ config, outdated }) =>
+					!outdated && weekdayTimetable(config)
 						? m.measure_regular_transport_weekday()
 						: m.measure_regular_transport_note()
 			),
@@ -222,8 +223,10 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 				slug: DENSITY,
 				icon: Users,
 				name: m.measure_density,
-				statement: ({ config }) =>
-					oneKilometre(config) ? m.measure_density_statement() : m.measure_density_benchmark(),
+				statement: ({ config, outdated }) =>
+					!outdated && oneKilometre(config)
+						? m.measure_density_statement()
+						: m.measure_density_benchmark(),
 				note: m.measure_density_note,
 				map: gridMap(
 					'local_nh_population_density',
@@ -352,14 +355,18 @@ export function topicViews(input: TopicInput): TopicView[] {
 }
 
 /** The classes of `map` over a raster whose sorted sample of values is `sample`: null
- *  while a map classed by its own values waits for them. */
+ *  while a map classed by its own values waits for them. None starts past `horizon`,
+ *  where the search for a walk ended. */
 export function classesOf(
 	map: MeasureMap,
-	sample: number[] | undefined
+	sample: number[] | undefined,
+	horizon: number | null = null
 ): { breaks: number[]; ramp: string[]; bands: string[] } | null {
 	const { ramp, format = (value: number) => formatNumber(value) } = map;
 	if (!map.breaks && !sample?.length) return null;
-	const breaks = map.breaks ?? [
+	const breaks = map.breaks?.filter(
+		(at, index) => index === 0 || horizon === null || at < horizon
+	) ?? [
 		...new Set([0.2, 0.4, 0.6, 0.8].map((at) => Math.round(quantileSorted(sample!, at)! * 10) / 10))
 	];
 	return {
@@ -376,7 +383,7 @@ export function classesOf(
 // Each sentence below holds for the published method. Where the project sets it
 // otherwise, the sentence is left out rather than said wrongly.
 // ponytail: read from the settings, as no response carries a result's parameters; they
-// can have changed since the run (the page then says the results are out of date).
+// can have changed since the run, so none is said of results that are out of date.
 
 const oneKilometre = ({ indicators }: ProjectDraftConfig): boolean =>
 	Number(indicators?.overrides?.sp_local_nh_avg_pop_density?.density_buffer_m ?? 1000) === 1000;
@@ -427,12 +434,11 @@ export function definitions(input: TopicInput, topics: readonly TopicView[]): st
 	const ndvi = formatNumber(config.green_space?.ndvi_threshold ?? 0.2);
 	const period = heatPeriod(heatWindow, false);
 	return [
-		measured.size && hundredMetreGrid(config) && m.topic_measured_shares(),
-		measured.has(REGULAR) && weekdayTimetable(config) && m.topic_measured_interval(),
-		measured.has(DENSITY) && oneKilometre(config) && m.topic_measured_density(),
+		!outdated && measured.size && hundredMetreGrid(config) && m.topic_measured_shares(),
+		!outdated && measured.has(REGULAR) && weekdayTimetable(config) && m.topic_measured_interval(),
+		!outdated && measured.has(DENSITY) && oneKilometre(config) && m.topic_measured_density(),
 		measured.has(CONNECTIVITY) && m.topic_measured_connectivity(),
 		(measured.has(DENSITY) || measured.has(CONNECTIVITY)) && m.topic_measured_benchmarks(),
-		// The figures may have been computed with another vegetation index.
 		measured.has(LARGE_GREEN) && !outdated && m.topic_measured_green_space({ ndvi }),
 		measured.has(VEGETATION) && !outdated && m.topic_measured_vegetation({ ndvi }),
 		measured.has(TEMPERATURE) &&

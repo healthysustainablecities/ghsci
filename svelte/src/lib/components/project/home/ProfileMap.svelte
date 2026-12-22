@@ -9,7 +9,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import ClassLegend from './ClassLegend.svelte';
-	import type { MapRaster } from './profileMap.js';
+	import type { MapFrame, MapRaster } from './profileMap.js';
 	import { classesOf, type MeasureMap } from './topics.js';
 
 	let {
@@ -44,7 +44,9 @@
 		measure && raster.state !== 'pending' ? (raster.url ?? raster.none) : null
 	);
 	const tileJson = useRasterTileJson(() => drawn);
-	const classes = $derived(measure && classesOf(measure, tileJson.data?.percentiles));
+	const classes = $derived(
+		measure && classesOf(measure, tileJson.data?.percentiles, raster.horizon)
+	);
 	const missing = $derived(
 		raster.state === 'busy'
 			? m.profile_map_busy()
@@ -52,19 +54,24 @@
 				? m.profile_map_missing()
 				: ''
 	);
-	// Kept while the next view is read, so the legend's classes stay in their places.
-	let horizon = $state<number | null>(null);
-	$effect(() => {
-		if (raster.horizon !== null) horizon = raster.horizon;
-	});
 	const waiting = $derived(
 		!!measure && !missing && (raster.state === 'pending' || !classes || !tileJson.data)
 	);
-	const frame = $derived(
-		drawn && classes && !missing
-			? { value: raster.url, none: raster.none, breaks: classes.breaks, ramp: classes.ramp }
+	const frame = $derived.by((): MapFrame | null =>
+		measure && drawn && classes && !missing
+			? {
+					...classes,
+					value: raster.url,
+					none: raster.none,
+					title: measure.title,
+					label: m.measure_map_alt({ name, title: measure.title, count: classes.ramp.length }),
+					horizon: 'access' in measure.source ? raster.horizon : null,
+					streets: !!measure.streets
+				}
 			: null
 	);
+	/** The one the map has in view, which the legend is of. */
+	let shown = $state.raw<MapFrame | null>(null);
 </script>
 
 <div class="absolute inset-0">
@@ -78,9 +85,8 @@
 			credits,
 			padding,
 			wide,
-			label: measure
-				? m.measure_map_alt({ name, title: measure.title, count: measure.ramp.length })
-				: name
+			name,
+			onShown: (next: MapFrame | null) => (shown = next)
 		}}
 		failureTitle={m.boundary_map_failed()}
 	>
@@ -95,14 +101,8 @@
 		>
 			{#if missing}
 				<p class="text-muted-foreground text-xs">{missing}</p>
-			{:else if classes}
-				<ClassLegend
-					title={measure.title}
-					bands={classes.bands}
-					ramp={classes.ramp}
-					horizon={'access' in measure.source ? (raster.horizon ?? horizon) : null}
-					streets={measure.streets}
-				/>
+			{:else if shown}
+				<ClassLegend {...shown} />
 			{:else}
 				<p class="text-xs font-semibold">{measure.title}</p>
 				<Skeleton class="mt-1.5 h-6" />

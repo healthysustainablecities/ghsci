@@ -105,7 +105,7 @@ test('draws the walk in fixed classes, and no result in a colour of its own', as
 	expect(none.url).toBe(url('none'));
 	expect(none.scale).toMatchObject({ breaks: [], colors: [MAP_INK.light.noResult] });
 	// Under the study-area line, which stays readable over every square.
-	expect(walk.beforeId).toBe('profile-region:line');
+	expect(walk.beforeId).toBe('profile-region:casing');
 	const legend = screen.getByTestId('profile-legend');
 	for (const text of ['Walk to a food market', '<500 m', '≥1.5 km', '> 2 km'])
 		await expect.element(legend.getByText(text)).toBeVisible();
@@ -148,10 +148,14 @@ test('another measure loads unseen, the one before it on the map until then', as
 	// Its view is being read.
 	await screen.rerender({ raster: { ...ready(null), state: 'pending' } });
 	expect(seen().map((one) => one.url)).toEqual([url('distance')]);
-	await screen.rerender({ raster: ready(url('stop')) });
+	await screen.rerender({ measure: TEMPERATURE, raster: ready(url('stop')) });
 	await expect.poll(() => rasters().length).toBe(2);
 	expect(seen().map((one) => one.url)).toEqual([url('distance')]);
+	// The legend stays with the map it is of.
+	const legend = screen.getByTestId('profile-legend');
+	await expect.element(legend).toMatchTextContent(/Walk to a food market/);
 	document.querySelectorAll<HTMLElement>('[data-testid="value-raster"]')[1].click();
+	await expect.element(legend).toMatchTextContent(/Land surface temperature/);
 	await expect.poll(() => rasters().map((one) => one.url)).toEqual([url('stop')]);
 	expect(seen()).toHaveLength(1);
 });
@@ -185,7 +189,24 @@ test('the names of the basemap are over the study-area line, and the pin over th
 		.poll(() => (layer.mock.contexts[0] as MlMap | undefined)?.getLayersOrder(), {
 			timeout: 10_000
 		})
-		.toEqual(['base', 'profile-region:line', 'names', 'profile-pin:circle']);
+		.toEqual([
+			'base',
+			'profile-region:casing',
+			'profile-region:line',
+			'names',
+			'profile-pin:circle'
+		]);
+});
+
+test('a basemap that comes in over the map goes back under it', async () => {
+	const layer = vi.spyOn(MlMap.prototype, 'addLayer');
+	await mount();
+	const map = () => layer.mock.contexts[0] as MlMap;
+	await expect.poll(() => map()?.getLayer('profile-region:line'), { timeout: 10_000 }).toBeTruthy();
+	map().moveLayer('base');
+	await expect
+		.poll(() => map().getLayersOrder())
+		.toEqual(['base', 'profile-region:casing', 'profile-region:line', 'names']);
 });
 
 test('zooms to the pin, with the button of the results map back to the whole area', async () => {
@@ -199,7 +220,7 @@ test('zooms to the pin, with the button of the results map back to the whole are
 	await screen.rerender({ pin: { lon: 10.1, lat: 44.1 } });
 	await expect.poll(() => map().getZoom(), { timeout: 10_000 }).toBeCloseTo(14.5);
 	expect(map().getCenter().lng).toBeCloseTo(10.1);
-	expect(rasters().map(({ opacity }) => opacity)).toEqual([0.6, 0.6]);
+	await expect.poll(() => rasters().map(({ opacity }) => opacity)).toEqual([0.6, 0.6]);
 
 	await back.click();
 	await expect.poll(() => map().getZoom(), { timeout: 10_000 }).toBeCloseTo(city);

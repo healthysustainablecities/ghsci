@@ -100,6 +100,12 @@ test('a walk scored with other distances, or gradually, says so', () => {
 	const two = measure(FOOD, figure(FOOD, 60, { distances_m: [800, 400], gradual: false }));
 	expect(two.statement).toBe('of residents live within a 800 m or 400 m walk of a food market');
 	expect(two.map!.breaks).toEqual([400, 800, 1200]);
+	// No class starts past the end of the search.
+	const far = measure(FOOD, figure(FOOD, 60, { distances_m: [1000], gradual: false })).map!;
+	expect(classesOf(far, undefined, 2000)).toMatchObject({
+		breaks: [1000],
+		bands: ['<1 km', '≥1 km']
+	});
 	const gradual = measure(FOOD, figure(FOOD, 60, { distances_m: [500], gradual: true }));
 	expect(gradual.statement).toMatch(/average gradual score/);
 	// Not so many residents of a hundred: no dots.
@@ -154,7 +160,7 @@ test('a metric hidden or off has no row, and a topic left empty goes', () => {
 
 test('the notes, word for word', () => {
 	expect(notes()).toBe(
-		'Shares weight 100 m grid squares by estimated residents. Average scheduled interval between departures, weekday timetable (GTFS), in the time window set for the project. Density: 5,700+ residents per km² within a 1 km walk. Connectivity: 100+ intersections per km². Benchmarks associated with walking for transport (Lancet Global Health, 2022); not predictions. Large green space: public open space of 1 ha+ with vegetation index 0.2+. Vegetation cover: share of valid Sentinel-2 pixels with annual mean vegetation index 0.2+. Surface temperature: Landsat 8, May 1 – August 31, 2026, averaged over grid squares weighted by residents. Not air temperature. Heat vulnerability index (Turner et al., 2025): exposure, sensitivity, adaptive capacity; class 5 of 5.'
+		'Shares weight 100 m grid squares by estimated residents. Average scheduled interval between departures, weekday timetable (GTFS), in the time window set for the project. Density: 5,700+ residents per km² within a 1 km walk. Connectivity: 100+ intersections per km². Benchmarks associated with walking for transport (Lancet Global Health, 2022); not predictions. Large green space: public open space of 1 ha+ with vegetation index 0.2+. Vegetation cover: share of valid Sentinel-2 pixels with annual mean vegetation index 0.2+. Surface temperature: Landsat 8, May 1 – August 31, 2026, averaged over grid squares weighted by residents. Not air temperature. Heat vulnerability index (Turner et al., 2025): exposure, sensitivity, adaptive capacity; class 5 of 5. Shares leave out residents of squares without a class.'
 	);
 	// Of what is measured only.
 	expect(notes({ slugs: [FOOD], metrics: [metric('heat', HEAT)] })).toBe(
@@ -204,6 +210,10 @@ test('a sentence that states a setting goes when the project sets it otherwise',
 		{ method: 'legacy_grid' }
 	] as const)
 		expect(notes({ config: { aggregation } })).toMatch(/100 m/);
+
+	// The settings can have changed since: nothing is said of them.
+	expect(notes({ outdated: true })).not.toMatch(/100 m|1 km|weekday/);
+	expect(measure(DENSITY, { outdated: true }).statement).not.toMatch(/1 km/);
 
 	const sources = defaultProjectDraft().sources;
 	for (const [params, weekday] of [

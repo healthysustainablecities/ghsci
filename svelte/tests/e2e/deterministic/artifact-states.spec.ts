@@ -22,9 +22,7 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		// replaces results, the page keeps the profile's place and says so above it. Every
 		// other state is the project card, which names it.
 		const city = scenario.hasComputedResults === true && !scenario.hasRenderableResults;
-		await expect(page.getByRole('region', { name: 'Deterministic City' })).toHaveCount(
-			city ? 1 : 0
-		);
+		await expect(page.getByTestId('statement')).toHaveCount(city ? 1 : 0);
 		if (!city) {
 			const card = page.getByRole('article', { name: 'Deterministic City' });
 			const replacing = scenario.overall === 'running' && scenario.hasRenderableResults;

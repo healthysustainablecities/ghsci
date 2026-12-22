@@ -8,10 +8,19 @@ export type MapRaster = {
 	state: 'pending' | 'busy' | 'ready';
 };
 
-/** What the map paints: the rasters of one measure and their classes. */
+/** What the map paints, the rasters of one measure and their classes, with the legend
+ *  and the words that go with them and with no other. */
 export type MapFrame = {
 	value: string | null;
 	none: string | null;
 	breaks: number[];
 	ramp: string[];
+	bands: string[];
+	title: string;
+	/** The map in words. */
+	label: string;
+	/** How far a walking map's search went, in metres. */
+	horizon: number | null;
+	/** Squares with no street are left uncoloured. */
+	streets: boolean;
 };

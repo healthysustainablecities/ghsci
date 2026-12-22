@@ -132,15 +132,42 @@
 		catalog.data ? visibleFigures(catalog.data.items, citySummary.data?.figures ?? []) : []
 	);
 	const cityLine = $derived(factTexts(cityFigures));
-	const hasProfile = $derived.by(
-		() =>
-			cityLine.length > 0 ||
+	const cfg = $derived(projectStore.config);
+	// Anything to say before the figures: why they are out of date, or a run.
+	const bannered = $derived(running || analysis?.overall_status !== 'current');
+
+	// The topics and the generation they state. The last ones stay while the next
+	// generation is read, so a run's end does not take the page from under its reader.
+	const readTopics = $derived.by(() => {
+		if (!catalog.data || !citySummary.data) return null;
+		const input: TopicInput = {
+			metrics: catalog.data.items,
+			figures: citySummary.data.figures,
+			heatWindow: citySummary.data.heat_window ?? null,
+			config: cfg,
+			outdated: bannered
+		};
+		const topics = topicViews(input);
+		return {
+			version: cityVersion,
+			computedAt: citySummary.data.computed_at,
+			facts: cityLine,
+			topics,
+			sentences: definitions(input, topics)
+		};
+	});
+	let lastTopics = $state.raw<typeof readTopics>(null);
+	$effect(() => {
+		if (readTopics) lastTopics = readTopics;
+	});
+	const below = $derived(readTopics ?? lastTopics);
+	const hasProfile = $derived(
+		cityLine.length > 0 ||
 			!!readTopics?.topics.some(({ measures }) => measures.some(({ text }) => text !== null))
 	);
 	// What the project card states about the city itself.
 	const facts = $derived(cityFacts(catalog.data?.items ?? [], citySummary.data?.figures ?? []));
 
-	const cfg = $derived(projectStore.config);
 	const readiness = $derived(getProjectReadiness(cfg));
 	// `firstMissingHref` is RELATIVE by contract (readiness.ts) — every registry in
 	// this app holds relative slugs and the consumer scopes them. Three call sites
@@ -272,9 +299,6 @@
 				(cityVersion !== null && (citySummary.isPending || catalog.isPending)))
 	);
 	const showProfile = $derived(profiled && (hasProfile || profilePending));
-	// Anything to say before the figures: why they are out of date, or a run.
-	const bannered = $derived(running || analysis?.overall_status !== 'current');
-
 	// The area the results were computed over. The settings' own can have changed
 	// since, which is one way results go out of date; it stands in when the published
 	// one cannot be read.
@@ -321,31 +345,6 @@
 
 	// --- the topics, and the measure on the map ---------------------------------
 
-	// The topics and the generation they state. The last ones stay while the next
-	// generation is read, so a run's end does not take the page from under its reader.
-	const readTopics = $derived.by(() => {
-		if (!catalog.data || !citySummary.data) return null;
-		const input: TopicInput = {
-			metrics: catalog.data.items,
-			figures: citySummary.data.figures,
-			heatWindow: citySummary.data.heat_window ?? null,
-			config: cfg,
-			outdated: bannered
-		};
-		const topics = topicViews(input);
-		return {
-			version: cityVersion,
-			computedAt: citySummary.data.computed_at,
-			facts: cityLine,
-			topics,
-			sentences: definitions(input, topics)
-		};
-	});
-	let lastTopics = $state.raw<typeof readTopics>(null);
-	$effect(() => {
-		if (readTopics) lastTopics = readTopics;
-	});
-	const below = $derived(readTopics ?? lastTopics);
 	/** Nothing to show yet: the places are held. */
 	const holding = $derived(profilePending && !below);
 
@@ -379,6 +378,14 @@
 				)
 			};
 	});
+	// The input layers' rasters, held through a run: it replaces them before the figures.
+	let layerRasters = $state.raw<Map<string, string | null> | null>(null);
+	$effect(() => {
+		if (!unsettled && manifest.data)
+			layerRasters = new Map(
+				manifest.data.layers.map((layer) => [layer.type_slug, layer.raster_url ?? null])
+			);
+	});
 	/** The raster of the measure on the map, only ever of the figures' own generation. */
 	const raster = $derived.by((): MapRaster => {
 		const known = (url: string | null, state: MapRaster['state'] = 'ready') => ({
@@ -390,8 +397,8 @@
 		if (!source) return known(null);
 		if ('access' in source) return walkingMap(projectStore.id, accessView, unsettled);
 		if ('layer' in source) {
-			const layer = manifest.data?.layers.find(({ type_slug }) => type_slug === source.layer);
-			return known(layer?.raster_url ?? null, manifest.isPending ? 'pending' : 'ready');
+			if (!layerRasters) return known(null, unsettled ? 'busy' : 'pending');
+			return known(layerRasters.get(source.layer) ?? null);
 		}
 		if (gridRasters && gridRasters.version === below?.version)
 			return known(gridRasters.urls.get(source.grid) ?? null);

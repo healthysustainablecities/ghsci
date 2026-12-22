@@ -44,7 +44,7 @@
 				{#each sentences as sentence (sentence)}
 					<li>{sentence}</li>
 				{/each}
-				<li>{m.about_blank_squares()}</li>
+				<li>{m.about_walking_maps()}</li>
 				<li>{m.about_address()}</li>
 			</ul>
 			<p>

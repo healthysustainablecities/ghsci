@@ -24,7 +24,8 @@
 		credits,
 		padding,
 		wide,
-		label
+		name,
+		onShown
 	}: {
 		region: Geometry;
 		/** Null: no raster to draw. */
@@ -35,16 +36,23 @@
 		credits: string[];
 		padding: PaddingOptions;
 		wide: boolean;
-		/** What the map shows, in words. */
-		label: string;
+		/** The city's: the map's name while it shows no measure. */
+		name: string;
+		/** Told what the map has in view, each time that changes. */
+		onShown: (frame: MapFrame | null) => void;
 	} = $props();
 
+	/** Under the line in the other ink, so that it shows on any basemap. */
+	const CASING = 'profile-region:casing';
 	const OUTLINE = 'profile-region:line';
 	const PIN = 'profile-pin:circle';
 	/** Streets and their names: some 600 m around the pin. */
 	const PIN_ZOOM = 14.5;
 	/** At that zoom the streets show through the squares. */
 	const PIN_OPACITY = 0.6;
+	const STREET_ZOOM = 13;
+	/** A raster whose tiles hang is shown all the same, after this long. */
+	const LOAD_LIMIT_MS = 10_000;
 
 	let map = $state<MlMap | undefined>();
 	const ink = $derived(MAP_INK[themeStore.resolved]);
@@ -77,7 +85,16 @@
 			if (next && shown && !same(next, shown) && !arrived) return;
 			if (!same(next, shown)) loaded.clear();
 			shown = next;
+			onShown(next);
 		});
+	});
+	// What was loaded of a frame dies with it, when another is chosen before it is in.
+	const loading = $derived(waiting || same(frame, shown) ? '' : urlsOf(frame).join());
+	$effect.pre(() => {
+		const urls = loading ? loading.split(',') : [];
+		loaded.clear();
+		const limit = setTimeout(() => urls.forEach((url) => loaded.add(url)), LOAD_LIMIT_MS);
+		return () => clearTimeout(limit);
 	});
 	const layers = $derived(
 		[shown, waiting || same(frame, shown) ? null : frame].flatMap((of) =>
@@ -105,7 +122,8 @@
 	);
 	/** The map is at the pin, not at the whole study area. */
 	let near = $state(false);
-	const opacity = $derived(near ? PIN_OPACITY : 1);
+	let atStreets = $state(false);
+	const opacity = $derived(near && atStreets ? PIN_OPACITY : 1);
 	/** The reader moved the map since it was last framed: a resize leaves it there. */
 	let moved = false;
 	function frameMap(on: MlMap, animate: boolean): void {
@@ -140,26 +158,39 @@
 			if (!moved) frameMap(on, false);
 		};
 		on.on('movestart', onMove);
+		const onZoom = () => (atStreets = on.getZoom() >= STREET_ZOOM);
 		on.on('resize', onResize);
+		on.on('zoomend', onZoom);
 		return () => {
 			on.off('movestart', onMove);
 			on.off('resize', onResize);
+			on.off('zoomend', onZoom);
 		};
 	});
 	// The canvas is the map a reader moves: it says what the map shows.
-	$effect(() => map?.getCanvas().setAttribute('aria-label', label));
+	$effect(() => map?.getCanvas().setAttribute('aria-label', shown?.label ?? name));
 
-	// The basemap's names, over the squares. At every change of the style: a theme flip
-	// brings another basemap in under the map's own layers.
+	// The squares over the basemap, and its names over the squares. At every change of the
+	// style: another basemap can come in with its roads over the map's own layers.
 	$effect(() => {
 		if (!map) return;
 		const on = map;
 		const { pin: lettering, pinHalo: halo } = ink;
-		const liftNames = () => {
+		const typeOf = (id: string) => on.getLayer(id)?.type;
+		const arrange = () => {
+			const own = on
+				.getLayersOrder()
+				.filter((id) => id.startsWith('value-raster:') || id === CASING || id === OUTLINE);
+			const raised = on.getLayersOrder().filter((id) => typeOf(id) === 'fill-extrusion');
+			const ground = on
+				.getLayersOrder()
+				.findLastIndex((id) => ![...own, ...raised, PIN].includes(id) && typeOf(id) !== 'symbol');
+			if (own.length && on.getLayersOrder().indexOf(own[0]) < ground)
+				for (const id of [...own, ...raised]) on.moveLayer(id, on.getLayer(PIN) ? PIN : undefined);
 			const order = on.getLayersOrder();
 			// Moving a layer changes the style again: none left under the line ends it.
 			for (const id of order.slice(0, Math.max(order.indexOf(OUTLINE), 0))) {
-				if (on.getLayer(id)?.type !== 'symbol') continue;
+				if (typeOf(id) !== 'symbol') continue;
 				on.moveLayer(id, on.getLayer(PIN) ? PIN : undefined);
 				// The dark basemap's own lettering is too dim to read on the colours.
 				on.setPaintProperty(id, 'text-color', lettering);
@@ -167,9 +198,9 @@
 				on.setPaintProperty(id, 'text-halo-width', 1.5);
 			}
 		};
-		liftNames();
-		on.on('styledata', liftNames);
-		return () => on.off('styledata', liftNames);
+		arrange();
+		on.on('styledata', arrange);
+		return () => on.off('styledata', arrange);
 	});
 </script>
 
@@ -194,6 +225,7 @@
 	class="absolute inset-0"
 >
 	<GeoJSONSource id="profile-region" data={outline}>
+		<LineLayer id={CASING} paint={{ 'line-color': ink.pinHalo, 'line-width': 3.5 }} />
 		<LineLayer id={OUTLINE} paint={{ 'line-color': ink.outline, 'line-width': 1.5 }} />
 	</GeoJSONSource>
 	{#each layers as layer (layer.url)}
@@ -202,7 +234,7 @@
 			scale={layer.scale}
 			opacity={layer.visible ? opacity : 0}
 			hoverSlot={layer.slot}
-			beforeId={OUTLINE}
+			beforeId={CASING}
 			onReady={layer.visible ? undefined : (url) => loaded.add(url)}
 		/>
 	{/each}

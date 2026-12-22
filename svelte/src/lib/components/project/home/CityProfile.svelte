@@ -154,7 +154,7 @@
 				<span class="flex-1">{m.measure_choose()}</span>
 				{#if walked}<span>{m.address_your_walk()}</span>{/if}
 				<!-- Named only where every figure is one. -->
-				<span class="min-w-14 text-right">{shares && only ? m.measure_residents() : ''}</span>
+				<span class="min-w-15 text-right">{shares && only ? m.measure_residents() : ''}</span>
 			</div>
 			<div role="group" aria-label={topic?.title} class="rows -mx-4 lg:-mx-5" style:--rows={held}>
 				{#each rows as row (row.slug)}
@@ -243,7 +243,7 @@
 
 	.row {
 		display: grid;
-		grid-template-columns: 1.25rem minmax(0, 1fr) auto 3.5rem;
+		grid-template-columns: 1.25rem minmax(0, 1fr) auto 3.75rem;
 		gap: 0.75rem;
 		align-items: center;
 		height: var(--row);
