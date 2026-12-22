@@ -138,7 +138,11 @@ def unsettled_preparation(
             phase
             for phase in plane.workflow.list_phases(workflow.id)
             if phase.phase_key == "data_preparation"
-            and phase.status in ("running", "cancelling", *_ENDED)
+            and (
+                phase.status in ("running", "cancelling", *_ENDED)
+                # Interrupted by a restart and waiting to resume.
+                or (phase.status == "ready" and phase.started_at is not None)
+            )
             and (current is None or phase.id != str(current.apply_run_id))
         ),
         None,

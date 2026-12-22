@@ -439,6 +439,39 @@ def test_a_preparation_that_ended_unpublished_still_counts_as_running(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("begun", [True, False])
+def test_a_preparation_waiting_to_resume_counts_as_running_once_begun(
+    tmp_path: Path, begun: bool
+) -> None:
+    """A restart puts an interrupted data preparation back to ``ready`` with some of
+    its rows written. One that never began wrote none, so the layers still stand."""
+    with duckdb_backend(tmp_path) as backend:
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
+        cache = _RecordingCache()
+        app.state.map_tile_cache = cache
+        plane = app.state.control_plane
+        pid = ProjectId(uuid4())
+        seed_project(plane.project_config, pid, _config())
+        _seed_features(backend, pid)
+        params = {"v": _build_generation(backend, plane, pid).version}
+        phase = open_running_data_preparation(plane, pid)
+        assert plane.workflow.reset_phase_for_resume(phase.id)
+        if begun:
+            assert plane.workflow.claim_phase_start(
+                phase.id, now=datetime.now(UTC), fingerprint=None
+            )
+            assert plane.workflow.reset_phase_for_resume(phase.id)
+        client = TestClient(app)
+
+        for path, _ in _LIVE_READS.values():
+            response = client.get(f"/api/v1/projects/{pid}/{path}", params=params)
+            assert response.status_code == (409 if begun else 200), response.text
+        assert bool(cache.store) is not begun
+
+
+@pytest.mark.integration
 def test_layers_are_served_while_the_run_that_published_them_computes(
     tmp_path: Path,
 ) -> None:

@@ -910,7 +910,7 @@ Project-scoped layer manifest, GeoJSON, and MVT tiles (`routes/layers.py`).
 |---|---|
 | `200` / `204` | The tile, or no features in it. |
 | `404 not_found` | Unknown layer, a layer drawn as a value raster, or a `v` this project never built. |
-| `409 pipeline_running` | A run holds the project database, or its data preparation ended and is not published yet. |
+| `409 pipeline_running` | A run holds the project database, or its data preparation ended and is not published yet, or was interrupted by a restart and waits to resume. |
 | `409 precondition_failed` | `v` is the current generation, but a later data preparation stopped part-way or the project was reset, so the tables no longer hold its rows. A tile cached before that is still served, and so are the archives and rasters, which are files. |
 | `410 superseded_generation` | `v` names a generation this project built but no longer serves; re-read the manifest. |
 | `503 tile_read_timeout` | The read exceeded `storage.pool.tile_statement_timeout_s`; carries `Retry-After`. Never cached. |
