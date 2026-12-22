@@ -64,7 +64,7 @@ def stub_tile_app(
         ),
         phase_output=SimpleNamespace(
             get_current=lambda project_id, scenario_key, phase_key: SimpleNamespace(
-                current_output_id="output"
+                current_output_id="output", invalidation_reason=None
             ),
             get_output=lambda output_id: SimpleNamespace(phase_run_id=str(run_id)),
         ),

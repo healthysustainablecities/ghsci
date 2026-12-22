@@ -27,6 +27,7 @@ import rasterio
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
+from ghsci.indicators import access_views
 from ghsci.indicators._metric_labels import BASIS_NOTES
 from ghsci.indicators.access_views import AccessView, square_values
 from ghsci.indicators.builtins.custom_areas import area_slug
@@ -34,6 +35,7 @@ from ghsci.indicators.builtins.destinations import (
     access_share_slug,
     distance_slug,
     grid_access_slug,
+    score_slug,
 )
 from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.orchestration import rasters
@@ -414,6 +416,74 @@ def test_view_raster_is_reused_and_pruned(
     monkeypatch.setattr(rasters, "VIEW_RASTERS_KEPT", 3)
     keys = [_view_key(city, t) for t in (1000, 1050, 1100, 1150)]
     assert {p.stem for p in _views(city)} == {k.removeprefix("view-") for k in keys[1:]}
+
+
+def test_a_new_gtfs_threshold_gives_the_pt_any_squares_a_new_key(
+    city: City, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The published ``pt_any`` scores each source at its own stored parameters; the
+    view holds OpenStreetMap's alone. Rescored at another timetable threshold, on the
+    same distances, its squares are another file. A client's own view scores both
+    sources at its threshold, so it keeps its file."""
+    results = city.project.indicator_result
+    sets = results.current_succeeded_sets_by_slug(network_mode=city.network_mode)
+    [square] = city.project.feature.list_current_features(
+        feature_type_slug="grid_cell", limit=1
+    )
+    # The names are under test, not the values: this city has no timetable.
+    monkeypatch.setattr(access_views, "square_values", lambda *_, **__: {square.id: 1})
+
+    def key(gtfs_threshold_m: int, *, published: bool) -> str | None:
+        stop = sets[score_slug("pt_osm_any")]
+        gtfs = stop.model_copy(
+            update={
+                "parameters_json": stop.parameters_json
+                | {"threshold_m": gtfs_threshold_m}
+            }
+        )
+        held = sets | {
+            distance_slug("pt_gtfs_any"): sets[distance_slug("pt_osm_any")],
+            score_slug("pt_gtfs_any"): gtfs,
+        }
+        monkeypatch.setattr(results, "current_succeeded_sets_by_slug", lambda **_: held)
+        return rasters.view_raster_key(
+            city.project,
+            city.root,
+            "pt_any",
+            _share(500),
+            network_mode=city.network_mode,
+            per_point=city.per_point,
+            published=published,
+        )
+
+    assert key(500, published=True) is not None
+    assert key(500, published=True) == key(500, published=True)
+    assert key(400, published=True) != key(500, published=True)
+    assert key(400, published=False) == key(500, published=False)
+
+
+def test_new_population_gives_the_squares_a_new_key(tmp_path: Path) -> None:
+    """The squares are blended by their people when zoomed out, so new people are a
+    new image; the plain-mean distance squares hold none and keep their name."""
+    with access_city(tmp_path, squares=200, columns=20, areas=2) as city:
+
+        def keys() -> tuple[str, str]:
+            response = city.client.get(
+                f"/api/v1/projects/{city.project_id}/access/{SEEDED_KEY}/view"
+            )
+            assert response.status_code == 200, response.text
+            body = response.json()
+            return body["raster_key"], body["distance_raster_key"]
+
+        before = keys()
+        assert None not in before
+        assert keys() == before
+        write_layer(
+            city.project, "population_total", dict.fromkeys(city.distances or {}, 3.0)
+        )
+        after = keys()
+    assert after[0] != before[0]
+    assert after[1] == before[1]
 
 
 def test_view_raster_blocks_like_the_published_map(city: City) -> None:

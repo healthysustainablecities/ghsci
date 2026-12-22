@@ -28,7 +28,11 @@ from ghsci.api.attribution import published_credits
 from ghsci.api.bbox import BBoxDep
 from ghsci.api.dependencies import get_control_plane, get_db_gate
 from ghsci.api.downloads import file_response, geojson_file, immutable_file
-from ghsci.api.errors import SupersededGenerationError, TileUnavailableError
+from ghsci.api.errors import (
+    PipelineRunningError,
+    SupersededGenerationError,
+    TileUnavailableError,
+)
 from ghsci.api.etag import (
     PRIVATE_IMMUTABLE,
     PRIVATE_REVALIDATE,
@@ -51,6 +55,7 @@ from ghsci.api.map_generation import (
     MapGeneration,
     generation_was_built,
     resolve_current_map_generation,
+    unsettled_preparation,
 )
 from ghsci.api.map_tile_cache import cached, cached_or_produced
 from ghsci.api.openapi import content, problem_responses
@@ -70,7 +75,11 @@ from ghsci.spatial.layer_registry import (
     LayerStyle,
 )
 from ghsci.spatial.pmtiles import REVISION_RE, archive_name, published_archives
-from ghsci.storage.errors import NotFoundError, TileReadTimeout
+from ghsci.storage.errors import (
+    NotFoundError,
+    PreconditionFailedError,
+    TileReadTimeout,
+)
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import GlobalBackend
 
@@ -191,7 +200,10 @@ async def get_layers_manifest(
         plane = get_control_plane(request)
         registry = getattr(request.app.state, "phase_registry", None)
         pid = ProjectId(project_id)
-        executing = executing_phase(request, project_id)
+        # One that ended and is not settled counts: the live reads refuse until it is.
+        executing = executing_phase(request, project_id) or unsettled_preparation(
+            plane, pid, resolve_current_map_generation(plane, pid)
+        )
 
         # A data-preparation phase in flight = the map is being rebuilt: don't
         # open the locked project DB; report "building" + the phase for live
@@ -400,6 +412,9 @@ async def get_layer_geojson(
         return rows, choropleth_values(project_backend, style, scenario)
 
     rows, values = await get_db_gate(request).run(_read, label="layers:geojson")
+    if requested is not None and scenario_id is None:
+        ensure_project_readable(request, project_id)
+        await _require_current_generation(request, project_id, requested)
     attribute = style.choropleth_attribute
     payload = feature_collection(
         rows,
@@ -593,7 +608,12 @@ async def _require_current_generation(
     one-year immutable URL — and mint a cache entry under a version the server
     never issued. ``410`` when the project really did build that generation (the
     client re-reads the layers manifest and retries against the live one),
-    ``404`` when the version names no build of this project.
+    ``404`` when the version names no build of this project. ``409`` when the
+    version is still the published one but the tables may not hold its rows: a later
+    data preparation is not settled, or stopped part-way, or the project was reset.
+
+    A caller asks again once it has read: a run may have started, ended or stopped
+    while it did.
     """
     plane = get_control_plane(request)
     pid = ProjectId(project_id)
@@ -601,6 +621,18 @@ async def _require_current_generation(
     def _check() -> None:
         current = resolve_current_map_generation(plane, pid)
         if current == requested:
+            state = plane.phase_output.get_current(str(pid), "", "data_preparation")
+            if state is not None and state.invalidation_reason in (
+                "partial_apply",
+                "project_reset",  # kept when a run after the reset stops part-way
+            ):
+                raise PreconditionFailedError(
+                    "this layer's data was removed or only partly replaced: run the "
+                    "analysis again",
+                    context={"project_id": str(project_id)},
+                )
+            if unsettled_preparation(plane, pid, current) is not None:
+                raise PipelineRunningError(str(project_id))
             return
         if generation_was_built(plane, pid, requested):
             raise SupersededGenerationError(
@@ -703,16 +735,18 @@ async def get_layer_tile(
         except TileReadTimeout as exc:
             raise TileUnavailableError(str(exc)) from exc
 
-    if cache_key is None:
+    if cache_key is None or requested is None:
         tile, db_ms = await _read_gated()
         return _tile_response(tile, versioned=False, timing=f"db;dur={db_ms:.1f}")
 
     db_ms = 0.0
 
     async def _produce() -> bytes:
-        # A timeout raises, so it is never cached.
+        # A timeout or a refusal raises, so neither is ever cached.
         nonlocal db_ms
         tile, db_ms = await _read_gated()
+        ensure_project_readable(request, project_id)
+        await _require_current_generation(request, project_id, requested)
         return tile or b""
 
     tile, was_hit = await cached_or_produced(request, cache_key, _produce)

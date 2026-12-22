@@ -910,11 +910,12 @@ Project-scoped layer manifest, GeoJSON, and MVT tiles (`routes/layers.py`).
 |---|---|
 | `200` / `204` | The tile, or no features in it. |
 | `404 not_found` | Unknown layer, a layer drawn as a value raster, or a `v` this project never built. |
-| `409 pipeline_running` | A run holds the project database. |
+| `409 pipeline_running` | A run holds the project database, or its data preparation ended and is not published yet, or was interrupted by a restart and waits to resume. |
+| `409 precondition_failed` | `v` is the current generation, but a later data preparation stopped part-way or the project was reset, so the tables no longer hold its rows. A tile cached before that is still served, and so are the archives and rasters, which are files. |
 | `410 superseded_generation` | `v` names a generation this project built but no longer serves; re-read the manifest. |
 | `503 tile_read_timeout` | The read exceeded `storage.pool.tile_statement_timeout_s`; carries `Retry-After`. Never cached. |
 
-A tile addressed by the current `v` is `Cache-Control: private, max-age=31536000, immutable`. The server's tile cache keys on the generation and the tile. Errors are never cached. Each tile response carries `Server-Timing`: `db;dur=…` for a read, `cache;desc="hit"` for a cached tile.
+A tile addressed by the current `v` is `Cache-Control: private, max-age=31536000, immutable`. The generation is checked before the read and again after it, so rows replaced meanwhile are refused, not cached. `/layers/{type_slug}/geojson` treats its `v` the same way. The server's tile cache keys on the generation and the tile. Errors are never cached. Each tile response carries `Server-Timing`: `db;dur=…` for a read, `cache;desc="hit"` for a cached tile.
 
 **Value rasters** ([ADR 0027](../adr/0027-rasters-are-served-as-value-tiles.md), `routes/rasters.py`). Every lattice on the map is one: each grid indicator result set, the grid's population, and each satellite composite band shown. The workspace's map indicators and the layer manifest give each its TileJSON address (`raster_url`, `null` until the file is written); the browser never builds a key.
 
