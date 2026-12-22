@@ -168,7 +168,6 @@
 	"citation_population": "人口データ",
 	"citation_boundaries": "都市境界線",
 	"citation_features": "都市の特徴",
-	"citation_colour": "カラースケール",
 	"citation_word": "引用",
 	"executive_summary": "要旨",
 	"summary_policy": "あなたの都市の結果を確認した後、地域設定ファイル内の各言語で設定された「summary_policy」テキストを変更して、文脈に応じた要旨を提供してください。",

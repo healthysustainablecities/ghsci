@@ -13,31 +13,23 @@ import random
 import re
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 import shapely
 
+from ghsci import colours
 from ghsci.i18n import Catalogue
+from ghsci.indicators.builtins.custom_areas import AREA_COPY_SLUGS, AREA_MAPS
+from ghsci.indicators.metrics import published_metrics
 from ghsci.reports import figures as F
+from ghsci.reports.build import GRID_LAYER_MAPS, MAPS
 
 pytestmark = pytest.mark.unit
 
 GOLDEN = json.loads(
     (Path(__file__).parent / "fixtures/report_figures/legacy_golden.json").read_text()
 )
-
-
-def test_batlow_is_legacys_256_colours() -> None:
-    assert len(F.batlow()) == 256
-    assert F.batlow()[0] == (0.0051932, 0.098238, 0.34984)
-    assert F.batlow()[-1] == (0.98135, 0.80041, 0.98127)
-
-
-@pytest.mark.parametrize(
-    "case", GOLDEN["colours"], ids=lambda c: f"{c['map']}={c['value']:.6g}"
-)
-def test_colours_match_legacy_matplotlib(case: dict) -> None:
-    assert F.batlow_hex(case["value"], case["vmin"], case["vmax"]) == case["hex"]
 
 
 def test_colour_lookup_edges() -> None:
@@ -114,7 +106,9 @@ def _cells(shift: float = 0.0) -> list[tuple[object, str | None]]:
     for i in range(4):
         for j in range(3):
             square = shapely.box(i * 100 + shift, j * 100, (i + 1) * 100, (j + 1) * 100)
-            cells.append((square, None if (i, j) == (0, 0) else F.batlow_hex(i, 0, 3)))
+            cells.append(
+                (square, None if (i, j) == (0, 0) else F.scale_hex("access", i, 0, 3))
+            )
     return cells
 
 
@@ -142,7 +136,7 @@ def test_map_svg_paths_and_cells_that_do_not_tile() -> None:
     """Rings close with "Z" and holes follow their shell, lines stay open, and
     coordinates snap to the 0.1 pt grid. Cells that meet off each other's
     vertices or overlap are no coverage: they take the general union."""
-    colour = F.batlow_hex(0, 0, 1)
+    colour = F.scale_hex("access", 0, 0, 1)
     shell = shapely.box(0, 0, 300, 200).difference(shapely.box(100, 50, 200, 150))
     off_vertex = [(shell, colour), (shapely.box(300, 0, 330.04, 20.06), colour)]
     svg = F.map_svg(
@@ -197,12 +191,18 @@ def test_access_profile_svg() -> None:
     assert svg == F.access_profile_svg(bars)
     assert svg.count('fill-opacity="0.9"') == 4  # no bar for None or 0
     assert svg.count("<circle") == 5 + 6  # grid, then the medians
-    assert f'fill="{F.batlow_hex(69.54, 0, 100)}"' in svg
+    assert f'fill="{F.scale_hex("access", 69.54, 0, 100)}"' in svg
+    # The 25 cities' marks keep a white edge on the scale's dark end.
+    assert svg.count('stroke="#ffffff" stroke-width="3"') == 6
+    assert svg.count('fill="#1f1f1f" stroke="#ffffff"') == 6
     with pytest.raises(ValueError, match="6 bars"):
         F.access_profile_svg(bars[:5])
 
 
-def test_report_map_colours_cells_as_legacy() -> None:
+_LOW, _HIGH = "#8f4205", "#2b5096"  # the ends of the midpoint scale
+
+
+def test_report_map_ranges_cells_as_legacy() -> None:
     cells = [
         (shapely.box(100 * i, 0, 100 * i + 100, 100), v)
         for i, v in enumerate((-9.0, 0.0, 9.0, math.nan))
@@ -210,8 +210,8 @@ def test_report_map_colours_cells_as_legacy() -> None:
     walk = F.report_map("walkability", cells, shapely.box(0, 0, 400, 100))
     assert walk.extent == pytest.approx((-40.0, -10.0, 440.0, 110.0))
     assert (walk.data_min, walk.data_max) == (-9.0, 9.0)
-    # clipped to -6..6: the lowest and highest batlow colours; NaN not drawn
-    assert F.batlow_hex(-6, -6, 6) in walk.svg and F.batlow_hex(6, -6, 6) in walk.svg
+    # clipped to -6..6: the ends of the scale; NaN not drawn
+    assert all(f'fill="{c}"' in walk.svg for c in (_LOW, _HIGH))
     assert walk.svg.count('<path fill="#') == 3
     assert '<g opacity="0.7">' in walk.svg
     density = F.report_map("population_density", cells[1:3], None, criteria=5700.0)
@@ -239,18 +239,41 @@ def test_study_region_map_layers() -> None:
     assert "<text" not in svg
 
 
-def test_a_ramp_runs_between_its_two_ends() -> None:
-    colours = F.palette(F.MAP_KINDS["green_cover"])
-    assert (colours[0], colours[-1]) == ("#d1e97c", "#001d00")
-    assert len(colours) == 256
+def _metric_scale(slug: str) -> str:
+    """The scale Analysis draws ``slug`` on: its published metric's."""
+    owner = next(m for m in published_metrics() if slug in {g.slug for g in m.grains})
+    return colours.scale_of_metric(owner.key, owner.topic)
+
+
+@pytest.mark.parametrize("name", sorted(F.MAP_KINDS))
+def test_a_map_is_on_the_scale_of_what_it_shows(name: Any) -> None:
+    """As on the Analysis page, drawn by grid cells or by custom areas."""
+    if name in GRID_LAYER_MAPS:
+        grid = area = colours.scale_of_layer("heat_lst")
+    else:
+        grid = _metric_scale(MAPS[name])
+        area = _metric_scale(AREA_COPY_SLUGS[AREA_MAPS[name]])
+    assert F.map_kind(name, False).scale == grid
+    assert F.map_kind(name, True).scale == area
+
+
+def test_walkability_is_neutral_at_the_average_of_25_cities() -> None:
+    kind = F.MAP_KINDS["walkability"]
+    shades = F.palette(kind)
+    assert len(shades) == 256
+    assert (shades[0], shades[-1]) == (_LOW, _HIGH)
+    middle = F.cell_colour(kind, 0.0, -6.0, 6.0, shades)
+    assert middle in shades[127:129]
+    channels = zip(bytes.fromhex(str(middle)[1:]), bytes.fromhex("eedba6"), strict=True)
+    assert max(abs(a - b) for a, b in channels) <= 1
 
 
 def test_each_vulnerability_class_has_its_own_colour_and_box() -> None:
     kind = F.MAP_KINDS["heat_vulnerability"]
-    colours = F.palette(kind)
-    assert len(set(colours)) == 5
-    cells = [F.cell_colour(kind, c, 1.0, 6.0, colours) for c in (1.0, 3.0, 5.0)]
-    assert cells == [colours[0], colours[2], colours[4]]
+    shades = F.palette(kind)
+    assert shades == colours.sample("heat", 5)
+    cells = [F.cell_colour(kind, c, 1.0, 6.0, shades) for c in (1.0, 3.0, 5.0)]
+    assert cells == [shades[0], shades[2], shades[4]]
 
 
 def test_a_flat_temperature_map_still_has_a_scale() -> None:
@@ -265,8 +288,24 @@ def test_large_green_spaces_lie_over_the_access_map() -> None:
     plain = F.report_map("green_space_access", [cell], None)
     park = shapely.box(10, 10, 50, 50)
     drawn = F.report_map("green_space_access", [cell], None, on_top=[park])
-    assert "#8ecc3c" in drawn.svg and "#8ecc3c" not in plain.svg
-    assert drawn.svg.index("#facdfa") < drawn.svg.index("#8ecc3c")
+    # Solid, with a dark edge: green on the scale's blues is no difference to some
+    # colour-blind readers.
+    edged = 'fill="#8ecc3c" stroke="#1f1f1f" stroke-width="0.2"'
+    assert edged in drawn.svg and "#8ecc3c" not in plain.svg
+    assert drawn.svg.index("#08306b") < drawn.svg.index(edged)
+    assert "fill-opacity" not in drawn.svg
+
+
+def test_the_target_keeps_an_edge_on_the_dark_end_of_its_scale() -> None:
+    cells = [(shapely.box(0, 0, 100, 100), 0.0), (shapely.box(100, 0, 200, 100), 9e3)]
+    kind = F.MAP_KINDS["population_density"]
+    drawn = F.report_map("population_density", cells, None, criteria=5700.0)
+    layout = F.map_layout(
+        drawn.extent, kind, 0.0, 9e3, width_of=lambda t: [0.0] * len(t), north_width=8
+    )
+    bar = F.scale_bar_at(drawn.extent, layout, lambda *_: 10.0)
+    svg = F.map_overlay_svg(layout, kind, 0.0, 9e3, bar, criteria=5700.0)
+    assert '<path fill="#000000" stroke="#ffffff" stroke-width="1"' in svg
 
 
 def test_area_heat_vulnerability_is_a_percentage() -> None:
@@ -280,25 +319,24 @@ def test_area_heat_vulnerability_is_a_percentage() -> None:
     assert F.map_kind("walkability", True) == F.MAP_KINDS["walkability"]
 
 
-def test_area_green_space_access_draws_zero_as_the_ramps_white_end() -> None:
-    """By area, 0 % is a value (the white end of the ramp), not an absent one;
-    NaN has no colour on the scale (``report_map`` greys it), and the grid map keeps its cells of no access undrawn."""
+def test_area_green_space_access_draws_zero_as_the_scales_pale_end() -> None:
+    """By area, 0 % is a value (the pale end of the scale), not an absent one;
+    NaN has no colour on the scale (``report_map`` hatches it), and the grid map keeps its cells of no access undrawn."""
     kind = F.map_kind("green_space_access", True)
     grid = F.map_kind("green_space_access", False)
     assert grid == F.MAP_KINDS["green_space_access"]
     assert grid.empty_at_zero
     assert not kind.empty_at_zero
-    colours = F.palette(kind)
-    assert colours[0] == "#ffffff"
-    assert F.cell_colour(kind, 0.0, 0.0, 100.0, colours) == "#ffffff"
-    assert F.cell_colour(kind, float("nan"), 0.0, 100.0, colours) is None
+    shades = F.palette(kind)
+    assert F.cell_colour(kind, 0.0, 0.0, 100.0, shades) == "#afd1e7"
+    assert F.cell_colour(kind, float("nan"), 0.0, 100.0, shades) is None
     assert F.cell_colour(grid, 0.0, 0.0, 100.0, F.palette(grid)) is None
-    assert F.cell_colour(grid, 100.0, 0.0, 100.0, F.palette(grid)) == "#facdfa"
+    assert F.cell_colour(grid, 100.0, 0.0, 100.0, F.palette(grid)) == "#08306b"
 
 
 def test_map_svg_outlines_areas() -> None:
     """Two neighbouring areas of one colour stay two: their outlines are drawn."""
-    colour = F.batlow_hex(0, 0, 1)
+    colour = F.scale_hex("access", 0, 0, 1)
     areas = [
         (shapely.box(0, 0, 100, 100), colour),
         (shapely.box(100, 0, 200, 100), colour),
@@ -365,28 +403,20 @@ def _fills(svg: str) -> list[str]:
     return re.findall(r'<path fill="(#[0-9a-f]{6})"', svg)
 
 
-@pytest.mark.parametrize("name", sorted(F.MAP_KINDS))
-def test_the_no_data_grey_is_no_colour_an_area_map_can_draw(name: str) -> None:
-    """An area with no value reads as neither end of the scale nor anything
-    between: its grey is not in the area kind's palette, nor on batlow."""
-    kind = F.map_kind(name, True)
-    colours = F.palette(kind)
-    assert F.NO_DATA_FILL == "#c8c8c8"
-    assert F.NO_DATA_FILL not in (colours[0], colours[-1])
-    assert F.NO_DATA_FILL not in colours
-    assert F.NO_DATA_FILL not in F.palette(F.MAP_KINDS["walkability"])  # batlow
-
-
 def test_a_green_access_area_at_zero_and_one_with_no_value_differ() -> None:
-    """0 % is the ramp's white end; no value is the no-data grey."""
+    """0 % is the scale's pale end; no value is hatched, which no scale can draw."""
     areas = [
         (shapely.box(0, 0, 100, 100), 0.0),
         (shapely.box(100, 0, 200, 100), math.nan),
     ]
     drawn = F.report_map("green_space_access", areas, None, by_areas=True)
-    fills = _fills(drawn.svg)
-    assert sorted(fills) == sorted(["#ffffff", F.NO_DATA_FILL])
+    assert _fills(drawn.svg) == ["#afd1e7"]
+    assert drawn.svg.count(f'<path fill="{F.NO_DATA_FILL}"') == 1
+    assert '<pattern id="no-value"' in drawn.svg
     assert 'stroke="#ffffff" stroke-width="0.5"' in drawn.svg  # still outlined
+    # Only a map that hatches carries the pattern.
+    valued = F.report_map("green_space_access", areas[:1], None, by_areas=True)
+    assert "<pattern" not in valued.svg
 
 
 def test_a_map_of_1600_overlapping_areas_30_percent_unvalued_is_quick() -> None:

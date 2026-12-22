@@ -708,9 +708,8 @@ def _edges(svg: str) -> str:
     return svg[start : svg.index("/>", start)]
 
 
-def test_an_area_without_a_value_is_outlined_and_filled_grey(tmp_path: Path) -> None:
-    """An area with no value is no hole in the city: outlined and filled in the
-    no-data grey, and outside the map's data range."""
+def test_an_area_without_a_value_is_outlined_and_hatched(tmp_path: Path) -> None:
+    """An area with no value is no hole in the city: outlined and hatched, and outside the map's data range."""
     full = build_context(
         open_generation_snapshot(_with_areas(tmp_path / "full")), _by_areas()
     ).maps["population_density"]
@@ -722,7 +721,7 @@ def test_an_area_without_a_value_is_outlined_and_filled_grey(tmp_path: Path) -> 
     )
     drawn = build_context(snapshot, _by_areas()).maps["population_density"]
     assert _edges(drawn.svg) == _edges(full.svg)
-    assert drawn.svg.count('<path fill="#') == 2  # the valued area's, and the grey
+    assert drawn.svg.count('<path fill="#') == 1  # the valued area's
     assert f'<path fill="{F.NO_DATA_FILL}"' in drawn.svg
     alone = F.report_map(
         "population_density",
@@ -882,6 +881,8 @@ def test_one_predicate_decides_a_report_by_areas(
 
     monkeypatch.setattr(build, "reports_by_areas", lambda _project: False)
     assert "custom_areas_report" not in report_settings_identity(project)
+    # Every report is drawn again in the shared colours.
+    assert report_settings_identity(project)["version"] == 2
     assert not any(
         drawn.by_areas for drawn in build_context(snapshot, project).maps.values()
     )
