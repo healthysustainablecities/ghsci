@@ -300,6 +300,43 @@ def test_the_water_polygons_pin_names_the_kept_files_bytes(
     assert pin.content_sha256 == sha256_file(kept) != pin.identity_sha256
 
 
+def test_an_earlier_water_pin_gains_the_hash_of_the_file_it_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pin made before pins carried it. Nothing is downloaded for it, and a store
+    that has since moved to another file leaves it as it was."""
+    from ghsci.loaders.builtins.urban_heat import UrbanHeatLoaderParams
+
+    downloads: list[Path] = []
+
+    def download(_url: str, dest: Path, **_kwargs: Any) -> None:
+        downloads.append(dest)
+        dest.write_bytes(b"polygons %d" % len(downloads))
+
+    monkeypatch.setattr(_legacy_heat_files, "download_to_file", download)
+    p = UrbanHeatLoaderParams.model_validate(
+        _params(tmp_path, {}) | {"fetch_cache_dir": str(tmp_path)}
+    )
+
+    def source(pin: ResolvedSource | None, *, force: bool = False) -> ResolvedSource:
+        return _urban_heat_legacy.water_source(
+            p,
+            pin,
+            cache_catalog_path=tmp_path / "global.sqlite",
+            cache_enabled=True,
+            force=force,
+        )
+
+    whole = source(None)
+    earlier = whole.model_copy(update={"content_sha256": None})
+    assert source(earlier) == whole
+    source(None, force=True)
+    assert source(earlier) == earlier
+    shutil.rmtree(tmp_path / _legacy_heat_files.KIND)
+    assert source(earlier) == earlier
+    assert len(downloads) == 2
+
+
 def test_without_the_download_store_the_error_says_how_to_fix(tmp_path: Path) -> None:
     """``legacy_open`` keeps the water polygons in the download store: with the cache
     off the run stops and names the setting that turns it on."""

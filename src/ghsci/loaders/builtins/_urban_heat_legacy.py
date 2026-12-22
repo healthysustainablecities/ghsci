@@ -189,11 +189,21 @@ def water_source(
     cache_enabled: bool,
     force: bool,
 ) -> ResolvedSource:
-    """``legacy_open``'s water polygons, by the kept download's identity. A pin reads
-    nothing here; ``derive`` checks the kept file is still the pinned one."""
+    """``legacy_open``'s water polygons, by the kept download's identity. A pin
+    downloads nothing here; ``derive`` checks the kept file is still the pinned one.
+    A pin made before pins named the file's own hash gains it from that file."""
     from ghsci.loaders.builtins import _legacy_heat_files as files
 
     if pin is not None:
+        if pin.content_sha256 is None and p.fetch_cache_dir is not None:
+            kept = files.kept_water_polygons(
+                Path(p.fetch_cache_dir) / files.KIND,
+                cache_enabled=cache_enabled,
+                cache_catalog_path=cache_catalog_path,
+            )
+            if kept and files.identity_of(*kept)[1] == pin.identity_sha256:
+                content = files.content_sha256_of(kept[0])
+                return pin.model_copy(update={"content_sha256": content})
         return pin
     if p.fetch_cache_dir is None or not cache_enabled:
         raise ValueError(

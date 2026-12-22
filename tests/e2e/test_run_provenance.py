@@ -7,6 +7,7 @@ the results it prints, to the data preparation behind them, to its inputs.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -16,10 +17,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ghsci._hashing import canonical_digest
+from ghsci.storage.errors import DbLockedError
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.cache_catalog import ProjectSourcePin
 from ghsci.storage.interfaces.workflow import PhaseOutputRow
-from tests.e2e.conftest import phase_of, run_workflow
+from tests.e2e.conftest import _install_stub_resolver, phase_of, run_workflow
 from tests.e2e.test_indicator_run_endpoint import (
     _INDICATORS,
     _ingest,
@@ -105,7 +107,8 @@ def test_a_report_leads_to_the_inputs_it_was_made_from(
         cls.__loader_spec__.integration_role
         for cls in stub_apply_chain["args"]["loader_classes"]
     }
-    assert _record(prepared)["software"]["osmium-tool"]
+    tools = _record(prepared)["software"]
+    assert all(tools[entry["software"]]["osmium-tool"] for entry in inputs.values())
 
 
 def test_an_earlier_record_survives_a_later_run_and_a_moved_pin(
@@ -158,3 +161,98 @@ def test_results_are_published_when_their_record_cannot_be_written(
     manifest = _output(workflow_client, pid, "data_preparation").artifact_manifest_json
     assert manifest is not None
     assert "files" in manifest and "provenance" not in manifest
+
+
+@pytest.mark.parametrize("error", [DbLockedError("busy"), RuntimeError("dropped")])
+def test_a_passing_database_problem_does_not_cost_the_record(
+    workflow_client: TestClient,
+    tmp_path: Path,
+    stub_apply_chain: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    from ghsci.storage.duckdb.ingestion_run import DuckdbIngestionRunRepository
+
+    read = DuckdbIngestionRunRepository.list_by_phase_run
+    # A lock outlasts the short retry and is waited for by publication itself.
+    failures = [error] * (4 if isinstance(error, DbLockedError) else 1)
+
+    def flaky(self: Any, phase_run_id: Any) -> Any:
+        if failures:
+            raise failures.pop()
+        return read(self, phase_run_id)
+
+    monkeypatch.setattr(DuckdbIngestionRunRepository, "list_by_phase_run", flaky)
+    pid = str(uuid4())
+    _ingest(workflow_client, pid, tmp_path)
+    assert not failures
+    assert _record(_output(workflow_client, pid, "data_preparation"))["inputs"]
+
+
+def test_results_kept_after_a_failed_indicator_keep_their_data(
+    workflow_client: TestClient,
+    tmp_path: Path,
+    stub_apply_chain: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ghsci.orchestration.orchestrator import Orchestrator
+
+    pid = str(uuid4())
+    _ingest(workflow_client, pid, tmp_path, metric_crs=None)
+    seed_population(workflow_client, pid)
+    assert run_workflow(workflow_client, pid, **_INDICATORS)["status"] == "succeeded"
+    prepared = _output(workflow_client, pid, "data_preparation")
+    results = _record(_output(workflow_client, pid, "indicator_computation"))
+
+    assert run_workflow(workflow_client, pid, **_REFRESH)["status"] == "succeeded"
+    seed_population(workflow_client, pid)
+    dispatch = Orchestrator._dispatch_indicators
+
+    def one_failed(self: Any, *args: Any) -> Any:
+        sets, _failed, cancelled = dispatch(self, *args)
+        return sets, True, cancelled
+
+    monkeypatch.setattr(Orchestrator, "_dispatch_indicators", one_failed)
+    monkeypatch.setattr(Orchestrator, "_serves_no_current_result", lambda self: False)
+    body = {**_INDICATORS, "recompute_policy": "always"}
+    assert run_workflow(workflow_client, pid, **body)["status"] == "succeeded"
+
+    output = _output(workflow_client, pid, "indicator_computation")
+    assert _output(workflow_client, pid, "data_preparation").id != prepared.id
+    assert _record(output)["results"] == results["results"]
+    assert output.upstream_output_ids_json == [prepared.id]
+    assert _record(output)["data_preparation"]["phase_output_id"] == prepared.id
+
+
+@pytest.fixture
+def optional_grid_chain(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
+    yield from _install_stub_resolver(monkeypatch, failing=False, optional=True)
+
+
+def test_a_layer_kept_from_an_earlier_run_is_recorded_as_such(
+    workflow_client: TestClient,
+    tmp_path: Path,
+    optional_grid_chain: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An optional loader fails, its earlier layer stays, and indicators read it."""
+    pid = str(uuid4())
+    _ingest(workflow_client, pid, tmp_path)
+    before = _record(_output(workflow_client, pid, "data_preparation"))
+    (made,) = [e for e in before["inputs"] if e["role"] == "grid_cells"]
+    assert made["carried_over"] is False
+
+    def boom(self: Any, ctx: Any, upstreams: Any) -> Any:
+        raise RuntimeError("the provider is down")
+
+    args = optional_grid_chain["args"]
+    monkeypatch.setattr(args["loader_classes"][1], "derive", boom)
+    # Other settings, or the run before would be reused and nothing would fail.
+    args["params_by_role"]["grid_cells"] = {"changed": True}
+    for _ in range(2):
+        assert run_workflow(workflow_client, pid, **_REFRESH)["status"] == "succeeded"
+        after = _record(_output(workflow_client, pid, "data_preparation"))
+        inputs = {entry["role"]: entry for entry in after["inputs"]}
+        assert inputs["region"]["carried_over"] is False
+        assert inputs["grid_cells"] == {**made, "carried_over": True}
+        assert after["software"][made["software"]]

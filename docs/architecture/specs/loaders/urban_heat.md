@@ -121,7 +121,8 @@ Before the reuse key is composed, on every apply:
        folder and downloaded again by `derive`.
      - `water`: OpenStreetMap's water polygons (864 MB), kept in the shared store, by the
        kept download's day and SHA-256. The pin also carries that SHA-256 as its
-       `content_sha256`, so the store's size budget keeps the file.
+       `content_sha256`, so the store's size budget keeps the file; a pin made before
+       that gains it on the next run that finds the file still there.
    - `legacy_ee`: `heat_assets` (the `GUHVI` assets' `updateTime`), `lcz` and
      `age_structure` (the image ids of `RUB/RUBCLIM/LCZ` and `WorldPop/GP/100m` over the
      buffer's bounds).

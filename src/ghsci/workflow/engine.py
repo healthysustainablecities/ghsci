@@ -88,6 +88,11 @@ PUBLISH_LOCK_POLICY = RetryPolicy(
     maximum_delay_seconds=4.0,
     jitter=True,
 )
+#: "The apply worker still owns this project", at the three depths it surfaces: the
+#: lease gate before DuckDB is opened, DuckDB's own file lock after, and a handle that
+#: dies mid-swap. Ljubljana failed after a successful 119 s data preparation because
+#: only the last two were listed.
+PUBLISH_RETRY_ON = (ProjectDbBusy, DbLockedError, DbConnectionClosedError)
 
 
 class _PublicationDeferred:
@@ -560,13 +565,7 @@ class WorkflowExecutionEngine:
         retry_transient(
             attempt_publish,
             policy=PUBLISH_LOCK_POLICY,
-            # The same "apply worker still owns this project" condition surfaces
-            # at three depths: ProjectDbBusy from the lease gate before DuckDB is
-            # opened, DbLockedError from DuckDB's own file lock after, and
-            # DbConnectionClosedError when the handle dies mid-swap. Ljubljana
-            # failed after a successful 119 s data preparation because only the
-            # last two were listed here.
-            retry_on=(ProjectDbBusy, DbLockedError, DbConnectionClosedError),
+            retry_on=PUBLISH_RETRY_ON,
             on_retry=lambda attempt, _exc, delay: _log.warning(
                 "publishing phase %s: project database still locked, "
                 "attempt %d of %d; retrying in %.2fs",

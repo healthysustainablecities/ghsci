@@ -659,6 +659,16 @@ class PhaseOutputRepository(Protocol):
 
     def get_output(self, output_id: str) -> PhaseOutputRow | None: ...
 
+    def output_of_run(self, phase_run_id: str) -> PhaseOutputRow | None:
+        """What ``phase_run_id`` published, current or not."""
+        ...
+
+    def output_at(
+        self, project_id: str, scenario_key: str, phase_key: str, *, at: datetime
+    ) -> PhaseOutputRow | None:
+        """The output that was the newest published at ``at``."""
+        ...
+
 
 __all__ = [
     "IN_FLIGHT_PHASE_STATUSES",

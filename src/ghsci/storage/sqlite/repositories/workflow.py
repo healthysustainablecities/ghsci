@@ -1186,6 +1186,26 @@ class SqlitePhaseOutputRepository:
         )
         return None if row is None else _to_output(row)
 
+    def output_of_run(self, phase_run_id: str) -> PhaseOutputRow | None:
+        row = fetch_one(
+            self._con,
+            f"SELECT {_OUTPUT_COLUMNS} FROM phase_outputs WHERE phase_run_id = ?",
+            (to_uuid_text(phase_run_id),),
+        )
+        return None if row is None else _to_output(row)
+
+    def output_at(
+        self, project_id: str, scenario_key: str, phase_key: str, *, at: datetime
+    ) -> PhaseOutputRow | None:
+        row = fetch_one(
+            self._con,
+            f"SELECT {_OUTPUT_COLUMNS} FROM phase_outputs WHERE project_id = ? "
+            "AND scenario_key = ? AND phase_key = ? AND created_at <= ? "
+            "ORDER BY generation DESC LIMIT 1",
+            (to_uuid_text(project_id), scenario_key, phase_key, to_timestamp_text(at)),
+        )
+        return None if row is None else _to_output(row)
+
 
 # --- Row mapping -----------------------------------------------------
 

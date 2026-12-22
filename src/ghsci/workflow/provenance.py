@@ -19,18 +19,26 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import shapely
 
 from ghsci._code_identity import software_versions, tippecanoe_version
-from ghsci._hashing import canonical_digest
+from ghsci._hashing import canonical_digest, sha256_file
 from ghsci.loaders.builtins.region import analysis_region
 from ghsci.storage.ids import RunId
 from ghsci.storage.interfaces.cache_catalog import ProjectSourcePin
 from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
-from ghsci.storage.interfaces.workflow import PhaseOutputRow
+from ghsci.storage.interfaces.ingestion_run import IngestionRunRow, settled_at
+from ghsci.storage.interfaces.workflow import (
+    PhaseOutputRepository,
+    PhaseOutputRow,
+    PhaseRunRow,
+)
 
 PROVENANCE_VERSION = 1
 
@@ -79,31 +87,109 @@ def _boundary(project_backend: Any, *, geocoded: bool) -> dict[str, Any] | None:
     }
 
 
-def data_preparation_provenance(
-    project_backend: Any, *, phase_run_id: RunId, pins_for: PinsFor
-) -> dict[str, Any]:
-    """Every input the data preparation ``phase_run_id`` made or reused.
+def _texts(value: Any) -> set[str]:
+    """Every text in ``value``, at any depth."""
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return set().union(*map(_texts, value))
+    return {value} if isinstance(value, str) else set()
 
-    Read as the phase is published, before another run can start: only then are
-    the project's pins the sources this phase read. A loader that failed (an
-    optional one) has no succeeded run here, so the pin it left from an earlier
-    run is not claimed as an input of this one."""
-    sources = {row.id: row for row in project_backend.source_catalog.list()}
-    files: dict[Any, list[dict[str, Any]]] = {}
-    for asset in project_backend.file_asset.list_assets(zone="raw"):
-        files.setdefault(asset.ingestion_run_id, []).append(
+
+def _files(run: IngestionRunRow, assets: Iterable[Any]) -> list[dict[str, Any]]:
+    """The files ``run`` read. A file is registered once, by the first run that read
+    its path, so one another run registered is found by its path in ``run``'s
+    parameters and hashed again: other bytes may be there now."""
+    named = _texts(run.parameters_json)
+    found = []
+    for asset in assets:
+        sha256, size = asset.sha256, asset.size_bytes
+        if asset.ingestion_run_id != run.id:
+            if asset.storage_uri not in named:
+                continue
+            path = Path(asset.storage_uri)
+            if path.is_file():
+                sha256, size = sha256_file(path), path.stat().st_size
+        found.append(
             {
                 "name": asset.metadata_json.get("original_name")
                 or asset.storage_uri.rsplit("/", 1)[-1],
                 "format": asset.format,
-                "sha256": asset.sha256,
-                "size_bytes": asset.size_bytes,
+                "sha256": sha256,
+                "size_bytes": size,
                 "recorded_at": asset.created_at.isoformat(),
             }
         )
+    return found
+
+
+def _carried_over(
+    project_backend: Any, sources: Iterable[Any], roles: Collection[str]
+) -> list[IngestionRunRow]:
+    """The run each of ``roles`` last succeeded with, whichever source it was of."""
+    latest: dict[str, IngestionRunRow] = {}
+    for source in sources:
+        role = _ROLE_OF_SLOT.get(source.slot_name, source.slot_name)
+        if role not in roles:
+            continue
+        for run in project_backend.ingestion_run.list_by_source(
+            source.id, status="succeeded"
+        ):
+            if role not in latest or settled_at(run) > settled_at(latest[role]):
+                latest[role] = run
+    return list(latest.values())
+
+
+def data_preparation_provenance(
+    project_backend: Any,
+    *,
+    phase: PhaseRunRow,
+    pins_for: PinsFor,
+    unfinished: Collection[str] = (),
+    earlier: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Every input behind the data ``phase`` left: those it made or reused, and the
+    layers of its ``unfinished`` roles (optional loaders that failed or were
+    skipped), which an earlier run stored and indicators still read. The latter are
+    marked ``carried_over``.
+
+    Read as the phase is published, before another run can start: only then are
+    the project's pins the sources this phase read. What only an earlier phase
+    could know is taken from ``earlier``, the record published before this one,
+    and is ``None`` where that has none: the sources of a layer carried over, and
+    the software a reused run was made with."""
+    sources = {row.id: row for row in project_backend.source_catalog.list()}
+    assets = project_backend.file_asset.list_assets(zone="raw")
+    earlier = earlier or {"inputs": [], "software": {}}
+    recorded = {entry["ingestion_run_id"]: entry for entry in earlier["inputs"]}
+    # osmium-tool cuts the city out of the extract and is not a library; its banner
+    # reads as tippecanoe's does.
+    current = {**software_versions(), "osmium-tool": tippecanoe_version("osmium")}
+    current_key = canonical_digest(current)
+    software: dict[str, Any] = {}
+    done = [
+        run
+        for run in project_backend.ingestion_run.list_by_phase_run(
+            RunId(UUID(phase.id))
+        )
+        if run.status == "succeeded"
+    ]
+    carried = _carried_over(project_backend, sources.values(), unfinished)
     inputs = []
-    for run in project_backend.ingestion_run.list_by_phase_run(phase_run_id):
-        if run.status != "succeeded":
+    for run, carried_over in [
+        *((run, False) for run in done),
+        *((run, True) for run in carried if run not in done),
+    ]:
+        known = recorded.get(str(run.id))
+        if settled_at(run) >= phase.created_at:
+            made_with: str | None = current_key
+            software[current_key] = current
+        else:
+            made_with = known["software"] if known else None
+            if made_with is not None:
+                software[made_with] = earlier["software"][made_with]
+        if carried_over and known:
+            inputs.append({**known, "carried_over": True})
             continue
         source = sources[run.source_id]
         manifest = project_backend.loader_manifest.get_manifest(str(run.id))
@@ -118,6 +204,7 @@ def data_preparation_provenance(
             {
                 "role": role,
                 "slot": source.slot_name,
+                "carried_over": carried_over,
                 "dataset": source.model_dump(
                     mode="json",
                     include={
@@ -135,13 +222,17 @@ def data_preparation_provenance(
                 if run.completed_at
                 else None,
                 "code_version": run.code_version,
+                "software": made_with,
                 "config_snapshot_id": str(run.config_snapshot_id),
                 "source_content_sha256": run.source_content_sha256,
                 "parameters": _short(run.parameters_json),
                 "details": _short(run.details_json),
                 # What each upstream source resolved to: its address, release,
-                # scene ids and content hash, as the pin that a rerun reads.
-                "sources": {
+                # scene ids and content hash, as the pin that a rerun reads. The pins
+                # may have moved past a layer carried over, so they are not its.
+                "sources": None
+                if carried_over
+                else {
                     pin.source_part: (
                         json.loads(pin.resolved_json)
                         if pin.resolved_json is not None
@@ -153,7 +244,7 @@ def data_preparation_provenance(
                     )
                     for pin in pins_for(role)
                 },
-                "files": files.get(run.id, []),
+                "files": known["files"] if known else _files(run, assets),
                 # The download as fetched, and the file prepared from it: for
                 # OpenStreetMap, the day the extract describes and the city crop.
                 "raw_asset": manifest.raw_asset_json if manifest else None,
@@ -177,12 +268,7 @@ def data_preparation_provenance(
     inputs.sort(key=lambda entry: (entry["role"], entry["ingestion_run_id"]))
     return {
         "version": PROVENANCE_VERSION,
-        # osmium-tool cuts the city out of the extract and is not a library; its
-        # banner reads as tippecanoe's does.
-        "software": {
-            **software_versions(),
-            "osmium-tool": tippecanoe_version("osmium"),
-        },
+        "software": software,
         "boundary": _boundary(
             project_backend,
             geocoded=any(
@@ -192,6 +278,34 @@ def data_preparation_provenance(
         ),
         "inputs": inputs,
     }
+
+
+def outputs_computed_from(
+    outputs: PhaseOutputRepository,
+    project_id: str,
+    *,
+    phase: PhaseRunRow,
+    generation_id: str | None,
+) -> PhaseOutputRow | None:
+    """The data preparation behind the results of ``generation_id``, the one served
+    as indicator ``phase`` is published; ``None`` when it is not known.
+
+    This phase's own results came from the data current as it started: another run
+    may have prepared them again since. After a phase that failed in part, an earlier
+    phase's results are still served, and that phase's output names their data."""
+    if generation_id is None:
+        return None
+    if generation_id == phase.id:
+        return outputs.output_at(
+            project_id,
+            "",
+            "data_preparation",
+            at=phase.started_at or datetime.now(UTC),
+        )
+    published = outputs.output_of_run(generation_id)
+    if published is None or not published.upstream_output_ids_json:
+        return None
+    return outputs.get_output(published.upstream_output_ids_json[0])
 
 
 def indicator_provenance(
@@ -244,5 +358,6 @@ __all__ = [
     "PROVENANCE_VERSION",
     "data_preparation_provenance",
     "indicator_provenance",
+    "outputs_computed_from",
     "provenance_reference",
 ]
