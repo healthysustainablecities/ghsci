@@ -120,6 +120,7 @@ class _ProjectBackend:
         self.file_asset = SimpleNamespace(register_file_asset=self._register)
         published = datetime(2026, 10, 9, 8, tzinfo=UTC)
         self.indicator_result = SimpleNamespace(
+            current_succeeded_sets_by_slug=lambda **_: {},
             get_result_set=lambda i: SimpleNamespace(
                 created_at=published,
                 completed_at=published,
@@ -130,7 +131,7 @@ class _ProjectBackend:
                         resolve_methodology("legacy_v4_16")
                     )
                 },
-            )
+            ),
         )
         sources = {
             role: SimpleNamespace(id=uuid4(), integration_role=role, slot_name=role)

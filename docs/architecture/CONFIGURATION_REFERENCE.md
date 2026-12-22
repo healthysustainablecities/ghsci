@@ -897,7 +897,7 @@ indicators:
     all_cities_walkability: shown
 ```
 
-Seven models cover all 31. Each is `extra="forbid"`, so an unknown key is a
+Nine models cover all 54. Each is `extra="forbid"`, so an unknown key is a
 validation error rather than a silently ignored one.
 
 ### `DistanceProducerParams` — 8 slugs (`sp_distance_*`)
@@ -943,6 +943,12 @@ take no parameters of their own.
 |---|---|---|---|
 | `formula` | `Literal["sum","weighted_mean"]` | `"sum"` | How component access scores combine. `sum` is the published method. |
 | `weights` | `dict[str, float]` | required | Per-component weights; used by `weighted_mean`. |
+
+### `PopulationDensityThresholdParams`, `IntersectionDensityThresholdParams` — 1 slug each (`local_nh_population_density_meets_threshold`, `local_nh_intersection_density_meets_threshold`)
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `threshold` | `int > 0` | `5700` people, `100` intersections per km² | A cell counts when its neighbourhood density is at least this. The defaults are the published thresholds for an 80% probability of walking for transport (Cerin et al. 2022). The report and the map's distribution name the threshold the results were computed with; the report mentions the 80% probability only at the published one. |
 
 ### `WalkabilityParams` — 1 slug (`sp_walkability_index`)
 

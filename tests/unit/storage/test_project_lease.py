@@ -191,3 +191,26 @@ def test_holder_describe_degrades_without_a_pid() -> None:
     described = LeaseHolder(pid=4711, role="worker", alive=False).describe()
     assert "4711" in described
     assert "no longer running" in described
+
+
+@pytest.mark.parametrize(
+    ("role", "elsewhere"), [("api", False), ("worker", True), ("maintenance", True)]
+)
+def test_only_this_api_s_own_open_project_is_not_elsewhere(
+    tmp_path: Path, role: str, elsewhere: bool
+) -> None:
+    from ghsci.storage.project_lease import owned_elsewhere
+
+    path = tmp_path / "project.duckdb"
+    assert not owned_elsewhere(path)
+    with ProjectDbLease(path, role=role):
+        assert owned_elsewhere(path) is elsewhere
+
+
+def test_a_project_being_handed_to_a_worker_is_elsewhere(tmp_path: Path) -> None:
+    """The claim carries this process's pid while the worker holds it."""
+    from ghsci.storage.project_lease import ProjectDbHandoff, owned_elsewhere
+
+    path = tmp_path / "project.duckdb"
+    with ProjectDbLease(path, role="api"), ProjectDbHandoff(path):
+        assert owned_elsewhere(path)

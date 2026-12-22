@@ -1325,13 +1325,27 @@
       "applies_to": [],
       "category": "walkability",
       "computation_kind": "composite",
-      "description": "100 where the cell's local_nh_intersection_density meets legacy GHSCI's threshold for an 80% probability of any walking for transport (Cerin et al. 2022; criteria in the bundled 25-city reference), else 0. A cell with no value scores 0. The population-weighted regional mean is the share of people living in such neighbourhoods.",
+      "description": "100 where the cell's local_nh_intersection_density is at least the threshold, else 0. The default is legacy GHSCI's, for an 80% probability of any walking for transport (Cerin et al. 2022); a project can set another. A cell with no value scores 0. The population-weighted regional mean is the share of people living in such neighbourhoods.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
       "name": "Grid-cell intersection density meets the walking threshold",
-      "parameters_json": {},
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "The neighbourhood intersection density a cell must reach to be flagged.",
+        "properties": {
+          "threshold": {
+            "default": 100,
+            "description": "A neighbourhood counts when it has at least this many street intersections per\nkm\u00b2. The default, 100, is the published threshold for an 80% probability of\nwalking for transport (Cerin et al. 2022).",
+            "exclusiveMinimum": 0,
+            "title": "Intersections per km\u00b2",
+            "type": "integer"
+          }
+        },
+        "title": "IntersectionDensityThresholdParams",
+        "type": "object"
+      },
       "result_grain": "grid_cell",
       "status": "active",
       "unit": "score_0_100",
@@ -1365,13 +1379,27 @@
       "applies_to": [],
       "category": "walkability",
       "computation_kind": "composite",
-      "description": "100 where the cell's local_nh_population_density meets legacy GHSCI's threshold for an 80% probability of any walking for transport (Cerin et al. 2022; criteria in the bundled 25-city reference), else 0. A cell with no value scores 0. The population-weighted regional mean is the share of people living in such neighbourhoods.",
+      "description": "100 where the cell's local_nh_population_density is at least the threshold, else 0. The default is legacy GHSCI's, for an 80% probability of any walking for transport (Cerin et al. 2022); a project can set another. A cell with no value scores 0. The population-weighted regional mean is the share of people living in such neighbourhoods.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
       "name": "Grid-cell population density meets the walking threshold",
-      "parameters_json": {},
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "The neighbourhood population density a cell must reach to be flagged.",
+        "properties": {
+          "threshold": {
+            "default": 5700,
+            "description": "A neighbourhood counts when it has at least this many people per km\u00b2. The\ndefault, 5,700, is the published threshold for an 80% probability of walking for\ntransport (Cerin et al. 2022).",
+            "exclusiveMinimum": 0,
+            "title": "People per km\u00b2",
+            "type": "integer"
+          }
+        },
+        "title": "PopulationDensityThresholdParams",
+        "type": "object"
+      },
       "result_grain": "grid_cell",
       "status": "active",
       "unit": "score_0_100",

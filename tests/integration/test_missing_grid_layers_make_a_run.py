@@ -49,6 +49,7 @@ pytestmark = pytest.mark.integration
 DATA, INDICATORS = "data_preparation", "indicator_computation"
 LAYER = "lst_c"
 TARGET = {"target_phase": INDICATORS}
+AGAIN = {**TARGET, "recompute_policy": "always"}
 
 
 # Minutes of CI time an edition. They differ only in the repositories, which have
@@ -378,8 +379,7 @@ def test_a_failed_indicator_does_not_hide_the_others(
 
         with monkeypatch.context() as patched:
             _break(patched, "region_population")
-            again = {**TARGET, "recompute_policy": "always"}
-            assert _ordinary_run(client, pid, **again) == [DATA, INDICATORS]
+            assert _ordinary_run(client, pid, **AGAIN) == [DATA, INDICATORS]
 
         assert _listed(client, pid, "grid_population")["computed"]
         assert "grid_population" in _mapped(client, pid)
@@ -389,14 +389,15 @@ def test_a_failed_indicator_does_not_hide_the_others(
 
 
 @pytest.mark.parametrize("scenario", [False, True])
-def test_a_run_that_fails_in_part_keeps_the_results_of_this_grid(
+def test_a_run_that_fails_in_part_serves_what_it_computed(
     server: Server,
     chain: Chain,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     scenario: bool,
 ) -> None:
-    """Also when it was asked for some of the indicators only."""
+    """Never a mix with the run before it. One in which everything failed leaves
+    the results on show."""
     everything = ["grid_population", "grid_area_sqkm", "region_population"]
     with server.open() as client:
         pid = _new_project(client, server.home)
@@ -447,19 +448,17 @@ def test_a_run_that_fails_in_part_keeps_the_results_of_this_grid(
         served = run(everything)
         assert served.keys() == set(everything)
 
-        assert run(everything, broken="region_population") == served
-        assert run(["grid_population", "region_population"], "region_population") == (
-            served
-        )
-        assert run(["region_population"], broken="region_population") == served
+        partly = run(everything, broken="region_population")
+        assert partly.keys() == {"grid_population", "grid_area_sqkm"}
+        assert run(["region_population"], broken="region_population") == partly
 
 
 @pytest.mark.parametrize("failing", ["another indicator", "the layer's write"])
 def test_a_lost_result_comes_back_when_a_run_goes_badly(
     server: Server, chain: Chain, monkeypatch: pytest.MonkeyPatch, failing: str
 ) -> None:
-    """A failed indicator is a warning, so the phase succeeds and nothing new is
-    published. The lost result must not be withdrawn, nor its absence forgotten."""
+    """A failure elsewhere does not keep it from coming back. When it is the lost
+    result that fails, it is not computed, like any other, until a run succeeds."""
     slug = "population_per_sqkm"
     with server.open() as client:
         pid = _new_project(client, server.home)
@@ -484,8 +483,8 @@ def test_a_lost_result_comes_back_when_a_run_goes_badly(
 
         if failing == "the layer's write":
             assert not _listed(client, pid, slug)["computed"]
-            assert _freshness(client, pid) == {DATA: "current", INDICATORS: "stale"}
-            assert _ordinary_run(client, pid) == [INDICATORS]
+            assert _freshness(client, pid) == CURRENT
+            assert _ordinary_run(client, pid, **AGAIN) == [DATA, INDICATORS]
         assert file.is_file()
         assert _listed(client, pid, slug)["result_set_id"] == result
         assert _freshness(client, pid) == CURRENT

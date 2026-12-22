@@ -32,8 +32,7 @@ from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.settings.green_space import GreenSpaceConfig
 from ghsci.settings.urban_heat import UrbanHeatConfig
 from ghsci.storage.errors import (
-    DbConnectionClosedError,
-    DbLockedError,
+    ProjectDbUnavailableError,
     UnresolvableConfigError,
 )
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
@@ -43,7 +42,6 @@ from ghsci.storage.interfaces.workflow import (
     PhaseOutputRepository,
     WorkflowRepository,
 )
-from ghsci.storage.project_lease import ProjectDbBusy
 from ghsci.workflow.freshness import (
     current_freshness,
     desired_fingerprints,
@@ -876,7 +874,7 @@ class AnalysisStateService:
                 scenario_id=None,
             )
             return bool(project_backend.grid_layers.readable(sets.values()))
-        except (DbLockedError, DbConnectionClosedError, ProjectDbBusy):
+        except ProjectDbUnavailableError:
             # Somebody else owns the project database — an apply worker, almost
             # always. We did not learn that there are no results; we learned we
             # cannot look. Saying "missing" here would blank the results panel for

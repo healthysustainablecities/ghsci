@@ -157,7 +157,7 @@ def create_workflow_run(
     # (spec D4).
     with plane.unit_of_work():
         record = plane.project_config.get_project(project_pid)
-        workflow, phases = create_workflow(
+        workflow, phases, created = create_workflow(
             replace(
                 request,
                 config_snapshot_id=str(snapshot.id),
@@ -169,36 +169,38 @@ def create_workflow_run(
             fingerprints=fingerprints,
         )
 
-        first = phases[0]
-        serving = plane.phase_output.get_current(
-            project_id, request.scenario_id or "", first.phase_key
-        )
-        same_inputs = (
-            serving is not None
-            and serving.stale_since is None
-            and first.desired_input_fingerprint is not None
-            and serving.input_fingerprint == first.desired_input_fingerprint
-            and not source_changed
-        )
-        invalidation_reason = (
-            "upstream_refresh_pending"
-            if same_inputs
-            else (
-                "upstream_source_changed"
-                if source_changed
-                else "upstream_inputs_changed"
+        # A replay starts nothing, so it puts nothing out of date.
+        if created:
+            first = phases[0]
+            serving = plane.phase_output.get_current(
+                project_id, request.scenario_id or "", first.phase_key
             )
-        )
-        invalidated_at = datetime.now(UTC)
-        for phase_key in registry.descendants(first.phase_key):
-            plane.phase_output.invalidate_current(
-                project_id,
-                request.scenario_id or "",
-                phase_key,
-                now=invalidated_at,
-                reason=invalidation_reason,
-                workflow_run_id=workflow.id if same_inputs else None,
+            same_inputs = (
+                serving is not None
+                and serving.stale_since is None
+                and first.desired_input_fingerprint is not None
+                and serving.input_fingerprint == first.desired_input_fingerprint
+                and not source_changed
             )
+            invalidation_reason = (
+                "upstream_refresh_pending"
+                if same_inputs
+                else (
+                    "upstream_source_changed"
+                    if source_changed
+                    else "upstream_inputs_changed"
+                )
+            )
+            invalidated_at = datetime.now(UTC)
+            for phase_key in registry.descendants(first.phase_key):
+                plane.phase_output.invalidate_current(
+                    project_id,
+                    request.scenario_id or "",
+                    phase_key,
+                    now=invalidated_at,
+                    reason=invalidation_reason,
+                    workflow_run_id=workflow.id if same_inputs else None,
+                )
 
     # After the commit, never inside it (steps 6-7).
     anchor.ensure(record)

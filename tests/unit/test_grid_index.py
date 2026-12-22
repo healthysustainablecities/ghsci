@@ -9,6 +9,7 @@ from uuid import UUID
 import pytest
 
 from ghsci.spatial.lattice import Lattice
+from ghsci.storage import grid_layers
 from ghsci.storage.grid_layers import GridLayers
 
 LATTICE = Lattice("EPSG:3035", (100.0, 0.0, 4_500_000.0, 0.0, -100.0, 2_100_000.0))
@@ -69,3 +70,24 @@ def test_squares_at_one_place_or_without_one_are_refused() -> None:
         cells: Any = {**CELLS, B: place}
         with pytest.raises(ValueError, match="row and column"):
             _digest(cells)
+
+
+def test_the_kept_grids_are_bounded_by_their_squares() -> None:
+    """The least recently read goes first, and a grid over the bound stays alone."""
+    kept = grid_layers._Indexes(max_squares=5)
+
+    def index(name: str, squares: int) -> Any:
+        found: Any = SimpleNamespace(digest=name, ids=[UUID(int=0)] * squares)
+        return found
+
+    kept.put(index("a", 2))
+    kept.put(index("b", 2))
+    assert kept.get("a") is not None
+    kept.put(index("c", 2))
+    assert [kept.get(n) is not None for n in "abc"] == [True, False, True]
+    kept.put(index("large", 9))
+    assert [kept.get(n) is not None for n in ("a", "c", "large")] == [
+        False,
+        False,
+        True,
+    ]

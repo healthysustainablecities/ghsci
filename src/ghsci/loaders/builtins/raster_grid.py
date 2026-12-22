@@ -655,6 +655,12 @@ class RasterGridLoader:
         ]
 
     @classmethod
+    def downloads(cls, params: dict[str, Any], *, cached: bool) -> bool:
+        """Whether ``prefetch_source`` has a source to fetch: an uploaded file wins
+        over a preset's fetch spec."""
+        return bool(params.get("fetch")) and not params.get("source_path")
+
+    @classmethod
     def prefetch_source(
         cls,
         params: dict[str, Any],
@@ -674,14 +680,14 @@ class RasterGridLoader:
         concurrent loader call join this download instead of re-issuing it).
         No-op for uploads or missing fetch specs.
         """
-        planned = cls.source_selector_params(params, upstreams)
-        if planned.get("fetch_request"):
-            pin = (pinned or {}).get("")
-            cls._download(
-                planned,
-                force_refresh=force_refresh,
-                expected_sha256=None if pin is None else pin.identity_sha256,
-            )
+        if not cls.downloads(params, cached=cache_enabled):
+            return
+        pin = (pinned or {}).get("")
+        cls._download(
+            cls.source_selector_params(params, upstreams),
+            force_refresh=force_refresh,
+            expected_sha256=None if pin is None else pin.identity_sha256,
+        )
 
     @staticmethod
     def _fetch_area(

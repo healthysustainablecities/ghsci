@@ -223,11 +223,13 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 				slug: DENSITY,
 				icon: Users,
 				name: m.measure_density,
-				statement: ({ config, outdated }) =>
-					!outdated && oneKilometre(config)
-						? m.measure_density_statement()
-						: m.measure_density_benchmark(),
-				note: m.measure_density_note,
+				statement: (input) =>
+					!publishedThreshold(input, 'population')
+						? m.measure_density_threshold()
+						: oneKilometre(input.config)
+							? m.measure_density_statement()
+							: m.measure_density_benchmark(),
+				note: (input) => (publishedThreshold(input, 'population') ? m.measure_density_note() : ''),
 				map: gridMap(
 					'local_nh_population_density',
 					m.measure_density_map,
@@ -240,8 +242,12 @@ const TOPICS: readonly { id: string; title: () => string; icon: Component; rows:
 				slug: CONNECTIVITY,
 				icon: Waypoints,
 				name: m.measure_intersections,
-				statement: () => m.measure_intersections_statement(),
-				note: m.measure_density_note,
+				statement: (input) =>
+					publishedThreshold(input, 'intersection')
+						? m.measure_intersections_statement()
+						: m.measure_intersections_threshold(),
+				note: (input) =>
+					publishedThreshold(input, 'intersection') ? m.measure_density_note() : '',
 				map: gridMap(
 					'local_nh_intersection_density',
 					m.measure_intersections_map,
@@ -388,6 +394,19 @@ export function classesOf(
 const oneKilometre = ({ indicators }: ProjectDraftConfig): boolean =>
 	Number(indicators?.overrides?.sp_local_nh_avg_pop_density?.density_buffer_m ?? 1000) === 1000;
 
+const PUBLISHED_THRESHOLD = { population: 5700, intersection: 100 };
+
+/** The density counts from the published walking threshold, not one the project set. */
+function publishedThreshold(
+	{ config, outdated }: TopicInput,
+	density: keyof typeof PUBLISHED_THRESHOLD
+): boolean {
+	const set =
+		config.indicators?.overrides?.[`local_nh_${density}_density_meets_threshold`]?.threshold;
+	const published = PUBLISHED_THRESHOLD[density];
+	return !outdated && Number(set ?? published) === published;
+}
+
 function hundredMetreGrid({ aggregation: grid }: ProjectDraftConfig): boolean {
 	switch (grid?.method) {
 		case 'metric_regular':
@@ -433,12 +452,14 @@ export function definitions(input: TopicInput, topics: readonly TopicView[]): st
 	);
 	const ndvi = formatNumber(config.green_space?.ndvi_threshold ?? 0.2);
 	const period = heatPeriod(heatWindow, false);
+	const dense = measured.has(DENSITY) && publishedThreshold(input, 'population');
+	const connected = measured.has(CONNECTIVITY) && publishedThreshold(input, 'intersection');
 	return [
 		!outdated && measured.size && hundredMetreGrid(config) && m.topic_measured_shares(),
 		!outdated && measured.has(REGULAR) && weekdayTimetable(config) && m.topic_measured_interval(),
-		!outdated && measured.has(DENSITY) && oneKilometre(config) && m.topic_measured_density(),
-		measured.has(CONNECTIVITY) && m.topic_measured_connectivity(),
-		(measured.has(DENSITY) || measured.has(CONNECTIVITY)) && m.topic_measured_benchmarks(),
+		dense && oneKilometre(config) && m.topic_measured_density(),
+		connected && m.topic_measured_connectivity(),
+		(dense || connected) && m.topic_measured_benchmarks(),
 		measured.has(LARGE_GREEN) && !outdated && m.topic_measured_green_space({ ndvi }),
 		measured.has(VEGETATION) && !outdated && m.topic_measured_vegetation({ ndvi }),
 		measured.has(TEMPERATURE) &&

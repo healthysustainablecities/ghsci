@@ -197,6 +197,29 @@ test('a sentence that states a setting goes when the project sets it otherwise',
 	expect(measure(DENSITY, near).statement).not.toMatch(/1 km/);
 	expect(measure(DENSITY).statement).toMatch(/1 km/);
 
+	const dense = {
+		config: overrides('local_nh_population_density_meets_threshold', { threshold: 4000 })
+	};
+	expect(measure(DENSITY, dense).statement).toBe(
+		'of residents live in neighbourhoods that meet the density threshold set for the project'
+	);
+	expect(measure(DENSITY, dense).note).toBe('');
+	expect(notes(dense)).not.toMatch(/5,700/);
+	expect(notes(dense)).toMatch(/100\+ intersections.*Benchmarks/);
+	const connected = {
+		config: overrides('local_nh_intersection_density_meets_threshold', { threshold: 150 })
+	};
+	expect(measure(CONNECTIVITY, connected).statement).not.toMatch(/100/);
+	expect(measure(CONNECTIVITY, connected).note).toBe('');
+	expect(notes(connected)).not.toMatch(/100\+ intersections/);
+	// Setting the published value changes nothing; an earlier run can have used another.
+	const same = {
+		config: overrides('local_nh_population_density_meets_threshold', { threshold: 5700 })
+	};
+	expect(notes(same)).toBe(notes());
+	expect(notes({ outdated: true })).not.toMatch(/5,700|100\+|Benchmarks/);
+	expect(measure(CONNECTIVITY, { outdated: true }).statement).not.toMatch(/100/);
+
 	for (const aggregation of [
 		{ method: 'metric_regular', grid_size_m: 250 },
 		{ method: 'canonical', active_grid_name: 'g1_mollweide_1000m' },

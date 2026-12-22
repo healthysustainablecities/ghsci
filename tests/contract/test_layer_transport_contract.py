@@ -554,6 +554,50 @@ def test_read_layer_tile_network(project_backend: Any, tmp_path: Path) -> None:
     assert empty is None
 
 
+#: The east edge of tile 12/1872/1714, and one of its 4,096 units, in degrees.
+_EAST, _UNIT = 1873 / 4096 * 360 - 180, 360 / 4096 / 4096
+
+
+@pytest.mark.contract
+@pytest.mark.parametrize(("units_out", "drawn"), [(20, True), (100, False)])
+def test_a_tile_draws_what_is_in_its_buffer_alone(
+    project_backend: Any, tmp_path: Path, units_out: int, drawn: bool
+) -> None:
+    """A circle or a line just past the edge still reaches into the tile: left
+    out, it is cut at the seam."""
+    import geopandas as gpd
+    from shapely.geometry import LineString, Point
+
+    backend = project_backend
+    point = Point(_EAST + units_out * _UNIT, 28.11)
+    edges = tmp_path / "edges.parquet"
+    gpd.GeoDataFrame(
+        {"u": [1], "v": [2], "key": [0]},
+        geometry=[LineString([point, (point.x + 0.01, point.y)])],
+        crs="EPSG:4326",
+    ).to_parquet(edges, geometry_encoding="geoarrow", index=False)
+    run = ingestion_run(backend)
+    sentinel = {"edges_path": str(edges), "target_crs": "EPSG:4326", "n_edges": 1}
+    for slug, role, update in (
+        ("poi", "custom", {"geometry_wkb_hex": point.wkb_hex}),
+        ("network", "osm", {"attributes_json": sentinel}),
+    ):
+        backend.feature.bulk_insert_features(
+            [
+                feature_write(
+                    ftype_id=register_type(backend, slug=slug),
+                    slug=slug,
+                    src_id=register_source(backend, slot=slug, role=role),
+                    ref="one",
+                    run_id=run,
+                ).model_copy(update=update)
+            ]
+        )
+
+        tile = backend.feature.read_layer_tile(type_slug=slug, z=12, x=1872, y=1714)
+        assert (tile is not None) is drawn, slug
+
+
 @pytest.mark.contract
 def test_poi_tile_carries_category_id(project_backend: Any) -> None:
     """The map colours and filters POIs by ``category_id``, so a vector tile must

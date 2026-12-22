@@ -99,6 +99,36 @@ def test_only_an_online_source_downloads(
     assert _orchestrator({role: params})._downloads_source(cls) is expected  # noqa: SLF001
 
 
+@pytest.mark.parametrize(
+    ("cls", "params"),
+    [
+        (OsmLoader, {"source_path": "/data/city.osm.pbf"}),
+        (
+            RasterGridLoader,
+            {"fetch": {"dataset": "ghsl"}, "source_path": "/data/pop.tif"},
+        ),
+        (RasterGridLoader, {}),
+        (GtfsLoader, {"feed_paths": ["/data/feed.zip"]}),
+    ],
+)
+def test_the_download_step_asks_the_loader_that_downloads(
+    cls: Any, params: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One rule: where the plan has no step, the loader's own hook does nothing."""
+    call = {
+        "cache_dir": Path("/nonexistent-cache"),
+        "cache_catalog_path": None,
+        "cache_enabled": True,
+        "pinned": {},
+    }
+    assert not cls.downloads(params, cached=True)
+    cls.prefetch_source(params, {}, **call)
+
+    monkeypatch.setattr(cls, "downloads", lambda _params, *, cached: False)
+    fetching = {"fetch": {"dataset": "ghsl"}, "fetch_feeds": [{"id": "f-1"}]}
+    cls.prefetch_source(fetching, {}, **call)
+
+
 def test_openstreetmap_without_a_durable_cache_downloads_in_its_loader() -> None:
     orch = _orchestrator({"osm": {}}, cache_enabled=False)
 

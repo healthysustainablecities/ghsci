@@ -120,7 +120,7 @@ DuckDB is worst at and SQLite is built for.
 | Which phases a request implies, and their order | `workflow/creation.py`, `workflow/scope.py` |
 | Driving the sequence forward | `workflow/engine.py` — one idempotent `advance()` |
 | Whether a phase's inputs are still fresh | `workflow/freshness.py` |
-| Retry and resume after a crash | `workflow/retry.py`, `workflow/recovery.py` |
+| Resume after a crash | `workflow/recovery.py` |
 | Executing one phase | `orchestration/` — the rest of this document |
 
 Two properties are worth carrying in your head, because most of the design

@@ -25,6 +25,7 @@ from datetime import UTC, datetime
 from ghsci.domain import RecomputePolicy, SourceUpdateMode
 from ghsci.storage.ids import new_row_id
 from ghsci.storage.interfaces.workflow import (
+    CreatedWorkflow,
     Freshness,
     PhaseRunRow,
     WorkflowRepository,
@@ -75,7 +76,7 @@ def create_workflow(
     code_version: str,
     fingerprints: dict[str, str | None] | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
-) -> tuple[WorkflowRunRow, list[PhaseRunRow]]:
+) -> CreatedWorkflow:
     """Plan and persist one workflow.
 
     Raises :class:`NothingToDoError` when the request selects no phases,

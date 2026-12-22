@@ -71,6 +71,15 @@ def parquet_geometry_expr(
     raise NotImplementedError(f"unsupported network edge geometry encoding: {coltype}")
 
 
+#: The area a tile takes features from: the tile and its buffer, a fraction of its
+#: width. Not past the world, where a longitude would wrap to the other side.
+_REACH = (
+    "reach AS (SELECT ST_Intersection("
+    "ST_Expand(g3857, (ST_XMax(g3857) - ST_XMin(g3857)) * ?),"
+    " ST_TileEnvelope(0, 0, 0)) AS g3857 FROM tile), "
+)
+
+
 def network_tile_from_parquet(
     con: duckdb.DuckDBPyConnection,
     *,
@@ -99,7 +108,8 @@ def network_tile_from_parquet(
 
     sql = (
         "WITH tile AS (SELECT ST_TileEnvelope(?, ?, ?) AS g3857), "
-        "bounds AS (SELECT ST_Extent(g3857) AS b FROM tile), "
+        + _REACH
+        + "bounds AS (SELECT ST_Extent(g3857) AS b FROM tile), "
         "edges AS ("
         f"  SELECT {transformed_geom} AS g,"
         "         (u::VARCHAR || '-' || v::VARCHAR || '-' || key::VARCHAR) AS id "
@@ -107,7 +117,7 @@ def network_tile_from_parquet(
         "), "
         "src AS ("
         "  SELECT ST_AsMVTGeom(g, (SELECT b FROM bounds), ?, ?, true) AS mvtgeom,"
-        "         id FROM edges WHERE ST_Intersects(g, (SELECT g3857 FROM tile))"
+        "         id FROM edges WHERE ST_Intersects(g, (SELECT g3857 FROM reach))"
         ") "
         "SELECT ST_AsMVT({geom: mvtgeom, id: id}, 'network', ?, 'geom') AS tile, "
         "COUNT(*) AS nfeat FROM src WHERE mvtgeom IS NOT NULL"
@@ -118,6 +128,7 @@ def network_tile_from_parquet(
             z,
             x,
             y,
+            buffer / extent,
             *geom_params,
             str(edges_path),
             extent,
@@ -212,7 +223,8 @@ class DuckdbTileReader:
         extra = TILE_ATTRIBUTES.get(type_slug, ())
         sql = (
             "WITH tile AS (SELECT ST_TileEnvelope(?, ?, ?) AS g3857), "
-            "bounds AS (SELECT ST_Extent(g3857) AS b FROM tile), "
+            + _REACH
+            + "bounds AS (SELECT ST_Extent(g3857) AS b FROM tile), "
             "src AS ("
             "  SELECT ST_AsMVTGeom("
             "           ST_Transform(f.geometry, ?, 'EPSG:3857',"
@@ -227,7 +239,7 @@ class DuckdbTileReader:
             "  WHERE f.is_current = TRUE AND f.type_slug = ? "
             "    AND ST_Intersects("
             "          f.geometry,"
-            "          ST_Transform((SELECT g3857 FROM tile), 'EPSG:3857',"
+            "          ST_Transform((SELECT g3857 FROM reach), 'EPSG:3857',"
             "                       ?, always_xy := true))"
             # Deterministic and spatially unbiased: ordering by a hash of the id
             # samples the tile evenly, where ORDER BY id would take one corner
@@ -243,6 +255,7 @@ class DuckdbTileReader:
             z,
             x,
             y,
+            buffer / extent,
             src_crs,
             extent,
             buffer,

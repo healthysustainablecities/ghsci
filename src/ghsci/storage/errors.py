@@ -181,7 +181,18 @@ class PreconditionFailedError(StorageError):
     status = 409
 
 
-class DbLockedError(StorageError):
+class ProjectDbUnavailableError(StorageError):
+    """Another process owns the project database right now; ask again shortly.
+
+    Nothing is broken and nothing was learned: a caller retries, waits for the
+    next sweep, or answers "unknown". Catch this class, not its members, which
+    only say how far the caller got before it met the owner; each has its own
+    ``code``, and this class is never raised itself."""
+
+    status = 409
+
+
+class DbLockedError(ProjectDbUnavailableError):
     """The per-project DuckDB file is locked by another process — typically a
     still-running (or orphaned) apply worker holding the single-writer lock. It
     clears as soon as that process exits, so it's transient: clients retry
@@ -190,10 +201,9 @@ class DbLockedError(StorageError):
     ``StorageError`` handler (so no dedicated handler is needed)."""
 
     code = "db_locked"
-    status = 409
 
 
-class DbConnectionClosedError(StorageError):
+class DbConnectionClosedError(ProjectDbUnavailableError):
     """The database was closed out from under an in-flight statement.
 
     One cause in practice: a phase launch hands the project database to an apply
@@ -210,7 +220,6 @@ class DbConnectionClosedError(StorageError):
     """
 
     code = "db_connection_closed"
-    status = 409
 
 
 class DatabaseInvalidatedError(StorageError):
@@ -316,6 +325,7 @@ __all__ = [
     "NotFoundError",
     "OrchestrationInvariantError",
     "PreconditionFailedError",
+    "ProjectDbUnavailableError",
     "RuntimeIncompatibleError",
     "ScenarioImmutabilityError",
     "StorageError",

@@ -32,7 +32,7 @@ from ghsci.api.errors import (
     PROBLEM_TYPE_BASE,
     ProblemError,
 )
-from ghsci.storage.errors import StorageError
+from ghsci.storage.errors import ProjectDbUnavailableError, StorageError
 
 pytestmark = pytest.mark.unit
 
@@ -66,7 +66,8 @@ def _codes() -> dict[str, set[int]]:
     for problem in _subclasses(ProblemError):
         codes[problem.problem_code].add(problem.http_status)
     for error in _subclasses(StorageError):
-        if error not in _STATIC_PROBLEMS:
+        # The busy class is what callers catch; only its members are raised.
+        if error not in _STATIC_PROBLEMS and error is not ProjectDbUnavailableError:
             codes[error.code].add(error.status)
     for spec in _STATIC_PROBLEMS.values():
         codes[spec.code].add(spec.status)
