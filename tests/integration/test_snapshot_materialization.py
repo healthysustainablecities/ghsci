@@ -33,6 +33,7 @@ from ghsci.spatial.snapshots import (
     prune_old_generations,
     snapshots_root,
 )
+from ghsci.storage import grid_layers
 from ghsci.storage.ids import ConfigSnapshotId, IndicatorResultGenerationId, RunId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
@@ -566,7 +567,7 @@ def test_a_layer_that_cannot_be_read_is_left_out_and_named(
         missing = ["lst_c"]
     else:
         project_backend.feature.retire_current_features_of_type("grid_cell")
-        project_backend.grid_layers._index = None  # as a new process reads it
+        grid_layers._INDEXES.clear()  # as a new process reads it
         missing = ["lst_c", "ndvi_mean"]
 
     _build(project_backend, tmp_path, "results")

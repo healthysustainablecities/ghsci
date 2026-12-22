@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 import rasterio
 
+from ghsci.storage import grid_layers
 from ghsci.storage.errors import GridLayerUnavailable
 from ghsci.storage.ids import FeatureId, ProjectId
 from ghsci.storage.project_lifecycle import ProjectLifecycle
@@ -100,12 +101,41 @@ def test_another_handle_reads_the_same_squares(backend: Any, home: Any) -> None:
     values = {d: 4.0, b: 2.0, a: 1.0, c: 3.0}
     write_layer(backend, "k", values)
     home.close_project_backend(backend.project_id)
+    grid_layers._INDEXES.clear()  # as a new process reads it
 
     other = home.open_project_backend(backend.project_id)
 
     assert other is not backend
     assert other.grid_layers.grid().lattice == LATTICE
     assert other.grid_layers.values("k") == values
+
+
+def test_a_new_handle_does_not_read_the_squares_again(
+    backend: Any, home: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A handle lasts one request on the shared database, and reading the squares
+    of a large grid takes seconds."""
+    a, *_ = write_grid(backend, CELLS).values()
+    write_layer(backend, "k", {a: 1.0})
+    home.close_project_backend(backend.project_id)
+    other = home.open_project_backend(backend.project_id)
+    reads: list[Any] = []
+    listed = other.feature.list_current_feature_attribute
+    monkeypatch.setattr(
+        other.feature,
+        "list_current_feature_attribute",
+        lambda **kw: (reads.append(kw), listed(**kw))[1],
+    )
+
+    assert other.grid_layers.values("k") == {a: 1.0}
+    assert reads == []
+
+    # another grid is read, once
+    z, *_ = write_grid(other, {"z": (0, 0), "y": (0, 1)}).values()
+    write_layer(other, "k", {z: 2.0})
+    reads.clear()
+    assert other.grid_layers.values("k") == {z: 2.0}
+    assert reads == []
 
 
 def test_an_identical_write_changes_nothing(backend: Any, directory: Path) -> None:
@@ -190,7 +220,7 @@ def test_the_order_the_squares_are_listed_in_is_not_the_grid(
         "list_current_feature_attribute",
         lambda **kw: dict(reversed(listed(**kw).items())),
     )
-    backend.grid_layers._index = None  # as a new process reads it
+    grid_layers._INDEXES.clear()  # as a new process reads it
 
     assert backend.grid_layers.values("k") == values
 
@@ -239,7 +269,7 @@ def test_squares_changed_behind_the_grid_hide_its_layers(backend: Any) -> None:
     a, *_ = write_grid(backend, CELLS).values()
     write_layer(backend, "k", {a: 1.0})
     backend.feature.retire_current_features_of_type("grid_cell")
-    backend.grid_layers._index = None  # as a new process reads it
+    grid_layers._INDEXES.clear()  # as a new process reads it
 
     with pytest.raises(GridLayerUnavailable):
         backend.grid_layers.values("k")
@@ -254,7 +284,7 @@ def test_a_grid_replaced_between_row_and_col_is_looked_up_again(
     """``row`` and ``col`` are two queries: a new grid can land between them."""
     a, *_ = write_grid(backend, CELLS).values()
     write_layer(backend, "k", {a: 1.0})
-    backend.grid_layers._index = None  # as a new process reads it
+    grid_layers._INDEXES.clear()  # as a new process reads it
     listed = backend.feature.list_current_feature_attribute
     new: dict[FeatureId, float | None] = {}
 
@@ -265,7 +295,7 @@ def test_a_grid_replaced_between_row_and_col_is_looked_up_again(
         if written:
             new[z] = 2.0
             write_layer(backend, "k", new)
-            backend.grid_layers._index = None
+            grid_layers._INDEXES.clear()
         return found
 
     monkeypatch.setattr(backend.feature, "list_current_feature_attribute", swapped)
