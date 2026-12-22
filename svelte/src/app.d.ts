@@ -8,6 +8,16 @@ declare global {
 		status: 'stable' | 'beta' | 'preview';
 	}[];
 
+	/** `src/ghsci/colours.json`, inlined by vite.config.ts: read it through
+	 *  `#lib/colours`. */
+	const __COLOURS__: {
+		scales: Record<import('#lib/colours').ScaleName, string[]>;
+		topics: Record<string, import('#lib/colours').ScaleName>;
+		metrics: Record<string, { scale: import('#lib/colours').ScaleName; range?: [number, number] }>;
+		layers: Record<string, import('#lib/colours').ScaleName>;
+		study_area: string;
+	};
+
 	namespace App {
 		// interface Error {}
 		// interface Locals {}

@@ -13,6 +13,12 @@ import { readFileSync } from 'node:fs';
 // reads THAT server's database while your own API answers on IPv4, unused.
 const apiProxyTarget = process.env.GHSCI_API_PROXY_TARGET ?? 'http://127.0.0.1:8000';
 
+// The map colours the PDF report draws with too (`src/ghsci/colours.json`), inlined
+// as `__COLOURS__` for `#lib/colours`, for the same reason as the languages below.
+const colours: unknown = JSON.parse(
+	readFileSync(new URL('../src/ghsci/colours.json', import.meta.url), 'utf-8')
+);
+
 // The app's languages and their review status: ONE list, the server's
 // (`src/ghsci/i18n/languages.json`), inlined as `__UI_LANGUAGES__`. Read here
 // rather than imported, because Vite's dev server does not serve files outside
@@ -60,7 +66,10 @@ class PlaywrightProvider extends PlaywrightBrowserProvider {
 const playwrightProvider = playwright();
 
 export default defineConfig({
-	define: { __UI_LANGUAGES__: JSON.stringify(uiLanguages) },
+	define: {
+		__COLOURS__: JSON.stringify(colours),
+		__UI_LANGUAGES__: JSON.stringify(uiLanguages)
+	},
 	plugins: [
 		// i18n: compile inlang messages → #lib/paraglide on dev/build. The locale is
 		// resolved client-side: the user's choice, then the browser's languages

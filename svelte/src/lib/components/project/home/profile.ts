@@ -86,6 +86,6 @@ export const HEAT_RAMP = ['#fbdc8f', '#f7a94f', '#e86f45', '#c03a55', '#96296d']
  *  a square with no result matches no class, colour-blind or not, nor the basemap; the
  *  pin's halo keeps it apart from every class. */
 export const MAP_INK = {
-	light: { noResult: '#a4a7ad', outline: '#334155', pin: '#0f172a', pinHalo: '#ffffff' },
+	light: { noResult: '#5e5e5e', outline: '#334155', pin: '#0f172a', pinHalo: '#ffffff' },
 	dark: { noResult: '#5e5e5e', outline: '#e2e8f0', pin: '#f8fafc', pinHalo: '#0f172a' }
 } as const;
