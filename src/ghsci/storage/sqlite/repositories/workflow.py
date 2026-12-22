@@ -320,6 +320,17 @@ class SqliteWorkflowRepository:
             == 1
         )
 
+    def request_cancel(self, workflow_run_id: str) -> bool:
+        return (
+            execute(
+                self._con,
+                "UPDATE workflow_runs SET status = 'cancelling' WHERE id = ? "
+                "AND status IN ('pending', 'running', 'cancelling')",
+                (to_uuid_text(workflow_run_id),),
+            )
+            == 1
+        )
+
     # --- Advancement claim ------------------------------------------
 
     def claim_advance(
@@ -424,7 +435,10 @@ class SqliteWorkflowRepository:
             execute(
                 self._con,
                 "UPDATE phase_runs SET status = 'ready' WHERE id = ? "
-                "AND status IN ('pending', 'blocked')",
+                "AND status IN ('pending', 'blocked') "
+                "AND EXISTS (SELECT 1 FROM workflow_runs w "
+                "WHERE w.id = phase_runs.workflow_run_id "
+                "AND w.status IN ('pending', 'running'))",
                 (to_uuid_text(phase_run_id),),
             )
             == 1

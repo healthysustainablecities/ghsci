@@ -349,6 +349,13 @@ class WorkflowRepository(Protocol):
         """Compare-and-set the workflow status; ``True`` when it matched."""
         ...
 
+    def request_cancel(self, workflow_run_id: str) -> bool:
+        """Move an unfinished workflow to ``cancelling``; ``False`` once it ended.
+
+        Idempotent. No phase becomes ``ready`` after it (:meth:`set_phase_ready`).
+        """
+        ...
+
     # --- Advancement claim (ADR D8) ---------------------------------
 
     def claim_advance(
@@ -381,7 +388,8 @@ class WorkflowRepository(Protocol):
         """Promote a planned phase to ``ready``; ``True`` when it matched.
 
         Compare-and-set from pending/blocked, so two advancers cannot both
-        promote — and hence launch — the same phase.
+        promote — and hence launch — the same phase. Refused as well once the
+        workflow is ``cancelling`` or has ended.
         """
         ...
 

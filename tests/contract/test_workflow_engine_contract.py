@@ -678,6 +678,35 @@ def test_a_phase_succeeding_as_cancel_lands_still_publishes(
     assert _status(plane, workflow.id) == "cancelled"
 
 
+def test_a_cancel_during_publication_stops_the_next_phase(
+    plane: SqliteControlPlane,
+    publishing_engine: WorkflowExecutionEngine,
+    launcher: _Launcher,
+    monkeypatch: pytest.MonkeyPatch,
+    project: str,
+) -> None:
+    """Publishing can wait minutes for the project database. A cancel accepted in
+    that time was overwritten by the start of the next phase, which nothing had
+    signalled: the run went on to the end."""
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA, INDICATORS))
+    publishing_engine.advance(workflow.id)
+    plane.workflow.complete_phase(phases[0].id, status="succeeded", now=NOW)
+    publish = publishing_engine._publish  # noqa: SLF001
+    assert publish is not None
+
+    def cancelled_meanwhile(workflow: WorkflowRunRow, phase: PhaseRunRow) -> None:
+        publish(workflow, phase)
+        assert plane.workflow.request_cancel(workflow.id)
+
+    monkeypatch.setattr(publishing_engine, "_publish", cancelled_meanwhile)
+
+    publishing_engine.advance(workflow.id)
+
+    assert launcher.started == [DATA]
+    assert _status(plane, workflow.id) == "cancelled"
+
+
 # --- Publication vs the project database's writer lock -------------------
 #
 # `advance_on_terminal=not use_worker` already defers publication until the

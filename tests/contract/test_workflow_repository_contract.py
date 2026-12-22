@@ -238,6 +238,32 @@ def test_workflow_and_phase_plan_are_one_atomic_commit(
 # --- Advancement claim (ADR D8) ---------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("status", "cancelling"),
+    [
+        ("pending", True),
+        ("running", True),
+        ("cancelling", True),
+        ("succeeded", False),
+        ("cancelled", False),
+    ],
+)
+def test_a_cancel_reaches_any_unfinished_workflow_and_no_phase_starts_after_it(
+    plane: SqliteControlPlane, project: str, status: str, cancelling: bool
+) -> None:
+    """One statement, whatever unfinished status the workflow is in: a route that
+    compared with the status it had read lost to pending -> running."""
+    workflow = _workflow(plane, project, status=status)
+    phase = _phase(plane, workflow.id, status="pending")
+
+    assert plane.workflow.request_cancel(workflow.id) is cancelling
+
+    stored = plane.workflow.get_workflow(workflow.id)
+    assert stored is not None
+    assert stored.status == ("cancelling" if cancelling else status)
+    assert plane.workflow.set_phase_ready(phase.id) is False
+
+
 def test_only_one_caller_wins_the_advancement_claim(
     plane: SqliteControlPlane, project: str
 ) -> None:

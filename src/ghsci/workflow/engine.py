@@ -683,7 +683,12 @@ class WorkflowExecutionEngine:
             return
 
         if not self._workflows.set_phase_ready(phase.id):
-            # Lost to a concurrent writer. Its advance() will pick this up.
+            # A cancel arrived since this pass read the workflow: publishing can
+            # wait minutes for the project database. Settle it here. Otherwise
+            # another writer took the phase, and its advance() goes on from there.
+            current = self._workflows.get_workflow(workflow.id)
+            if current is not None and current.status == "cancelling":
+                self._advance_claimed(workflow.id)
             return
 
         if workflow.status == "pending":
