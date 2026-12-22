@@ -22,7 +22,7 @@
 	import { themeStore } from '#lib/stores/theme.svelte.js';
 	import { fitMapToBbox, isValidBbox, type MapBbox } from './mapCamera';
 	import { MapCamera } from './mapCamera.svelte';
-	import { classifyMapError } from './mapErrors';
+	import { classifyMapError, isWithdrawn } from './mapErrors';
 	import { applyMapView, MAP_VIEWS, syncBuildings, type MapView } from './mapView';
 	import * as m from '#lib/paraglide/messages.js';
 	import { CATALOG_BY_ID } from '#lib/components/layers/layerCatalog.js';
@@ -101,6 +101,10 @@
 
 	// What the banner over the map says, and whether the next basemap load clears it.
 	let failure = $state<{ message: string; basemap: boolean } | null>(null);
+	// The sources whose data the server no longer has; the banner over them goes when
+	// the last leaves the map (switched off, or replaced by a new run's).
+	let withdrawn = $state.raw<string[]>([]);
+	const banner = $derived(withdrawn.length ? m.map_layers_withdrawn() : failure?.message);
 	// Style precedence: a pick from the style menu (session-local, never
 	// persisted) beats the theme's default basemap. So the map opens on a canvas
 	// that matches the app theme and follows it live, but a user who chose a style
@@ -165,6 +169,23 @@
 		return () => loaded.off('idle', onIdle);
 	});
 
+	$effect(() => {
+		if (!map || !withdrawn.length) return;
+		const loaded = map;
+		const prune = () => {
+			const left = withdrawn.filter((id) => loaded.getSource(id));
+			if (left.length < withdrawn.length) withdrawn = left;
+		};
+		loaded.on('styledata', prune);
+		return () => loaded.off('styledata', prune);
+	});
+
+	async function noteWithdrawn(error: unknown, sourceId: string): Promise<void> {
+		if (withdrawn.includes(sourceId) || !(await isWithdrawn(error))) return;
+		if (map?.getSource(sourceId) && !withdrawn.includes(sourceId))
+			withdrawn = [...withdrawn, sourceId];
+	}
+
 	function layerName(sourceId: string): string {
 		const id = sourceId.replace(/^mvt-/, '');
 		return CATALOG_BY_ID[id]?.name ?? id;
@@ -178,6 +199,7 @@
 			applyAuthStatus(401, action.url);
 		} else if (action.kind === 'transient') {
 			console.warn('A map request failed; it may succeed if asked again:', event.error);
+			if (event.sourceId) void noteWithdrawn(event.error, event.sourceId);
 		} else if (action.kind === 'basemap') {
 			// A third party's outage, not a defect here: the app's data still draws.
 			console.warn('The basemap could not be loaded:', event.error);
@@ -379,14 +401,14 @@
 		</div>
 	{/if}
 
-	{#if failure}
+	{#if banner}
 		<div class="pointer-events-none absolute inset-x-3 top-3 z-10 flex justify-center">
 			<div
 				class="bg-card/95 text-card-foreground border-border flex max-w-md items-start gap-2 rounded-lg border px-3 py-2 text-sm shadow-lg backdrop-blur"
 				role="status"
 			>
 				<AlertTriangle class="text-muted-foreground mt-0.5 h-4 w-4 shrink-0" />
-				<span>{failure.message}</span>
+				<span>{banner}</span>
 			</div>
 		</div>
 	{/if}

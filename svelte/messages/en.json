@@ -817,6 +817,7 @@
 	"map_layer_pt_stop": "Transit stops",
 	"map_layer_region": "Region",
 	"map_layer_sample_point": "Sample points",
+	"map_layers_withdrawn": "Some layers cannot be shown: their data was removed or only partly replaced. Run the analysis again.",
 	"map_loading": "Loading map…",
 	"map_not_yet": "Not on the map yet · it appears after the next update",
 	"map_poi_categories": "Categories",

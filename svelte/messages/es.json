@@ -756,6 +756,7 @@
 	"map_layer_pt_stop": "Paradas de transporte público",
 	"map_layer_region": "Región",
 	"map_layer_sample_point": "Puntos de muestreo",
+	"map_layers_withdrawn": "Algunas capas no se pueden mostrar: sus datos se eliminaron o solo se reemplazaron en parte. Vuelve a ejecutar el análisis.",
 	"map_loading": "Cargando el mapa…",
 	"map_not_yet": "Aún no está en el mapa · aparecerá tras la próxima actualización",
 	"map_poi_categories": "Categorías",
