@@ -18,10 +18,7 @@ from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.storage.ids import RunId
 from ghsci.storage.interfaces.workflow import PhaseOutputRow, PhaseRunRow
 from ghsci.storage.sqlite.backend import SqliteControlPlane
-from ghsci.workflow.provenance import (
-    data_preparation_provenance,
-    outputs_computed_from,
-)
+from ghsci.workflow.provenance import data_preparation_provenance
 from tests._support.backends import open_backend, open_project
 from tests._support.feature_seed import (
     POLY_WKB_HEX,
@@ -253,27 +250,21 @@ def test_the_files_behind_the_results_on_show_outlive_their_pins(
     assert not survives()
 
 
-def test_results_are_linked_to_the_data_they_were_computed_from(
+def test_the_data_a_run_started_from_is_found_after_newer_data(
     plane: SqliteControlPlane, publisher: Any, project: str
 ) -> None:
-    """Not to the newest: another run may have prepared the data again since."""
-    outputs = plane.phase_output
+    """Results are linked to the data they were computed from. Another run may have
+    prepared the data again before they are published."""
     first = _publish(plane, publisher, project, DATA)
-    old_results = _publish(plane, publisher, project, INDICATORS, upstream=first)
     publisher._now = lambda: NOW + timedelta(hours=2)
     second = _publish(plane, publisher, project, DATA)
 
-    def source_of(started: datetime, generation: str | None = None) -> str | None:
-        phase = _a_phase(uuid4()).model_copy(update={"started_at": started})
-        output = outputs_computed_from(
-            outputs, project, phase=phase, generation_id=generation or phase.id
+    def current_at(hours: int) -> str | None:
+        output = plane.phase_output.output_at(
+            project, "", DATA, at=NOW + timedelta(hours=hours)
         )
         return None if output is None else output.id
 
-    # Started before the data were prepared again, published after.
-    assert source_of(NOW + timedelta(hours=1)) == first.id
-    assert source_of(NOW + timedelta(hours=3)) == second.id
-    # Failed in part: what is served is still the earlier run's.
-    assert source_of(NOW + timedelta(hours=3), old_results.phase_run_id) == first.id
-    # Results of a run that published no output, or none at all.
-    assert source_of(NOW + timedelta(hours=3), str(uuid4())) is None
+    assert current_at(1) == first.id
+    assert current_at(3) == second.id
+    assert current_at(-1) is None

@@ -341,21 +341,17 @@ def test_default_display_needs_a_publication() -> None:
 
 @pytest.mark.unit
 def test_the_overview_topics_name_published_metrics() -> None:
-    """The Overview's topics link to Analysis by metric key and read their figures and
-    maps by slug (``topics.ts``). Analysis opens its default on an unknown key and a
-    figure not found is left out, so a renamed one would go unnoticed."""
+    """The Overview's topics read their figures and maps by slug (``topics.ts``). One
+    not found is left out, so a renamed one would go unnoticed."""
     home = Path(__file__).parents[2] / "svelte/src/lib/components/project/home"
     source = (home / "topics.ts").read_text(encoding="utf-8")
-    metrics = published_metrics()
-    keys = {metric.key for metric in metrics}
-    slugs = {(g.grain, g.slug) for metric in metrics for g in metric.grains}
+    slugs = {(g.grain, g.slug) for metric in published_metrics() for g in metric.grains}
 
-    linked = set(
-        re.findall(r"'(sp_(?:access|walk)\w+|urban_heat_guhvi_class)'", source)
-    )
-    figures = set(re.findall(r"'(pop_\w+|green_cover_pct)'", source))
-    maps = set(re.findall(r"grid: '(\w+)'", source))
+    walks = re.findall(r"walkTo\(\s*'(\w+)'", source)
+    figures = {f"pop_pct_access_500m_{key}_score" for key in walks}
+    figures |= set(re.findall(r"^const [A-Z_]+ = '(\w+)';", source, re.MULTILINE))
+    maps = set(re.findall(r"gridMap\(\s*'(\w+)'", source))
 
-    assert len(linked) == 6 and linked <= keys
-    assert len(figures) == 12 and {("region", slug) for slug in figures} <= slugs
-    assert len(maps) == 2 and {("grid_cell", slug) for slug in maps} <= slugs
+    assert len(walks) == 13
+    assert len(figures) == 18 and {("region", slug) for slug in figures} <= slugs
+    assert len(maps) == 4 and {("grid_cell", slug) for slug in maps} <= slugs

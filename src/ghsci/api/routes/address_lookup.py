@@ -27,7 +27,6 @@ from ghsci.api.project_db import ensure_project_readable, open_project_backend_o
 from ghsci.api.routes.access import _per_point_file
 from ghsci.geocoding import AddressPoint, GeocodingUnavailable
 from ghsci.indicators.access_views import (
-    daily_needs_distances,
     horizon_of,
     read_points,
 )
@@ -48,6 +47,7 @@ Key = Literal[
     "pt_any",
     "pt_gtfs_freq_20",
     "public_open_space_any",
+    "public_open_space_large",
     "large_public_green_space",
 ]
 _KEYS: tuple[Key, ...] = (
@@ -56,6 +56,7 @@ _KEYS: tuple[Key, ...] = (
     "pt_any",
     "pt_gtfs_freq_20",
     "public_open_space_any",
+    "public_open_space_large",
     "large_public_green_space",
 )
 _STOPS = tuple(distance_slug(source) for source in ("pt_osm_any", "pt_gtfs_any"))
@@ -91,9 +92,6 @@ class AddressLookupResponse(BaseModel):
     """How far the address is from the sample point whose distances are shown."""
     rows: list[AddressRow] = []
     """Absent for a destination the project did not compute."""
-    longest_daily_m: float | None = None
-    """The longest of the walks to fresh food, a convenience store and a transport
-    stop; ``None`` when any of the three has no result."""
 
 
 def _slugs(key: Key) -> tuple[str, ...]:
@@ -224,7 +222,6 @@ def _figures(
     _, columns = read_points(per_point, sets)
     value = {slug: columns[i][row] for i, slug in enumerate(sets)}
 
-    stops = [value[s] for s in _STOPS if s in value]
     rows = [
         AddressRow(
             key=key,
@@ -234,21 +231,11 @@ def _figures(
         for key in _KEYS
         if (slugs := [slug for slug in _slugs(key) if slug in value])
     ]
-    daily = None
-    if {"fresh_food_market", "convenience", "pt_any"} <= {row.key for row in rows}:
-        daily = _finite(
-            daily_needs_distances(
-                value[distance_slug("fresh_food_market")],
-                value[distance_slug("convenience")],
-                stops,
-            )
-        )
     return located.model_copy(
         update={
             "status": "ok",
             "snap_m": float(gaps[nearest]),
             "rows": rows,
-            "longest_daily_m": daily,
         }
     )
 

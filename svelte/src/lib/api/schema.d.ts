@@ -3066,8 +3066,6 @@ export interface components {
              * @default []
              */
             rows: components["schemas"]["AddressRow"][];
-            /** Longest Daily M */
-            longest_daily_m?: number | null;
         };
         /** AddressRow */
         AddressRow: {
@@ -3075,7 +3073,7 @@ export interface components {
              * Key
              * @enum {string}
              */
-            key: "fresh_food_market" | "convenience" | "pt_any" | "pt_gtfs_freq_20" | "public_open_space_any" | "large_public_green_space";
+            key: "fresh_food_market" | "convenience" | "pt_any" | "pt_gtfs_freq_20" | "public_open_space_any" | "public_open_space_large" | "large_public_green_space";
             /** Distance M */
             distance_m: number | null;
             /** Horizon M */
@@ -3916,8 +3914,8 @@ export interface components {
         };
         /**
          * DistributionTarget
-         * @description A value the squares are read against: the walking threshold of the bundled
-         *     25-city reference (Cerin et al. 2022). A square at the value meets it.
+         * @description A value the squares are read against: the walking threshold, by default the
+         *     bundled 25-city reference's (Cerin et al. 2022). A square at the value meets it.
          */
         DistributionTarget: {
             /** Value */

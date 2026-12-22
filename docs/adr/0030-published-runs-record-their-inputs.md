@@ -26,8 +26,8 @@ answer it described the present:
    their result sets, and name the data preparation by output id and by the SHA-256 of
    its record. `report_run.sources_json` names the indicators the same way. A changed
    record is therefore visible from the report. The data preparation named is the one
-   the results were computed from: the one current when the run started, and for results
-   kept because a later run failed in part, the one of the run that made them.
+   the results were computed from: the one current when the run started, whatever was
+   prepared since.
 3. **What an input holds.** The pins as the run left them (address, release, scene ids,
    content hash), the download and the file prepared from it (for OpenStreetMap, the
    day the extract describes), the files read, the loader's parameters and details (for

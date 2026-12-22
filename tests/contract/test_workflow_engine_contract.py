@@ -678,6 +678,35 @@ def test_a_phase_succeeding_as_cancel_lands_still_publishes(
     assert _status(plane, workflow.id) == "cancelled"
 
 
+def test_a_cancel_during_publication_stops_the_next_phase(
+    plane: SqliteControlPlane,
+    publishing_engine: WorkflowExecutionEngine,
+    launcher: _Launcher,
+    monkeypatch: pytest.MonkeyPatch,
+    project: str,
+) -> None:
+    """Publishing can wait minutes for the project database. A cancel accepted in
+    that time was overwritten by the start of the next phase, which nothing had
+    signalled: the run went on to the end."""
+    workflow = _workflow(plane, project)
+    phases = _plan(plane, workflow.id, (DATA, INDICATORS))
+    publishing_engine.advance(workflow.id)
+    plane.workflow.complete_phase(phases[0].id, status="succeeded", now=NOW)
+    publish = publishing_engine._publish  # noqa: SLF001
+    assert publish is not None
+
+    def cancelled_meanwhile(workflow: WorkflowRunRow, phase: PhaseRunRow) -> None:
+        publish(workflow, phase)
+        assert plane.workflow.request_cancel(workflow.id)
+
+    monkeypatch.setattr(publishing_engine, "_publish", cancelled_meanwhile)
+
+    publishing_engine.advance(workflow.id)
+
+    assert launcher.started == [DATA]
+    assert _status(plane, workflow.id) == "cancelled"
+
+
 # --- Publication vs the project database's writer lock -------------------
 #
 # `advance_on_terminal=not use_worker` already defers publication until the
@@ -1022,12 +1051,14 @@ def test_after_a_stopped_refresh_the_next_default_run_starts_at_data_preparation
     assert plan[:1] == (DATA,)
 
 
-def test_a_failed_indicator_run_leaves_data_preparation_current(
+def test_an_indicator_run_that_dies_stops_vouching_for_its_own_output_only(
     plane: SqliteControlPlane, engine: WorkflowExecutionEngine, project: str
 ) -> None:
-    """Indicators write versioned result sets, not the canonical store in place:
-    only a phase that rewrites shared state can leave it undescribed."""
+    """Results go live before the phase ends. A run on other inputs that dies in
+    between leaves its results on show under the output of the run before it;
+    with the settings changed back, that output read as current."""
     _publish_output(plane, project, "fp-A")
+    _publish_output(plane, project, "fp-A", phase_key=INDICATORS)
     workflow = _workflow(plane, project)
     data, indicators = _plan(plane, workflow.id, (DATA, INDICATORS), desired="fp-B")
     plane.workflow.complete_phase(data.id, status="skipped", now=NOW)
@@ -1039,3 +1070,6 @@ def test_a_failed_indicator_run_leaves_data_preparation_current(
 
     state = plane.phase_output.get_current(project, "", DATA)
     assert state is not None and state.stale_since is None
+    results = plane.phase_output.get_current(project, "", INDICATORS)
+    assert results is not None
+    assert results.invalidation_reason == "partial_apply"

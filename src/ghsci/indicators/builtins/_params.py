@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, field_validator
 
 
 class AccessScoreParams(BaseModel):
@@ -49,6 +49,30 @@ class AccessScoreParams(BaseModel):
         if not math.isfinite(v) or v <= 0:
             raise ValueError("slope must be positive and finite")
         return v
+
+
+class _WalkingThresholdParams(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+
+class PopulationDensityThresholdParams(_WalkingThresholdParams):
+    """The neighbourhood population density a cell must reach to be flagged."""
+
+    threshold: PositiveInt = Field(default=5700, title="People per km²")
+    """A neighbourhood counts when it has at least this many people per km². The
+    default, 5,700, is the published threshold for an 80% probability of walking for
+    transport (Cerin et al. 2022)."""
+
+
+class IntersectionDensityThresholdParams(_WalkingThresholdParams):
+    """The neighbourhood intersection density a cell must reach to be flagged."""
+
+    threshold: PositiveInt = Field(default=100, title="Intersections per km²")
+    """A neighbourhood counts when it has at least this many street intersections per
+    km². The default, 100, is the published threshold for an 80% probability of
+    walking for transport (Cerin et al. 2022)."""
 
 
 class DailyLivingParams(BaseModel):
@@ -155,5 +179,7 @@ class WalkabilityParams(BaseModel):
 __all__ = [
     "AccessScoreParams",
     "DailyLivingParams",
+    "IntersectionDensityThresholdParams",
+    "PopulationDensityThresholdParams",
     "WalkabilityParams",
 ]

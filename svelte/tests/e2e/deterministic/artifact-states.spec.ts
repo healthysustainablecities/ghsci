@@ -22,9 +22,7 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		// replaces results, the page keeps the profile's place and says so above it. Every
 		// other state is the project card, which names it.
 		const city = scenario.hasComputedResults === true && !scenario.hasRenderableResults;
-		await expect(page.getByRole('heading', { name: 'Share of residents' })).toHaveCount(
-			city ? 1 : 0
-		);
+		await expect(page.getByTestId('statement')).toHaveCount(city ? 1 : 0);
 		if (!city) {
 			const card = page.getByRole('article', { name: 'Deterministic City' });
 			const replacing = scenario.overall === 'running' && scenario.hasRenderableResults;
@@ -1182,7 +1180,7 @@ test.describe('the app language', () => {
 		// The Overview: the city profile and its actions.
 		await spanish(ARTIFACT_SCENARIOS.current_without_map_results);
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
-		await expect(page.getByRole('heading', { name: 'Porcentaje de residentes' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Sobre estas cifras' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Compartir ficha de la ciudad' })).toBeVisible();
 		await expect(page.getByRole('link', { name: 'Explorar en Análisis' }).first()).toBeVisible();
 

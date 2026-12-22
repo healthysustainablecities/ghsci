@@ -31,6 +31,7 @@ from ghsci.retrying import RetryPolicy, retry_transient
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage import project_lease
 from ghsci.storage.duckdb.backend import _resolve_project_path
+from ghsci.storage.errors import ProjectDbUnavailableError
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.incident import IncidentWrite
@@ -124,7 +125,7 @@ def install_workflow(
     # fail clearly, which beats a router that silently is not there.
     from ghsci.code_version import code_version
     from ghsci.launch.run_launcher import LaunchContext
-    from ghsci.workflow.engine import PUBLISH_RETRY_ON, WorkflowExecutionEngine
+    from ghsci.workflow.engine import WorkflowExecutionEngine
     from ghsci.workflow.freshness import WRITES_FILES, artifact_files
     from ghsci.workflow.launchers import make_launcher
     from ghsci.workflow.phase_thunks import (
@@ -138,7 +139,6 @@ def install_workflow(
     from ghsci.workflow.provenance import (
         data_preparation_provenance,
         indicator_provenance,
-        outputs_computed_from,
     )
     from ghsci.workflow.publication import PhasePublisher, validate_required_tasks
     from ghsci.workflow.recovery import WorkflowReconciler
@@ -317,24 +317,24 @@ def install_workflow(
                     # Those of the travel mode the run was of: another mode's lost
                     # file comes back only with a run of that mode.
                     config = _config_for(control_plane, workflow, project_id)
-                    served: dict[str, Any] = {
-                        "network_mode": config.street_network.profile,
-                        "scenario_id": ScenarioId(UUID(workflow.scenario_id))
-                        if workflow.scenario_id
-                        else None,
-                    }
-                    results = project.indicator_result
                     result_sets = list(
-                        results.current_succeeded_sets_by_slug(**served).values()
+                        project.indicator_result.current_succeeded_sets_by_slug(
+                            network_mode=config.street_network.profile,
+                            scenario_id=ScenarioId(UUID(workflow.scenario_id))
+                            if workflow.scenario_id
+                            else None,
+                        ).values()
                     )
                     files = project.grid_layers.result_files(result_sets)
-                    generation = results.current_generation(**served)
-                    upstream = outputs_computed_from(
-                        control_plane.phase_output,
-                        workflow.project_id,
-                        phase=phase,
-                        generation_id=str(generation.id) if generation else None,
-                    )
+                    # The data current as the run started: another run may have
+                    # prepared them again since.
+                    if phase.started_at is not None:
+                        upstream = control_plane.phase_output.output_at(
+                            workflow.project_id,
+                            "",
+                            "data_preparation",
+                            at=phase.started_at,
+                        )
                     describe = partial(
                         indicator_provenance, result_sets, data_preparation=upstream
                     )
@@ -348,7 +348,7 @@ def install_workflow(
                     manifest["provenance"] = retry_transient(
                         describe, policy=_DESCRIBE_POLICY, retry_on=Exception
                     )
-                except PUBLISH_RETRY_ON:
+                except ProjectDbUnavailableError:
                     raise
                 except Exception:  # noqa: BLE001 - results are not lost to their record
                     logging.getLogger("ghsci.workflow.provenance").exception(
@@ -503,11 +503,8 @@ def install_workflow(
         that was busy rather than abandoned.
         """
         try:
-            return (
-                project_lease.probe(
-                    _resolve_project_path(deployment, ProjectId(UUID(project_id)))
-                )
-                is not None
+            return project_lease.owned_elsewhere(
+                _resolve_project_path(deployment, ProjectId(UUID(project_id)))
             )
         except Exception:  # noqa: BLE001 - a probe must never break the sweep
             return False

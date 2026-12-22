@@ -1,30 +1,29 @@
 <script lang="ts">
 	// One street address, looked up on the reader's Enter (never as they type: the
-	// public geocoder forbids it), and the card with its answer. The address lives in
-	// this component alone and only until its card is closed.
+	// public geocoder forbids it), and under it where it was found or why it was not.
+	// The walks from it go to the page's figures. The address lives in this component
+	// alone and only until it is cleared.
 	import { Search, X } from '@lucide/svelte';
-	import type { Geometry } from 'geojson';
 	import { tick } from 'svelte';
 	import { lookupAddress, type AddressLookupResponse } from '#lib/api/addressLookup.js';
 	import { problemOf, statusOf } from '#lib/api/submit.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import AddressCard from './AddressCard.svelte';
-	import { cardSide } from './profile.js';
+	import { formatNumber } from '#lib/utils.js';
 
 	let {
 		projectId,
 		city,
-		region,
-		pin = $bindable(null)
+		pin = $bindable(null),
+		walks = $bindable(null)
 	}: {
 		projectId: string;
 		city: string;
-		/** What the map frames: it tells which half of the map the pin is in. */
-		region: Geometry | null;
 		/** Where the address is, for the map. */
 		pin?: { lon: number; lat: number } | null;
+		/** The walks from it, for the figures; null without an address in the city. */
+		walks?: AddressLookupResponse['rows'] | null;
 	} = $props();
 
 	let address = $state('');
@@ -36,16 +35,30 @@
 	let root = $state<HTMLElement | null>(null);
 
 	const open = $derived(result !== null || problem !== '');
-	// The map is centred on the region, so the card stands in the other half.
-	const side = $derived(cardSide(region, pin));
+	const message = $derived.by(() => {
+		if (problem) return problem;
+		switch (result?.status) {
+			case 'outside':
+				return m.address_outside({ city });
+			case 'no_street_point':
+				return m.address_no_street_point();
+			case 'not_found':
+				return m.address_not_found();
+			default:
+				return result?.snap_m == null
+					? ''
+					: m.address_snap({ metres: formatNumber(Math.round(result.snap_m)) });
+		}
+	});
 
-	/** The card and its pin go, and an answer still on its way is no longer wanted. */
+	/** The answer and its pin go, and an answer still on its way is no longer wanted. */
 	function clear(): void {
 		pending?.abort();
 		pending = null;
 		result = null;
 		problem = '';
 		pin = null;
+		walks = null;
 	}
 
 	function forget(): void {
@@ -99,12 +112,13 @@
 			if (mine.signal.aborted) return;
 			result = found;
 			pin = found.lon != null && found.lat != null ? { lon: found.lon, lat: found.lat } : null;
+			walks = found.status === 'ok' ? found.rows : null;
 		} catch (error) {
 			if (mine.signal.aborted) return;
 			problem = reason(error);
 		}
 		pending = null;
-		// The answer is read out, and on a phone brought into view.
+		// The answer is read out, and a phone's keyboard leaves the map.
 		await tick();
 		heading?.focus();
 	}
@@ -112,12 +126,11 @@
 
 <svelte:window {onkeydown} />
 
-<div bind:this={root}>
-	<form
-		role="search"
-		onsubmit={submit}
-		class="bg-card text-card-foreground focus-within:border-ring focus-within:ring-ring absolute inset-x-3 top-3 flex h-10 items-center rounded-full border pr-1 pl-4 shadow-sm focus-within:ring-2 lg:right-auto lg:left-4 lg:w-88 lg:max-w-[calc(100%-2rem)]"
-	>
+<div
+	bind:this={root}
+	class="bg-card text-card-foreground has-[input:focus-visible]:border-ring has-[input:focus-visible]:ring-ring absolute inset-x-3 top-3 z-10 overflow-hidden rounded-[1.25rem] border shadow-sm has-[input:focus-visible]:ring-2 md:right-auto md:left-3.5 md:w-76 lg:w-82"
+>
+	<form role="search" onsubmit={submit} class="flex h-10 items-center pr-1 pl-4">
 		<label for="address-lookup" class="sr-only">{m.address_label()}</label>
 		<input
 			bind:this={field}
@@ -159,14 +172,16 @@
 	</form>
 	<p role="status" class="sr-only">{pending ? m.address_pending() : ''}</p>
 	{#if open}
-		<AddressCard
-			{result}
-			{problem}
-			{city}
-			onclose={close}
-			bind:heading
-			data-side={side}
-			class="border-t lg:absolute lg:top-16 lg:max-h-[calc(100%-5.5rem)] lg:w-[clamp(18rem,calc(50%-1.5rem),22rem)] lg:overflow-y-auto lg:rounded-xl lg:border lg:shadow-lg data-[side=left]:lg:left-4 data-[side=right]:lg:right-4"
-		/>
+		<div
+			bind:this={heading}
+			tabindex="-1"
+			data-testid="address-answer"
+			class="border-t px-4 pt-1.5 pb-2.5 text-sm outline-hidden"
+		>
+			{#if result?.label}
+				<p class="line-clamp-1 font-medium md:line-clamp-2" title={result.label}>{result.label}</p>
+			{/if}
+			<p class="text-muted-foreground text-xs">{message}</p>
+		</div>
 	{/if}
 </div>

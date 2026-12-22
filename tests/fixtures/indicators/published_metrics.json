@@ -377,7 +377,7 @@
   {
     "key": "local_nh_intersection_density_meets_threshold",
     "label": "Connected enough for walking",
-    "summary": "At least 100 street intersections per km² nearby: enough to support walking for transport.",
+    "summary": "Enough intersections nearby to walk for transport: 100 per km², unless the project sets another.",
     "unit_label": "% of people",
     "topic": "walkability",
     "topic_label": "Walkability",
@@ -420,7 +420,7 @@
   {
     "key": "local_nh_population_density_meets_threshold",
     "label": "Dense enough for walking",
-    "summary": "At least 5,700 people per km² nearby: dense enough to support walking for transport.",
+    "summary": "Enough people nearby to walk for transport: 5,700 per km², unless the project sets another.",
     "unit_label": "% of people",
     "topic": "walkability",
     "topic_label": "Walkability",

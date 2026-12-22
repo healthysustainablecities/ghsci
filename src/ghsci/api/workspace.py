@@ -7,9 +7,10 @@ read into an empty artifact collection.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Literal
 from uuid import UUID
 
@@ -35,6 +36,7 @@ from ghsci.api.layers_service import (
 from ghsci.api.map_generation import resolve_current_map_generation
 from ghsci.api.metric_distribution import MetricDistribution, metric_distributions
 from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
+from ghsci.indicators.builtins.composites import published_thresholds
 from ghsci.orchestration.rasters import grid_raster_keys, published_composites
 from ghsci.settings import ProjectConfig
 from ghsci.spatial.pmtiles import published_archives
@@ -277,8 +279,36 @@ def _layers(
     )
 
 
+def _distribution(
+    slug: str, thresholds: Mapping[str, float]
+) -> MetricDistribution | None:
+    """``slug``'s distribution, its target the threshold the published share was
+    computed with."""
+    found = metric_distributions().get(slug)
+    if found is None or found.target is None or slug not in thresholds:
+        return found
+    target = found.target.model_copy(update={"value": thresholds[slug]})
+    return found.model_copy(update={"target": target})
+
+
+def _published_thresholds(
+    network_mode: str, project_backend_factory: Callable[[], ProjectBackend] | None
+) -> dict[str, float]:
+    if project_backend_factory is None:
+        return {}
+    return published_thresholds(
+        project_backend_factory().indicator_result.current_succeeded_sets_by_slug(
+            network_mode=network_mode, scenario_id=None
+        )
+    )
+
+
 def _indicator_descriptor(
-    item: IndicatorListItem, *, default_network_mode: str, raster_url: str | None
+    item: IndicatorListItem,
+    *,
+    default_network_mode: str,
+    raster_url: str | None,
+    thresholds: Mapping[str, float] = MappingProxyType({}),
 ) -> WorkspaceIndicatorDescriptor:
     return WorkspaceIndicatorDescriptor.model_validate(
         item.model_dump(
@@ -299,7 +329,7 @@ def _indicator_descriptor(
         | {
             "network_mode": item.network_mode or default_network_mode,
             "raster_url": raster_url,
-            "distribution": metric_distributions().get(item.slug),
+            "distribution": _distribution(item.slug, thresholds),
         }
     )
 
@@ -364,9 +394,13 @@ def build_workspace_manifest(
     raster_keys = _grid_raster_keys(
         computed, indicators.network_mode, project_backend_factory
     )
+    thresholds = _published_thresholds(
+        indicators.network_mode, project_backend_factory if computed else None
+    )
     descriptors = [
         _indicator_descriptor(
             item,
+            thresholds=thresholds,
             default_network_mode=indicators.network_mode,
             raster_url=raster_tilejson_url(
                 project_id,

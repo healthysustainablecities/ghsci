@@ -20,7 +20,6 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Collection, Iterable, Sequence
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -34,11 +33,7 @@ from ghsci.storage.ids import RunId
 from ghsci.storage.interfaces.cache_catalog import ProjectSourcePin
 from ghsci.storage.interfaces.indicator_result import IndicatorResultSetRow
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRow, settled_at
-from ghsci.storage.interfaces.workflow import (
-    PhaseOutputRepository,
-    PhaseOutputRow,
-    PhaseRunRow,
-)
+from ghsci.storage.interfaces.workflow import PhaseOutputRow, PhaseRunRow
 
 PROVENANCE_VERSION = 1
 
@@ -280,34 +275,6 @@ def data_preparation_provenance(
     }
 
 
-def outputs_computed_from(
-    outputs: PhaseOutputRepository,
-    project_id: str,
-    *,
-    phase: PhaseRunRow,
-    generation_id: str | None,
-) -> PhaseOutputRow | None:
-    """The data preparation behind the results of ``generation_id``, the one served
-    as indicator ``phase`` is published; ``None`` when it is not known.
-
-    This phase's own results came from the data current as it started: another run
-    may have prepared them again since. After a phase that failed in part, an earlier
-    phase's results are still served, and that phase's output names their data."""
-    if generation_id is None:
-        return None
-    if generation_id == phase.id:
-        return outputs.output_at(
-            project_id,
-            "",
-            "data_preparation",
-            at=phase.started_at or datetime.now(UTC),
-        )
-    published = outputs.output_of_run(generation_id)
-    if published is None or not published.upstream_output_ids_json:
-        return None
-    return outputs.get_output(published.upstream_output_ids_json[0])
-
-
 def indicator_provenance(
     result_sets: Iterable[IndicatorResultSetRow],
     *,
@@ -358,6 +325,5 @@ __all__ = [
     "PROVENANCE_VERSION",
     "data_preparation_provenance",
     "indicator_provenance",
-    "outputs_computed_from",
     "provenance_reference",
 ]

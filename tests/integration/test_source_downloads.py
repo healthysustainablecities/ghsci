@@ -18,7 +18,6 @@ from uuid import uuid4
 import pytest
 
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
-from ghsci.orchestration import orchestrator as orchestrator_module
 from ghsci.settings import RegionFromBounds
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.sqlite.backend import SqliteControlPlane
@@ -81,12 +80,8 @@ def _orchestrator(
 @pytest.fixture
 def population_downloads(monkeypatch: pytest.MonkeyPatch) -> None:
     """Plan a population download although the chain reads a local raster: the
-    rule is what decides, and the real hook no-ops for a file it was given."""
-    monkeypatch.setitem(
-        orchestrator_module._DOWNLOAD_RULES,  # noqa: SLF001
-        "raster_grid",
-        lambda _params, _cached: True,
-    )
+    loader's own answer is what decides."""
+    monkeypatch.setattr(RasterGridLoader, "downloads", lambda _params, *, cached: True)
 
 
 def _loader_tasks(plane: SqliteControlPlane, run_id: Any) -> dict[str, Any]:

@@ -1157,6 +1157,12 @@ class OsmLoader:
         return {**params, "aoi_bbox": bbox}
 
     @classmethod
+    def downloads(cls, params: dict[str, Any], *, cached: bool) -> bool:
+        """Whether ``prefetch_source`` has a source to fetch: no file was given, and a
+        durable cache (``cached``) can keep one for the loader to find."""
+        return cached and not params.get("source_path")
+
+    @classmethod
     def prefetch_source(
         cls,
         params: dict[str, Any],
@@ -1181,12 +1187,12 @@ class OsmLoader:
         ``pinned`` is the project's pin, decided as the runner decides it, so
         this never lands a newer extract than the loader will accept.
         """
-        if not cache_enabled or cache_dir is None:
+        if cache_dir is None or not cls.downloads(params, cached=cache_enabled):
             return
         merged = cls.resolve_runtime_params(
             params, upstreams, force_refresh=force_refresh
         )
-        if merged.get("source_path") or merged.get("aoi_bbox") is None:
+        if merged.get("aoi_bbox") is None:
             return
         resolved = cls.resolve_source_with_context(
             merged,

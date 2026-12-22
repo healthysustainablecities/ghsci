@@ -21,6 +21,7 @@ from ghsci.storage.errors import DbLockedError
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.cache_catalog import ProjectSourcePin
 from ghsci.storage.interfaces.workflow import PhaseOutputRow
+from ghsci.storage.sqlite._serde import to_timestamp_text
 from tests.e2e.conftest import _install_stub_resolver, phase_of, run_workflow
 from tests.e2e.test_indicator_run_endpoint import (
     _INDICATORS,
@@ -189,37 +190,40 @@ def test_a_passing_database_problem_does_not_cost_the_record(
     assert _record(_output(workflow_client, pid, "data_preparation"))["inputs"]
 
 
-def test_results_kept_after_a_failed_indicator_keep_their_data(
+def test_a_partly_failed_run_is_linked_to_the_data_it_used(
     workflow_client: TestClient,
     tmp_path: Path,
     stub_apply_chain: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """It serves its own results, and data prepared since are not theirs."""
     from ghsci.orchestration.orchestrator import Orchestrator
 
     pid = str(uuid4())
     _ingest(workflow_client, pid, tmp_path, metric_crs=None)
-    seed_population(workflow_client, pid)
-    assert run_workflow(workflow_client, pid, **_INDICATORS)["status"] == "succeeded"
     prepared = _output(workflow_client, pid, "data_preparation")
-    results = _record(_output(workflow_client, pid, "indicator_computation"))
-
     assert run_workflow(workflow_client, pid, **_REFRESH)["status"] == "succeeded"
+    newer = _output(workflow_client, pid, "data_preparation")
     seed_population(workflow_client, pid)
     dispatch = Orchestrator._dispatch_indicators
 
-    def one_failed(self: Any, *args: Any) -> Any:
+    def one_failed_while_data_moved(self: Any, *args: Any) -> Any:
         sets, _failed, cancelled = dispatch(self, *args)
+        # As if a run beside this one had published them just now.
+        workflow_client.app.state.control_plane.phase_output._con.execute(  # type: ignore[attr-defined]
+            "UPDATE phase_outputs SET created_at = ? WHERE id = ?",
+            (to_timestamp_text(datetime.now(UTC)), newer.id),
+        )
         return sets, True, cancelled
 
-    monkeypatch.setattr(Orchestrator, "_dispatch_indicators", one_failed)
-    monkeypatch.setattr(Orchestrator, "_serves_no_current_result", lambda self: False)
-    body = {**_INDICATORS, "recompute_policy": "always"}
-    assert run_workflow(workflow_client, pid, **body)["status"] == "succeeded"
+    monkeypatch.setattr(
+        Orchestrator, "_dispatch_indicators", one_failed_while_data_moved
+    )
+    assert run_workflow(workflow_client, pid, **_INDICATORS)["status"] == "succeeded"
 
     output = _output(workflow_client, pid, "indicator_computation")
-    assert _output(workflow_client, pid, "data_preparation").id != prepared.id
-    assert _record(output)["results"] == results["results"]
+    assert _output(workflow_client, pid, "data_preparation").id == newer.id
+    assert _record(output)["results"]
     assert output.upstream_output_ids_json == [prepared.id]
     assert _record(output)["data_preparation"]["phase_output_id"] == prepared.id
 

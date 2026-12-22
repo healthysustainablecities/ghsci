@@ -331,6 +331,7 @@ class ReportPhase:
                 green_spaces=large_green_spaces(self._project_backend),
                 methodology=methodology,
                 heat_method=heat_run_method(self._project_backend, self._generation),
+                result_sets=sets.current_succeeded_sets_by_slug(network_mode=mode),
             )
         result_sets = result_set_ids(snapshot, mode, by_areas=context.areas is not None)
         # dated by its results, not by the snapshot rewritten above: the date

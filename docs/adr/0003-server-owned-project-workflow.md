@@ -499,6 +499,10 @@ the terminal error state. A phase reaches `succeeded` only from `published` or
 
 ### Task run
 
+> **Amended 2026-12-22.** A failed task is not retried by itself: the policy, the
+> `waiting_retry` state and its sweep were built but nothing ever used them, and a
+> re-run reuses finished work. The column and the state stay in the schema, unused.
+
 | From | To | Trigger |
 |---|---|---|
 | — | `pending` | Created during phase planning |
@@ -506,13 +510,12 @@ the terminal error state. A phase reaches `succeeded` only from `published` or
 | `pending` / `blocked` | `ready` | All dependencies succeeded |
 | `ready` | `running` | Claimed (D14) |
 | `running` | `succeeded` | Attempt succeeded |
-| `running` | `waiting_retry` | Retryable failure, attempts remain |
-| `running` | `failed` | Permanent failure, or attempts exhausted |
-| `waiting_retry` | `ready` | `next_attempt_at` due |
+| `running` | `ready` | Its process died, attempts remain |
+| `running` | `failed` | Failure, or attempts exhausted |
 | `blocked` / `pending` / `ready` | `skipped` | A required dependency failed |
 | `running` | `cancelling` | Cancellation |
 | `cancelling` | `cancelled` | Attempt terminal |
-| `running` / `waiting_retry` / `cancelling` | `failed` | Its phase ended `failed` or `unavailable` (2026-12-07) |
+| `running` / `cancelling` | `failed` | Its phase ended `failed` or `unavailable` (2026-12-07) |
 | `pending` / `blocked` / `ready` | `skipped` | Its phase ended `failed` or `unavailable` (2026-12-07) |
 | any non-terminal | `cancelled` | Its phase ended `cancelled` (2026-12-07) |
 

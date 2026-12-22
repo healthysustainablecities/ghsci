@@ -15,13 +15,12 @@ shape of "wait a bit and try again" is the same — and before this was shared,
 the network callers had each hand-rolled their own drift-prone copy (one
 jittered, one didn't).
 
-``sleep`` and ``rand`` are injected, following ``workflow/retry``: a backoff
+``sleep`` and ``rand`` are injected: a backoff
 schedule you cannot make deterministic is a backoff schedule you cannot test.
 
 This module decides *when* to try again. Whether a given failure is retryable at
 all is decided at the ``except`` site that knows what went wrong, and passed in as
-``retry_on``; ``workflow/retry`` covers the separate question of whether a durable
-workflow *task* gets another attempt.
+``retry_on``.
 """
 
 from __future__ import annotations
@@ -40,14 +39,13 @@ __all__ = [
 
 @dataclass(frozen=True)
 class RetryPolicy:
-    """How many times, how long between, and how long any one attempt may take."""
+    """How many times, and how long between."""
 
     max_attempts: int = 3
     initial_delay_seconds: float = 2.0
     backoff_multiplier: float = 2.0
     maximum_delay_seconds: float = 60.0
     jitter: bool = True
-    timeout_seconds: float = 1800.0
 
     def __post_init__(self) -> None:
         if self.max_attempts < 1:

@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import logging
 import math
+import threading
+from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
@@ -131,6 +133,43 @@ class _GridIndex:
         return pa.array([str(fid) for fid in self.ids], pa.string())
 
 
+class _Indexes:
+    """The grids read last, up to ``max_squares`` in all, for every handle of the
+    process: a handle can last one request. A digest covers all an index holds, so
+    an entry is never another grid's."""
+
+    def __init__(self, max_squares: int) -> None:
+        self._max_squares = max_squares
+        self._kept: OrderedDict[str, _GridIndex] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, digest: str) -> _GridIndex | None:
+        with self._lock:
+            index = self._kept.get(digest)
+            if index is not None:
+                self._kept.move_to_end(digest)
+            return index
+
+    def put(self, index: _GridIndex) -> None:
+        with self._lock:
+            self._kept[index.digest] = index
+            self._kept.move_to_end(index.digest)
+            while (
+                len(self._kept) > 1
+                and sum(len(kept.ids) for kept in self._kept.values())
+                > self._max_squares
+            ):
+                self._kept.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._kept.clear()
+
+
+# The largest region so far has 1.4 million squares, about 0.3 kB each here.
+_INDEXES = _Indexes(max_squares=2_000_000)
+
+
 class _Squares(NamedTuple):
     """The squares a layer has a record for, ``at`` those places of ``grid``: each
     one's value, NaN for a null, and its state."""
@@ -180,7 +219,6 @@ class GridLayers:
         self._records = records
         self._feature = feature
         self._directory = directory
-        self._index: _GridIndex | None = None
 
     def grid(self) -> GridRow | None:
         """The stored grid; ``None`` before any."""
@@ -497,13 +535,13 @@ class GridLayers:
         )
 
     def _current_index(self) -> _GridIndex | None:
-        """The index of the stored grid, kept while its digest stands. ``None`` with no
+        """The index of the stored grid. ``None`` with no
         grid, or when the squares are no longer those it was recorded with."""
         grid = self._records.grid()
         if grid is None:
             return None
-        index = self._index
-        if index is None or index.digest != grid.grid_digest:
+        index = _INDEXES.get(grid.grid_digest)
+        if index is None:
             try:
                 index = self._read_index(grid.lattice)
             except ValueError:
@@ -511,7 +549,7 @@ class GridLayers:
                 return None
             if index is None or index.digest != grid.grid_digest:
                 return None
-            self._index = index
+            _INDEXES.put(index)
         return index
 
     def _need_index(self) -> _GridIndex:

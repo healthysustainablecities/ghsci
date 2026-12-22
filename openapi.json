@@ -8695,17 +8695,6 @@
             "type": "array",
             "title": "Rows",
             "default": []
-          },
-          "longest_daily_m": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Longest Daily M"
           }
         },
         "additionalProperties": false,
@@ -8725,6 +8714,7 @@
               "pt_any",
               "pt_gtfs_freq_20",
               "public_open_space_any",
+              "public_open_space_large",
               "large_public_green_space"
             ],
             "title": "Key"
@@ -11111,7 +11101,7 @@
           "share_slug"
         ],
         "title": "DistributionTarget",
-        "description": "A value the squares are read against: the walking threshold of the bundled\n25-city reference (Cerin et al. 2022). A square at the value meets it."
+        "description": "A value the squares are read against: the walking threshold, by default the\nbundled 25-city reference's (Cerin et al. 2022). A square at the value meets it."
       },
       "DraftBody": {
         "properties": {

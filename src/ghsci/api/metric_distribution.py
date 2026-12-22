@@ -20,8 +20,8 @@ from ghsci.indicators.builtins.walkability_benchmark import load_25city_referenc
 
 
 class DistributionTarget(BaseModel):
-    """A value the squares are read against: the walking threshold of the bundled
-    25-city reference (Cerin et al. 2022). A square at the value meets it."""
+    """A value the squares are read against: the walking threshold, by default the
+    bundled 25-city reference's (Cerin et al. 2022). A square at the value meets it."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 

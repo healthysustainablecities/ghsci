@@ -204,6 +204,33 @@ def test_every_value_is_the_projects_own(tmp_path: Path) -> None:
     ]
 
 
+def test_distances_and_thresholds_are_those_of_the_results(tmp_path: Path) -> None:
+    walk = SimpleNamespace(parameters_json={"threshold_m": 800, "scoring": "binary"})
+    context = build_context(
+        open_generation_snapshot(write_snapshot(tmp_path, REGION_VALUES)),
+        las_palmas_template(),
+        result_sets={  # type: ignore[arg-type]
+            "pop_pct_access_500m_pt_gtfs_freq_20_score": walk,
+            "pct_access_500m_pt_gtfs_freq_20_score": walk,
+            "local_nh_population_density_meets_threshold": SimpleNamespace(
+                parameters_json={"threshold": 4000}
+            ),
+        },
+    )
+    s = context.stats
+    assert (s.public_transport_distances_m, s.large_open_space_distances_m) == (
+        [800],
+        [500],
+    )
+    assert [b.distances_m for b in context.access_profile] == [[500]] * 5 + [[800]]
+    assert (
+        s.population_density_threshold,
+        s.population_density_threshold_published,
+        s.intersection_density_threshold_published,
+    ) == (4000.0, False, True)
+    assert context.maps["population_density"].criteria == 4000.0
+
+
 def test_maps_show_the_scoped_cells_with_values(tmp_path: Path) -> None:
     context = build_context(
         open_generation_snapshot(write_snapshot(tmp_path, REGION_VALUES)),

@@ -188,6 +188,9 @@ def build_view(
         "disclaimer": "" if ready else cat.t("disclaimer"),
         "title_city": title_city,
         "introduction": cat.t("spatial_intro", **words),
+        "access_profile_text": cat.t(
+            "access_profile_text", distance=_profile_distance(cat, context)
+        ),
         "citations": _citations(cat, context, words),
         "study_region_context_caption": cat.t("study_region_context_caption", **words),
         "summary_spatial": (
@@ -273,6 +276,24 @@ def build_view(
     }
 
 
+def _distance(cat: Catalogue, distances_m: Sequence[int]) -> str:
+    """The metres a share was scored at: "500", or "500–800" where its sources (or a
+    figure's bars) were given different ones."""
+    ends = sorted({min(distances_m), max(distances_m)})
+    return "–".join(cat.number(metres) for metres in ends)
+
+
+def _profile_distance(cat: Catalogue, context: ReportContext) -> str:
+    """``_distance`` over the access profile's evaluated bars."""
+    metres = [
+        m
+        for bar in context.access_profile
+        if bar.value is not None
+        for m in bar.distances_m
+    ]
+    return _distance(cat, metres or [500])
+
+
 def _access_profile(
     cat: Catalogue, context: ReportContext, city: str
 ) -> dict[str, Any]:
@@ -280,6 +301,18 @@ def _access_profile(
     ``ghsci.py`` :3529-3729): each bar's label wrapped at 12 characters with its
     share, the axis values, the caption at the centre and the 25-city legend."""
     texts = []
+    # a bar's own distance is named only where the bars' differ
+    differ = (
+        len(
+            {
+                tuple(b.distances_m)
+                for b in context.access_profile
+                if b.value is not None
+            }
+        )
+        > 1
+    )
+    distance = _profile_distance(cat, context)
     for theta, bar in zip(F.RADAR_ANGLES, context.access_profile, strict=True):
         key: str = bar.destination
         if bar.value is None and f"{key}_not_evaluated" in cat.messages:
@@ -287,6 +320,8 @@ def _access_profile(
         label = "\n".join(textwrap.wrap(cat.t(key), 12, break_long_words=False))
         if bar.destination == "large_public_open_space":
             label += f"\n({cat.unit(1.5, 'area-hectare', 'long')})"
+        if differ and bar.value is not None:
+            label += f"\n{_distance(cat, bar.distances_m)} m"
         if bar.value is not None:  # R-20
             share = cat.percent_pattern(bar.value)
             label = (
@@ -299,7 +334,9 @@ def _access_profile(
         texts.append(
             _placed(cat.percent(r, 0), F.radar_point(-0.1 * math.pi, r), backdrop=True)
         )
-    centre = cat.t("population_with_access_within_500m_to", city_name=city)
+    centre = cat.t(
+        "population_with_access_within_500m_to", city_name=city, distance=distance
+    )
     texts.append(
         _placed(_rewrap(cat, centre, 13), F.radar_point(F.RADAR_ANGLES[0], -50))
     )
@@ -311,14 +348,20 @@ def _access_profile(
             {
                 "src": F.ACCESS_PROFILE_SVG,
                 "box": [0, 0, *size],
-                "alt": cat.t("access_profile_text"),
+                "alt": cat.t("access_profile_text", distance=distance),
             }
         ],
         "texts": texts,
         # matplotlib's legend, upper centre at (0.5, -0.15) of the axes, 5 pt
         # (its border pad) below that point
         "legend": {
-            "body": _rewrap(cat, cat.t("25_city_comparison"), 80),
+            # the reference is always at 500 m: said where the bars are not
+            "body": _rewrap(
+                cat,
+                cat.t("25_city_comparison")
+                + ("" if distance == cat.number(500) else f" ({cat.number(500)} m)"),
+                80,
+            ),
             "x": cx,
             "y": cy + 1.3 * F.RADAR_RADIUS + 5,
             "size": 10,
@@ -698,8 +741,8 @@ def _stat_sentences(
     def pct(value: float | None) -> str:
         return cat.percent(value or 0.0)
 
-    def threshold(value: float | None) -> str:  # R-09: the reference's, not a constant
-        return "" if value is None else cat.number(value, "#,000")
+    def threshold(value: float | None) -> str:  # R-09: the results', not a constant
+        return "" if value is None else cat.number(value)
 
     density_units = cat.t("density_units")
     pt_key = (
@@ -717,21 +760,28 @@ def _stat_sentences(
             "population_caption", population_name=context.population_name
         ),
         "Mean 1000 m neighbourhood population per km²": cat.t(
-            "optimal_range_mean_1000_m_neighbourhood_population_per_km",
+            "optimal_range_mean_1000_m_neighbourhood_population_per_km"
+            if s.population_density_threshold_published
+            else "neighbourhood_population_density_at_least",
             percent=pct(s.population_density_meets),
             n=threshold(s.population_density_threshold),
             per_unit=density_units,
             city_name=words["city_name"],
         ),
         "Mean 1000 m neighbourhood street intersections per km²": cat.t(
-            "optimal_range_mean_1000_m_neighbourhood_street_intersections_per_km",
+            "optimal_range_mean_1000_m_neighbourhood_street_intersections_per_km"
+            if s.intersection_density_threshold_published
+            else "neighbourhood_intersection_density_at_least",
             percent=pct(s.intersection_density_meets),
             n=threshold(s.intersection_density_threshold),
             per_unit=density_units,
             city_name=words["city_name"],
         ),
         "pct_access_500m_pt_label": cat.t(
-            pt_key, percent=pct(s.public_transport), city_name=words["city_name"]
+            pt_key,
+            percent=pct(s.public_transport),
+            city_name=words["city_name"],
+            distance=_distance(cat, s.public_transport_distances_m),
         )
         .replace("\n", " ")
         .replace("  ", " "),
@@ -739,6 +789,7 @@ def _stat_sentences(
             "percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger",
             percent=pct(s.large_open_space),
             city_name=words["city_name"],
+            distance=_distance(cat, s.large_open_space_distances_m),
         )
         .replace("\n", " ")
         .replace("  ", " "),
@@ -746,7 +797,9 @@ def _stat_sentences(
             "overall_greenery_label", percent=pct(s.green_cover)
         ),
         "green_space_accessibility_label": cat.t(
-            "green_space_accessibility_label", percent=pct(s.green_space_access)
+            "green_space_accessibility_label",
+            percent=pct(s.green_space_access),
+            distance=_distance(cat, s.green_space_distances_m),
         ),
         "land_surface_temperature_label": cat.t(
             "land_surface_temperature_label",
