@@ -52,7 +52,8 @@ if TYPE_CHECKING:
     from ghsci.indicators._input_cache import RunScopedInputCache
     from ghsci.indicators.access_views import AccessView
 
-#: Bump whenever the record, the encoding or the block rule changes: every key moves.
+#: Bump whenever the record, the encoding, the block rule or an access view's scoring
+#: code changes: every key moves.
 RASTER_FORMAT_VERSION = 3
 
 _GRID_KEY = re.compile(r"[0-9a-f]{64}")

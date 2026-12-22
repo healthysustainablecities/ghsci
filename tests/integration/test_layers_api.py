@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from ghsci.api.layers_service import grid_export_values, manifest_schema_version
-from ghsci.api.map_generation import MapGeneration
+from ghsci.api.map_generation import MapGeneration, resolve_current_map_generation
 from ghsci.loaders.builtins._heat_keys import INPUT_COLUMNS, LAND_SHARE_KEY
 from ghsci.settings import (
     CountryReference,
@@ -35,7 +35,12 @@ from ghsci.testing import make_project_config
 from tests._support.control_plane import seed_project
 from tests._support.duckdb_backend import duckdb_backend
 from tests._support.grid import write_grid, write_layer
-from tests._support.workflow_plane import attach_workflow_plane, make_control_plane
+from tests._support.workflow_plane import (
+    attach_workflow_plane,
+    make_control_plane,
+    open_running_data_preparation,
+    publish_data_preparation,
+)
 
 # VALID unit-square POLYGON((0 0,1 0,1 1,0 1,0 0)) — MVT (ST_AsMVTGeom) validates
 # rings, so the self-crossing shared fixture constant can't be used here.
@@ -356,13 +361,14 @@ _LIVE_READS = {
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("reason", ["partial_apply", "project_reset"])
 @pytest.mark.parametrize("read", _LIVE_READS)
 def test_live_layers_are_refused_after_a_stopped_data_preparation(
-    tmp_path: Path, read: str
+    tmp_path: Path, read: str, reason: str
 ) -> None:
     """A stopped data preparation left its rows under the version it did not
     replace: a live read of them is not that version. What was made before it,
-    a cached tile, still is."""
+    a cached tile, still is. A reset hides the stop: its reason is the one kept."""
     with duckdb_backend(tmp_path) as backend:
         app = attach_workflow_plane(
             create_app(backend, control_plane=make_control_plane(tmp_path))
@@ -384,7 +390,7 @@ def test_live_layers_are_refused_after_a_stopped_data_preparation(
             "",
             "data_preparation",
             now=datetime.now(UTC),
-            reason="partial_apply",
+            reason=reason,
         )
 
         again = client.get(url, params={"v": current.version})
@@ -396,6 +402,72 @@ def test_live_layers_are_refused_after_a_stopped_data_preparation(
         assert again.status_code == 409, again.text
         assert again.json()["code"] == "precondition_failed"
         assert "immutable" not in again.headers.get("cache-control", "")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("status", ["succeeded", "failed", "cancelled"])
+def test_a_preparation_that_ended_unpublished_still_counts_as_running(
+    tmp_path: Path, status: str
+) -> None:
+    """Between a data preparation's end and its publication the old version is still
+    the current one and the rows are already the new ones. The manifest says so too,
+    so that the page waits for it instead of drawing nothing."""
+    with duckdb_backend(tmp_path) as backend:
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
+        cache = _RecordingCache()
+        app.state.map_tile_cache = cache
+        plane = app.state.control_plane
+        pid = ProjectId(uuid4())
+        seed_project(plane.project_config, pid, _config())
+        _seed_features(backend, pid)
+        params = {"v": _build_generation(backend, plane, pid).version}
+        phase = open_running_data_preparation(plane, pid)
+        assert plane.workflow.complete_phase(
+            phase.id, status=status, now=datetime.now(UTC)
+        )
+        client = TestClient(app)
+
+        for path, _ in _LIVE_READS.values():
+            response = client.get(f"/api/v1/projects/{pid}/{path}", params=params)
+            assert response.status_code == 409, response.text
+            assert response.json()["code"] == "pipeline_running"
+        assert cache.store == {}
+        manifest = client.get(f"/api/v1/projects/{pid}/layers").json()
+        assert manifest["pipeline_running"] is True
+
+
+@pytest.mark.integration
+def test_layers_are_served_while_the_run_that_published_them_computes(
+    tmp_path: Path,
+) -> None:
+    """Its data preparation ended too, and is the published one."""
+    with duckdb_backend(tmp_path) as backend:
+        app = attach_workflow_plane(
+            create_app(backend, control_plane=make_control_plane(tmp_path))
+        )
+        app.state.map_tile_cache = _RecordingCache()
+        plane = app.state.control_plane
+        pid = ProjectId(uuid4())
+        seed_project(plane.project_config, pid, _config())
+        _seed_features(backend, pid)
+        snapshot = plane.project_config.create_snapshot(
+            pid, _config(), source="api", code_version="t"
+        )
+        publish_data_preparation(
+            plane,
+            str(pid),
+            workflow_status="running",
+            config_snapshot_id=str(snapshot.id),
+        )
+        generation = resolve_current_map_generation(plane, pid)
+        assert generation is not None
+        for path, _ in _LIVE_READS.values():
+            response = TestClient(app).get(
+                f"/api/v1/projects/{pid}/{path}", params={"v": generation.version}
+            )
+            assert response.status_code == 200, response.text
 
 
 @pytest.mark.integration
