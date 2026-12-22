@@ -1,6 +1,29 @@
-// The four topics under the city profile's first screen: what each states, the map
-// beside it, and how its figures are measured. A figure the project has not computed,
-// or hides, takes its row, and everything said only about it, with it.
+// The topics of the city profile: what each measures, how a measure reads, and the map
+// that goes with it. A measure the project hides is absent; one it shows but has not
+// computed says so.
+import {
+	Bus,
+	Clock,
+	Coffee,
+	Croissant,
+	Footprints,
+	Hamburger,
+	Leaf,
+	MapPin,
+	ShoppingBasket,
+	Store,
+	Sun,
+	Thermometer,
+	TreeDeciduous,
+	Trees,
+	Users,
+	Utensils,
+	Waypoints,
+	Wine,
+	Beer
+} from '@lucide/svelte';
+import { quantileSorted } from 'd3-array';
+import type { Component } from 'svelte';
 import type { CityFigure } from '#lib/api/citySummary.js';
 import { windowDays, type TimeWindow } from '#lib/api/gtfs.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
@@ -9,46 +32,49 @@ import { getLocale } from '#lib/paraglide/runtime.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 import { formatNumber } from '#lib/utils.js';
 import {
-	HEAT_BREAKS,
+	BENCHMARK_RAMP,
+	distance,
+	GREEN_RAMP,
 	HEAT_RAMP,
-	METRES_PER_MINUTE,
-	MINUTE_BANDS,
-	MINUTE_BREAKS,
-	MINUTE_RAMP,
 	share,
 	visibleFigures,
-	WALK_BREAKS,
-	WALK_RAMP,
-	walkLabel,
-	withValues
+	WALK_RAMP
 } from './profile.js';
 
-export type TopicMap = {
-	/** Where its raster comes from: a destination's access view, or a grid result. */
-	source: { access: string } | { grid: string };
-	/** The published metric it draws, which its Analysis link opens. */
-	metric: string;
+export type MeasureMap = {
+	/** Where its raster comes from: a destination's access view, a grid result, or an
+	 *  input layer of the map. */
+	source: { access: string } | { grid: string } | { layer: string };
 	title: string;
-	subtitle: string;
-	alt: (name: string) => string;
-	/** Class breaks in the raster's unit; one colour and one name more than breaks. */
-	breaks: number[];
+	/** Class breaks in the raster's unit, one fewer than colours; null: the city's own
+	 *  fifths. */
+	breaks: number[] | null;
 	ramp: string[];
-	bands: string[];
+	/** The classes' names, where they are not their breaks. */
+	bands?: string[];
+	/** A break as the legend writes it. */
+	format?: (value: number) => string;
+	/** Drawn from the streets' sample points: a square without one has no colour. */
+	streets?: boolean;
 };
 
-/** One topic as a project shows it. */
-export type TopicView = {
-	id: string;
-	title: string;
-	intro: string;
-	figures: { slug: string; label: string; text: string }[];
-	map: TopicMap | null;
-	/** The metric the Analysis link opens; null opens Analysis as it is. */
+export type Measure = {
+	slug: string;
+	/** The published metric its Analysis link opens; null where none is known. */
 	metric: string | null;
-	/** The definition panel, a paragraph each. */
-	definition: string[];
+	icon: Component;
+	name: string;
+	/** The figure as written; null when it has not been measured. */
+	text: string | null;
+	/** Of 100 residents, how many: what the dots draw. Null for any other figure. */
+	residents: number | null;
+	/** What the figure says, after it. */
+	statement: string;
+	note: string;
+	map: MeasureMap | null;
 };
+
+export type TopicView = { id: string; title: string; icon: Component; measures: Measure[] };
 
 export type TopicInput = {
 	metrics: readonly ProjectMetric[];
@@ -61,72 +87,306 @@ export type TopicInput = {
 	outdated: boolean;
 };
 
-type Context = TopicInput & {
-	/** The topic draws or states one of these. */
-	has: (...slugs: string[]) => boolean;
-	/** The results count timetable stops. */
-	gtfs: boolean;
-};
-
-type Topic = {
-	id: string;
-	title: () => string;
-	intro: () => string;
-	figures: {
-		slug: string;
-		label: (walk: CityFigure['walk'], heatWindow: TopicInput['heatWindow']) => string;
-		text?: (value: number) => string;
-	}[];
-	/** Undefined: these results have no such map. */
-	map: (context: Context) => TopicMap | undefined;
-	/** Sentences, a paragraph per list; an absent one is false. */
-	definition: (context: Context) => (string | false)[][];
+type Walk = CityFigure['walk'];
+type Row = {
+	slug: string;
+	icon: Component;
+	name: () => string;
+	/** The figure is not a share of residents: how it is written. */
+	text?: (value: number) => string;
+	/** The figure is a gradual score, not a share. */
+	score?: (walk: Walk) => boolean;
+	statement: (input: TopicInput, walk: Walk) => string;
+	note?: (input: TopicInput) => string;
+	map: (walk: Walk) => MeasureMap;
 };
 
 const DENSITY = 'pop_pct_nh_population_density_meets_threshold';
 const CONNECTIVITY = 'pop_pct_nh_intersection_density_meets_threshold';
-const EVERY_20 = 'pop_pct_access_500m_pt_gtfs_freq_20_score';
-const EVERY_30 = 'pop_pct_access_500m_pt_gtfs_freq_30_score';
-const GREEN_SPACE = 'pop_pct_access_500m_large_public_green_space_score';
-const OPEN_SPACE = 'pop_pct_access_500m_public_open_space_any_score';
+const REGULAR = 'pop_pct_access_500m_pt_gtfs_freq_20_score';
+const LARGE_GREEN = 'pop_pct_access_500m_large_public_green_space_score';
 const VEGETATION = 'green_cover_pct';
 const HEAT = 'pop_pct_urban_heat_guhvi_class_5_most_vulnerable';
-const SURFACE_TEMPERATURE = 'pop_urban_heat_land_surface_temp_c';
+const TEMPERATURE = 'pop_urban_heat_land_surface_temp_c';
 
-/** A walking map: minutes to the nearest `key`, in the page's bands. */
-const walkMap = (
+/** The walk of an access share; 500 m, which its slug names, when that is unknown. */
+const distancesOf = (walk: Walk): number[] =>
+	walk?.distances_m?.length ? walk.distances_m : [500];
+
+/** An access share: residents within a walk of the nearest `key`. */
+function walkTo(
 	key: string,
-	metric: string,
-	title: string,
-	alt: (input: { name: string }) => string
-): TopicMap => ({
-	source: { access: key },
-	metric,
-	title,
-	subtitle: m.topic_minutes(),
-	alt: (name) => alt({ name }),
-	breaks: MINUTE_BREAKS.map((minute) => minute * METRES_PER_MINUTE),
-	ramp: MINUTE_RAMP,
-	bands: MINUTE_BANDS
-});
-
-function walkBands(): string[] {
-	const text = WALK_BREAKS.map((at) => formatNumber(at).replace('-', '−'));
-	return [
-		`<${text[0]}`,
-		...text.slice(1).map((to, index) => m.topic_class_range({ from: text[index], to })),
-		`≥${text.at(-1)}`
-	];
+	icon: Component,
+	name: () => string,
+	place: () => string,
+	note?: Row['note']
+): Row {
+	return {
+		slug: `pop_pct_access_500m_${key}_score`,
+		icon,
+		name,
+		note,
+		score: (walk) => !!walk?.gradual,
+		statement: (_, walk) => {
+			const within = new Intl.ListFormat(getLocale(), { type: 'disjunction' }).format(
+				distancesOf(walk).map(distance)
+			);
+			const words = { place: place(), distance: within };
+			return walk?.gradual ? m.measure_walk_gradual(words) : m.measure_walk_statement(words);
+		},
+		map: (walk) => {
+			// The first class ends where the share's walk does. A square shows the median
+			// walk of its street points, so the two do not count the same.
+			const near = Math.min(...distancesOf(walk));
+			return {
+				source: { access: key },
+				title: m.measure_walk_map({ place: place() }),
+				breaks: [near, 2 * near, 3 * near],
+				ramp: WALK_RAMP,
+				format: distance,
+				streets: true
+			};
+		}
+	};
 }
 
-// --- settings a definition states -------------------------------------------------
+const gridMap = (
+	grid: string,
+	title: () => string,
+	breaks: number[],
+	ramp: string[],
+	more: Partial<MeasureMap> = {}
+): Row['map'] => {
+	return () => ({ source: { grid }, title: title(), breaks, ramp, ...more });
+};
+
+const TOPICS: readonly { id: string; title: () => string; icon: Component; rows: Row[] }[] = [
+	{
+		id: 'access',
+		title: m.topic_access,
+		icon: MapPin,
+		rows: [
+			walkTo(
+				'fresh_food_market',
+				ShoppingBasket,
+				m.measure_food_market,
+				m.place_food_market,
+				m.measure_food_market_note
+			),
+			walkTo(
+				'convenience',
+				Store,
+				m.measure_convenience,
+				m.place_convenience,
+				m.measure_convenience_note
+			),
+			walkTo('pt_any', Bus, m.measure_transport_stop, m.place_transport_stop),
+			walkTo(
+				'pt_gtfs_freq_20',
+				Clock,
+				m.measure_regular_transport,
+				m.place_regular_transport,
+				({ config, outdated }) =>
+					!outdated && weekdayTimetable(config)
+						? m.measure_regular_transport_weekday()
+						: m.measure_regular_transport_note()
+			),
+			walkTo('public_open_space_any', Trees, m.measure_any_open_space, m.place_any_open_space),
+			walkTo(
+				'public_open_space_large',
+				TreeDeciduous,
+				m.measure_large_open_space,
+				m.place_large_open_space,
+				m.measure_large_open_space_note
+			)
+		]
+	},
+	{
+		id: 'eating',
+		title: m.topic_eating,
+		icon: Utensils,
+		rows: [
+			walkTo('restaurant', Utensils, m.measure_restaurant, m.place_restaurant),
+			walkTo('cafe', Coffee, m.measure_cafe, m.place_cafe),
+			walkTo('fast_food', Hamburger, m.measure_fast_food, m.place_fast_food),
+			walkTo('bar', Wine, m.measure_bar, m.place_bar),
+			walkTo('pub', Beer, m.measure_pub, m.place_pub),
+			walkTo('food_court', Croissant, m.measure_food_court, m.place_food_court)
+		]
+	},
+	{
+		id: 'walkability',
+		title: m.topic_walkability,
+		icon: Footprints,
+		rows: [
+			{
+				slug: DENSITY,
+				icon: Users,
+				name: m.measure_density,
+				statement: ({ config, outdated }) =>
+					!outdated && oneKilometre(config)
+						? m.measure_density_statement()
+						: m.measure_density_benchmark(),
+				note: m.measure_density_note,
+				map: gridMap(
+					'local_nh_population_density',
+					m.measure_density_map,
+					[2850, 5700, 10_000, 15_000],
+					BENCHMARK_RAMP,
+					{ streets: true }
+				)
+			},
+			{
+				slug: CONNECTIVITY,
+				icon: Waypoints,
+				name: m.measure_intersections,
+				statement: () => m.measure_intersections_statement(),
+				note: m.measure_density_note,
+				map: gridMap(
+					'local_nh_intersection_density',
+					m.measure_intersections_map,
+					[50, 100, 150, 200],
+					BENCHMARK_RAMP,
+					{ streets: true }
+				)
+			}
+		]
+	},
+	{
+		id: 'green-heat',
+		title: m.topic_green_heat,
+		icon: Leaf,
+		rows: [
+			walkTo(
+				'large_public_green_space',
+				Trees,
+				m.measure_large_green,
+				m.place_large_green,
+				m.measure_large_green_note
+			),
+			{
+				slug: VEGETATION,
+				icon: Leaf,
+				name: m.measure_vegetation,
+				text: share,
+				statement: () => m.measure_vegetation_statement(),
+				map: gridMap('grid_green_cover_pct', m.measure_vegetation_map, [20, 40, 60, 80], GREEN_RAMP)
+			},
+			{
+				slug: TEMPERATURE,
+				icon: Thermometer,
+				name: m.measure_temperature,
+				text: (value) =>
+					m.raster_unit_celsius({
+						value: formatNumber(value, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+					}),
+				statement: ({ heatWindow }) => {
+					const period = heatPeriod(heatWindow, true);
+					return period
+						? m.topic_figure_surface_temperature_period({ period })
+						: m.topic_figure_surface_temperature();
+				},
+				note: m.measure_temperature_note,
+				map: () => ({
+					source: { layer: 'heat_lst' },
+					title: m.measure_temperature_map(),
+					breaks: null,
+					ramp: HEAT_RAMP
+				})
+			},
+			{
+				slug: HEAT,
+				icon: Sun,
+				name: m.measure_heat,
+				statement: () => m.measure_heat_statement(),
+				note: m.measure_heat_note,
+				map: gridMap(
+					'urban_heat_guhvi_class',
+					m.measure_heat_map,
+					[1.5, 2.5, 3.5, 4.5],
+					HEAT_RAMP,
+					{ bands: HEAT_RAMP.map((_, index) => String(index + 1)) }
+				)
+			}
+		]
+	}
+];
+
+/** The topics a project shows, each with the measures it does not hide; none of either
+ *  that it neither lists nor has a figure of. */
+export function topicViews(input: TopicInput): TopicView[] {
+	const figures = new Map(
+		visibleFigures(input.metrics, input.figures).map((figure) => [figure.slug, figure])
+	);
+	return TOPICS.flatMap(({ id, title, icon, rows }) => {
+		const measures = rows.flatMap((row): Measure[] => {
+			const figure = figures.get(row.slug);
+			const metric = input.metrics.find(({ grains }) =>
+				grains.some((grain) => grain.slug === row.slug)
+			);
+			if (!figure && metric?.display !== 'shown') return [];
+			const { slug, icon, name } = row;
+			const known = { slug, icon, name: name(), metric: metric?.key ?? null };
+			if (!figure)
+				return [
+					{
+						...known,
+						text: null,
+						residents: null,
+						statement: m.measure_none_statement({ name: name() }),
+						note: '',
+						map: null
+					}
+				];
+			const { value, walk } = figure;
+			return [
+				{
+					...known,
+					text: (row.text ?? share)(value),
+					residents: row.text || row.score?.(walk) ? null : value,
+					statement: row.statement(input, walk),
+					note: row.note?.(input) ?? '',
+					map: row.map(walk)
+				}
+			];
+		});
+		return measures.length ? [{ id, title: title(), icon, measures }] : [];
+	});
+}
+
+/** The classes of `map` over a raster whose sorted sample of values is `sample`: null
+ *  while a map classed by its own values waits for them. None starts past `horizon`,
+ *  where the search for a walk ended. */
+export function classesOf(
+	map: MeasureMap,
+	sample: number[] | undefined,
+	horizon: number | null = null
+): { breaks: number[]; ramp: string[]; bands: string[] } | null {
+	const { ramp, format = (value: number) => formatNumber(value) } = map;
+	if (!map.breaks && !sample?.length) return null;
+	const breaks = map.breaks?.filter(
+		(at, index) => index === 0 || horizon === null || at < horizon
+	) ?? [
+		...new Set([0.2, 0.4, 0.6, 0.8].map((at) => Math.round(quantileSorted(sample!, at)! * 10) / 10))
+	];
+	return {
+		breaks,
+		ramp: ramp.slice(0, breaks.length + 1),
+		bands: map.bands ?? [
+			...breaks.map((at) => `<${format(at)}`),
+			`≥${format(breaks[breaks.length - 1])}`
+		]
+	};
+}
+
+// --- how the figures are measured ---------------------------------------------------
 // Each sentence below holds for the published method. Where the project sets it
 // otherwise, the sentence is left out rather than said wrongly.
 // ponytail: read from the settings, as no response carries a result's parameters; they
-// can have changed since the run (the page then says the results are out of date).
+// can have changed since the run, so none is said of results that are out of date.
 
-const override = (config: ProjectDraftConfig, slug: string, param: string) =>
-	config.indicators?.overrides?.[slug]?.[param];
+const oneKilometre = ({ indicators }: ProjectDraftConfig): boolean =>
+	Number(indicators?.overrides?.sp_local_nh_avg_pop_density?.density_buffer_m ?? 1000) === 1000;
 
 function hundredMetreGrid({ aggregation: grid }: ProjectDraftConfig): boolean {
 	switch (grid?.method) {
@@ -149,16 +409,6 @@ const weekdayTimetable = ({ sources }: ProjectDraftConfig): boolean =>
 		).every((day) => day !== 'saturday' && day !== 'sunday')
 	);
 
-/** `sentence` with the vegetation index from which land counts as green: false where
- *  the figures may have been computed with another. */
-function greenFrom(
-	{ config, outdated }: TopicInput,
-	sentence: (input: { ndvi: string }) => string
-): string | false {
-	const ndvi = formatNumber(config.green_space?.ndvi_threshold ?? 0.2);
-	return !outdated && sentence({ ndvi });
-}
-
 /** The heat period for a reader: whole months by name where `months` allows it,
  *  otherwise its first and last day. */
 export function heatPeriod(window: TopicInput['heatWindow'], months: boolean): string | undefined {
@@ -175,196 +425,26 @@ export function heatPeriod(window: TopicInput['heatWindow'], months: boolean): s
 	}).formatRange(first, last);
 }
 
-// --- the topics -------------------------------------------------------------------
-
-export const TOPICS: readonly Topic[] = [
-	{
-		id: 'walkability',
-		title: m.topic_walkability_title,
-		intro: m.topic_walkability_intro,
-		figures: [
-			{ slug: DENSITY, label: () => m.topic_figure_density() },
-			{ slug: CONNECTIVITY, label: () => m.topic_figure_connectivity() },
-			{
-				slug: 'pop_pct_access_500m_fresh_food_market_score',
-				label: walkLabel(m.topic_figure_fresh_food)
-			},
-			{
-				slug: 'pop_pct_access_500m_convenience_score',
-				label: walkLabel(m.topic_figure_convenience)
-			}
-		],
-		map: ({ config }) =>
-			// Its classes stand around this city's average, which another reference is not.
-			(override(config, 'sp_walkability_index', 'reference') ?? 'within_city') === 'within_city'
-				? {
-						source: { grid: 'local_walkability' },
-						metric: 'sp_walkability_index',
-						title: m.topic_walkability_map(),
-						subtitle: m.topic_walkability_map_subtitle(),
-						alt: (name) => m.topic_walkability_alt({ name }),
-						breaks: WALK_BREAKS,
-						ramp: WALK_RAMP,
-						bands: walkBands()
-					}
-				: undefined,
-		definition: ({ has, config }) => [
-			[
-				has(DENSITY) &&
-					Number(override(config, 'sp_local_nh_avg_pop_density', 'density_buffer_m') ?? 1000) ===
-						1000 &&
-					m.topic_measured_density(),
-				has(CONNECTIVITY) && m.topic_measured_connectivity(),
-				has(DENSITY, CONNECTIVITY) && m.topic_measured_benchmarks()
-			],
-			[hundredMetreGrid(config) && m.topic_measured_shares()],
-			[m.topic_sources_walkability()]
-		]
-	},
-	{
-		id: 'transport',
-		title: m.topic_transport_title,
-		intro: m.topic_transport_intro,
-		figures: [
-			{ slug: 'pop_pct_access_500m_pt_any_score', label: walkLabel(m.topic_figure_any_stop) },
-			{ slug: EVERY_20, label: walkLabel(m.topic_figure_every_20) },
-			{ slug: EVERY_30, label: walkLabel(m.topic_figure_every_30) }
-		],
-		map: ({ gtfs }) =>
-			gtfs
-				? walkMap(
-						'pt_gtfs_freq_20',
-						'sp_access_pt_gtfs_freq_20_score',
-						m.topic_frequent_stop_map(),
-						m.topic_frequent_stop_alt
-					)
-				: walkMap('pt_any', 'sp_access_pt_any_score', m.topic_any_stop_map(), m.topic_any_stop_alt),
-		definition: ({ has, gtfs, config }) => [
-			[has(EVERY_20, EVERY_30) && weekdayTimetable(config) && m.topic_measured_interval()],
-			// "Any stop" counts timetable stops too, wherever there is a timetable.
-			[gtfs ? m.topic_sources_transport() : m.topic_sources_osm()]
-		]
-	},
-	{
-		id: 'green',
-		title: m.topic_green_title,
-		intro: m.topic_green_intro,
-		figures: [
-			{ slug: GREEN_SPACE, label: walkLabel(m.topic_figure_green_space) },
-			{
-				slug: OPEN_SPACE,
-				label: walkLabel(m.topic_figure_open_space)
-			},
-			{ slug: VEGETATION, label: () => m.topic_figure_vegetation() }
-		],
-		map: ({ has }) =>
-			has(GREEN_SPACE)
-				? walkMap(
-						'large_public_green_space',
-						'sp_access_large_public_green_space_score',
-						m.topic_green_space_map(),
-						m.topic_green_space_alt
-					)
-				: has(OPEN_SPACE)
-					? walkMap(
-							'public_open_space_any',
-							'sp_access_public_open_space_any_score',
-							m.topic_open_space_map(),
-							m.topic_open_space_alt
-						)
-					: undefined,
-		definition: ({ has, ...input }) => [
-			[has(GREEN_SPACE) && greenFrom(input, m.topic_measured_green_space)],
-			[has(VEGETATION) && greenFrom(input, m.topic_measured_vegetation)],
-			[has(GREEN_SPACE, VEGETATION) ? m.topic_sources_green() : m.topic_sources_osm()]
-		]
-	},
-	{
-		id: 'heat',
-		title: m.topic_heat_title,
-		intro: m.topic_heat_intro,
-		figures: [
-			{ slug: HEAT, label: () => m.topic_figure_heat() },
-			{
-				slug: SURFACE_TEMPERATURE,
-				label: (_, window) => {
-					const period = heatPeriod(window, true);
-					return period
-						? m.topic_figure_surface_temperature_period({ period })
-						: m.topic_figure_surface_temperature();
-				},
-				text: (value) =>
-					m.raster_unit_celsius({
-						value: formatNumber(value, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
-					})
-			}
-		],
-		map: () => ({
-			source: { grid: 'urban_heat_guhvi_class' },
-			metric: 'urban_heat_guhvi_class',
-			title: m.topic_heat_map(),
-			subtitle: m.topic_heat_map_subtitle(),
-			alt: (name) => m.topic_heat_alt({ name }),
-			breaks: HEAT_BREAKS,
-			ramp: HEAT_RAMP,
-			bands: HEAT_RAMP.map((_, index) => formatNumber(index + 1))
-		}),
-		definition: ({ has, heatWindow, config }) => {
-			const period = heatPeriod(heatWindow, false);
-			return [
-				[m.topic_measured_heat()],
-				[
-					has(SURFACE_TEMPERATURE) &&
-						(period
-							? m.topic_measured_surface_temperature_period({ period })
-							: m.topic_measured_surface_temperature())
-				],
-				[(config.urban_heat?.method ?? 'legacy_ee') === 'legacy_ee' && m.topic_sources_heat()]
-			];
-		}
-	}
-];
-
-const stated = (parts: (string | false)[]) => parts.filter((part) => part !== false);
-
-/** The topics a project shows: those with a figure left. A map whose metric the project
- *  hides or switches off is not shown either. */
-export function topicViews(input: TopicInput): TopicView[] {
-	const { metrics } = input;
-	const visible = visibleFigures(metrics, input.figures);
-	const gtfs = input.figures.some((figure) => figure.slug.includes('_pt_gtfs_'));
-	return TOPICS.flatMap((topic) => {
-		const figures = withValues(topic.figures, visible);
-		if (!figures.length) return [];
-		const context: Context = {
-			...input,
-			gtfs,
-			has: (...slugs) => figures.some((figure) => slugs.includes(figure.slug))
-		};
-		const drawn = topic.map(context);
-		const listed = metrics.find((metric) => metric.key === drawn?.metric)?.display ?? 'shown';
-		const map = drawn && listed === 'shown' ? drawn : null;
-		return [
-			{
-				id: topic.id,
-				title: topic.title(),
-				intro: topic.intro(),
-				figures: figures.map(({ slug, label, value, walk, text = share }) => ({
-					slug,
-					label: label(walk, input.heatWindow),
-					text: text(value)
-				})),
-				map,
-				metric:
-					map?.metric ??
-					metrics.find((metric) => metric.grains.some((grain) => grain.slug === figures[0].slug))
-						?.key ??
-					null,
-				definition: topic
-					.definition(context)
-					.map((sentences) => stated(sentences).join(' '))
-					.filter(Boolean)
-			}
-		];
-	});
+/** How the measures on the page are made, a sentence or two each. */
+export function definitions(input: TopicInput, topics: readonly TopicView[]): string[] {
+	const { config, heatWindow, outdated } = input;
+	const measured = new Set(
+		topics.flatMap(({ measures }) => measures.filter(({ text }) => text).map(({ slug }) => slug))
+	);
+	const ndvi = formatNumber(config.green_space?.ndvi_threshold ?? 0.2);
+	const period = heatPeriod(heatWindow, false);
+	return [
+		!outdated && measured.size && hundredMetreGrid(config) && m.topic_measured_shares(),
+		!outdated && measured.has(REGULAR) && weekdayTimetable(config) && m.topic_measured_interval(),
+		!outdated && measured.has(DENSITY) && oneKilometre(config) && m.topic_measured_density(),
+		measured.has(CONNECTIVITY) && m.topic_measured_connectivity(),
+		(measured.has(DENSITY) || measured.has(CONNECTIVITY)) && m.topic_measured_benchmarks(),
+		measured.has(LARGE_GREEN) && !outdated && m.topic_measured_green_space({ ndvi }),
+		measured.has(VEGETATION) && !outdated && m.topic_measured_vegetation({ ndvi }),
+		measured.has(TEMPERATURE) &&
+			(period
+				? m.topic_measured_surface_temperature_period({ period })
+				: m.topic_measured_surface_temperature()),
+		measured.has(HEAT) && m.topic_measured_heat()
+	].filter((sentence) => typeof sentence === 'string');
 }
