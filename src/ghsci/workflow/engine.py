@@ -378,7 +378,7 @@ class WorkflowExecutionEngine:
     def _invalidate_partial_applies(
         self, workflow: WorkflowRunRow, phases: list[PhaseRunRow]
     ) -> None:
-        """Stop vouching for an output the canonical store no longer matches.
+        """Stop vouching for an output that what is served no longer matches.
 
         Data preparation commits loader by loader, so a run on CHANGED inputs that
         fails, is cancelled, or finishes without publishing may already have
@@ -405,9 +405,10 @@ class WorkflowExecutionEngine:
         "current". With unchanged inputs, a phase that never started keeps the output:
         it wrote nothing.
 
-        Phases that publish a new versioned output instead of rewriting shared
-        state (indicators) are untouched: their failure cannot disturb what is
-        current.
+        Indicator computation follows the same rule: its results go live before the
+        phase ends, so a run on changed inputs that dies in between has replaced
+        them. Phases that change nothing readers see until they are published
+        (reports) are untouched.
         """
         if self._outputs is None:
             return
@@ -420,7 +421,7 @@ class WorkflowExecutionEngine:
             definition = self._registry.get(
                 phase.phase_key, version=phase.phase_version
             )
-            if not definition.rewrites_canonical_state:
+            if not definition.changes_what_is_served:
                 continue
             current = self._outputs.get_current(
                 workflow.project_id, workflow.scenario_key, phase.phase_key

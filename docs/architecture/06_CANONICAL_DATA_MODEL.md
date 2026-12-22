@@ -637,7 +637,7 @@ Three small relations separate build state from serving state:
 
 - `indicator_result_generation` identifies one successful analysis generation
   for a scenario/network-mode scope, and the grid it was published on
-  (`grid_digest`): a run that fails in part replaces it only when the grid has changed;
+  (`grid_digest`);
 - `indicator_result_generation_member` is its immutable slug-to-result-set
   manifest;
 - `indicator_result_publication` is the single mutable pointer for that scope.
@@ -647,9 +647,9 @@ same scenario/network-mode scope, and has a unique indicator slug. It then write
 the immutable manifest and replaces the pointer in one transaction. API, tile,
 export, and workspace reads join from this pointer, so they observe either the
 complete previous generation or the complete replacement—never a per-indicator
-mixture. A cancelled replacement leaves the pointer unchanged, and so does one in
-which an indicator failed, unless no result of the current grid is served: then what
-succeeded is published (ADR 0028, decision 6).
+mixture. A run in which an indicator failed publishes what succeeded, and the failed
+one is "not computed" (ADR 0028, decision 6, as amended). A run that was cancelled, or
+in which every indicator failed, leaves the pointer unchanged.
 
 Cache reuse and in-run dependency resolution bind each upstream input to the
 *build* result set that upstream produced in the same run (computed, reused, or

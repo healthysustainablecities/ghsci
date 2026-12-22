@@ -845,16 +845,11 @@ class Orchestrator:
 
         # Result sets are private build records until the complete manifest is
         # known. One transaction now moves every API/export/tile reader from
-        # the previous generation to this one. A cancelled run leaves the previous
-        # pointer untouched, and so does one that failed in part, unless nothing of
-        # the current grid is served: then what succeeded is shown, since the phase
-        # counts as done and no later run would bring it back. A dispatch that ran no
-        # indicators (the workflow's data preparation) has nothing to publish.
-        published = (
-            bool(indicator_result_sets)
-            and not cancelled
-            and (not indicators_failed or self._serves_no_current_result())
-        )
+        # the previous generation to this one: what one run produced, never a mix of
+        # two. Indicators that failed are missing from it. A cancelled run leaves the
+        # previous pointer untouched, and so does one that produced nothing: every
+        # indicator failed, or it ran none (the workflow's data preparation).
+        published = bool(indicator_result_sets) and not cancelled
         if published:
             self._project.indicator_result.publish_generation(
                 generation_id=IndicatorResultGenerationId(run_id),
@@ -910,20 +905,6 @@ class Orchestrator:
                 return "failed"
             return "partial_success"
         return "succeeded"
-
-    def _serves_no_current_result(self) -> bool:
-        """Whether this run's scenario and travel mode serve no result, or results
-        published on another grid, a city's own included. A result whose file is
-        missing still counts as served: its file is made again in place."""
-        grid = self._project.grid_layers.grid()
-        served = self._project.indicator_result.current_generation(
-            network_mode=self._network_mode, scenario_id=self._scenario_id
-        )
-        return (
-            served is None
-            or not served.result_set_ids
-            or served.grid_digest != (None if grid is None else grid.grid_digest)
-        )
 
     def _publish_rasters(self) -> None:
         """Write the value rasters the map reads (``rasters.publish_rasters``), then

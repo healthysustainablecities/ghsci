@@ -73,9 +73,6 @@ _CONSUMERS = {_DOUBLED, _POINT_MEAN}
 # What the producers multiply their input by: a test that wants an upstream to
 # recompute to OTHER values changes it.
 _SCALE = {"factor": 1.0}
-# Consumers whose kernel raises: a run that must fail after its producers
-# succeeded, leaving their new sets unpublished.
-_FAILING: set[str] = set()
 
 
 class _DoubledParams(BaseModel):
@@ -94,7 +91,6 @@ def _restore_indicator_registry() -> Iterator[None]:
         indicator_registry._kernels.clear()  # noqa: SLF001
         indicator_registry._kernels.update(snapshot)  # noqa: SLF001
         _SCALE["factor"] = 1.0
-        _FAILING.clear()
 
 
 def _register_chain() -> None:
@@ -149,8 +145,6 @@ def _register_chain() -> None:
     def doubled(
         ctx: IndicatorContext, inputs: dict, params: Any
     ) -> Iterable[IndicatorResultRow]:
-        if _DOUBLED in _FAILING:
-            raise RuntimeError("induced consumer failure")
         for feature_id, value in inputs["cells"].items():
             yield IndicatorResultRow(feature_id=feature_id, value=2.0 * value)
 
@@ -417,9 +411,9 @@ def _published(project: _Project, slug: str) -> Any:
 def _leave_newer_unpublished_producers(
     project: _Project, monkeypatch: pytest.MonkeyPatch
 ) -> dict[str, Any]:
-    """Publish the chain, then fail a run after both producers recomputed to
-    other values: the newest succeeded producer sets are not the published
-    ones. Back on the first run's code, the producers reuse their published
+    """Publish the chain, then stop a run at its publication, after every
+    indicator recomputed to other values: the newest succeeded sets are not the
+    published ones. Back on the first run's code, the producers reuse their published
     sets. Returns those sets."""
     project.run()
     published = {slug: _published(project, slug) for slug in _CHAIN}
@@ -427,8 +421,13 @@ def _leave_newer_unpublished_producers(
     original = _input_fingerprint.indicator_code_version
     _SCALE["factor"] = 3.0
     _edit_code(monkeypatch, _PRODUCERS, "rescaled")
-    _FAILING.add(_DOUBLED)
-    project.run(expect="partial_success")
+
+    def stopped(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("stopped before publishing")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(project.backend.indicator_result, "publish_generation", stopped)
+        project.run(expect="failed")
     for slug in _PRODUCERS:
         newer = project.result_set(slug)
         assert newer.id != published[slug].id
@@ -437,7 +436,6 @@ def _leave_newer_unpublished_producers(
 
     _SCALE["factor"] = 1.0
     monkeypatch.setattr(_input_fingerprint, "indicator_code_version", original)
-    _FAILING.clear()
     return published
 
 
