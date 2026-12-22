@@ -3066,8 +3066,6 @@ export interface components {
              * @default []
              */
             rows: components["schemas"]["AddressRow"][];
-            /** Longest Daily M */
-            longest_daily_m?: number | null;
         };
         /** AddressRow */
         AddressRow: {

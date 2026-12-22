@@ -252,8 +252,8 @@
 	/* Ten dots, filled for as many residents of ten: the last one in part. */
 	.dots {
 		display: block;
-		width: 5.625rem;
-		height: 0.5625rem;
+		width: 5.3125rem;
+		height: 0.53125rem;
 		background: linear-gradient(
 			to right,
 			color-mix(in oklab, var(--muted-foreground) 75%, transparent) var(--share),

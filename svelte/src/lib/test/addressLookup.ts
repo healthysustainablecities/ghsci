@@ -15,6 +15,5 @@ export const FOUND: AddressLookupResponse = {
 		{ key: 'public_open_space_any', distance_m: 38, horizon_m: 2000 },
 		{ key: 'public_open_space_large', distance_m: null, horizon_m: 2000 },
 		{ key: 'large_public_green_space', distance_m: 889, horizon_m: 2000 }
-	],
-	longest_daily_m: 230.4
+	]
 };

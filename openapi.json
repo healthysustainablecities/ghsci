@@ -8695,17 +8695,6 @@
             "type": "array",
             "title": "Rows",
             "default": []
-          },
-          "longest_daily_m": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Longest Daily M"
           }
         },
         "additionalProperties": false,
