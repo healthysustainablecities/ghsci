@@ -272,17 +272,20 @@ def view_raster_key(
     """The key of the square raster of ``view`` of ``key`` (``square_values``, its
     arguments), drawn as the published ``pct_access_500m_<key>_score`` raster is: on
     the grid's lattice, its scope and its block rule (people-weighted for a
-    ``weighted_mean``). Written once, named by the grid, the distances it reads and,
-    for the share, the view; the newest ``VIEW_RASTERS_KEPT`` stay. ``None`` with no
-    grid, or no population to weight by. ``raster``: the median-distance (metres, a
-    plain mean block rule) or no-result (``1.0``) squares instead of the share;
-    ``None`` when there are none."""
+    ``weighted_mean``). Written once, named by all it is drawn from: its record (the
+    grid, scope, rule and people), whose value is the distances it reads and, for the
+    share, the view (with each source's own stored scoring for the ``published`` one).
+    The newest ``VIEW_RASTERS_KEPT`` stay. ``None`` with no grid, or no population to
+    weight by. ``raster``: the median-distance (metres, a plain mean block rule) or
+    no-result (``1.0``) squares instead of the share; ``None`` when there are none."""
     from ghsci.indicators.access_views import (
+        _published,
+        _source_keys,
         distance_set_ids,
         scored_key,
         square_values,
     )
-    from ghsci.indicators.builtins.destinations import grid_access_slug
+    from ghsci.indicators.builtins.destinations import grid_access_slug, score_slug
 
     grid = _Grid.read(project_backend)
     if grid is None:
@@ -290,23 +293,34 @@ def view_raster_key(
     definition = project_backend.indicator_catalog.get(
         grid_access_slug(scored_key(key))
     )
-    digest = tagged_digest(
+    scoring: list[object] = []
+    if published and raster is None:
+        # ``view`` holds one source's parameters; ``pt_any`` scores each at its own.
+        sets = project_backend.indicator_result.current_succeeded_sets_by_slug(
+            network_mode=network_mode
+        )
+        scored = (
+            [score_slug(source) for source in _source_keys(key, sets)]
+            if key == "pt_any"
+            else [grid_access_slug(scored_key(key))]
+        )
+        scoring = [_published(sets, slug).parameters_json for slug in scored]
+    values_digest = tagged_digest(
         "access_view_raster" if raster is None else f"access_{raster}_raster",
-        RASTER_FORMAT_VERSION,
-        grid.digest,
         distance_set_ids(project_backend, key, network_mode=network_mode),
         key,
         # The distances alone make the other two, whatever the view.
-        *((view.model_dump(), published) if raster is None else ()),
+        *((view.model_dump(), published, scoring) if raster is None else ()),
     )
     record = grid.record(
-        digest,
+        values_digest,
         block_rule(definition.unit, definition.aggregation_method)
         if raster is None
         else "mean",
     )
     if record is None:
         return None
+    digest = record.key
     raster_key = f"view-{digest}"
     path = _view_path(artifact_root, digest)
     if raster_files(artifact_root, raster_key) is not None:
