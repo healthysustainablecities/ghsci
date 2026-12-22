@@ -71,7 +71,9 @@ describe('the shared scales', () => {
 			for (const matrix of readers)
 				colours.forEach((colour, i) => {
 					for (const other of [...colours.slice(i + 1), '#f2f3f0', '#0e0e0e'])
-						expect(apart(colour, other, matrix), `${scale} ${colour} ${other}`).toBeGreaterThan(0.07);
+						expect(apart(colour, other, matrix), `${scale} ${colour} ${other}`).toBeGreaterThan(
+							0.07
+						);
 				});
 		}
 	});
@@ -97,7 +99,7 @@ describe('the shared scales', () => {
 	});
 });
 
-it('gives a metric its own scale, or its topic\'s', () => {
+it("gives a metric its own scale, or its topic's", () => {
 	expect(scaleOfMetric('sp_access_bar_score', 'access')).toBe('access');
 	expect(scaleOfMetric('sp_walkability_index', 'walkability')).toBe('midpoint');
 	expect(rangeOfMetric('sp_walkability_index')).toEqual([-6, 6]);

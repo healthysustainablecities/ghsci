@@ -68,20 +68,6 @@ export const distance = (metres: number): string =>
 				maximumFractionDigits: 2
 			});
 
-/** The classes of a walking map, near to far: Viridis from a quarter up (its darkest
- *  end is lost on the dark basemap). `topics.test.ts` checks every ramp here, for
- *  colour-blind readers too, against its neighbours and both basemaps. */
-export const WALK_RAMP = ['#3b528b', '#21908d', '#5dc963', '#fde725'];
-
-/** Two classes under a benchmark, orange, and three from it up, blue. */
-export const BENCHMARK_RAMP = ['#a8500a', '#f6c883', '#b5cdea', '#6c9bd2', '#3a62a8'];
-
-/** Vegetation cover, little to much. */
-export const GREEN_RAMP = ['#cfe37f', '#9fcb62', '#62a84f', '#2d7f40', '#1c5e34'];
-
-/** Heat, least to most. */
-export const HEAT_RAMP = ['#fbdc8f', '#f7a94f', '#e86f45', '#c03a55', '#96296d'];
-
 /** The map's neutral ink per theme: MapLibre cannot read the app's tokens. The grey of
  *  a square with no result matches no class, colour-blind or not, nor the basemap; the
  *  pin's halo keeps it apart from every class. */

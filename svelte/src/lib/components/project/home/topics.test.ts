@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest';
 import type { CityFigure } from '#lib/api/citySummary.js';
 import type { ProjectMetric } from '#lib/api/metrics.js';
+import { scaleColours, scaleOfLayer, scaleOfMetric } from '#lib/colours/index.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
-import { BENCHMARK_RAMP, GREEN_RAMP, HEAT_RAMP, MAP_INK, WALK_RAMP } from './profile.js';
 import { classesOf, definitions, heatPeriod, topicViews } from './topics.js';
 
 const walkSlug = (key: string) => `pop_pct_access_500m_${key}_score`;
@@ -257,4 +257,38 @@ test('a sentence that states a setting goes when the project sets it otherwise',
 		expect(notes({ config: { green_space: { ndvi_threshold } }, outdated: true })).not.toMatch(
 			/vegetation index/
 		);
+});
+
+test('a map is on the scale of what it measures, as on Analysis and in the report', () => {
+	const scaleOf = (slug: string) => measure(slug).map!.scale;
+	for (const slug of [...ROWS.access, ...ROWS.eating, LARGE_GREEN])
+		expect(scaleOf(slug)).toBe(scaleOfMetric('sp_access_bar_score', 'access'));
+	expect(scaleOf(DENSITY)).toBe(scaleOfMetric('neighbourhood_population_density', 'density'));
+	expect(scaleOf(CONNECTIVITY)).toBe(
+		scaleOfMetric('neighbourhood_intersection_density', 'density')
+	);
+	expect(scaleOf(COVER)).toBe(scaleOfMetric('green_cover_pct', 'green_space'));
+	expect(scaleOf(HEAT)).toBe(scaleOfMetric('urban_heat_guhvi_class', 'urban_heat'));
+	expect(scaleOf(SURFACE)).toBe(scaleOfLayer('heat_lst'));
+});
+
+test('the nearest squares are the darkest, also where the search ended early', () => {
+	const map = measure(FOOD).map!;
+	const near = scaleColours('access', 4).at(-1);
+	expect(classesOf(map, undefined)!.ramp).toEqual(scaleColours('access', 4, true));
+	expect(classesOf(map, undefined, 700)!.ramp).toEqual(scaleColours('access', 4, true).slice(0, 2));
+	expect(classesOf(map, undefined, 700)!.ramp[0]).toBe(near);
+});
+
+test('the legend marks the benchmark, unless the project set its own', () => {
+	const markOf = (slug: string, over: Over = {}) =>
+		classesOf(measure(slug, over).map!, undefined)!.mark;
+	expect(markOf(DENSITY)).toEqual({ at: 2, label: 'Benchmark 5,700' });
+	expect(markOf(CONNECTIVITY)).toEqual({ at: 2, label: 'Benchmark 100' });
+	expect(markOf(COVER)).toBeNull();
+	expect(markOf(DENSITY, { outdated: true })).toBeNull();
+	const overrides = { local_nh_population_density_meets_threshold: { threshold: 4000 } };
+	const own = { config: { indicators: { overrides } } as never };
+	expect(markOf(DENSITY, own)).toBeNull();
+	expect(markOf(CONNECTIVITY, own)).not.toBeNull();
 });

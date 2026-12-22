@@ -34,7 +34,8 @@ vi.mock('#lib/components/map/ValueRasterLayer.svelte', async () => ({
 
 import { themeStore } from '#lib/stores/theme.svelte.js';
 import ProfileMapHarness from './ProfileMapHarness.svelte';
-import { MAP_INK, WALK_RAMP } from './profile.js';
+import { scaleColours } from '#lib/colours/index.js';
+import { MAP_INK } from './profile.js';
 import type { MapRaster } from './profileMap.js';
 import { topicViews } from './topics.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
@@ -101,7 +102,7 @@ test('draws the walk in fixed classes, and no result in a colour of its own', as
 	const [none, walk] = rasters();
 	expect(walk.url).toBe(url('distance'));
 	expect(walk.scale.breaks).toEqual([500, 1000, 1500]);
-	expect(walk.scale.colors).toEqual(WALK_RAMP);
+	expect(walk.scale.colors).toEqual(scaleColours('access', 4, true));
 	expect(none.url).toBe(url('none'));
 	expect(none.scale).toMatchObject({ breaks: [], colors: [MAP_INK.light.noResult] });
 	// Under the study-area line, which stays readable over every square.

@@ -719,6 +719,7 @@
 	"layers_label": "Map layers",
 	"layers_search": "Search layers",
 	"legend_about": "About {label}",
+	"legend_benchmark": "Benchmark {value}",
 	"legend_city_reference": "Whole city: {value}",
 	"legend_classes_hide": "Hide classes",
 	"legend_classes_show": "Show classes",

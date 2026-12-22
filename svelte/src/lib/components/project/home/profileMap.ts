@@ -16,6 +16,8 @@ export type MapFrame = {
 	breaks: number[];
 	ramp: string[];
 	bands: string[];
+	/** The benchmark: the class that starts at it, and its words. */
+	mark: { at: number; label: string } | null;
 	title: string;
 	/** The map in words. */
 	label: string;

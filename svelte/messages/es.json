@@ -662,6 +662,7 @@
 	"layers_label": "Capas del mapa",
 	"layers_search": "Buscar capas",
 	"legend_about": "Acerca de {label}",
+	"legend_benchmark": "Valor de referencia {value}",
 	"legend_city_reference": "Toda la ciudad: {value}",
 	"legend_classes_hide": "Ocultar clases",
 	"legend_classes_show": "Mostrar clases",
