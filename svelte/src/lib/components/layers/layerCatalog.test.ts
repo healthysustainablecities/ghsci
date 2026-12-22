@@ -20,6 +20,7 @@ import {
 import { classRunStops, codeOf, type RasterTileJson } from '#lib/map/valueRaster.js';
 import { fmt, tooltipRows, tooltipTitle } from '#lib/components/map/tooltip.js';
 import { getLocale, overwriteGetLocale } from '#lib/paraglide/runtime.js';
+import { scaleColours } from '#lib/colours/index.js';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 import type { ThresholdCfg } from '#lib/stores/project/types.js';
@@ -85,6 +86,8 @@ describe('LAYER_CATALOG', () => {
 		expect([ndvi?.min, ndvi?.max]).toEqual([0, 1]);
 		const heat = rasterScale('heat_lst', 'celsius', prefs(), [20, 25, 30, 35, 40]);
 		expect([heat?.min, heat?.max]).toEqual([20, 40]);
+		expect(ndvi?.colors).toEqual(scaleColours('vegetation', 5));
+		expect(heat?.colors.at(-1)).toBe(scaleColours('heat', 5).at(-1));
 		// a band with no value has nothing to key, fixed ruler or not
 		expect(rasterScale('heat_ndbi', 'index', prefs(), [])).toBeNull();
 		expect(rasterScale('ndvi_year', 'ndvi', prefs(), [])).toBeNull();

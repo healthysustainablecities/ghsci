@@ -144,7 +144,7 @@ describe('ThemeStore', () => {
 		store.setMode('dark');
 		const stop = store.init();
 
-		fireStorage('ghsci_map_prefs', JSON.stringify({ palette: 'viridis' }));
+		fireStorage('ghsci_map_prefs', JSON.stringify({ mapColours: 'viridis' }));
 		expect(store.mode).toBe('dark');
 		expect(isDark()).toBe(true);
 		stop();

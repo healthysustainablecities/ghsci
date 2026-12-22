@@ -25,26 +25,31 @@
 // and one that appears to is lying. What the fixed scale buys is that the 6% of cells
 // at zero stay visible, and that Turin's map can be laid next to another city's.
 import type { Classification } from './classification';
+import type { ChoroplethScale } from './scale';
 
-/** A unit's constant ruler: the extent the classes span, and how they divide it. */
+/** A constant ruler: the extent the classes span, how they divide it, and what the
+ *  legend calls their ends where those are not the extent's. */
 interface FixedScale {
 	domain: readonly [number, number];
 	classification: Classification;
+	ends?: Pick<ChoroplethScale, 'open' | 'whole'>;
 }
+
+const FIFTHS: Classification = { method: 'equal', classes: 5 };
 
 /** Keyed by the `unit` token carried on every indicator result row (the machine token,
  *  e.g. `percent_0_100` — not the reader-facing `unit_label`, "% with access"). Units
  *  absent here classify from their data, as before. */
 const FIXED_SCALES: Record<string, FixedScale> = {
-	percent_0_100: { domain: [0, 100], classification: { method: 'equal', classes: 5 } },
+	percent_0_100: { domain: [0, 100], classification: FIFTHS },
 	// Per-cell access scores (binary 0/100 or the soft-threshold sigmoid) share
 	// the percent ruler deliberately: same domain, same 5 classes, so maps stay
 	// comparable across projects and scoring modes.
-	score_0_100: { domain: [0, 100], classification: { method: 'equal', classes: 5 } },
+	score_0_100: { domain: [0, 100], classification: FIFTHS },
 	// The vegetation index of a satellite layer. Its breaks fall on 0.2, the line the
 	// app itself draws for "green", and bare ground or water below 0 joins the lowest
 	// class: what matters on this map is how green, not how far below none.
-	ndvi: { domain: [0, 1], classification: { method: 'equal', classes: 5 } }
+	ndvi: { domain: [0, 1], classification: FIFTHS }
 };
 
 /** Whether a unit counts things in a cell. Its values are whole numbers, and on a
@@ -61,8 +66,18 @@ export const emptyBelowFor = (
 	item: { slug: string; unit?: string | null } | null | undefined
 ): number | null => (item?.slug === 'population_per_sqkm' || isCount(item?.unit) ? 1 : null);
 
-/** The fixed scale for a unit token, or `null` to classify from the data. */
-export function fixedScaleFor(unit: string | null | undefined): FixedScale | null {
+/** The fixed scale for a unit token, or `null` to classify from the data. `range` is the
+ *  metric's own limits (`rangeOfMetric`), which win over its unit: a score around 0
+ *  keeps 0 on the middle colour, and its values can pass them. Limits halfway between
+ *  whole numbers are a class from 1 to 5: a class for each value, and named by it. */
+export function fixedScaleFor(
+	unit: string | null | undefined,
+	range: readonly [number, number] | null = null
+): FixedScale | null {
+	if (range) {
+		const ends = range.every(Number.isInteger) ? { open: true } : { whole: true };
+		return { domain: range, classification: FIFTHS, ends };
+	}
 	if (!unit) return null;
 	return FIXED_SCALES[unit] ?? null;
 }

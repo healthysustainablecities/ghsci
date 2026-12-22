@@ -3,6 +3,7 @@ import { MAP_INK } from '#lib/components/project/home/profile.js';
 import samples from '../../../../tests/fixtures/colour_samples.json';
 import {
 	rangeOfMetric,
+	SCALES,
 	scaleColours,
 	type ScaleName,
 	scaleOfLayer,
@@ -52,7 +53,6 @@ const apart = (a: string, b: string, matrix: number[]) => {
 	return Math.hypot(...x.map((value, i) => value - y[i]));
 };
 
-const SCALES = [...new Set(samples.map(({ scale }) => scale))] as ScaleName[];
 const readers = Object.values(VISION);
 const lightness = (hex: string) => seen(hex, VISION.normal)[0];
 const falls = (colours: string[]) =>

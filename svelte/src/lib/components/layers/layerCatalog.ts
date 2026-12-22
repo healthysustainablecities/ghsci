@@ -13,7 +13,8 @@
 // display concern and live only here.
 import { poiColorExpression } from './poiCategories';
 import { circlePaint, densityPaint, fillPaint, linePaint } from './paint';
-import { paletteRamp } from './palettes';
+import { mapRamp } from './palettes';
+import { scaleOfLayer } from '#lib/colours/index.js';
 import {
 	choroplethScale,
 	fixedScaleFor,
@@ -360,7 +361,7 @@ export function rasterScale(
 	if (values.length === 0) return null;
 	const fixed = fixedScaleFor(unit);
 	const cls = fixed?.classification ?? resolveClassification(id, prefs);
-	return choroplethScale(values, cls, paletteRamp(prefs.palette, cls.classes), fixed?.domain);
+	return choroplethScale(values, cls, mapRamp(prefs, scaleOfLayer(id), cls.classes), fixed?.domain);
 }
 
 /** Percentiles equal to about 6 significant digits are one value: a raster of one

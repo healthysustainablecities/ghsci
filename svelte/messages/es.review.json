@@ -692,6 +692,7 @@
 	"osm_provider_geofabrik": "draft",
 	"osm_provider_hint": "draft",
 	"palette_blues": "draft",
+	"palette_by_topic": "draft",
 	"palette_description": "draft",
 	"palette_greens": "draft",
 	"palette_label": "draft",

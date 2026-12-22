@@ -4,6 +4,9 @@
 
 export type ScaleName = 'access' | 'amount' | 'vegetation' | 'heat' | 'midpoint';
 
+/** Every scale, by name. */
+export const SCALES = Object.keys(__COLOURS__.scales) as ScaleName[];
+
 /** The study area's outline and fill. */
 export const STUDY_AREA = __COLOURS__.study_area;
 

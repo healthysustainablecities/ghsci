@@ -66,7 +66,8 @@
 		type AreaFrame
 	} from '#lib/components/analysis/areaModel.js';
 	import { upcomingTopics } from '#lib/components/analysis/indicatorModel.js';
-	import { paletteRamp } from '#lib/components/layers/palettes.js';
+	import { mapRamp } from '#lib/components/layers/palettes.js';
+	import { rangeOfMetric, scaleOfMetric } from '#lib/colours/index.js';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { cn, formatHeadline, formatNumber, WIDE_SCREEN } from '#lib/utils.js';
@@ -337,8 +338,13 @@
 	const areaFrame = $derived.by<AreaFrame | null>(() => {
 		const summary = shownAreaSummary;
 		if (!summary || !areaMeasure) return null;
-		const ramp = (classes: number) => paletteRamp(prefsStore.prefs.palette, classes);
-		return { summary, measure: areaMeasure, scale: areaScale(rows, areaMeasure.unit, ramp) };
+		const { key, topic, unit } = areaMeasure;
+		const ramp = (classes: number) => mapRamp(prefsStore.prefs, scaleOfMetric(key, topic), classes);
+		return {
+			summary,
+			measure: areaMeasure,
+			scale: areaScale(rows, unit, ramp, rangeOfMetric(key))
+		};
 	});
 	/** The threshold control is on the map: an access metric is painted. */
 	const showAccessControl = $derived(
