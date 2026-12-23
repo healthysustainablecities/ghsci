@@ -398,7 +398,6 @@
 	"distribution_label": "How residents are spread: {label}",
 	"distribution_note": "Map squares with no value are left out.",
 	"distribution_readout_average": "Average {value}",
-	"distribution_readout_target": "{share} meet the target",
 	"distribution_target": "Walking target: {value}",
 	"distribution_under": "Under {value}",
 	"download_being_made": "Being made…",

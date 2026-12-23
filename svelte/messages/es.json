@@ -359,7 +359,6 @@
 	"distribution_label": "Cómo se reparten los residentes: {label}",
 	"distribution_note": "Los cuadrados del mapa sin valor no se cuentan.",
 	"distribution_readout_average": "Media {value}",
-	"distribution_readout_target": "{share} alcanza el objetivo",
 	"distribution_target": "Objetivo para caminar: {value}",
 	"distribution_under": "Menos de {value}",
 	"download_being_made": "Generándose…",

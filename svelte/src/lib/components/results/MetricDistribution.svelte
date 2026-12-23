@@ -96,7 +96,7 @@
 			const share = `${formatHeadline(met, '%')} %`;
 			return {
 				...chart,
-				readout: m.distribution_readout_target({ share }),
+				readout: share,
 				sentence: m.distribution_explain_target({ share, target: exact(target.value), unit })
 			};
 		}

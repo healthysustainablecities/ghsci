@@ -79,7 +79,7 @@ beforeEach(() => {
 
 test('with a target: the stored share, and a sentence, chart and note on demand', async () => {
 	const screen = await show(density);
-	const readout = screen.getByRole('button', { name: '88.4 % meet the target' });
+	const readout = screen.getByRole('button', { name: '88.4 %' });
 	await readout.click();
 	await expect
 		.element(screen.getByText(/88.4 % of residents live where this is at least 5,700 people per/))
@@ -124,9 +124,7 @@ test('one repeated value: nothing is shown, and nothing is counted', async () =>
 
 test('a switch keeps the last metric whole until the next is in', async () => {
 	const screen = await show(density);
-	await expect
-		.element(screen.getByRole('button', { name: '88.4 % meet the target' }))
-		.toBeVisible();
+	await expect.element(screen.getByRole('button', { name: '88.4 %' })).toBeVisible();
 	let arrive = () => {};
 	fetchClasses.mockImplementation(
 		(p: string, r: string, breaks: readonly number[]) =>
@@ -149,17 +147,13 @@ test('the city figures wait for a published version', async () => {
 	await expect.poll(() => fetchClasses.mock.calls.length).toBe(1);
 	expect(get).not.toHaveBeenCalled();
 	await screen.rerender({ widget: density as Widget });
-	await expect
-		.element(screen.getByRole('button', { name: '88.4 % meet the target' }))
-		.toBeVisible();
+	await expect.element(screen.getByRole('button', { name: '88.4 %' })).toBeVisible();
 });
 
 test('a later read that fails leaves the chart it already has', async () => {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const screen = await render(Harness, { client, widget: density as unknown as Widget });
-	await expect
-		.element(screen.getByRole('button', { name: '88.4 % meet the target' }))
-		.toBeVisible();
+	await expect.element(screen.getByRole('button', { name: '88.4 %' })).toBeVisible();
 	fetchClasses.mockRejectedValue(new Error('down'));
 	await client.invalidateQueries();
 	await new Promise((done) => setTimeout(done, 50));
