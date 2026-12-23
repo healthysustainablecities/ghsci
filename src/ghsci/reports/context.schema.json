@@ -655,6 +655,21 @@
           ],
           "default": null
         },
+        "breaks": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Breaks"
+        },
         "by_areas": {
           "default": false,
           "title": "By Areas",
@@ -1273,7 +1288,7 @@
       "$ref": "#/$defs/ReportingConfig"
     },
     "schema_version": {
-      "default": 11,
+      "default": 12,
       "title": "Schema Version",
       "type": "integer"
     },

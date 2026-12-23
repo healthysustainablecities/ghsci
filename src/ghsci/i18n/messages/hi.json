@@ -56,8 +56,6 @@
 	"low": "कम",
 	"average": "औसत",
 	"high": "उच्च",
-	"no": "नहीं",
-	"yes": "हाँ",
 	"percentage_of_population_with_access_to_public_transport": "{city_name} की {percent} आबादी सार्वजनिक परिवहन के {distance} मीटर के दायरे में रहती है",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{city_name} में जनसंख्या का {percent} 20 मिनट या बेहतर औसत कार्यदिवस आवृत्ति के साथ सार्वजनिक परिवहन के {distance} मीटर के भीतर रहता है",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{city_name} की {percent} आबादी कम से कम 1.5 हेक्टेयर आकार के सार्वजनिक खुले स्थान के {distance} मीटर के भीतर रहती है",

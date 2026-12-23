@@ -56,8 +56,6 @@
 	"low": "Faible",
 	"average": "Moyenne",
 	"high": "Haut",
-	"no": "Non",
-	"yes": "Oui",
 	"percentage_of_population_with_access_to_public_transport": "{percent} de la population de {city_name} vit à moins de {distance} m des transports en commun",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{percent} de la population de {city_name} vit à moins de {distance} m des transports en commun dont la fréquence moyenne en semaine est de 20 minutes ou plus.",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{percent} de la population de {city_name} vit à moins de {distance} m d'un espace public ouvert d'au moins 1,5 hectare.",

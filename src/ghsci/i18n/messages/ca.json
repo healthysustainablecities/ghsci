@@ -56,8 +56,6 @@
 	"low": "Baixa",
 	"average": "Mitjana",
 	"high": "Alta",
-	"no": "No",
-	"yes": "Sí",
 	"percentage_of_population_with_access_to_public_transport": "El {percent} de la població de {city_name} viu a menys de {distance} m del transport públic",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "El {percent} de la població de {city_name} viu a menys de {distance} m del transport públic amb una freqüència mitjana de 20 minuts o més entre setmana",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "El {percent} de la població de {city_name} viu a menys de {distance} m d'un espai públic obert d'almenys 1,5 hectàrees de mida",

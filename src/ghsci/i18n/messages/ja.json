@@ -56,8 +56,6 @@
 	"low": "低い",
 	"average": "平均",
 	"high": "高い",
-	"no": "いいえ",
-	"yes": "はい",
 	"percentage_of_population_with_access_to_public_transport": "{city_name}の人口の{percent}が公共交通機関から{distance}メートル以内に住んでいます",
 	"percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less": "{city_name}の人口の{percent}が、平日の平均運行頻度20分以内の公共交通機関から{distance}メートル以内に住んでいます",
 	"percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger": "{city_name}の人口の{percent}が、少なくとも1.5ヘクタールの公的オープンスペースから{distance}メートル以内に住んでいます",

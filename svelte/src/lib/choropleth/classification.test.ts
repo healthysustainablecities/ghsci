@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { classify, dedupeBreaks, type ClassMethod } from './classification';
+import shared from '../../../../tests/fixtures/class_breaks.json';
+import { classify, dedupeBreaks, DEFAULT_CLASSIFICATION, type ClassMethod } from './classification';
 
 const SEQ = Array.from({ length: 100 }, (_, i) => i + 1); // 1..100
 
@@ -131,4 +132,18 @@ describe('classify — method-specific behaviour', () => {
 		expect(breaks.length).toBeLessThanOrEqual(2);
 		for (let i = 1; i < breaks.length; i++) expect(breaks[i]).toBeGreaterThan(breaks[i - 1]);
 	});
+});
+
+// `tests/unit/test_report_classes.py` holds the PDF report to the same file.
+describe('the classes shared with the PDF report', () => {
+	it.each(shared)('$name', ({ values, quantile, equal }) => {
+		expect(classify(values, DEFAULT_CLASSIFICATION)).toEqual(quantile);
+		expect(classify(values, { method: 'equal', classes: 5 })).toEqual(equal);
+	});
+});
+
+it('merges values equal to about 6 significant digits, and no others', () => {
+	const equal = { method: 'equal', classes: 2 } as const;
+	expect(classify([30.447429656982422, 30.44742774963379], equal)).toEqual([]);
+	expect(classify([1, 1.0001], equal)).toHaveLength(1);
 });

@@ -129,14 +129,16 @@ test('temperature is classed by the city’s own fifths, once its values are kno
 	expect(classesOf(map, undefined)).toBeNull();
 	expect(classesOf(map, [30, 32, 34, 36, 38, 40])!.breaks).toEqual([32, 34, 36, 38]);
 	// Equal fifths are one class, not several of no width, and no class is empty.
-	for (const only of [30, 30.06]) {
-		const flat = classesOf(map, Array(5).fill(only))!;
+	// Nor is the noise of one value stored in 32 bits.
+	for (const flatSample of [Array(5).fill(30), [30.447429656982422, 30.44742774963379]]) {
+		const flat = classesOf(map, flatSample)!;
 		expect(flat.breaks).toEqual([]);
 		expect(flat.ramp).toHaveLength(1);
 		expect(flat.bands).toHaveLength(1);
 		expect(flat.bands[0]).toMatch(/^30/);
 	}
-	expect(classesOf(map, [30, 30, 30, 30, 38])!.breaks).toEqual([31.6]);
+	expect(classesOf(map, [30, 30, 30, 30, 38])!.breaks).toEqual([38]);
+	expect(classesOf(map, [30, 32, 34, 36, 38, 40])!.bands[0]).toBe('<32.0');
 });
 
 test('shown but not computed: a row that says so, without a map', () => {
@@ -285,11 +287,34 @@ test('the nearest squares are the darkest and those past the search the palest, 
 	expect(classesOf(map, undefined, 700)).toMatchObject({ ramp: [near, next], beyond: far });
 });
 
+test('density and intersections are classed by the city’s own fifths', () => {
+	for (const slug of [DENSITY, CONNECTIVITY]) {
+		const map = measure(slug).map!;
+		expect(classesOf(map, undefined)).toBeNull();
+		const { breaks, ramp, bands } = classesOf(map, [0, 2000, 4000, 6000, 8000, 10_000])!;
+		expect(breaks).toEqual([2000, 4000, 6000, 8000]);
+		expect(ramp).toEqual(scaleColours('amount', 5));
+		expect(bands).toEqual(['<2,000', '<4,000', '<6,000', '<8,000', '≥8,000']);
+	}
+	// A break is written with the decimals that tell it from the next.
+	const close = classesOf(measure(DENSITY).map!, [1, 1.1, 1.2, 1.3, 1.4, 1.5])!;
+	expect(close.bands[0]).toBe('<1.1');
+});
+
 test('the legend marks the benchmark, unless the project set its own', () => {
-	const markOf = (slug: string, over: Over = {}) =>
-		classesOf(measure(slug, over).map!, undefined)!.mark;
-	expect(markOf(DENSITY)).toEqual({ at: 2, label: 'Benchmark 5,700' });
-	expect(markOf(CONNECTIVITY)).toEqual({ at: 2, label: 'Benchmark 100' });
+	const markOf = (slug: string, over: Over = {}, sample = [0, 2000, 4000, 6000, 8000, 10_000]) =>
+		classesOf(measure(slug, over).map!, sample)!.mark;
+	// As far into its class as it is between the class's values.
+	expect(markOf(DENSITY)).toEqual({ at: 2.85, label: 'Benchmark 5,700' });
+	expect(markOf(CONNECTIVITY)).toEqual({ at: 0.05, label: 'Benchmark 100' });
+	expect(markOf(CONNECTIVITY, {}, [150, 160, 170, 180, 190, 200])).toEqual({
+		at: 0,
+		label: 'Benchmark 100: every square reaches it'
+	});
+	expect(markOf(DENSITY, {}, [0, 10, 20, 30, 40, 50])).toEqual({
+		at: 5,
+		label: 'Benchmark 5,700: no square reaches it'
+	});
 	expect(markOf(COVER)).toBeNull();
 	expect(markOf(DENSITY, { outdated: true })).toBeNull();
 	const overrides = { local_nh_population_density_meets_threshold: { threshold: 4000 } };
