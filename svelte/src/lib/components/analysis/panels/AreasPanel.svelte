@@ -5,24 +5,24 @@
 	import { Download } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { SelectField } from '#lib/components/ui/select/index.js';
-	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
+	import type { AreasController } from '#lib/analysis/areasController.svelte.js';
 	import type { AreaSummary } from '#lib/api/areaSummary.js';
 	import { formatHeadline, formatNumber } from '#lib/utils.js';
 	import * as msg from '#lib/paraglide/messages.js';
 
-	let { workspace }: { workspace: AnalysisWorkspace } = $props();
+	let { areas }: { areas: AreasController } = $props();
 
 	const NONE = '';
-	const measure = $derived(workspace.areaMeasure);
+	const measure = $derived(areas.measure);
 	const options = $derived([
 		{ value: NONE, label: msg.areas_measure_none() },
-		...workspace.areaMeasures.map((item) => ({ value: item.slug, label: item.label }))
+		...areas.measures.map((item) => ({ value: item.slug, label: item.label }))
 	]);
 	const figure = (value: number | null) =>
 		value === null ? '—' : formatHeadline(value, measure?.unitLabel);
 	const people = (value: number | null) => (value === null ? '—' : formatHeadline(value, 'people'));
 	// The areas' residents against the city's, said as the report says it.
-	const addUp = $derived(workspace.areasAddUp);
+	const addUp = $derived(areas.addUp);
 	// One `areas_dont_add_up_${shortfall}` message per reason, as the report's
 	// `about_areas_${shortfall}`. Named, not looked up by a built key: a computed key
 	// on the messages namespace would keep every message in the bundle.
@@ -38,7 +38,7 @@
 	const addUpNote = $derived.by(() => {
 		if (!addUp?.shortfall) return null;
 		return notes[addUp.shortfall]({
-			count: workspace.areaRows.length,
+			count: areas.rows.length,
 			areas: people(addUp.areas),
 			city: people(addUp.city)
 		});
@@ -47,7 +47,7 @@
 		formatNumber(share, { style: 'percent', maximumFractionDigits: 0 });
 
 	function download(): void {
-		const file = new Blob([workspace.areaCsv()], { type: 'text/csv' });
+		const file = new Blob([areas.csv()], { type: 'text/csv' });
 		const link = document.createElement('a');
 		link.href = URL.createObjectURL(file);
 		link.download = 'custom-areas.csv';
@@ -60,7 +60,7 @@
 	<SelectField
 		label={msg.areas_measure()}
 		value={measure?.slug ?? NONE}
-		onvalue={(slug: string) => workspace.selectAreaMeasure(slug || null)}
+		onvalue={(slug: string) => areas.select(slug || null)}
 		{options}
 		description={msg.areas_reading()}
 	/>
@@ -69,7 +69,7 @@
 		<p class="text-muted-foreground text-xs" data-testid="areas-add-up">{addUpNote}</p>
 	{/if}
 
-	{#if measure && workspace.areasOverlap}
+	{#if measure && areas.overlap}
 		<p class="text-muted-foreground text-xs" data-testid="areas-overlap">
 			{msg.areas_overlap_note()}
 		</p>
@@ -96,7 +96,7 @@
 					<td></td>
 				</tr>
 			{/if}
-			{#each workspace.areaRows as row (row.id)}
+			{#each areas.rows as row (row.id)}
 				<tr>
 					<th scope="row" class="py-1 text-left font-normal">
 						{row.name}

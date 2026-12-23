@@ -1,5 +1,5 @@
-// The one prop every Analysis panel receives (the side panel's indicators,
-// downloads and areas).
+// The one prop the Analysis side panel's indicators and downloads receive. The areas
+// panel takes its own controller (`areasController.svelte.ts`).
 //
 // This is the seam that makes panels independent: a panel declares
 // `{ workspace }: { workspace: AnalysisWorkspace }` and reads only the fields it
@@ -13,8 +13,6 @@
 // One field is shared with the page rather than owned by a panel, and that is
 // why it is here: `layers` is mutated by reference through GroupedLayers'
 // `bind:checked`.
-import type { AreaMeasure, AreaRow } from '#lib/components/analysis/areaModel.js';
-import type { AreaSummary } from '#lib/api/areaSummary.js';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
 import type { WorkspaceReports } from '#lib/api/workspace.js';
 import type { PickableMetric } from '#lib/components/analysis/indicatorModel.js';
@@ -45,28 +43,6 @@ export type AnalysisWorkspace = {
 	 *  will offer once the set publishes. Empty until the scheduled steps load. */
 	readonly upcomingTopics: { topic: string; label: string; count: number }[];
 	selectFamily(key: string | null): void;
-
-	// --- custom areas --------------------------------------------------------
-	/** The measures an area can be read by, in catalog order. */
-	readonly areaMeasures: AreaMeasure[];
-	/** The measure chosen, or null: the map then shows the grid. */
-	readonly areaMeasure: AreaMeasure | null;
-	/** One row per area for that measure, best first; in file order without one.
-	 *  Empty for a project without areas. */
-	readonly areaRows: AreaRow[];
-	/** The areas' polygons overlap, so the map draws outlines. */
-	readonly areasOverlap: boolean;
-	/** Why the areas' residents do not add up to the city's, null when they do
-	 *  (the server's `shortfall`); the two head counts, null where not recorded.
-	 *  Null for a project without areas. */
-	readonly areasAddUp: {
-		shortfall: AreaSummary['shortfall'];
-		areas: number | null;
-		city: number | null;
-	} | null;
-	selectAreaMeasure(slug: string | null): void;
-	/** Every figure of every area, one row each. */
-	areaCsv(): string;
 
 	// --- input layers --------------------------------------------------------
 	/** Mutated in place by GroupedLayers' `bind:checked` — see the note above. */

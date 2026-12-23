@@ -2,7 +2,7 @@
 // read at a threshold, scoring and statistic, per region or per custom area of one
 // file. The server decides whether the request is the published method.
 import { browser } from '$app/env';
-import { createQuery } from '@tanstack/svelte-query';
+import { createQuery, hashKey } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { statusOf, unwrap } from '#lib/api/submit.js';
@@ -22,14 +22,67 @@ const getAccessView = (
 		signal
 	});
 
-/** `null` on any 409: the view is not computed, or a run holds the project's
- *  database. Either way the reader keeps what is on screen. */
-export async function fetchAccessView(
+/** The view asked for; null when the published results have no such view. A run holding
+ *  the project's database is an error instead (409): asked again until it lets go. */
+async function fetchAccessView(
 	...request: Parameters<typeof getAccessView>
 ): Promise<AccessView | null> {
 	const result = await getAccessView(...request);
-	if (result.response.status === 409) return null;
+	if ((result.error as { code?: string } | undefined)?.code === 'precondition_failed') return null;
 	return unwrap(result);
+}
+
+/** What the answers at every distance share: all of the key but the threshold. */
+const slot = (queryKey: readonly unknown[]) => hashKey(queryKey.slice(0, -1));
+
+type AccessGroup = AccessView['groups'][number];
+
+/** The views at one distance: the city's, and every area file's groups. */
+export type AccessAnswer = {
+	threshold: number;
+	view: AccessView;
+	areaGroups: AccessGroup[] | null;
+};
+
+/** `key`'s access at `threshold` metres (null: the published one), for the results
+ *  `version` names; with `areas`, of the custom areas of every file too. While another
+ *  distance is read, `data` is still the last one's; never another destination's, nor
+ *  another version's. */
+export function accessAnswerQuery(
+	input: () => {
+		projectId: string;
+		key: string | null;
+		version: string | null;
+		threshold: number | null;
+		areas: boolean;
+	}
+) {
+	return createQuery<AccessAnswer | null>(() => {
+		const { projectId, key, version, threshold, areas } = input();
+		const queryKey = queryKeys.accessAnswer(projectId, key ?? '', version ?? '', areas, threshold);
+		return {
+			queryKey,
+			enabled: browser && !!projectId && !!key && !!version,
+			placeholderData: (last, query) =>
+				query && slot(query.queryKey) === slot(queryKey) ? last : undefined,
+			queryFn: async ({ signal }): Promise<AccessAnswer | null> => {
+				const asked = threshold === null ? {} : { threshold_m: threshold };
+				const view = await fetchAccessView(projectId, key!, asked, signal);
+				if (!view) return null;
+				const files = areas ? view.area_files : [];
+				const areaViews = await Promise.all(
+					files.map(({ source_id }) =>
+						fetchAccessView(projectId, key!, { ...asked, unit: `area:${source_id}` }, signal)
+					)
+				);
+				return {
+					threshold: threshold ?? view.published.threshold_m,
+					view,
+					areaGroups: files.length ? areaViews.flatMap((found) => found?.groups ?? []) : null
+				};
+			}
+		};
+	});
 }
 
 /** The published view of `key` for the results `version` names (as `citySummaryQuery`);
@@ -50,12 +103,7 @@ export function accessViewQuery(
 			// The server keeps the newest rasters only: each time a map is first shown it is
 			// asked again, which writes a dropped one.
 			staleTime: 0,
-			queryFn: async ({ signal }) => {
-				const result = await getAccessView(id, destination!, {}, signal);
-				if ((result.error as { code?: string } | undefined)?.code === 'precondition_failed')
-					return null;
-				return unwrap(result);
-			}
+			queryFn: ({ signal }) => fetchAccessView(id, destination!, {}, signal)
 		};
 	});
 }

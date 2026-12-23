@@ -5,6 +5,7 @@ import { resultClassesQuery, resultSummaryQuery } from '#lib/api/results.js';
 import type { ClassCounts, ValueSummary } from '#lib/api/valuesTransport.js';
 import type { ProjectWorkspaceManifest, WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
 import { HeldFrame } from '#lib/async/heldFrame.svelte.js';
+import { rasterReady } from '#lib/async/rasterReady.svelte.js';
 import {
 	choroplethScale,
 	emptyBelowFor,
@@ -19,12 +20,7 @@ import {
 import { paletteRamp } from '#lib/components/layers/palettes.js';
 import { prefsStore } from '#lib/stores/preferences.svelte.js';
 import { projectStore } from '#lib/stores/project.svelte.js';
-import { ResultsSelection } from '#lib/stores/resultsSelection.svelte.js';
 import { SvelteMap } from 'svelte/reactivity';
-
-/** How long a switch waits for the next raster's tiles before it commits anyway: the
- *  previous frame stays on screen, dimmed, until then. */
-const SWAP_TIMEOUT_MS = 2_500;
 
 type PublishedIndicators = Pick<ProjectWorkspaceManifest, 'map_indicators' | 'city_indicators'>;
 
@@ -102,11 +98,9 @@ export function createAnalysisResultsController(
 	const metrics = $derived(buildPickableMetrics(metricsQuery.data?.items ?? [], published));
 	const metricByKey = $derived(new SvelteMap(metrics.map((metric) => [metric.key, metric])));
 
-	const selection = new ResultsSelection();
 	const heldFrame = new HeldFrame<ResultFrame>();
 	let selectedFamilyKey = $state<string | null>(null);
 	let indicatorVisible = $state(true);
-	let lastProjectId: string | null = null;
 	/** The `?metric=` link already acted on; a new link is a new request, the same
 	 *  one is never re-applied after the reader picks another metric. */
 	let appliedRequest: string | null = null;
@@ -117,27 +111,13 @@ export function createAnalysisResultsController(
 		metrics.find((metric) => metric.key === selectedFamilyKey) ?? null
 	);
 	const selectedItem = $derived(selectedMetric?.paint.item ?? null);
+	/** A recompute mints a new id for the same metric. */
+	const selectedResultSetId = $derived(selectedItem?.result_set_id ?? null);
 
 	function selectFamily(key: string | null): void {
-		const metric = key ? metricByKey.get(key) : null;
-		selectedFamilyKey = metric?.key ?? null;
-		if (metric) selection.selectMetric(metric.paint.item.slug, metric.paint.item.result_set_id);
-		else {
-			selection.clear();
-			heldFrame.reset();
-		}
+		selectedFamilyKey = key && metricByKey.has(key) ? key : null;
+		if (!selectedFamilyKey) heldFrame.reset();
 	}
-
-	$effect(() => {
-		const id = projectId();
-		if (id === lastProjectId) return;
-		lastProjectId = id;
-		selectedFamilyKey = null;
-		appliedRequest = null;
-		replaced = null;
-		selection.clear();
-		heldFrame.reset();
-	});
 
 	$effect(() => {
 		const requested = requestedMetric();
@@ -156,22 +136,13 @@ export function createAnalysisResultsController(
 			// pickable from a link, never the default.
 			if (metrics.length)
 				selectFamily((metrics.find((m) => m.display === 'shown') ?? metrics[0]).key);
-			else {
-				selection.clear();
-				heldFrame.reset();
-			}
-			return;
-		}
-		// A recompute mints a new id for an unchanged slug, and the values endpoint
-		// is keyed by id; after a withdrawal the slug is gone from the selection too.
-		if (selectedItem.result_set_id !== selection.selectedResultSetId) {
-			selection.selectMetric(selectedItem.slug, selectedItem.result_set_id);
+			else heldFrame.reset();
 		}
 	});
 
 	const summaryQuery = resultSummaryQuery(
 		projectId,
-		() => selection.selectedResultSetId,
+		() => selectedResultSetId,
 		() => emptyBelowFor(selectedItem)
 	);
 	const frame = $derived(heldFrame.current);
@@ -212,7 +183,7 @@ export function createAnalysisResultsController(
 	// never paints a blank map, and the legend changes with it.
 	const target = $derived.by(() => {
 		const summary = summaryQuery.data;
-		if (!selectedItem || summary?.resultSetId !== selection.selectedResultSetId) return null;
+		if (!selectedItem || summary?.resultSetId !== selectedResultSetId) return null;
 		return { item: selectedItem, summary };
 	});
 	const stagedFrame = $derived.by<PaintFrame | null>(() => {
@@ -221,15 +192,7 @@ export function createAnalysisResultsController(
 		return paintOf(target);
 	});
 	const stagedUrl = $derived(stagedFrame?.rasterUrl ?? null);
-	/** The staged raster that is loaded, or has had its time. */
-	let showable = $state<string | null>(null);
-	$effect(() => {
-		const url = stagedUrl;
-		showable = null;
-		if (!url) return;
-		const timer = setTimeout(() => (showable = url), SWAP_TIMEOUT_MS);
-		return () => clearTimeout(timer);
-	});
+	const staged = rasterReady(() => stagedUrl);
 
 	const indicatorStatus = $derived.by(() => {
 		const statuses = [manifest()?.map_indicators.status, manifest()?.city_indicators.status];
@@ -266,7 +229,6 @@ export function createAnalysisResultsController(
 	let lastIndicatorStatus: typeof indicatorStatus | null = null;
 	$effect(() => {
 		const status = indicatorStatus;
-		const resultSetId = selection.selectedResultSetId;
 		const ids = published.map((item) => item.result_set_id);
 		if (ids.length && (status !== 'updating' || !replaced)) replaced = ids;
 		if (status !== lastIndicatorStatus) {
@@ -281,9 +243,9 @@ export function createAnalysisResultsController(
 		const url = target?.item.raster_url ?? '';
 		const ready =
 			!!target &&
-			(!stagedUrl || stagedUrl === showable) &&
-			!(status === 'updating' && replaced?.includes(resultSetId ?? ''));
-		heldFrame.sync(resultSetId && `${resultSetId}|${url}`, ready, () => ({
+			staged.ready &&
+			!(status === 'updating' && replaced?.includes(selectedResultSetId ?? ''));
+		heldFrame.sync(selectedResultSetId && `${selectedResultSetId}|${url}`, ready, () => ({
 			item: target!.item,
 			summary: target!.summary
 		}));
@@ -339,8 +301,6 @@ export function createAnalysisResultsController(
 		},
 		selectFamily,
 		setIndicatorVisible: (visible) => (indicatorVisible = visible),
-		tilesReady: (url) => {
-			if (url === stagedUrl) showable = url;
-		}
+		tilesReady: staged.tilesReady
 	};
 }

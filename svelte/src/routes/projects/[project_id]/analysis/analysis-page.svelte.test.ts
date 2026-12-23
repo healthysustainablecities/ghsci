@@ -222,6 +222,8 @@ function wireGet(
 						completed_at: item.completed_at ?? null,
 						network_mode: item.network_mode ?? 'walking',
 						distribution: item.distribution ?? null,
+						access_key: item.access_key ?? null,
+						opens_areas: item.opens_areas ?? false,
 						// The server names the raster by the result set; `null` until written.
 						raster_url:
 							item.raster_url === undefined
@@ -539,12 +541,12 @@ const pageArea = (screen: Awaited<ReturnType<typeof render>>) =>
 test('manifest error → shows a load-failure message', async () => {
 	wireGet(manifest({}), { layersError: true });
 	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText(/could not load results/i)).toBeInTheDocument();
+	await expect.element(screen.getByText(/could not load the results/i)).toBeInTheDocument();
 });
 
 test('a failed poll keeps the map and its results, and says it is reconnecting', async () => {
 	// A deploy restarted the server mid-run: one poll answered 502, and the page
-	// threw away a painted map for "Could not load results. Is the backend running?"
+	// threw away a painted map for "Could not load the results."
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
 		values: { c0: 1000, c1: 3000 }
@@ -565,7 +567,7 @@ test('a failed poll keeps the map and its results, and says it is reconnecting',
 	await expect.element(topChip(screen).getByText('Reconnecting…')).toBeInTheDocument();
 	// The chip says it; the map carries no banner of its own.
 	expect(pageArea(screen).getByText('Reconnecting…').query()).toBeNull();
-	expect(screen.getByText(/could not load results/i).query()).toBeNull();
+	expect(screen.getByText(/could not load the results/i).query()).toBeNull();
 	expect(await screen.getByTestId('results-map').element()).toBe(before);
 	await expect.element(screen.getByText('Population density').first()).toBeInTheDocument();
 
@@ -941,7 +943,8 @@ function wireAreas() {
 		name: 'Population-weighted walkability relative to 25 cities, per custom area',
 		unit: 'z_score',
 		result_grain: 'custom_area',
-		result_set_id: 'rs-area-walkability'
+		result_set_id: 'rs-area-walkability',
+		opens_areas: true
 	};
 	const area = (id: string, name: string, density: number, walkability: number) => ({
 		type: 'Feature',
@@ -1598,6 +1601,48 @@ test('a full re-run repaints the indicator the reader chose, not the first one',
 		.toBe(true);
 });
 
+test('the side panel takes the focus with it, there and back', async () => {
+	wireAreas();
+	const screen = await render(Harness, { client: new QueryClient() });
+	const back = screen.getByRole('button', { name: 'Indicators' });
+	for (const name of ['Areas', 'Downloads']) {
+		await screen.getByRole('button', { name }).click();
+		await expect.element(back).toHaveFocus();
+		await back.click();
+		await expect.element(screen.getByRole('button', { name })).toHaveFocus();
+	}
+});
+
+test('a run that ends leaves the panel the reader is in', async () => {
+	const client = new QueryClient();
+	const run = (status: string) => ({
+		workflow_run_id: 'w1',
+		status,
+		scope: 'required',
+		target_phase: 'indicator_computation',
+		phases: [runPhase('indicator_computation', 200, status)]
+	});
+	const m = manifest({ has_data: true, data_state: 'current', layers: [gridLayer] });
+	wireGet(m, {
+		indicators: [{ ...densityItem, computed: false, result_set_id: null }],
+		resultsStatus: 'running',
+		workflow: run('running')
+	});
+	const screen = await render(Harness, { client });
+	const back = screen
+		.getByRole('complementary', { name: 'Indicators' })
+		.getByRole('button', { name: 'Indicators' });
+	await screen.getByRole('button', { name: 'Downloads' }).click();
+	await expect.element(back).toHaveFocus();
+
+	wireGet(m, { indicators: [densityItem], workflow: run('succeeded') });
+	await client.invalidateQueries({ queryKey: ['project-workflow-state', 'p1'] });
+	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
+	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
+	expect(screen.getByTestId('indicators-panel').query()).toBeNull();
+	await expect.element(back).toHaveFocus();
+});
+
 test('a run that computed indicators ends on the indicator list', async () => {
 	// The reader looked at the downloads while the indicators computed. When they
 	// publish, the side panel turns to them: they are what the run was for.
@@ -1641,6 +1686,8 @@ test('a run that computed indicators ends on the indicator list', async () => {
 	const screen = await render(Harness, { client });
 	await screen.getByRole('button', { name: 'Downloads' }).click();
 	expect(screen.getByTestId('indicators-panel').query()).toBeNull();
+	// Back to the map: the panel is not turned under a reader's focus.
+	(document.activeElement as HTMLElement).blur();
 
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
@@ -1802,6 +1849,7 @@ test('a run whose indicators come from cache still ends on the indicator list', 
 	const screen = await render(Harness, { client });
 	await screen.getByRole('button', { name: 'Downloads' }).click();
 	expect(screen.getByTestId('indicators-panel').query()).toBeNull();
+	(document.activeElement as HTMLElement).blur();
 
 	wire(
 		[
@@ -2644,7 +2692,8 @@ test('a never-run project previews the catalog, greyed, and offers no downloads'
 // Access to a bar: its squares, its city figure and its areas. Every view answers
 // with the threshold asked for (the published 500 m without one), so the figures
 // say which distance they were read at.
-function wireAccess(scoring = 'binary') {
+// `generation`: which run published them; a later one has other ids and figures.
+function wireAccess(scoring = 'binary', generation = 1) {
 	const grid = 'pct_access_500m_bar_score';
 	const areaSlug = 'area_pop_pct_access_500m_bar_score';
 	const accessView = (query: { threshold_m?: number; unit?: string }) => {
@@ -2663,7 +2712,7 @@ function wireAccess(scoring = 'binary') {
 				unit === 'region'
 					? [{ feature_id: 'r', name: null, value: threshold / 10 }]
 					: [
-							{ feature_id: 'a', name: 'North', value: threshold / 20 },
+							{ feature_id: 'a', name: 'North', value: (threshold / 20) * generation },
 							{ feature_id: 'b', name: 'South', value: 1 }
 						],
 			raster_key: unit === 'region' && threshold !== 1500 ? `view-${threshold}` : null
@@ -2677,13 +2726,22 @@ function wireAccess(scoring = 'binary') {
 	});
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [
-			{ ...densityItem, slug: grid, name: 'Bar access', category: 'access', unit: '%' },
+			{
+				...densityItem,
+				slug: grid,
+				name: 'Bar access',
+				category: 'access',
+				unit: '%',
+				access_key: 'bar',
+				result_set_id: `rs-grid-${generation}`
+			},
 			{
 				...densityItem,
 				slug: areaSlug,
 				name: 'Bar access per area',
 				result_grain: 'custom_area',
-				result_set_id: 'rs-area'
+				access_key: 'bar',
+				result_set_id: `rs-area-${generation}`
 			}
 		],
 		families: [
@@ -2774,6 +2832,53 @@ test('area files follow the threshold', async () => {
 	// North holds the view's figure at 800 m (40), not the stored 7.
 	const north = screen.getByRole('row', { name: /North/ });
 	await expect.element(north.getByRole('cell', { name: '40', exact: true })).toBeVisible();
+});
+
+test('areas coloured by an access metric take the new run’s values', async () => {
+	localStorage.setItem('ghsci:access-threshold:p1:bar', '800');
+	wireAccess();
+	const client = createAppQueryClient();
+	const screen = await render(Harness, { client });
+	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
+	await screen.getByRole('button', { name: 'Areas' }).click();
+	await screen.getByRole('combobox').selectOptions('Access to a bar');
+	const north = screen.getByRole('row', { name: /North/ });
+	await expect.element(north.getByRole('cell', { name: '40', exact: true })).toBeVisible();
+
+	wireAccess('binary', 2);
+	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
+
+	await expect.element(north.getByRole('cell', { name: '80', exact: true })).toBeVisible();
+	await expect.element(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '800');
+});
+
+test('at the published distance the map keeps the published squares', async () => {
+	wireAccess();
+	const screen = await render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+	await expect.element(screen.getByRole('button', { name: '50.0 %' })).toBeVisible();
+	await expect
+		.element(map)
+		.toHaveAttribute('data-raster-url', '/r/pct_access_500m_bar_score/rs-grid-1.json');
+	await expect.element(map).toHaveAttribute('data-staged-url', '');
+});
+
+test('a walking distance that cannot be read says so, on the published map', async () => {
+	wireAccess();
+	const answers = get.getMockImplementation()!;
+	get.mockImplementation((path: string, init?: unknown) =>
+		path.endsWith('/access/{key}/view')
+			? Promise.resolve({
+					data: undefined,
+					error: { detail: 'boom' },
+					response: { status: 500 }
+				})
+			: answers(path, init)
+	);
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('access-failed')).toBeVisible();
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-visible', 'true');
+	expect(screen.getByRole('slider').query()).toBeNull();
 });
 
 test('a view without a raster paints nothing, not the published squares, and says so', async () => {

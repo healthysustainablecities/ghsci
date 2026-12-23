@@ -95,6 +95,14 @@ export const queryKeys = {
 	accessViews: (projectId: string) => ['access-view', projectId] as const,
 	accessView: (projectId: string, key: string, version: string) =>
 		['access-view', projectId, key, version] as const,
+	/** The threshold is last: the rest names what a slider's answers share. */
+	accessAnswer: (
+		projectId: string,
+		key: string,
+		version: string,
+		areas: boolean,
+		threshold: number | null
+	) => ['access-view', projectId, key, version, 'answer', areas, threshold] as const,
 	cityCompare: (projectIds: readonly string[]) => ['city-compare', ...projectIds] as const,
 	areaSummary: (projectId: string, version: string) =>
 		['area-summary', projectId, version] as const,
