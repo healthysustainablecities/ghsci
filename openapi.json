@@ -7950,6 +7950,79 @@
       }
     },
     "/api/v1/projects/{project_id}/city-snapshots/{snapshot_id}": {
+      "get": {
+        "tags": [
+          "city-snapshots"
+        ],
+        "summary": "Get City Snapshot",
+        "description": "What one snapshot holds: each input with the time it describes, its release and\nthe day it was retrieved, and every file with its SHA-256.",
+        "operationId": "get_city_snapshot",
+        "security": [
+          {
+            "APIKeyCookie": []
+          },
+          {
+            "PersonalAccessToken": [
+              "projects:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "snapshot_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Snapshot Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CitySnapshotContents"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
       "delete": {
         "tags": [
           "city-snapshots"
@@ -10432,6 +10505,80 @@
         ],
         "title": "CitySnapshot",
         "description": "One saved snapshot, as lists show it."
+      },
+      "CitySnapshotContents": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "saved_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Saved At"
+          },
+          "results_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Results At"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "target_year": {
+            "type": "integer",
+            "title": "Target Year"
+          },
+          "code_versions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Code Versions"
+          },
+          "inputs": {
+            "items": {
+              "$ref": "#/components/schemas/InputVintage"
+            },
+            "type": "array",
+            "title": "Inputs"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/SnapshotFile"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "not_kept": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Not Kept"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "saved_at",
+          "results_at",
+          "size_bytes",
+          "target_year",
+          "code_versions",
+          "inputs",
+          "files",
+          "not_kept"
+        ],
+        "title": "CitySnapshotContents",
+        "description": "A saved snapshot, and what its results were made from."
       },
       "CitySummaryResponse": {
         "properties": {
@@ -12970,6 +13117,101 @@
         ],
         "title": "IndicatorValuesResponse",
         "description": "Per-feature numeric values of one computed indicator result_set."
+      },
+      "InputVintage": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "describes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Describes",
+            "description": "The time the data is about, in ISO 8601: a year, a day, or the first and\nthe last of several (``2026-05-01/2026-08-31``). None when the source does not say."
+          },
+          "projection": {
+            "type": "boolean",
+            "title": "Projection",
+            "description": "The publisher projected that year; nobody measured it.",
+            "default": false
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release",
+            "description": "The publisher's name for this edition of the data."
+          },
+          "retrieved_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrieved At",
+            "description": "When this copy was fetched, or was first read when it was uploaded."
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url",
+            "description": "Where it was fetched from. Not given for a timetable, whose link may be\nprivate."
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256",
+            "description": "The SHA-256 of the file as fetched. None for what is read scene by scene."
+          },
+          "scene_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Scene Ids",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "role",
+          "title"
+        ],
+        "title": "InputVintage",
+        "description": "One input of a run, and its dates."
       },
       "InstantiateBody": {
         "properties": {
@@ -16322,6 +16564,31 @@
           "reason"
         ],
         "title": "SkippedArea"
+      },
+      "SnapshotFile": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "sha256",
+          "size_bytes"
+        ],
+        "title": "SnapshotFile",
+        "description": "One file of a snapshot."
       },
       "SnapshotSummary": {
         "properties": {

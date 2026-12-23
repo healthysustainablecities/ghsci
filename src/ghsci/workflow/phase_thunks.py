@@ -36,6 +36,7 @@ from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci.storage.interfaces.task import TaskRow
 from ghsci.storage.interfaces.workflow import (
     PhaseOutputRepository,
+    PhaseOutputRow,
     PhaseRunRow,
     WorkflowRepository,
 )
@@ -253,9 +254,17 @@ def report_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> Any:
         results = plane.phase_output.get_current(
             str(workflow.project_id), "", "indicator_computation"
         )
-        made_from = provenance_reference(
+        computed = (
             plane.phase_output.get_output(results.current_output_id)
             if results is not None
+            else None
+        )
+        made_from = provenance_reference(computed)
+        # The data those results were computed from, not the newest there is.
+        prepared = _provenance(computed).get("data_preparation")
+        inputs = _provenance(
+            plane.phase_output.get_output(prepared["phase_output_id"])
+            if prepared
             else None
         )
 
@@ -303,6 +312,7 @@ def report_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> Any:
                 ),
                 lineage=_phase_lineage(context, workflow, project_id, run_id),
                 provenance=made_from,
+                inputs=inputs or None,
             )
             runner.prepare()
             return runner
@@ -310,6 +320,12 @@ def report_thunks(*, plane: SqliteControlPlane, on_phase_terminal: Any) -> Any:
         return build_job, build_orch
 
     return factory
+
+
+def _provenance(output: PhaseOutputRow | None) -> dict[str, Any]:
+    """The record of what ``output`` was made from; empty when it has none."""
+    manifest = output.artifact_manifest_json if output is not None else None
+    return (manifest or {}).get("provenance") or {}
 
 
 def _sandboxed_reader(paths: Any) -> Any:

@@ -1258,23 +1258,76 @@ test('the Data page lists a satellite dataset as a source, with what was read', 
 			}
 		})
 	);
+	const snapshot = {
+		id: '01a1110f-0000-7000-8000-000000000001',
+		label: 'City in 2026',
+		saved_at: '2026-12-22T10:00:00Z',
+		results_at: '2026-12-20T10:00:00Z',
+		size_bytes: 38_000_000
+	};
 	await page.route('**/api/v1/projects/*/city-snapshots', (route) =>
+		route.fulfill({ json: [snapshot] })
+	);
+	await page.route(`**/api/v1/projects/*/city-snapshots/${snapshot.id}`, (route) =>
 		route.fulfill({
-			json: [
-				{
-					id: '01a1110f-0000-7000-8000-000000000001',
-					label: 'City in 2026',
-					saved_at: '2026-12-22T10:00:00Z',
-					results_at: '2026-12-20T10:00:00Z',
-					size_bytes: 38_000_000
+			json: {
+				...snapshot,
+				...{
+					target_year: 2026,
+					code_versions: ['6566f17/0.1.0'],
+					inputs: [
+						{
+							role: 'osm',
+							title: 'OpenStreetMap',
+							describes: '2026-12-16',
+							projection: false,
+							release: 'Geofabrik_nord-ovest',
+							retrieved_at: '2026-12-17T09:52:25.245299Z',
+							url: 'https://download.geofabrik.de/europe/italy/nord-ovest-latest.osm.pbf',
+							sha256: 'ecd04790656e3312b986dbbe92edf2a9a894a6b8d460b98b577e75a41a21bb22',
+							scene_ids: []
+						},
+						{
+							role: 'raster_grid',
+							title: 'GHSL GHS-POP R2023A (100 m)',
+							describes: '2025',
+							projection: true,
+							release: 'R2023A',
+							retrieved_at: '2026-12-17T09:52:41.373031Z',
+							url: 'https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_POP_GLOBE_R2023A/GHS_POP_E2025_GLOBE_R2023A_54009_100/V1-0/tiles/GHS_POP_E2025_GLOBE_R2023A_54009_100_V1_0_R4_C19.zip',
+							sha256: '336b9c4422d19507014a3f4862949ed964036380e1e50623c8c9db349e9c802f',
+							scene_ids: []
+						},
+						{
+							role: 'landsat_hot_season',
+							title: 'Landsat 8 Collection 2 Tier 1 (Level-2 and top of atmosphere)',
+							describes: '2026-05-01/2026-08-31',
+							projection: false,
+							release: null,
+							retrieved_at: '2026-12-17T11:43:45.333534Z',
+							url: null,
+							sha256: null,
+							scene_ids: ['LC08_194029_20260501', 'LC08_194029_20260517', 'LC08_194029_20260602']
+						}
+					],
+					files: [
+						{
+							path: 'reports/en.pdf',
+							sha256: 'abababababababababababababababababababababababababababababababab',
+							size_bytes: 5400000
+						}
+					],
+					not_kept: []
 				}
-			]
+			}
 		})
 	);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/data`);
 
 	await expect(page.getByText('2 of 2 sources')).toBeVisible();
 	await expect(page.getByText('City in 2026', { exact: true })).toBeVisible();
+	await page.getByText('What it was made from').click();
+	await expect(page.getByText(/2025 \(projection\) · R2023A · retrieved/)).toBeVisible();
 	await page.getByRole('button', { name: /Sentinel-2 L2A/ }).click();
 	await expect(page.getByText('NDVI, year')).toBeVisible();
 	await expect(page.getByText('120 scenes')).toBeVisible();

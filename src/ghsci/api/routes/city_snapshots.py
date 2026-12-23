@@ -15,10 +15,12 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from ghsci.api.city_snapshots import (
     CitySnapshot,
+    CitySnapshotContents,
     SnapshotPlan,
     delete_snapshot,
     list_snapshots,
     plan_snapshot,
+    read_snapshot,
     save_snapshot,
 )
 from ghsci.api.dependencies import DbGateDep, get_control_plane
@@ -85,6 +87,20 @@ async def save_city_snapshot(
     artifacts, plan = await gate.run(_plan, label="city-snapshots:plan")
     # Outside the gate: hashing a large city's files takes seconds.
     return await run_in_threadpool(save_snapshot, artifacts, plan, label=body.label)
+
+
+@router.get(
+    "/{project_id}/city-snapshots/{snapshot_id}", status_code=status.HTTP_200_OK
+)
+async def get_city_snapshot(
+    project_id: UUID, snapshot_id: UUID, request: Request, gate: DbGateDep
+) -> CitySnapshotContents:
+    """What one snapshot holds: each input with the time it describes, its release and
+    the day it was retrieved, and every file with its SHA-256."""
+    artifacts = await gate.run(
+        lambda: _artifacts(request, project_id), label="city-snapshots:get"
+    )
+    return await run_in_threadpool(read_snapshot, artifacts, snapshot_id)
 
 
 @router.delete(

@@ -14,6 +14,7 @@
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
+	import SnapshotContents from './SnapshotContents.svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { formatBytes, formatDate } from '#lib/utils.js';
 
@@ -112,8 +113,8 @@
 	{:else if snapshots.data?.length}
 		<ul class="divide-y">
 			{#each snapshots.data as snapshot (snapshot.id)}
-				<li class="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-					<div class="min-w-0">
+				<li class="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
+					<div class="min-w-0 flex-1">
 						<p class="text-sm font-medium break-words">{snapshot.label}</p>
 						<p class="text-muted-foreground text-xs">
 							{m.snapshots_item({
@@ -122,6 +123,7 @@
 								size: formatBytes(snapshot.size_bytes)
 							})}
 						</p>
+						<SnapshotContents {projectId} snapshotId={snapshot.id} />
 					</div>
 					<Button
 						variant="ghost"

@@ -983,8 +983,11 @@ def _about(
         ("about_osm", replication),
         ("about_timetables", timetables),
         ("about_population", about.population or not_recorded),
-        ("about_grain", f"{grain}. {sensitivity}"),
     ]
+    if about.retrieved:
+        days = "; ".join(f"{d}: {', '.join(t)}" for d, t in about.retrieved.items())
+        items.append(("about_retrieved", days))
+    items.append(("about_grain", f"{grain}. {sensitivity}"))
     if areas is not None:
         items.append(("about_areas", _areas_note(cat, areas, not_recorded)))
     if about.imagery is not None:

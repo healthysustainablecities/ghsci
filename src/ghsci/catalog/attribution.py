@@ -118,13 +118,21 @@ def doi_in(text: str | None) -> str | None:
 
 
 def osm_replication_timestamp(manifest: Any) -> str | None:
+    """:func:`prepared_replication_timestamp` of an OSM run's loader manifest."""
+    return prepared_replication_timestamp(
+        getattr(manifest, "standardized_asset_json", None)
+    )
+
+
+def prepared_replication_timestamp(standardized: dict[str, Any] | None) -> str | None:
     """The OpenStreetMap replication time an OSM run's prepared extract records
     (its PBF header's ``osmosis_replication_timestamp``), or None: an extract
-    whose header has none, or a run prepared before it was kept."""
+    whose header has none."""
     from ghsci.loaders.builtins.osm_assets import PREPARED_OSM_METADATA_KEY
 
-    standardized = getattr(manifest, "standardized_asset_json", None) or {}
-    prepared = (standardized.get("metadata_json") or {}).get(PREPARED_OSM_METADATA_KEY)
+    prepared = ((standardized or {}).get("metadata_json") or {}).get(
+        PREPARED_OSM_METADATA_KEY
+    )
     value = (
         prepared.get("source_replication_timestamp")
         if isinstance(prepared, dict)
@@ -367,6 +375,7 @@ __all__ = [
     "doi_in",
     "generation_runs",
     "osm_replication_timestamp",
+    "prepared_replication_timestamp",
     "project_credits",
     "read_credits",
     "run_of",

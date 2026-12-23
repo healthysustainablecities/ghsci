@@ -108,6 +108,8 @@ export const queryKeys = {
 	areaSummaries: (projectId: string) => ['area-summary', projectId] as const,
 
 	citySnapshots: (projectId: string) => ['city-snapshots', projectId] as const,
+	citySnapshot: (projectId: string, snapshotId: string) =>
+		['city-snapshot', projectId, snapshotId] as const,
 	projectAssets: (projectId: string) => ['project-assets', projectId] as const,
 	// `generation` names the published map whose data the credits are of.
 	projectAttributions: (projectId: string) => ['project-attribution', projectId] as const,

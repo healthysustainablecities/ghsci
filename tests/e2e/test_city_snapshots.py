@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 
 from ghsci._hashing import sha256_file
 from ghsci.api.city_snapshots import SnapshotPlan, _Wanted, save_snapshot
@@ -87,7 +88,16 @@ def _record_timetable(
             "dataset": {"title": "City buses"},
             "ingestion_run_id": str(uuid4()),
             "carried_over": False,
-            "sources": {"feed-1": {"content_sha256": sha256, "source_uri": "x/a.zip"}},
+            "sources": {
+                "feed-1": {
+                    "content_sha256": sha256,
+                    "source_uri": "x/a.zip",
+                    "resolved_at": now.isoformat(),
+                    "metadata": {},
+                }
+            },
+            "parameters": {},
+            "details": {},
             "files": [],
             "standardized_asset": None,
             "stored": {},
@@ -138,6 +148,10 @@ def test_a_snapshot_holds_results_inputs_reports_and_settings(
     files = _assert_whole(_store(tmp_path, pid), saved["id"])
     assert {"results/indicator_results.parquet", "results/region.parquet"} <= set(files)
     assert "reports/en.pdf" in files
+    pdf = _store(tmp_path, pid) / "sha256" / files["reports/en.pdf"]["sha256"]
+    text = " ".join(" ".join(p.extract_text() for p in PdfReader(pdf).pages).split())
+    assert f"Data retrieved {datetime.now(UTC):%Y-%m-%d}: " in text
+    assert "Transit timetable feed-1" in text
     (feed,) = [path for path in files if path.startswith("inputs/gtfs/")]
     assert feed.endswith("-a.zip")
     assert saved["size_bytes"] == sum(
@@ -150,6 +164,32 @@ def test_a_snapshot_holds_results_inputs_reports_and_settings(
         for key in ("indicator_computation", "data_preparation")
     }
     assert client.get(_url(pid)).json() == [saved]
+
+
+def test_a_snapshot_says_what_it_holds_without_the_servers_paths(
+    client: TestClient, pid: str, tmp_path: Path
+) -> None:
+    saved = _save(client, pid)
+    # What the project does next does not change what the snapshot says.
+    assert run_workflow(client, pid, **_REFRESH)["status"] == "succeeded"
+
+    response = client.get(f"{_url(pid)}/{saved['id']}")
+
+    assert response.status_code == 200, response.text
+    held = response.json()
+    assert {key: held[key] for key in saved} == saved
+    assert held["target_year"] == 2024
+    assert held["code_versions"]
+    feed = next(i for i in held["inputs"] if i["role"] == "gtfs")
+    assert feed["title"] == "Transit timetable feed-1"
+    assert feed["retrieved_at"]
+    files = _assert_whole(_store(tmp_path, pid), saved["id"])
+    assert {f["path"]: f["sha256"] for f in held["files"]} == {
+        path: file["sha256"] for path, file in files.items()
+    }
+    assert feed["sha256"] in {f["sha256"] for f in held["files"]}
+    assert str(tmp_path) not in response.text
+    assert client.get(f"{_url(pid)}/{uuid4()}").status_code == 404
 
 
 def test_a_snapshot_outlives_new_data_cleared_downloads_and_a_reset(

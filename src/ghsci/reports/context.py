@@ -11,7 +11,7 @@ or, for the parity harness, from legacy GHSCI's own results.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -20,7 +20,7 @@ from ghsci.catalog.attribution import Credit
 from ghsci.indicators.custom_area_terms import AreasShortfall
 from ghsci.settings.reporting import ReportingConfig
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 _CONFIG = ConfigDict(extra="forbid", frozen=True)
 
@@ -263,6 +263,9 @@ class ReportAbout(BaseModel):
     population: str | None = None
     """The population product and release the grid was built from, and its
     year (``GHS-POP R2023A, 2025``); None when the raster is no product."""
+    retrieved: dict[date, list[str]] = Field(default_factory=dict)
+    """The data by the day it was fetched, earliest first; empty when the results
+    have no record of it."""
     grain_m: float | None = None
     """The grid cell size in metres; None for the population raster's own pixels."""
     imagery: ReportImagery | None = None

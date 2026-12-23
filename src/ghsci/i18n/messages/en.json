@@ -197,6 +197,7 @@
 	"about_timetables_hours": "{feeds}; service measured {start}–{end}, {days}",
 	"about_timetables_none": "None",
 	"about_population": "Population data",
+	"about_retrieved": "Data retrieved",
 	"about_grain": "Analysis grain",
 	"about_grain_cells": "Grid cells of {size}",
 	"about_grain_pixels": "The population raster's own pixels",

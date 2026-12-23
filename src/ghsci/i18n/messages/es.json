@@ -197,6 +197,7 @@
 	"about_timetables_hours": "{feeds}; servicio medido de {start} a {end}, {days}",
 	"about_timetables_none": "Ninguno",
 	"about_population": "Datos de población",
+	"about_retrieved": "Fecha de obtención de los datos",
 	"about_grain": "Unidad espacial de análisis",
 	"about_grain_cells": "Celdas de cuadrícula de {size}",
 	"about_grain_pixels": "Los propios píxeles del ráster de población",

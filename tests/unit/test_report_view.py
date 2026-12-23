@@ -948,3 +948,38 @@ def test_the_heat_run_method_is_what_the_run_recorded(
     assert about.heat_run_method(backend, "gen") == "legacy_open"
     monkeypatch.setattr(about, "run_of", lambda b, r, g: None)
     assert about.heat_run_method(backend, "gen") is None
+
+
+def test_the_about_page_states_when_the_data_was_retrieved() -> None:
+    from ghsci.reports.about import retrieval_days
+
+    def entry(role: str, title: str, day: str) -> dict[str, object]:
+        return {
+            "role": role,
+            "dataset": {"title": title},
+            "completed_at": f"{day}T10:00:00Z",
+            "sources": {"": {"resolved_at": f"{day}T10:00:00Z", "metadata": {}}},
+            "parameters": {},
+            "details": {},
+            "files": [],
+            "standardized_asset": None,
+        }
+
+    days = retrieval_days(
+        {
+            "inputs": [
+                entry("region", "Study region boundary", "2026-10-01"),
+                entry("ndvi_year", "Sentinel-2", "2026-12-17"),
+                entry("landsat_hot_season", "Landsat 8", "2026-12-17"),
+                entry("osm", "OpenStreetMap", "2026-10-06"),
+            ]
+        },
+        {},
+    )
+    label = "Data retrieved"
+    items = {i["label"]: i["body"] for i in _about("en", retrieved=days)["items"]}  # type: ignore[attr-defined]
+    # Not the study area: the project's owner drew it.
+    assert items[label] == (
+        "2026-10-06: OpenStreetMap; 2026-12-17: Sentinel-2, Landsat 8"
+    )
+    assert label not in {i["label"] for i in _about("en")["items"]}  # type: ignore[attr-defined]

@@ -1311,14 +1311,41 @@
 	"snapshots_delete_failed": "No se pudo eliminar la instantánea.",
 	"snapshots_delete_title": "¿Eliminar la instantánea «{label}»?",
 	"snapshots_description": "Conserva estos resultados y los archivos con los que se hicieron, para que ninguna ejecución posterior los cambie.",
+	"snapshots_details": "Con qué se hizo",
+	"snapshots_details_failed": "No se pudieron cargar los detalles.",
+	"snapshots_files": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} archivo conservado",
+				"countPlural=other": "{count} archivos conservados"
+			}
+		}
+	],
 	"snapshots_item": "Resultados del {results} · guardada el {saved} · {size}",
 	"snapshots_label": "Nombre",
 	"snapshots_label_placeholder": "p. ej., La ciudad en 2026",
 	"snapshots_load_failed": "No se pudieron cargar las instantáneas.",
+	"snapshots_made": "Indicadores para {year} · GHSCI {version}",
+	"snapshots_not_kept": "No se conservan: {files}",
+	"snapshots_projection": "{year} (proyección)",
+	"snapshots_retrieved": "obtenido el {date}",
 	"snapshots_save": "Guardar instantánea",
 	"snapshots_save_failed": "No se pudo guardar la instantánea.",
 	"snapshots_saved": "Instantánea «{label}» guardada.",
 	"snapshots_saving": "Guardando…",
+	"snapshots_scenes": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} escena de satélite",
+				"countPlural=other": "{count} escenas de satélite"
+			}
+		}
+	],
+	"snapshots_sha256": "SHA-256 {digest}",
 	"snapshots_title": "Instantáneas guardadas",
 	"source_pin_unavailable_message": "{dataset}: los datos con los que se preparó este proyecto ya no están disponibles. Elige «Check for source updates» en el menú del botón de ejecución para pasar a los actuales; los resultados cambiarán.",
 	"source_pin_unavailable_title": "Ya no está disponible una fuente con la que se preparó este proyecto",
