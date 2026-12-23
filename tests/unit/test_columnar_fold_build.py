@@ -19,7 +19,6 @@ from hypothesis import HealthCheck, event, given, settings
 from hypothesis import strategies as st
 
 from ghsci.loaders.builtins._legacy_network import legacy_network_sha256
-from ghsci.spatial.columnar_fold import FoldUnsupported
 from ghsci.spatial.columnar_network import ColumnarNetworkBuildError
 from ghsci.storage.duckdb.osm_network import OsmPbfNetworkReadError
 from tests._support.fold_oracle import (
@@ -70,18 +69,39 @@ def _outcome_columnar(
 ) -> tuple[Any, ...]:
     try:
         built = columnar_build(pbf, region, work, **options)
-    except FoldUnsupported as caught:
-        return ("fallback", caught.error_code)
     except (ColumnarNetworkBuildError, OsmPbfNetworkReadError) as caught:
         return ("error", caught.error_code)
     return ("ok", legacy_network_sha256(built.nodes, built.edges), built.fold_report)
 
 
+def _under_half(built: Any) -> bool:
+    """Whether a component step kept under half the nodes, which is where networkx lists
+    them in set order and OSMnx's stored directions are an accident of that set."""
+    count = built.stage_counts
+    return any(
+        2 * count[kept].nodes < count[of].nodes
+        for kept, of in (
+            ("guarded_component", "guarded_truncated"),
+            ("final_component", "final_truncated"),
+        )
+    )
+
+
+def _streets(edges: Any) -> list[tuple[Any, ...]]:
+    """The edges without the end they are stored from or their key."""
+    return sorted(
+        (min(e.u, e.v), max(e.u, e.v), round(e.length, 6), e.highway)
+        for e in edges.itertuples()
+    )
+
+
 def _same_build(pbf: Path, region: Any, work: Path, **options: Any) -> tuple[Any, ...]:
     expected = _outcome_osmnx(pbf, region, work / "osmnx", **options)
     mine = _outcome_columnar(pbf, region, work / "columnar", **options)
-    if mine[0] != "fallback":
-        assert mine == expected
+    if mine != expected:
+        assert mine[0] == expected[0] == "ok", (mine, expected)
+        built = columnar_build(pbf, region, work / "columnar", **options)
+        assert _under_half(built), (mine, expected)
     return mine
 
 

@@ -261,8 +261,8 @@ def _make_network_upstream(
     NetworkLoader persists them. Every test goes through this: the loader
     reads canonical tables off the artifact, so there is no graph to inject."""
     from ghsci.loaders.decorator import LoaderSpec
-    from ghsci.spatial.network_io import write_network_parquet
     from ghsci.storage.interfaces.feature import FeatureRow
+    from ghsci.testing.network_graph import write_network_parquet
 
     nodes_path = tmp_path / "nodes.parquet"
     edges_path = tmp_path / "edges.parquet"

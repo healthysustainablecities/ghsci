@@ -17643,10 +17643,6 @@
             "type": "integer",
             "title": "Worker Scratch Limit Bytes"
           },
-          "rollout_mode": {
-            "type": "string",
-            "title": "Rollout Mode"
-          },
           "workers": {
             "items": {
               "$ref": "#/components/schemas/WorkerResourceState"
@@ -17669,7 +17665,6 @@
           "host_memory_reserve_bytes",
           "worker_memory_limit_bytes",
           "worker_scratch_limit_bytes",
-          "rollout_mode",
           "workers"
         ],
         "title": "WorkerCapacityState",

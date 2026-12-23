@@ -223,7 +223,7 @@ def test_reference_region_has_legacys_area() -> None:
 
 @pytest.mark.unit
 def test_reference_osm_covers_its_network_with_whole_streets(tmp_path: Path) -> None:
-    """The network loader's own extraction, on the area it will ask for: the
+    """Whole streets over the area the network loader will ask for: the
     region buffered as ``legacy_v4_16`` buffers it, plus OSMnx's 500 m guard.
 
     Legacy's extract is an ``osmconvert`` clip of the municipality buffered by
@@ -235,8 +235,9 @@ def test_reference_osm_covers_its_network_with_whole_streets(tmp_path: Path) -> 
     from ghsci.indicators.methodology import resolve_methodology
     from ghsci.loaders.builtins.network import _guard_polygon
     from ghsci.loaders.builtins.network_profiles import resolve_profile
-    from ghsci.loaders.builtins.osm_network_extract import extract_network_xml
+    from ghsci.loaders.builtins.osm_network_extract import read_pbf_metadata
     from ghsci.roi._geometry import buffer_polygon
+    from tests._support.osmnx_reference import extract_network_xml
 
     cfg = las_palmas_2025_reference_template()
     region = shapely.union_all(
@@ -253,17 +254,15 @@ def test_reference_osm_covers_its_network_with_whole_streets(tmp_path: Path) -> 
     )
     min_x, min_y, max_x, max_y = _guard_polygon(buffered).bounds
 
-    _, manifest = extract_network_xml(
-        source_pbf=Path(
-            str(resolve_source_locator(cfg.sources.osm.params["source_path"]))
-        ),
+    pbf = Path(str(resolve_source_locator(cfg.sources.osm.params["source_path"])))
+    extract_network_xml(
+        source_pbf=pbf,
         required_bounds=(float(min_x), float(min_y), float(max_x), float(max_y)),
         profile=resolve_profile(cfg.street_network.profile),
         work_dir=tmp_path,
-        # legacy_v4_16 folds the network, which needs the PBF in type-then-id order.
         require_sorted=True,
     )
-    assert manifest.source_replication_timestamp == "2026-07-28T20:21:00Z"
+    assert read_pbf_metadata(pbf).replication_timestamp == "2026-07-28T20:21:00Z"
 
 
 @pytest.mark.unit

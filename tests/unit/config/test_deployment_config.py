@@ -18,8 +18,6 @@ def test_env_vars_override_via_nested_delimiter(
         "SERVER__ENABLE_DOCS": "false",
         "LINEAGE__TRANSPORT": "http",
         "EXECUTOR__WORKER_MEMORY_LIMIT_BYTES": "0",
-        "EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE": "legacy_osmnx_xml",
-        "EXECUTOR__LEGACY_FOLD_ENGINE": "auto",
         "GEOCODING__ENDPOINT": "http://localhost:8080",
         "GEOCODING__USER_AGENT": "my-app/9 (+me@example.org)",
         "GEOCODING__MIN_INTERVAL_S": "0",
@@ -30,8 +28,6 @@ def test_env_vars_override_via_nested_delimiter(
     assert cfg.lineage.transport == "http"
     # 0 is a value (no limit, no wait), not "unset"
     assert cfg.executor.worker_memory_limit_bytes == 0
-    assert cfg.executor.network_backend_rollout_mode == "legacy_osmnx_xml"
-    assert cfg.executor.legacy_fold_engine == "auto"
     assert cfg.geocoding.endpoint == "http://localhost:8080"
     assert cfg.geocoding.user_agent == "my-app/9 (+me@example.org)"
     assert cfg.geocoding.min_interval_s == 0.0

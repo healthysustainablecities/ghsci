@@ -41,7 +41,13 @@ from tests.unit.test_indicator_covariates import (
     _feat,
     _network_sentinel,
 )
-from tests.unit.test_legacy_network_construction import _GOLDEN_CRS, _build_bundled
+from tests.unit.test_legacy_network_construction import (
+    _BUNDLED_PBF,
+    _GOLDEN_CRS,
+    _GOLDEN_REGION,
+    _build,
+    _params,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -274,10 +280,12 @@ def test_the_two_rules_on_a_square_of_las_palmas() -> None:
     the guarded graph, before the fold, the prune and the cut at the region's
     edge), and it takes the consolidated intersections from 176 to 173."""
     with tempfile.TemporaryDirectory() as work:
-        _report, nodes, edges, *_ = _build_bundled(Path(work))
+        built = _build(
+            _BUNDLED_PBF, _GOLDEN_REGION, _params(crs=_GOLDEN_CRS), Path(work)
+        )
     tables = SimpleNamespace(
-        nodes=nodes[["osmid", "x", "y", "street_count"]].reset_index(drop=True),
-        edges=edges,
+        nodes=built.nodes[["osmid", "x", "y", "street_count"]].reset_index(drop=True),
+        edges=built.edges,
         target_crs=_GOLDEN_CRS,
         artifact_sha256=uuid4().hex,
     )

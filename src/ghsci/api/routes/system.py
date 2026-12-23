@@ -96,7 +96,6 @@ class WorkerCapacityState(BaseModel):
     host_memory_reserve_bytes: int
     worker_memory_limit_bytes: int
     worker_scratch_limit_bytes: int
-    rollout_mode: str
     workers: list[WorkerResourceState]
 
 
@@ -172,7 +171,6 @@ def get_worker_capacity(request: Request) -> WorkerCapacityState:
             host_memory_reserve_bytes=0,
             worker_memory_limit_bytes=0,
             worker_scratch_limit_bytes=0,
-            rollout_mode="configured",
             workers=[],
         )
     executor = deployment.executor
@@ -217,7 +215,6 @@ def get_worker_capacity(request: Request) -> WorkerCapacityState:
         host_memory_reserve_bytes=executor.host_memory_reserve_bytes,
         worker_memory_limit_bytes=executor.worker_memory_limit_bytes,
         worker_scratch_limit_bytes=executor.worker_scratch_limit_bytes,
-        rollout_mode=executor.network_backend_rollout_mode,
         workers=snapshots,
     )
 

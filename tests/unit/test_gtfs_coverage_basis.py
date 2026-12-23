@@ -89,7 +89,6 @@ def _resolved(methodology: str, feed: Path, **entry: Any) -> dict[str, Any]:
         population_cache_dir=feed.parent,
         gtfs_cache_dir=None,
         transitland_api_key=None,
-        network_builder_backend=None,
     )
     return dict(args.params_by_role["gtfs"])
 

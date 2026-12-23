@@ -44,7 +44,7 @@ _MODULE = "ghsci.tools.network_deployment_gate"
 @dataclass(frozen=True)
 class GateCheck:
     name: str
-    status: Literal["pass", "warn", "fail"]
+    status: Literal["pass", "fail"]
     observed: Any
     required: Any
     detail: str
@@ -163,20 +163,6 @@ def evaluate_preflight(
             detail="The strictest operator, RAM, and disk limit governs admission.",
         ),
     ]
-    rollout = executor.network_backend_rollout_mode
-    checks.append(
-        GateCheck(
-            name="network_rollout_mode",
-            status="pass" if rollout == "columnar_v1" else "warn",
-            observed={"mode": rollout},
-            required="reviewed operator intent",
-            detail=(
-                "Columnar rollout is explicitly selected."
-                if rollout == "columnar_v1"
-                else "Legacy/configured is safe but does not force columnar."
-            ),
-        )
-    )
     return {
         "schema_version": 1,
         "generated_at": datetime.now(UTC).isoformat(),

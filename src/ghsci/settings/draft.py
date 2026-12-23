@@ -34,6 +34,8 @@ _OBSOLETE_DRAFT_KEYS: frozenset[str] = frozenset({"accessibility"})
 _OBSOLETE_STREET_NETWORK_KEYS: frozenset[str] = frozenset(
     {
         "reader",
+        "builder_backend",
+        "fallback_to_legacy_on_compatibility_error",
         "overpass_date",
         "overpass_max_age_days",
         "edge_filter_overrides",

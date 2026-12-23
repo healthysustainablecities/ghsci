@@ -51,23 +51,20 @@ from ghsci.loaders.builtins.network_profiles import resolve_profile
 from ghsci.loaders.builtins.region import BoundsSpec, RegionLoaderParams
 from ghsci.orchestration import resolve_apply_args
 from ghsci.roi._geometry import buffer_polygon
-from ghsci.spatial.network_io import (
-    network_tables_from_sentinel_attrs,
-    write_network_parquet,
-)
+from ghsci.spatial.network_io import network_tables_from_sentinel_attrs
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import (
     make_osm_source,
     make_population_source,
     make_project_config,
 )
+from ghsci.testing.network_graph import write_network_parquet
 from tests._support.duckdb_backend import duckdb_backend
 from tests.unit.test_network_loader import (
     _make_ctx,
     _make_osm_upstream,
     _make_region_upstream,
     _net_params,
-    _synthetic_columnar_result,
     _synthetic_walking_network,
     patched_loader,  # noqa: F401  (fixture, used by name below)
 )
@@ -82,9 +79,7 @@ TARGET_CRS = "EPSG:32633"
 
 _NETWORK_DEFAULT_DUMP: dict[str, Any] = {
     "apply_osmnx_simplify": True,
-    "builder_backend": "columnar_v1",
     "connection_threshold": None,
-    "fallback_to_legacy_on_compatibility_error": False,
     "feature_type_id": FEATURE_TYPE_ID,
     "profile": "ghsci_pedestrian",
     "region_record_ref": "project_region",
@@ -94,27 +89,12 @@ _NETWORK_DEFAULT_DUMP: dict[str, Any] = {
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    ("overrides", "expected"),
-    [
-        pytest.param({}, _NETWORK_DEFAULT_DUMP, id="default"),
-        pytest.param(
-            {"builder_backend": "legacy_osmnx_xml"},
-            {**_NETWORK_DEFAULT_DUMP, "builder_backend": "legacy_osmnx_xml"},
-            id="osmnx-backend",
-        ),
-    ],
-)
-def test_network_loader_params_dump_is_pinned(
-    overrides: dict[str, Any], expected: dict[str, Any]
-) -> None:
+def test_network_loader_params_dump_is_pinned() -> None:
     """The dump is hashed into the ingestion key and stored as ``parameters_json``
     with no ``exclude_defaults``: a field added with a plain default changes it
     for every project and forces a re-ingest."""
-    params = NetworkLoaderParams(
-        feature_type_id=FEATURE_TYPE_ID, target_crs=TARGET_CRS, **overrides
-    )
-    assert params.model_dump(mode="json") == expected
+    params = NetworkLoaderParams(feature_type_id=FEATURE_TYPE_ID, target_crs=TARGET_CRS)
+    assert params.model_dump(mode="json") == _NETWORK_DEFAULT_DUMP
 
 
 @pytest.mark.unit
@@ -142,63 +122,29 @@ def test_region_loader_params_dump_is_pinned() -> None:
 # ---------------------------------------------------------------------------
 
 _ARTIFACT_MANIFEST_KEYS = [
-    "builder_backend",
-    "builder_versions",
-    "duckdb_version",
-    "fallback_to_legacy_on_compatibility_error",
+    "builder_version",
     "guarded_geometry_sha256",
     "input_pbf_sha256",
-    "network_extractor_version",
     "network_loader_version",
     "options",
     "osmnx_version",
     "profile",
-    "pyrosm_version",
     "region_geometry_sha256",
-    "table_runtime_versions",
+    "runtime_versions",
     "target_crs",
 ]
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    ("overrides", "key", "options"),
-    [
-        pytest.param(
-            {},
-            "a2bc215c8dc2a30837eb8ff4fe8907fef22dddf03c041cbbb783eea833adaf96",
-            {
-                "connection_threshold": None,
-                "retain_all": False,
-                "simplify": True,
-            },
-            id="columnar-default",
-        ),
-        pytest.param(
-            {"builder_backend": "legacy_osmnx_xml"},
-            "150c0556862d89a1f570c527a9924a24f5a6b56a8dfb87d3f022cc3a3e90d19a",
-            {
-                "connection_threshold": None,
-                "retain_all": False,
-                "simplify": True,
-            },
-            id="osmnx-backend",
-        ),
-    ],
-)
-def test_network_artifact_key_is_pinned(
-    overrides: dict[str, Any], key: str, options: dict[str, Any]
-) -> None:
+def test_network_artifact_key_is_pinned() -> None:
     """The cache key of a prepared network. Library versions are patched so the
     pin does not move with a dependency bump; the key still covers the filter
     profile, the loader and builder versions and every option."""
     region = sg.box(12.0, 44.0, 13.0, 45.0)
     guard = sg.box(11.9, 43.9, 13.1, 45.1)  # explicit corners: no trigonometry
-    params = NetworkLoaderParams(
-        feature_type_id=FEATURE_TYPE_ID, target_crs=TARGET_CRS, **overrides
-    )
+    params = NetworkLoaderParams(feature_type_id=FEATURE_TYPE_ID, target_crs=TARGET_CRS)
     with mock.patch(
-        "ghsci.loaders.builtins.network._installed_version",
+        "ghsci.loaders.builtins.network.version",
         lambda distribution: f"pin-{distribution}",
     ):
         actual_key, manifest = _network_artifact_key(
@@ -211,8 +157,14 @@ def test_network_artifact_key_is_pinned(
             osmnx_version="2.1.1",
         )
     assert sorted(manifest) == _ARTIFACT_MANIFEST_KEYS
-    assert manifest["options"] == options
-    assert actual_key == key
+    assert manifest["options"] == {
+        "connection_threshold": None,
+        "retain_all": False,
+        "simplify": True,
+    }
+    assert (
+        actual_key == "a035de3c95e8d459001e248ac083deac88db77075ded17b1758c9a66b7fde0bb"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -223,20 +175,14 @@ _SENTINEL_KEYS_COMMON = [
     "apply_osmnx_simplify",
     "artifact_format",
     "artifact_sha256",
-    "builder_backend",
     "connection_threshold",
     "edges_path",
     "extraction",
-    "fallback_to_legacy_on_compatibility_error",
     "filter_version",
     "input_pbf_sha256",
     "n_edges",
     "n_nodes",
     "network_artifact_scope",
-    "network_builder_backend_requested",
-    "network_builder_backend_used",
-    "network_builder_fallback_error_code",
-    "network_builder_fallback_used",
     "network_builder_version",
     "network_cache_key",
     "network_contract",
@@ -257,10 +203,6 @@ _META_KEYS_COMMON = [
     "input_pbf_sha256",
     "n_edges",
     "n_nodes",
-    "network_builder_backend_requested",
-    "network_builder_backend_used",
-    "network_builder_fallback_error_code",
-    "network_builder_fallback_used",
     "network_builder_version",
     "network_contract",
     "osmnx_version",
@@ -275,44 +217,27 @@ _META_KEYS_COMMON = [
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    ("backend", "identity_hash"),
-    [
-        ("columnar_v1", "semantic_network_sha256"),
-        ("legacy_osmnx_xml", "semantic_graph_sha256"),
-    ],
-)
 def test_sentinel_and_meta_key_sets_are_pinned(
     tmp_path: Path,
     patched_loader: NetworkLoader,  # noqa: F811
-    monkeypatch: pytest.MonkeyPatch,
-    backend: str,
-    identity_hash: str,
 ) -> None:
     """A key stamped unconditionally into ``attributes_json`` or ``meta.json``
     retires and re-inserts the sentinel of every existing project (and breaks the
     scenario references to it), so new keys must be conditional."""
-    if backend == "columnar_v1":
-        result = _synthetic_columnar_result()
-        monkeypatch.setattr(
-            NetworkLoader, "_build_columnar", lambda self, **kwargs: result
-        )
     region_upstream, _ = _make_region_upstream()
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
     osm_upstream.raw_asset.path.touch()
     ctx = _make_ctx(
         work_dir=tmp_path,
-        params_dict=_net_params(
-            feature_type_id=str(uuid4()), builder_backend=backend
-        ).model_dump(),
+        params_dict=_net_params(feature_type_id=str(uuid4())).model_dump(),
     )
     [sentinel] = patched_loader.derive(
         ctx, {"region": region_upstream, "osm": osm_upstream}
     ).features
     attrs = sentinel.attributes_json
     meta = json.loads((Path(attrs["nodes_path"]).parent / "meta.json").read_text())
-    assert sorted(attrs) == sorted([*_SENTINEL_KEYS_COMMON, identity_hash])
-    assert sorted(meta) == sorted([*_META_KEYS_COMMON, identity_hash])
+    assert sorted(attrs) == sorted([*_SENTINEL_KEYS_COMMON, "semantic_network_sha256"])
+    assert sorted(meta) == sorted([*_META_KEYS_COMMON, "semantic_network_sha256"])
     assert attrs["profile_bidirectional"] is True
     # The way-kind column belongs to the legacy fold alone.
     assert "highway" not in pd.read_parquet(attrs["edges_path"]).columns
@@ -324,9 +249,7 @@ def test_sentinel_and_meta_key_sets_are_pinned(
 
 _NETWORK_PARAMS: dict[str, Any] = {
     "apply_osmnx_simplify": True,
-    "builder_backend": "columnar_v1",
     "connection_threshold": None,
-    "fallback_to_legacy_on_compatibility_error": False,
     "profile": "ghsci_pedestrian",
     "region_record_ref": "project_region",
     "retain_all": False,
@@ -368,12 +291,11 @@ _RESOLVED_ROWS: dict[str, dict[str, dict[str, Any]]] = {
         "poi": _POI_PARAMS,
         "open_space": _OPEN_SPACE_PARAMS,
     },
-    # Updated by the step that aligns a rule; no other row may change. The folded
-    # network asks for the OSMnx builder, and only then carries ``legacy_fold``.
+    # Updated by the step that aligns a rule; no other row may change. Only the
+    # folded network carries ``legacy_fold``.
     "legacy_v4_16": {
         "network": {
             **_NETWORK_PARAMS,
-            "builder_backend": "legacy_osmnx_xml",
             "legacy_fold": {"dangle_prune_m": 15.0, "version": "legacy-fold-v1"},
         },
         # The region is measured in the metric CRS (``region_area``), buffer or not.

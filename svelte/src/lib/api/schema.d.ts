@@ -6439,8 +6439,6 @@ export interface components {
             worker_memory_limit_bytes: number;
             /** Worker Scratch Limit Bytes */
             worker_scratch_limit_bytes: number;
-            /** Rollout Mode */
-            rollout_mode: string;
             /** Workers */
             workers: components["schemas"]["WorkerResourceState"][];
         };

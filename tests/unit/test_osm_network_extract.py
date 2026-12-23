@@ -13,9 +13,14 @@ import pytest
 from ghsci.loaders.builtins.network_profiles import NETWORK_PROFILES
 from ghsci.loaders.builtins.osm_network_extract import (
     NetworkExtractionError,
-    extract_network_xml,
+    PbfMetadata,
     read_pbf_metadata,
     validate_pbf_coverage,
+)
+from tests._support.osmnx_reference import (
+    build_reference,
+    extract_network_xml,
+    osmnx_profile_settings,
 )
 
 
@@ -102,15 +107,13 @@ def test_extract_filters_ways_and_keeps_all_references(tmp_path: Path) -> None:
             (11, [2, 3], {"highway": "motorway", "name": "Dropped"}),
         ],
     )
-    xml, manifest = extract_network_xml(
+    xml = extract_network_xml(
         source_pbf=source,
         required_bounds=(0.05, 0.05, 0.35, 0.35),
         profile=NETWORK_PROFILES["ghsci_pedestrian"],
         work_dir=tmp_path / "work",
     )
     assert xml.is_file()
-    assert manifest.selected_ways == 1
-    assert manifest.selected_nodes == 2
 
     import osmnx as ox
 
@@ -143,12 +146,10 @@ def test_incomplete_matching_way_fails_instead_of_dropping(tmp_path: Path) -> No
 def test_xml_and_overpass_parsers_produce_identical_raw_topology(
     tmp_path: Path,
 ) -> None:
-    """The production XML handoff must preserve Overpass/OSMnx topology."""
+    """The reference build's XML handoff must preserve Overpass/OSMnx topology."""
 
     import osmnx as ox
     from osmnx.graph import _create_graph
-
-    from ghsci.loaders.builtins.network import _osmnx_profile_settings
 
     source = tmp_path / "source.osm.pbf"
     _write_pbf(
@@ -165,7 +166,7 @@ def test_xml_and_overpass_parsers_produce_identical_raw_topology(
         ],
     )
     profile = NETWORK_PROFILES["ghsci_pedestrian"]
-    xml, _ = extract_network_xml(
+    xml = extract_network_xml(
         source_pbf=source,
         required_bounds=(0.05, 0.05, 0.2, 0.2),
         profile=profile,
@@ -174,7 +175,7 @@ def test_xml_and_overpass_parsers_produce_identical_raw_topology(
     collector = _OverpassJsonCollector()
     collector.apply_file(str(xml), locations=False)
 
-    with _osmnx_profile_settings(profile):
+    with osmnx_profile_settings(profile):
         xml_graph = ox.graph_from_xml(
             xml, bidirectional=True, simplify=False, retain_all=True
         )
@@ -191,56 +192,10 @@ def test_xml_and_overpass_parsers_produce_identical_raw_topology(
 
 
 @pytest.mark.unit
-def test_network_loader_builds_canonical_osmnx_graph_from_pbf(tmp_path: Path) -> None:
-    import shapely.geometry as sg
-
-    from ghsci.loaders.builtins.network import (
-        NetworkLoader,
-        NetworkLoaderParams,
-        semantic_graph_sha256,
-    )
-
-    source = tmp_path / "source.osm.pbf"
-    _write_pbf(
-        source,
-        nodes=[
-            (1, 0.10, 0.10),
-            (2, 0.11, 0.10),
-            (3, 0.12, 0.10),
-            (4, 0.11, 0.11),
-        ],
-        ways=[
-            (10, [1, 2, 3], {"highway": "residential", "name": "Main"}),
-            (11, [2, 4], {"highway": "footway", "name": "Branch"}),
-        ],
-    )
-    params = NetworkLoaderParams(
-        feature_type_id="00000000-0000-0000-0000-000000000001",
-        target_crs="EPSG:3857",
-    )
-    graph, manifest = NetworkLoader()._build_graph(
-        pbf_path=source,
-        region_polygon=sg.box(0.08, 0.08, 0.14, 0.14),
-        params=params,
-        target_crs="EPSG:3857",
-        work_dir=tmp_path / "network",
-    )
-    assert graph.number_of_nodes() == 4
-    assert graph.number_of_edges() == 6
-    assert all("street_count" in data for _, data in graph.nodes(data=True))
-    assert manifest.selected_ways == 2
-    assert len(semantic_graph_sha256(graph)) == 64
-
-
-@pytest.mark.unit
-def test_columnar_matches_legacy_for_high_latitude_directed_topology(
+def test_columnar_matches_osmnx_for_high_latitude_directed_topology(
     tmp_path: Path,
 ) -> None:
-    """Synthetic Tromsø-like geometry exercises projection and drive direction.
-
-    This is adversarial coverage, not a substitute for the real high-latitude
-    city fixture required by the rollout matrix.
-    """
+    """Synthetic Tromsø-like geometry exercises projection and drive direction."""
     import geopandas as gpd
     import shapely.geometry as sg
 
@@ -249,12 +204,9 @@ def test_columnar_matches_legacy_for_high_latitude_directed_topology(
         NetworkLoaderParams,
         _guard_polygon,
     )
-    from ghsci.loaders.builtins.osm_network_extract import PbfMetadata
     from ghsci.spatial.columnar_network import semantic_network_tables_sha256
-    from ghsci.spatial.network_io import (
-        write_network_parquet,
-        write_network_tables_parquet,
-    )
+    from ghsci.spatial.network_io import write_network_tables_parquet
+    from ghsci.testing.network_graph import write_network_parquet
 
     source = tmp_path / "high-latitude.osm.pbf"
     _write_pbf(
@@ -293,20 +245,19 @@ def test_columnar_matches_legacy_for_high_latitude_directed_topology(
     guard = _guard_polygon(region)
     min_x, min_y, max_x, max_y = guard.bounds
     required_bounds = (float(min_x), float(min_y), float(max_x), float(max_y))
-    legacy, _ = loader._build_graph(  # noqa: SLF001
-        pbf_path=source,
-        region_polygon=region,
-        params=params,
+    legacy, _ = build_reference(
+        source,
+        region,
+        params,
         target_crs="EPSG:32634",
         work_dir=tmp_path / "legacy-work",
-        required_bounds=required_bounds,
         source_metadata=PbfMetadata(bounds=required_bounds, replication_timestamp=None),
     )
-    columnar = loader._build_columnar(  # noqa: SLF001
+    columnar = loader._build_network(  # noqa: SLF001
         pbf_path=source,
         region_polygon=region,
         guarded_polygon=guard,
-        params=params.model_copy(update={"builder_backend": "columnar_v1"}),
+        params=params,
         target_crs="EPSG:32634",
         work_dir=tmp_path / "columnar-work",
     )
@@ -366,8 +317,7 @@ def test_columnar_recomputes_street_count_after_guarded_simplification(
         NetworkLoaderParams,
         _guard_polygon,
     )
-    from ghsci.loaders.builtins.osm_network_extract import PbfMetadata
-    from ghsci.spatial.network_io import write_network_parquet
+    from ghsci.testing.network_graph import write_network_parquet
 
     source = tmp_path / "directed-simplification.osm.pbf"
     _write_pbf(
@@ -393,20 +343,19 @@ def test_columnar_recomputes_street_count_after_guarded_simplification(
     loader = NetworkLoader()
     guard = _guard_polygon(region)
     required_bounds = tuple(float(value) for value in guard.bounds)
-    legacy, _ = loader._build_graph(  # noqa: SLF001
-        pbf_path=source,
-        region_polygon=region,
-        params=params,
+    legacy, _ = build_reference(
+        source,
+        region,
+        params,
         target_crs="EPSG:32632",
         work_dir=tmp_path / "legacy-work",
-        required_bounds=required_bounds,
         source_metadata=PbfMetadata(bounds=required_bounds, replication_timestamp=None),
     )
-    candidate = loader._build_columnar(  # noqa: SLF001
+    candidate = loader._build_network(  # noqa: SLF001
         pbf_path=source,
         region_polygon=region,
         guarded_polygon=guard,
-        params=params.model_copy(update={"builder_backend": "columnar_v1"}),
+        params=params,
         target_crs="EPSG:32632",
         work_dir=tmp_path / "columnar-work",
     )
