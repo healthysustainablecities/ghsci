@@ -21,7 +21,7 @@ vi.mock('#lib/api/queries.js', () => ({
 
 import GeneralSettingsPage from './+page.svelte';
 import { defaultStreetNetwork, projectStore } from '#lib/stores/project.svelte.js';
-import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
+import { defaultProjectDraft, gridFilters } from '#lib/stores/project/defaults.js';
 
 beforeEach(() => {
 	projectStore.id = 'project-1';
@@ -89,18 +89,21 @@ test('Restore default settings puts every option back and keeps what describes t
 	};
 	const screen = await render(GeneralSettingsPage);
 
+	await expect.element(screen.getByText(/to its default, on the Standard grid/)).toBeVisible();
 	await screen.getByRole('button', { name: 'Restore default settings' }).click();
+	const dialog = screen.getByRole('alertdialog');
+	await expect.element(dialog.getByText(/to its default, on the Standard grid/)).toBeVisible();
 	await screen.getByRole('button', { name: 'Restore defaults' }).click();
 	await expect.element(screen.getByRole('alertdialog')).not.toBeInTheDocument();
 
-	await vi.waitFor(() => expect(projectStore.config.methodology).toBe('legacy_v0'));
+	await vi.waitFor(() => expect(projectStore.config.methodology).toBe('legacy_v4_16'));
 	const fresh = defaultProjectDraft();
 	expect(projectStore.config).toMatchObject({
-		aggregation: { method: 'canonical' },
 		street_network: fresh.street_network,
-		sample_points: fresh.sample_points,
+		sample_points: { ...fresh.sample_points, ...gridFilters('legacy_grid') },
 		indicators: fresh.indicators
 	});
+	expect(projectStore.config.aggregation).toEqual({ method: 'legacy_grid' });
 	for (const key of [
 		'population',
 		'open_space',

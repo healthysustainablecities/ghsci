@@ -118,8 +118,8 @@ describe('ProjectStore autosave resilience', () => {
 		expect(put.mock.calls[0][1].body.codename).toBe('it_turin_mobility_2026_prj');
 	});
 
-	it('create() seeds the GHSCI method on the canonical grid — and ONLY create() does', async () => {
-		// New projects record the default method and grid explicitly, so no later
+	it('create() seeds the legacy settings — and ONLY create() does', async () => {
+		// New projects record their method, grid and filters explicitly, so no later
 		// change of default can move them. The seed must live in create() alone:
 		// defaultProjectDraft() is spread into every hydration path, where a seed
 		// would stand in for a stored draft that never chose a grid and be saved
@@ -127,12 +127,22 @@ describe('ProjectStore autosave resilience', () => {
 		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
 
 		await projectStore.create('Fresh Start');
-		expect(projectStore.config.methodology).toBe('legacy_v0');
-		expect(projectStore.config.aggregation).toEqual({ method: 'canonical' });
+		await projectStore.create({ name: 'Turin', countryCode: 'IT', targetYear: 2026 });
+		expect(put).toHaveBeenCalledTimes(2);
+		for (const [, { body }] of put.mock.calls) {
+			expect(body.methodology).toBe('legacy_v4_16');
+			expect(body.aggregation).toEqual({ method: 'legacy_grid' });
+			expect(body.sample_points).toMatchObject({
+				clip_to_grid_cells: true,
+				exclude_open_space: true,
+				origin_pop_threshold: { enabled: true, value: 1, on_missing: 'drop' }
+			});
+		}
 
 		const { defaultProjectDraft } = await import('#lib/stores/project/defaults.js');
 		expect(defaultProjectDraft().aggregation).toBeUndefined();
 		expect(defaultProjectDraft().methodology).toBeUndefined();
+		expect(defaultProjectDraft().sample_points?.clip_to_grid_cells).toBe(false);
 	});
 
 	it('create() starts on WorldPop; a stored draft with no sources does not switch to it', async () => {

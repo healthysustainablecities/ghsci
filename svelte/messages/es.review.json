@@ -651,6 +651,8 @@
 	"network_consolidate": "draft",
 	"network_consolidate_hint": "draft",
 	"network_description": "draft",
+	"network_exclude_open_space": "draft",
+	"network_exclude_open_space_hint": "draft",
 	"network_intersections": "draft",
 	"network_intersections_hint": "draft",
 	"network_min_population": "draft",

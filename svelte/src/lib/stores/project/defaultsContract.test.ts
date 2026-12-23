@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import schema from '../../../../../tests/fixtures/project_config_schema_baseline.json';
 
-import { defaultProjectDraft } from './defaults';
+import { defaultProjectDraft, gridFilters } from './defaults';
 
 /** The frontend seeds a new project's draft with concrete values so the editor
  *  binds to something, which means it carries a SECOND copy of defaults the
@@ -29,4 +29,14 @@ describe('the seeded sample-point defaults match the backend schema', () => {
 			expect(seeded[field]).toEqual(backend[field].default);
 		});
 	}
+
+	it('the Custom grid’s filters are the backend defaults', () => {
+		for (const [field, value] of Object.entries(gridFilters('canonical')))
+			expect(value, field).toEqual(backend[field].default);
+	});
+
+	it('the Standard grid’s filters are backend fields', () => {
+		for (const field of Object.keys(gridFilters('legacy_grid')))
+			expect(backend, field).toHaveProperty(field);
+	});
 });
