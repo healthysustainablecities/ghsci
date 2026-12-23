@@ -8,12 +8,18 @@
 	import { settingsHref } from '#lib/nav/paths.js';
 	import {
 		projectStore,
+		applyGrid,
 		canonicalGrid,
 		DEFAULT_METHODOLOGY,
 		disabledThreshold,
 		type ProjectDraftConfig
 	} from '#lib/stores/project.svelte.js';
-	import { DEFAULT_CANONICAL_GRID, DEFAULT_FISHNET_SIZE_M } from '#lib/stores/project/defaults.js';
+	import {
+		DEFAULT_CANONICAL_GRID,
+		DEFAULT_FISHNET_SIZE_M,
+		gridMethodology,
+		NEW_PROJECT_GRID
+	} from '#lib/stores/project/defaults.js';
 	import {
 		catalogGridsQuery,
 		regionGridEstimateQuery,
@@ -110,16 +116,15 @@
 	// The grid also decides the method (backend: project_config.methodology, one
 	// switch resolved to a frozen MethodologyPolicy; each method's results are kept
 	// apart): legacy GHSCI's grid runs legacy GHSCI 4.16, whose figures need that
-	// grid, and leaving it runs the GHSCI method.
+	// grid, and leaving it runs the GHSCI method. The sample points legacy leaves out go
+	// with it (`applyGrid`).
 	type Version = NonNullable<ProjectDraftConfig['methodology']>;
 	const method = $derived<Version>(projectStore.config.methodology ?? DEFAULT_METHODOLOGY);
-	const gridMethod = (grid: Method): Version =>
-		grid === 'legacy_grid' ? 'legacy_v4_16' : 'legacy_v0';
-	function chooseGrid(grid: Method) {
-		if (!agg) return;
-		agg.method = grid;
-		projectStore.config.methodology = gridMethod(grid);
-	}
+	const chooseGrid = (grid: Method) => applyGrid(projectStore.config, grid);
+	const defaultBadge = (grid: Method) =>
+		grid === NEW_PROJECT_GRID
+			? { badge: m.aggregation_badge_default(), badgeVariant: 'ok' as const }
+			: {};
 	// The choices name no method; only a project whose method is not its grid's (a
 	// draft from before the grid decided it) says which it runs.
 	const METHOD_NOTES: Record<Version, () => string> = {
@@ -127,7 +132,7 @@
 		legacy_v0: m.aggregation_method_legacy_v0
 	};
 	const otherMethod = $derived(
-		agg?.method && method !== gridMethod(agg.method as Method) ? METHOD_NOTES[method]() : null
+		agg?.method && method !== gridMethodology(agg.method) ? METHOD_NOTES[method]() : null
 	);
 
 	// Two choices: Standard (legacy GHSCI's grid) and Custom (the worldwide canonical
@@ -145,13 +150,13 @@
 		{
 			value: 'legacy_grid',
 			label: m.aggregation_standard(),
+			...defaultBadge('legacy_grid'),
 			description: m.aggregation_standard_description()
 		},
 		{
 			value: 'canonical',
 			label: m.aggregation_custom(),
-			badge: m.aggregation_badge_default(),
-			badgeVariant: 'ok',
+			...defaultBadge('canonical'),
 			description: m.aggregation_custom_description()
 		},
 		...(showFishnet

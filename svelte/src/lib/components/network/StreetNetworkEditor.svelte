@@ -139,6 +139,22 @@
 							onCheckedChange={(v) => (sp.clip_to_grid_cells = v)}
 						/>
 					</div>
+
+					<div class="flex items-center justify-between gap-3">
+						<div>
+							<span id="{uid}-open-space" class="text-sm font-medium">
+								{m.network_exclude_open_space()}
+							</span>
+							<p class="text-xs text-muted-foreground">
+								{m.network_exclude_open_space_hint()}
+							</p>
+						</div>
+						<Switch
+							aria-labelledby="{uid}-open-space"
+							checked={sp.exclude_open_space ?? false}
+							onCheckedChange={(v) => (sp.exclude_open_space = v)}
+						/>
+					</div>
 				{/if}
 
 				{#if sp.origin_pop_threshold}

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-	DEFAULT_METHODOLOGY,
-	canonicalGrid,
+	NEW_PROJECT_GRID,
+	applyGrid,
 	defaultProjectDraft,
+	gridMethodology,
 	restoreDefaultSettings
 } from './defaults';
 import { populationIsUpload } from './population';
@@ -44,6 +45,48 @@ describe('populationIsUpload', () => {
 	});
 });
 
+const LEGACY_FILTERS = {
+	clip_to_grid_cells: true,
+	exclude_open_space: true,
+	origin_pop_threshold: { enabled: true, value: 1, on_missing: 'drop' }
+};
+const NO_FILTERS = {
+	clip_to_grid_cells: false,
+	exclude_open_space: false,
+	origin_pop_threshold: { enabled: false, value: null, on_missing: 'keep' }
+};
+
+describe('applyGrid', () => {
+	it('Standard brings every legacy setting, and Custom takes them back', () => {
+		const cfg = defaultProjectDraft();
+		cfg.sample_points!.interval_m = 20;
+		applyGrid(cfg, 'legacy_grid');
+		expect(cfg.aggregation).toEqual({ method: 'legacy_grid' });
+		expect(cfg.methodology).toBe('legacy_v4_16');
+		expect(cfg.sample_points).toMatchObject({ ...LEGACY_FILTERS, interval_m: 20 });
+
+		applyGrid(cfg, 'canonical');
+		expect(cfg.aggregation).toEqual({ method: 'canonical' });
+		expect(cfg.methodology).toBe('legacy_v0');
+		expect(cfg.sample_points).toMatchObject({ ...NO_FILTERS, interval_m: 20 });
+	});
+
+	it('gives a draft with no sample points section one', () => {
+		const cfg = defaultProjectDraft();
+		delete cfg.sample_points;
+		applyGrid(cfg, 'legacy_grid');
+		expect(cfg.sample_points).toMatchObject(LEGACY_FILTERS);
+	});
+
+	it('shares no object between projects', () => {
+		const [one, other] = [defaultProjectDraft(), defaultProjectDraft()];
+		applyGrid(one, 'legacy_grid');
+		applyGrid(other, 'legacy_grid');
+		one.sample_points!.origin_pop_threshold!.value = 5;
+		expect(other.sample_points!.origin_pop_threshold!.value).toBe(1);
+	});
+});
+
 describe('restoreDefaultSettings and the population raster', () => {
 	it('keeps the grid and method of a project whose population is an upload', () => {
 		const cfg = customised(src(null, { source_path: '/data/pop.tif' }));
@@ -63,7 +106,40 @@ describe('restoreDefaultSettings and the population raster', () => {
 	it('moves a fetched-preset project to the defaults', () => {
 		const cfg = customised(src('ghsl', { fetch: { provider: 'ghsl' } }));
 		restoreDefaultSettings(cfg);
-		expect(cfg.aggregation).toEqual(canonicalGrid());
-		expect(cfg.methodology).toBe(DEFAULT_METHODOLOGY);
+		expect(cfg.aggregation).toEqual({ method: NEW_PROJECT_GRID });
+		expect(cfg.methodology).toBe(gridMethodology(NEW_PROJECT_GRID));
+	});
+
+	it('gives an upload project the filters of the grid it keeps', () => {
+		const cfg = defaultProjectDraft();
+		cfg.sources.population = src(null, { source_path: '/data/pop.tif' });
+		applyGrid(cfg, 'canonical');
+		cfg.sample_points!.clip_to_grid_cells = true;
+		restoreDefaultSettings(cfg);
+		expect(cfg.aggregation).toEqual({ method: 'canonical' });
+		expect(cfg.sample_points).toMatchObject(NO_FILTERS);
+	});
+
+	it('keeps an upload project’s method where it is not its grid’s', () => {
+		const cfg = defaultProjectDraft();
+		cfg.sources.population = src(null, { source_path: '/data/pop.tif' });
+		cfg.aggregation = { method: 'legacy_grid' };
+		cfg.methodology = 'legacy_v0';
+		restoreDefaultSettings(cfg);
+		expect(cfg.aggregation).toEqual({ method: 'legacy_grid' });
+		expect(cfg.methodology).toBe('legacy_v0');
+		expect(cfg.sample_points).toMatchObject(LEGACY_FILTERS);
+	});
+
+	// The backend refuses a key of another grid, and the settings page that removes
+	// them may never be opened.
+	it.each([
+		{ method: 'canonical', active_grid_name: 'g1_mollweide_100m' },
+		{ method: 'metric_regular', grid_size_m: 250 }
+	] as const)('leaves no key of the $method grid behind', (aggregation) => {
+		const cfg = defaultProjectDraft();
+		cfg.aggregation = { ...aggregation };
+		restoreDefaultSettings(cfg);
+		expect(cfg.aggregation).toEqual({ method: NEW_PROJECT_GRID });
 	});
 });

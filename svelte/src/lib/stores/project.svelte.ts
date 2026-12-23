@@ -4,9 +4,9 @@ import { baseLocale, getLocale } from '#lib/paraglide/runtime.js';
 import { untrack } from 'svelte';
 
 import {
-	canonicalGrid,
-	DEFAULT_METHODOLOGY,
+	applyGrid,
 	defaultProjectDraft,
+	NEW_PROJECT_GRID,
 	newProjectPopulation,
 	normalizeCreateInput,
 	projectCodenameFrom,
@@ -39,6 +39,7 @@ export type {
 } from './project/types';
 export { OSM_METADATA } from './project/types';
 export {
+	applyGrid,
 	canonicalGrid,
 	DEFAULT_INTERSECTION_TOLERANCE_M,
 	DEFAULT_METHODOLOGY,
@@ -240,24 +241,19 @@ export class ProjectStore {
 	 *  project list must invalidate the `['projects']` query on success. */
 	async create(input: string | ProjectCreateInput): Promise<ProjectOpenResult> {
 		const id = crypto.randomUUID();
-		// New projects record their method and lattice explicitly: the GHSCI
-		// method on the canonical grid (the backend defaults, ADR 0021), so no later
-		// change of default can move them. HERE and only here, the one brand-new-project path:
+		// New projects record their grid, method and sample-point filters explicitly
+		// (`applyGrid` below), so no later change of default can move them. HERE and only here, the one brand-new-project path:
 		// `defaultProjectDraft()` is spread under every hydration, where a seed
 		// would stand in for a stored draft that never chose a grid and get saved
 		// back as if it had. Such drafts resolve to the backend default; the ones
 		// saved under earlier defaults were pinned to those by storage migrations
 		// global/0002, 0003 and 0004 (Postgres 0017, 0018 and 0025).
-		const methodology = DEFAULT_METHODOLOGY;
-		const aggregation = canonicalGrid();
 		const sources = { ...defaultProjectDraft().sources, population: newProjectPopulation() };
 		let draft: ProjectDraftConfig;
 		if (typeof input === 'string') {
 			const name = input.trim();
 			draft = {
 				...defaultProjectDraft(),
-				methodology,
-				aggregation,
 				sources,
 				name,
 				codename: slugify(name)
@@ -275,8 +271,6 @@ export class ProjectStore {
 			const countryCode = normalized.countryCode;
 			draft = {
 				...defaultProjectDraft(),
-				methodology,
-				aggregation,
 				sources,
 				name: normalized.name,
 				codename: projectCodenameFrom(normalized),
@@ -286,6 +280,7 @@ export class ProjectStore {
 				region: normalized.region ?? { kind: 'place', country_code: countryCode }
 			};
 		}
+		applyGrid(draft, NEW_PROJECT_GRID);
 		// The report starts in its creator's language: every app language is a
 		// report language, and English, the backend's default, needs no key.
 		const language = getLocale();

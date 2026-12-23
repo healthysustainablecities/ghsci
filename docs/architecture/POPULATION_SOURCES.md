@@ -82,7 +82,7 @@ is how they are read, allocated and used. This is the contract, and what each pr
 | `sp_local_nh_avg_pop_density`, then `local_nh_population_density` | per network node, the mean density of the distinct grid cells holding the nodes reachable within 1,000 m of network distance (legacy GHSCI); a sample point takes the proximity-weighted mean of its edge's two end nodes | A cell with no population value leaves the population mean but keeps its junctions in intersection density; a node that reaches no cell with a value is unknown, not 0. The definition depends on the grain: the union of reached cells grows with the cell size. |
 | `pop_*` (region) | the population-weighted mean of the grid values, each cell weighted by its population times its share inside the region, over the cells that have a value | The walkability family (`pop_walkability`, `pop_daily_living`, `pop_nh_*`) has a value only in cells with a street sample point (97.2% of Las Palmas' residents at 100 m). The `pop_pct_access_*` grids are the same: a cell's access score is the mean of its sample points' scores, so a cell without one has no value. |
 | `mean_*` (region) | the plain mean of the same grid values over the cells that have a value, each cell counted once, whatever its people | Legacy GHSCI's `local_*` city columns. A city of mostly empty squares has a lower plain mean of a population density than its people experience; the `pop_*` figure is the one that answers "where people live". |
-| `sample_points.origin_pop_threshold` | off by default | When on, it gates origins on the whole cell's population, so it means "people per cell" at the chosen grain. |
+| `sample_points.origin_pop_threshold` | off by default; on at 1 person in projects created on Standard | When on, it gates origins on the whole cell's population, so it means "people per cell" at the chosen grain. |
 
 ## The products (checked 2026-10-07)
 
@@ -99,7 +99,7 @@ The canonical grid defaults to the 100 m level, the finest of the ladder; every 
 100 m step up to 1000 m is an exact aggregation of it, and a boundary cell at any level brings the people
 its 100 m pixels put inside the region.
 
-## Legacy GHSCI's grid (opt-in, for parity): `legacy_grid`
+## Legacy GHSCI's grid: `legacy_grid`
 
 Legacy GHSCI (main, since v4.15) does not read the product on its own grid. It clips the
 raster to the buffered region's bounds (whole source pixels, `gdal.Translate(projWin=…)`),
@@ -112,9 +112,10 @@ which can also be spelled out by hand.
 On legacy's Las Palmas 2025 example it gives legacy's lattice and the same integer on
 every cell (raw values agree to 6e-9 across GDAL builds).
 
-It was the default from 2026-10-08 to 2026-11-08, so that results continued the legacy
+It was the default from 2026-10-08 to 2026-11-08, and projects created in the app start on
+it again since 2026-12-23, so that results continued the legacy
 series (`METHODOLOGY_DECISIONS.md`, "The default method is legacy GHSCI 4.16"); the
-canonical grid, the default again ([ADR 0021](../adr/0021-one-cell-transfer-rule.md)), is
+canonical grid, the backend default since ([ADR 0021](../adr/0021-one-cell-transfer-rule.md)), is
 the more exact choice. GDAL's `sum` conserves the total
 but weights source pixels by approximate coverage, so a cell differs from exact area
 weighting by up to about a quarter of its population (20% of the Las Palmas cells round to

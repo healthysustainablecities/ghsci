@@ -9,6 +9,7 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { projectStore, restoreDefaultSettings } from '#lib/stores/project.svelte.js';
+	import { NEW_PROJECT_GRID } from '#lib/stores/project/defaults.js';
 	import * as m from '#lib/paraglide/messages.js';
 
 	const enumsQuery = catalogEnumsQuery();
@@ -38,6 +39,8 @@
 		}
 	});
 
+	const grid =
+		NEW_PROJECT_GRID === 'legacy_grid' ? m.aggregation_standard() : m.aggregation_custom();
 	let restoreOpen = $state(false);
 	function restoreDefaults() {
 		restoreDefaultSettings(projectStore.config);
@@ -135,7 +138,7 @@
 		<div class="bg-card text-card-foreground space-y-3 rounded-xl border p-6 shadow-sm">
 			<p class="text-sm font-semibold tracking-wide">{m.general_defaults_title()}</p>
 			<p class="text-muted-foreground text-sm">
-				{m.general_defaults_description()}
+				{m.general_defaults_description({ grid })}
 			</p>
 			<Button variant="outline" size="sm" onclick={() => (restoreOpen = true)}>
 				{m.general_defaults_button()}
@@ -147,7 +150,7 @@
 <ConfirmDialog
 	bind:open={restoreOpen}
 	title={m.general_defaults_confirm_title()}
-	description={m.general_defaults_confirm_description()}
+	description={m.general_defaults_confirm_description({ grid })}
 	confirmLabel={m.general_defaults_confirm()}
 	onconfirm={restoreDefaults}
 />

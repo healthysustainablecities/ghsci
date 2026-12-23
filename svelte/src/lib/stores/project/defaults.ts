@@ -152,6 +152,42 @@ export function defaultSamplePoints(): NonNullable<ProjectDraftConfig['sample_po
 	};
 }
 
+type GridMethod = NonNullable<AggregationCfg['method']>;
+
+/** The grid a NEW project starts on: Standard, legacy GHSCI's, so that it continues
+ *  the published figures. Change this line to move the default ('canonical' is
+ *  Custom). Existing projects store their own grid, method and filters, so they stay. */
+export const NEW_PROJECT_GRID: 'legacy_grid' | 'canonical' = 'legacy_grid';
+
+/** The method a grid runs: legacy GHSCI's figures need its own grid. */
+export const gridMethodology = (grid: GridMethod): 'legacy_v4_16' | 'legacy_v0' =>
+	grid === 'legacy_grid' ? 'legacy_v4_16' : 'legacy_v0';
+
+/** The sample points a grid's method leaves out: legacy GHSCI drops those outside its
+ *  cells, in open space and where nobody lives. Any other grid keeps them all. */
+export function gridFilters(grid: GridMethod) {
+	const legacy = grid === 'legacy_grid';
+	return {
+		clip_to_grid_cells: legacy,
+		exclude_open_space: legacy,
+		origin_pop_threshold: legacy
+			? { enabled: true, value: 1, on_missing: 'drop' as const }
+			: disabledThreshold()
+	};
+}
+
+function applyGridFilters(cfg: ProjectDraftConfig, grid: GridMethod): void {
+	cfg.sample_points = { ...(cfg.sample_points ?? defaultSamplePoints()), ...gridFilters(grid) };
+}
+
+/** Put a project on `grid`, with everything that goes with it. The section is replaced:
+ *  the backend refuses a key of another grid. */
+export function applyGrid(cfg: ProjectDraftConfig, grid: GridMethod): void {
+	cfg.aggregation = { method: grid };
+	cfg.methodology = gridMethodology(grid);
+	applyGridFilters(cfg, grid);
+}
+
 /** Backend-matching defaults for the accessibility-pipeline sections, so a new
  *  project's draft serialises them explicitly (= prior dict-default behaviour). */
 function defaultAccessPipeline(): Pick<ProjectDraftConfig, 'sample_points' | 'indicators' | 'poi'> {
@@ -183,20 +219,20 @@ export function defaultProjectDraft(): ProjectDraftConfig {
 	};
 }
 
-/** Every analysis option back to its default, on every settings page: the GHSCI
- *  method on the canonical grid (ADR 0021). What describes the study stays: name,
+/** Every analysis option back to its default, on every settings page, on the grid a new
+ *  project starts on (`NEW_PROJECT_GRID`). What describes the study stays: name,
  *  description, year, country, study area (its buffer goes back to the default),
  *  map projection, data sources and destination files. A project whose population
- *  raster is an upload keeps its grid and method too: the canonical grid only
- *  accepts GHS-POP-like rasters, so an upload would fail on the next run. */
+ *  raster is an upload keeps its grid and method too, with that grid's filters: the
+ *  canonical grid only accepts GHS-POP-like rasters, so an upload could fail on the
+ *  next run. */
 export function restoreDefaultSettings(cfg: ProjectDraftConfig): void {
 	const fresh = defaultProjectDraft();
-	if (!populationIsUpload(cfg.sources.population)) {
-		cfg.methodology = DEFAULT_METHODOLOGY;
-		cfg.aggregation = canonicalGrid();
-	}
 	cfg.street_network = fresh.street_network;
 	cfg.sample_points = fresh.sample_points;
+	if (populationIsUpload(cfg.sources.population))
+		applyGridFilters(cfg, (cfg.aggregation ?? canonicalGrid()).method ?? 'canonical');
+	else applyGrid(cfg, NEW_PROJECT_GRID);
 	cfg.indicators = fresh.indicators;
 	// Defaults that live in the backend: an absent key is the default.
 	delete cfg.region.buffer_m;

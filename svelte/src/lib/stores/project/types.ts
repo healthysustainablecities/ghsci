@@ -135,6 +135,7 @@ interface SamplePointsCfg {
 	interval_m: number;
 	clip_to_grid_cells: boolean;
 	dedup_coincident?: boolean;
+	exclude_open_space?: boolean;
 	origin_pop_threshold?: ThresholdCfg;
 }
 

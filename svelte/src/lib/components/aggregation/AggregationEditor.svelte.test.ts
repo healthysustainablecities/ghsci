@@ -38,6 +38,7 @@ vi.mock('#lib/api/client.js', () => ({
 import Harness from '#lib/test/EditorQueryHarness.svelte';
 import AggregationEditor from './AggregationEditor.svelte';
 import { projectStore } from '#lib/stores/project.svelte.js';
+import { gridFilters, NEW_PROJECT_GRID } from '#lib/stores/project/defaults.js';
 
 beforeEach(() => {
 	localStorage.clear();
@@ -49,8 +50,11 @@ beforeEach(() => {
 	projectStore.config.methodology = undefined;
 });
 
-const STANDARD = 'Standard';
-const CUSTOM = 'Custom Default';
+// The grid a new project starts on wears the badge.
+const named = (grid: typeof NEW_PROJECT_GRID, label: string) =>
+	grid === NEW_PROJECT_GRID ? `${label} Default` : label;
+const STANDARD = named('legacy_grid', 'Standard');
+const CUSTOM = named('canonical', 'Custom');
 const FISHNET = 'Earlier custom grid';
 const PIXELS = 'Raster pixels Legacy';
 
@@ -58,7 +62,7 @@ async function mount() {
 	return await render(Harness, { editor: AggregationEditor, client: new QueryClient() });
 }
 
-test('seeds the backend default: Custom, the canonical 100 m grid', async () => {
+test('a stored project with no grid shows the backend default: Custom, the canonical 100 m grid', async () => {
 	const screen = await mount();
 	await expect.element(screen.getByRole('radio', { exact: true, name: CUSTOM })).toBeChecked();
 	await vi.waitFor(() =>
@@ -80,7 +84,7 @@ test('a new project is offered two choices, whatever its method', async () => {
 		.elements()
 		.map((radio) => radio.getAttribute('aria-labelledby'))
 		.map((id) => document.getElementById(id ?? '')?.textContent?.trim());
-	expect(names).toEqual(['Standard', 'Custom Default']);
+	expect(names).toEqual([STANDARD, CUSTOM]);
 });
 
 test('a draft pinned to the earlier custom grid keeps it, with its free cell size', async () => {
@@ -203,11 +207,13 @@ test('each choice says what it is in plain words', async () => {
 	await expect
 		.element(screen.getByRole('radio', { exact: true, name: STANDARD }))
 		.toHaveAccessibleDescription(
-			"100 m cells in your project's map projection. Matches published GHSCI results."
+			'100 m cells and the method of legacy GHSCI. Closest to its published results.'
 		);
 	await expect
 		.element(screen.getByRole('radio', { exact: true, name: CUSTOM }))
-		.toHaveAccessibleDescription('100 m to 1 km cells on one worldwide grid (World Mollweide).');
+		.toHaveAccessibleDescription(
+			'100 m to 1 km cells on one worldwide grid. Areas that cover the city add up to it.'
+		);
 
 	const text = screen.container.textContent ?? '';
 	for (const jargon of ['lattice', 'CRS', 'byte-parity', 'mass-conserving', 'fishnet']) {
@@ -341,9 +347,11 @@ test('the grid carries the method: Standard ⇄ legacy GHSCI 4.16, Custom ⇄ th
 	const screen = await mount();
 	await screen.getByRole('radio', { exact: true, name: STANDARD }).click();
 	await vi.waitFor(() => expect(projectStore.config.methodology).toBe('legacy_v4_16'));
+	expect(projectStore.config.sample_points).toMatchObject(gridFilters('legacy_grid'));
 
 	await screen.getByRole('radio', { exact: true, name: CUSTOM }).click();
 	await vi.waitFor(() => expect(projectStore.config.methodology).toBe('legacy_v0'));
+	expect(projectStore.config.sample_points).toMatchObject(gridFilters('canonical'));
 });
 
 test('offers exactly legacy_v0 and legacy_v4_16', async () => {
@@ -385,10 +393,12 @@ test('a draft that never chose a method is not given one by opening the page', a
 	// Legacy GHSCI's grid and no method: the backend runs it under its default, the
 	// GHSCI method (ADR 0021), not the grid's own. The page says so.
 	projectStore.config.aggregation = { method: 'legacy_grid' };
+	const filters = $state.snapshot(projectStore.config.sample_points);
 	const screen = await mount();
 	await expect
 		.element(screen.getByText('This project uses the GHSCI method on this grid.'))
 		.toBeVisible();
 	expect(projectStore.config.aggregation).toEqual({ method: 'legacy_grid' });
 	expect(projectStore.config.methodology).toBeUndefined();
+	expect(projectStore.config.sample_points).toEqual(filters);
 });
