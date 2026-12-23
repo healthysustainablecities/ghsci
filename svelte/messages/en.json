@@ -1460,14 +1460,41 @@
 	"snapshots_delete_failed": "Could not delete the snapshot.",
 	"snapshots_delete_title": "Delete snapshot “{label}”?",
 	"snapshots_description": "Keep these results and the files behind them, so later runs cannot change them.",
+	"snapshots_details": "What it was made from",
+	"snapshots_details_failed": "Could not load the details.",
+	"snapshots_files": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} file kept",
+				"countPlural=other": "{count} files kept"
+			}
+		}
+	],
 	"snapshots_item": "Results of {results} · saved {saved} · {size}",
 	"snapshots_label": "Name",
 	"snapshots_label_placeholder": "e.g. City in 2026",
 	"snapshots_load_failed": "Could not load the snapshots.",
+	"snapshots_made": "Indicators for {year} · GHSCI {version}",
+	"snapshots_not_kept": "Not kept: {files}",
+	"snapshots_projection": "{year} (projection)",
+	"snapshots_retrieved": "retrieved {date}",
 	"snapshots_save": "Save snapshot",
 	"snapshots_save_failed": "Could not save the snapshot.",
 	"snapshots_saved": "Snapshot “{label}” saved.",
 	"snapshots_saving": "Saving…",
+	"snapshots_scenes": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} satellite scene",
+				"countPlural=other": "{count} satellite scenes"
+			}
+		}
+	],
+	"snapshots_sha256": "SHA-256 {digest}",
 	"snapshots_title": "Saved snapshots",
 	"source_pin_unavailable_message": "The {dataset} this project was prepared from is no longer available. Choose Check for source updates in the run button's menu to move to the current one; results will change.",
 	"source_pin_unavailable_title": "A source this project was prepared from is gone",

@@ -5,18 +5,24 @@ nothing computed again: the methodology and the software each result set was
 stamped with (``IndicatorWorker.run_indicator``), the OpenStreetMap replication
 time the OSM run's prepared extract keeps, the hours and days the GTFS run
 measured, the population dataset that run was certified as, the project's grid
-and its methodology's transit coverage gate, and the data credits
+and its methodology's transit coverage gate, the days the data was retrieved
+(``catalog.vintages``), and the data credits
 (``catalog.attribution``, the registry the downloads and the map read too).
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from ghsci.catalog.attribution import osm_replication_timestamp, read_credits, run_of
-from ghsci.catalog.resolution import resolve_source_selection
+from ghsci.catalog.resolution import (
+    resolve_project_sources_json,
+    resolve_source_selection,
+)
+from ghsci.catalog.vintages import SHAPE_ROLES, input_vintages
 from ghsci.imagery import lcz
 from ghsci.indicators.methodology import recorded_methodology
 from ghsci.loaders.builtins._layer_roles import LANDSAT_HOT_SEASON, S2_HOT_SEASON
@@ -38,10 +44,11 @@ def about_figures(
     *,
     data_generation: str,
     result_sets: Iterable[Any],
+    inputs: dict[str, Any] | None = None,
 ) -> ReportAbout:
     """The page for the results in ``result_sets``, computed on the data the
     data-preparation phase ``data_generation`` prepared (each source's run is
-    ``run_of`` it)."""
+    ``run_of`` it). ``inputs`` is that phase's record (``workflow.provenance``)."""
     sets = list(result_sets)
     sources: dict[str, Any] = {}
     for row in project_backend.source_catalog.list():
@@ -66,12 +73,30 @@ def about_figures(
         osm_replication=_replication(project_backend, run("osm")),
         timetables=_timetables(run("gtfs")) if project.sources.gtfs else None,
         population=_population(run("population"), project),
+        retrieved=retrieval_days(
+            inputs, json.loads(resolve_project_sources_json(project))
+        )
+        if inputs
+        else {},
         grain_m=_grain_m(project),
         imagery=_imagery(project_backend, data_generation),
         credits=read_credits(
             project_backend, data_generation=data_generation, project=project
         ),
     )
+
+
+def retrieval_days(
+    inputs: dict[str, Any], settings: dict[str, Any]
+) -> dict[date, list[str]]:
+    """The data in the record ``inputs`` by the day it was fetched, earliest first."""
+    days: dict[date, list[str]] = {}
+    for vintage in input_vintages(inputs, settings):
+        if vintage.retrieved_at and vintage.role not in SHAPE_ROLES:
+            named = days.setdefault(vintage.retrieved_at.astimezone(UTC).date(), [])
+            if vintage.title not in named:
+                named.append(vintage.title)
+    return dict(sorted(days.items()))
 
 
 def _run_details(project_backend: Any, data_generation: str) -> dict[str, Any]:
@@ -232,4 +257,4 @@ def _grain_m(project: ProjectConfig) -> float | None:
     return aggregation.resample_m
 
 
-__all__ = ["about_figures"]
+__all__ = ["about_figures", "retrieval_days"]

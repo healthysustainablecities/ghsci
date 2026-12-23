@@ -47,7 +47,9 @@ the results and the input files must still be there.
   130 MB, Amsterdam 168 MB, New York 461 MB. Saving takes 1 to 4 s.
 - A snapshot is as durable as its backup: the grid file copy takes the folder too
   (`docs/DEPLOY.md`), and the restore drill checks it.
-- The files hold local paths, inside the records. The API lists a snapshot's name, dates
-  and size only; whatever shows or exports more must leave the paths out.
+- The files hold local paths, inside the records. The API gives only what it picks from
+  them: a snapshot's name, dates and size, its files by their path in the snapshot, and
+  its inputs with the time each describes, its release and the day it was retrieved
+  (`catalog/vintages.py`). Whatever shows or exports more must leave the paths out.
 - `CITY_SNAPSHOT_VERSION` names the shape. Fields may be added; a changed meaning raises
   it, and old snapshots must stay readable.

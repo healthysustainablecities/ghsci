@@ -2694,7 +2694,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get City Snapshot
+         * @description What one snapshot holds: each input with the time it describes, its release and
+         *     the day it was retrieved, and every file with its SHA-256.
+         */
+        get: operations["get_city_snapshot"];
         put?: never;
         post?: never;
         /**
@@ -3651,6 +3656,38 @@ export interface components {
             /** Size Bytes */
             size_bytes: number;
         };
+        /**
+         * CitySnapshotContents
+         * @description A saved snapshot, and what its results were made from.
+         */
+        CitySnapshotContents: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Saved At
+             * Format: date-time
+             */
+            saved_at: string;
+            /**
+             * Results At
+             * Format: date-time
+             */
+            results_at: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Target Year */
+            target_year: number;
+            /** Code Versions */
+            code_versions: string[];
+            /** Inputs */
+            inputs: components["schemas"]["InputVintage"][];
+            /** Files */
+            files: components["schemas"]["SnapshotFile"][];
+            /** Not Kept */
+            not_kept: string[];
+        };
         /** CitySummaryResponse */
         CitySummaryResponse: {
             /** Computed At */
@@ -4598,6 +4635,54 @@ export interface components {
             };
             /** Next Page Token */
             next_page_token?: string | null;
+        };
+        /**
+         * InputVintage
+         * @description One input of a run, and its dates.
+         */
+        InputVintage: {
+            /** Role */
+            role: string;
+            /** Title */
+            title: string;
+            /**
+             * Describes
+             * @description The time the data is about, in ISO 8601: a year, a day, or the first and
+             *     the last of several (``2026-05-01/2026-08-31``). None when the source does not say.
+             */
+            describes?: string | null;
+            /**
+             * Projection
+             * @description The publisher projected that year; nobody measured it.
+             * @default false
+             */
+            projection: boolean;
+            /**
+             * Release
+             * @description The publisher's name for this edition of the data.
+             */
+            release?: string | null;
+            /**
+             * Retrieved At
+             * @description When this copy was fetched, or was first read when it was uploaded.
+             */
+            retrieved_at?: string | null;
+            /**
+             * Url
+             * @description Where it was fetched from. Not given for a timetable, whose link may be
+             *     private.
+             */
+            url?: string | null;
+            /**
+             * Sha256
+             * @description The SHA-256 of the file as fetched. None for what is read scene by scene.
+             */
+            sha256?: string | null;
+            /**
+             * Scene Ids
+             * @default []
+             */
+            scene_ids: string[];
         };
         /** InstantiateBody */
         InstantiateBody: {
@@ -5860,6 +5945,18 @@ export interface components {
              * @enum {string}
              */
             reason: "no_polygon" | "outside_region";
+        };
+        /**
+         * SnapshotFile
+         * @description One file of a snapshot.
+         */
+        SnapshotFile: {
+            /** Path */
+            path: string;
+            /** Sha256 */
+            sha256: string;
+            /** Size Bytes */
+            size_bytes: number;
         };
         /**
          * SnapshotSummary
@@ -10586,6 +10683,36 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    get_city_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CitySnapshotContents"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Problem"];
         };

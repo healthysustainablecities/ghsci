@@ -407,6 +407,7 @@ the results and the data already keep, nothing computed again:
 | OpenStreetMap replication time | the OSM run's prepared extract (`prepared_osm.source_replication_timestamp`, the PBF header's `osmosis_replication_timestamp`); "not recorded" when the extract's header has none |
 | Public transport timetables | each feed's name, then the hours and days the GTFS run measured (`time_window`, `service_days`) |
 | Population data | the dataset the population run was certified as, with the year of the epoch a fetch read |
+| Data retrieved | the day each input was fetched, from the record of the data preparation the results were computed from (`catalog/vintages.py`, `workflow/provenance.py`); the study area and custom areas are left out. Only with such a record |
 | Analysis grain | the grid's cell size (`aggregation`), with its stated sensitivity: walkability fell 55% in Monaco from 100 m to 250 m cells (METHODOLOGY_DECISIONS.md, decision 2), so cities compare only at one cell size |
 | Green space and urban heat inputs | what those runs recorded in `details_json`: the year and Sentinel-2 scene count, the hot season and both scene counts, the zone map's version, WorldPop's release and year, and GRDI's version. Only with such a run |
 | Data credits and licences | the attribution registry (below) |

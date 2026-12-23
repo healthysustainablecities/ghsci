@@ -266,6 +266,19 @@
           "default": null,
           "title": "Population"
         },
+        "retrieved": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "propertyNames": {
+            "format": "date"
+          },
+          "title": "Retrieved",
+          "type": "object"
+        },
         "software": {
           "items": {
             "type": "string"
@@ -1288,7 +1301,7 @@
       "$ref": "#/$defs/ReportingConfig"
     },
     "schema_version": {
-      "default": 12,
+      "default": 13,
       "title": "Schema Version",
       "type": "integer"
     },

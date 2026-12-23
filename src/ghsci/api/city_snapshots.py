@@ -40,6 +40,7 @@ from pydantic import BaseModel, ConfigDict
 from ghsci._hashing import sha256_file
 from ghsci.api.errors import SnapshotInputsMissingError, SnapshotNotReadyError
 from ghsci.bundled_data import resolve_source_locator
+from ghsci.catalog.vintages import SHAPE_ROLES, InputVintage, input_vintages
 from ghsci.spatial._publish import durable_link, staged_file
 from ghsci.spatial.grid_file import layer_file
 from ghsci.spatial.snapshots import (
@@ -67,9 +68,6 @@ def snapshots_dir(artifacts: Path) -> Path:
 #: satellite scenes and worldwide files, of which the finished layer is kept.
 _SOURCE_ROLES = frozenset({"osm", "raster_grid", "gtfs"})
 
-#: The shapes their file gave are in the results, so the file itself may be gone.
-_SHAPE_ROLES = frozenset({"region", "custom_areas"})
-
 #: Built from the OpenStreetMap extract, so its files may be gone.
 _REBUILT_ROLES = frozenset({"network"})
 
@@ -86,6 +84,28 @@ class CitySnapshot(BaseModel):
     """When the results it holds were published."""
     size_bytes: int
     """The size of its files, some of which other snapshots may share."""
+
+
+class SnapshotFile(BaseModel):
+    """One file of a snapshot."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str
+    sha256: str
+    size_bytes: int
+
+
+class CitySnapshotContents(CitySnapshot):
+    """A saved snapshot, and what its results were made from."""
+
+    target_year: int
+    code_versions: list[str]
+    """The software versions that computed the results."""
+    inputs: list[InputVintage]
+    files: list[SnapshotFile]
+    not_kept: list[str]
+    """Files the results do not need, which were gone when it was saved."""
 
 
 @dataclass
@@ -168,7 +188,8 @@ def _input_files(
                     f"{title} ({name})",
                     sha256,
                     [*paths, *payloads(sha256)],
-                    required=role not in _SHAPE_ROLES,
+                    # The shapes it gave are in the results, so the file may be gone.
+                    required=role not in SHAPE_ROLES,
                 )
             )
         # A layer carried over from an earlier run is kept where it can be: it may be
@@ -434,14 +455,43 @@ def list_snapshots(artifacts: Path) -> list[CitySnapshot]:
     return sorted(map(_summary, found), key=lambda s: s.saved_at, reverse=True)
 
 
+def read_snapshot(artifacts: Path, snapshot_id: UUID) -> CitySnapshotContents:
+    """What one snapshot holds. Its record names files by paths of this server,
+    so only what is picked here leaves it."""
+    try:
+        manifest = json.loads(_manifest_path(artifacts, snapshot_id).read_text("utf-8"))
+    except FileNotFoundError:
+        raise _not_found(snapshot_id) from None
+    settings, provenance = manifest["settings"], manifest["provenance"]
+    computed = provenance["indicator_computation"]["results"].values()
+    return CitySnapshotContents(
+        **_summary(manifest).model_dump(),
+        target_year=settings["config"]["target_year"],
+        code_versions=sorted({row["code_version"] for row in computed}),
+        inputs=input_vintages(
+            provenance["data_preparation"], settings["resolved_sources"]
+        ),
+        files=manifest["files"],
+        not_kept=[file["path"] for file in manifest["not_kept"]],
+    )
+
+
+def _manifest_path(artifacts: Path, snapshot_id: UUID) -> Path:
+    return snapshots_dir(artifacts) / f"{snapshot_id}.json"
+
+
+def _not_found(snapshot_id: UUID) -> NotFoundError:
+    return NotFoundError(
+        "snapshot not found", context={"snapshot_id": str(snapshot_id)}
+    )
+
+
 def delete_snapshot(artifacts: Path, snapshot_id: UUID) -> None:
     """Remove one snapshot, and the files no other one names."""
-    store = snapshots_dir(artifacts)
-    path = store / f"{snapshot_id}.json"
+    path = _manifest_path(artifacts, snapshot_id)
     if not path.is_file():
-        raise NotFoundError(
-            "snapshot not found", context={"snapshot_id": str(snapshot_id)}
-        )
+        raise _not_found(snapshot_id)
+    store = path.parent
     with _locked(store):
         path.unlink(missing_ok=True)
         _sweep(store)
@@ -450,10 +500,12 @@ def delete_snapshot(artifacts: Path, snapshot_id: UUID) -> None:
 __all__ = [
     "CITY_SNAPSHOT_VERSION",
     "CitySnapshot",
+    "CitySnapshotContents",
     "SnapshotPlan",
     "delete_snapshot",
     "list_snapshots",
     "plan_snapshot",
+    "read_snapshot",
     "save_snapshot",
     "snapshots_dir",
 ]

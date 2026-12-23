@@ -104,6 +104,7 @@ class ReportPhase:
         envelopes: Any,
         lineage: Callable[[str], None] = lambda status: None,
         provenance: dict[str, Any] | None = None,
+        inputs: dict[str, Any] | None = None,
     ) -> None:
         self._progress = progress
         self._project_backend = project_backend
@@ -127,6 +128,8 @@ class ReportPhase:
         # the published results it prints, by output and record digest
         # (``workflow.provenance.provenance_reference``)
         self._provenance = provenance
+        # the record of the data behind those results
+        self._inputs = inputs
         # none when the project renders no report (``reporting.templates`` empty)
         self._languages = (
             list(project.reporting.languages)
@@ -353,6 +356,7 @@ class ReportPhase:
             self._project,
             data_generation=self._generation,
             result_sets=published,
+            inputs=self._inputs,
         )
         return context.model_copy(update={"about": about}), result_sets
 

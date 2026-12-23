@@ -73,3 +73,73 @@ test('deletes a snapshot only once confirmed', async () => {
 	);
 	await expect.element(screen.getByText('City in 2026', { exact: true })).not.toBeInTheDocument();
 });
+
+test('shows what a snapshot was made from once its details are opened', async () => {
+	const contents = {
+		...snapshot,
+		target_year: 2026,
+		code_versions: ['abc1234/0.1.0'],
+		inputs: [
+			{
+				role: 'raster_grid',
+				title: 'GHS-POP',
+				describes: '2025',
+				projection: true,
+				release: 'R2023A',
+				retrieved_at: '2026-12-17T09:52:25Z',
+				url: 'https://jrc.example/tile.zip',
+				sha256: 'ab'.repeat(32),
+				scene_ids: []
+			},
+			{
+				role: 'landsat_hot_season',
+				title: 'Landsat 8',
+				describes: '2026-05-01/2026-08-31',
+				projection: false,
+				release: null,
+				retrieved_at: '2026-12-18T09:52:25Z',
+				url: null,
+				sha256: null,
+				scene_ids: ['LC08_A', 'LC08_B']
+			}
+		],
+		files: [{ path: 'reports/en.pdf', sha256: 'cd'.repeat(32), size_bytes: 2048 }],
+		not_kept: ['inputs/region/old.geojson']
+	};
+	GET.mockImplementation(async (path: string) => ({
+		data: path === ROUTE ? [snapshot] : contents,
+		error: undefined
+	}));
+	const screen = await open();
+	const details = screen.getByText('What it was made from');
+	await expect.element(details).toBeVisible();
+	expect(GET).toHaveBeenCalledTimes(1); // the list alone
+
+	await details.click();
+
+	await expect
+		.element(screen.getByText('2025 (projection) · R2023A · retrieved Dec 17, 2026'))
+		.toBeVisible();
+	await expect
+		.element(screen.getByText('May 1, 2026 – Aug 31, 2026 · retrieved Dec 18, 2026'))
+		.toBeVisible();
+	await expect.element(screen.getByRole('link', { name: 'GHS-POP' })).toBeVisible();
+	await expect.element(screen.getByText('Indicators for 2026 · GHSCI abc1234/0.1.0')).toBeVisible();
+	await expect.element(screen.getByText('LC08_A')).not.toBeVisible();
+	await screen.getByText('2 satellite scenes').click();
+	await expect.element(screen.getByText('LC08_A')).toBeVisible();
+	await screen.getByText('1 file kept').click();
+	await expect.element(screen.getByText('cd'.repeat(32))).toBeVisible();
+	await expect.element(screen.getByText('Not kept: inputs/region/old.geojson')).toBeVisible();
+});
+
+test('says so when what it was made from cannot be read', async () => {
+	GET.mockImplementation(async (path: string) =>
+		path === ROUTE
+			? { data: [snapshot], error: undefined }
+			: { error: { status: 500, detail: 'broken' }, response: { status: 500 } }
+	);
+	const screen = await open();
+	await screen.getByText('What it was made from').click();
+	await expect.element(screen.getByText('Could not load the details.')).toBeVisible();
+});
